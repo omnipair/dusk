@@ -2871,6 +2871,13 @@
             "type": "u64"
           },
           {
+            "name": "price_ema_fraction_e18",
+            "docs": [
+              "Signed e18 remainder relative to the rounded AMM price EMA."
+            ],
+            "type": "i32"
+          },
+          {
             "name": "last_trade_price_nad",
             "type": "u64"
           },
@@ -5805,6 +5812,25 @@
           {
             "name": "directional_quote_price_ema_nad",
             "type": "u64"
+          },
+          {
+            "name": "base_price_ema_fraction_e18",
+            "docs": [
+              "Signed e18 remainders relative to the four rounded NAD price EMAs."
+            ],
+            "type": "i32"
+          },
+          {
+            "name": "quote_price_ema_fraction_e18",
+            "type": "i32"
+          },
+          {
+            "name": "directional_base_price_ema_fraction_e18",
+            "type": "i32"
+          },
+          {
+            "name": "directional_quote_price_ema_fraction_e18",
+            "type": "i32"
           },
           {
             "name": "cached_spot_base_price_nad",

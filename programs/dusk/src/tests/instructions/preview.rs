@@ -907,7 +907,7 @@ fn forty_percent_fee_compounding_is_native_to_cpmm_and_concentrated_swaps() {
 
 #[test]
 fn compounded_swap_observes_final_reserves_for_volatility_and_next_slot_ema() {
-    use crate::math::ema_u64;
+    use crate::math::{ema_decay_nad, price_ema};
     use crate::transitions::amm::volatility_after_success_nad;
 
     for parameters in [
@@ -968,7 +968,12 @@ fn compounded_swap_observes_final_reserves_for_volatility_and_next_slot_ema() {
                 assert_eq!(market.amm.price_ema_nad, ema_before);
 
                 let next_slot = 1 + MIN_HALF_LIFE_MS / crate::constants::TARGET_MS_PER_SLOT;
-                let expected_ema = ema_u64(ema_before, quote.reserve_end_price_nad, 1, next_slot, MIN_HALF_LIFE_MS);
+                let alpha = ema_decay_nad(1, next_slot, MIN_HALF_LIFE_MS);
+                let expected_ema = price_ema(
+                    (ema_before, market.amm.price_ema_fraction_e18),
+                    quote.reserve_end_price_nad,
+                    alpha,
+                );
                 let expected_decay = market.amm.decayed_volatility(&market.config.amm, next_slot).unwrap();
                 let next = SwapRequest {
                     current_slot: next_slot,
@@ -976,7 +981,7 @@ fn compounded_swap_observes_final_reserves_for_volatility_and_next_slot_ema() {
                 }
                 .prepare(&mut market)
                 .unwrap();
-                assert_eq!(market.amm.price_ema_nad, expected_ema);
+                assert_eq!((market.amm.price_ema_nad, market.amm.price_ema_fraction_e18), expected_ema);
                 assert_eq!(next.quote.decayed_volatility_nad, expected_decay);
                 assert!(next.quote.fee.volatility_surcharge_debit > 0);
             }
@@ -1664,7 +1669,7 @@ fn exhausted_hlp_waterfall_cancels_unpaid_interest_and_keeps_zero_value_receipts
 fn snapshot() -> (Market, Clock) {
     // Derived from the immutable devnet capture and encoded directly with the
     // current layout. No old-account conversion runs in this regression test.
-    let bytes = include_bytes!("../fixtures/hlp-entry-layout19.bin");
+    let bytes = include_bytes!("../fixtures/hlp-entry-layout20.bin");
     let market = Market::try_deserialize(&mut bytes.as_slice()).unwrap();
     let clock = Clock {
         slot: 500_291_305,

@@ -13102,6 +13102,13 @@ export type Dusk = {
             "type": "u64"
           },
           {
+            "name": "priceEmaFractionE18",
+            "docs": [
+              "Signed e18 remainder relative to the rounded AMM price EMA."
+            ],
+            "type": "i32"
+          },
+          {
             "name": "lastTradePriceNad",
             "type": "u64"
           },
@@ -21249,6 +21256,25 @@ export type Dusk = {
             "type": "u64"
           },
           {
+            "name": "basePriceEmaFractionE18",
+            "docs": [
+              "Signed e18 remainders relative to the four rounded NAD price EMAs."
+            ],
+            "type": "i32"
+          },
+          {
+            "name": "quotePriceEmaFractionE18",
+            "type": "i32"
+          },
+          {
+            "name": "directionalBasePriceEmaFractionE18",
+            "type": "i32"
+          },
+          {
+            "name": "directionalQuotePriceEmaFractionE18",
+            "type": "i32"
+          },
+          {
             "name": "cachedSpotBasePriceNad",
             "type": "u64"
           },
@@ -22834,10 +22860,10 @@ export type Dusk = {
         "Aggregate virtual reserves use u128; physical token amounts remain u64.",
         "Separate hLP funding offsets preserve pricing principal through payment.",
         "Interest is credited at accrual through a per-asset interest ledger and",
-        "per-lane growth indexes."
+        "per-lane growth indexes. Price EMAs carry signed e18 fractions between updates."
       ],
       "type": "u8",
-      "value": "19"
+      "value": "20"
     },
     {
       "name": "marketParamsHashDomain",

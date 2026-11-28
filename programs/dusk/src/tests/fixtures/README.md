@@ -44,11 +44,13 @@ each hLP vault's interest checkpoints and remainders. Every other byte is
 copied unchanged. The accrued-interest ledger starts empty (including a zero
 interest deficit and no interest held by a frozen hLP vault), so the replay's
 first accrual recognizes the captured outstanding interest and credits it to
-the holders of record. `derive_operator_fixtures.cjs` produces the same bytes
-directly from the layout-13 inputs, together with the SDK's
-`virtual-book-batch-layout19.json`; the FutarchyAuthority layout is unchanged,
-so the authority fixture stays `vob-authority-layout18.bin`. The layout-18
-Market fixtures remain as the inputs of that step; no test reads them.
+the holders of record. The SDK batch for that layout is
+`virtual-book-batch-layout19.json`. The authority fixture remains
+`vob-authority-layout18.bin`.
+
+Layout 20 adds a signed e18 fraction for each of the five price EMAs. The
+derived Market fixtures and SDK batch start these fractions at zero so each
+captured whole-NAD price is represented exactly.
 
 Historical reserve, debt, price and observation inputs otherwise remain
 unchanged. These are test-data conversions, not deployed-account migrations.
@@ -62,6 +64,9 @@ unchanged. These are test-data conversions, not deployed-account migrations.
 | `hlp-entry-layout19.bin` | `e59093281c392ff5466ef0e02173b4b266f4201f9175c38e8ba11cb1b7011b1c` |
 | `vob-market-layout19.bin` | `654868b6d03cb7463a9f2e16d68800ed29718aa95745e69918f80008a95f04a7` |
 | `hlp-entry-funding-layout19.bin` | `4c82944234e92dbc8b7e5eb9b1a49791543d49b90c3f7bbffb46db04d07907df` |
+| `hlp-entry-layout20.bin` | `01a0105c8bec7db6dbb508792562cf199f8780ebb7f0efbfd538f8aad3542af8` |
+| `vob-market-layout20.bin` | `d06ad0a8e274a16f4d95c64a7a117e66fcee390b7e4e3dac669a6e41284f0e97` |
+| `hlp-entry-funding-layout20.bin` | `8d862696a30e9416aa6d508ad7f8d1ac24819440a212d06a80bc91b52d2497df` |
 
 ## Indexed-funding hLP entry snapshot
 
@@ -70,6 +75,6 @@ unchanged. These are test-data conversions, not deployed-account migrations.
 519889239 after the November 2026 operator release. It includes the account
 discriminator and contains no wallet keys. The base vault is empty; the quote
 vault has nine hLP tokens and accrued funding that requires settlement. Tests
-use the derived `hlp-entry-funding-layout19.bin`, accrue that exact slot and
+use the derived `hlp-entry-funding-layout20.bin`, accrue that exact slot and
 exercise both first and repeat deposits, credited-interest ownership, share-value
 protection and the post-entry hedge.
