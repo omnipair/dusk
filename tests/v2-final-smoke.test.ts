@@ -4435,7 +4435,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
   it("reconciles a partial direct hLP burn before pricing the next deposit", async function () {
     const fixture = await addBalancedLiquidity(92);
     const first = await openBaseHedge(fixture, 10_000);
-    await burnHlpDirectly(fixture.baseHlpMint, first.ownerBaseHlpAccount, 4_000n);
+    await burnHlpDirectly(fixture.baseHlpMint, first.ownerBaseHlpAccount, 9_999n);
 
     const liveAfterBurn = await getAccount(
       connection as any,
@@ -4443,7 +4443,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       undefined,
       TOKEN_2022_PROGRAM_ID
     );
-    expect(liveAfterBurn.amount).to.equal(6_000n);
+    expect(liveAfterBurn.amount).to.equal(1n);
 
     await openBaseHedge(fixture, 6_000, first.ownerBaseHlpAccount);
     const liveAfterDeposit = await getAccount(
@@ -4456,7 +4456,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(account).to.not.equal(null);
     const decoded = accountCoder.decode("Market", Buffer.from(account!.data)) as any;
     expect(decoded.base_hlp_vault.hlp_supply.toString()).to.equal(liveAfterDeposit.amount.toString());
-    expect(liveAfterDeposit.amount > liveAfterBurn.amount).to.equal(true);
+    expect(decoded.base_hlp_vault.forfeited_hlp_supply.toNumber()).to.equal(9_999);
+    // A deposit smaller than the original stake still receives its ordinary share count.
+    expect(Number(liveAfterDeposit.amount - liveAfterBurn.amount)).to.be.closeTo(6_000, 2);
   });
 
   it("lets the final legitimate hLP atom exit after every other atom was burned directly", async function () {
@@ -4464,10 +4466,14 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const hedge = await openBaseHedge(fixture, 10_000);
     await burnHlpDirectly(fixture.baseHlpMint, hedge.ownerBaseHlpAccount, 9_999n);
 
+    const ownerBefore = (await getAccount(connection as any, fixture.ownerBaseAccount)).amount;
+    const before = accountCoder.decode("Market", Buffer.from(svm.getAccount(fixture.market)!.data)) as any;
+    const revenue = (m: any) => BigInt(m.base_side.fees.swap_protocol_fee_liability.toString())
+      + BigInt(m.base_side.fees.swap_buyback_fee_liability.toString());
     const tx = await program.methods
       .withdrawSingleSided({
         hlpAmount: new BN(1),
-        minTargetAmountOut: new BN(1),
+        minTargetAmountOut: new BN(0),
       })
       .accounts({
         market: fixture.market,
@@ -4507,6 +4513,12 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const account = svm.getAccount(fixture.market);
     expect(account).to.not.equal(null);
     const decoded = accountCoder.decode("Market", Buffer.from(account!.data)) as any;
+    const ownerCredit = (await getAccount(connection as any, fixture.ownerBaseAccount)).amount - ownerBefore;
+    expect(Number(ownerCredit)).to.be.within(0, 1);
+    const booked = revenue(decoded) - revenue(before);
+    expect(BigInt(cpiEvent(tx, "hlpClosed").forfeitedPrincipal.toString())).to.equal(booked);
+    expect(Number(booked)).to.be.closeTo(9_999, 3);
+    expect(decoded.base_hlp_vault.forfeited_hlp_supply.toNumber()).to.equal(0);
     expect(liveAfterExit.amount).to.equal(0n);
     expect(vaultSrlpAfterExit.amount).to.equal(0n);
     expect(decoded.base_hlp_vault.hlp_supply.toNumber()).to.equal(0);

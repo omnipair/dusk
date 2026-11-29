@@ -200,7 +200,7 @@ vault whose value recovers can use funded flash rescue to restore its hedge and
 permit an ordinary holder exit, even if its debt gap is below the usual rescue
 threshold.
 
-Direct Token-2022 burns bypass transfer hooks. Dusk lazily reconciles a partial hLP burn before the next hLP deposit or withdrawal: existing nested yield is checkpointed against the old supply, the smaller nonzero live supply becomes the pricing denominator, and the burned principal benefits remaining holders. Burning the entire live hLP supply is unrecoverable and leaves that hLP side fail-closed; there is intentionally no asynchronous recovery instruction or governance sweep. Clients should always exit through Dusk's withdrawal instruction.
+A direct Token-2022 hLP burn forfeits the principal backing those receipts. Dusk checkpoints holder yield, reconciles the live mint supply and counts the forfeited units separately when pricing deposits and redemptions. On the last withdrawal it closes the hedge, pays the holder their share of principal and books the forfeited share as protocol revenue. A terminal liquidation credits live holders only their fraction of any surplus. Forfeited surplus that cannot be collected in cash stays in the pool. If all receipts are burned directly, anyone can settle the orphaned vault for protocol revenue. Use Dusk's withdrawal instruction to redeem principal.
 
 ## Risk Model
 

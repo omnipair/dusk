@@ -4044,6 +4044,17 @@ export type LeverageDelegate = {
           },
           {
             "name": "hlpSupply",
+            "docs": [
+              "Reconciled Token-2022 receipt supply."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "forfeitedHlpSupply",
+            "docs": [
+              "Principal units forfeited by direct burns. These units retain their",
+              "backing until the cohort closes. Only live receipts earn holder yield."
+            ],
             "type": "u64"
           },
           {

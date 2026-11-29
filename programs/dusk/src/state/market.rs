@@ -603,7 +603,11 @@ pub struct HlpVault {
     pub debt_shares: u128,
     /// Raw borrowed token atoms; products and indexed shares stay `u128`.
     pub debt_principal: u64,
+    /// Reconciled Token-2022 receipt supply.
     pub hlp_supply: u64,
+    /// Principal units forfeited by direct burns. These units retain their
+    /// backing until the cohort closes. Only live receipts earn holder yield.
+    pub forfeited_hlp_supply: u64,
     pub residual_exposure: i128,
     pub base_swap_fee_growth_index_q64: u128,
     /// Holder index of interest credited to this vault at accrual.

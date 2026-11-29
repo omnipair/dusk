@@ -2791,6 +2791,12 @@ impl BenchmarkMarket {
         // Funding the vault paid stays in reserve cash; the instruction books
         // its protocol share.
         next_market.book_protocol_interest(request.protocol_auction_split)?;
+        if native.forfeited_principal > 0 {
+            let supply = next_market.base_side.shares.srlp_supply;
+            next_market.side_mut(next_external.target_asset).record_swap_fee_allocation(
+                native.forfeited_principal, 0, 0, 0, BPS_DENOMINATOR, request.protocol_auction_split, supply,
+            )?;
+        }
         if native.hlp_supply == 0 {
             next_market.drain_hlp_unallocated_yield(
                 next_external.target_asset,

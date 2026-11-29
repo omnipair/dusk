@@ -148,7 +148,7 @@ pub const LEVERAGE_MAX_MULTIPLIER_BPS: u64 = 200_000; // 20x circuit breaker
 /// Interest is credited at accrual through a per-asset interest ledger and
 /// per-lane growth indexes.
 #[constant]
-pub const MARKET_LAYOUT_VERSION: u8 = 19;
+pub const MARKET_LAYOUT_VERSION: u8 = 21;
 
 /// Emergency signer authorized to toggle reduce-only mode.
 pub const REDUCE_ONLY_EMERGENCY_AUTHORITY: Pubkey = pubkey!("3YL87sTCrHMB6DYKorE9CCN4dL45kZPahoREcMLDY6QV");

@@ -103,12 +103,6 @@ impl Market {
             loss.interest_canceled,
             crate::transitions::ProtocolCash::IfCashAllows,
         )?;
-        let fees = &mut self.side_mut(borrowed).fees;
-        fees.ledger.credited = fees
-            .ledger
-            .credited
-            .checked_add(u128::from(loss.surplus))
-            .ok_or(ErrorCode::MarketMathOverflow)?;
         self.base_side.shares.burn(vault.srlp_shares)?;
         self.quote_side.shares.burn(vault.srlp_shares)?;
         let v = match target {
@@ -126,7 +120,7 @@ impl Market {
         v.cached_settlement_price_nad = 0;
         v.funding_apr_ema_nad = 0;
         v.funding_apr_ema_last_slot = 0;
-        v.publish_new_interest(borrowed, loss.surplus)?;
+        let surplus = self.credit_hlp_terminal_surplus(target, borrowed, loss.surplus)?;
         self.absorb_funded_credit_loss(
             borrowed,
             loss.principal_written_off
@@ -168,7 +162,7 @@ impl Market {
             base,
             quote: other_quote,
             loss,
-            surplus: loss.surplus,
+            surplus,
         })
     }
 }

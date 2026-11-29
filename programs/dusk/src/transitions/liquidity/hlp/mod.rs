@@ -32,9 +32,18 @@ impl HlpVault {
         self.srlp_vault = srlp_vault;
     }
 
+    pub(crate) fn principal_supply(&self) -> Result<u64> {
+        self.hlp_supply
+            .checked_add(self.forfeited_hlp_supply)
+            .ok_or_else(|| error!(ErrorCode::SupplyOverflow))
+    }
+
     pub fn mint_hlp(&mut self, amount: u64) -> Result<()> {
         require!(amount > 0, ErrorCode::AmountZero);
-        self.hlp_supply = self.hlp_supply.checked_add(amount).ok_or(ErrorCode::SupplyOverflow)?;
+        self.principal_supply()?
+            .checked_add(amount)
+            .ok_or(ErrorCode::SupplyOverflow)?;
+        self.hlp_supply += amount;
         Ok(())
     }
 
@@ -50,6 +59,7 @@ impl HlpVault {
             // A fully closed vault has no economic exposure. Do not leave a
             // stale fail-closed signal that would keep the next generation of
             // deposits gated after every share and debt claim is gone.
+            self.forfeited_hlp_supply = 0;
             self.residual_exposure = 0;
             self.funding_apr_ema_nad = 0;
             self.funding_apr_ema_last_slot = 0;

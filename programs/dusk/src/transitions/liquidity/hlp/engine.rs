@@ -10,6 +10,16 @@ mod exit_tests {
     include!("../../../tests/transitions/liquidity_hlp_exit.rs");
 }
 
+impl HlpVault {
+    // The last live receipt closes the entire hedge, including backing that
+    // must be settled to the protocol. Earlier exits settle only their units.
+    fn exit_principal_shares(&self, amount: u64) -> Result<(u64, u64)> {
+        require_gte!(self.hlp_supply, amount, ErrorCode::InsufficientBalance);
+        let supply = self.principal_supply()?;
+        Ok((if amount == self.hlp_supply { supply } else { amount }, supply))
+    }
+}
+
 fn recognized_hlp_residual_exposure(actual_residual_nad: i128, nav_nad: u128, amount_decimals: u8) -> i128 {
     // Keep the absolute dust allowance at 0.00001 tokens at every market scale.
     // Saturation is exact for this min: an unrepresentable absolute cap can
@@ -32,6 +42,8 @@ pub struct SingleSidedLiquidityReceipt {
     pub hlp_amount: u64,
     pub hlp_supply: u64,
     pub target_amount_out: u64,
+    // Released principal retained in custody for protocol revenue.
+    pub forfeited_principal: u64,
     pub debt_repaid: u64,
     pub interest_paid: u64,
     /// Protocol share of `interest_paid`, awaiting booking.
@@ -494,15 +506,7 @@ impl HlpTerminalWaterfallPlan {
             if amount == 0 {
                 continue;
             }
-            match self.target_asset {
-                MarketAsset::Base => market.base_hlp_vault.publish_new_interest(asset, amount)?,
-                MarketAsset::Quote => market.quote_hlp_vault.publish_new_interest(asset, amount)?,
-            }
-            let ledger = &mut market.side_mut(asset).fees.ledger;
-            ledger.credited = ledger
-                .credited
-                .checked_add(u128::from(amount))
-                .ok_or(ErrorCode::MarketMathOverflow)?;
+            market.credit_hlp_terminal_surplus(self.target_asset, asset, amount)?;
         }
         Ok(())
     }
@@ -705,9 +709,9 @@ impl Market {
             MarketAsset::Base => self.base_hlp_vault,
             MarketAsset::Quote => self.quote_hlp_vault,
         };
-        let target_claim = hlp_exit_underlying_amount(self, target_asset, target_asset, vault.hlp_supply)?;
+        let target_claim = hlp_full_underlying_amount(self, target_asset, target_asset)?;
         let borrowed_asset = target_asset.opposite();
-        let borrowed_claim = hlp_exit_underlying_amount(self, target_asset, borrowed_asset, vault.hlp_supply)?;
+        let borrowed_claim = hlp_full_underlying_amount(self, target_asset, borrowed_asset)?;
         let value =
             self.hlp_ema_collateral_value_in_borrowed(target_asset, target_claim, borrowed_claim, current_slot)?;
         let debt = u64::try_from(Debt::shares_to_debt(
@@ -1595,14 +1599,14 @@ impl Market {
                 continue;
             }
             before[asset.code() as usize] = Some((
-                vault.hlp_supply,
+                vault.principal_supply()?,
                 vault.cached_settlement_price_nad,
                 current_hlp_entry_state_with_prices(market, asset, pre_prices)?,
             ));
         }
         let supply_before = match target_asset {
-            MarketAsset::Base => market.base_hlp_vault.hlp_supply,
-            MarketAsset::Quote => market.quote_hlp_vault.hlp_supply,
+            MarketAsset::Base => market.base_hlp_vault.principal_supply()?,
+            MarketAsset::Quote => market.quote_hlp_vault.principal_supply()?,
         };
         let nav_before = hlp_share_nav_nad_with_prices(market, target_asset, pre_prices)?;
         checkpoint_hlp_yield_from_srlp(market, MarketAsset::Base)?;
@@ -1719,7 +1723,7 @@ impl Market {
             } else {
                 &market.quote_hlp_vault
             };
-            let new_supply = vault.hlp_supply;
+            let new_supply = vault.principal_supply()?;
             if old_supply > 0 {
                 if pre_entry.disposition == HlpEntryDisposition::ControllerGranularityLimited {
                     let pre_residual = pre_entry.residual_exposure.unsigned_abs();
@@ -1804,18 +1808,20 @@ impl Market {
             MarketAsset::Base => &self.base_hlp_vault,
             MarketAsset::Quote => &self.quote_hlp_vault,
         };
-        require_gte!(vault.hlp_supply, hlp_amount, ErrorCode::InsufficientBalance);
-        let target_redeemed = hlp_exit_underlying_amount(self, target_asset, target_asset, hlp_amount)?;
+        let (redeemed, supply) = vault.exit_principal_shares(hlp_amount)?;
+        let srlp = proportional(vault.srlp_shares, redeemed, supply)?;
+        let target_redeemed = hlp_underlying_for_srlp(self, target_asset, srlp)?;
         let borrowed_asset = target_asset.opposite();
-        let borrowed_redeemed = hlp_exit_underlying_amount(self, target_asset, borrowed_asset, hlp_amount)?;
+        let borrowed_redeemed = hlp_underlying_for_srlp(self, borrowed_asset, srlp)?;
         let debt_shares = hlp_exit_debt_shares(
             vault.debt_shares,
-            hlp_amount,
-            vault.hlp_supply,
+            redeemed,
+            supply,
             self.debt.borrow_index(borrowed_asset),
         )?;
         let debt_repaid = hlp_exit_debt_repaid(vault.debt_shares, debt_shares, self.debt.borrow_index(borrowed_asset))?;
-        settled_close_target_amount(self, target_asset, target_redeemed, borrowed_redeemed, debt_repaid)
+        let gross = settled_close_target_amount(self, target_asset, target_redeemed, borrowed_redeemed, debt_repaid)?;
+        proportional(gross, hlp_amount, redeemed)
     }
 
     /// Withdrawable principal NAV per hLP token in NAD. hLP token decimals
@@ -1876,30 +1882,31 @@ impl Market {
         checkpoint_hlp_yield_from_srlp(market, target_asset)?;
         let pricing_point_before = market.ordinary_curve_point_nad()?;
         let mut final_price_nad = None;
-        let receipt = match target_asset {
+        let vault = match target_asset {
+            MarketAsset::Base => &market.base_hlp_vault,
+            MarketAsset::Quote => &market.quote_hlp_vault,
+        };
+        let (redeemed, supply) = vault.exit_principal_shares(hlp_amount)?;
+        let mut receipt = match target_asset {
             MarketAsset::Base => {
-                let supply = market.base_hlp_vault.hlp_supply;
-                require_gte!(supply, hlp_amount, ErrorCode::InsufficientBalance);
-                let srlp_amount = proportional(market.base_hlp_vault.srlp_shares, hlp_amount, supply)?;
+                let srlp_amount = proportional(market.base_hlp_vault.srlp_shares, redeemed, supply)?;
                 let quote_debt_shares = hlp_exit_debt_shares(
                     market.base_hlp_vault.debt_shares,
-                    hlp_amount,
+                    redeemed,
                     supply,
                     market.debt.quote_borrow_index_nad,
                 )?;
-                let base_out = hlp_exit_underlying_amount(market, MarketAsset::Base, MarketAsset::Base, hlp_amount)?;
-                let quote_redeemed =
-                    hlp_exit_underlying_amount(market, MarketAsset::Base, MarketAsset::Quote, hlp_amount)?;
+                let base_out = hlp_underlying_for_srlp(market, MarketAsset::Base, srlp_amount)?;
+                let quote_redeemed = hlp_underlying_for_srlp(market, MarketAsset::Quote, srlp_amount)?;
                 let debt_repaid = hlp_exit_debt_repaid(
                     market.base_hlp_vault.debt_shares,
                     quote_debt_shares,
                     market.debt.quote_borrow_index_nad,
                 )?;
-                let base_hlp_live_debit =
-                    proportional(market.base_hlp_vault.base_hlp_live_reserve, hlp_amount, supply)?;
+                let base_hlp_live_debit = proportional(market.base_hlp_vault.base_hlp_live_reserve, redeemed, supply)?;
                 let base_out =
                     settled_close_target_amount(market, MarketAsset::Base, base_out, quote_redeemed, debt_repaid)?;
-                release_hlp_backing_inventory(market, MarketAsset::Base, hlp_amount, supply)?;
+                release_hlp_backing_inventory(market, MarketAsset::Base, redeemed, supply)?;
                 let principal_before = market.base_hlp_vault.debt_principal;
                 let debt_clearance = market
                     .base_hlp_vault
@@ -1908,7 +1915,7 @@ impl Market {
                     market.base_hlp_vault.quote_hlp_live_reserve,
                     principal_before,
                     market.base_hlp_vault.debt_principal,
-                    hlp_amount == supply,
+                    redeemed == supply,
                 );
                 let interest_paid = debt_clearance.interest_paid;
                 market.base_side.debit_reserve(base_out, true)?;
@@ -1967,28 +1974,25 @@ impl Market {
                 }
             }
             MarketAsset::Quote => {
-                let supply = market.quote_hlp_vault.hlp_supply;
-                require_gte!(supply, hlp_amount, ErrorCode::InsufficientBalance);
-                let srlp_amount = proportional(market.quote_hlp_vault.srlp_shares, hlp_amount, supply)?;
+                let srlp_amount = proportional(market.quote_hlp_vault.srlp_shares, redeemed, supply)?;
                 let base_debt_shares = hlp_exit_debt_shares(
                     market.quote_hlp_vault.debt_shares,
-                    hlp_amount,
+                    redeemed,
                     supply,
                     market.debt.base_borrow_index_nad,
                 )?;
-                let quote_out = hlp_exit_underlying_amount(market, MarketAsset::Quote, MarketAsset::Quote, hlp_amount)?;
-                let base_redeemed =
-                    hlp_exit_underlying_amount(market, MarketAsset::Quote, MarketAsset::Base, hlp_amount)?;
+                let quote_out = hlp_underlying_for_srlp(market, MarketAsset::Quote, srlp_amount)?;
+                let base_redeemed = hlp_underlying_for_srlp(market, MarketAsset::Base, srlp_amount)?;
                 let debt_repaid = hlp_exit_debt_repaid(
                     market.quote_hlp_vault.debt_shares,
                     base_debt_shares,
                     market.debt.base_borrow_index_nad,
                 )?;
                 let quote_hlp_live_debit =
-                    proportional(market.quote_hlp_vault.quote_hlp_live_reserve, hlp_amount, supply)?;
+                    proportional(market.quote_hlp_vault.quote_hlp_live_reserve, redeemed, supply)?;
                 let quote_out =
                     settled_close_target_amount(market, MarketAsset::Quote, quote_out, base_redeemed, debt_repaid)?;
-                release_hlp_backing_inventory(market, MarketAsset::Quote, hlp_amount, supply)?;
+                release_hlp_backing_inventory(market, MarketAsset::Quote, redeemed, supply)?;
                 let principal_before = market.quote_hlp_vault.debt_principal;
                 let debt_clearance = market
                     .quote_hlp_vault
@@ -1997,7 +2001,7 @@ impl Market {
                     market.quote_hlp_vault.base_hlp_live_reserve,
                     principal_before,
                     market.quote_hlp_vault.debt_principal,
-                    hlp_amount == supply,
+                    redeemed == supply,
                 );
                 let interest_paid = debt_clearance.interest_paid;
                 market.quote_side.debit_reserve(quote_out, true)?;
@@ -2056,6 +2060,11 @@ impl Market {
                 }
             }
         };
+        if redeemed != hlp_amount {
+            let holder_out = proportional(receipt.target_amount_out, hlp_amount, redeemed)?;
+            receipt.forfeited_principal = receipt.target_amount_out - holder_out;
+            receipt.target_amount_out = holder_out;
+        }
         // Share-burn rounding in the debt clearance can leave an atom of
         // funding drift; recognition settles it.
         market.recognize_interest(target_asset.opposite())?;
@@ -2601,21 +2610,10 @@ pub(super) fn srlp_live_underlying_amount(market: &Market, asset: MarketAsset, s
     srlp_live_underlying_amount_from_values(side.reserves.live_reserve, side.shares.srlp_supply, srlp_amount)
 }
 
-fn hlp_exit_underlying_amount(
-    market: &Market,
-    target: MarketAsset,
-    asset: MarketAsset,
-    hlp_amount: u64,
-) -> Result<u64> {
-    let vault = if target == MarketAsset::Base {
-        &market.base_hlp_vault
-    } else {
-        &market.quote_hlp_vault
-    };
-    let srlp_amount = proportional(vault.srlp_shares, hlp_amount, vault.hlp_supply)?;
+fn hlp_underlying_for_srlp(market: &Market, asset: MarketAsset, srlp_amount: u64) -> Result<u64> {
     srlp_live_underlying_amount_from_values(
         u128::from(market.curve_reserve(asset)?),
-        market.base_side.shares.srlp_supply,
+        market.side(asset).shares.srlp_supply,
         srlp_amount,
     )
 }
@@ -2626,11 +2624,7 @@ pub(super) fn hlp_full_underlying_amount(market: &Market, target: MarketAsset, a
     } else {
         &market.quote_hlp_vault
     };
-    srlp_live_underlying_amount_from_values(
-        u128::from(market.curve_reserve(asset)?),
-        market.side(asset).shares.srlp_supply,
-        vault.srlp_shares,
-    )
+    hlp_underlying_for_srlp(market, asset, vault.srlp_shares)
 }
 
 fn srlp_live_underlying_amount_from_values(live_reserve: u128, supply: u64, srlp_amount: u64) -> Result<u64> {

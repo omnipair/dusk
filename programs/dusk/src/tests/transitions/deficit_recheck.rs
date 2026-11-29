@@ -318,6 +318,55 @@ fn solvent_vault_winds_down_by_flash_in_a_wiped_market() {
     market.assert_market_invariants().unwrap();
 }
 
+#[test]
+fn terminal_hlp_surplus_respects_forfeited_principal() {
+    let fee = LeverageCollateralFee::default();
+    let mut market = solvent_vault_in_wiped_market();
+    let supply = market.base_hlp_vault.hlp_supply;
+    let live = supply / 2;
+    crate::instructions::reconcile_live_hlp_supply(&mut market, MarketAsset::Base, live, false).unwrap();
+    let quote = market.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap();
+    market.begin_hlp_flash_recovery(quote).unwrap();
+    let pending = market.quote_side.fees.ledger.protocol_pending;
+    let settled = market.settle_terminal_hlp_flash(quote, 0, 2).unwrap();
+    assert!(settled.loss.surplus > 1);
+    assert_eq!(settled.surplus, settled.loss.surplus / 2);
+    assert!(market.quote_side.fees.ledger.protocol_pending > pending);
+    market.assert_market_invariants().unwrap();
+    let receipt = market.withdraw_single_sided(MarketAsset::Base, live).unwrap();
+    assert_eq!(receipt.target_amount_out, 0);
+    assert_eq!(market.base_hlp_vault.forfeited_hlp_supply, 0);
+}
+
+#[test]
+fn native_wind_down_returns_only_the_live_share_of_remaining_principal() {
+    let target = MarketAsset::Base;
+    let mut control = amm_market(2_000, 0);
+    control.deposit_single_sided(target, 20_000 * UNIT, 1).unwrap();
+    wipe(&mut control, target);
+    control.update_at_slot(2).unwrap();
+    let mut burned = control.clone();
+    let before = control.clone();
+    let live = control.base_hlp_vault.hlp_supply / 2;
+    crate::instructions::reconcile_live_hlp_supply(&mut burned, target, live, false).unwrap();
+    for market in [&mut control, &mut burned] {
+        let plan = market.prepare_terminal_hlp_waterfall(target, 2, 0, 0).unwrap();
+        plan.consume(market, u64::MAX).unwrap();
+        market.finalize_amm_socialized_loss_and_observe_risk(2, Default::default()).unwrap();
+        market.assert_market_invariants().unwrap();
+    }
+    let mut total_credit = 0;
+    for asset in [MarketAsset::Base, MarketAsset::Quote] {
+        let original = before.side(asset).fees.ledger;
+        let all = control.side(asset).fees.ledger.credited - original.credited;
+        let holders = burned.side(asset).fees.ledger.credited - original.credited;
+        total_credit += all;
+        assert_eq!(holders, all / 2);
+        assert_eq!(burned.side(asset).fees.ledger.deficit, control.side(asset).fees.ledger.deficit);
+    }
+    assert!(total_credit > 0);
+}
+
 /// Outside a wiped market the terminal close keeps its insolvency gate.
 #[test]
 fn solvent_vault_cannot_be_wound_down_in_a_healthy_market() {

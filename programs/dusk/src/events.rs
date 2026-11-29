@@ -967,6 +967,8 @@ pub struct HlpClosed {
     pub hlp_supply: u64,
     pub base_live_reserve: u128,
     pub quote_live_reserve: u128,
+    /// Principal forfeited by direct burns and booked as protocol revenue.
+    pub forfeited_principal: u64,
 }
 
 #[event]

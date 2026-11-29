@@ -15595,6 +15595,13 @@ export type Dusk = {
           {
             "name": "quoteLiveReserve",
             "type": "u128"
+          },
+          {
+            "name": "forfeitedPrincipal",
+            "docs": [
+              "Principal forfeited by direct burns and booked as protocol revenue."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -16290,6 +16297,17 @@ export type Dusk = {
           },
           {
             "name": "hlpSupply",
+            "docs": [
+              "Reconciled Token-2022 receipt supply."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "forfeitedHlpSupply",
+            "docs": [
+              "Principal units forfeited by direct burns. These units retain their",
+              "backing until the cohort closes. Only live receipts earn holder yield."
+            ],
             "type": "u64"
           },
           {
@@ -22837,7 +22855,7 @@ export type Dusk = {
         "per-lane growth indexes."
       ],
       "type": "u8",
-      "value": "19"
+      "value": "21"
     },
     {
       "name": "marketParamsHashDomain",
