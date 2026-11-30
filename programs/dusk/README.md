@@ -432,21 +432,33 @@ even above 18 decimals.
 
 ## Token-2022 asset extensions
 
-Asset mints may use `TransferFeeConfig`, `MetadataPointer`, `TokenMetadata`,
-`GroupPointer`, `TokenGroup`, `GroupMemberPointer`,
-`TokenGroupMember`, `InterestBearingConfig`, and `ScaledUiAmount`. Other mint
-extensions remain rejected. An issuer freeze authority is permitted, matching
-v1's policy for underlying assets (including USDC). The issuer can freeze a
-protocol reserve, collateral, or interest vault after market creation, blocking
-transfers, withdrawals, repayments, or liquidations that touch it. Market
-creation does not certify that an issuer will keep its assets transferable.
-SPL Token/Token-2022 transfer checks continue to enforce an actual freeze;
-Dusk cannot override it. This is accepted issuer counterparty risk, not a
-remediated protocol guarantee. LP receipt mints still require no freeze authority.
-A Transfer Hook
-extension is rejected even when its program is currently unset, because its
-authority could configure a hook after market creation. Group metadata describes
-membership; Dusk does not use it as an authorization or collateral-value signal.
+Asset mints may use exactly the extensions in `SUPPORTED_ASSET_EXTENSIONS`
+(`token.rs`); any other mint extension is rejected. Each is admitted with a
+stated trust assumption:
+
+| Extension | Trust assumption |
+| --- | --- |
+| `TransferFeeConfig` | The fee authority may change the rate; see transfer-fee collateral below. |
+| `MetadataPointer`, `TokenMetadata`, `GroupPointer`, `TokenGroup`, `GroupMemberPointer`, `TokenGroupMember` | Descriptive only. Dusk never reads them as an authorization or collateral-value signal. |
+| `InterestBearingConfig`, `ScaledUiAmount` | Display only; raw atoms are unchanged (below). |
+| `MintCloseAuthority` | A mint can only be closed at zero supply, which cannot happen while Dusk holds reserves of it. |
+| `ConfidentialTransferMint` | Dusk vaults hold only public balances; confidential balances are never credited. |
+| `PermanentDelegate` | Issuer custody power: the delegate can move or burn tokens out of any Dusk vault. |
+| `Pausable` | Issuer availability power: a pause blocks every transfer that touches the mint. |
+| `DefaultAccountState` | Issuer availability power: new token accounts may start frozen until thawed. |
+| `TransferHook` | Admitted only with no hook program set. The mint is re-validated on every instruction that uses it, so if its authority later sets a program, those instructions fail until it is cleared again. |
+
+The issuer-control extensions (`PermanentDelegate`, `Pausable`,
+`DefaultAccountState`, a hook authority) and an issuer freeze authority are the
+same kind of risk and are accepted on the same terms. That matches v1's policy
+for underlying assets (including USDC). The issuer can freeze, pause, seize from
+or block a protocol reserve, collateral, or interest vault after market
+creation, blocking transfers, withdrawals, repayments, or liquidations that
+touch it, or removing its balance. Market creation does not certify that an
+issuer will keep its assets transferable. SPL Token/Token-2022 checks continue
+to enforce those controls; Dusk cannot override them. This is accepted issuer
+counterparty risk, not a remediated protocol guarantee. LP receipt mints still
+require no freeze authority.
 
 Interest-bearing and scaled-UI extensions change the token program's displayed
 amounts, not raw balances or supply. Dusk settles, prices, and measures risk in

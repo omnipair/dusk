@@ -459,3 +459,21 @@ fn a_default_frozen_state_does_not_disguise_its_issuer_control_as_an_unsupported
     let info = AccountInfo::new(&key, false, false, &mut lamports, &mut data, &owner, false, 0);
     require_supported_asset_mint(&InterfaceAccount::<Mint>::try_from(&info).unwrap()).unwrap();
 }
+
+/// The README's asset-extension table names exactly the enforced list.
+#[test]
+fn readme_asset_extension_table_matches_the_enforced_policy() {
+    let readme = include_str!("../../../README.md");
+    let start = readme.find("## Token-2022 asset extensions").unwrap();
+    let section = &readme[start..start + readme[start..].find("Interest-bearing and scaled-UI").unwrap()];
+    let documented: std::collections::BTreeSet<String> = section
+        .lines()
+        .filter(|line| line.starts_with("| `"))
+        .flat_map(|line| line.split('|').nth(1).unwrap().split(',').map(|name| name.trim().trim_matches('`').to_string()))
+        .collect();
+    let enforced: std::collections::BTreeSet<String> = crate::token::SUPPORTED_ASSET_EXTENSIONS
+        .iter()
+        .map(|extension| format!("{extension:?}"))
+        .collect();
+    assert_eq!(documented, enforced);
+}
