@@ -1226,12 +1226,15 @@ impl Market {
         self.retain_leverage_admission(position, collateral_credit, margin_potential_before, true)?;
         let closeout_value =
             self.require_position_initial_leverage_health(position, opened_slot, opened_at, collateral_fee)?;
+        // Debt shares round up, so canonical debt can exceed the borrowed
+        // principal. Report the debt the position actually owes.
+        let debt_amount = position.debt_amount(&self.debt)?;
         let equity = closeout_value
-            .checked_sub(borrowed_amount)
+            .checked_sub(debt_amount)
             .ok_or(ErrorCode::LeverageInitialMarginTooLow)?;
         Ok(LeverageOpenReceipt {
             borrowed_amount,
-            debt_amount: borrowed_amount,
+            debt_amount,
             debt_shares,
             notional,
             collateral_amount: collateral_credit,

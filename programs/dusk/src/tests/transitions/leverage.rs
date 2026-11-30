@@ -2714,3 +2714,48 @@ fn interest_can_be_repaid_in_a_swap_with_zero_starting_cash() {
         }
     }
 }
+
+#[test]
+fn open_leverage_receipt_reports_rounded_up_share_debt() {
+    let mut market = test_market(1_000_000, 1_000_000);
+    // At a 2.1 borrow index, 1,000 borrowed atoms mint ceil(1,000 / 2.1)
+    // shares whose canonical debt exceeds the principal.
+    market.debt.base_borrow_index_nad = 2_100_000_000;
+    let mut position = empty_position();
+    let quote = market.quote_leverage_swap(MarketAsset::Base, 2_000, 1).unwrap();
+    let fee_credit = full_fee_credit(&quote);
+    let receipt = market
+        .open_leverage(
+            &mut position,
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+            Pubkey::default(),
+            0,
+            MarketAsset::Base,
+            1_000,
+            20_000,
+            quote.amount_out,
+            prepared_leverage_swap(
+                &market,
+                quote,
+                SwapCashPolicy::Borrow {
+                    asset: MarketAsset::Base,
+                    amount: 1_000,
+                },
+            ),
+            fee_credit,
+            0,
+            1,
+            255,
+            0,
+            ProtocolAuctionSplit::default(),
+            LeverageCollateralFee::default(),
+        )
+        .unwrap();
+    let canonical = position.debt_amount(&market.debt).unwrap();
+    assert!(canonical > receipt.borrowed_amount);
+    assert_eq!(receipt.debt_amount, canonical);
+    assert_eq!(receipt.equity, receipt.closeout_value - canonical);
+}
