@@ -1230,6 +1230,7 @@ impl BenchmarkReferralOwnedState {
             asset_mint: Pubkey::default(),
             amount: 0,
             bump: 0,
+            share_remainder_bps: 0,
         });
         accrual.initialize(partner_key, market_key, asset_mint, accrual_bump)?;
         let state = Self {

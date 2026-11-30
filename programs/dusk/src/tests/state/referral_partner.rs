@@ -57,3 +57,21 @@ fn tiny_payments_round_down() {
     assert_eq!(quote.protocol_interest_revenue, 0);
     assert_eq!(quote.referral_amount, 0);
 }
+
+#[test]
+fn split_repayments_keep_the_fractional_referral_share() {
+    // At a 50% share, one payment with two atoms of protocol revenue owes the
+    // partner one atom. Two one-atom payments must owe the same.
+    let mut carry = 0;
+    let first = ReferralInterestQuote::with_protocol_revenue_and_carry(1, 1, 5_000, &mut carry).unwrap();
+    let second = ReferralInterestQuote::with_protocol_revenue_and_carry(1, 1, 5_000, &mut carry).unwrap();
+    assert_eq!(first.referral_amount + second.referral_amount, 1);
+    assert_eq!(carry, 0);
+    let whole = ReferralInterestQuote::with_protocol_revenue(2, 2, Some(5_000)).unwrap();
+    assert_eq!(whole.referral_amount, 1);
+    // The share never exceeds the payment's own protocol revenue.
+    let mut carry = 9_999;
+    let zero = ReferralInterestQuote::with_protocol_revenue_and_carry(0, 0, 5_000, &mut carry).unwrap();
+    assert_eq!(zero.referral_amount, 0);
+    assert_eq!(carry, 9_999);
+}

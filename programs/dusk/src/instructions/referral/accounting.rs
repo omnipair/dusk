@@ -157,10 +157,11 @@ pub fn accrue_referral_interest_with_protocol<'info>(
     );
     validate_partner_and_accrual(partner, accrual, market, asset_mint.key())?;
 
-    let quote = ReferralInterestQuote::with_protocol_revenue(
+    let quote = ReferralInterestQuote::with_protocol_revenue_and_carry(
         interest_paid,
         protocol_interest_revenue,
-        Some(interest_share_bps),
+        interest_share_bps,
+        &mut accrual.share_remainder_bps,
     )?;
     if quote.referral_amount > 0 {
         accrual.accrue(quote.referral_amount)?;

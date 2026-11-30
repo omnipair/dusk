@@ -11,6 +11,9 @@ pub struct ReferralAccrual {
     pub asset_mint: Pubkey,
     pub amount: u64,
     pub bump: u8,
+    /// Sub-atom referral share carried between payments, in units of
+    /// 1/10,000 atom, so splitting a repayment cannot floor it away.
+    pub share_remainder_bps: u16,
 }
 
 impl ReferralAccrual {
@@ -23,6 +26,7 @@ impl ReferralAccrual {
         self.asset_mint = asset_mint;
         self.amount = 0;
         self.bump = bump;
+        self.share_remainder_bps = 0;
         Ok(())
     }
 
