@@ -266,6 +266,12 @@ impl Market {
                     p.set_liquidation_cf_bps(asset, 0);
                     p.clear_referral_binding(asset);
                 }
+                // Liquidated public principal frees the daily borrow capacity
+                // exactly as an ordinary repayment does; every liquidation
+                // route reduces position debt here.
+                self.side_mut(asset)
+                    .daily_borrow_bucket
+                    .record_repayment(allocation.principal);
             }
             LiquidationPositionMut::Leverage(p) => {
                 self.reduce_leverage_collateral(p, collateral_debit)?;

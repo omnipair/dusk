@@ -562,3 +562,26 @@ fn full_external_recovery_writes_off_all_unrecovered_principal_and_cancels_inter
         market.assert_market_invariants().unwrap();
     }
 }
+
+#[test]
+fn liquidated_public_principal_frees_daily_borrow_capacity() {
+    let mut market = test_market(5_000_000, 5_000_000);
+    let mut position = crate::state::BorrowPosition {
+        fixed_base_shares: 1_000,
+        fixed_base_principal: 1_000,
+        quote_collateral: 800,
+        base_liquidation_cf_bps: 9_000,
+        ..Default::default()
+    };
+    market.debt.fixed_base_shares = 1_000;
+    market.debt.fixed_base_principal = 1_000;
+    market.base_side.reserves.cash_reserve -= 1_000;
+    market.base_side.daily_borrow_bucket.borrowed_bucket = 1_500;
+    let allocation = market
+        .liquidation_debt_allocation(&LiquidationPositionRef::Borrow(&position), MarketAsset::Base, 1_000)
+        .unwrap();
+    market
+        .settle_flash_recovery(&mut LiquidationPositionMut::Borrow(&mut position), MarketAsset::Base, allocation, 800, 1_000, true, 1)
+        .unwrap();
+    assert_eq!(market.base_side.daily_borrow_bucket.borrowed_bucket, 500);
+}
