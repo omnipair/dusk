@@ -7,18 +7,23 @@ fn full_close_certificate_never_overrides_a_useful_integer_partial() {
     let mut certified = 0;
     let mut useful = 0;
     let mut emergency_certified = 0;
+    // The liquidation fee rounds up, so on 100-atom positions no partial
+    // fill improves health and every eligible case certifies a full close.
+    // The 100x grid keeps the useful-partial branch covered.
+    for scale in [1_u64, 100] {
     for (swap_bps, token_bps, fee_mode) in [(0, 0, 0), (300, 0, 0), (300, 0, 1), (300, 0, 2), (100, 100, 0)] {
     let fee = LeverageCollateralFee::new((token_bps > 0).then_some(TransferFee {
         epoch: 0.into(), maximum_fee: 1_u64.into(), transfer_fee_basis_points: (token_bps as u16).into(),
     }));
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
-        for reference in [100, 10_000] {
+        for reference in [100 * scale, 10_000 * scale] {
             for debt in 94..=99 {
-                let market_template = test_market(50_000, 50_000);
+                let debt = debt * scale;
+                let market_template = test_market(50_000 * scale, 50_000 * scale);
                 let mut market = market_template;
                 market.config.swap_fee_bps = swap_bps;
                 market.config.amm.swap_fee_collect_mode = fee_mode;
-                let mut position = seeded_position(&mut market, asset, debt, 100);
+                let mut position = seeded_position(&mut market, asset, debt, 100 * scale);
                 position.margin_terms.reference_collateral = reference;
                 let p = LiquidationPositionRef::Leverage(&position);
                 let health = market.flash_liquidation_health(&p, asset, fee).unwrap();
@@ -26,7 +31,7 @@ fn full_close_certificate_never_overrides_a_useful_integer_partial() {
                 let proof = market.proves_partial_bound(&p, asset, fee, fee, fee, 120, 0, None, &mut None, &mut Default::default()).unwrap();
                 let mut found = false;
                 let mut found_recovery = false;
-                for size in 1..100 {
+                for size in (1..100).map(|size| size * scale) {
                     if let Ok(q) = market.quote_flash_liquidation(&p, asset, size, false, fee, fee, fee, 120, 0) {
                         assert!(health.improves(q.health_after).unwrap());
                         found = true;
@@ -37,7 +42,7 @@ fn full_close_certificate_never_overrides_a_useful_integer_partial() {
                         found_recovery |= prepared.quote.health_after.recovered().unwrap();
                     }
                 }
-                if market.clone().prepare_emergency_liquidation(&p, asset, 100, true, fee, fee, fee, 120, 0, 0).is_ok() {
+                if market.clone().prepare_emergency_liquidation(&p, asset, 100 * scale, true, fee, fee, fee, 120, 0, 0).is_ok() {
                     emergency_certified += 1;
                     assert!(!found_recovery, "full AMM sale bypassed recovery: {asset:?}, reference {reference}, debt {debt}");
                 }
@@ -45,6 +50,7 @@ fn full_close_certificate_never_overrides_a_useful_integer_partial() {
                 if found { useful += 1; assert!(!proof); }
             }
         }
+    }
     }
     }
     assert!(certified > 0);
@@ -112,7 +118,7 @@ fn emergency_partial_improves_health_after_reward_and_charge() {
             0, 0, 0).unwrap();
         let q = prepared.quote;
         assert!(q.health_before.improves(q.health_after).unwrap());
-        assert_eq!(q.fee.total, q.repayment * 3 / 100);
+        assert_eq!(q.fee.total, (q.repayment * 3).div_ceil(100));
         assert_eq!(q.loss.principal_written_off, 0);
         assert_eq!(q.swap_output, q.repayment + q.reward_debit + q.fee.total + q.owner_debit);
         market.apply_emergency_liquidation(&mut LiquidationPositionMut::Leverage(&mut position), asset, &mut prepared, 0, 0, ProtocolAuctionSplit::default()).unwrap();

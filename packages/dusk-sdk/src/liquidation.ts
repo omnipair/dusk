@@ -66,7 +66,8 @@ export function liquidationIncentives(input: LiquidationHealthInput) {
 /** Net fee atoms. Physical transfer-fee gross-ups are additional, separate costs. */
 export function liquidationFeeAllocation(netDebtRepaid: bigint, surplusCap = U64_MAX) {
   for (const [name, value] of Object.entries({ netDebtRepaid, surplusCap })) amount(value, name);
-  const total = min(netDebtRepaid * 300n / BPS, surplusCap);
+  // Rounds up like the program, so split fills cannot avoid the fee.
+  const total = min((netDebtRepaid * 300n + BPS - 1n) / BPS, surplusCap);
   const protocol = total * BigInt(LIQUIDATION_POLICY.protocolFeeShareBps) / BPS;
   return { total, protocol, junior: total - protocol };
 }
