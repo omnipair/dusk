@@ -16470,6 +16470,15 @@ export type Dusk = {
           {
             "name": "quotePublicInterestRemainderQ64",
             "type": "u64"
+          },
+          {
+            "name": "writeOffRecoveryExempt",
+            "docs": [
+              "Funding gap, in borrowed atoms, opened by an external write-off that",
+              "did not rebuild this vault. It earns no swap recovery bonus; the next",
+              "swap that rebuilds the vault clears it."
+            ],
+            "type": "u64"
           }
         ]
       }

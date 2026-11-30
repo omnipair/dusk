@@ -4197,6 +4197,15 @@
           {
             "name": "quote_public_interest_remainder_q64",
             "type": "u64"
+          },
+          {
+            "name": "write_off_recovery_exempt",
+            "docs": [
+              "Funding gap, in borrowed atoms, opened by an external write-off that",
+              "did not rebuild this vault. It earns no swap recovery bonus; the next",
+              "swap that rebuilds the vault clears it."
+            ],
+            "type": "u64"
           }
         ]
       }

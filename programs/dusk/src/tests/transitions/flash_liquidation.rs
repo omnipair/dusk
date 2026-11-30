@@ -585,3 +585,20 @@ fn liquidated_public_principal_frees_daily_borrow_capacity() {
         .unwrap();
     assert_eq!(market.base_side.daily_borrow_bucket.borrowed_bucket, 500);
 }
+
+#[test]
+fn external_write_off_gap_earns_no_swap_recovery_bonus() {
+    for asset in [MarketAsset::Base, MarketAsset::Quote] {
+        let mut market = active_concentrated_hlp_market();
+        let mut position = seeded_position(&mut market, asset, 100_000, 50_000);
+        let fee = LeverageCollateralFee::default();
+        let q = market.quote_flash_liquidation(&LiquidationPositionRef::Leverage(&position), asset, 0, true,
+            fee, fee, fee, 0, 1).unwrap();
+        let allocation = market.liquidation_debt_allocation(&LiquidationPositionRef::Leverage(&position), asset, position.debt_shares).unwrap();
+        let (loss, _) = market.settle_flash_recovery(&mut LiquidationPositionMut::Leverage(&mut position), asset, allocation, q.collateral_debit, q.repayment, true, 1).unwrap();
+        assert!(loss.principal_written_off > 0);
+        // The vault borrowing the written-off asset lost srLP claim, not debt.
+        let vault = if asset == MarketAsset::Base { market.quote_hlp_vault } else { market.base_hlp_vault };
+        assert!(vault.write_off_recovery_exempt > 0, "{asset:?}");
+    }
+}

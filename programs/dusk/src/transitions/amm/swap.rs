@@ -284,6 +284,16 @@ impl PreparedSwap {
         // what it can and the rest stays in LP principal.
         let (base_rebalance, quote_rebalance) =
             transition.consume(market, crate::transitions::ProtocolCash::IfCashAllows)?;
+        // The transition rebuilt every unfrozen vault, closing any gap a prior
+        // external write-off left.
+        for target in [MarketAsset::Base, MarketAsset::Quote] {
+            if !market.hlp_frozen(target) {
+                match target {
+                    MarketAsset::Base => market.base_hlp_vault.write_off_recovery_exempt = 0,
+                    MarketAsset::Quote => market.quote_hlp_vault.write_off_recovery_exempt = 0,
+                }
+            }
+        }
         if inventory.is_some() {
             require!(prepared_cache.is_none(), ErrorCode::BrokenInvariant);
             // Reference pricing can change real invariant depth even without

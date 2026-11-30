@@ -658,6 +658,10 @@ pub struct HlpVault {
     /// vault's pro-rata share into ordinary srLP.
     pub base_public_interest_remainder_q64: u64,
     pub quote_public_interest_remainder_q64: u64,
+    /// Funding gap, in borrowed atoms, opened by an external write-off that
+    /// did not rebuild this vault. It earns no swap recovery bonus; the next
+    /// swap that rebuilds the vault clears it.
+    pub write_off_recovery_exempt: u64,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]

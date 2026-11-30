@@ -583,6 +583,9 @@ const acceptedOneUseHelpers = new Map([
       // A solvent wind-down's in-kind remainder runs in its own SBF frame so
       // the terminal waterfall's frame stays under the 4 KB limit.
       "return_wind_down_remainder",
+      // The write-off boundary records the gap it opens through the vault's
+      // private claim definition; tested natively without a full swap.
+      "exempt_write_off_recovery_gaps",
     ]),
   ],
   [

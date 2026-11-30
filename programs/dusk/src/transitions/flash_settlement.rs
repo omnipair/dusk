@@ -206,6 +206,9 @@ impl Market {
             self.settle_public_debt(asset, cash_repaid, loss.interest_paid, allocation.debt)?;
         self.apply_liquidation_position(position, asset, allocation, collateral_debit, full)?;
         if pool_loss > 0 {
+            // No hLP is rebuilt here; keep the gap this loss opens out of the
+            // next swap's recovery bonus.
+            crate::transitions::liquidity::exempt_write_off_recovery_gaps(self)?;
             self.finalize_amm_socialized_loss_and_observe_risk(slot, inventory_before)?;
         } else {
             self.finalize_debt_repayment(slot, before_curve)?;

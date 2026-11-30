@@ -16464,6 +16464,15 @@
           {
             "name": "quote_public_interest_remainder_q64",
             "type": "u64"
+          },
+          {
+            "name": "write_off_recovery_exempt",
+            "docs": [
+              "Funding gap, in borrowed atoms, opened by an external write-off that",
+              "did not rebuild this vault. It earns no swap recovery bonus; the next",
+              "swap that rebuilds the vault clears it."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -16725,8 +16734,8 @@
         "",
         "With `C = cash_reserve + flash_receivable`, `D` borrower principal,",
         "`I = public_recognized + funding_recognized`, `Q = credited`,",
-        "`Pu = protocol_unpaid` and `\u0394 = deficit`, every instruction preserves",
-        "`C + D + I + \u0394 = curve_reserve + Q + Pu`."
+        "`Pu = protocol_unpaid` and `Δ = deficit`, every instruction preserves",
+        "`C + D + I + Δ = curve_reserve + Q + Pu`."
       ],
       "type": {
         "kind": "struct",
