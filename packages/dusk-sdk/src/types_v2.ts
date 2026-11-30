@@ -22829,6 +22829,17 @@ export type Dusk = {
       "value": "50"
     },
     {
+      "name": "juniorEntryFeeBps",
+      "docs": [
+        "Fee on converting senior srLP into existing junior capital. Liquidation",
+        "coverage credits junior as a lump sum, so a just-in-time entrant would",
+        "otherwise share revenue from risk incumbents carried. The fee stays as",
+        "junior backing for incumbent receipts."
+      ],
+      "type": "u16",
+      "value": "50"
+    },
+    {
       "name": "juniorMaxNoticeSlots",
       "docs": [
         "Maximum junior notice; operator changes wait this plus one protocol day."

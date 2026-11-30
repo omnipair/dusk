@@ -81,6 +81,12 @@ pub const MIN_JUNIOR_INCOME_SHARE_BPS: u16 = 1_000;
 pub const MAX_JUNIOR_INCOME_SHARE_BPS: u16 = 9_000;
 #[constant]
 pub const JUNIOR_EXIT_FEE_BPS: u16 = 50;
+/// Fee on converting senior srLP into existing junior capital. Liquidation
+/// coverage credits junior as a lump sum, so a just-in-time entrant would
+/// otherwise share revenue from risk incumbents carried. The fee stays as
+/// junior backing for incumbent receipts.
+#[constant]
+pub const JUNIOR_ENTRY_FEE_BPS: u16 = 50;
 #[constant]
 pub const LIQUIDATION_FEE_BPS: u16 = 300;
 

@@ -13,6 +13,12 @@ creation and liquidation builders do not derive or accept insurance accounts.
 The market account uses layout 13; the parameter ABI has seven families and no
 insurance update variant.
 
+Entering existing junior capital charges a fixed **50 bps**, rounded up, in
+receipt units: the entrant's senior shares back fewer receipts and the
+difference stays with incumbent receipts. Liquidation coverage is credited to
+junior as a lump sum, so the fee keeps a just-in-time entrant from taking that
+revenue for free. The first entrant of a generation pays nothing.
+
 Each fresh junior exit request charges a fixed **50 bps** in receipt units.
 Cancellation is allowed during notice and returns the remaining receipts to
 junior without refunding the fee. To change the amount or restart an expired
