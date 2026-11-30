@@ -302,10 +302,7 @@ impl Market {
             .ok_or(ErrorCode::InvariantOverflow)?;
         let curve_depth_nad = self.recognized_oracle_depth(curve_depth_nad)?;
         // NAD² fits u64, so the exact reciprocal avoids a costly wide divide.
-        let quote_price_nad = NAD
-            .checked_mul(NAD)
-            .and_then(|value| value.checked_div(price_nad))
-            .ok_or(ErrorCode::MarketMathOverflow)?;
+        let quote_price_nad = quote_price_from_base_nad(price_nad)?;
         self.risk
             .refreshed(price_nad, quote_price_nad, curve_depth_nad, &self.config, current_slot)
     }
@@ -326,10 +323,7 @@ impl Market {
             ErrorCode::InsufficientLiquidity
         );
         // NAD² fits u64; keep this exact reciprocal on the swap hot path.
-        let current_quote_price_nad = NAD
-            .checked_mul(NAD)
-            .and_then(|value| value.checked_div(current_base_price_nad))
-            .ok_or(ErrorCode::MarketMathOverflow)?;
+        let current_quote_price_nad = quote_price_from_base_nad(current_base_price_nad)?;
         self.risk = self.risk.refreshed(
             current_base_price_nad,
             current_quote_price_nad,
@@ -1960,3 +1954,15 @@ mod market_interest_tests {
 
 #[cfg(test)]
 include!("../../tests/support/lending.rs");
+
+/// Quote price as the reciprocal of a base price, both in NAD. A base mark
+/// above NAD² is representable, but its floored reciprocal is zero, which
+/// risk observation rejects and which would freeze the market. Such a quote
+/// price is below one NAD unit, so it is clamped to the smallest unit.
+#[inline(always)]
+pub(crate) fn quote_price_from_base_nad(base_price_nad: u64) -> Result<u64> {
+    NAD.checked_mul(NAD)
+        .and_then(|value| value.checked_div(base_price_nad))
+        .map(|value| value.max(1))
+        .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
+}
