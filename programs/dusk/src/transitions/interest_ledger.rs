@@ -322,6 +322,10 @@ impl Market {
             .tranches
             .senior_reserve_shares(self.yield_eligible_srlp_supply()?)?;
         let vault_shares = [self.base_hlp_vault.srlp_shares, self.quote_hlp_vault.srlp_shares];
+        let mut vault_remainders = [
+            self.base_hlp_vault.public_interest_remainder_q64(asset),
+            self.quote_hlp_vault.public_interest_remainder_q64(asset),
+        ];
         let fees = &mut self.side_mut(asset).fees;
         let ledger = &mut fees.ledger;
         let protocol = split_with_fraction(
@@ -359,19 +363,14 @@ impl Market {
         let senior = fees.junior.allocate(lp, TrancheRevenueSource::BorrowInterest)?;
         // Funding interest goes to ordinary srLP and junior only; public
         // interest also credits the vault-held srLP pro rata.
+        // Each vault's sub-atom share is carried in Q64, so frequent small
+        // recognitions add up to the vault's exact pro-rata share.
         let vault_credit = if source == InterestSource::Public && senior_supply > 0 {
-            [
-                checked_u64(mul_div_u128(
-                    u128::from(senior),
-                    u128::from(vault_shares[0]),
-                    u128::from(senior_supply),
-                )?)?,
-                checked_u64(mul_div_u128(
-                    u128::from(senior),
-                    u128::from(vault_shares[1]),
-                    u128::from(senior_supply),
-                )?)?,
-            ]
+            let first =
+                pro_rata_with_carry(senior, vault_shares[0], senior_supply, &mut vault_remainders[0])?.min(senior);
+            let second = pro_rata_with_carry(senior, vault_shares[1], senior_supply, &mut vault_remainders[1])?
+                .min(senior - first);
+            [first, second]
         } else {
             [0, 0]
         };
@@ -398,6 +397,10 @@ impl Market {
             lp,
             netted: 0,
         };
+        self.base_hlp_vault
+            .set_public_interest_remainder_q64(asset, vault_remainders[0]);
+        self.quote_hlp_vault
+            .set_public_interest_remainder_q64(asset, vault_remainders[1]);
         if source == InterestSource::Public {
             // The vault borrowing `asset` first nets its credit against the
             // funding it owes in `asset`; the other vault publishes in full.
@@ -779,6 +782,18 @@ impl Market {
             .fees
             .book_protocol_interest(split, 0)
     }
+}
+
+/// `amount * shares / supply` in whole atoms, carrying the sub-atom part in
+/// `remainder_q64` across calls. `shares <= supply` is not assumed.
+fn pro_rata_with_carry(amount: u64, shares: u64, supply: u64, remainder_q64: &mut u64) -> Result<u64> {
+    require!(supply > 0, ErrorCode::BrokenInvariant);
+    let numerator = u128::from(amount) * u128::from(shares);
+    let whole = numerator / u128::from(supply);
+    let fraction_q64 = ((numerator % u128::from(supply)) << 64) / u128::from(supply);
+    let carried = fraction_q64 + u128::from(*remainder_q64);
+    *remainder_q64 = carried as u64;
+    checked_u64(whole + (carried >> 64))
 }
 
 #[cfg(test)]

@@ -16444,6 +16444,19 @@ export type Dusk = {
           {
             "name": "heldQuoteInterest",
             "type": "u64"
+          },
+          {
+            "name": "basePublicInterestRemainderQ64",
+            "docs": [
+              "Sub-atom public interest owed to this vault's srLP, per asset,",
+              "carried between accruals so per-slot recognition cannot floor the",
+              "vault's pro-rata share into ordinary srLP."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "quotePublicInterestRemainderQ64",
+            "type": "u64"
           }
         ]
       }

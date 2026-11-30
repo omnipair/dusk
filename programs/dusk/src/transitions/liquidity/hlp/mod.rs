@@ -28,6 +28,20 @@ const HLP_REBALANCE_DUST_MAX_NAD: u128 = 10_000;
 const HLP_REBALANCE_DUST_NAV_DENOMINATOR: u128 = 1_000_000;
 
 impl HlpVault {
+    pub(crate) fn public_interest_remainder_q64(&self, asset: MarketAsset) -> u64 {
+        match asset {
+            MarketAsset::Base => self.base_public_interest_remainder_q64,
+            MarketAsset::Quote => self.quote_public_interest_remainder_q64,
+        }
+    }
+
+    pub(crate) fn set_public_interest_remainder_q64(&mut self, asset: MarketAsset, remainder_q64: u64) {
+        match asset {
+            MarketAsset::Base => self.base_public_interest_remainder_q64 = remainder_q64,
+            MarketAsset::Quote => self.quote_public_interest_remainder_q64 = remainder_q64,
+        }
+    }
+
     pub fn initialize(&mut self, srlp_vault: Pubkey) {
         self.srlp_vault = srlp_vault;
     }

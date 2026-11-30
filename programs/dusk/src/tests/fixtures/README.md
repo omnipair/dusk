@@ -51,9 +51,9 @@ so the authority fixture stays `vob-authority-layout18.bin`. The layout-18
 Market fixtures remain as the inputs of that step; no test reads them.
 
 The layout-23 fixtures initialize both forfeited hLP principal balances, both
-forfeited srLP balances, the junior over-burn carry and all five signed price
-EMA fractions to zero. The original balances and whole-NAD prices are
-preserved in the native replays and SDK batch.
+forfeited srLP balances, the junior over-burn carry, the hLP public-interest
+carries and all five signed price EMA fractions to zero. The original balances
+and whole-NAD prices are preserved in the native replays and SDK batch.
 
 Historical reserve, debt, price and observation inputs otherwise remain
 unchanged. These are test-data conversions, not deployed-account migrations.
@@ -67,9 +67,9 @@ unchanged. These are test-data conversions, not deployed-account migrations.
 | `hlp-entry-layout19.bin` | `e59093281c392ff5466ef0e02173b4b266f4201f9175c38e8ba11cb1b7011b1c` |
 | `vob-market-layout19.bin` | `654868b6d03cb7463a9f2e16d68800ed29718aa95745e69918f80008a95f04a7` |
 | `hlp-entry-funding-layout19.bin` | `4c82944234e92dbc8b7e5eb9b1a49791543d49b90c3f7bbffb46db04d07907df` |
-| `hlp-entry-funding-layout23.bin` | `13129bf389752401f7d629f16149b98b2c8733b593fada9055cb9a00c09a6c8b` |
-| `hlp-entry-layout23.bin` | `719df1dd51a8651d4545e4ebb2f51634218adcbcc36b2b5b44214ee656906604` |
-| `vob-market-layout23.bin` | `398acd812ea6bb7a2415124d79c267933bc821e9991340ae128dc86e2cf5e61a` |
+| `hlp-entry-funding-layout23.bin` | `c677789ee0d1f5e852ac3ab71b145473b8db4adcce261d6533466f38cfd77255` |
+| `hlp-entry-layout23.bin` | `0ad2f29428ab97d4d27922b7432654fa2f6b51ef207fd632eed9b5aa076a0fb3` |
+| `vob-market-layout23.bin` | `cee697adb68000796429aa78460703ba7d35849149ecb488149c2fa17a4d89e6` |
 
 ## Indexed-funding hLP entry snapshot
 

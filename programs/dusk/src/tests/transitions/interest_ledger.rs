@@ -741,3 +741,19 @@ fn split_carries_conserve_every_accrued_atom() {
     assert!(operator + 1 >= (gross - protocol) * 3 / 10);
 }
 
+
+#[test]
+fn per_slot_vault_interest_carries_its_sub_atom_share() {
+    // A vault holding 30% of senior shares, credited one atom at a time:
+    // flooring each credit used to give it nothing.
+    let mut remainder = 0;
+    let credited: u64 = (0..1_000)
+        .map(|_| pro_rata_with_carry(1, 300, 1_000, &mut remainder).unwrap())
+        .sum();
+    // Q64 truncation can leave the last atom pending.
+    assert!((299..=300).contains(&credited), "credited {credited}");
+    // Whole-atom shares are unchanged.
+    let mut fresh = 0;
+    assert_eq!(pro_rata_with_carry(1_000, 300, 1_000, &mut fresh).unwrap(), 300);
+    assert_eq!(fresh, 0);
+}

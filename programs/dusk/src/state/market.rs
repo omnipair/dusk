@@ -653,6 +653,11 @@ pub struct HlpVault {
     /// recovery that unfreezes the vault publishes it to the holders.
     pub held_base_interest: u64,
     pub held_quote_interest: u64,
+    /// Sub-atom public interest owed to this vault's srLP, per asset,
+    /// carried between accruals so per-slot recognition cannot floor the
+    /// vault's pro-rata share into ordinary srLP.
+    pub base_public_interest_remainder_q64: u64,
+    pub quote_public_interest_remainder_q64: u64,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]

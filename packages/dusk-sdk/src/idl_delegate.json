@@ -4184,6 +4184,19 @@
           {
             "name": "held_quote_interest",
             "type": "u64"
+          },
+          {
+            "name": "base_public_interest_remainder_q64",
+            "docs": [
+              "Sub-atom public interest owed to this vault's srLP, per asset,",
+              "carried between accruals so per-slot recognition cannot floor the",
+              "vault's pro-rata share into ordinary srLP."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "quote_public_interest_remainder_q64",
+            "type": "u64"
           }
         ]
       }
