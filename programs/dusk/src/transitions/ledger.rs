@@ -1,6 +1,8 @@
 use anchor_lang::prelude::*;
 
-use crate::transitions::{lending::total_cash_backed_borrowed, revenue::split_protocol_auction_fee, SwapFeeBreakdown};
+use crate::transitions::{
+    lending::total_cash_backed_borrowed, revenue::split_protocol_auction_fee_balanced, SwapFeeBreakdown,
+};
 use crate::{errors::ErrorCode, math::*, state::*};
 
 impl ReserveShares {
@@ -117,7 +119,12 @@ impl MarketSide {
         protocol: u64,
         split: ProtocolAuctionSplit,
     ) -> Result<()> {
-        let (fee, buyback) = split_protocol_auction_fee(protocol, &split)?;
+        let (fee, buyback) = split_protocol_auction_fee_balanced(
+            protocol,
+            &split,
+            self.fees.interest_protocol_fee_liability,
+            self.fees.interest_buyback_fee_liability,
+        )?;
         self.fees.interest_protocol_fee_liability = self
             .fees
             .interest_protocol_fee_liability
@@ -259,8 +266,12 @@ impl MarketSide {
             .checked_add(claimable_dynamic_surcharge)
             .ok_or(ErrorCode::MarketMathOverflow)?;
         let claimable_fee_credit = protocol_fee.checked_add(lp_fee).ok_or(ErrorCode::MarketMathOverflow)?;
-        let (fee_auction_amount, buyback_auction_amount) =
-            split_protocol_auction_fee(protocol_fee, &protocol_auction_split)?;
+        let (fee_auction_amount, buyback_auction_amount) = split_protocol_auction_fee_balanced(
+            protocol_fee,
+            &protocol_auction_split,
+            self.fees.swap_protocol_fee_liability,
+            self.fees.swap_buyback_fee_liability,
+        )?;
         self.fees.swap_fee_custody_balance = self
             .fees
             .swap_fee_custody_balance
