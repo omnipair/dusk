@@ -308,7 +308,12 @@ impl MarketSide {
     }
 
     pub fn carry_forward_swap_fees(&mut self) -> Result<()> {
-        self.carry_forward_swap_fees_with_supply(self.shares.srlp_supply)
+        let eligible = self
+            .shares
+            .srlp_supply
+            .checked_sub(self.shares.forfeited_srlp_supply)
+            .ok_or(ErrorCode::SupplyUnderflow)?;
+        self.carry_forward_swap_fees_with_supply(eligible)
     }
 
     pub fn carry_forward_swap_fees_with_supply(&mut self, supply: u64) -> Result<()> {

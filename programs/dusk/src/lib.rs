@@ -255,6 +255,7 @@ pub mod dusk {
         args: AddLiquidityArgs,
     ) -> Result<()> {
         ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
+        ctx.accounts.reconcile_direct_srlp_burns()?;
         ctx.accounts.update_and_validate(&args)?;
         ledger_checked!(ctx, market, AddLiquidity::handle_add_liquidity(ctx, args))
     }
@@ -281,6 +282,7 @@ pub mod dusk {
         args: RemoveLiquidityArgs,
     ) -> Result<()> {
         ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
+        ctx.accounts.reconcile_direct_srlp_burns()?;
         ctx.accounts.update_and_validate(&args)?;
         ledger_checked!(ctx, market, RemoveLiquidity::handle_remove_liquidity(ctx, args))
     }

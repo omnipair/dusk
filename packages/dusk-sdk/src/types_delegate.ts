@@ -5703,6 +5703,16 @@ export type LeverageDelegate = {
           {
             "name": "srlpSupply",
             "type": "u64"
+          },
+          {
+            "name": "forfeitedSrlpSupply",
+            "docs": [
+              "srLP units burned directly through Token-2022 instead of through",
+              "`remove_liquidity`. Their principal is forfeited and stays in",
+              "`srlp_supply`, like `MIN_LIQUIDITY`, but they are excluded from the",
+              "swap-fee and interest denominators so no new yield accrues to them."
+            ],
+            "type": "u64"
           }
         ]
       }

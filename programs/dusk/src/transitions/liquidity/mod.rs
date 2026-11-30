@@ -299,6 +299,50 @@ impl Market {
         })
     }
 
+    /// srLP supply that earns swap fees and interest: total supply less
+    /// directly burned (forfeited) units.
+    pub(crate) fn yield_eligible_srlp_supply(&self) -> Result<u64> {
+        self.base_side
+            .shares
+            .srlp_supply
+            .checked_sub(self.base_side.shares.forfeited_srlp_supply)
+            .ok_or_else(|| ErrorCode::SupplyUnderflow.into())
+    }
+
+    /// Recognize srLP burned directly through Token-2022. Every Dusk path
+    /// keeps `srlp_supply == live mint supply + MIN_LIQUIDITY + junior
+    /// reserve shares + forfeited units` between instructions, so a smaller
+    /// live supply identifies a direct burn. The burned principal is
+    /// forfeited and stays in `srlp_supply`; only future yield stops
+    /// accruing to it. Indexes are carried forward over the old denominator
+    /// first, so growth booked before this call is not reassigned. A live
+    /// supply above the identity is never treated as a burn.
+    pub(crate) fn reconcile_live_srlp_supply(&mut self, live_mint_supply: u64) -> Result<()> {
+        let supply = self.base_side.shares.srlp_supply;
+        if supply == 0 {
+            return Ok(());
+        }
+        let accounted = live_mint_supply
+            .checked_add(MIN_LIQUIDITY)
+            .and_then(|value| value.checked_add(self.tranches.junior_reserve_shares))
+            .and_then(|value| value.checked_add(self.base_side.shares.forfeited_srlp_supply))
+            .ok_or(ErrorCode::SupplyOverflow)?;
+        if supply <= accounted {
+            return Ok(());
+        }
+        let burned = supply - accounted;
+        self.base_side.carry_forward_swap_fees()?;
+        self.quote_side.carry_forward_swap_fees()?;
+        for side in [&mut self.base_side, &mut self.quote_side] {
+            side.shares.forfeited_srlp_supply = side
+                .shares
+                .forfeited_srlp_supply
+                .checked_add(burned)
+                .ok_or(ErrorCode::SupplyOverflow)?;
+        }
+        Ok(())
+    }
+
     pub fn remove_liquidity(&mut self, srlp_amount: u64) -> Result<RemoveLiquidityReceipt> {
         let supply_before = self.base_side.shares.srlp_supply;
         require!(srlp_amount > 0, ErrorCode::AmountZero);
@@ -341,9 +385,7 @@ impl Market {
         // srLP interest lane, discard its sub-atom carry so a later srLP
         // cohort cannot inherit a fraction left by the prior cohort.
         let ordinary_supply = self
-            .base_side
-            .shares
-            .srlp_supply
+            .yield_eligible_srlp_supply()?
             .saturating_sub(self.tranches.junior_reserve_shares)
             .saturating_sub(self.base_hlp_vault.srlp_shares)
             .saturating_sub(self.quote_hlp_vault.srlp_shares);
@@ -473,4 +515,9 @@ pub struct RemoveLiquidityReceipt {
     pub base_amount_out: u64,
     pub quote_amount_out: u64,
     pub srlp_supply: u64,
+}
+
+#[cfg(test)]
+mod direct_srlp_burn_tests {
+    include!("../../tests/transitions/srlp_direct_burn.rs");
 }
