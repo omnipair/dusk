@@ -2350,7 +2350,7 @@ fn output_denominated_dynamic_fee(
     config: DynamicFeeConfig,
 ) -> Result<DynamicFeeQuote> {
     let hard_total_budget = hard_total_fee_budget_floor(gross_amount_out);
-    let base_fee_amount = gross_fee_budget_floor(gross_amount_out, base_fee_bps)?;
+    let base_fee_amount = base_fee_amount_ceil(gross_amount_out, base_fee_bps)?;
     let after_base = gross_amount_out
         .checked_sub(base_fee_amount)
         .ok_or(ErrorCode::FeeMathOverflow)?;
@@ -2653,7 +2653,7 @@ impl Market {
             config.volatility_half_life_ms,
         )?;
         let hard_total_budget = hard_total_fee_budget_floor(reserve_credit);
-        let base_fee_amount = gross_fee_budget_floor(reserve_credit, config.base_fee_bps)?;
+        let base_fee_amount = base_fee_amount_ceil(reserve_credit, config.base_fee_bps)?;
         let after_base = reserve_credit
             .checked_sub(base_fee_amount)
             .ok_or(ErrorCode::FeeMathOverflow)?;

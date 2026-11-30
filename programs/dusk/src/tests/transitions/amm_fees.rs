@@ -590,3 +590,23 @@ fn huberized_raw_state_is_marginally_capped_and_telescopes() {
     assert!(!whole.1 && !first.1 && !second.1);
     assert_eq!(whole.0, first.0 + second.0);
 }
+
+#[test]
+fn split_child_swaps_still_pay_the_base_fee() {
+    let mut config = default_config();
+    config.base_fee_bps = 30;
+    config.divergence_fee_share_cap_bps = 0;
+    config.volatility_fee_share_cap_bps = 0;
+    config.divergence_coefficient_nad = 0;
+    config.volatility_coefficient_nad = 0;
+    let fee = |gross| {
+        quote_dynamic_fee(config, pre(price(100), 0, 0), path(gross, price(100), price(100), 0, 0))
+            .unwrap()
+            .base_fee_amount
+    };
+    // One 3,000-atom swap pays 9; flooring let 100 children of 30 pay 0.
+    assert_eq!(fee(3_000), 9);
+    assert!((0..100).map(|_| fee(30)).sum::<u64>() >= fee(3_000));
+    // A one-atom swap stays executable inside the half-of-gross budget.
+    assert_eq!(fee(1), 0);
+}

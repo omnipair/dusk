@@ -2012,7 +2012,7 @@ fn high_decimal_launch_fee_buckets_keep_nine_decimal_config_units() {
                     crate::transitions::amm::DynamicFeePreState::default(),
                 )
                 .unwrap();
-            let expected_fee = (u128::from(input) * u128::from(fee_bps) / u128::from(BPS_DENOMINATOR)) as u64;
+            let expected_fee = (u128::from(input) * u128::from(fee_bps)).div_ceil(u128::from(BPS_DENOMINATOR)) as u64;
             assert_eq!(
                 quote.amount_in_for_quote,
                 input - expected_fee,
