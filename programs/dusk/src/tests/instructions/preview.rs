@@ -1642,8 +1642,10 @@ fn exhausted_hlp_waterfall_cancels_unpaid_interest_and_keeps_zero_value_receipts
         .saturating_sub(market.base_hlp_vault.debt_principal)
         .min(market.quote_side.reserves.cash_reserve);
     let principal = market.base_hlp_vault.debt_principal;
-    let receipt = plan.consume(&mut market, 0).unwrap();
-    assert_eq!(receipt.socialized_loss, 0);
+    // Recovery covers principal; only canceled interest and the unfunded
+    // bounty reach the waterfall.
+    let receipt = plan.consume(&mut market, u64::MAX).unwrap();
+    assert!(receipt.socialized_loss <= receipt.interest_canceled + receipt.caller_bounty);
     assert_eq!(receipt.interest_canceled, actual_debt - principal - expected_interest);
     assert_eq!(receipt.debt_closed, actual_debt);
     assert_eq!(receipt.srlp_burn_amount, vault_shares);

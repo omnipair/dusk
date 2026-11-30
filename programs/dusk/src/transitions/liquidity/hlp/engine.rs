@@ -563,10 +563,10 @@ impl HlpTerminalWaterfallPlan {
             self.debt,
             self.reference_recovery_in_borrowed,
         )?;
-        let socialized_loss = loss.principal_written_off;
+        // Principal alone fails fast; the full debit is checked below.
         require_gte!(
             max_socialized_loss,
-            socialized_loss,
+            loss.principal_written_off,
             ErrorCode::LiquidationSocializationExceeded
         );
         let borrowed_asset = self.target_asset.opposite();
@@ -631,13 +631,19 @@ impl HlpTerminalWaterfallPlan {
         // remainder pays the caller bounty, and the rest goes back to them.
         let holders_bounty = caller_bounty.min(loss.surplus);
         self.return_wind_down_remainder(market, loss.surplus - holders_bounty)?;
-        market.absorb_funded_credit_loss(
-            borrowed_asset,
-            socialized_loss
-                .checked_add(settlement.lp_loss)
-                .and_then(|value| value.checked_add(caller_bounty - holders_bounty))
-                .ok_or(ErrorCode::MarketMathOverflow)?,
-        )?;
+        // The cap bounds the whole waterfall debit: principal, the LP share of
+        // canceled interest and any bounty the holders' remainder left unpaid.
+        let socialized_loss = loss
+            .principal_written_off
+            .checked_add(settlement.lp_loss)
+            .and_then(|value| value.checked_add(caller_bounty - holders_bounty))
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        require_gte!(
+            max_socialized_loss,
+            socialized_loss,
+            ErrorCode::LiquidationSocializationExceeded
+        );
+        market.absorb_funded_credit_loss(borrowed_asset, socialized_loss)?;
         market.exclude_hlp_funding_payment_from_pricing(borrowed_asset, interest_paid)?;
         market.rebase_concentrated_curve_after_terminal_hlp_loss(inventory_before)?;
         market.assert_virtual_reserve_invariant(MarketAsset::Base)?;

@@ -4,6 +4,7 @@ import { ComputeBudgetProgram, PublicKey, SystemProgram, SYSVAR_INSTRUCTIONS_PUB
 import { address, type AddressLike } from "./address.js";
 import { deriveFutarchyAuthorityAddress } from "./constants.js";
 import { DuskGet } from "./get.js";
+import { hlpFundingInterest } from "./interest-accounting.js";
 import { integerBN, type IntegerLike } from "./parameters.js";
 import { previewReturnDataBytes } from "./preview.js";
 import { tokenProgramForMint } from "./referral.js";
@@ -43,12 +44,13 @@ interface HlpFlashBaseParams extends HlpRecoveryParams {
 }
 
 /**
- * Bounds the principal a full (terminal) settlement writes off; a partial
- * rescue writes off none. There is no default. Pass `maxSocializedLoss`, or
- * pass the reviewed `quote` from `preview` to cap the loss at that quote's
- * write-off: zero for a partial quote, otherwise the vault's debt principal
- * (read when the plan is built) less the quote's recovery,
- * `borrowedClaim + reserveCredit`. A passed `quote` also replaces the
+ * Bounds the capital a full (terminal) settlement writes off: principal plus
+ * the LP share of canceled funding interest; a partial rescue writes off
+ * none. There is no default. Pass `maxSocializedLoss`, or pass the reviewed
+ * `quote` from `preview` to cap the loss at that quote's write-off: zero for
+ * a partial quote, otherwise the vault's debt principal (read when the plan is
+ * built) less the quote's recovery, `borrowedClaim + reserveCredit`, plus the
+ * vault's funding interest with 1% headroom for accrual. A passed `quote` also replaces the
  * builder's own preview, so the payment and collateral bounds and the route
  * context come from it.
  */
@@ -182,7 +184,7 @@ export class DuskHlpLiquidations {
     if (quote.full && !params.allowFull) throw new Error("This vault needs full recovery; set allowFull explicitly");
     const maxSocializedLoss = params.maxSocializedLoss !== undefined
       ? integerBN(params.maxSocializedLoss, "maxSocializedLoss")
-      : integerBN(quotedPrincipalLoss(quote, r.target === 0 ? r.state.baseHlpVault : r.state.quoteHlpVault), "maxSocializedLoss");
+      : integerBN(quotedTerminalLoss(quote, r.state, r.target), "maxSocializedLoss");
     const exit = params.exit ? await this.exitInstruction(r, params.exit, quote.full) : undefined;
     const [session] = PublicKey.findProgramAddressSync([Buffer.from("hlp-flash-session"), r.market.toBuffer(), Buffer.from([r.target])], this.program.programId);
     const [repaymentVault] = PublicKey.findProgramAddressSync([Buffer.from("hlp-flash-payment"), session.toBuffer()], this.program.programId);
@@ -225,12 +227,16 @@ export class DuskHlpLiquidations {
   }
 }
 
-/** Principal a full settlement of `quote` writes off. The program measures the
- * recovery against min(debt principal, debt), so the debt principal alone is
- * the larger bound. A partial rescue writes off none. */
-function quotedPrincipalLoss(quote: HlpFlashQuote, vault: { debtPrincipal: { toString(): string } }): bigint {
+/** Capital a full settlement of `quote` can write off. The program measures
+ * the recovery against min(debt principal, debt), so the debt principal alone
+ * bounds the principal loss; at most all funding interest is canceled on top,
+ * and its LP share joins the loss. A partial rescue writes off none. */
+function quotedTerminalLoss(quote: HlpFlashQuote, state: Parameters<typeof hlpFundingInterest>[0], target: number): bigint {
   if (!quote.full) return 0n;
+  const vault = target === 0 ? state.baseHlpVault : state.quoteHlpVault;
   const recovery = BigInt(quote.borrowedClaim.toString()) + BigInt(quote.reserveCredit.toString());
   const principal = BigInt(vault.debtPrincipal.toString());
-  return principal > recovery ? principal - recovery : 0n;
+  // The base-target vault owes quote funding and the quote-target vault owes base.
+  const interest = hlpFundingInterest(state, target === 0 ? "quote" : "base");
+  return (principal > recovery ? principal - recovery : 0n) + interest + (interest + 99n) / 100n;
 }
