@@ -64,6 +64,51 @@ enum Shape {
 
 const SHAPES: [Shape; 4] = [Shape::Cpmm, Shape::Moderate, Shape::TailFloor, Shape::Stable];
 
+#[test]
+fn recovered_price_gives_same_liquidation_eligibility_across_refresh_schedules() {
+    use crate::{constants::TARGET_MS_PER_SLOT, transitions::flash_liquidation::LiquidationPositionRef};
+
+    let mut market = seeded_market(PAIRS[0], 1e8, Shape::Cpmm).unwrap();
+    market.config.ema_half_life_ms = 300_000;
+    market.update_at_slot(1).unwrap();
+    assert_eq!(market.risk.cached_spot_quote_price_nad, 10_000);
+    let mut position = BorrowPosition::default();
+    position.clear_liquidation_auction();
+    market
+        .deposit_collateral(&mut position, MarketAsset::Quote, 10_000_000_000)
+        .unwrap();
+    let capacity = market
+        .position_capacity_quote(&position, MarketAsset::Quote, None, true, 0, Default::default())
+        .unwrap();
+    market
+        .borrow(&mut position, MarketAsset::Base, capacity.max_borrow_amount.unwrap(), 0, 1)
+        .unwrap();
+    // Start with a lower EMA and a recovered spot that holds throughout the interval.
+    market.risk.quote_price_ema_nad = 9_400;
+    market.risk.quote_price_ema_fraction_e18 = 0;
+    let position = LiquidationPositionRef::Borrow(&position);
+    let health = |market: &Market| {
+        market
+            .flash_liquidation_health(&position, MarketAsset::Base, Default::default())
+            .unwrap()
+    };
+    assert!(health(&market).eligible().unwrap());
+    let mut frequent = market.clone();
+    let end_slot = 1 + market.config.ema_half_life_ms / TARGET_MS_PER_SLOT;
+    for slot in 2..=end_slot {
+        frequent.update_at_slot(slot).unwrap();
+    }
+    market.update_at_slot(end_slot).unwrap();
+
+    assert_eq!(market.risk.quote_price_ema_nad, 9_700);
+    assert_eq!(frequent.risk.quote_price_ema_nad, market.risk.quote_price_ema_nad);
+    let sparse_health = health(&market);
+    let frequent_health = health(&frequent);
+    assert_eq!(frequent_health.collateral_value, sparse_health.collateral_value);
+    assert!(!sparse_health.eligible().unwrap());
+    assert!(!frequent_health.eligible().unwrap());
+}
+
 /// Largest amplification the protocol admits for a core and fade width.
 fn max_amplification(core_half_width_bps: u16, fade_width_bps: u16) -> u64 {
     let admits = |peak_amplification_nad| {

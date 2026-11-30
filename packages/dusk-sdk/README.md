@@ -1123,7 +1123,7 @@ quote asset mint, base reserve vault, quote reserve vault]`. The program reads
 the first three; the leverage delegate recognizes all seven. Everything after
 the first three is read as hook or callback accounts, so a raw
 `delegatedCloseLeverage` must place only the three-account prefix before its
-callback accounts. The Market layout is version 21; use the regenerated IDL.
+callback accounts. Market layout 22 includes the forfeited hLP principal units and the five fractional price EMA fields. Use the regenerated IDL.
 Older snapshots are incompatible.
 
 ### Vault-wide hLP flash recovery

@@ -17,6 +17,73 @@ fn concentrated_config() -> AmmConfig {
     }
 }
 
+#[test]
+fn price_emas_follow_one_half_life_across_refresh_schedules() {
+    let half_life_ms = 300_000;
+    let end_slot = 1 + half_life_ms / TARGET_MS_PER_SLOT;
+    let config = MarketConfig {
+        ema_half_life_ms: half_life_ms,
+        directional_ema_half_life_ms: half_life_ms,
+        amm: AmmConfig {
+            center_ema_half_life_ms: half_life_ms,
+            ..concentrated_config()
+        },
+        ..MarketConfig::default()
+    };
+    // Exercise each risk signal on both sides of its observation. Use different
+    // input gaps so that mixing up the base and quote fractions is visible.
+    for (base_start, base_spot, quote_start, quote_spot) in [
+        (9_400, 10_000, 5_600, 5_200),
+        (10_000, 9_400, 5_200, 5_600),
+    ] {
+        let initial = Risk::default().refreshed(base_start, quote_start, 1, &config, 1).unwrap();
+        let risk = initial.refreshed(base_spot, quote_spot, 1, &config, 1).unwrap();
+        assert_eq!(risk.base_price_ema_nad, base_start);
+        assert_eq!(risk.quote_price_ema_nad, quote_start);
+        let mut amm = AmmState::initialize(&config.amm, base_start, 1, 1).unwrap();
+        amm.last_trade_price_nad = base_spot;
+
+        for stride in [1, end_slot - 1] {
+            let mut risk = risk;
+            let mut amm = amm;
+            for slot in (1 + stride..=end_slot).step_by(stride as usize) {
+                risk = risk.refreshed(base_spot, quote_spot, 1, &config, slot).unwrap();
+                amm.observe_slot_from_validated_config(&config.amm, slot).unwrap();
+                if slot == 2 {
+                    assert_ne!(risk.base_price_ema_fraction_e18, 0);
+                    assert_ne!(risk.quote_price_ema_fraction_e18, 0);
+                    assert_ne!(amm.price_ema_fraction_e18, 0);
+                    // An account round trip must carry every fraction to the next slot.
+                    risk = Risk::try_from_slice(&risk.try_to_vec().unwrap()).unwrap();
+                    amm = AmmState::try_from_slice(&amm.try_to_vec().unwrap()).unwrap();
+                }
+            }
+            assert_eq!(risk.base_price_ema_nad, 9_700);
+            assert_eq!(risk.quote_price_ema_nad, 5_400);
+            assert_eq!(amm.price_ema_nad, 9_700);
+            assert_eq!(risk.directional_base_price_ema_nad, base_spot.min(9_700));
+            assert_eq!(risk.directional_quote_price_ema_nad, quote_spot.min(5_400));
+        }
+    }
+}
+
+#[test]
+fn directional_price_cap_clears_fraction_at_equal_rounded_price() {
+    let risk = Risk {
+        base_price_ema_nad: 10_000,
+        base_price_ema_fraction_e18: 42,
+        directional_base_price_ema_nad: 10_000,
+        directional_base_price_ema_fraction_e18: 42,
+        cached_spot_base_price_nad: 10_000,
+        last_snapshot_slot: 7,
+        ..Risk::default()
+    };
+    let refreshed = risk.refreshed(10_000, NAD, 1, &MarketConfig::default(), 7).unwrap();
+    assert_eq!(refreshed.directional_base_price_ema_nad, 10_000);
+    assert_eq!(refreshed.directional_base_price_ema_fraction_e18, 0);
+    assert_eq!(refreshed.base_price_ema_fraction_e18, 42);
+}
+
 fn market_with_liquidity(config: AmmConfig) -> Market {
     let reserve = 1_000_000 * NAD;
     Market {

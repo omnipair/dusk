@@ -50,9 +50,9 @@ directly from the layout-13 inputs, together with the SDK's
 so the authority fixture stays `vob-authority-layout18.bin`. The layout-18
 Market fixtures remain as the inputs of that step; no test reads them.
 
-The current layout-21 fixtures add a zero forfeited-principal balance to each
-hLP side. Their historical accounts have no recorded direct burn. The SDK's
-virtual book and the native replay tests read the layout-21 derivations.
+The layout-22 fixtures initialize both forfeited hLP principal balances and
+all five signed price EMA fractions to zero. The original balances and
+whole-NAD prices are preserved in the native replays and SDK batch.
 
 Historical reserve, debt, price and observation inputs otherwise remain
 unchanged. These are test-data conversions, not deployed-account migrations.
@@ -66,9 +66,9 @@ unchanged. These are test-data conversions, not deployed-account migrations.
 | `hlp-entry-layout19.bin` | `e59093281c392ff5466ef0e02173b4b266f4201f9175c38e8ba11cb1b7011b1c` |
 | `vob-market-layout19.bin` | `654868b6d03cb7463a9f2e16d68800ed29718aa95745e69918f80008a95f04a7` |
 | `hlp-entry-funding-layout19.bin` | `4c82944234e92dbc8b7e5eb9b1a49791543d49b90c3f7bbffb46db04d07907df` |
-| `hlp-entry-funding-layout21.bin` | `b68a07492a05bac4f77a1d966507eb91ff2196c8da2d2fa58da1def7fbaffd9b` |
-| `hlp-entry-layout21.bin` | `1a00649df04bce90072bbb5ecbb92f54c69c585dbe864b92a713d8d62d1b0035` |
-| `vob-market-layout21.bin` | `1d8175d61adafdbcdb9cc2f6b15fd8c2820803bd846b6459712c7e9f70581277` |
+| `hlp-entry-funding-layout22.bin` | `3b91ed6613614a8eb462a85b7e4fd0e10d6ace9ca756bf3a828e8d40f73ff5c0` |
+| `hlp-entry-layout22.bin` | `510c7fc3292a0258a5535a5051db3c13e31b47f78dec961d9e09309393af5497` |
+| `vob-market-layout22.bin` | `ad8ca7eb052154e8cfb50450a0dba9047b6544902ecab2e1a9b443edc8a82e23` |
 
 ## Indexed-funding hLP entry snapshot
 
@@ -77,6 +77,6 @@ unchanged. These are test-data conversions, not deployed-account migrations.
 519889239 after the November 2026 operator release. It includes the account
 discriminator and contains no wallet keys. The base vault is empty; the quote
 vault has nine hLP tokens and accrued funding that requires settlement. Tests
-use the derived `hlp-entry-funding-layout21.bin`, accrue that exact slot and
+use the derived `hlp-entry-funding-layout22.bin`, accrue that exact slot and
 exercise both first and repeat deposits, credited-interest ownership, share-value
 protection and the post-entry hedge.

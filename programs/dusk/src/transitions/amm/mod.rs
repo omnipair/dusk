@@ -2875,6 +2875,7 @@ impl AmmState {
             hlp_funding_quote_pricing_offset_nad: 0,
             center_price_nad: initial_price_nad,
             price_ema_nad: initial_price_nad,
+            price_ema_fraction_e18: 0,
             last_trade_price_nad: initial_price_nad,
             last_observation_slot: current_slot,
             last_adjustment_slot: current_slot,
@@ -2920,12 +2921,11 @@ impl AmmState {
             return Ok(());
         }
 
-        let price_ema_nad = ema_u64(
-            self.price_ema_nad,
+        let alpha = ema_decay_nad(self.last_observation_slot, current_slot, config.center_ema_half_life_ms);
+        let (price_ema_nad, price_ema_fraction_e18) = price_ema(
+            (self.price_ema_nad, self.price_ema_fraction_e18),
             self.last_trade_price_nad,
-            self.last_observation_slot,
-            current_slot,
-            config.center_ema_half_life_ms,
+            alpha,
         );
         let volatility_accumulator_nad = decay_volatility_nad(
             self.volatility_accumulator_nad,
@@ -2934,6 +2934,7 @@ impl AmmState {
             config.volatility_half_life_ms,
         )?;
         self.price_ema_nad = price_ema_nad;
+        self.price_ema_fraction_e18 = price_ema_fraction_e18;
         self.volatility_accumulator_nad = volatility_accumulator_nad;
         self.last_observation_slot = current_slot;
         Ok(())
@@ -3164,47 +3165,62 @@ impl Risk {
             self.observed_curve_depth_nad
         };
 
-        let base_price_ema_nad = ema_u64(
-            self.base_price_ema_nad,
-            cached_spot_base_price_nad,
-            self.last_snapshot_slot,
-            current_slot,
-            config.ema_half_life_ms,
-        );
-        let quote_price_ema_nad = ema_u64(
-            self.quote_price_ema_nad,
-            cached_spot_quote_price_nad,
-            self.last_snapshot_slot,
-            current_slot,
-            config.ema_half_life_ms,
-        );
-        let directional_base_price_ema_nad = directional_ema_u64(
-            self.directional_base_price_ema_nad,
-            cached_spot_base_price_nad,
+        let alpha = ema_decay_nad(self.last_snapshot_slot, current_slot, config.ema_half_life_ms);
+        let directional_alpha = ema_decay_nad(
             self.last_snapshot_slot,
             current_slot,
             config.directional_ema_half_life_ms,
         );
-        let directional_quote_price_ema_nad = directional_ema_u64(
-            self.directional_quote_price_ema_nad,
+        let (base_price_ema_nad, base_price_ema_fraction_e18) = price_ema(
+            (self.base_price_ema_nad, self.base_price_ema_fraction_e18),
+            cached_spot_base_price_nad,
+            alpha,
+        );
+        let (quote_price_ema_nad, quote_price_ema_fraction_e18) = price_ema(
+            (self.quote_price_ema_nad, self.quote_price_ema_fraction_e18),
             cached_spot_quote_price_nad,
-            self.last_snapshot_slot,
-            current_slot,
-            config.directional_ema_half_life_ms,
+            alpha,
         );
-        let curve_depth_ema_nad = ema_u128(
-            self.curve_depth_ema_nad,
-            observed_curve_depth_nad,
-            self.last_snapshot_slot,
-            current_slot,
-            config.curve_depth_ema_half_life_ms,
-        );
+        // Both components participate in the cap, even when the rounded prices match.
+        let (directional_base_price_ema_nad, directional_base_price_ema_fraction_e18) = price_ema(
+            (
+                self.directional_base_price_ema_nad,
+                self.directional_base_price_ema_fraction_e18,
+            ),
+            cached_spot_base_price_nad,
+            directional_alpha,
+        )
+        .min((cached_spot_base_price_nad, 0));
+        let (directional_quote_price_ema_nad, directional_quote_price_ema_fraction_e18) = price_ema(
+            (
+                self.directional_quote_price_ema_nad,
+                self.directional_quote_price_ema_fraction_e18,
+            ),
+            cached_spot_quote_price_nad,
+            directional_alpha,
+        )
+        .min((cached_spot_quote_price_nad, 0));
+        let curve_depth_ema_nad = if self.curve_depth_ema_nad == 0 {
+            observed_curve_depth_nad
+        } else {
+            ema_u128(
+                self.curve_depth_ema_nad,
+                observed_curve_depth_nad,
+                self.last_snapshot_slot,
+                current_slot,
+                config.curve_depth_ema_half_life_ms,
+            )
+        };
 
         Ok(Self {
             base_price_ema_nad,
             quote_price_ema_nad,
             directional_base_price_ema_nad,
             directional_quote_price_ema_nad,
+            base_price_ema_fraction_e18,
+            quote_price_ema_fraction_e18,
+            directional_base_price_ema_fraction_e18,
+            directional_quote_price_ema_fraction_e18,
             cached_spot_base_price_nad: current_base_price_nad,
             cached_spot_quote_price_nad: current_quote_price_nad,
             observed_curve_depth_nad: current_curve_depth_nad,

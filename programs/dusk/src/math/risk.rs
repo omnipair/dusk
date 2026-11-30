@@ -24,49 +24,50 @@ pub(crate) fn health_bps(utilized_collateral_value_nad: u128, effective_debt_nad
     u64::try_from(health).map_err(|_| ErrorCode::MarketMathOverflow.into())
 }
 
-pub(crate) fn ema_u64(last_ema: u64, input: u64, last_slot: u64, current_slot: u64, half_life_ms: u64) -> u64 {
-    if last_ema == 0 || input == 0 {
-        return input;
-    }
-    u64::try_from(ema_u128(
-        last_ema as u128,
-        input as u128,
-        last_slot,
-        current_slot,
-        half_life_ms,
-    ))
-    .unwrap_or(u64::MAX)
-}
-
-pub(crate) fn directional_ema_u64(
-    last_ema: u64,
-    input: u64,
-    last_slot: u64,
-    current_slot: u64,
-    half_life_ms: u64,
-) -> u64 {
-    if last_ema == 0 || input == 0 {
-        return input;
-    }
-    input.min(ema_u64(last_ema, input, last_slot, current_slot, half_life_ms))
-}
-
-pub(crate) fn ema_u128(last_ema: u128, input: u128, last_slot: u64, current_slot: u64, half_life_ms: u64) -> u128 {
-    if last_ema == 0 || input == 0 {
-        return input;
-    }
+pub(crate) fn ema_decay_nad(last_slot: u64, current_slot: u64, half_life_ms: u64) -> u64 {
     let Some(dt) = slots_to_ms(last_slot, current_slot) else {
-        return last_ema;
+        return NAD;
     };
     if dt == 0 || half_life_ms == 0 {
-        return last_ema;
+        return NAD;
     }
     let x = (dt as u128)
         .saturating_mul(NATURAL_LOG_OF_TWO_NAD as u128)
         .checked_div(half_life_ms as u128)
         .unwrap_or(u128::MAX)
         .min(i64::MAX as u128) as i64;
-    let alpha = taylor_exp(-x, NAD, TAYLOR_TERMS) as u128;
+    taylor_exp(-x, NAD, TAYLOR_TERMS)
+}
+
+// The first component is the nearest whole NAD unit. The signed remainder
+// retains the exact e18 state across serialization and subsequent updates.
+pub(crate) fn price_ema(previous: (u64, i32), observed_nad: u64, alpha_nad: u64) -> (u64, i32) {
+    let (last_nad, fraction_e18) = previous;
+    if last_nad == 0 || observed_nad == 0 {
+        return (observed_nad, 0);
+    }
+    if alpha_nad == NAD || previous == (observed_nad, 0) {
+        return previous;
+    }
+
+    // NAD prices times NAD weights are already e18. Only the old fraction
+    // needs a division. Its magnitude is at most NAD/2, so its weighted
+    // product fits i64 even at full retention.
+    let weighted_fraction = i64::from(fraction_e18) * alpha_nad as i64;
+    let retained_fraction = (weighted_fraction + weighted_fraction.signum() * (NAD / 2) as i64) / NAD as i64;
+    let next_e18 = i128::from(last_nad) * i128::from(alpha_nad)
+        + i128::from(observed_nad) * i128::from(NAD - alpha_nad)
+        + i128::from(retained_fraction);
+    let scale = i128::from(NAD);
+    let rounded_nad = (next_e18 + scale / 2) / scale;
+    (rounded_nad as u64, (next_e18 - rounded_nad * scale) as i32)
+}
+
+pub(crate) fn ema_u128(last_ema: u128, input: u128, last_slot: u64, current_slot: u64, half_life_ms: u64) -> u128 {
+    let alpha = u128::from(ema_decay_nad(last_slot, current_slot, half_life_ms));
+    if alpha == u128::from(NAD) {
+        return last_ema;
+    }
     // floor((input * (NAD - alpha) + last * alpha) / NAD), moved from the
     // older value by a weighted difference. The products of the weighted sum
     // exceed u128 for curve depths above about 3e29 units; the difference
@@ -94,23 +95,7 @@ pub(crate) fn ema_u128_including_zero(
     if last_slot == 0 {
         return input;
     }
-    let Some(dt) = slots_to_ms(last_slot, current_slot) else {
-        return last_ema;
-    };
-    if dt == 0 || half_life_ms == 0 {
-        return last_ema;
-    }
-    let x = (dt as u128)
-        .saturating_mul(NATURAL_LOG_OF_TWO_NAD as u128)
-        .checked_div(half_life_ms as u128)
-        .unwrap_or(u128::MAX)
-        .min(i64::MAX as u128) as i64;
-    let alpha = taylor_exp(-x, NAD, TAYLOR_TERMS) as u128;
-    input
-        .saturating_mul((NAD as u128).saturating_sub(alpha))
-        .saturating_add(last_ema.saturating_mul(alpha))
-        .checked_div(NAD as u128)
-        .unwrap_or(last_ema)
+    ema_u128(last_ema, input, last_slot, current_slot, half_life_ms)
 }
 
 /// Utilization of a side, in bps, as `borrowed / (borrowed + idle_cash)`.
