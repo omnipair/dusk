@@ -48,7 +48,17 @@ fn entry_order(min_margin_amount: u64) -> LeverageEntryOrder {
         expiry_unix_timestamp: i64::MAX,
         referrer: None,
         bump: 255,
+        min_owner_refund_out: 0,
     }
+}
+
+#[test]
+fn an_executor_cannot_lower_the_owner_signed_refund_minimum() {
+    let mut order = entry_order(1_000);
+    order.min_owner_refund_out = 40;
+    assert_eq!(order.required_owner_refund(0), 40);
+    assert_eq!(order.required_owner_refund(10), 40);
+    assert_eq!(order.required_owner_refund(55), 55);
 }
 
 #[test]

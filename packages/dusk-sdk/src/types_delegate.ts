@@ -3399,6 +3399,14 @@ export type LeverageDelegate = {
             "type": {
               "option": "pubkey"
             }
+          },
+          {
+            "name": "minOwnerRefundOut",
+            "docs": [
+              "Owner-signed minimum net refund on execution. A permissionless",
+              "executor can only raise it, never lower it."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -4435,6 +4443,13 @@ export type LeverageDelegate = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "minOwnerRefundOut",
+            "docs": [
+              "Owner-signed minimum net refund enforced on permissionless execution."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -4451,8 +4466,10 @@ export type LeverageDelegate = {
           {
             "name": "minOwnerRefundOut",
             "docs": [
-              "Minimum amount actually credited to the owner on cancel or execution.",
-              "Zero keeps cancellation available when transfer fees consume escrow."
+              "Minimum amount actually credited to the owner. On cancel this is the",
+              "owner's bound; zero keeps cancellation available when transfer fees",
+              "consume escrow. On execution it can only tighten the minimum stored",
+              "at creation."
             ],
             "type": "u64"
           }

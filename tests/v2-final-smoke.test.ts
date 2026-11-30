@@ -7915,7 +7915,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const createEntryOrder = async () => connection.sendTransaction(await leverageDelegateProgram.methods
       .createLeverageEntryOrder({
         orderId, positionId: Keypair.generate().publicKey, debtAsset: 1,
-        depositAmount: new BN(2_000), protocolFeeDepositAmount: new BN(0),
+        depositAmount: new BN(2_000), protocolFeeDepositAmount: new BN(0), minOwnerRefundOut: new BN(0),
         minMarginAmount: new BN(1_000), executorBounty: new BN(50), multiplierBps: new BN(20_000),
         limitPriceNad: new BN(100_000_000_000), minCollateralOut: new BN(1),
         expiryUnixTimestamp: new BN(svm.getClock().unixTimestamp.toString()).addn(3_600), referrer: null,
@@ -11482,7 +11482,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
           payer.publicKey, fundingVault, order, f.quoteMint, tokenProgram)), [payer]);
         const ownerBefore = (await getAccount(connection as any, f.ownerQuoteAccount, undefined, tokenProgram)).amount;
         await connection.sendTransaction(await leverageDelegateProgram.methods.createLeverageEntryOrder({
-          orderId, positionId, debtAsset: 1, depositAmount: new BN(1_050), protocolFeeDepositAmount: new BN(feeDeposit),
+          orderId, positionId, debtAsset: 1, depositAmount: new BN(1_050), protocolFeeDepositAmount: new BN(feeDeposit), minOwnerRefundOut: new BN(0),
           minMarginAmount: new BN(1_000), executorBounty: new BN(50), multiplierBps: new BN(20_000),
           limitPriceNad: new BN(100_000_000_000), minCollateralOut: new BN(1),
           expiryUnixTimestamp: new BN(svm.getClock().unixTimestamp.toString()).addn(3_600), referrer: null,
@@ -11555,7 +11555,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       payer.publicKey, fundingVault, order, quoteMint, TOKEN_2022_PROGRAM_ID)), [payer]);
     await connection.sendTransaction(await leverageDelegateProgram.methods.createLeverageEntryOrder({
       orderId, positionId: Keypair.generate().publicKey, debtAsset: 1,
-      depositAmount: new BN(2_000), protocolFeeDepositAmount: new BN(0),
+      depositAmount: new BN(2_000), protocolFeeDepositAmount: new BN(0), minOwnerRefundOut: new BN(0),
       minMarginAmount: new BN(1_000), executorBounty: new BN(50), multiplierBps: new BN(20_000),
       limitPriceNad: new BN(100_000_000_000), minCollateralOut: new BN(1),
       expiryUnixTimestamp: new BN(svm.getClock().unixTimestamp.toString()).addn(3_600), referrer: null,
@@ -11603,7 +11603,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     await connection.sendTransaction(new Transaction().add(createAssociatedTokenAccountIdempotentInstruction(
       payer.publicKey, fundingVault, order, quoteMint, TOKEN_2022_PROGRAM_ID)), [payer]);
     await connection.sendTransaction(await leverageDelegateProgram.methods.createLeverageEntryOrder({
-      orderId, positionId, debtAsset: 1, depositAmount: new BN(2_000), protocolFeeDepositAmount: new BN(0),
+      orderId, positionId, debtAsset: 1, depositAmount: new BN(2_000), protocolFeeDepositAmount: new BN(0), minOwnerRefundOut: new BN(0),
       minMarginAmount: new BN(1_000), executorBounty: new BN(50), multiplierBps: new BN(20_000),
       limitPriceNad: new BN(100_000_000_000), minCollateralOut: new BN(1),
       expiryUnixTimestamp: new BN(svm.getClock().unixTimestamp.toString()).addn(3_600), referrer: null,
@@ -11654,7 +11654,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         payer.publicKey, fundingVault, order, quoteMint, TOKEN_2022_PROGRAM_ID)), [payer]);
       await connection.sendTransaction(await leverageDelegateProgram.methods.createLeverageEntryOrder({
         orderId, positionId, debtAsset: 1, depositAmount: new BN(2_000),
-        protocolFeeDepositAmount: new BN(protocolFeeDepositAmount), minMarginAmount: new BN(minMarginAmount),
+        protocolFeeDepositAmount: new BN(protocolFeeDepositAmount), minOwnerRefundOut: new BN(0), minMarginAmount: new BN(minMarginAmount),
         executorBounty: new BN(50), multiplierBps: new BN(20_000), limitPriceNad: new BN(100_000_000_000),
         minCollateralOut: new BN(1), expiryUnixTimestamp: new BN(svm.getClock().unixTimestamp.toString()).addn(3_600), referrer: null,
       }).accounts({ market: fixture.market, debtMint: quoteMint, collateralMint: baseMint, order,

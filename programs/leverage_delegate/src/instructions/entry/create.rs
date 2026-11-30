@@ -156,6 +156,7 @@ impl<'info> CreateLeverageEntryOrder<'info> {
         order.expiry_unix_timestamp = args.expiry_unix_timestamp;
         order.referrer = args.referrer;
         order.bump = ctx.bumps.order;
+        order.min_owner_refund_out = args.min_owner_refund_out;
         Ok(())
     }
 }
