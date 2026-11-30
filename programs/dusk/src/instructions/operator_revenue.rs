@@ -116,6 +116,16 @@ impl ClaimOperatorRevenue<'_> {
             *token_program.key,
             ErrorCode::InvalidTokenProgram
         );
+        // Close the elapsed interval at the cash it actually had before this
+        // debit moves utilization.
+        let market_key = a.market.key();
+        let event_authority = a.event_authority.to_account_info();
+        crate::instructions::accounting::accrue_market_interest_data(
+            &mut a.market,
+            market_key,
+            Clock::get()?.slot,
+            event_authority,
+        )?;
         // Credited operator interest is paid from reserve cash as it allows;
         // the rest stays claimable.
         let request = if current {
