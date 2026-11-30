@@ -47,8 +47,9 @@ Allowed status values: `Pending`, `Approved`, `Blocked`, `N/A`.
 - Re-check passive interest-driven hLP insolvency and terminal loss recovery:
   `close_insolvent_hlp` must honor caller-supplied socialized-loss
   bounds and pay only the bounded caller bounty from recovered funding interest.
-- Review reserve conservation across executable cash, swap-fee custody, and
-  both source-scoped hLP backing inventories. Confirm projected aggregate
+- Review reserve conservation across executable cash and swap-fee custody,
+  and confirm both source-scoped hLP backing inventories stay zero (no
+  transition credits them). Confirm projected aggregate
   indexed hLP debt is capped in debt-share space for every positive funding
   transition without blocking withdrawal or deleveraging.
 - Review floating srLP liquidity, matched srLP redemption, and Token-2022

@@ -56,8 +56,8 @@ mainnet launch or upgrade.
   socialized-loss bounds, protect principal first and cancel unpaid
   funding interest. A retired receipt must remain burnable without requiring
   the other hLP vault to recover first.
-- Reconcile reserve custody as executable cash + swap-fee custody + both
-  source-scoped hLP backing inventories. Re-run the exact 25,631-atom CPMM and
+- Reconcile reserve custody as executable cash + swap-fee custody, and
+  confirm both source-scoped hLP backing inventories are zero. Re-run the exact 25,631-atom CPMM and
   37,886-atom concentrated conservation regressions and the indexed
   debt-share aggregate-funding boundary tests.
 - Re-check public borrowing preserves debt-capped recognized aggregate
