@@ -22163,6 +22163,15 @@ export type Dusk = {
           {
             "name": "generation",
             "type": "u64"
+          },
+          {
+            "name": "overburnedLossValue",
+            "docs": [
+              "Value, in the shared market numeraire, by which earlier rounded-up",
+              "loss burns exceeded the losses they covered. It offsets later losses",
+              "so partitioning one loss into many events cannot over-burn junior."
+            ],
+            "type": "u128"
           }
         ]
       }
@@ -22914,7 +22923,8 @@ export type Dusk = {
         "Separate hLP funding offsets preserve pricing principal through payment.",
         "Interest is credited at accrual through a per-asset interest ledger and",
         "per-lane growth indexes. Price EMAs carry signed e18 fractions between updates.",
-        "Directly burned srLP is tracked as forfeited supply on each reserve side."
+        "Directly burned srLP is tracked as forfeited supply on each reserve side,",
+        "and junior carries the value of rounded-up loss burns."
       ],
       "type": "u8",
       "value": "23"

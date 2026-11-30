@@ -23,6 +23,7 @@ impl AnchorSerialize for TrancheCapital {
         {
             bytes[i * 8..i * 8 + 8].copy_from_slice(&value.to_le_bytes());
         }
+        bytes[40..56].copy_from_slice(&self.overburned_loss_value.to_le_bytes());
         writer.write_all(&bytes)
     }
 }
@@ -39,6 +40,7 @@ impl AnchorDeserialize for TrancheCapital {
             permanent_receipts: field(2),
             queued_receipts: field(3),
             generation: field(4),
+            overburned_loss_value: u128::from_le_bytes(bytes[40..56].try_into().expect("fixed-width field")),
         })
     }
 }
@@ -199,15 +201,37 @@ impl TrancheCapital {
         self.validate(*total_reserve_shares)?;
         require!(loss_value <= funded_value_before, ErrorCode::InvalidArgument);
         let junior_value_before = self.junior_value(funded_value_before, *total_reserve_shares)?;
-        let burn = if loss_value == 0 || funded_value_before == 0 {
+        // A whole-share burn rounds up. Value already over-burned by earlier
+        // events covers this loss first, so a loss split into many events
+        // burns the same junior capital as one aggregate loss (within one
+        // share), instead of one extra share per event.
+        let credit = self.overburned_loss_value.min(loss_value);
+        self.overburned_loss_value -= credit;
+        let uncovered = loss_value - credit;
+        let burn = if uncovered == 0 || funded_value_before == 0 {
             0
         } else {
-            let proportional = mul_div_ceil_u128(loss_value, *total_reserve_shares as u128, funded_value_before)?;
-            self.junior_reserve_shares
-                .min(u64::try_from(proportional).map_err(|_| ErrorCode::MarketMathOverflow)?)
+            let proportional = u64::try_from(mul_div_ceil_u128(
+                uncovered,
+                *total_reserve_shares as u128,
+                funded_value_before,
+            )?)
+            .map_err(|_| ErrorCode::MarketMathOverflow)?;
+            if proportional <= self.junior_reserve_shares {
+                let burned_value =
+                    mul_div_u128(proportional as u128, funded_value_before, *total_reserve_shares as u128)?;
+                self.overburned_loss_value = self
+                    .overburned_loss_value
+                    .checked_add(burned_value.saturating_sub(uncovered))
+                    .ok_or(ErrorCode::MarketMathOverflow)?;
+            }
+            self.junior_reserve_shares.min(proportional)
         };
         self.junior_reserve_shares -= burn;
         *total_reserve_shares -= burn;
+        if self.junior_reserve_shares == 0 {
+            self.overburned_loss_value = 0;
+        }
         Ok(TrancheLoss {
             reserve_shares_burned: burn,
             junior_value_before,
