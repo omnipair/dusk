@@ -592,6 +592,7 @@ pub fn record_interest_paid<'info>(
         debt_mint,
         interest_paid,
         protocol_paid,
+        market.protocol_interest_markup_bps,
     )?;
     market.book_paid_protocol_interest(
         debt_asset,

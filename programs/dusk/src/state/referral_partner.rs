@@ -87,28 +87,41 @@ impl ReferralInterestQuote {
         })
     }
 
-    /// Referral quote that carries the sub-atom share across payments. The
-    /// whole-atom share never exceeds this payment's protocol revenue,
-    /// because `revenue * bps + remainder < (revenue + 1) * 10,000`.
+    /// Referral quote that carries the sub-atom share across payments.
+    ///
+    /// The share is taken from this payment's own protocol entitlement,
+    /// `interest_paid * markup / (10,000 + markup)`, the split applied when
+    /// the interest accrued, not from `protocol_interest_revenue` alone. The
+    /// shared interest ledger floors each payment's protocol share against
+    /// the remaining ratio, so earlier small payments can defer protocol
+    /// revenue into later ones; deriving the share from the payment itself
+    /// stops a referred payment from claiming revenue that unreferred debt
+    /// generated. The whole-atom share is also capped by the protocol revenue
+    /// this payment actually booked.
     pub(crate) fn with_protocol_revenue_and_carry(
         interest_paid: u64,
         protocol_interest_revenue: u64,
         interest_share_bps: u16,
+        protocol_markup_bps: u16,
         share_remainder_bps: &mut u16,
     ) -> Result<Self> {
         require_gte!(interest_paid, protocol_interest_revenue, ErrorCode::FeeMathOverflow);
         validate_interest_share_bps(interest_share_bps)?;
+        let denominator = u128::from(BPS_DENOMINATOR);
         require!(
-            u128::from(*share_remainder_bps) < u128::from(BPS_DENOMINATOR),
+            u128::from(*share_remainder_bps) < denominator,
             ErrorCode::FeeMathOverflow
         );
-        let numerator =
-            u128::from(protocol_interest_revenue) * u128::from(interest_share_bps) + u128::from(*share_remainder_bps);
-        let referral_amount =
-            u64::try_from(numerator / u128::from(BPS_DENOMINATOR)).map_err(|_| ErrorCode::FeeMathOverflow)?;
-        require_gte!(protocol_interest_revenue, referral_amount, ErrorCode::FeeMathOverflow);
-        *share_remainder_bps =
-            u16::try_from(numerator % u128::from(BPS_DENOMINATOR)).map_err(|_| ErrorCode::FeeMathOverflow)?;
+        // Own protocol share times the referral share, in 1/10,000 atom.
+        let own_share_units =
+            u128::from(interest_paid) * u128::from(protocol_markup_bps) * u128::from(interest_share_bps)
+                / (denominator + u128::from(protocol_markup_bps));
+        let numerator = own_share_units + u128::from(*share_remainder_bps);
+        let referral_amount = u64::try_from(numerator / denominator)
+            .map_err(|_| ErrorCode::FeeMathOverflow)?
+            .min(protocol_interest_revenue);
+        let remainder = numerator - u128::from(referral_amount) * denominator;
+        *share_remainder_bps = u16::try_from(remainder.min(denominator - 1)).map_err(|_| ErrorCode::FeeMathOverflow)?;
         Ok(Self {
             interest_paid,
             protocol_interest_revenue,
