@@ -36,6 +36,9 @@ impl ProtectionOrder {
     /// large price move one capped payment cannot restore the target, and
     /// refusing it would leave the funded position to liquidation.
     /// `remaining_lp` must still be the budget from before this execution.
+    /// `payment_amount` is the measured debit, not the keeper's request: a
+    /// repayment CPI can debit less than requested, and an unspent allowance
+    /// must not count as spending the per-execution cap.
     pub fn accepts_health(
         &self,
         before: u64,
