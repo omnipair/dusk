@@ -587,7 +587,7 @@ fn liquidated_public_principal_frees_daily_borrow_capacity() {
 }
 
 #[test]
-fn external_write_off_gap_earns_no_swap_recovery_bonus() {
+fn external_write_off_gap_earns_no_bonus_and_quotes_from_the_published_point() {
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
         let mut market = active_concentrated_hlp_market();
         let mut position = seeded_position(&mut market, asset, 100_000, 50_000);
@@ -600,5 +600,14 @@ fn external_write_off_gap_earns_no_swap_recovery_bonus() {
         // The vault borrowing the written-off asset lost srLP claim, not debt.
         let vault = if asset == MarketAsset::Base { market.quote_hlp_vault } else { market.base_hlp_vault };
         assert!(vault.write_off_recovery_exempt > 0, "{asset:?}");
+        // Until a rebuild, quotes start from the published point.
+        let published = market.current_concentrated_spot_price_nad().unwrap();
+        let quote = market.quote_leverage_swap(MarketAsset::Base, 1_000, 1).unwrap();
+        let mut book = market.clone();
+        book.base_hlp_vault.write_off_recovery_exempt = 0;
+        book.quote_hlp_vault.write_off_recovery_exempt = 0;
+        let unanchored = book.quote_leverage_swap(MarketAsset::Base, 1_000, 1).unwrap();
+        assert_eq!(Some(quote.start_price_nad), published, "{asset:?}");
+        assert_ne!(Some(unanchored.start_price_nad), published, "{asset:?}");
     }
 }

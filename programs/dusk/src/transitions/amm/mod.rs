@@ -1487,7 +1487,13 @@ impl Market {
                         u128::from(self.quote_hlp_vault.debt_principal),
                         self.base_side.asset_decimals,
                     )?);
-        if has_funding || state.base_pricing_offset_nad != 0 || state.quote_pricing_offset_nad != 0 {
+        // An external write-off that did not rebuild the hLP vaults also
+        // separates the book point from the published one until the next
+        // rebuild; quote from the published point then too.
+        let write_off_pending =
+            self.base_hlp_vault.write_off_recovery_exempt > 0 || self.quote_hlp_vault.write_off_recovery_exempt > 0;
+        if has_funding || write_off_pending || state.base_pricing_offset_nad != 0 || state.quote_pricing_offset_nad != 0
+        {
             state.anchor_pricing_point()?;
         }
         Ok((state, mark))
