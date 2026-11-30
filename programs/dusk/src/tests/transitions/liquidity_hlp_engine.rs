@@ -430,11 +430,13 @@ fn proportional_debt_matches_exhaustive_share_search() {
                     // Every larger share count is above the continuous root
                     // because index >= NAD. Enumerate independently of the
                     // production candidate selection and its rounding order.
+                    // The certificate allows one debt step (at least one atom).
+                    let tolerance = (index / NAD as u128).max(1);
                     let limit = reserve * hlp / ordinary + 2;
                     let exists = (0..=limit).any(|shares| {
                         let debt = shares as u128 * index / NAD as u128;
                         let claim = (reserve as u128 + debt) * hlp as u128 / supply as u128;
-                        debt.abs_diff(claim) <= 1
+                        debt.abs_diff(claim) <= tolerance
                     });
                     let result = canonical_debt_for_proportional_claim(u128::from(reserve), hlp, supply, index, None);
                     assert_eq!(
@@ -444,7 +446,14 @@ fn proportional_debt_matches_exhaustive_share_search() {
                     );
                     if let Ok((shares, debt)) = result {
                         assert_eq!(shares * index / NAD as u128, debt as u128);
-                        assert!(debt.abs_diff((reserve + debt) * hlp / supply) <= 1);
+                        let error = u128::from(debt.abs_diff((reserve + debt) * hlp / supply));
+                        assert!(error <= tolerance);
+                        // An exact (one-atom) count is preferred whenever one exists.
+                        let exact = (0..=limit).any(|shares| {
+                            let debt = shares as u128 * index / NAD as u128;
+                            debt.abs_diff((reserve as u128 + debt) * hlp as u128 / supply as u128) <= 1
+                        });
+                        assert!(!exact || error <= 1, "reserve={reserve}, h={hlp}, S={supply}, index={index}");
                     }
                 }
             }
@@ -460,7 +469,11 @@ fn proportional_debt_preserves_a_valid_quote_and_rejects_an_unsatisfiable_gap() 
         (6, 12)
     );
     // At a 10-atom quantum, debt 0 has error -2 and debt 10 has error +3.
-    assert!(canonical_debt_for_proportional_claim(5, 1, 2, 10 * NAD as u128, None).is_err());
+    // Neither is within one atom; the closer one is within one debt step.
+    assert_eq!(
+        canonical_debt_for_proportional_claim(5, 1, 2, 10 * NAD as u128, None).unwrap(),
+        (0, 0)
+    );
     assert_eq!(
         canonical_debt_for_proportional_claim(10, 0, 0, 0, None).unwrap(),
         (0, 0)
@@ -500,11 +513,18 @@ proptest! {
         let hlp = 1 + seed % (supply - 1);
         let ordinary = u128::from(supply - hlp);
         let product = u128::from(reserve) * u128::from(hlp);
-        // |d - floor((R+d)h/S)| <= 1 iff -2S < d(S-h)-Rh <= S.
-        // Solve that interval directly, independently of the fixed-point
-        // neighborhood used by the implementation.
-        let min_debt = (product + 1).saturating_sub(2 * u128::from(supply)).div_ceil(ordinary);
-        let max_debt = ((product + u128::from(supply)) / ordinary).min(u128::from(u64::MAX - reserve));
+        // |d - floor((R+d)h/S)| <= T iff -(T+1)S < d(S-h)-Rh <= TS, with T
+        // one debt step (at least one atom). Solve that interval directly,
+        // independently of the fixed-point neighborhood of the implementation.
+        let tolerance = (index / NAD as u128).max(1);
+        let min_debt = (product + 1)
+            .saturating_sub((tolerance + 1).saturating_mul(u128::from(supply)))
+            .div_ceil(ordinary);
+        let max_debt = product
+            .saturating_add(tolerance.saturating_mul(u128::from(supply)))
+            .checked_div(ordinary)
+            .unwrap()
+            .min(u128::from(u64::MAX - reserve));
         let feasible = if min_debt > max_debt {
             false
         } else {

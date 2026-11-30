@@ -20,13 +20,41 @@ impl HlpVault {
     }
 }
 
-fn recognized_hlp_residual_exposure(actual_residual_nad: i128, nav_nad: u128, amount_decimals: u8) -> i128 {
+/// Borrowed atoms one debt share can move at `borrow_index_nad`: indexed debt
+/// is only representable in steps of about index / NAD atoms, so no
+/// reconstruction can land closer than that to a proportional claim.
+fn hlp_debt_step_atoms(borrow_index_nad: u128) -> u128 {
+    (borrow_index_nad / NAD as u128).max(1)
+}
+
+/// The residual a coarse borrow index cannot remove: one debt step beyond
+/// the first atom, valued in the target asset. Zero below twice the initial
+/// index, where the ordinary dust allowance already covers it.
+fn hlp_debt_step_residual_nad(market: &Market, target_asset: MarketAsset, prices: HlpCurvePrices) -> Result<u128> {
+    let borrowed = target_asset.opposite();
+    let step = hlp_debt_step_atoms(market.debt.borrow_index(borrowed));
+    if step <= 1 {
+        return Ok(0);
+    }
+    let step = u64::try_from(step).map_err(|_| ErrorCode::DebtMathOverflow)?;
+    asset_value_in_target_nad_with_prices(market, prices, borrowed, step, target_asset)
+}
+
+fn recognized_hlp_residual_exposure(
+    actual_residual_nad: i128,
+    nav_nad: u128,
+    amount_decimals: u8,
+    debt_step_residual_nad: u128,
+) -> i128 {
     // Keep the absolute dust allowance at 0.00001 tokens at every market scale.
     // Saturation is exact for this min: an unrepresentable absolute cap can
     // never be tighter than the representable relative NAV cap.
     let absolute_cap =
         HLP_REBALANCE_DUST_MAX_NAD.saturating_mul(10_u128.saturating_pow(u32::from(amount_decimals - NAD_DECIMALS)));
-    let tolerance_nad = absolute_cap.min(nav_nad / HLP_REBALANCE_DUST_NAV_DENOMINATOR);
+    // A residual within one debt step is the index's granularity, not drift.
+    let tolerance_nad = absolute_cap
+        .min(nav_nad / HLP_REBALANCE_DUST_NAV_DENOMINATOR)
+        .max(debt_step_residual_nad);
     if actual_residual_nad.unsigned_abs() <= tolerance_nad {
         0
     } else {
@@ -238,6 +266,7 @@ fn canonical_debt_for_proportional_claim_with_carry(
     };
     let upper_shares = shares_for(continuous);
     let quoted_shares = quoted_debt.map(|debt| shares_for(debt as u128));
+    let mut best: Option<(u128, u128, u64)> = None;
     for debt_shares in [quoted_shares, Some(upper_shares), upper_shares.checked_sub(1)]
         .into_iter()
         .flatten()
@@ -256,11 +285,22 @@ fn canonical_debt_for_proportional_claim_with_carry(
             hlp_srlp_shares as u128,
             total_srlp_supply as u128,
         )?;
-        if live.abs_diff(claim) <= 1 {
+        // A candidate within one atom is exact; keep the first, as before.
+        let error = live.abs_diff(claim);
+        if error <= 1 {
             return Ok((debt_shares, debt as u64));
         }
+        if best.is_none_or(|(best_error, _, _)| error < best_error) {
+            best = Some((error, debt_shares, debt as u64));
+        }
     }
-    err!(ErrorCode::BrokenInvariant)
+    // A coarse index can leave every bracketing share count more than one
+    // atom from the claim. The certificate then accepts the closest one
+    // within one debt step, the coarsest gap those share counts can leave.
+    match best {
+        Some((error, debt_shares, debt)) if error <= hlp_debt_step_atoms(borrow_index_nad) => Ok((debt_shares, debt)),
+        _ => err!(ErrorCode::BrokenInvariant),
+    }
 }
 
 pub(crate) fn prepare_concentrated_hlp_transition(
@@ -2334,8 +2374,12 @@ pub(crate) fn current_hlp_entry_state_with_prices(
     prices: HlpCurvePrices,
 ) -> Result<HlpEntryState> {
     let valuation = current_hlp_valuation_with_prices(market, target_asset, prices)?;
-    let residual_exposure =
-        recognized_hlp_residual_exposure(valuation.ideal_delta, valuation.nav_nad, market.amount_decimals()?);
+    let residual_exposure = recognized_hlp_residual_exposure(
+        valuation.ideal_delta,
+        valuation.nav_nad,
+        market.amount_decimals()?,
+        hlp_debt_step_residual_nad(market, target_asset, prices)?,
+    );
     let disposition = if residual_exposure == 0 {
         HlpEntryDisposition::Settled
     } else if !valuation.proportional_hedge_available || valuation.nav_nad == 0 {
@@ -2518,7 +2562,12 @@ pub(crate) fn checkpoint_one_hlp_with_prices(
 ) -> Result<i128> {
     let valuation = current_hlp_valuation_with_prices(market, target_asset, prices)?;
     let nav = valuation.nav_nad;
-    let ideal_delta = recognized_hlp_residual_exposure(valuation.ideal_delta, nav, market.amount_decimals()?);
+    let ideal_delta = recognized_hlp_residual_exposure(
+        valuation.ideal_delta,
+        nav,
+        market.amount_decimals()?,
+        hlp_debt_step_residual_nad(market, target_asset, prices)?,
+    );
     let vault = match target_asset {
         MarketAsset::Base => &mut market.base_hlp_vault,
         MarketAsset::Quote => &mut market.quote_hlp_vault,

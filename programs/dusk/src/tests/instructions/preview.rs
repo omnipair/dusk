@@ -242,7 +242,7 @@ fn indexed_hlp_debt_gap_does_not_block_swap_settlement() {
                 market.side(asset_in).shares.srlp_supply as u128,
             )
             .unwrap();
-            assert!(debt.abs_diff(claim) <= 1);
+            assert!(debt.abs_diff(claim) <= (index / NAD as u128).max(1));
             assert_eq!(vault.debt_principal as u128, debt);
         }
     }
