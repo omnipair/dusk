@@ -207,7 +207,8 @@ export class DuskHlpLiquidations {
     const accounts = { market: r.market, futarchyAuthority: r.futarchyAuthority, buyer, targetMint: r.collateral.assetMint,
       borrowedMint: r.debt.assetMint, targetReserve: r.collateral.reserveVault, borrowedReserve: r.debt.reserveVault,
       buyerCollateralAccount, buyerRefundAccount: buyerDebtAccount,
-      tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID, borrowedTokenProgram: debtTokenProgram };
+      tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID, borrowedTokenProgram: debtTokenProgram,
+      targetHlpMint: r.collateral.hlpMint };
     const common = { accounts, session, repaymentVault, instructions: SYSVAR_INSTRUCTIONS_PUBKEY };
     const begin = await this.write.instruction("beginHlpFlash", {
       targetAsset: r.target, allowFull: params.allowFull ?? false,

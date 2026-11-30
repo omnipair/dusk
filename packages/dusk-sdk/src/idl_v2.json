@@ -865,6 +865,14 @@
             },
             {
               "name": "borrowed_token_program"
+            },
+            {
+              "name": "target_hlp_mint",
+              "docs": [
+                "The target vault's current hLP receipt mint, read for its live supply",
+                "so a direct Token-2022 burn is recognized before the session prices",
+                "recovery and cannot go unnoticed during it."
+              ]
             }
           ]
         },
@@ -9264,6 +9272,14 @@
             },
             {
               "name": "borrowed_token_program"
+            },
+            {
+              "name": "target_hlp_mint",
+              "docs": [
+                "The target vault's current hLP receipt mint, read for its live supply",
+                "so a direct Token-2022 burn is recognized before the session prices",
+                "recovery and cannot go unnoticed during it."
+              ]
             }
           ]
         },
@@ -16712,8 +16728,8 @@
         "",
         "With `C = cash_reserve + flash_receivable`, `D` borrower principal,",
         "`I = public_recognized + funding_recognized`, `Q = credited`,",
-        "`Pu = protocol_unpaid` and `Δ = deficit`, every instruction preserves",
-        "`C + D + I + Δ = curve_reserve + Q + Pu`."
+        "`Pu = protocol_unpaid` and `\u0394 = deficit`, every instruction preserves",
+        "`C + D + I + \u0394 = curve_reserve + Q + Pu`."
       ],
       "type": {
         "kind": "struct",

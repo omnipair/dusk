@@ -99,6 +99,10 @@ pub struct HlpFlashAccounts<'info> {
     pub token_program: Program<'info, Token>,
     pub token_2022_program: Program<'info, Token2022>,
     pub borrowed_token_program: Interface<'info, TokenInterface>,
+    /// The target vault's current hLP receipt mint, read for its live supply
+    /// so a direct Token-2022 burn is recognized before the session prices
+    /// recovery and cannot go unnoticed during it.
+    pub target_hlp_mint: Box<InterfaceAccount<'info, Mint>>,
 }
 impl HlpFlashAccounts<'_> {
     fn validate(&self, target: MarketAsset) -> Result<()> {
@@ -110,6 +114,11 @@ impl HlpFlashAccounts<'_> {
         )?;
         self.market.assert_current_version()?;
         self.market.assert_started()?;
+        require_keys_eq!(
+            self.market.side(target).hlp_mint,
+            self.target_hlp_mint.key(),
+            ErrorCode::InvalidLpMintKey
+        );
         require_supported_asset_mint(&self.target_mint)?;
         require_supported_asset_mint(&self.borrowed_mint)?;
         validate_side_vault_accounts(&self.market, target, &self.target_mint, &self.target_reserve)?;
@@ -184,6 +193,11 @@ impl<'info> BeginHlpFlash<'info> {
             &a.futarchy_authority,
         )?;
         a.market.advance_amm_clock(clock.slot)?;
+        // Price recovery over live receipts only.
+        let live_hlp_supply = a.target_hlp_mint.supply;
+        if live_hlp_supply > 0 {
+            crate::instructions::reconcile_live_hlp_supply(&mut a.market, target, live_hlp_supply, false)?;
+        }
         let quote = a.market.quote_hlp_flash_recovery(
             target,
             leverage_collateral_fee(&a.target_mint, clock.epoch)?,
@@ -310,6 +324,13 @@ impl<'info> SettleHlpFlash<'info> {
         };
         require_eq!(
             vault.hlp_supply,
+            session.hlp_supply,
+            ErrorCode::InvalidLiquidationSession
+        );
+        // Receipt supply is fixed for the session; a direct burn by any route
+        // instruction would change every holder's terminal share.
+        require_eq!(
+            a.target_hlp_mint.supply,
             session.hlp_supply,
             ErrorCode::InvalidLiquidationSession
         );

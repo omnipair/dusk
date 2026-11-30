@@ -871,6 +871,14 @@ export type Dusk = {
             },
             {
               "name": "borrowedTokenProgram"
+            },
+            {
+              "name": "targetHlpMint",
+              "docs": [
+                "The target vault's current hLP receipt mint, read for its live supply",
+                "so a direct Token-2022 burn is recognized before the session prices",
+                "recovery and cannot go unnoticed during it."
+              ]
             }
           ]
         },
@@ -9270,6 +9278,14 @@ export type Dusk = {
             },
             {
               "name": "borrowedTokenProgram"
+            },
+            {
+              "name": "targetHlpMint",
+              "docs": [
+                "The target vault's current hLP receipt mint, read for its live supply",
+                "so a direct Token-2022 burn is recognized before the session prices",
+                "recovery and cannot go unnoticed during it."
+              ]
             }
           ]
         },
