@@ -9699,6 +9699,15 @@ export type Dusk = {
           "signer": true
         },
         {
+          "name": "newAuthoritySigner",
+          "docs": [
+            "The incoming authority co-signs the handover, proving the key is",
+            "controlled. A mistyped or default key can never sign, so a single",
+            "bad update cannot strand governance."
+          ],
+          "signer": true
+        },
+        {
           "name": "futarchyAuthority",
           "writable": true,
           "pda": {
