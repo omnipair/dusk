@@ -32,7 +32,11 @@ catalog and program together.
    underlying vault balances. Receipt balances must reconcile to every mint's
    supply, including protocol custody. Ownership and interest cutoff therefore
    survive later receipt burns, account housekeeping and review delays.
-2. **Begin funded settlement.** After reviewing the frozen old-binary quote,
+2. **Commit the manifest.** `commit_legacy_manifest` publishes the digest of
+   the exact begin arguments. Begin accepts only those arguments, and only
+   after a one-day review window, so the payout table is public and can be
+   replaced before any claimant custody moves.
+3. **Begin funded settlement.** After reviewing the frozen old-binary quote,
    `begin_legacy_retirement` commits all six payout plans and personal-account
    evidence Merkle root. Each complete owner group supplies its ordered proof;
    malformed or another owner's proof is rejected. The complete frozen custody budget funds those claims.
@@ -40,17 +44,17 @@ catalog and program together.
    discriminator with a permanent `RetiredLegacyMarket` tombstone. This is the
    irreversible boundary. A restored old binary cannot redeem old positions or
    receipts, and the account is never closed or reinitialized.
-3. **Clear personal state.** Anyone may submit the exact, hash-bound account
+4. **Clear personal state.** Anyone may submit the exact, hash-bound account
    group for an owner. All 28 known position, delegation, junior-exit and yield
    accounts are terminally settled into the funded claims and closed; their
    actual SOL rent returns to that owner. Every owner group must be complete
    before any token payout, including junior principal.
-4. **Pay users.** Permissionless submissions pay the immutable per-owner token
+5. **Pay users.** Permissionless submissions pay the immutable per-owner token
    amounts. The destination must have the fixed owner and mint, no spending
    delegate, and no foreign close authority. Both asset legs and the paid bit
    commit atomically. A rejected recipient remains unpaid and can retry with a
    safe account owned by the same beneficiary. There is no claim deadline.
-5. **Finish.** Treasury receives the fixed remainder only after all six user
+6. **Finish.** Treasury receives the fixed remainder only after all six user
    payments and rent groups are complete. Unsolicited post-cutoff token
    transfers remain outside that approved budget. The completed state and
    tombstone remain permanently available for verification.

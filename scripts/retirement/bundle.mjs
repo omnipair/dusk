@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { PublicKey } from '@solana/web3.js';
 import { CONFIG, ROOT, git, idlHash, sha256 } from '../release/artifacts.mjs';
 
-export const RETIREMENT_INSTRUCTIONS = ['abort_stale_legacy_freeze', 'begin_legacy_retirement', 'clear_legacy_owner',
+export const RETIREMENT_INSTRUCTIONS = ['abort_stale_legacy_freeze', 'begin_legacy_retirement', 'clear_legacy_owner', 'commit_legacy_manifest',
   'finish_legacy_retirement', 'freeze_legacy_market', 'pay_legacy_owner'];
 export function retirementCargoArgs(commit) {
   assert.match(commit, /^[a-f0-9]{40}$/);
