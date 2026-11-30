@@ -6420,7 +6420,6 @@ export type Dusk = {
       "accounts": [
         {
           "name": "market",
-          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -6493,7 +6492,6 @@ export type Dusk = {
       "accounts": [
         {
           "name": "market",
-          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -6566,7 +6564,6 @@ export type Dusk = {
       "accounts": [
         {
           "name": "market",
-          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -7185,7 +7182,6 @@ export type Dusk = {
       "accounts": [
         {
           "name": "market",
-          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -7331,7 +7327,6 @@ export type Dusk = {
       "accounts": [
         {
           "name": "market",
-          "writable": true,
           "pda": {
             "seeds": [
               {

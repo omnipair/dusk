@@ -77,7 +77,6 @@ pub struct PreviewHlpOrderTriggerArgs {
 #[derive(Accounts)]
 pub struct PreviewMarket<'info> {
     #[account(
-        mut,
         constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion,
         seeds = [
             MARKET_V2_SEED_PREFIX,
@@ -93,7 +92,6 @@ pub struct PreviewMarket<'info> {
 #[derive(Accounts)]
 pub struct PreviewHlpOrderTrigger<'info> {
     #[account(
-        mut,
         constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion,
         seeds = [
             MARKET_V2_SEED_PREFIX,
@@ -109,7 +107,6 @@ pub struct PreviewHlpOrderTrigger<'info> {
 #[derive(Accounts)]
 pub struct PreviewAddLiquidity<'info> {
     #[account(
-        mut,
         constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion,
         seeds = [
             MARKET_V2_SEED_PREFIX,
@@ -152,7 +149,6 @@ pub struct PreviewSwap<'info> {
 #[derive(Accounts)]
 pub struct PreviewBorrowCapacity<'info> {
     #[account(
-        mut,
         constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion,
         seeds = [
             MARKET_V2_SEED_PREFIX,
@@ -171,7 +167,6 @@ pub struct PreviewBorrowCapacity<'info> {
 #[derive(Accounts)]
 pub struct PreviewBorrowPosition<'info> {
     #[account(
-        mut,
         constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion,
         seeds = [
             MARKET_V2_SEED_PREFIX,
