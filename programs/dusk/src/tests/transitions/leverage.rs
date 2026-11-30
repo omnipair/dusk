@@ -2295,12 +2295,28 @@ fn distributed_leverage_surcharge_is_all_lp_owned() {
 fn leverage_operation_advances_the_controller_before_freezing_its_quote() {
     let mut market = concentrated_market();
     market.config.amm.adjustment_step_nad = NAD / 100;
-    market.amm.price_ema_nad = 2 * NAD;
     market.amm.last_observation_slot = 2;
     market.amm.last_adjustment_slot = 1;
+    let center_before = market.amm.center_price_nad;
+    // The controller follows the EMA only toward executable spot, so a buy
+    // first lifts spot above the center.
+    let mut buy = SwapRequest {
+        current_slot: 2,
+        current_unix_timestamp: 0,
+        asset_in: MarketAsset::Quote,
+        reserve_credit: 50_000,
+        protocol_fee_bps: 0,
+    }
+    .prepare(&mut market)
+    .unwrap();
+    buy.finalize_state(&mut market, 2, 0, ProtocolAuctionSplit::default())
+        .unwrap();
+    assert!(
+        market.current_concentrated_spot_price_nad().unwrap().unwrap() > center_before + center_before / 50
+    );
+    market.amm.price_ema_nad = 2 * NAD;
     market.amm.protected_floor_per_share_nad = 0;
 
-    let center_before = market.amm.center_price_nad;
     market.prepare_amm_for_swap(2).unwrap();
     assert!(market.advance_one_amm_controller_target(2).unwrap());
     assert!(market.amm.center_price_nad > center_before);

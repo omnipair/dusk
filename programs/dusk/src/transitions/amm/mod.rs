@@ -521,12 +521,12 @@ impl Market {
                 return Ok(false);
             }
             let center = self.amm.center_price_nad;
-            let ema = self.amm.price_ema_nad;
-            let distance = mul_div_u128(center.abs_diff(ema) as u128, NAD as u128, center as u128)?;
+            let target = self.concentrated_recenter_target_nad(ordinary)?;
+            let distance = mul_div_u128(center.abs_diff(target) as u128, NAD as u128, center as u128)?;
             let reachable = if pending.center_price_nad > center {
-                ema >= pending.center_price_nad
+                target >= pending.center_price_nad
             } else {
-                ema <= pending.center_price_nad
+                target <= pending.center_price_nad
             };
             if distance <= self.config.amm.adjustment_step_nad as u128 || !reachable {
                 self.amm.deferred_controller_target.clear();
@@ -545,7 +545,7 @@ impl Market {
 
         if candidate_center == 0 {
             let center = self.amm.center_price_nad;
-            let target = self.amm.price_ema_nad;
+            let target = self.concentrated_recenter_target_nad(ordinary)?;
             let distance = mul_div_u128(center.abs_diff(target) as u128, NAD as u128, center as u128)?;
             let step = (self.config.amm.adjustment_step_nad as u128).max(distance / 5);
             // No move is pending. Value the target now so the dynamic
@@ -595,7 +595,7 @@ impl Market {
         } else {
             ordinary
         };
-        let candidate_cache = prepare_concentrated_cache_at_point(
+        let mut candidate_cache = prepare_concentrated_cache_at_point(
             candidate_point.base_reserve,
             candidate_point.quote_reserve,
             candidate_center,
@@ -605,7 +605,35 @@ impl Market {
             .tail_liquidity
             .checked_add(candidate_cache.concentrated_liquidity)
             .ok_or(ErrorCode::InvariantOverflow)?;
-        let candidate_curve_depth_per_share = self.curve_depth_per_share_nad(candidate_curve_depth)?;
+        let mut candidate_curve_depth_per_share = self.curve_depth_per_share_nad(candidate_curve_depth)?;
+        // A protected bucket is sufficient only when deploying every locked
+        // atom leaves srLP curve principal no lower than before the center
+        // move. This avoids assigning a fungible token-value conversion to
+        // the curve-depth metric and makes the funding proof exact.
+        let mut protected_funds_move =
+            deploying_protected && candidate_curve_depth_per_share >= self.amm.curve_depth_per_share_nad;
+        if protected_funds_move {
+            // The bucket pays for impairment only. A move that keeps depth
+            // per share at the ordinary inventory commits there unfunded and
+            // leaves the bucket locked for a move that needs it.
+            let ordinary_cache = prepare_concentrated_cache_at_point(
+                ordinary.base_reserve,
+                ordinary.quote_reserve,
+                candidate_center,
+                parameters,
+            )?;
+            let ordinary_curve_depth_per_share = self.curve_depth_per_share_nad(
+                ordinary_cache
+                    .tail_liquidity
+                    .checked_add(ordinary_cache.concentrated_liquidity)
+                    .ok_or(ErrorCode::InvariantOverflow)?,
+            )?;
+            if ordinary_curve_depth_per_share >= self.amm.curve_depth_per_share_nad {
+                candidate_cache = ordinary_cache;
+                candidate_curve_depth_per_share = ordinary_curve_depth_per_share;
+                protected_funds_move = false;
+            }
+        }
         let impairment = self
             .amm
             .curve_depth_per_share_nad
@@ -620,12 +648,6 @@ impl Market {
                 )?)
                 .ok_or(ErrorCode::MarketMathOverflow)?
         };
-        // A protected bucket is sufficient only when deploying every locked
-        // atom leaves srLP curve principal no lower than before the center
-        // move. This avoids assigning a fungible token-value conversion to
-        // the curve-depth metric and makes the funding proof exact.
-        let protected_funds_move =
-            deploying_protected && candidate_curve_depth_per_share >= self.amm.curve_depth_per_share_nad;
         if protected_funds_move || self.amm.recenter_is_funded(covered) {
             // Validate the fallible commit domain before making the physical
             // bucket executable. On-chain rollback is still the outer atomic
@@ -696,6 +718,34 @@ impl Market {
             saturated: target.saturated,
         };
         Ok(false)
+    }
+
+    /// The center follows the price EMA only as far as executable spot: the
+    /// target is the EMA clamped to the interval between the center and spot.
+    /// A center moved past spot, or away from it, raises curve depth per
+    /// share, so the funding check would admit it at no cost while it
+    /// reprices unchanged inventory for arbitrage. Clamping only shortens a
+    /// move, so spot is not priced while the EMA is within one step.
+    fn concentrated_recenter_target_nad(&self, ordinary: ConcentratedCurvePoint) -> Result<u64> {
+        let center = self.amm.center_price_nad;
+        let ema = self.amm.price_ema_nad;
+        if mul_div_u128(center.abs_diff(ema) as u128, NAD as u128, center as u128)?
+            <= self.config.amm.adjustment_step_nad as u128
+        {
+            return Ok(ema);
+        }
+        // Same mark as `current_concentrated_spot_price_nad`, at the point the
+        // caller already reconstructed.
+        let spot = match self.bounded_curve()? {
+            Some(curve) => curve.spot_price_nad(ordinary)?,
+            None => u64::try_from(
+                self.current_concentrated_curve_geometry()?
+                    .ok_or(ErrorCode::BrokenInvariant)?
+                    .spot_price_nad_prevalidated(ordinary)?,
+            )
+            .map_err(|_| ErrorCode::MarketMathOverflow)?,
+        };
+        Ok(ema.clamp(center.min(spot), center.max(spot)))
     }
 
     /// Reconstruct an operator-selected shape at unchanged inventory. The

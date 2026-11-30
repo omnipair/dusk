@@ -54,7 +54,7 @@ explicit replacement is supplied.
 | Concentration | Amplification, core/fade widths, including CPMM transitions | Full notice, ramp of at least one nominal day, positive targets within 0.1×–10× starting values; zero-width transitions also require guarded ramps |
 | Interest model | Risk-signal and utilization target bands, adaptation half-life | Signal lower < upper; utilization 0–99.99% with lower < upper; half-life 12 hours–30 days; live base APR preserved on edit |
 | Price/depth signals | Four EMA half-lives | Existing positive protocol ranges; accrued history is retained |
-| Automatic centering | Minimum adaptive step | Always active for concentration; EMA-directed candidate and funded-profit check; adaptive step is max(minimum step, distance/5) |
+| Automatic centering | Minimum adaptive step | Always active for concentration; EMA-directed candidate, clamped between the center and executable spot, and funded-profit check; adaptive step is max(minimum step, distance/5) |
 | Public borrowing | Daily principal outflow limit | Protocol maximum 30%; previously consumed budget remains counted |
 | Tranches | Junior share of LP income | 10–90%; old income and existing exit-ticket dates retained |
 | Operator economics | Recipient and 0–50% of base interest | Full notice; increasing the fee requires market health and exit-utilization checks |
@@ -99,10 +99,15 @@ and amplification interpolate toward the target. If a linear intermediate
 amplification would violate the minimum tail share, it is capped at the
 maximum admitted by those widths; valid linear steps are unchanged. Rejected steps
 leave the current curve usable. A scheduled candidate is attempted at most once per slot, including rejected attempts; a later slot may retry against current inventory. Withdrawals and repayments do not depend on
-successfully advancing the ramp. Zero↔nonzero widths can be announced; CPMM is
-a valid target. The schedule survives the last external LP exit and subsequent
-AMM reinitialization. When admitted at or after the end slot, it installs the
-exact announced target and becomes inactive.
+successfully advancing the ramp. Each admitted step advances the applied shape
+by at most 1/200 of the shortest admitted ramp (about seven minutes of
+schedule), so progress missed while no swap attempted the ramp, or while a guard
+rejected it, is caught up in steps that arbitrage can follow rather than in one
+repricing jump. A ramp that falls behind therefore completes after its end slot.
+Zero↔nonzero widths can be announced; CPMM is a valid target. The schedule
+survives the last external LP exit and subsequent AMM reinitialization. When the
+applied shape reaches the end of the schedule, the ramp installs the exact
+announced target and becomes inactive.
 
 The timelock gives notice, not guaranteed immediate cash. Senior and hLP exits
 still need available liquidity; junior exits also require their normal notice
