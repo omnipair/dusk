@@ -17,11 +17,14 @@ pub(crate) fn health_bps(utilized_collateral_value_nad: u128, effective_debt_nad
     if effective_debt_nad == 0 {
         return Ok(u64::MAX);
     }
-    let health = utilized_collateral_value_nad
-        .checked_mul(BPS_DENOMINATOR as u128)
-        .and_then(|value| value.checked_div(effective_debt_nad))
-        .ok_or(ErrorCode::MarketMathOverflow)?;
-    u64::try_from(health).map_err(|_| ErrorCode::MarketMathOverflow.into())
+    // Health is unbounded as debt shrinks. Like zero debt, a ratio beyond u64
+    // saturates instead of failing, so an overcollateralized position can
+    // still be quoted. Divide first when the product would overflow u128.
+    let health = match utilized_collateral_value_nad.checked_mul(BPS_DENOMINATOR as u128) {
+        Some(scaled) => scaled / effective_debt_nad,
+        None => (utilized_collateral_value_nad / effective_debt_nad).saturating_mul(BPS_DENOMINATOR as u128),
+    };
+    Ok(u64::try_from(health).unwrap_or(u64::MAX))
 }
 
 pub(crate) fn ema_decay_nad(last_slot: u64, current_slot: u64, half_life_ms: u64) -> u64 {
