@@ -221,6 +221,10 @@ pub struct TrancheCapital {
     /// Escrow remains junior until a successful conversion or cancellation.
     pub queued_receipts: u64,
     pub generation: u64,
+    /// Value, in the shared market numeraire, by which earlier rounded-up
+    /// loss burns exceeded the losses they covered. It offsets later losses
+    /// so partitioning one loss into many events cannot over-burn junior.
+    pub overburned_loss_value: u128,
 }
 
 /// Carry sub-basis-point atoms across credits so splitting a payment into many
