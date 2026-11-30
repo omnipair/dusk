@@ -55,7 +55,7 @@ for (const expected of [scope.legacyIdentity.dusk, scope.legacyIdentity.delegate
 for (const row of quote.bank.accounts) assert.equal(canonical(row.account), canonical(rows.get(row.address)), 'Quote bank is not the exact captured subset');
 const binary = readFileSync(binaryFile), idl = JSON.parse(readFileSync(idlFile)), coder = new BorshCoder(idl);
 assert.equal(idl.address, scope.program);
-assert.deepEqual(idl.instructions.map(row => row.name).sort(), ['abort_stale_legacy_freeze', 'begin_legacy_retirement', 'clear_legacy_owner', 'commit_legacy_manifest', 'finish_legacy_retirement', 'freeze_legacy_market', 'pay_legacy_owner']);
+assert.deepEqual(idl.instructions.map(row => row.name).sort(), ['abort_stale_legacy_freeze', 'begin_legacy_retirement', 'clear_legacy_owner', 'commit_legacy_manifest', 'finish_legacy_retirement', 'freeze_legacy_market', 'pay_legacy_owner', 'replace_legacy_evidence_root']);
 const program = key(scope.program), authority = key(scope.authority), market = key(scope.market);
 const loader = key('BPFLoaderUpgradeab1e11111111111111111111111');
 const eventAuthority = PublicKey.findProgramAddressSync([Buffer.from('__event_authority')], program)[0];

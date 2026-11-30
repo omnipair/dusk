@@ -85,6 +85,17 @@ pub struct BeginLegacyRetirement<'info> {
 
 #[event_cpi]
 #[derive(Accounts)]
+pub struct ReplaceLegacyEvidenceRoot<'info> {
+    #[account(address = AUTHORITY)]
+    pub authority: Signer<'info>,
+    #[account(address = PROGRAM_DATA, constraint = program_data.upgrade_authority_address == Some(AUTHORITY) @ RetirementError::Authority)]
+    pub program_data: Account<'info, ProgramData>,
+    #[account(mut, seeds = [RETIREMENT_SEED, MARKET.as_ref()], bump = retirement.bump)]
+    pub retirement: Box<Account<'info, LegacyRetirement>>,
+}
+
+#[event_cpi]
+#[derive(Accounts)]
 pub struct ClearLegacyOwner<'info> {
     #[account(mut, seeds = [RETIREMENT_SEED, MARKET.as_ref()], bump = retirement.bump)]
     pub retirement: Box<Account<'info, LegacyRetirement>>,
@@ -240,6 +251,31 @@ pub fn handle_begin<'info>(
     Ok(())
 }
 
+/// Begin funds settlement before any owner proof is checked against the
+/// evidence root, so a malformed root would block every clear and therefore
+/// every payout, with no other way out. Until the first token payout, the
+/// authority may install a corrected root. Owners already cleared stay
+/// cleared; their account groups are closed and cannot be re-presented.
+pub fn handle_replace_evidence_root(
+    ctx: Context<ReplaceLegacyEvidenceRoot>,
+    owner_evidence_root: [u8; 32],
+) -> Result<()> {
+    let state = &mut ctx.accounts.retirement;
+    require!(!state.completed && state.paid_mask == 0, RetirementError::Repeated);
+    require!(
+        owner_evidence_root != [0; 32] && owner_evidence_root != state.owner_evidence_root,
+        RetirementError::Evidence
+    );
+    let previous = state.owner_evidence_root;
+    state.owner_evidence_root = owner_evidence_root;
+    emit_cpi!(LegacyEvidenceRootReplaced {
+        previous,
+        owner_evidence_root,
+        cleaned_mask: state.cleaned_mask,
+    });
+    Ok(())
+}
+
 pub fn handle_clear<'info>(
     ctx: Context<'_, '_, '_, 'info, ClearLegacyOwner<'info>>,
     owner_index: u8,
@@ -382,6 +418,12 @@ pub struct LegacyRetirementBegun {
     pub manifest_sha256: [u8; 32],
     pub source_slot: u64,
     pub custody: [u64; 2],
+}
+#[event]
+pub struct LegacyEvidenceRootReplaced {
+    pub previous: [u8; 32],
+    pub owner_evidence_root: [u8; 32],
+    pub cleaned_mask: u8,
 }
 #[event]
 pub struct LegacyOwnerCleared {

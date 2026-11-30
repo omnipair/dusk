@@ -44,6 +44,9 @@ catalog and program together.
    discriminator with a permanent `RetiredLegacyMarket` tombstone. This is the
    irreversible boundary. A restored old binary cannot redeem old positions or
    receipts, and the account is never closed or reinitialized.
+   If the committed evidence root cannot prove an owner group, the authority
+   can install a corrected root with `replace_legacy_evidence_root` until the
+   first token payout. Owners already cleared stay cleared.
 4. **Clear personal state.** Anyone may submit the exact, hash-bound account
    group for an owner. All 28 known position, delegation, junior-exit and yield
    accounts are terminally settled into the funded claims and closed; their
