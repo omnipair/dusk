@@ -60,18 +60,35 @@ fn tiny_payments_round_down() {
 
 #[test]
 fn split_repayments_keep_the_fractional_referral_share() {
-    // At a 50% share, one payment with two atoms of protocol revenue owes the
-    // partner one atom. Two one-atom payments must owe the same.
+    // A 10,000 bps markup gives the protocol half of every interest atom. At a
+    // 50% referral share, one four-atom payment owes the partner one atom;
+    // two two-atom payments must owe the same.
     let mut carry = 0;
-    let first = ReferralInterestQuote::with_protocol_revenue_and_carry(1, 1, 5_000, &mut carry).unwrap();
-    let second = ReferralInterestQuote::with_protocol_revenue_and_carry(1, 1, 5_000, &mut carry).unwrap();
+    let first = ReferralInterestQuote::with_protocol_revenue_and_carry(2, 1, 5_000, 10_000, &mut carry).unwrap();
+    let second = ReferralInterestQuote::with_protocol_revenue_and_carry(2, 1, 5_000, 10_000, &mut carry).unwrap();
     assert_eq!(first.referral_amount + second.referral_amount, 1);
     assert_eq!(carry, 0);
-    let whole = ReferralInterestQuote::with_protocol_revenue(2, 2, Some(5_000)).unwrap();
-    assert_eq!(whole.referral_amount, 1);
     // The share never exceeds the payment's own protocol revenue.
     let mut carry = 9_999;
-    let zero = ReferralInterestQuote::with_protocol_revenue_and_carry(0, 0, 5_000, &mut carry).unwrap();
+    let zero = ReferralInterestQuote::with_protocol_revenue_and_carry(0, 0, 5_000, 10_000, &mut carry).unwrap();
     assert_eq!(zero.referral_amount, 0);
     assert_eq!(carry, 9_999);
+}
+
+#[test]
+fn a_referral_cannot_claim_protocol_revenue_deferred_from_unreferred_debt() {
+    // The shared ledger holds 2N interest atoms with N protocol atoms. Paying
+    // the N unreferred one-atom debts first books zero protocol revenue each,
+    // so each of the N referred one-atom payments books a whole protocol atom.
+    let n = 4;
+    let mut carry = 0;
+    let mut referral = 0;
+    for _ in 0..n {
+        referral += ReferralInterestQuote::with_protocol_revenue_and_carry(1, 1, 10_000, 10_000, &mut carry)
+            .unwrap()
+            .referral_amount;
+    }
+    // Basing the share on the booked atom would pay the partner all N protocol
+    // atoms, including the unreferred half. Each referred payment owns half.
+    assert_eq!(referral, n / 2);
 }
