@@ -1146,3 +1146,16 @@ fn the_recenter_bucket_never_exceeds_the_live_reserve() {
     assert_eq!(market.quote_side.reserves.protected_recenter_reserve, live);
     assert_eq!(market.quote_side.reserves.cash_reserve, cash + 7);
 }
+
+#[test]
+fn released_recenter_bucket_is_principal_like_its_entry_price() {
+    let mut market = market_with_liquidity(concentrated_config());
+    market.base_side.fees.junior.initialized = true;
+    market.credit_protected_recenter_reserve(MarketAsset::Base, 1_000).unwrap();
+    let cash = market.base_side.reserves.cash_reserve;
+    let fees = market.base_side.fees.swap_fee_liability;
+    market.release_protected_recenter_reserves().unwrap();
+    assert_eq!(market.base_side.reserves.protected_recenter_reserve, 0);
+    assert_eq!(market.base_side.reserves.cash_reserve, cash + 1_000);
+    assert_eq!(market.base_side.fees.swap_fee_liability, fees);
+}

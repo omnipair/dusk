@@ -119,7 +119,10 @@ The bucket is bounded and does not outlive the pool's LP ownership. A side's
 bucket never exceeds that side's live reserve; surcharge beyond it is credited
 to cash as ordinary LP principal. When the last user withdraws and srLP supply
 returns to the minimum liquidity, the reset moves both buckets back into cash,
-owned with the minimum liquidity, before the curve is cleared.
+owned with the minimum liquidity, before the curve is cleared. Entrants pay for
+the bucket as reserve principal held pro rata by srLP share, and a bucket
+released when the operator removes its controller goes to cash on the same
+terms rather than through the swap-fee lanes.
 
 ## hLP hedge
 

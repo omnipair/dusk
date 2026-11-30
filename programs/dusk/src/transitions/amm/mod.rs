@@ -93,22 +93,19 @@ impl Market {
         Ok(())
     }
 
-    /// Release unused recenter custody as LP income when the operator removes
-    /// its controller. Native income follows the same 50/50 split as swap fees.
+    /// Release unused recenter custody when the operator removes its
+    /// controller. Entrants pay for the bucket as reserve principal held pro
+    /// rata by srLP share, so it is released the same way: into cash, owned
+    /// by every srLP share, not through the swap-fee lanes.
     pub(crate) fn release_protected_recenter_reserves(&mut self) -> Result<()> {
-        let supply = self.yield_eligible_srlp_supply()?;
         for asset in [MarketAsset::Base, MarketAsset::Quote] {
             let side = self.side_mut(asset);
             let amount = side.reserves.protected_recenter_reserve;
             if amount == 0 {
                 continue;
             }
-            if side.fees.junior.initialized {
-                side.record_swap_fee_allocation(amount, 0, 0, 0, 0, Default::default(), supply)?;
-            } else {
-                side.credit_reserve(amount, true)?;
-            }
             side.reserves.protected_recenter_reserve = 0;
+            side.credit_reserve(amount, true)?;
         }
         Ok(())
     }
