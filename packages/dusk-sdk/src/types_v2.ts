@@ -17011,6 +17011,15 @@ export type Dusk = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "grantedSlot",
+            "docs": [
+              "Slot of the latest owner grant (create or update). A delegated program",
+              "must reject instructions authorized before this slot, so re-granting",
+              "after a revoke or close never revives an order from an earlier grant."
+            ],
+            "type": "u64"
           }
         ]
       }

@@ -4322,6 +4322,15 @@
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "granted_slot",
+            "docs": [
+              "Slot of the latest owner grant (create or update). A delegated program",
+              "must reject instructions authorized before this slot, so re-granting",
+              "after a revoke or close never revives an order from an earlier grant."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -4608,6 +4617,14 @@
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "authorized_slot",
+            "docs": [
+              "Slot of the owner's latest create or update. Execution requires it to",
+              "be no earlier than the Dusk delegation's `granted_slot`."
+            ],
+            "type": "u64"
           }
         ]
       }
