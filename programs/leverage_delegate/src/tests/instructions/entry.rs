@@ -86,3 +86,19 @@ fn a_margin_below_the_owner_minimum_fails_closed() {
         error!(LeverageDelegateError::MinimumMarginNotMet)
     );
 }
+
+#[test]
+fn an_entry_order_living_only_inside_the_launch_window_is_refused() {
+    let mut config = dusk::state::MarketConfig::default();
+    config.start_time = 1_000;
+    config.amm.launch_rate_limit_asset = dusk::state::LAUNCH_RATE_LIMIT_ASSET_BASE;
+    config.amm.launch_rate_limit_duration_seconds = 100;
+    // Quote debt buys the protected Base asset, so OpenLeverage rejects the
+    // executor's CPI until 1,100.
+    assert!(!entry_order_executable_before_expiry(&config, MarketAsset::Quote, 999));
+    assert!(!entry_order_executable_before_expiry(&config, MarketAsset::Quote, 1_050));
+    assert!(!entry_order_executable_before_expiry(&config, MarketAsset::Quote, 1_099));
+    assert!(entry_order_executable_before_expiry(&config, MarketAsset::Quote, 1_100));
+    // Base debt buys Quote, which the limiter does not protect.
+    assert!(entry_order_executable_before_expiry(&config, MarketAsset::Base, 1_050));
+}

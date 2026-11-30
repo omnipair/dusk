@@ -604,7 +604,8 @@ const acceptedOneUseHelpers = new Map([
   ["programs/dusk/src/state/referral_partner.rs", new Set(["with_protocol_revenue_and_carry"])],
   [
     "programs/leverage_delegate/src/instructions/entry/common.rs",
-    new Set(["verify_opened_position"]),
+    // Expiry admission is a pure launch-window rule tested without accounts.
+    new Set(["verify_opened_position", "entry_order_executable_before_expiry"]),
   ],
   [
     "programs/leverage_delegate/src/instructions/hlp/common.rs",

@@ -66,6 +66,14 @@ impl<'info> CreateLeverageEntryOrder<'info> {
             LeverageDelegateError::InvalidOrder
         );
         let debt_asset = MarketAsset::try_from_code(args.debt_asset)?;
+        require!(
+            entry_order_executable_before_expiry(
+                &ctx.accounts.market.config,
+                debt_asset,
+                args.expiry_unix_timestamp
+            ),
+            LeverageDelegateError::InvalidOrder
+        );
         require_keys_eq!(
             ctx.accounts.market.side(debt_asset).asset_mint,
             ctx.accounts.debt_mint.key(),
