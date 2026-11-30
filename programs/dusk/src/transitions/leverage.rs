@@ -1264,6 +1264,12 @@ impl Market {
         let swap = prepared_swap.leverage_quote();
         position.require_collateral()?;
         let was_repaid = position.debt_shares == 0;
+        if was_repaid && borrowed_amount > 0 {
+            // A repaid position starts a new borrowing lifecycle; the referral
+            // bound to the old debt does not carry over to it.
+            position.referral_partner = Pubkey::default();
+            position.referral_interest_share_bps = 0;
+        }
         let notional = borrowed_amount
             .checked_add(margin_credit)
             .ok_or(ErrorCode::MarketMathOverflow)?;

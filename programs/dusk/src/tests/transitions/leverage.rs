@@ -2759,3 +2759,20 @@ fn open_leverage_receipt_reports_rounded_up_share_debt() {
     assert_eq!(receipt.debt_amount, canonical);
     assert_eq!(receipt.equity, receipt.closeout_value - canonical);
 }
+
+#[test]
+fn reborrowing_a_repaid_position_drops_its_old_referral() {
+    let mut market = test_market(1_000_000, 1_000_000);
+    let mut position = seeded_position(&mut market, MarketAsset::Base, 100, 1_000);
+    position.referral_partner = Pubkey::new_unique();
+    position.referral_interest_share_bps = 2_500;
+    market.repay_leverage_debt(&mut position, 100, 0).unwrap();
+    assert_eq!(position.debt_shares, 0);
+    let quote = market.quote_leverage_swap(MarketAsset::Base, 10, 0).unwrap();
+    let prepared = prepared_leverage_swap(&market, quote, SwapCashPolicy::Borrow { asset: MarketAsset::Base, amount: 10 });
+    market.increase_leverage(&mut position, 10, 0, quote.amount_out, prepared,
+        full_fee_credit(&quote), 0, ProtocolAuctionSplit::default(), 0, 0, LeverageCollateralFee::default()).unwrap();
+    assert!(position.debt_shares > 0);
+    assert_eq!(position.referral_partner, Pubkey::default());
+    assert_eq!(position.referral_interest_share_bps, 0);
+}
