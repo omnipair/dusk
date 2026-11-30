@@ -363,7 +363,7 @@ pub struct BenchmarkYieldAccountCheckpoint {
     pub swap_fee_checkpoint_q64: u128,
     pub interest_checkpoint_q64: u128,
     pub accrued_swap_fee_amount: u64,
-    pub accrued_interest_amount: u64,
+    pub accrued_interest_amount: u128,
     pub swap_fee_remainder_q64: u64,
     pub interest_remainder_q64: u64,
     pub bump: u8,

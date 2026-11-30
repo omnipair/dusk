@@ -354,7 +354,9 @@ impl MarketSide {
             swap_fee_amount,
             ErrorCode::UnbackedFeeLiability
         );
-        let interest_amount = self.pay_interest(yield_account.accrued_interest_amount)?;
+        // One harvest pays at most u64::MAX atoms; any excess stays claimable.
+        let interest_request = u64::try_from(yield_account.accrued_interest_amount).unwrap_or(u64::MAX);
+        let interest_amount = self.pay_interest(interest_request)?;
         let claim_amount = swap_fee_amount
             .checked_add(interest_amount)
             .ok_or(ErrorCode::MarketMathOverflow)?;
@@ -375,7 +377,7 @@ impl MarketSide {
             claim_amount,
             swap_fee_amount,
             interest_amount,
-            interest_remaining: yield_account.accrued_interest_amount,
+            interest_remaining: u64::try_from(yield_account.accrued_interest_amount).unwrap_or(u64::MAX),
             remaining_swap_fee_liability: self.fees.swap_fee_liability,
         })
     }
