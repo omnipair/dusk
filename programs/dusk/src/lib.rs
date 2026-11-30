@@ -773,6 +773,12 @@ pub mod dusk {
     ) -> Result<()> {
         retirement::handle_begin(ctx, args)
     }
+    pub fn replace_legacy_evidence_root(
+        ctx: Context<ReplaceLegacyEvidenceRoot>,
+        owner_evidence_root: [u8; 32],
+    ) -> Result<()> {
+        retirement::handle_replace_evidence_root(ctx, owner_evidence_root)
+    }
     pub fn clear_legacy_owner<'info>(
         ctx: Context<'_, '_, '_, 'info, ClearLegacyOwner<'info>>,
         owner_index: u8,
