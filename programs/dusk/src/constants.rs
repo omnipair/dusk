@@ -147,8 +147,9 @@ pub const LEVERAGE_MAX_MULTIPLIER_BPS: u64 = 200_000; // 20x circuit breaker
 /// Separate hLP funding offsets preserve pricing principal through payment.
 /// Interest is credited at accrual through a per-asset interest ledger and
 /// per-lane growth indexes. Price EMAs carry signed e18 fractions between updates.
+/// Directly burned srLP is tracked as forfeited supply on each reserve side.
 #[constant]
-pub const MARKET_LAYOUT_VERSION: u8 = 22;
+pub const MARKET_LAYOUT_VERSION: u8 = 23;
 
 /// Emergency signer authorized to toggle reduce-only mode.
 pub const REDUCE_ONLY_EMERGENCY_AUTHORITY: Pubkey = pubkey!("3YL87sTCrHMB6DYKorE9CCN4dL45kZPahoREcMLDY6QV");

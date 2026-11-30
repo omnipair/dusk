@@ -100,6 +100,7 @@ fn market_with_liquidity(config: AmmConfig) -> Market {
             },
             shares: ReserveShares {
                 srlp_supply: reserve,
+                forfeited_srlp_supply: 0,
             },
             ..MarketSide::default()
         }),
@@ -112,6 +113,7 @@ fn market_with_liquidity(config: AmmConfig) -> Market {
             },
             shares: ReserveShares {
                 srlp_supply: reserve,
+                forfeited_srlp_supply: 0,
             },
             ..MarketSide::default()
         }),

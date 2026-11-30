@@ -318,7 +318,9 @@ impl Market {
             markup <= BPS_DENOMINATOR && operator_share <= crate::state::MAX_OPERATOR_INTEREST_SHARE_BPS,
             ErrorCode::InvalidInterestFeeBps
         );
-        let senior_supply = self.tranches.senior_reserve_shares(self.base_side.shares.srlp_supply)?;
+        let senior_supply = self
+            .tranches
+            .senior_reserve_shares(self.yield_eligible_srlp_supply()?)?;
         let vault_shares = [self.base_hlp_vault.srlp_shares, self.quote_hlp_vault.srlp_shares];
         let fees = &mut self.side_mut(asset).fees;
         let ledger = &mut fees.ledger;

@@ -87,7 +87,7 @@ impl Market {
     /// Release unused recenter custody as LP income when the operator removes
     /// its controller. Native income follows the same 50/50 split as swap fees.
     pub(crate) fn release_protected_recenter_reserves(&mut self) -> Result<()> {
-        let supply = self.base_side.shares.srlp_supply;
+        let supply = self.yield_eligible_srlp_supply()?;
         for asset in [MarketAsset::Base, MarketAsset::Quote] {
             let side = self.side_mut(asset);
             let amount = side.reserves.protected_recenter_reserve;

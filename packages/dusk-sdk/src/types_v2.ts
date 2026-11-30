@@ -21110,6 +21110,16 @@ export type Dusk = {
           {
             "name": "srlpSupply",
             "type": "u64"
+          },
+          {
+            "name": "forfeitedSrlpSupply",
+            "docs": [
+              "srLP units burned directly through Token-2022 instead of through",
+              "`remove_liquidity`. Their principal is forfeited and stays in",
+              "`srlp_supply`, like `MIN_LIQUIDITY`, but they are excluded from the",
+              "swap-fee and interest denominators so no new yield accrues to them."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -22895,10 +22905,11 @@ export type Dusk = {
         "Aggregate virtual reserves use u128; physical token amounts remain u64.",
         "Separate hLP funding offsets preserve pricing principal through payment.",
         "Interest is credited at accrual through a per-asset interest ledger and",
-        "per-lane growth indexes. Price EMAs carry signed e18 fractions between updates."
+        "per-lane growth indexes. Price EMAs carry signed e18 fractions between updates.",
+        "Directly burned srLP is tracked as forfeited supply on each reserve side."
       ],
       "type": "u8",
-      "value": "22"
+      "value": "23"
     },
     {
       "name": "marketParamsHashDomain",

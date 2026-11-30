@@ -394,7 +394,7 @@ impl SwapRequest {
             ErrorCode::InsufficientLiquidity
         );
         let interest_eligibility = HlpYieldEligibility {
-            srlp_supply: market.base_side.shares.srlp_supply,
+            srlp_supply: market.yield_eligible_srlp_supply()?,
             base_hlp_srlp_shares: market.base_hlp_vault.srlp_shares,
             quote_hlp_srlp_shares: market.quote_hlp_vault.srlp_shares,
         };
@@ -506,10 +506,7 @@ impl SwapRequest {
                 target_asset: MarketAsset::Quote,
                 ..HlpRebalanceReceipt::default()
             },
-            fee_eligible_srlp_supply: market
-                .side(MarketAsset::try_from_code(quote.fee.fee_asset)?)
-                .shares
-                .srlp_supply,
+            fee_eligible_srlp_supply: market.yield_eligible_srlp_supply()?,
             interest_eligibility,
             cash_policy,
             post_fee_curve_cache,

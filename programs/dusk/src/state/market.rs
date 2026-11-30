@@ -884,6 +884,11 @@ pub struct Risk {
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]
 pub struct ReserveShares {
     pub srlp_supply: u64,
+    /// srLP units burned directly through Token-2022 instead of through
+    /// `remove_liquidity`. Their principal is forfeited and stays in
+    /// `srlp_supply`, like `MIN_LIQUIDITY`, but they are excluded from the
+    /// swap-fee and interest denominators so no new yield accrues to them.
+    pub forfeited_srlp_supply: u64,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]

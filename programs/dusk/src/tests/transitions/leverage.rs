@@ -99,8 +99,8 @@ fn test_market(base_cash: u64, quote_cash: u64) -> Market {
         ..MarketSide::default()
     };
     let srlp_supply = base_cash.min(quote_cash).max(1);
-    base_side.shares = ReserveShares { srlp_supply };
-    quote_side.shares = ReserveShares { srlp_supply };
+    base_side.shares = ReserveShares { srlp_supply, forfeited_srlp_supply: 0 };
+    quote_side.shares = ReserveShares { srlp_supply, forfeited_srlp_supply: 0 };
     let mut market = Market {
         oracle: Default::default(),
         tranches: Default::default(),

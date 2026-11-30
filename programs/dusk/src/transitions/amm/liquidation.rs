@@ -112,7 +112,7 @@ impl SwapRequest {
         reads.market_changed();
         let quote = self.quote_ema_liquidation(market, scratch, reads)?;
         let eligibility = HlpYieldEligibility {
-            srlp_supply: market.base_side.shares.srlp_supply,
+            srlp_supply: market.yield_eligible_srlp_supply()?,
             base_hlp_srlp_shares: market.base_hlp_vault.srlp_shares,
             quote_hlp_srlp_shares: market.quote_hlp_vault.srlp_shares,
         };
