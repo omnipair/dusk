@@ -100,7 +100,15 @@ pub fn quote_delegated_close_payout(
         (incentive_basis as u128 * DELEGATED_CLOSE_EXECUTOR_INCENTIVE_BPS as u128).div_ceil(BPS_DENOMINATOR as u128),
     )
     .map_err(|_| error!(ErrorCode::Overflow))?;
-    let executor_debit = executor_target.min(after_protocol);
+    // Like the protocol fee, the incentive is a net amount: gross it up for
+    // the transfer fee so the executor receives the advertised 5% when the
+    // residual can fund it.
+    let executor_inverse_fee = if executor_target == 0 {
+        0
+    } else {
+        get_transfer_inverse_fee_for_epoch(mint_info, executor_target, epoch)?
+    };
+    let executor_debit = executor_target.saturating_add(executor_inverse_fee).min(after_protocol);
     let executor_credit = executor_debit
         .checked_sub(get_transfer_fee_for_epoch(mint_info, executor_debit, epoch)?)
         .ok_or(ErrorCode::MarketMathOverflow)?;
