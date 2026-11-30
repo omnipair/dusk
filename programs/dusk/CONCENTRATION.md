@@ -115,6 +115,12 @@ until the controller next values the target, and while a valued move impairs
 srLP depth. When the controller finds no move pending, dynamic surcharge is
 distributed as LP fee income.
 
+The bucket is bounded and does not outlive the pool's LP ownership. A side's
+bucket never exceeds that side's live reserve; surcharge beyond it is credited
+to cash as ordinary LP principal. When the last user withdraws and srLP supply
+returns to the minimum liquidity, the reset moves both buckets back into cash,
+owned with the minimum liquidity, before the curve is cleared.
+
 ## hLP hedge
 
 Perfect hedge means zero net opposite-asset exposure, not literal constant

@@ -73,13 +73,22 @@ impl Market {
     /// Locks retained toxicity surcharge outside executable/srLP inventory.
     /// The physical reserve vault already received these atoms from the
     /// trader; this ledger is the exclusive ownership claim until a funded
-    /// recenter deploys the bucket.
+    /// recenter deploys the bucket. The bucket never exceeds the side's live
+    /// LP reserve: any excess is credited to cash as ordinary LP principal.
     pub(crate) fn credit_protected_recenter_reserve(&mut self, asset: MarketAsset, amount: u64) -> Result<()> {
         if amount == 0 {
             return Ok(());
         }
-        let protected = &mut self.side_mut(asset).reserves.protected_recenter_reserve;
-        *protected = protected.checked_add(amount).ok_or(ErrorCode::ReserveOverflow)?;
+        let side = self.side_mut(asset);
+        let cap = u64::try_from(side.reserves.live_reserve).unwrap_or(u64::MAX);
+        let room = cap.saturating_sub(side.reserves.protected_recenter_reserve);
+        let locked = amount.min(room);
+        side.reserves.protected_recenter_reserve = side
+            .reserves
+            .protected_recenter_reserve
+            .checked_add(locked)
+            .ok_or(ErrorCode::ReserveOverflow)?;
+        side.credit_reserve(amount - locked, true)?;
         self.amm.mark_retention_target_stale();
         Ok(())
     }
@@ -403,6 +412,14 @@ impl Market {
                     && !self.has_active_hlp(),
                 ErrorCode::InsufficientLiquidity
             );
+            // No LP ownership survives the reset, so the retained bucket
+            // returns to cash and is owned with the minimum liquidity.
+            for asset in [MarketAsset::Base, MarketAsset::Quote] {
+                let side = self.side_mut(asset);
+                let bucket = side.reserves.protected_recenter_reserve;
+                side.reserves.protected_recenter_reserve = 0;
+                side.credit_reserve(bucket, true)?;
+            }
             self.amm.concentrated_curve_cache = Default::default();
             self.amm.initialized = false;
             self.amm.hlp_funding_base_pricing_offset_nad = 0;

@@ -1118,3 +1118,31 @@ fn oracle_only_repricing_records_volatility_once_without_rehedging() {
         market.base_hlp_vault.try_to_vec().unwrap(),market.debt.try_to_vec().unwrap()),before);
     assert_eq!(market.amm.last_trade_price_nad,market.current_concentrated_spot_price_nad().unwrap().unwrap());
 }
+
+#[test]
+fn minimum_liquidity_reset_returns_the_recenter_bucket_to_cash() {
+    let mut market = market_with_liquidity(concentrated_config());
+    market.ensure_amm_initialized(10).unwrap();
+    market.credit_protected_recenter_reserve(MarketAsset::Base, 1_000).unwrap();
+    let user_shares = market.base_side.shares.srlp_supply - MIN_LIQUIDITY;
+    market.remove_liquidity(user_shares).unwrap();
+    let cash = market.base_side.reserves.cash_reserve;
+    market.finalize_amm_transition_and_observe_risk(11).unwrap();
+    assert!(!market.amm.initialized);
+    assert_eq!(market.base_side.reserves.protected_recenter_reserve, 0);
+    assert_eq!(market.base_side.reserves.cash_reserve, cash + 1_000);
+    assert_eq!(
+        market.base_side.reserves.live_reserve,
+        u128::from(market.base_side.reserves.cash_reserve)
+    );
+}
+
+#[test]
+fn the_recenter_bucket_never_exceeds_the_live_reserve() {
+    let mut market = market_with_liquidity(concentrated_config());
+    let live = u64::try_from(market.quote_side.reserves.live_reserve).unwrap();
+    let cash = market.quote_side.reserves.cash_reserve;
+    market.credit_protected_recenter_reserve(MarketAsset::Quote, live + 7).unwrap();
+    assert_eq!(market.quote_side.reserves.protected_recenter_reserve, live);
+    assert_eq!(market.quote_side.reserves.cash_reserve, cash + 7);
+}
