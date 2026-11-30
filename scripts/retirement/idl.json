@@ -514,6 +514,202 @@
       ]
     },
     {
+      "name": "commit_legacy_manifest",
+      "discriminator": [
+        239,
+        182,
+        216,
+        223,
+        41,
+        134,
+        251,
+        172
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true,
+          "address": "EdYBBhu2PU84eNt6r8zPWkaxrxbXVAzVvAz3tR3XveRq"
+        },
+        {
+          "name": "program_data",
+          "address": "58HpCNM5jydkig5bhy8BR77DJn2E3KcuD9hruj13mUqz"
+        },
+        {
+          "name": "frozen",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  108,
+                  101,
+                  103,
+                  97,
+                  99,
+                  121,
+                  95,
+                  102,
+                  114,
+                  101,
+                  101,
+                  122,
+                  101
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  103,
+                  104,
+                  33,
+                  254,
+                  53,
+                  66,
+                  172,
+                  146,
+                  108,
+                  179,
+                  114,
+                  56,
+                  133,
+                  170,
+                  139,
+                  129,
+                  24,
+                  11,
+                  46,
+                  78,
+                  178,
+                  50,
+                  184,
+                  47,
+                  5,
+                  123,
+                  200,
+                  48,
+                  237,
+                  243,
+                  13,
+                  186
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "retirement",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  108,
+                  101,
+                  103,
+                  97,
+                  99,
+                  121,
+                  95,
+                  114,
+                  101,
+                  116,
+                  105,
+                  114,
+                  101,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  103,
+                  104,
+                  33,
+                  254,
+                  53,
+                  66,
+                  172,
+                  146,
+                  108,
+                  179,
+                  114,
+                  56,
+                  133,
+                  170,
+                  139,
+                  129,
+                  24,
+                  11,
+                  46,
+                  78,
+                  178,
+                  50,
+                  184,
+                  47,
+                  5,
+                  123,
+                  200,
+                  48,
+                  237,
+                  243,
+                  13,
+                  186
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "event_authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  95,
+                  95,
+                  101,
+                  118,
+                  101,
+                  110,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "manifest_sha256",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
       "name": "finish_legacy_retirement",
       "discriminator": [
         161,
@@ -987,6 +1183,19 @@
   ],
   "events": [
     {
+      "name": "LegacyManifestCommitted",
+      "discriminator": [
+        31,
+        121,
+        245,
+        210,
+        119,
+        233,
+        239,
+        111
+      ]
+    },
+    {
       "name": "LegacyMarketFrozen",
       "discriminator": [
         107,
@@ -1178,6 +1387,47 @@
           {
             "name": "receipt_snapshot",
             "type": "bytes"
+          },
+          {
+            "name": "manifest_sha256",
+            "docs": [
+              "Digest of the reviewed `BeginLegacyRetirementArgs`, published before",
+              "any custody moves. Zero until committed."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "manifest_committed_slot",
+            "docs": [
+              "Slot of the latest manifest commitment; begin waits a review window."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "LegacyManifestCommitted",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "slot",
+            "type": "u64"
+          },
+          {
+            "name": "manifest_sha256",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
           }
         ]
       }

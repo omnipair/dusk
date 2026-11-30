@@ -55,7 +55,7 @@ for (const expected of [scope.legacyIdentity.dusk, scope.legacyIdentity.delegate
 for (const row of quote.bank.accounts) assert.equal(canonical(row.account), canonical(rows.get(row.address)), 'Quote bank is not the exact captured subset');
 const binary = readFileSync(binaryFile), idl = JSON.parse(readFileSync(idlFile)), coder = new BorshCoder(idl);
 assert.equal(idl.address, scope.program);
-assert.deepEqual(idl.instructions.map(row => row.name).sort(), ['abort_stale_legacy_freeze', 'begin_legacy_retirement', 'clear_legacy_owner', 'finish_legacy_retirement', 'freeze_legacy_market', 'pay_legacy_owner']);
+assert.deepEqual(idl.instructions.map(row => row.name).sort(), ['abort_stale_legacy_freeze', 'begin_legacy_retirement', 'clear_legacy_owner', 'commit_legacy_manifest', 'finish_legacy_retirement', 'freeze_legacy_market', 'pay_legacy_owner']);
 const program = key(scope.program), authority = key(scope.authority), market = key(scope.market);
 const loader = key('BPFLoaderUpgradeab1e11111111111111111111111');
 const eventAuthority = PublicKey.findProgramAddressSync([Buffer.from('__event_authority')], program)[0];
@@ -230,6 +230,15 @@ send(svm, [instruction('abort_stale_legacy_freeze', {}, { authority, market, fro
 const delayed = svm.getClock(); delayed.slot += 10_000n; delayed.unixTimestamp += 4000n;
 svm.warpToSlot(delayed.slot); svm.setClock(delayed);
 checks.push({ label: 'review delay leaves frozen receipt bytes and interest cutoff unchanged', passed: true });
+const manifestDigest = [...createHash('sha256').update(coder.instruction.encode('begin_legacy_retirement', { args }).subarray(8)).digest()];
+const commitManifest = digest => instruction('commit_legacy_manifest', { manifest_sha256: digest }, { authority, frozen, retirement: state, program_data: key(scope.programData) });
+send(svm, [begin()], 'begin before any manifest commitment', 'Evidence');
+send(svm, [commitManifest(manifestDigest)], 'publish the reviewed manifest digest before custody moves');
+send(svm, [begin()], 'begin inside the manifest review window', 'Evidence');
+const reviewed = svm.getClock(); reviewed.slot += 432_000n; reviewed.unixTimestamp += 172_800n;
+svm.warpToSlot(reviewed.slot); svm.setClock(reviewed);
+send(svm, [begin({ ...args, source_slot: new BN(args.source_slot.toString()).addn(1) })], 'begin with arguments other than the committed manifest', 'Evidence');
+checks.push({ label: 'begin accepts only the committed manifest after its review window', passed: true });
 for (const [label, tx, expected, payer] of [
   ['foreign begin authority', begin(args, { ...beginAccounts, authority: key(scope.owners[4]) }), 'ConstraintAddress', key(scope.owners[4])],
   ['missing bank evidence', begin({ ...args, bank_sha256: Array(32).fill(0) }), 'Evidence'],

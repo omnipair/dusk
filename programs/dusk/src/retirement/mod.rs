@@ -1,7 +1,9 @@
 //! One-off, governance-attested net settlement of the fixed layout-17 market.
 //! The exact old binary computes the reviewed manifest off-chain. This program
 //! enforces funding, immutable beneficiaries, recipient safety and single use;
-//! it does not independently prove the curve or fee calculation.
+//! it does not independently prove the curve or fee calculation. Begin accepts
+//! only a manifest whose digest was committed on-chain a full review window
+//! earlier, so the payout table is public before claimant custody moves.
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::{
     hash::{hash, Hasher},
@@ -177,6 +179,21 @@ pub fn handle_begin<'info>(
         paid[1] = paid[1].checked_add(payout.quote).ok_or(RetirementError::Math)?;
     }
     require!(paid[0] <= custody[0] && paid[1] <= custody[1], RetirementError::Funding);
+    // The payout table must be the one published for review, unchanged.
+    let manifest_sha256 = hash(&args.try_to_vec()?).to_bytes();
+    let frozen = &ctx.accounts.frozen;
+    require!(
+        frozen.manifest_sha256 != [0; 32] && frozen.manifest_sha256 == manifest_sha256,
+        RetirementError::Evidence
+    );
+    require!(
+        clock.slot
+            >= frozen
+                .manifest_committed_slot
+                .checked_add(MANIFEST_REVIEW_SLOTS)
+                .ok_or(RetirementError::Math)?,
+        RetirementError::Evidence
+    );
     // Move only reviewed custody. Unsolicited post-snapshot excess is retained,
     // not used to reduce user entitlements or enlarge the treasury allocation.
     for (i, amount) in vault_amounts.iter().enumerate() {
@@ -200,7 +217,7 @@ pub fn handle_begin<'info>(
         cleaned_mask: 0,
         paid_mask: 0,
         source_slot: args.source_slot,
-        manifest_sha256: hash(&args.try_to_vec()?).to_bytes(),
+        manifest_sha256,
         bank_sha256: args.bank_sha256,
         quote_sha256: args.quote_sha256,
         owner_evidence_root: args.owner_evidence_root,

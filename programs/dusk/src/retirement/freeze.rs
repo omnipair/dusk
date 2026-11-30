@@ -18,6 +18,30 @@ pub struct FrozenLegacyMarket {
     pub vault_amounts: [u64; 8],
     #[max_len(8192)]
     pub receipt_snapshot: Vec<u8>,
+    /// Digest of the reviewed `BeginLegacyRetirementArgs`, published before
+    /// any custody moves. Zero until committed.
+    pub manifest_sha256: [u8; 32],
+    /// Slot of the latest manifest commitment; begin waits a review window.
+    pub manifest_committed_slot: u64,
+}
+
+/// Slots a committed manifest must stay public before it can fund payouts.
+/// One day at the 200 ms target slot time. The retirement build excludes the
+/// main program constants module, so the value is stated here.
+pub const MANIFEST_REVIEW_SLOTS: u64 = 86_400_000 / 200;
+
+#[event_cpi]
+#[derive(Accounts)]
+pub struct CommitLegacyManifest<'info> {
+    #[account(address = AUTHORITY)]
+    pub authority: Signer<'info>,
+    #[account(address = PROGRAM_DATA, constraint = program_data.upgrade_authority_address == Some(AUTHORITY) @ RetirementError::Authority)]
+    pub program_data: Account<'info, ProgramData>,
+    #[account(mut, seeds = [FREEZE_SEED, MARKET.as_ref()], bump = frozen.bump)]
+    pub frozen: Box<Account<'info, FrozenLegacyMarket>>,
+    /// CHECK: A manifest can change only while no settlement exists.
+    #[account(seeds = [RETIREMENT_SEED, MARKET.as_ref()], bump)]
+    pub retirement: UncheckedAccount<'info>,
 }
 
 #[event_cpi]
@@ -112,12 +136,32 @@ pub fn handle_freeze<'info>(ctx: Context<'_, '_, '_, 'info, FreezeLegacyMarket<'
         clock_bytes,
         vault_amounts,
         receipt_snapshot: bytes,
+        manifest_sha256: [0; 32],
+        manifest_committed_slot: 0,
     });
     emit_cpi!(LegacyMarketFrozen {
         slot: clock.slot,
         market_sha256: market_hash,
         receipts_sha256: hash(&ctx.accounts.frozen.receipt_snapshot).to_bytes()
     });
+    Ok(())
+}
+
+/// Publish the digest of the payout manifest computed from this freeze. The
+/// begin instruction accepts only these exact arguments, and only after
+/// `MANIFEST_REVIEW_SLOTS`, so a mistaken or altered payout table is visible
+/// on-chain and can be replaced before claimant custody moves.
+pub fn handle_commit_manifest(ctx: Context<CommitLegacyManifest>, manifest_sha256: [u8; 32]) -> Result<()> {
+    require!(
+        ctx.accounts.retirement.owner == &system_program::ID && ctx.accounts.retirement.data_is_empty(),
+        RetirementError::Repeated
+    );
+    require!(manifest_sha256 != [0; 32], RetirementError::Evidence);
+    let slot = Clock::get()?.slot;
+    let frozen = &mut ctx.accounts.frozen;
+    frozen.manifest_sha256 = manifest_sha256;
+    frozen.manifest_committed_slot = slot;
+    emit_cpi!(LegacyManifestCommitted { slot, manifest_sha256 });
     Ok(())
 }
 
@@ -138,6 +182,12 @@ pub fn handle_abort_stale_freeze(ctx: Context<AbortStaleLegacyFreeze>) -> Result
         RetirementError::Evidence
     );
     Ok(())
+}
+
+#[event]
+pub struct LegacyManifestCommitted {
+    pub slot: u64,
+    pub manifest_sha256: [u8; 32],
 }
 
 #[event]
