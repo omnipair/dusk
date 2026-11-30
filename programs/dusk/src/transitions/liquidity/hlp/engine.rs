@@ -67,6 +67,8 @@ pub struct HlpRebalanceReceipt {
     pub protocol_paid: u64,
     pub nav_nad: u128,
     pub(crate) tracking_start_nav_nad: i128,
+    /// Always zero: no tracking-loss budget is enforced, and the helpers that
+    /// adjust tracking state return early on a zero budget.
     pub(crate) tracking_loss_budget_nad: u128,
     /// Frozen public-borrow interest only; hLP funding interest is ineligible.
     pub(crate) tracking_base_unrealized_interest: u64,

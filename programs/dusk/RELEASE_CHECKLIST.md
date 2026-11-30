@@ -43,10 +43,10 @@ mainnet launch or upgrade.
   only for public lending `borrow`. Isolated leverage and direct or automatic
   hLP funding do not consume the bucket because they do not lend cash out. It
   is not an exact trailing-window sum.
-- Re-check active-hLP prediction on both CPMM and concentration bounds the combined deposited-asset
-  principal plus frozen public-interest claim to
-  `max(one raw target atom, 1 ppm operation-start economic NAV)` through the
-  final joint correction. Confirm funding interest is excluded from both hLP
+- Re-check active-hLP prediction on both CPMM and concentration reaches zero
+  recognized opposite-asset exposure through the final joint correction. No
+  tracking-loss budget is enforced, so the curve tracking loss is uncapped.
+  Confirm funding interest is excluded from both hLP
   claims, is sourced from the payer's burn legs (including exact target-side
   shortfall conversion), and cannot become an additional shared-live debit.
   Include retained surcharge and cap/fail-closed paths.

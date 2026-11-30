@@ -38,10 +38,10 @@ Allowed status values: `Pending`, `Approved`, `Blocked`, `N/A`.
   only for public lending `borrow`. Isolated leverage and direct or automatic
   hLP funding do not consume the bucket because they do not lend cash out; do
   not review it as an exact trailing-window sum.
-- Verify the joint CPMM/concentrated hLP predictor and correction share one
-  `max(one raw target atom, 1 ppm operation-start economic NAV)` budget for
-  deposited-asset principal plus the frozen public-interest claim, and use the
-  exact trader curve/fee endpoint. Confirm both hLPs are excluded from funding
+- Verify the joint CPMM/concentrated hLP predictor and correction use the
+  exact trader curve/fee endpoint and leave no recognized opposite-asset
+  exposure. No tracking-loss budget is enforced (the receipt budget is zero);
+  confirm the uncapped curve tracking loss is accepted. Confirm both hLPs are excluded from funding
   yield and the payer's burn legs, including exact target-side shortfall
   conversion, bear the cost without an additional shared-live debit.
 - Re-check passive interest-driven hLP insolvency and terminal loss recovery:

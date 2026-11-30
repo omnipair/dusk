@@ -189,13 +189,16 @@ curve to retain only the target-side input required to buy the shortfall. The
 resulting curve movement is included in the authoritative quote and hLP loss
 guard. Direct hLP withdrawal keeps its separate exact-close settlement.
 
-For either curve, the exact accepted endpoint must keep each active
-vault's deposited-asset principal plus frozen public-interest claim within the
-larger of one raw target atom and one part per million of its operation-start
-economic NAV. hLP funding interest is not a claim because hLP-owned srLP is
-ineligible for that source. Direct retained principal is preserved separately
-and cannot hide trade loss. A joint exact post-trade correction removes the
-remaining delta without granting a second loss budget. If rounding,
+For either curve, no per-operation hLP value-loss tolerance is enforced: the
+rebalance receipt's tracking-loss budget is always zero, so the predictor and
+the joint correction are not checked against a NAV allowance, and the
+within-swap tracking loss of the curve (`E0 * |sqrt(r) - 1|^2`) is borne by hLP
+holders uncapped. What is enforced is exposure: the quote reconstructs each
+active vault's srLP ownership and indexed funding debt at the exact accepted
+endpoint, and a joint exact post-trade correction leaves no recognized
+opposite-asset exposure. hLP funding interest is not a claim because
+hLP-owned srLP is ineligible for that source. Direct retained principal is
+preserved separately. If rounding,
 convergence, debt, or cash bounds prevent a safe worsening path, the operation
 fails with `HlpSettlementUnavailable`; strictly restoring residual flow remains
 admissible.
