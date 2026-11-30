@@ -44,6 +44,7 @@ const entryArgs = {
   minCollateralOut: 1n,
   expiryUnixTimestamp: 1n,
   referrer: null,
+  minOwnerRefundOut: 0n,
 };
 const { protocolFeeDepositAmount, ...withoutFeeDeposit } = entryArgs;
 void protocolFeeDepositAmount;

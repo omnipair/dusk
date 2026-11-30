@@ -31,9 +31,17 @@ pub struct LeverageEntryOrder {
     pub expiry_unix_timestamp: i64,
     pub referrer: Option<Pubkey>,
     pub bump: u8,
+    /// Owner-signed minimum net refund enforced on permissionless execution.
+    pub min_owner_refund_out: u64,
 }
 
 impl LeverageEntryOrder {
+    /// Net refund execution must credit the owner. The permissionless
+    /// executor's argument can raise the owner-signed minimum, never lower it.
+    pub fn required_owner_refund(&self, executor_minimum: u64) -> u64 {
+        executor_minimum.max(self.min_owner_refund_out)
+    }
+
     /// Gross margin to forward when the executor's net bounty costs
     /// `bounty_debit` at the current epoch's transfer fee. The bounty comes
     /// out of the deposit first, so a fee increase since creation reduces the
