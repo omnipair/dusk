@@ -662,6 +662,10 @@ pub struct HlpVault {
     /// did not rebuild this vault. It earns no swap recovery bonus; the next
     /// swap that rebuilds the vault clears it.
     pub write_off_recovery_exempt: u64,
+    /// Set only by a terminal settlement (native close or full flash). A vault
+    /// a swap merely rounded to zero shares is not settled, so its cohort
+    /// cannot be rotated away while its receipts are outstanding.
+    pub terminal_settled: bool,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]

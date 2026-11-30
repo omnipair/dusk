@@ -628,6 +628,7 @@ impl HlpTerminalWaterfallPlan {
         vault.cached_settlement_price_nad = 0;
         vault.funding_apr_ema_nad = 0;
         vault.funding_apr_ema_last_slot = 0;
+        vault.terminal_settled = true;
 
         market.settle_held_hlp_interest(self.target_asset, self.held_use)?;
         market.clear_frozen_hlp(self.target_asset)?;

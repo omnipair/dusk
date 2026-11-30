@@ -120,6 +120,7 @@ impl Market {
         v.cached_settlement_price_nad = 0;
         v.funding_apr_ema_nad = 0;
         v.funding_apr_ema_last_slot = 0;
+        v.terminal_settled = true;
         let surplus = self.credit_hlp_terminal_surplus(target, borrowed, loss.surplus)?;
         // The cap bounds the whole waterfall debit, including the LP share of
         // canceled funding interest, not principal alone.

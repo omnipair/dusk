@@ -16479,6 +16479,15 @@ export type Dusk = {
               "swap that rebuilds the vault clears it."
             ],
             "type": "u64"
+          },
+          {
+            "name": "terminalSettled",
+            "docs": [
+              "Set only by a terminal settlement (native close or full flash). A vault",
+              "a swap merely rounded to zero shares is not settled, so its cohort",
+              "cannot be rotated away while its receipts are outstanding."
+            ],
+            "type": "bool"
           }
         ]
       }
