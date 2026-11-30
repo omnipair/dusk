@@ -86,6 +86,36 @@ impl ReferralInterestQuote {
             referral_amount,
         })
     }
+
+    /// Referral quote that carries the sub-atom share across payments. The
+    /// whole-atom share never exceeds this payment's protocol revenue,
+    /// because `revenue * bps + remainder < (revenue + 1) * 10,000`.
+    pub(crate) fn with_protocol_revenue_and_carry(
+        interest_paid: u64,
+        protocol_interest_revenue: u64,
+        interest_share_bps: u16,
+        share_remainder_bps: &mut u16,
+    ) -> Result<Self> {
+        require_gte!(interest_paid, protocol_interest_revenue, ErrorCode::FeeMathOverflow);
+        validate_interest_share_bps(interest_share_bps)?;
+        require!(
+            u128::from(*share_remainder_bps) < u128::from(BPS_DENOMINATOR),
+            ErrorCode::FeeMathOverflow
+        );
+        let numerator =
+            u128::from(protocol_interest_revenue) * u128::from(interest_share_bps) + u128::from(*share_remainder_bps);
+        let referral_amount =
+            u64::try_from(numerator / u128::from(BPS_DENOMINATOR)).map_err(|_| ErrorCode::FeeMathOverflow)?;
+        require_gte!(protocol_interest_revenue, referral_amount, ErrorCode::FeeMathOverflow);
+        *share_remainder_bps =
+            u16::try_from(numerator % u128::from(BPS_DENOMINATOR)).map_err(|_| ErrorCode::FeeMathOverflow)?;
+        Ok(Self {
+            interest_paid,
+            protocol_interest_revenue,
+            interest_share_bps,
+            referral_amount,
+        })
+    }
 }
 
 fn validate_interest_share_bps(bps: u16) -> Result<()> {

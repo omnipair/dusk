@@ -599,6 +599,9 @@ const acceptedOneUseHelpers = new Map([
     new Set(["quote_protocol_auction_settlement", "credit_protocol_interest_revenue"]),
   ],
   ["programs/dusk/src/math/risk.rs", new Set(["ema_u128_including_zero"])],
+  // The carried referral quote is a pure rounding kernel, exercised natively
+  // for split repayments without Anchor referral accounts.
+  ["programs/dusk/src/state/referral_partner.rs", new Set(["with_protocol_revenue_and_carry"])],
   [
     "programs/leverage_delegate/src/instructions/entry/common.rs",
     new Set(["verify_opened_position"]),

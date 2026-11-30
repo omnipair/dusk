@@ -20807,6 +20807,14 @@ export type Dusk = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "shareRemainderBps",
+            "docs": [
+              "Sub-atom referral share carried between payments, in units of",
+              "1/10,000 atom, so splitting a repayment cannot floor it away."
+            ],
+            "type": "u16"
           }
         ]
       }
