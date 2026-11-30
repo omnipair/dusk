@@ -23,6 +23,7 @@ test("a principal shortfall reaches the tranche ledger in full while unpaid inte
     interestCanceled: 10n, surplus: 0n,
   });
   assert.deepEqual(liquidationFeeAllocation(100_000n), { total: 3_000n, protocol: 600n, junior: 2_400n });
+  assert.deepEqual(liquidationFeeAllocation(33n), { total: 1n, protocol: 0n, junior: 1n });
 });
 
 test("exit and liquidation fees are fixed and cannot be encoded as tranche updates", () => {

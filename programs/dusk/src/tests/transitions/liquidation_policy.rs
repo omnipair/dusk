@@ -136,7 +136,7 @@ fn fixed_liquidation_fee_funds_junior_and_conserves_recovered_surplus() {
             assert!(fee.total <= surplus);
             assert_eq!(
                 fee.total,
-                ((u128::from(repayment) * 300 / 10_000).min(u128::from(surplus))) as u64
+                ((u128::from(repayment) * 300).div_ceil(10_000).min(u128::from(surplus))) as u64
             );
             assert_eq!(fee.protocol, fee.total / 5);
             assert_eq!(fee.protocol + fee.junior, fee.total);
@@ -168,4 +168,13 @@ fn recovery_pays_principal_and_does_not_socialize_unpaid_interest() {
         (solvent.principal_repaid, solvent.interest_paid, solvent.surplus),
         (900, 50, 50)
     );
+}
+
+#[test]
+fn splitting_a_liquidation_cannot_avoid_the_fixed_fee() {
+    let whole = LiquidationFeeAllocation::quote(3_300, u64::MAX).total;
+    assert_eq!(whole, 99);
+    // 100 fills of 33 atoms used to floor to a zero fee each.
+    let split: u64 = (0..100).map(|_| LiquidationFeeAllocation::quote(33, u64::MAX).total).sum();
+    assert!(split >= whole);
 }

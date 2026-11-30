@@ -131,8 +131,14 @@ pub struct LiquidationFeeAllocation {
 impl LiquidationFeeAllocation {
     /// A fixed 3% charge, bounded by recovered surplus. The protocol share is
     /// allocated first; all underwriting revenue belongs to junior capital.
+    ///
+    /// The charge rounds up. Partial liquidations accept caller-sized fills,
+    /// so a floored fee could be split away entirely: every fill under 34
+    /// atoms would pay nothing. Rounding up makes splitting cost the
+    /// liquidator at least as much as one fill.
     pub fn quote(net_repayment: u64, surplus_cap: u64) -> Self {
-        let total = (u128::from(net_repayment) * u128::from(LIQUIDATION_FEE_BPS) / u128::from(BPS_DENOMINATOR))
+        let total = (u128::from(net_repayment) * u128::from(LIQUIDATION_FEE_BPS))
+            .div_ceil(u128::from(BPS_DENOMINATOR))
             .min(u128::from(surplus_cap)) as u64;
         let protocol =
             (u128::from(total) * u128::from(LIQUIDATION_PROTOCOL_SHARE_BPS) / u128::from(BPS_DENOMINATOR)) as u64;
