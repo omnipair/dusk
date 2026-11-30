@@ -14,6 +14,7 @@ fn recreated_position_invalidates_prior_delegation_until_owner_updates_it() {
         approved_actions: 1,
         open_curve_revision: 10,
         bump: 1,
+        granted_slot: 0,
     };
     assert!(delegation
         .assert_delegation(owner, market, position, MarketAsset::Base, 10)

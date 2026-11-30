@@ -88,6 +88,7 @@ impl<'info> BeforeLeverageOrder<'info> {
         // Dusk owns this read-only account and exposes this context only while
         // its close instruction is on the stack. Reuse its certified execution
         // quote instead of repeating the OP solver in a second program.
+        order.assert_current_grant(&ctx.accounts.leverage_delegation)?;
         let approval = ctx.accounts.leverage_position.close_approval;
         require!(
             approval.slot == current_slot

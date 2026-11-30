@@ -50,6 +50,7 @@ impl<'info> CreateLeverageOrder<'info> {
         order.trigger_price_nad = args.trigger_price_nad;
         order.close_bps = args.close_bps;
         order.min_owner_payout = args.min_owner_payout;
+        order.authorized_slot = Clock::get()?.slot;
         reset_staged_settlement(order);
         order.bump = ctx.bumps.order;
         Ok(())
