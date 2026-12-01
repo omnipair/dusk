@@ -84,11 +84,6 @@ impl<'info> Repay<'info> {
     pub fn validate(&self, args: &RepayArgs) -> Result<()> {
         self.market.assert_started()?;
         require!(args.repay_amount > 0, ErrorCode::AmountZero);
-        require_gte!(
-            self.owner_debt_account.amount,
-            args.repay_amount,
-            ErrorCode::InsufficientBalance
-        );
         let repay_asset = self.market.asset_for_mint(self.debt_asset_mint.key())?;
         require_keys_eq!(
             self.collateral_asset_mint.key(),
@@ -170,6 +165,13 @@ impl<'info> Repay<'info> {
             // must equal the debt reduction.
             let repay_gross = debt_fee.gross_for_credit(repay_credit)?;
             require_gte!(args.repay_amount, repay_gross, ErrorCode::BrokenInvariant);
+            // `repay_amount` is only a cap; the owner needs to fund the
+            // actual debit, not the cap.
+            require_gte!(
+                accounts.owner_debt_account.amount,
+                repay_gross,
+                ErrorCode::InsufficientBalance
+            );
             transfer_checked_with_remaining_accounts(
                 accounts.owner.to_account_info(),
                 accounts.owner_debt_account.to_account_info(),
