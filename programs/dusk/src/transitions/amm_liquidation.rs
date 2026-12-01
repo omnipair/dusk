@@ -69,10 +69,12 @@ impl Market {
         slot: u64,
         protocol_fee_bps: u16,
     ) -> Result<PreparedEmergencyLiquidation> {
-        // Advance the clock and any due concentration-ramp step first, so the
-        // recovery certificate and the execution quote read the same curve.
-        // Swap preparation repeats this idempotently at the same slot.
+        // Advance the clock, any due concentration-ramp step and any earlier
+        // center target first, so the recovery certificate and the execution
+        // quote read the same curve. Swap preparation repeats these
+        // idempotently at the same slot.
         self.prepare_amm_for_swap(slot)?;
+        self.advance_one_amm_controller_target(slot)?;
         // Prove the bound against the unchanged market before preparation.
         // Copying the entire market solely for this read exhausted SBF heap.
         // The proof and the quote share one reference copy for the same reason.

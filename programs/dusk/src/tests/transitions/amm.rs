@@ -1159,3 +1159,42 @@ fn released_recenter_bucket_is_principal_like_its_entry_price() {
     assert_eq!(market.base_side.reserves.cash_reserve, cash + 1_000);
     assert_eq!(market.base_side.fees.swap_fee_liability, fees);
 }
+
+/// EMA liquidation preparation applies a due center target before freezing
+/// its curve, in the same order as an ordinary swap.
+#[test]
+fn ema_liquidation_preparation_runs_the_recenter_controller() {
+    let mut config = AmmConfig {
+        adjustment_step_nad: NAD / 100,
+        ..AmmConfig::default()
+    };
+    config
+        .set_concentrated_curve_parameters(ConcentratedCurveParameters {
+            peak_amplification_nad: 4 * NAD,
+            core_half_width_bps: 100,
+            fade_width_bps: 400,
+        })
+        .unwrap();
+    let mut market = market_with_liquidity(config);
+    market.ensure_amm_initialized(10).unwrap();
+    market.amm.price_ema_nad = 2 * NAD;
+    market.amm.protected_floor_per_share_nad = 0;
+    // An ordinary swap accrues, advances the AMM clock and ramp, then runs
+    // the controller.
+    let mut ordinary = market.clone();
+    ordinary.accrue_interest_to_slot(11).unwrap();
+    ordinary.prepare_amm_for_swap(11).unwrap();
+    assert!(ordinary.advance_one_amm_controller_target(11).unwrap());
+    assert_ne!(ordinary.amm.center_price_nad, market.amm.center_price_nad);
+
+    let request = SwapRequest {
+        current_slot: 11,
+        current_unix_timestamp: 0,
+        asset_in: MarketAsset::Base,
+        reserve_credit: 1_000,
+        protocol_fee_bps: 0,
+    };
+    let _ = request.prepare_ema_liquidation(&mut market, &mut None, &mut Default::default());
+    assert_eq!(market.amm.center_price_nad, ordinary.amm.center_price_nad);
+    assert_eq!(market.amm.concentrated_curve_cache, ordinary.amm.concentrated_curve_cache);
+}

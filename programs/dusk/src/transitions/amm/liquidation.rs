@@ -109,6 +109,9 @@ impl SwapRequest {
     ) -> Result<Box<PreparedSwap>> {
         market.accrue_interest_to_slot(self.current_slot)?;
         market.prepare_amm_for_swap(self.current_slot)?;
+        // Same order as an ordinary swap: apply at most one earlier center
+        // target before freezing the curve this liquidation trades on.
+        market.advance_one_amm_controller_target(self.current_slot)?;
         reads.market_changed();
         let quote = self.quote_ema_liquidation(market, scratch, reads)?;
         let eligibility = HlpYieldEligibility {
