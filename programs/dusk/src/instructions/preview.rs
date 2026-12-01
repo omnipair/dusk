@@ -263,6 +263,9 @@ pub struct PreviewAmm {
     pub executable_quote_reserve: u64,
     pub center_price_nad: u64,
     pub price_ema_nad: u64,
+    /// Historical last-trade print (the price EMA's input), not a current
+    /// mark; nontrade curve changes leave it unchanged. Use the sides'
+    /// `spot_price_nad` for the executable price.
     pub last_trade_price_nad: u64,
     pub last_observation_slot: u64,
     pub last_adjustment_slot: u64,

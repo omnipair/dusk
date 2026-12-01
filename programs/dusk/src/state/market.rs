@@ -370,6 +370,11 @@ pub struct AmmState {
     pub price_ema_nad: u64,
     /// Signed e18 remainder relative to the rounded AMM price EMA.
     pub price_ema_fraction_e18: i32,
+    /// Price printed by the last executed trade: the input to the AMM price EMA.
+    /// It is historical by design; controller commits, ramp steps, loss rebases
+    /// and bucket releases change the curve without a trade and leave it as is.
+    /// Readers that need the current executable mark use the curve spot
+    /// (`PreviewSide::spot_price_nad`), not this field.
     pub last_trade_price_nad: u64,
     pub last_observation_slot: u64,
     pub last_adjustment_slot: u64,

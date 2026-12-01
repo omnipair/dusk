@@ -13165,6 +13165,13 @@ export type Dusk = {
           },
           {
             "name": "lastTradePriceNad",
+            "docs": [
+              "Price printed by the last executed trade: the input to the AMM price EMA.",
+              "It is historical by design; controller commits, ramp steps, loss rebases",
+              "and bucket releases change the curve without a trade and leave it as is.",
+              "Readers that need the current executable mark use the curve spot",
+              "(`PreviewSide::spot_price_nad`), not this field."
+            ],
             "type": "u64"
           },
           {
@@ -20096,6 +20103,11 @@ export type Dusk = {
           },
           {
             "name": "lastTradePriceNad",
+            "docs": [
+              "Historical last-trade print (the price EMA's input), not a current",
+              "mark; nontrade curve changes leave it unchanged. Use the sides'",
+              "`spot_price_nad` for the executable price."
+            ],
             "type": "u64"
           },
           {
