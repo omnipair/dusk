@@ -330,15 +330,22 @@ impl BorrowPosition {
         require!(position_debt > 0, ErrorCode::DebtMathOverflow);
         require_gte!(position_debt, u128::from(principal), ErrorCode::DebtMathOverflow);
         let remaining_debt = Debt::shares_to_debt(shares - shares_to_burn, debt.borrow_index(asset))?;
-        let amount = position_debt - remaining_debt;
         // Principal belongs to this position. The aggregate cash floor can
         // differ by one atom; using it here can leave principal above the
         // remaining position debt and prevent a later full repayment.
-        let reduced = u128::from(principal)
-            .checked_mul(amount)
+        //
+        // Allocate what stays, not what leaves: the remaining principal is
+        // the floored pro-rata share of the remaining debt, and the rest is
+        // repaid. Flooring the repaid share instead let every partial burn
+        // keep a rounding atom in principal, so splitting one repayment into
+        // many ratcheted principal into interest. Here a split can never
+        // classify less principal as repaid than the single repayment, and
+        // the remaining principal never exceeds the remaining debt.
+        let remaining = u128::from(principal)
+            .checked_mul(remaining_debt)
             .and_then(|value| value.checked_div(position_debt))
-            .ok_or(ErrorCode::DebtMathOverflow)?
-            .min(u128::from(principal));
+            .ok_or(ErrorCode::DebtMathOverflow)?;
+        let reduced = u128::from(principal).saturating_sub(remaining);
         u64::try_from(reduced).map_err(|_| ErrorCode::DebtMathOverflow.into())
     }
 

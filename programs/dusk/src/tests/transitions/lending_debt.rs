@@ -356,3 +356,43 @@ fn separate_interest_buckets_preserve_flooring_at_the_one_atom_boundary() {
     assert_eq!(cash_backed_before, 2);
     assert_eq!(separately_rounded_after - cash_backed_before, 0);
 }
+
+/// Splitting a repayment into share-by-share burns never classifies less
+/// principal as repaid than burning the same shares at once, and the
+/// remaining principal never exceeds the remaining debt.
+#[test]
+fn split_share_burns_do_not_ratchet_principal_into_interest() {
+    for index_permille in [1_000_u128, 1_001, 1_337, 2_999, 7_000] {
+        for (shares, principal) in [(97_u128, 90_u64), (1_000, 999), (13, 13), (501, 377)] {
+            let debt = Debt {
+                fixed_base_shares: shares,
+                base_borrow_index_nad: NAD as u128 * index_permille / 1_000,
+                ..Debt::default()
+            };
+            let position = crate::state::BorrowPosition {
+                fixed_base_shares: shares,
+                fixed_base_principal: principal,
+                ..Default::default()
+            };
+            for burn in 1..shares {
+                let whole = position
+                    .principal_for_share_burn(&debt, MarketAsset::Base, burn, u64::MAX)
+                    .unwrap();
+                let mut split = position.clone();
+                let mut repaid = 0;
+                for _ in 0..burn {
+                    let removed = split
+                        .principal_for_share_burn(&debt, MarketAsset::Base, 1, u64::MAX)
+                        .unwrap();
+                    split.fixed_base_shares -= 1;
+                    split.fixed_base_principal -= removed;
+                    repaid += removed;
+                    let remaining_debt =
+                        Debt::shares_to_debt(split.fixed_base_shares, debt.base_borrow_index_nad).unwrap();
+                    assert!(u128::from(split.fixed_base_principal) <= remaining_debt);
+                }
+                assert!(repaid >= whole, "index={index_permille} shares={shares} burn={burn}");
+            }
+        }
+    }
+}
