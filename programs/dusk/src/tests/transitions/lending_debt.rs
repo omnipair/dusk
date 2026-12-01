@@ -396,3 +396,27 @@ fn split_share_burns_do_not_ratchet_principal_into_interest() {
         }
     }
 }
+
+/// Paying the canonical full charge always burns the last share, whatever
+/// the other positions' shares and the index phase.
+#[test]
+fn funding_the_full_charge_clears_every_share() {
+    for index_permille in [1_000_u128, 1_001, 1_499, 1_500, 2_333, 9_999] {
+        let index = NAD as u128 * index_permille / 1_000;
+        for position_shares in 1_u128..40 {
+            for others in 0_u128..12 {
+                let aggregate = position_shares + others;
+                let full = Debt::shares_to_debt(aggregate, index).unwrap()
+                    - Debt::shares_to_debt(others, index).unwrap();
+                let Ok(full) = u64::try_from(full) else { continue };
+                if full == 0 {
+                    continue;
+                }
+                let repayment = Debt::repayment_for_max(position_shares, aggregate, index, full).unwrap();
+                assert_eq!(repayment.shares_to_burn, position_shares);
+                assert_eq!(repayment.cash_repaid, full);
+                assert_eq!(repayment.remaining_position_debt, 0);
+            }
+        }
+    }
+}

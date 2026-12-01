@@ -50,7 +50,8 @@ export function leverageRepaymentQuote(input: {
   if (shares === 0n || maxCredit === 0n) return {
     sharesBurned: 0n, cashRepaid: 0n, debtReduced: 0n, debtRemaining: debtBefore, fullRepayCredit,
   };
-  let burned = maxCredit * NAD / index;
+  // Funding the full charge burns every share, as on-chain.
+  let burned = maxCredit >= fullRepayCredit ? shares : maxCredit * NAD / index;
   if (burned > shares) burned = shares;
   if (burned < shares && debtAt(aggregate) - debtAt(aggregate - burned - 1n) <= maxCredit) burned++;
   const cashRepaid = debtAt(aggregate) - debtAt(aggregate - burned);

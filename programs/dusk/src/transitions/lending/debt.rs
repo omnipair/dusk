@@ -24,7 +24,9 @@ impl Debt {
     }
 
     /// Returns the maximum share burn whose canonical aggregate debt delta is
-    /// no greater than `max_repay_amount`.
+    /// no greater than `max_repay_amount`. A maximum that covers the full
+    /// charge, `floor(aggregate * index) - floor((aggregate - position) *
+    /// index)`, burns every position share.
     ///
     /// Debt is stored as one aggregate share bucket while positions own subsets
     /// of those shares. Therefore the only split-resistant cash charge is:
@@ -50,11 +52,24 @@ impl Debt {
         let position_debt_before = Self::shares_to_debt(position_shares, borrow_index_nad)?;
         require!(position_debt_before > 0, ErrorCode::InsufficientDebt);
 
-        let mut shares_to_burn = (max_repay_amount as u128)
-            .checked_mul(NAD as u128)
-            .and_then(|value| value.checked_div(borrow_index_nad))
-            .ok_or(ErrorCode::DebtShareMathOverflow)?
-            .min(position_shares);
+        // Funding the canonical full charge always closes the position: the
+        // terminal repayment burns every share explicitly instead of relying
+        // on the floor and adjacent candidates landing on the last one.
+        let full_repayment = aggregate_debt_before
+            .checked_sub(Self::shares_to_debt(
+                aggregate_shares - position_shares,
+                borrow_index_nad,
+            )?)
+            .ok_or(ErrorCode::DebtMathOverflow)?;
+        let mut shares_to_burn = if u128::from(max_repay_amount) >= full_repayment {
+            position_shares
+        } else {
+            (max_repay_amount as u128)
+                .checked_mul(NAD as u128)
+                .and_then(|value| value.checked_div(borrow_index_nad))
+                .ok_or(ErrorCode::DebtShareMathOverflow)?
+                .min(position_shares)
+        };
 
         // Aggregate floor phases can make one additional share fit the same
         // raw-token maximum. Since index >= 1.0, no second adjacent share can
