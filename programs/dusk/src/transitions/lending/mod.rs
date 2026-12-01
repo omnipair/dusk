@@ -983,8 +983,13 @@ impl Market {
         }
     }
 
+    /// Daily-limit depth of each borrowable side. Each side is priced at its
+    /// own borrow direction's pessimistic point, whose collateral is the
+    /// opposite asset; `pessimistic_virtual_reserves_nad` returns
+    /// `(collateral, debt)` reserves for that collateral.
     pub(crate) fn pessimistic_borrow_reserve_depths(&self, risk: &Risk) -> Result<(u64, u64)> {
-        let (base_nad, quote_nad) = self.pessimistic_virtual_reserves_nad(MarketAsset::Base, risk, true)?;
+        let (_, base_nad) = self.pessimistic_virtual_reserves_nad(MarketAsset::Quote, risk, true)?;
+        let (_, quote_nad) = self.pessimistic_virtual_reserves_nad(MarketAsset::Base, risk, true)?;
         // A virtual reserve at a mark far from spot can exceed any token
         // account; the actual curve reserve bounds each depth.
         Ok((

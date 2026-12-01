@@ -826,7 +826,9 @@ fn daily_borrow_bucket_track_post_swap_reserve_ratio() {
 fn daily_borrow_bucket_uses_live_depth_when_depth_ema_is_empty_or_above_spot() {
     let mut market = invariant_market(800_000, 1_200_000);
 
-    assert_eq!(market.daily_limit_for_side(MarketAsset::Base, 2_500).unwrap(), 200_000);
+    // Base borrowing is priced at its own (quote-collateral) point, whose
+    // reconstructed reserve can floor one atom below the live reserve.
+    assert!((199_999..=200_000).contains(&market.daily_limit_for_side(MarketAsset::Base, 2_500).unwrap()));
     assert!(
         market
             .daily_limit_for_side(MarketAsset::Quote, 2_500)
@@ -836,7 +838,7 @@ fn daily_borrow_bucket_uses_live_depth_when_depth_ema_is_empty_or_above_spot() {
     );
 
     market.risk.curve_depth_ema_nad = zero_decimal_nad(2_000_000);
-    assert_eq!(market.daily_limit_for_side(MarketAsset::Base, 2_500).unwrap(), 200_000);
+    assert!((199_999..=200_000).contains(&market.daily_limit_for_side(MarketAsset::Base, 2_500).unwrap()));
     assert!(
         market
             .daily_limit_for_side(MarketAsset::Quote, 2_500)
@@ -2288,4 +2290,21 @@ fn collateral_withdrawal_cannot_cross_the_market_health_floor() {
     assert!(withdraw_at(after).is_ok());
     // Already below the floor: surplus collateral is not trapped.
     assert!(withdraw_at(before + 1).is_ok());
+}
+
+/// Each side's daily limit is valued at its own borrow direction: base debt
+/// at the quote-collateral point, quote debt at the base-collateral point.
+#[test]
+fn daily_limit_prices_each_side_at_its_own_collateral_point() {
+    let plain = invariant_market(1_000_000, 1_000_000);
+    let mut stressed = plain.clone();
+    // A low quote EMA moves only the quote-collateral point. That point prices
+    // base debt, so base depth shrinks; quote debt, priced at the untouched
+    // base-collateral point, keeps its depth.
+    stressed.risk.quote_price_ema_nad = NAD / 2;
+    stressed.risk.directional_quote_price_ema_nad = NAD / 2;
+    let (plain_base, plain_quote) = plain.pessimistic_borrow_reserve_depths(&plain.risk).unwrap();
+    let (base, quote) = stressed.pessimistic_borrow_reserve_depths(&stressed.risk).unwrap();
+    assert!(base < plain_base, "{base} vs {plain_base}");
+    assert_eq!(quote, plain_quote);
 }
