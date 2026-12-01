@@ -8335,6 +8335,41 @@
           }
         },
         {
+          "name": "new_cohort",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  108,
+                  112,
+                  95,
+                  99,
+                  111,
+                  104,
+                  111,
+                  114,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              },
+              {
+                "kind": "account",
+                "path": "new_hlp_mint"
+              }
+            ]
+          },
+          "docs": [
+            "The new mint's cohort record. It must not exist: every hLP mint",
+            "this market has ever used (current or retired) has one, so an empty",
+            "record proves the mint is new to the market's receipt domain."
+          ]
+        },
+        {
           "name": "new_token_metadata",
           "writable": true,
           "pda": {

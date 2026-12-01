@@ -7638,7 +7638,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       metadata: { name: "Omnipair V2 (Dusk) Base hLP 2", symbol: "hLP", uri: "https://omnipair.fi/metadata/dusk/base-hlp-2.json" },
     }).accounts({
       payer: payer.publicKey, market: fixture.market, oldHlpMint: fixture.baseHlpMint,
-      newHlpMint: freshMint, oldCohort, newTokenMetadata: deriveTokenMetadataAddress(freshMint)[0],
+      newHlpMint: freshMint, oldCohort, newCohort: deriveHlpCohortAddress(fixture.market, freshMint)[0],
+      newTokenMetadata: deriveTokenMetadataAddress(freshMint)[0],
       sysvarInstructions: SYSVAR_INSTRUCTIONS_PUBKEY, token2022Program: TOKEN_2022_PROGRAM_ID,
       tokenMetadataProgram: TOKEN_METADATA_PROGRAM_ID, systemProgram: SystemProgram.programId,
       eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
@@ -13529,7 +13530,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       metadata: { name: "Omnipair V2 (Dusk) Base hLP 2", symbol: "hLP", uri: "https://omnipair.fi/metadata/dusk/base-hlp-2.json" },
     }).accounts({
       payer: payer.publicKey, market: f.market, oldHlpMint: f.baseHlpMint, newHlpMint: freshMint,
-      oldCohort: deriveHlpCohortAddress(f.market, f.baseHlpMint)[0], newTokenMetadata: deriveTokenMetadataAddress(freshMint)[0],
+      oldCohort: deriveHlpCohortAddress(f.market, f.baseHlpMint)[0],
+      newCohort: deriveHlpCohortAddress(f.market, freshMint)[0], newTokenMetadata: deriveTokenMetadataAddress(freshMint)[0],
       sysvarInstructions: SYSVAR_INSTRUCTIONS_PUBKEY, token2022Program: TOKEN_2022_PROGRAM_ID,
       tokenMetadataProgram: TOKEN_METADATA_PROGRAM_ID, systemProgram: SystemProgram.programId,
       eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,

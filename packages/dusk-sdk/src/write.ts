@@ -1199,6 +1199,7 @@ export class DuskWrite {
         oldHlpMint,
         newHlpMint,
         oldCohort: deriveHlpCohortAddress(market, oldHlpMint, this.program.programId)[0],
+        newCohort: deriveHlpCohortAddress(market, newHlpMint, this.program.programId)[0],
         newTokenMetadata: deriveTokenMetadataAddress(newHlpMint)[0],
         sysvarInstructions: SYSVAR_INSTRUCTIONS_PUBKEY,
         token2022Program: TOKEN_2022_PROGRAM_ID,

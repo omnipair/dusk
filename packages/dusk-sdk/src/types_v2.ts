@@ -8341,6 +8341,41 @@ export type Dusk = {
           }
         },
         {
+          "name": "newCohort",
+          "docs": [
+            "The new mint's cohort record. It must not exist: every hLP mint",
+            "this market has ever used (current or retired) has one, so an empty",
+            "record proves the mint is new to the market's receipt domain."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  108,
+                  112,
+                  95,
+                  99,
+                  111,
+                  104,
+                  111,
+                  114,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              },
+              {
+                "kind": "account",
+                "path": "newHlpMint"
+              }
+            ]
+          }
+        },
+        {
           "name": "newTokenMetadata",
           "writable": true,
           "pda": {
