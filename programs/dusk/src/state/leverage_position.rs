@@ -169,6 +169,12 @@ mod tests {
 /// another trader's position cannot passively rebase an existing position.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
 pub struct LeverageMarginTerms {
+    /// Collateral depth the maintenance tiers are sized against. Lifecycle:
+    /// set from the current reference depth at opening, and again when a fully
+    /// repaid position borrows again; every later size increase lowers it to
+    /// min(stored, current depth), so growth can only move the position into
+    /// higher-rate tiers; decreases, margin changes and price moves never
+    /// change it, so shrinking cannot buy back a larger reference.
     pub reference_collateral: u64,
     pub maintenance_boundaries_bps: [u16; 2],
     pub maintenance_rates_bps: [u16; 3],

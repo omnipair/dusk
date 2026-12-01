@@ -91,3 +91,31 @@ fn repaid_positions_can_be_partially_and_fully_sold_without_readding_exposure() 
         assert_eq!(position.collateral_amount, 0);
     }
 }
+
+/// The reference collateral only ratchets down while the position stays
+/// open: a partial decrease preserves it and an increase cannot raise it.
+#[test]
+fn reference_collateral_is_preserved_on_decrease_and_never_raised_by_growth() {
+    let scale = 1_000_000;
+    let asset = MarketAsset::Base;
+    let mut market = test_market(1_000_000 * scale, 1_000_000 * scale);
+    let mut position = seeded_position(&mut market, asset, 1_000 * scale, 10_000 * scale);
+    let low_reference = position.margin_terms.reference_collateral / 2;
+    position.margin_terms.reference_collateral = low_reference;
+
+    let debit = 100 * scale;
+    let mut prepared = prepare_leverage_swap_with_policy(&mut market, asset.opposite(), debit, 1,
+        SwapCashPolicy::Decrease { debt_asset: asset, debt_shares: position.debt_shares, debt_principal: position.debt_principal });
+    let quote = prepared.leverage_quote();
+    market.decrease_leverage(&mut position, debit, 0, u64::MAX, &mut prepared,
+        full_fee_credit(&quote), 0, ProtocolAuctionSplit::default(), 1, 0, LeverageCollateralFee::default()).unwrap();
+    assert!(position.debt_shares > 0);
+    assert_eq!(position.margin_terms.reference_collateral, low_reference);
+
+    let prepared = prepare_leverage_swap_with_policy(&mut market, asset, 10 * scale, 2,
+        SwapCashPolicy::Borrow { asset, amount: 10 * scale });
+    let quote = prepared.leverage_quote();
+    market.increase_leverage(&mut position, 10 * scale, 0, quote.amount_out, prepared,
+        full_fee_credit(&quote), 0, ProtocolAuctionSplit::default(), 2, 0, LeverageCollateralFee::default()).unwrap();
+    assert_eq!(position.margin_terms.reference_collateral, low_reference);
+}
