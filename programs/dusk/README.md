@@ -51,7 +51,7 @@ Dusk exposes the current market instruction set:
 - `open_leverage`, `close_leverage`, `delegated_close_leverage`, `increase_leverage`, `decrease_leverage`, `add_leverage_margin`, `repay_leverage`, `withdraw_repaid_leverage`
 - `create_leverage_delegation`, `update_leverage_delegation`, `close_leverage_delegation`
 - `preview_market`, `preview_hlp_order_trigger`, `preview_hlp_deposit_capacity`, `preview_add_liquidity`, `preview_swap`, `preview_borrow_capacity`, `preview_borrow_position_capacity`, `preview_borrow_position`
-- Futarchy and revenue administration: `init_futarchy_authority`, `update_futarchy_authority`, `update_protocol_revenue`, `update_revenue_recipients`, `update_protocol_auction_config`, `update_protocol_auction_recipients`, `update_protocol_auction_route`, `set_global_reduce_only`, `settle_protocol_auction`
+- Futarchy and revenue administration: `init_futarchy_authority`, `update_futarchy_authority`, `update_protocol_revenue`, `update_revenue_recipients`, `update_protocol_auction_config`, `update_protocol_auction_recipients`, `configure_protocol_auction`, `set_global_reduce_only`, `settle_protocol_auction`
 
 `settle_protocol_auction` requires an explicit revenue `source` in addition to
 the `fee` or `buyback` lane. Both `swap` and `interest` sources sell from
@@ -200,14 +200,16 @@ user target asset
 
 Closing hLP burns hLP shares, burns the vault's proportional srLP, repays the borrowed-side vault debt, and returns remaining target-side inventory to the user. hLP debt is denominated in the borrowed underlying asset and tracked on the aggregate hLP vault, not as borrower margin debt. The reserves also carry source-scoped `base_hlp_backing_inventory` and `quote_hlp_backing_inventory` fields for non-executable hLP backing, but no transition in this build credits them, so they are always zero. hLP exits still run the pro-rata release path, which releases nothing, and the custody invariant still counts the fields, which adds nothing. They are reserved layout, not a live accounting lane; a future writer would need its own conservation rules.
 
-hLP funding debt pays the full indexed rate. Its realized interest never
-rebates either the paying hLP or the opposite hLP: after measured Token-2022
-credit and the protocol split, only operation-start non-hLP srLP supply receives
-the LP portion. `MIN_LIQUIDITY` remains in that denominator as a permanently
-burned backstop. With no ordinary srLP holder, the funded LP liability stays
-backed but locked and cannot be captured by a later deposit. Eligibility is
-payment-time rather than accrual-time; public-borrow interest and swap fees are
-unchanged and may still accrue to hLP-owned srLP under their normal rules.
+hLP funding debt pays the full indexed rate. Its interest never rebates either
+the paying hLP or the opposite hLP: after the protocol split, only non-hLP srLP
+(and junior) receives the LP portion, with both vaults' srLP excluded from the
+denominator. `MIN_LIQUIDITY` remains in that denominator as a permanently
+burned backstop. With no ordinary srLP holder, the credited LP liability stays
+backed but locked and cannot be captured by a later deposit. Ownership is fixed
+at recognition, not payment: interest is credited through the interest ledger
+to the holders of record when it accrues, and a later cash payment only settles
+that credit. Public-borrow interest and swap fees are unchanged and may still
+accrue to hLP-owned srLP under their normal rules.
 
 Automatic deleverage pays funding interest inside the paying hLP's
 borrowed-asset srLP burn leg, never through an additional debit shared by the
@@ -299,20 +301,20 @@ hLP checkpointing computes endpoint NAV and reconstructs srLP ownership and fund
 | `Market` | `market_v2`, `base_mint`, `quote_mint`, `params_hash` | `deriveMarketAddress` |
 | Reserve vault | `market_reserve`, `market`, `asset_mint` | `deriveMarketReserveVaultAddress` |
 | Collateral vault | `market_collateral`, `market`, `asset_mint` | `deriveMarketCollateralVaultAddress` |
-| Borrow position | `borrow_position_v2`, `market`, `position_id` | `deriveBorrowPositionAddress` |
+| Borrow position | `borrow_position_v2`, `market`, `owner`, `position_id` | `deriveBorrowPositionAddress` |
 | Referral partner | `referral_partner`, `referrer` | `deriveReferralPartnerAddress` |
 | Referral accrual | `referral_accrual`, `referral_partner`, `market`, `asset_mint` | `deriveReferralAccrualAddress` |
 | Yield account | `yield`, `market`, `owner`, `lp_mint`, `asset_mint`, `token_kind` | `deriveYieldAccountAddress` |
 | Operator proposal | `operator_change`, `market`, little-endian `nonce` | derive from seed tuple |
 | Operator revenue | `operator_revenue`, `market`, little-endian revenue epoch | derive from seed tuple |
-| Leverage position | `leverage_position_v2`, `market`, `position_id` | `deriveLeveragePositionAddress` |
+| Leverage position | `leverage_position_v2`, `market`, `owner`, `namespace_authority`, `position_id` | `deriveLeveragePositionAddress` |
 | Leverage delegation | `leverage_delegation_v2`, `leverage_position` | derive from seed tuple |
 | Leverage collateral vault | `leverage_collateral`, `market`, `collateral_mint` | derive from seed tuple |
 | LP token metadata | Metaplex `metadata`, token metadata program, `lp_mint` | `deriveTokenMetadataAddress` |
 
 `params_hash` is SHA-256 over the domain tag `dusk:market-params:v1`, the creator (the `initialize_market` payer, who becomes operator and initial liquidity authority), and the Borsh encoding of the market config, operator interest share, oracle policy (`Option`), bootstrap price and launch fee offset, in that order. `initialize_market` rejects any other value with `InvalidParamsHash`, so no one else can create a market at an address a creator prepared LP mints for. LP metadata is cosmetic and is not hashed. The SDK's `marketParamsHash` computes the value.
 
-srLP and hLP mints are supplied to `initialize_market`. The two asset mints and all three LP mints must be pairwise distinct, and each LP mint is validated by mint authority, decimals, Token-2022 owner, immutable Dusk transfer hook, fee-free extension rules, no freeze authority, vanity suffix, and zero supply at market creation. All three LP metadata records are created in that transaction; clients prepare an address lookup table first to fit the account list. The permissionless, idempotent `initialize_yield_accounts` creates both asset-stream accounts for one owner and LP mint; `initialize_lp_transfer_hook` creates and validates the canonical Token-2022 extra-account-meta PDA on-chain without a seeded client fixture. The list has nine entries: the market, both asset mints, the four source and destination yield accounts, then the event authority and the Dusk program so the hook can publish `LpTransferred`. A mint initialized with the earlier seven-entry list keeps it: re-initialization accepts that layout unchanged, and its transfers publish no receipt.
+srLP and hLP mints are supplied to `initialize_market`. The two asset mints and all three LP mints must be pairwise distinct, and each LP mint is validated by mint authority, decimals, Token-2022 owner, immutable Dusk transfer hook, fee-free extension rules, no freeze authority, vanity suffix, and zero supply at market creation. All three LP metadata records are created in that transaction; clients prepare an address lookup table first to fit the account list. The permissionless, idempotent `initialize_yield_accounts` creates both asset-stream accounts for one owner and LP mint; `initialize_lp_transfer_hook` creates and validates the canonical Token-2022 extra-account-meta PDA on-chain without a seeded client fixture. The srLP list has ten entries: the market, both asset mints, the four source and destination yield accounts, the event authority and the Dusk program so the hook can publish `LpTransferred`, then the futarchy authority. hLP and junior lists have eleven: the same ten plus the mint's cohort record (`hlp_cohort` or `junior_cohort`, market, mint). With the four standard transfer accounts (source, mint, destination, owner) and the validation account, a hook execution receives at least 15 accounts and rejects fewer.
 
 Referral accruals are market-specific liabilities. Their backing remains in the corresponding market reserve vault, outside cash, until the referrer claims to the partner's current recipient.
 
@@ -329,7 +331,7 @@ Indexers should consume Dusk events from the standalone Dusk IDL:
 - `HlpOpened`, `HlpClosed`, `HlpTerminalLiquidated`
 - `LeveragePositionOpened`, `LeveragePositionClosed`, `LeveragePositionUpdated`, `LeveragePositionLiquidated`
 - `LeverageDelegationUpdated`
-- `ProtocolAuctionConfigUpdated`, `ProtocolAuctionRecipientsUpdated`, `ProtocolAuctionRouteUpdated`, `ProtocolAuctionSettled`
+- `ProtocolAuctionConfigUpdated`, `ProtocolAuctionRecipientsUpdated`, `ProtocolAuctionConfigured`, `ProtocolAuctionSettled`
 - `ProtocolAuctionSplitUpdated`
 - `ReferralInterestShareCapUpdated`, `ReferralPartnerConfigured`, `ReferralRecipientUpdated`, `ReferralBound`, `ReferralInterestAccrued`, `ReferralInterestClaimed`
 - `OperatorChangeAnnounced`, `OperatorChanged`, `OperatorChangeResolved`, `OperatorRevenueClaimed`
@@ -350,8 +352,7 @@ accounts. Historical auction events describe the removed interface. See
 hook: market, LP mint, token kind (`0` srLP, `1` hLP), source and destination
 owners, and amount. The hook publishes it by self-CPI after checkpointing both
 holders' yield accounts, for mints whose extra-account list includes the event
-authority and the Dusk program; mints initialized with the earlier seven-entry
-list transfer without it. The self-CPI uses one invoke level, so a program must
+authority and the Dusk program. The self-CPI uses one invoke level, so a program must
 start an LP transfer at stack height 3 or lower (the hook runs one level
 deeper and its event one more). The in-repo paths reach at most height 4 for
 the event: a direct Token-2022 transfer at 3, and the leverage delegate's order
@@ -443,7 +444,8 @@ SDK IDL and type files after `npm run check:dusk-sdk` passes.
 
 Markets accept mints above nine decimal places. Token balances and instruction
 amounts remain raw integer atoms. The market derives an immutable common amount
-precision as `max(9, base_mint.decimals, quote_mint.decimals)`. Both assets are
+precision as `max(MIN_AMOUNT_DECIMALS, base_mint.decimals, quote_mint.decimals)`,
+with `MIN_AMOUNT_DECIMALS = 12`. Both assets are
 scaled upward into this precision, preserving every atom, before curve and risk
 math. Conversion back rounds withdrawals/output down and required inputs up.
 Prices, rates, per-share ratios, and configured launch buy-size references
@@ -452,8 +454,8 @@ continue to use nine-decimal NAD.
 Curve-cache liquidity, risk depths, hLP NAV/exposure, and normalized debt and
 collateral values use the common amount precision. Existing quantity fields
 with a `_nad` suffix also follow this rule; the SDK exposes
-`marketAmountDecimals(market)` for decoding them. Markets with both mints at nine
-or fewer decimals retain their original numeric representation.
+`marketAmountDecimals(market)` for decoding them. Markets with both mints at
+twelve or fewer decimals therefore use twelve-decimal amounts.
 
 Checked integer bounds still apply: extreme decimal differences or quantities
 that exceed the math representation return an arithmetic error. There is no

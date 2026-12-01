@@ -536,10 +536,12 @@ the last event's post-swap spot as the next trade's starting price.
 
 `LpTransferred` reports each srLP or hLP transfer through the Dusk transfer
 hook as an ordinary CPI event. `buildLpTransferHookAccountMetas` includes the
-event authority the hook needs; Token-2022 ignores it for mints initialized
-with the earlier seven-entry list, which transfer without a receipt.
+event authority the hook needs. The program accepts only the current lists
+(ten entries for srLP, eleven for hLP and junior) and rejects a hook call with
+fewer than 15 accounts.
 `buildLpTransferHookValidationAccountData({ ..., legacyLayout: true })`
-encodes that earlier list.
+still encodes the earlier seven-entry list for inspecting old fixtures; the
+program does not accept it.
 
 ### Market operator
 

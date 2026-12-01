@@ -290,7 +290,7 @@ update_protocol_revenue
 update_revenue_recipients
 update_protocol_auction_config
 update_protocol_auction_recipients
-update_protocol_auction_route
+configure_protocol_auction
 set_global_reduce_only
 settle_protocol_auction
 ```
