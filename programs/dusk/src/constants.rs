@@ -60,6 +60,12 @@ pub const HLP_TERMINAL_CALLER_BPS: u16 = LIQUIDATION_BACKSTOP_CALLER_BPS;
 /// unwind becomes executable.
 #[constant]
 pub const LIQUIDATION_AUCTION_DURATION_SECONDS: i64 = 5 * 60;
+/// How far an authenticated oracle publish time may run ahead of the cluster
+/// clock and still be read as clock skew (at zero age) rather than rejected.
+/// Kept small: Pyth sequences are publish times, so a forward time briefly
+/// raises the replay floor for later observations.
+#[constant]
+pub const ORACLE_FUTURE_TIMESTAMP_TOLERANCE_SECONDS: i64 = 2;
 #[constant]
 pub const MARKET_CREATION_FEE_LAMPORTS: u64 = 200_000_000; // 0.2 SOL
 /// Economic timers use a deterministic nominal slot cadence instead of the

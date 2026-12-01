@@ -22993,6 +22993,17 @@ export type Dusk = {
       "value": "300"
     },
     {
+      "name": "oracleFutureTimestampToleranceSeconds",
+      "docs": [
+        "How far an authenticated oracle publish time may run ahead of the cluster",
+        "clock and still be read as clock skew (at zero age) rather than rejected.",
+        "Kept small: Pyth sequences are publish times, so a forward time briefly",
+        "raises the replay floor for later observations."
+      ],
+      "type": "i64",
+      "value": "2"
+    },
+    {
       "name": "liquidationBackstopCallerBps",
       "docs": [
         "V1-style keeper reward paid from collateral consumed by the permissionless",
