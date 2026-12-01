@@ -53,7 +53,8 @@ Market fixtures remain as the inputs of that step; no test reads them.
 The layout-23 fixtures initialize both forfeited hLP principal balances, both
 forfeited srLP balances, the junior over-burn carry, the hLP public-interest
 carries, the hLP write-off recovery exemptions and all five signed price EMA
-fractions to zero, and clear both hLP terminal-settled flags. The original balances
+fractions and the operator manager-nonce counter to zero, and clear both hLP
+terminal-settled flags. The original balances
 and whole-NAD prices are preserved in the native replays and SDK batch.
 
 Historical reserve, debt, price and observation inputs otherwise remain
@@ -68,9 +69,9 @@ unchanged. These are test-data conversions, not deployed-account migrations.
 | `hlp-entry-layout19.bin` | `e59093281c392ff5466ef0e02173b4b266f4201f9175c38e8ba11cb1b7011b1c` |
 | `vob-market-layout19.bin` | `654868b6d03cb7463a9f2e16d68800ed29718aa95745e69918f80008a95f04a7` |
 | `hlp-entry-funding-layout19.bin` | `4c82944234e92dbc8b7e5eb9b1a49791543d49b90c3f7bbffb46db04d07907df` |
-| `hlp-entry-funding-layout23.bin` | `cffba9179e1303c754a78e06502f4073ad5e61f5714a19baeea76f08fd454ae2` |
-| `hlp-entry-layout23.bin` | `dcb0ff4bae8bf1c9bbb8aebed5e4772beaf5d7b033dc393de88dd2353af2e167` |
-| `vob-market-layout23.bin` | `577a404486e4e2c7fbdaf158e5d66f8ec3645de52cb8edd23fa490ba7c0e21f9` |
+| `hlp-entry-funding-layout23.bin` | `f882e4025f54270d2e9fb53223886fa51b958b5e3a130b538ea51d50a0a16aad` |
+| `hlp-entry-layout23.bin` | `9cf1dde787de03908475f13e1e1d3d920af429cb6572c5cb4716e28bf9664232` |
+| `vob-market-layout23.bin` | `d5023d6d2c4390320f654c19ac42159fa5b2e506f2f92aae1b5bc5c1b68e9d37` |
 
 ## Indexed-funding hLP entry snapshot
 

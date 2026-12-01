@@ -575,7 +575,9 @@ To transfer authority, announce `nextOperator`; execution also requires
 `acceptingOperator` to sign. A governance program accepts through CPI using its
 PDA. An explicit all-zero next authority permanently renounces control; there
 is no LP election or automatic deployer fallback. The monotonically increasing
-nonce prevents reusing a closed announcement address.
+nonce prevents reusing a closed announcement address. `announce` picks the
+signer's domain: the owner's `nextNonce`, or `MANAGER_NONCE_FLAG |
+nextManagerNonce` when the market manager signs.
 
 Use `feeParameterUpdate`, `concentrationParameterUpdate`, `irmParameterUpdate`,
 `emaHalfLivesParameterUpdate`, `dailyBorrowLimitParameterUpdate`,

@@ -19705,7 +19705,8 @@ export type Dusk = {
           {
             "name": "nextNonce",
             "docs": [
-              "Monotone across authority transfers; a closed proposal PDA cannot be reused."
+              "The owner's announcement nonce. Monotone across authority transfers; a",
+              "closed proposal PDA cannot be reused."
             ],
             "type": "u64"
           },
@@ -19727,6 +19728,15 @@ export type Dusk = {
           {
             "name": "interestShareBps",
             "type": "u16"
+          },
+          {
+            "name": "nextManagerNonce",
+            "docs": [
+              "The manager's announcement counter; its nonces are",
+              "`MANAGER_NONCE_FLAG | next_manager_nonce`. Also monotone across",
+              "authority and manager changes."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -22940,11 +22950,6 @@ export type Dusk = {
       "value": "50"
     },
     {
-      "name": "juniorExitFeeBps",
-      "type": "u16",
-      "value": "50"
-    },
-    {
       "name": "juniorEntryFeeBps",
       "docs": [
         "Fee on converting senior srLP into existing junior capital. Liquidation",
@@ -22952,6 +22957,11 @@ export type Dusk = {
         "otherwise share revenue from risk incumbents carried. The fee stays as",
         "junior backing for incumbent receipts."
       ],
+      "type": "u16",
+      "value": "50"
+    },
+    {
+      "name": "juniorExitFeeBps",
       "type": "u16",
       "value": "50"
     },
@@ -22993,17 +23003,6 @@ export type Dusk = {
       "value": "300"
     },
     {
-      "name": "oracleFutureTimestampToleranceSeconds",
-      "docs": [
-        "How far an authenticated oracle publish time may run ahead of the cluster",
-        "clock and still be read as clock skew (at zero age) rather than rejected.",
-        "Kept small: Pyth sequences are publish times, so a forward time briefly",
-        "raises the replay floor for later observations."
-      ],
-      "type": "i64",
-      "value": "2"
-    },
-    {
       "name": "liquidationBackstopCallerBps",
       "docs": [
         "V1-style keeper reward paid from collateral consumed by the permissionless",
@@ -23037,6 +23036,17 @@ export type Dusk = {
       "name": "ltvBufferBps",
       "type": "u16",
       "value": "500"
+    },
+    {
+      "name": "managerNonceFlag",
+      "docs": [
+        "Manager announcements use their own nonce domain, `MANAGER_NONCE_FLAG |",
+        "next_manager_nonce`, disjoint from the owner's `next_nonce`. A manager",
+        "announcement therefore cannot invalidate an owner bundle prepared at the",
+        "owner's next nonce, and the two domains never share a proposal address."
+      ],
+      "type": "u64",
+      "value": "9223372036854775808"
     },
     {
       "name": "marketCollateralVaultSeedPrefix",
@@ -23200,6 +23210,17 @@ export type Dusk = {
     {
       "name": "operatorPolicyVersion",
       "type": "u64",
+      "value": "2"
+    },
+    {
+      "name": "oracleFutureTimestampToleranceSeconds",
+      "docs": [
+        "How far an authenticated oracle publish time may run ahead of the cluster",
+        "clock and still be read as clock skew (at zero age) rather than rejected.",
+        "Kept small: Pyth sequences are publish times, so a forward time briefly",
+        "raises the replay floor for later observations."
+      ],
+      "type": "i64",
       "value": "2"
     },
     {

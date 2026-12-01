@@ -683,6 +683,9 @@ export function deriveJuniorExitAddress(market: PublicKey, owner: PublicKey, min
 }
 
 export const OPERATOR_POLICY_VERSION = 2;
+/** Manager announcements use nonces `MANAGER_NONCE_FLAG | nextManagerNonce`,
+ * disjoint from the owner's `nextNonce`. */
+export const MANAGER_NONCE_FLAG = 1n << 63n;
 export const OPERATOR_PENDING_LIMIT = 1;
 export const JUNIOR_MAX_NOTICE_SLOTS = 4_320_000;
 export const OPERATOR_NOTICE_SLOTS = 4_752_000;

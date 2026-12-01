@@ -5181,7 +5181,8 @@ export type LeverageDelegate = {
           {
             "name": "nextNonce",
             "docs": [
-              "Monotone across authority transfers; a closed proposal PDA cannot be reused."
+              "The owner's announcement nonce. Monotone across authority transfers; a",
+              "closed proposal PDA cannot be reused."
             ],
             "type": "u64"
           },
@@ -5203,6 +5204,15 @@ export type LeverageDelegate = {
           {
             "name": "interestShareBps",
             "type": "u16"
+          },
+          {
+            "name": "nextManagerNonce",
+            "docs": [
+              "The manager's announcement counter; its nonces are",
+              "`MANAGER_NONCE_FLAG | next_manager_nonce`. Also monotone across",
+              "authority and manager changes."
+            ],
+            "type": "u64"
           }
         ]
       }

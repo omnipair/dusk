@@ -26,7 +26,11 @@ be closed permissionlessly to their original rent payer.
 
 The immutable digest commits to program, market, operator epoch, nonce,
 policy version, exact targets, complete parameter revisions, metadata and
-execution dates. Nonces continue across transfers and closed accounts. An
+execution dates. Nonces continue across transfers and closed accounts. The
+owner and the manager announce from separate nonce domains: the owner uses
+`next_nonce`, the manager `MANAGER_NONCE_FLAG | next_manager_nonce`. A manager
+announcement therefore never consumes the nonce an owner bundle was prepared
+for (an owner announcement still replaces a manager's pending bundle). An
 execution checks these commitments and current protocol validity again. A
 bundle either executes completely or leaves the market unchanged.
 
