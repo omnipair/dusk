@@ -475,7 +475,17 @@ impl Market {
         err!(ErrorCode::LiquidationRepayTooLarge)
     }
 
-    fn flash_collateral_debit_at_price(
+    /// Collateral released for `repayment + fee` at `price` and `discount`.
+    ///
+    /// Rounding policy: every step rounds up, so the debit is the smallest
+    /// whole collateral credit (grossed up for any transfer fee) worth at
+    /// least the discounted obligation. A fill therefore releases at most one
+    /// collateral atom beyond its fractional quote, plus the transfer-fee
+    /// gross-up rounding. That atom goes to the buyer, who already prices
+    /// the discount; splitting into partial fills gains at most one atom per
+    /// fill, and each fill pays its own transaction cost and must pass the
+    /// position's health and recovery checks.
+    pub(crate) fn flash_collateral_debit_at_price(
         &self,
         asset: MarketAsset,
         repayment: u64,
@@ -485,8 +495,11 @@ impl Market {
         price: u64,
     ) -> Result<u64> {
         let obligation = repayment.checked_add(fee).ok_or(ErrorCode::MarketMathOverflow)?;
-        let value = mul_div_ceil_u128(obligation as u128, 10_000, (10_000 - discount) as u128)?;
-        let normalized = self.normalize_amount(value, self.side(asset).asset_decimals)?;
+        // Gross up for the discount in normalized units: rounding it up to a
+        // whole debt atom first could add a full debt atom's worth of
+        // collateral, many collateral atoms at a low price.
+        let normalized_obligation = self.normalize_amount(obligation as u128, self.side(asset).asset_decimals)?;
+        let normalized = mul_div_ceil_u128(normalized_obligation, 10_000, (10_000 - discount) as u128)?;
         let normalized_collateral = mul_div_ceil_u128(normalized, NAD as u128, price as u128)?;
         let credit = self.denormalize_amount_ceil(normalized_collateral, self.side(asset.opposite()).asset_decimals)?;
         collateral_fee.effective_gross_for_credit(credit)

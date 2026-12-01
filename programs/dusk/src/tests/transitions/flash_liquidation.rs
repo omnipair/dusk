@@ -611,3 +611,30 @@ fn external_write_off_gap_earns_no_bonus_and_quotes_from_the_published_point() {
         assert_ne!(Some(unanchored.start_price_nad), published, "{asset:?}");
     }
 }
+
+/// The flash debit is the smallest whole collateral amount worth the
+/// discounted obligation: at most one atom above the fractional quote.
+#[test]
+fn flash_collateral_debit_rounds_up_by_at_most_one_atom() {
+    let market = test_market(1_000_000, 1_000_000);
+    let fee = LeverageCollateralFee::default();
+    for asset in [MarketAsset::Base, MarketAsset::Quote] {
+        for price in [NAD / 3, NAD, 7 * NAD / 5, 3 * NAD] {
+            for discount in [50_u16, 333, 500] {
+                for repayment in [1_u64, 7, 999, 12_345] {
+                    let debit = market
+                        .flash_collateral_debit_at_price(asset, repayment, 0, discount, fee, price)
+                        .unwrap();
+                    // Value of `amount` collateral atoms in debt atoms, scaled by
+                    // 10,000 - discount, against the obligation scaled by 10,000.
+                    let covers = |amount: u64| {
+                        u128::from(amount) * u128::from(price) * u128::from(10_000 - discount)
+                            >= u128::from(repayment) * 10_000 * u128::from(NAD)
+                    };
+                    assert!(covers(debit), "{asset:?} price={price} d={discount} r={repayment}");
+                    assert!(!covers(debit - 1), "{asset:?} price={price} d={discount} r={repayment}");
+                }
+            }
+        }
+    }
+}
