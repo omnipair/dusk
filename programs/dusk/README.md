@@ -156,6 +156,15 @@ trader-facing curve, computes the accepted quote and fee endpoint, then
 reconstructs both hLP numeraires' srLP ownership and indexed funding debt
 algebraically around that same endpoint.
 
+**Swap-fee eligibility.** Swap fees accrue to the receipts outstanding at the
+instant of the swap, for hLP exactly as for ordinary srLP. There is no warm-up
+and no time weighting: a holder who enters, sits through a fee-generating swap
+and exits in the same slot receives that swap's fee share without paying any
+elapsed funding. This is accepted, like just-in-time liquidity on any AMM. The
+round trip still pays the curve and entry pricing, and the fee share is bounded
+by the holder's share of srLP at that swap. Fee income is not a reward for
+sustained exposure; funding interest, which does accrue with time, is.
+
 Each market has two aggregate hLP vault records embedded in the `Market` account:
 
 - `hLP_base`: user deposits base, the vault borrows quote, and the vault owns srLP.
