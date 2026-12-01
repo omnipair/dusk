@@ -65,6 +65,15 @@ reference-age limit, and recipients. Changing the accepted mint can pause an
 affected market until governance installs a matching route; existing inventory
 is not repriced under a snapshotted historical configuration.
 
+Each curve's sold-side stream runs on wall-clock slots from its last
+settlement or configuration, whether or not the selected liability bucket holds
+inventory. Elapsed stream accrues into the virtual sold reserve, so a curve left
+idle over an empty bucket offers a lower price when inventory later arrives.
+This is the intended Dutch-style behaviour: the price keeps falling until
+someone buys. Governance that wants a fresh schedule for new inventory resets
+it with `configure_protocol_auction`, which restarts the curve at the
+current slot without touching the inventory.
+
 ## Market Operator
 
 Each market has one operator, initially its deployer. LP receipts have no
