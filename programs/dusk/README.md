@@ -165,6 +165,12 @@ round trip still pays the curve and entry pricing, and the fee share is bounded
 by the holder's share of srLP at that swap. Fee income is not a reward for
 sustained exposure; funding interest, which does accrue with time, is.
 
+A frozen hLP cohort stays fee-eligible. Its srLP is still deployed in the
+pool and bears the pool's risk, so it earns the same swap fees as any other
+srLP share, and its holders can harvest them. Freezing suspends principal
+redemption, so no holder can withdraw backing and leave the cohort's deficit
+with the rest; it does not suspend fee yield. A test pins this.
+
 Each market has two aggregate hLP vault records embedded in the `Market` account:
 
 - `hLP_base`: user deposits base, the vault borrows quote, and the vault owns srLP.

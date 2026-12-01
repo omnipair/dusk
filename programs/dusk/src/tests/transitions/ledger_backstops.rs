@@ -555,3 +555,22 @@ fn terminal_loss_cap_includes_canceled_interest() {
     assert!(settled.loss.interest_canceled > 0);
     assert_eq!(settle(0).unwrap_err(), socialization());
 }
+
+/// Frozen cohorts stay fee-eligible: their srLP is still deployed, and
+/// freezing suspends principal redemption, not fee yield.
+#[test]
+fn frozen_hlp_cohort_keeps_earning_swap_fees() {
+    let mut market = frozen_vault_with_held_interest();
+    assert!(market.hlp_frozen(MarketAsset::Base));
+    let shares = market.base_hlp_vault.srlp_shares;
+    assert!(shares > 0);
+    market.checkpoint_hlp_yield_from_srlp(MarketAsset::Base).unwrap();
+    let before = market.base_hlp_vault.base_swap_fee_growth_index_q64;
+    let supply = market.yield_eligible_srlp_supply().unwrap();
+    market
+        .base_side
+        .record_swap_fee_allocation(1_000_000, 0, 0, 0, 0, Default::default(), supply)
+        .unwrap();
+    market.checkpoint_hlp_yield_from_srlp(MarketAsset::Base).unwrap();
+    assert!(market.base_hlp_vault.base_swap_fee_growth_index_q64 > before);
+}
