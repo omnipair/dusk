@@ -147,7 +147,12 @@ Payment is measured as the repayment vault's balance above its balance at
 Begin, so tokens that reached the vault outside a session never count as
 payment. Every settle route (direct, Dusk AMM and hLP flash) then returns the
 vault's whole remaining balance to the buyer's refund account, including such
-tokens, so nothing stays stranded in the persistent vault.
+tokens, so nothing stays stranded in the vault. Settlement then closes the
+empty vault and returns its rent to the buyer, and the next session for the
+position recreates it. The vault stays open when its Token-2022 account
+still holds withheld transfer fees, which only the fee authority can harvest,
+or when the debt mint has DefaultAccountState, whose issuer could otherwise
+make the recreated vault start frozen and block the next liquidation.
 
 Settlement recomputes the debt, fee and owner-surplus split on current state
 rather than pinning aggregate debt shares at Begin. Begin and settle sit in one

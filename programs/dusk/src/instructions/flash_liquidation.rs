@@ -740,6 +740,15 @@ impl<'info> SettleFlashLiquidation<'info> {
                 ctx.remaining_accounts,
             )?;
         }
+        // The vault's job ends with the session; the next one recreates it.
+        crate::token::close_settled_payment_vault(
+            &ctx.accounts.repayment_vault.to_account_info(),
+            &a.debt_mint.to_account_info(),
+            &a.buyer.to_account_info(),
+            &session.to_account_info(),
+            &a.debt_token_program.to_account_info(),
+            payment_seeds,
+        )?;
         a.reserve_vault.reload()?;
         require_reserve_custody(a.reserve_vault.amount, a.market.side(asset))?;
         match (&mut a.borrow_position, &mut a.leverage_position) {

@@ -311,6 +311,13 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
   let teamTreasury: PublicKey;
   let teamTreasuryWsolAccount: PublicKey;
   let futarchyAuthority: PublicKey;
+  // Settlement closes the per-position repayment vault when the token program
+  // allows it; a mint with DefaultAccountState keeps it so a later frozen
+  // default cannot block the next session. Either way nothing is left in it.
+  const expectRepaymentVaultSettled = async (vault: PublicKey, tokenProgram?: PublicKey) => {
+    if (svm.getAccount(vault) === null) return;
+    expect((await getAccount(connection as any, vault, undefined, tokenProgram)).amount).to.equal(0n);
+  };
 
   before(async () => {
     const computeBudget = new ComputeBudget();
@@ -7382,7 +7389,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       expect((await getAccount(connection as any, good.buyerCollateralAccount, undefined, tokenProgram)).amount - beforeTarget.amount)
         .to.equal(mode === "amm" ? 0n : raw(good.quote.collateralCredit));
       expect(svm.getAccount(good.session)).to.equal(null);
-      expect((await getAccount(connection as any, good.repaymentVault, undefined, tokenProgram)).amount).to.equal(0n);
+      await expectRepaymentVaultSettled(good.repaymentVault, tokenProgram);
       const after = accountCoder.decode("Market", Buffer.from(svm.getAccount(f.market)!.data)) as any;
       for (const side of ["base", "quote"]) {
         const v = after[`${side}_hlp_vault`], other = side === "base" ? "quote" : "base";
@@ -7430,7 +7437,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         try { await connection.sendTransaction(await versioned(unpaid.instructions)); } catch (e) { rejected = e; }
         expect(String(rejected)).to.include("InsufficientAmount");
         expect(Buffer.from(svm.getAccount(f.market)!.data).equals(before)).to.equal(true);
-        expect((await getAccount(connection as any, good.repaymentVault)).amount).to.equal(0n);
+        await expectRepaymentVaultSettled(good.repaymentVault);
       }
       for (const name of ["previewHlpFlash", "beginHlpFlash", "settleHlpFlash"]) trackV2Instruction(name, this.test?.title);
     }
@@ -11944,7 +11951,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const otherAfter = accountCoder.decode("LeveragePosition", Buffer.from(svm.getAccount(other.leveragePosition)!.data)) as any;
     expect(otherAfter.debt_shares.lt(otherBefore.debt_shares)).to.equal(true);
     expect(svm.getAccount(session)).to.equal(null);
-    expect((await getAccount(connection as any, repaymentVault)).amount).to.equal(0n);
+    await expectRepaymentVaultSettled(repaymentVault);
     const position = accountCoder.decode("LeveragePosition", Buffer.from(svm.getAccount(leveragePosition)!.data)) as any;
     expect(position.debt_shares.toString()).to.equal("0");
     expect(position.collateral_amount.toString()).to.equal("0");
@@ -12003,7 +12010,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(after > before).to.equal(true);
     expect(BigInt(ammQuote.buyerCredit.toString()) > 0n).to.equal(true);
     expect((await getAccount(connection as any, f.ownerBaseAccount)).amount).to.equal(collateralBefore);
-    expect((await getAccount(connection as any, repaymentVault)).amount).to.equal(0n);
+    await expectRepaymentVaultSettled(repaymentVault);
     expect(svm.getAccount(session)).to.equal(null);
     expect(cpiEvents(tx).filter(event => event.name === "swapExecuted")).to.have.length(1);
     expect(cpiEvent(tx, "flashLiquidationSettled").remainingDebt.toString()).to.equal("0");
@@ -12214,7 +12221,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     await executeFlash(f, leveragePosition, true, leverageCollateralVault, 10_000);
     // Settlement returns the whole vault to the buyer, including the donation
     // that could not count as payment.
-    expect((await getAccount(connection as any, repaymentVault, undefined, TOKEN_2022_PROGRAM_ID)).amount).to.equal(0n);
+    await expectRepaymentVaultSettled(repaymentVault, TOKEN_2022_PROGRAM_ID);
     const session = PublicKey.findProgramAddressSync([Buffer.from("liquidation-session"), leveragePosition.toBuffer()], DUSK_PROGRAM_ID)[0];
     expect(svm.getAccount(session)).to.equal(null);
   });

@@ -258,6 +258,15 @@ pub(super) fn settle_with_amm<'info>(
             hooks,
         )?;
     }
+    // The vault's job ends with the session; the next one recreates it.
+    crate::token::close_settled_payment_vault(
+        &ctx.accounts.repayment_vault.to_account_info(),
+        &a.debt_mint.to_account_info(),
+        &a.buyer.to_account_info(),
+        &session.to_account_info(),
+        &a.debt_token_program.to_account_info(),
+        &[LIQUIDATION_SESSION_SEED, session.position.as_ref(), &[session.bump]],
+    )?;
     a.reserve_vault.reload()?;
     collateral_reserve.reload()?;
     require_reserve_custody(a.reserve_vault.amount, a.market.side(asset))?;

@@ -11,10 +11,10 @@ use anchor_lang::{
 use anchor_spl::{
     token::{Token, TokenAccount},
     token_2022::{self, Token2022},
-    token_interface::{initialize_account3, InitializeAccount3, Mint},
+    token_interface::{close_account, initialize_account3, CloseAccount, InitializeAccount3, Mint},
 };
 use spl_token_2022::extension::{
-    transfer_fee::{TransferFee, TransferFeeConfig, MAX_FEE_BASIS_POINTS},
+    transfer_fee::{TransferFee, TransferFeeAmount, TransferFeeConfig, MAX_FEE_BASIS_POINTS},
     transfer_hook, BaseStateWithExtensions, ExtensionType, StateWithExtensions,
 };
 
@@ -368,6 +368,54 @@ pub(crate) const SUPPORTED_ASSET_EXTENSIONS: &[ExtensionType] = &[
     // Only an unset hook program is admitted by the mint validator.
     ExtensionType::TransferHook,
 ];
+
+/// Closes a settled liquidation payment vault to `destination` when that is
+/// safe and the token program allows it. The vault must be empty, and a
+/// Token-2022 transfer-fee vault must hold no withheld fees (only the fee
+/// authority can harvest those). A DefaultAccountState mint keeps its vault:
+/// the issuer could make a recreated vault start frozen and block the next
+/// session. Returns whether the vault was closed; otherwise it stays for reuse.
+pub(crate) fn close_settled_payment_vault<'a>(
+    vault: &AccountInfo<'a>,
+    mint: &AccountInfo<'a>,
+    destination: &AccountInfo<'a>,
+    authority: &AccountInfo<'a>,
+    token_program: &AccountInfo<'a>,
+    signer_seeds: &[&[u8]],
+) -> Result<bool> {
+    if *mint.owner == token_2022::Token2022::id() {
+        let data = mint.try_borrow_data()?;
+        let state = StateWithExtensions::<spl_token_2022::state::Mint>::unpack(&data)?;
+        if state
+            .get_extension_types()?
+            .contains(&ExtensionType::DefaultAccountState)
+        {
+            return Ok(false);
+        }
+    }
+    {
+        let data = vault.try_borrow_data()?;
+        let account = StateWithExtensions::<spl_token_2022::state::Account>::unpack(&data)?;
+        if account.base.amount != 0 {
+            return Ok(false);
+        }
+        if let Ok(fees) = account.get_extension::<TransferFeeAmount>() {
+            if u64::from(fees.withheld_amount) != 0 {
+                return Ok(false);
+            }
+        }
+    }
+    close_account(CpiContext::new_with_signer(
+        token_program.clone(),
+        CloseAccount {
+            account: vault.clone(),
+            destination: destination.clone(),
+            authority: authority.clone(),
+        },
+        &[signer_seeds],
+    ))?;
+    Ok(true)
+}
 
 pub fn create_token_account<'a>(
     authority: &AccountInfo<'a>,
