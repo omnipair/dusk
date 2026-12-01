@@ -2308,3 +2308,38 @@ fn daily_limit_prices_each_side_at_its_own_collateral_point() {
     assert!(base < plain_base, "{base} vs {plain_base}");
     assert_eq!(quote, plain_quote);
 }
+
+/// Launch settings stay frozen while they can act, but once both launch
+/// windows have ended governance can clear them, lifting the limits they
+/// place on later fee parameters (here, a base fee above the old peak).
+#[test]
+fn an_expired_launch_schedule_can_be_cleared() {
+    let mut market = invariant_market(1_000_000, 1_000_000);
+    market.config.start_time = 100;
+    let mut launch = market.config.fee_profile();
+    launch.launch_fee_start_bps = launch.base_fee_bps + 50;
+    launch.launch_fee_duration_seconds = 1_000;
+    launch.launch_fee_decay_mode = LAUNCH_FEE_DECAY_LINEAR;
+    market.config.apply_fee_profile(launch).unwrap();
+    market.config.validate().unwrap();
+
+    let mut cleared = launch;
+    cleared.launch_fee_start_bps = 0;
+    cleared.launch_fee_duration_seconds = 0;
+    cleared.launch_fee_decay_mode = LAUNCH_FEE_DECAY_DISABLED;
+    cleared.base_fee_bps = launch.launch_fee_start_bps + 10;
+    let updates = [MarketParameterUpdate::Fee(cleared)];
+    assert_eq!(
+        market.assert_launch_settings_unchanged_after_start(&updates, 1_099).unwrap_err(),
+        error!(ErrorCode::LaunchSettingsImmutable)
+    );
+    market.assert_launch_settings_unchanged_after_start(&updates, 1_100).unwrap();
+    market.validate_parameter_updates(&updates).unwrap();
+
+    // Only a complete clear is allowed; editing an expired schedule is not.
+    let mut edited = launch;
+    edited.launch_fee_duration_seconds = 2_000;
+    assert!(market
+        .assert_launch_settings_unchanged_after_start(&[MarketParameterUpdate::Fee(edited)], 1_100)
+        .is_err());
+}

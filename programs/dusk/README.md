@@ -82,7 +82,10 @@ execution window, market health, and both sides' utilization below 80%.
 Typed updates cover fees, concentration, interest-controller dynamics,
 price/depth EMA half-lives, daily borrow limits, adaptive centering, and junior
 income allocation. Oracle sources, launch policy, and initial APR are
-creation-time settings. Concentration changes use guarded scheduled ramps, and
+creation-time settings. Launch fee and rate-limit settings are frozen from the
+start time until both launch windows end; after that a fee update may clear
+them completely (but not edit them), which also removes the bounds they place
+on later base fees and fee-share caps. Concentration changes use guarded scheduled ramps, and
 automatic centering remains subject to funded-profit protection.
 
 Operator revenue is isolated in its own account and epoch. Authority transfer
