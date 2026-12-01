@@ -60,6 +60,12 @@ pub const HLP_TERMINAL_CALLER_BPS: u16 = LIQUIDATION_BACKSTOP_CALLER_BPS;
 /// unwind becomes executable.
 #[constant]
 pub const LIQUIDATION_AUCTION_DURATION_SECONDS: i64 = 5 * 60;
+/// Most junior reserve shares a generation may still hold and be archived.
+/// A nearly wiped generation otherwise blocks rollover: new entry prices
+/// receipts against dust backing. Archival forfeits the dust as srLP
+/// principal, bounding the old holders' loss to this many shares.
+#[constant]
+pub const JUNIOR_ARCHIVE_DUST_RESERVE_SHARES: u64 = 1_000;
 /// How far an authenticated oracle publish time may run ahead of the cluster
 /// clock and still be read as clock skew (at zero age) rather than rejected.
 /// Kept small: Pyth sequences are publish times, so a forward time briefly

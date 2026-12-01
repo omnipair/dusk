@@ -31,6 +31,35 @@ impl Market {
         Ok(())
     }
 
+    /// Bounded dust settlement before archiving a junior generation. A
+    /// generation holding at most `JUNIOR_ARCHIVE_DUST_RESERVE_SHARES` of
+    /// backing moves that dust into forfeited srLP principal, which keeps
+    /// backing every srLP share and earns no yield, so the generation can be
+    /// archived. Larger backing is refused: its holders must exit.
+    pub fn forfeit_junior_archive_dust(&mut self) -> Result<u64> {
+        let dust = self.tranches.junior_reserve_shares;
+        require!(
+            dust <= crate::constants::JUNIOR_ARCHIVE_DUST_RESERVE_SHARES && self.tranches.junior_receipt_supply > 0,
+            ErrorCode::InvalidArgument
+        );
+        if dust == 0 {
+            return Ok(0);
+        }
+        self.checkpoint_junior_seed()?;
+        self.base_side.carry_forward_swap_fees()?;
+        self.quote_side.carry_forward_swap_fees()?;
+        for side in [&mut self.base_side, &mut self.quote_side] {
+            side.shares.forfeited_srlp_supply = side
+                .shares
+                .forfeited_srlp_supply
+                .checked_add(dust)
+                .ok_or(ErrorCode::SupplyOverflow)?;
+        }
+        self.tranches.junior_reserve_shares = 0;
+        self.tranches.overburned_loss_value = 0;
+        Ok(dust)
+    }
+
     pub fn checkpoint_junior_seed(&mut self) -> Result<()> {
         self.base_side.fees.junior.checkpoint_seed(&self.tranches)?;
         self.quote_side.fees.junior.checkpoint_seed(&self.tranches)

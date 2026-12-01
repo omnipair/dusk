@@ -33,6 +33,14 @@ stay in supply until `initialize_junior` archives the generation, and
 Converting them earlier could empty a wiped generation's supply, after which it
 could no longer be archived and new junior capital would join it.
 
+A generation that losses have left with only dust backing can be archived too.
+At most `JUNIOR_ARCHIVE_DUST_RESERVE_SHARES` (1,000) reserve shares may remain;
+`initialize_junior` moves them into forfeited srLP principal, where they keep
+backing every srLP share but earn no yield, and then archives the generation.
+The old holders' loss from this settlement is bounded by that dust. A
+generation with more backing cannot be archived until its holders exit, since
+new entry against near-zero backing would mint receipts out of proportion.
+
 Borrower and leverage liquidations charge a fixed **300 bps** of net debt repaid, capped by recovered
 surplus so the charge cannot create additional bad debt. The existing protocol
 share is deducted once; all remaining underwriting revenue goes to junior.

@@ -57,7 +57,8 @@ impl InitializeJunior<'_> {
         market.assert_current_version()?;
         let previous_mint = market.junior_mint;
         if market.junior_mint != Pubkey::default() {
-            require_eq!(market.tranches.junior_reserve_shares, 0, ErrorCode::InvalidArgument);
+            // A wiped generation, or one holding only bounded dust, is archived.
+            market.forfeit_junior_archive_dust()?;
             let old = ctx
                 .accounts
                 .previous_cohort

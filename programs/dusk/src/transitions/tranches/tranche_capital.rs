@@ -263,6 +263,7 @@ impl TrancheCapital {
     /// Archive income indexes and bind the next mint before calling this.
     /// Outstanding old receipts retain no claim on new funded capital.
     pub fn retire_wiped_generation(&mut self) -> Result<Self> {
+        // The caller forfeits any archivable dust first.
         require!(
             self.junior_reserve_shares == 0 && self.junior_receipt_supply > 0,
             ErrorCode::InvalidArgument

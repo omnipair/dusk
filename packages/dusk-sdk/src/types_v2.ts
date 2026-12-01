@@ -22950,6 +22950,17 @@ export type Dusk = {
       "value": "50"
     },
     {
+      "name": "juniorArchiveDustReserveShares",
+      "docs": [
+        "Most junior reserve shares a generation may still hold and be archived.",
+        "A nearly wiped generation otherwise blocks rollover: new entry prices",
+        "receipts against dust backing. Archival forfeits the dust as srLP",
+        "principal, bounding the old holders' loss to this many shares."
+      ],
+      "type": "u64",
+      "value": "1000"
+    },
+    {
       "name": "juniorEntryFeeBps",
       "docs": [
         "Fee on converting senior srLP into existing junior capital. Liquidation",

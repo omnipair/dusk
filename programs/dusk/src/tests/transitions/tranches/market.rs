@@ -329,3 +329,30 @@ fn native_compounding_allocates_half_to_each_tranche_including_empty_seed() {
         }
     }
 }
+
+/// A nearly wiped generation can be archived once its backing is bounded
+/// dust; the dust becomes forfeited srLP principal and the share identity
+/// holds. Larger backing still blocks archival until its holders exit.
+#[test]
+fn bounded_junior_dust_is_forfeited_so_the_generation_can_be_archived() {
+    let mut market = market();
+    let supply = market.base_side.shares.srlp_supply;
+    let forfeited = market.base_side.shares.forfeited_srlp_supply;
+    let mut blocked = market.clone();
+    blocked.tranches.junior_reserve_shares = crate::constants::JUNIOR_ARCHIVE_DUST_RESERVE_SHARES + 1;
+    assert!(blocked.forfeit_junior_archive_dust().is_err());
+
+    let dust = crate::constants::JUNIOR_ARCHIVE_DUST_RESERVE_SHARES.min(market.tranches.junior_reserve_shares);
+    let moved = market.tranches.junior_reserve_shares - dust;
+    market.tranches.junior_reserve_shares = dust;
+    for side in [&mut market.base_side, &mut market.quote_side] {
+        side.shares.forfeited_srlp_supply += moved;
+    }
+    assert_eq!(market.forfeit_junior_archive_dust().unwrap(), dust);
+    assert_eq!(market.tranches.junior_reserve_shares, 0);
+    assert_eq!(market.base_side.shares.srlp_supply, supply);
+    assert_eq!(market.base_side.shares.forfeited_srlp_supply, forfeited + moved + dust);
+    assert_eq!(market.quote_side.shares.forfeited_srlp_supply, market.base_side.shares.forfeited_srlp_supply);
+    market.tranches.retire_wiped_generation().unwrap();
+    assert_eq!(market.tranches.generation, 1);
+}
