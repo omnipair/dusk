@@ -1982,7 +1982,9 @@ impl Market {
                         MarketAsset::Quote,
                         interest_paid,
                         0,
-                        crate::transitions::ProtocolCash::Required,
+                        // Exits stay live like swaps: a protocol share the
+                        // borrowed-side cash cannot cover stays in LP principal.
+                        crate::transitions::ProtocolCash::IfCashAllows,
                     )?
                     .protocol_paid;
                 market.base_hlp_vault.burn_hlp(hlp_amount)?;
@@ -2068,7 +2070,9 @@ impl Market {
                         MarketAsset::Base,
                         interest_paid,
                         0,
-                        crate::transitions::ProtocolCash::Required,
+                        // Exits stay live like swaps: a protocol share the
+                        // borrowed-side cash cannot cover stays in LP principal.
+                        crate::transitions::ProtocolCash::IfCashAllows,
                     )?
                     .protocol_paid;
                 market.quote_hlp_vault.burn_hlp(hlp_amount)?;

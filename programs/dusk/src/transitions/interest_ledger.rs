@@ -37,8 +37,9 @@ pub(crate) enum InterestSource {
 pub(crate) enum ProtocolCash {
     /// Cash must cover the share (`CashReserveUnderflow` otherwise).
     Required,
-    /// A spot swap applying a prepared plan: pay what cash allows. The
-    /// forgone share stays in LP principal.
+    /// Exit-liveness policy, used by spot swaps applying a prepared plan and
+    /// by hLP exits: pay what cash allows. The forgone share stays in LP
+    /// principal, so a holder is never blocked by the protocol's cut.
     IfCashAllows,
 }
 
