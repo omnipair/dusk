@@ -34,6 +34,9 @@ pub struct DecreaseLeverageArgs {
     /// Maximum gross debt-token remainder returned after repayment. Zero
     /// prevents wallet payouts; a bounded value permits final 1x rounding.
     pub max_surplus_out: u64,
+    /// Minimum debt-token surplus the owner's account must be credited,
+    /// measured after any transfer fee. Zero accepts any surplus.
+    pub min_surplus_credit: u64,
 }
 
 #[event_cpi]
@@ -269,6 +272,8 @@ impl<'info> DecreaseLeverage<'info> {
         }
         ctx.accounts.owner_debt_account.reload()?;
         let owner_credit = token_account_credit(owner_before, &ctx.accounts.owner_debt_account)?;
+        // The owner bounds the surplus leg independently of the repayment.
+        require_gte!(owner_credit, args.min_surplus_credit, ErrorCode::SlippageExceeded);
         // Reconcile physical reserve custody after inline settlement.
         ctx.accounts.debt_reserve_vault.reload()?;
         ctx.accounts.collateral_reserve_vault.reload()?;

@@ -10170,6 +10170,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       // A bounded full debt repayment leaves a debt-free position and refunds excess.
       const reduce = (maxSurplus: anchor.BN) => program.methods.decreaseLeverage({
         debtAsset, collateralAmount: new BN((collateral * 4n / 5n).toString()), minRepayOut: new BN(1), maxSurplusOut: maxSurplus,
+        minSurplusCredit: new BN(0),
       }).accounts({ ...common, positionOwner: payer.publicKey, owner: payer.publicKey, ownerDebtAccount })
         .remainingAccounts(remaining).transaction();
       const beforeReduce = Buffer.from(svm.getAccount(leveragePosition)!.data);
@@ -10656,7 +10657,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const collateralAfterIncrease = position.collateral_amount.toNumber();
 
     const decreaseTx = await program.methods
-      .decreaseLeverage({ maxSurplusOut: new BN(0),
+      .decreaseLeverage({ maxSurplusOut: new BN(0), minSurplusCredit: new BN(0),
         debtAsset: 1,
         collateralAmount: new BN(25),
         minRepayOut: new BN(1),

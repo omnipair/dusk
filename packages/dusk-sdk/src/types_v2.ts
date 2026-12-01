@@ -14688,6 +14688,14 @@ export type Dusk = {
               "prevents wallet payouts; a bounded value permits final 1x rounding."
             ],
             "type": "u64"
+          },
+          {
+            "name": "minSurplusCredit",
+            "docs": [
+              "Minimum debt-token surplus the owner's account must be credited,",
+              "measured after any transfer fee. Zero accepts any surplus."
+            ],
+            "type": "u64"
           }
         ]
       }
