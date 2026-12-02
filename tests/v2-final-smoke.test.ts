@@ -13736,7 +13736,16 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
             data.writeBigUInt64LE(data.readBigUInt64LE(136)+1n,136);svm.setAccount(key,{...account,data});
           };
           refresh();
-          await connection.sendTransaction((await operator.execute({market:fixture.market,proposal:bundle.proposal})).transaction,[payer]);
+          const shapeBefore=(accountCoder.decode("Market",Buffer.from(svm.getAccount(fixture.market)!.data)) as any).config.amm;
+          const executed=await connection.sendTransactionMeasured(
+            (await operator.execute({market:fixture.market,proposal:bundle.proposal})).transaction,[payer]);
+          // The market's ramp record follows the applied shape; the event keeps where the ramp started.
+          const scheduled=cpiEvent(executed.transaction,"concentrationRampScheduled");
+          expect(scheduled.market.equals(fixture.market)&&scheduled.proposal.equals(bundle.proposal)).to.equal(true);
+          expect(scheduled.start.peakAmplificationNad.toString()).to.equal(shapeBefore.peak_amplification_nad.toString());
+          expect(scheduled.target.peakAmplificationNad.toString()).to.equal("8000000000");
+          expect([scheduled.target.coreHalfWidthBps,scheduled.target.fadeWidthBps]).to.deep.equal([1000,4000]);
+          expect(scheduled.endSlot.sub(scheduled.startSlot).toString()).to.equal("432000");
           operatorAtSlot(svm.getClock().slot+432_000n);refresh();
           const rampSwap=await sdk.buildSwapTransaction({market:fixture.market,trader:payer.publicKey,
             assetInMint:fixture.baseMint,assetOutMint:fixture.quoteMint,exactAssetIn:100_000,minAssetOut:1});

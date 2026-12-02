@@ -11346,6 +11346,19 @@ export type Dusk = {
       ]
     },
     {
+      "name": "concentrationRampScheduled",
+      "discriminator": [
+        103,
+        172,
+        251,
+        204,
+        20,
+        155,
+        96,
+        29
+      ]
+    },
+    {
       "name": "debtFreePositionClosed",
       "discriminator": [
         220,
@@ -14296,6 +14309,53 @@ export type Dusk = {
             "docs": [
               "Successful or rejected steps are attempted at most once per slot."
             ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "concentrationRampScheduled",
+      "docs": [
+        "A proposal scheduled a concentration ramp. `start` is the shape applied",
+        "when it was scheduled; the market's ramp record stops keeping it once a",
+        "step applies. Steps move the applied shape toward `target` on the schedule",
+        "from `start_slot` to `end_slot`, and a ramp held back by a guard catches up",
+        "in bounded steps after `end_slot`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "proposal",
+            "type": "pubkey"
+          },
+          {
+            "name": "start",
+            "type": {
+              "defined": {
+                "name": "concentratedCurveParameters"
+              }
+            }
+          },
+          {
+            "name": "target",
+            "type": {
+              "defined": {
+                "name": "concentratedCurveParameters"
+              }
+            }
+          },
+          {
+            "name": "startSlot",
+            "type": "u64"
+          },
+          {
+            "name": "endSlot",
             "type": "u64"
           }
         ]
