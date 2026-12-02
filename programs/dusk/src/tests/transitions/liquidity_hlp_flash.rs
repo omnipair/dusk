@@ -723,7 +723,9 @@ fn terminal_paths_exclude_paid_funding_from_pricing() {
                         .prepare_terminal_hlp_waterfall(target, 1, 0, 0)
                         .unwrap();
                     let receipt = plan.consume(&mut market, u64::MAX).unwrap();
-                    assert_eq!(receipt.socialized_loss, 0);
+                    // No principal is lost; only canceled interest or an
+                    // unfunded bounty can reach the waterfall.
+                    assert!(receipt.socialized_loss <= receipt.interest_canceled + receipt.caller_bounty);
                     receipt.interest_paid
                 };
                 assert!(interest_paid > 0);

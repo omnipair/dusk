@@ -290,9 +290,12 @@ impl<'info> ExecuteLeverageEntryOrder<'info> {
             .amount
             .checked_sub(owner_balance_before)
             .ok_or(LeverageDelegateError::MathOverflow)?;
+        // The executor chooses `args`; the owner's signed minimum always binds.
         require_gte!(
             owner_credit,
-            args.min_owner_refund_out,
+            ctx.accounts
+                .order
+                .required_owner_refund(args.min_owner_refund_out),
             LeverageDelegateError::InvalidOrder
         );
         require_eq!(

@@ -121,3 +121,10 @@ use super::*;
             error!(ErrorCode::InvalidReferralInterestShareBps)
         );
     }
+
+#[test]
+fn auction_lane_bootstrap_rejects_a_default_payment_mint() {
+    let treasury = Pubkey::new_unique();
+    assert!(ProtocolAuctionConfig::initialize(Pubkey::default(), treasury, Pubkey::default()).is_err());
+    assert!(ProtocolAuctionConfig::initialize(Pubkey::new_unique(), treasury, Pubkey::default()).is_ok());
+}

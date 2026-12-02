@@ -30,7 +30,32 @@ fn leverage_order() -> LeverageOrder {
         staged_protocol_fee_credit: 0,
         staged_executor_credit: 0,
         bump: 255,
+        grant_generation: 0,
     }
+}
+
+#[test]
+fn regranted_delegation_rejects_orders_authorized_under_an_earlier_grant() {
+    let mut order = leverage_order();
+    order.grant_generation = 100;
+    let mut delegation = dusk::state::LeverageDelegation {
+        owner: order.owner,
+        market: order.market,
+        position: order.position,
+        debt_asset: 0,
+        delegated_program: crate::ID,
+        approved_actions: 1,
+        open_curve_revision: order.open_curve_revision,
+        bump: 1,
+        grant_generation: 100,
+    };
+    assert!(order.assert_current_grant(&delegation).is_ok());
+    // The owner revokes and later re-grants the same program.
+    delegation.grant_generation = 250;
+    assert!(order.assert_current_grant(&delegation).is_err());
+    // Only an owner update after the new grant re-authorizes the order.
+    order.grant_generation = 250;
+    assert!(order.assert_current_grant(&delegation).is_ok());
 }
 
 #[test]
@@ -56,6 +81,8 @@ fn recreated_position_requires_owner_to_reauthorize_order() {
         opened_at: 1,
         opened_slot: 1,
         open_curve_revision: order.open_curve_revision,
+        grant_generation: 0,
+        referral_debt_basis: Default::default(),
         bump: 1,
     };
     assert!(order.assert_position_generation(&position).is_ok());

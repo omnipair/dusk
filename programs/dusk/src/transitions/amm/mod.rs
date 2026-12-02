@@ -73,33 +73,41 @@ impl Market {
     /// Locks retained toxicity surcharge outside executable/srLP inventory.
     /// The physical reserve vault already received these atoms from the
     /// trader; this ledger is the exclusive ownership claim until a funded
-    /// recenter deploys the bucket.
+    /// recenter deploys the bucket. At credit time, the cap is the side's live
+    /// LP reserve: any excess is credited to cash as ordinary LP principal.
     pub(crate) fn credit_protected_recenter_reserve(&mut self, asset: MarketAsset, amount: u64) -> Result<()> {
         if amount == 0 {
             return Ok(());
         }
-        let protected = &mut self.side_mut(asset).reserves.protected_recenter_reserve;
-        *protected = protected.checked_add(amount).ok_or(ErrorCode::ReserveOverflow)?;
+        let side = self.side_mut(asset);
+        let cap = u64::try_from(side.reserves.live_reserve).unwrap_or(u64::MAX);
+        let room = cap.saturating_sub(side.reserves.protected_recenter_reserve);
+        let locked = amount.min(room);
+        side.reserves.protected_recenter_reserve = side
+            .reserves
+            .protected_recenter_reserve
+            .checked_add(locked)
+            .ok_or(ErrorCode::ReserveOverflow)?;
+        side.credit_reserve(amount - locked, true)?;
+        self.amm.bucket_price_anchor |= locked > 0;
         self.amm.mark_retention_target_stale();
         Ok(())
     }
 
-    /// Release unused recenter custody as LP income when the operator removes
-    /// its controller. Native income follows the same 50/50 split as swap fees.
+    /// Release unused recenter custody when the operator removes its
+    /// controller. Entrants pay for the bucket as reserve principal held pro
+    /// rata by srLP share, so it is released the same way: into cash, owned
+    /// by every srLP share, not through the swap-fee lanes.
     pub(crate) fn release_protected_recenter_reserves(&mut self) -> Result<()> {
-        let supply = self.base_side.shares.srlp_supply;
         for asset in [MarketAsset::Base, MarketAsset::Quote] {
             let side = self.side_mut(asset);
             let amount = side.reserves.protected_recenter_reserve;
             if amount == 0 {
                 continue;
             }
-            if side.fees.junior.initialized {
-                side.record_swap_fee_allocation(amount, 0, 0, 0, 0, Default::default(), supply)?;
-            } else {
-                side.credit_reserve(amount, true)?;
-            }
             side.reserves.protected_recenter_reserve = 0;
+            side.credit_reserve(amount, true)?;
+            self.amm.bucket_price_anchor = true;
         }
         Ok(())
     }
@@ -403,8 +411,17 @@ impl Market {
                     && !self.has_active_hlp(),
                 ErrorCode::InsufficientLiquidity
             );
+            // No LP ownership survives the reset, so the retained bucket
+            // returns to cash and is owned with the minimum liquidity.
+            for asset in [MarketAsset::Base, MarketAsset::Quote] {
+                let side = self.side_mut(asset);
+                let bucket = side.reserves.protected_recenter_reserve;
+                side.reserves.protected_recenter_reserve = 0;
+                side.credit_reserve(bucket, true)?;
+            }
             self.amm.concentrated_curve_cache = Default::default();
             self.amm.initialized = false;
+            self.amm.bucket_price_anchor = false;
             self.amm.hlp_funding_base_pricing_offset_nad = 0;
             self.amm.hlp_funding_quote_pricing_offset_nad = 0;
             self.amm.curve_depth_per_share_nad = 0;
@@ -684,6 +701,7 @@ impl Market {
                 self.base_side.reserves.cash_reserve = new_base_cash;
                 self.quote_side.reserves.live_reserve = new_quote_live;
                 self.quote_side.reserves.cash_reserve = new_quote_cash;
+                self.amm.bucket_price_anchor |= protected_base > 0 || protected_quote > 0;
                 self.base_side.reserves.protected_recenter_reserve = 0;
                 self.quote_side.reserves.protected_recenter_reserve = 0;
             }
@@ -1523,7 +1541,17 @@ impl Market {
                         u128::from(self.quote_hlp_vault.debt_principal),
                         self.base_side.asset_decimals,
                     )?);
-        if has_funding || state.base_pricing_offset_nad != 0 || state.quote_pricing_offset_nad != 0 {
+        // An external write-off that did not rebuild the hLP vaults also
+        // separates the book point from the published one until the next
+        // rebuild; quote from the published point then too.
+        let write_off_pending =
+            self.base_hlp_vault.write_off_recovery_exempt > 0 || self.quote_hlp_vault.write_off_recovery_exempt > 0;
+        if has_funding
+            || write_off_pending
+            || self.amm.bucket_price_anchor
+            || state.base_pricing_offset_nad != 0
+            || state.quote_pricing_offset_nad != 0
+        {
             state.anchor_pricing_point()?;
         }
         Ok((state, mark))
@@ -2400,7 +2428,7 @@ fn output_denominated_dynamic_fee(
     config: DynamicFeeConfig,
 ) -> Result<DynamicFeeQuote> {
     let hard_total_budget = hard_total_fee_budget_floor(gross_amount_out);
-    let base_fee_amount = gross_fee_budget_floor(gross_amount_out, base_fee_bps)?;
+    let base_fee_amount = base_fee_amount_ceil(gross_amount_out, base_fee_bps)?;
     let after_base = gross_amount_out
         .checked_sub(base_fee_amount)
         .ok_or(ErrorCode::FeeMathOverflow)?;
@@ -2412,7 +2440,7 @@ fn output_denominated_dynamic_fee(
         u128::from(after_base)
             .checked_mul(u128::from(volatility_signal_rate_nad))
             .ok_or(ErrorCode::MarketMathOverflow)?
-            / u128::from(NAD),
+            .div_ceil(u128::from(NAD)),
     )
     .map_err(|_| ErrorCode::MarketMathOverflow)?;
     let volatility_surcharge_amount = uncapped_volatility
@@ -2703,7 +2731,7 @@ impl Market {
             config.volatility_half_life_ms,
         )?;
         let hard_total_budget = hard_total_fee_budget_floor(reserve_credit);
-        let base_fee_amount = gross_fee_budget_floor(reserve_credit, config.base_fee_bps)?;
+        let base_fee_amount = base_fee_amount_ceil(reserve_credit, config.base_fee_bps)?;
         let after_base = reserve_credit
             .checked_sub(base_fee_amount)
             .ok_or(ErrorCode::FeeMathOverflow)?;
@@ -2717,7 +2745,7 @@ impl Market {
             (after_base as u128)
                 .checked_mul(volatility_rate_nad as u128)
                 .ok_or(ErrorCode::MarketMathOverflow)?
-                / NAD as u128,
+                .div_ceil(NAD as u128),
         )
         .map_err(|_| ErrorCode::MarketMathOverflow)?;
         let volatility_component_budget = gross_fee_budget_floor(reserve_credit, config.volatility_fee_share_cap_bps)?;
@@ -2918,6 +2946,7 @@ impl AmmState {
         config.validate()?;
         require!(initial_price_nad > 0, ErrorCode::InvalidSettlementPrice);
         Ok(Self {
+            bucket_price_anchor: false,
             initialized: true,
             concentration_ramp: Default::default(),
             concentrated_curve_cache: ConcentratedCurveCache::default(),

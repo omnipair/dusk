@@ -372,8 +372,7 @@ impl<'info> ExecuteProtectionOrder<'info> {
             )?
         };
         require!(
-            a.order
-                .accepts_health(before, after, args.lp_amount, args.payment_amount),
+            a.order.accepts_health(before, after, args.lp_amount, paid),
             LeverageDelegateError::InvalidOrder
         );
 

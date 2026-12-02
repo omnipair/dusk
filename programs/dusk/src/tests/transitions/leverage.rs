@@ -99,8 +99,8 @@ fn test_market(base_cash: u64, quote_cash: u64) -> Market {
         ..MarketSide::default()
     };
     let srlp_supply = base_cash.min(quote_cash).max(1);
-    base_side.shares = ReserveShares { srlp_supply };
-    quote_side.shares = ReserveShares { srlp_supply };
+    base_side.shares = ReserveShares { srlp_supply, forfeited_srlp_supply: 0 };
+    quote_side.shares = ReserveShares { srlp_supply, forfeited_srlp_supply: 0 };
     let mut market = Market {
         oracle: Default::default(),
         tranches: Default::default(),
@@ -169,6 +169,8 @@ fn empty_position() -> LeveragePosition {
         opened_at: 0,
         opened_slot: 0,
         open_curve_revision: 0,
+        grant_generation: 0,
+        referral_debt_basis: Default::default(),
         bump: 0,
     }
 }
@@ -2729,4 +2731,66 @@ fn interest_can_be_repaid_in_a_swap_with_zero_starting_cash() {
             market.assert_market_invariants().unwrap();
         }
     }
+}
+
+#[test]
+fn open_leverage_receipt_reports_rounded_up_share_debt() {
+    let mut market = test_market(1_000_000, 1_000_000);
+    // At a 2.1 borrow index, 1,000 borrowed atoms mint ceil(1,000 / 2.1)
+    // shares whose canonical debt exceeds the principal.
+    market.debt.base_borrow_index_nad = 2_100_000_000;
+    let mut position = empty_position();
+    let quote = market.quote_leverage_swap(MarketAsset::Base, 2_000, 1).unwrap();
+    let fee_credit = full_fee_credit(&quote);
+    let receipt = market
+        .open_leverage(
+            &mut position,
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+            Pubkey::default(),
+            0,
+            MarketAsset::Base,
+            1_000,
+            20_000,
+            quote.amount_out,
+            prepared_leverage_swap(
+                &market,
+                quote,
+                SwapCashPolicy::Borrow {
+                    asset: MarketAsset::Base,
+                    amount: 1_000,
+                },
+            ),
+            fee_credit,
+            0,
+            1,
+            255,
+            0,
+            ProtocolAuctionSplit::default(),
+            LeverageCollateralFee::default(),
+        )
+        .unwrap();
+    let canonical = position.debt_amount(&market.debt).unwrap();
+    assert!(canonical > receipt.borrowed_amount);
+    assert_eq!(receipt.debt_amount, canonical);
+    assert_eq!(receipt.equity, receipt.closeout_value - canonical);
+}
+
+#[test]
+fn reborrowing_a_repaid_position_drops_its_old_referral() {
+    let mut market = test_market(1_000_000, 1_000_000);
+    let mut position = seeded_position(&mut market, MarketAsset::Base, 100, 1_000);
+    position.referral_partner = Pubkey::new_unique();
+    position.referral_interest_share_bps = 2_500;
+    market.repay_leverage_debt(&mut position, 100, 0).unwrap();
+    assert_eq!(position.debt_shares, 0);
+    let quote = market.quote_leverage_swap(MarketAsset::Base, 10, 0).unwrap();
+    let prepared = prepared_leverage_swap(&market, quote, SwapCashPolicy::Borrow { asset: MarketAsset::Base, amount: 10 });
+    market.increase_leverage(&mut position, 10, 0, quote.amount_out, prepared,
+        full_fee_credit(&quote), 0, ProtocolAuctionSplit::default(), 0, 0, LeverageCollateralFee::default()).unwrap();
+    assert!(position.debt_shares > 0);
+    assert_eq!(position.referral_partner, Pubkey::default());
+    assert_eq!(position.referral_interest_share_bps, 0);
 }

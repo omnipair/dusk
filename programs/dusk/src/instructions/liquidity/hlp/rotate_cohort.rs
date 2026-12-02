@@ -40,6 +40,15 @@ pub struct RotateHlpCohort<'info> {
         bump = old_cohort.bump
     )]
     pub old_cohort: Box<Account<'info, HlpCohort>>,
+    /// CHECK: The new mint's cohort record. It must not exist: every hLP mint
+    /// this market has ever used (current or retired) has one, so an empty
+    /// record proves the mint is new to the market's receipt domain.
+    #[account(
+        seeds = [HLP_COHORT_SEED_PREFIX, market.key().as_ref(), new_hlp_mint.key().as_ref()],
+        bump,
+        constraint = new_cohort.data_is_empty() @ ErrorCode::InvalidLpMintKey
+    )]
+    pub new_cohort: UncheckedAccount<'info>,
     #[account(
         mut,
         seeds = [METADATA_SEED_PREFIX, MPL_TOKEN_METADATA_PROGRAM_ID.as_ref(), new_hlp_mint.key().as_ref()],
@@ -70,6 +79,9 @@ impl<'info> RotateHlpCohort<'info> {
             ErrorCode::InvalidLpMintKey
         );
         require_keys_neq!(new_mint, old_mint, ErrorCode::InvalidLpMintKey);
+        // Keep receipt domains disjoint from the junior mint too; retired hLP
+        // mints are excluded by the empty `new_cohort` record.
+        require_keys_neq!(new_mint, market.junior_mint, ErrorCode::InvalidLpMintKey);
         market.asset_for_hlp_mint(old_mint)?;
         ctx.accounts
             .old_cohort

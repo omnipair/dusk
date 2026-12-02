@@ -63,11 +63,16 @@ export function liquidationIncentives(input: LiquidationHealthInput) {
   };
 }
 
-/** Net fee atoms. Physical transfer-fee gross-ups are additional, separate costs. */
-export function liquidationFeeAllocation(netDebtRepaid: bigint, surplusCap = U64_MAX) {
+/** Use the debt side's liquidationProtocolRemainderBps when quoting an existing
+ * market. The default starts a fresh ledger. Transfer-fee gross-ups are additional. */
+export function liquidationFeeAllocation(netDebtRepaid: bigint, surplusCap = U64_MAX, protocolRemainderBps = 0) {
+  if (!Number.isInteger(protocolRemainderBps) || protocolRemainderBps < 0 || protocolRemainderBps >= Number(BPS)) {
+    throw new RangeError("protocolRemainderBps must be an integer from 0 to 9,999");
+  }
   for (const [name, value] of Object.entries({ netDebtRepaid, surplusCap })) amount(value, name);
-  const total = min(netDebtRepaid * 300n / BPS, surplusCap);
-  const protocol = total * BigInt(LIQUIDATION_POLICY.protocolFeeShareBps) / BPS;
+  // Rounds up like the program, so split fills cannot avoid the fee.
+  const total = min((netDebtRepaid * 300n + BPS - 1n) / BPS, surplusCap);
+  const protocol = (total * BigInt(LIQUIDATION_POLICY.protocolFeeShareBps) + BigInt(protocolRemainderBps)) / BPS;
   return { total, protocol, junior: total - protocol };
 }
 

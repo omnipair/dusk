@@ -10,8 +10,14 @@ own accounting.
 There is no standalone insurance fund, insurance token vault, coverage percentage,
 daily draw budget, funding target/taper, or donation/fortify instruction. Market
 creation and liquidation builders do not derive or accept insurance accounts.
-The market account uses layout 13; the parameter ABI has seven families and no
+The market account uses layout 23; the parameter ABI has seven families and no
 insurance update variant.
+
+Junior entry mints receipts at the current exchange rate. Liquidation coverage
+is backed when received and vests to junior holders over the minimum exit-notice
+period. Payments received during a running window vest in the next window.
+Archival settles remaining coverage to the outgoing generation. When the generation
+has no backing, new coverage accrues to the rebuild seed.
 
 Each fresh junior exit request charges a fixed **50 bps** in receipt units.
 Cancellation is allowed during notice and returns the remaining receipts to
@@ -26,6 +32,12 @@ stay in supply until `initialize_junior` archives the generation, and
 `burn_retired_junior` then burns them; their retired income claims are kept.
 Converting them earlier could empty a wiped generation's supply, after which it
 could no longer be archived and new junior capital would join it.
+
+A generation may also roll over when backing has fallen to at most one reserve
+share per 1,000 outstanding receipts and at most 1,000 reserve shares total.
+The program redeems those shares through the normal reserve withdrawal formula.
+Both assets must have enough cash. The claimable amounts enter the old cohort's
+final swap-fee indexes before archival, preserving holders' pro-rata claims.
 
 Borrower and leverage liquidations charge a fixed **300 bps** of net debt repaid, capped by recovered
 surplus so the charge cannot create additional bad debt. The existing protocol

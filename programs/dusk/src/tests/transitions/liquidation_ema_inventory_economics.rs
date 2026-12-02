@@ -618,7 +618,7 @@ fn cmp_publish_fee(
     if fee.junior > 0 && m.side(side).fees.junior.initialized {
         m.record_junior_liquidation_credit(side, fee.junior)?;
     }
-    m.side_mut(side).record_liquidation_protocol_credit(fee.protocol, ProtocolAuctionSplit::default())?;
+    m.side_mut(side).fees.credit_protocol_interest_revenue(fee.protocol, ProtocolAuctionSplit::default(), 0)?;
     m.checkpoint_hlp_yield_from_srlp_shares(MarketAsset::Base, e.base_hlp_srlp_shares)?;
     m.checkpoint_hlp_yield_from_srlp_shares(MarketAsset::Quote, e.quote_hlp_srlp_shares)?;
     Ok(())

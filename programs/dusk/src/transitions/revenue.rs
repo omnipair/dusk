@@ -82,7 +82,8 @@ impl Fees {
         referral: u64,
     ) -> Result<()> {
         require_gte!(protocol, referral, ErrorCode::FeeMathOverflow);
-        let (fee, buyback) = split_protocol_auction_fee(protocol - referral, &split)?;
+        let (fee, buyback) =
+            split_protocol_auction_fee(protocol - referral, &split, &mut self.interest_buyback_remainder_bps)?;
         self.referral_interest_liability = self
             .referral_interest_liability
             .checked_add(referral)
@@ -180,16 +181,24 @@ impl Fees {
     }
 }
 
-pub(crate) fn split_protocol_auction_fee(protocol_fee: u64, split: &ProtocolAuctionSplit) -> Result<(u64, u64)> {
+/// Carry the fractional buyback entitlement across credits, independently of auction settlement.
+pub(crate) fn split_protocol_auction_fee(
+    protocol_fee: u64,
+    split: &ProtocolAuctionSplit,
+    remainder_bps: &mut u16,
+) -> Result<(u64, u64)> {
     require!(split.is_valid(), ErrorCode::InvalidDistribution);
-    let buyback_amount =
-        u64::try_from(u128::from(protocol_fee) * u128::from(split.buyback_auction_bps) / u128::from(BPS_DENOMINATOR))
-            .map_err(|_| ErrorCode::MarketMathOverflow)?;
-    let fee_amount = protocol_fee
-        .checked_sub(buyback_amount)
-        .ok_or(ErrorCode::MarketMathOverflow)?;
-    Ok((fee_amount, buyback_amount))
+    let denominator = u128::from(BPS_DENOMINATOR);
+    let scaled = u128::from(protocol_fee) * u128::from(split.buyback_auction_bps) + u128::from(*remainder_bps);
+    let buyback = (scaled / denominator) as u64;
+    *remainder_bps = (scaled % denominator) as u16;
+    Ok((protocol_fee - buyback, buyback))
 }
 
 #[cfg(test)]
 include!("../tests/support/revenue.rs");
+
+#[cfg(test)]
+mod split_tests {
+    include!("../tests/transitions/revenue_split.rs");
+}

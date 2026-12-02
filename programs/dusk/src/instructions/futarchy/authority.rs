@@ -137,6 +137,11 @@ pub struct UpdateFutarchyAuthority<'info> {
     )]
     pub authority_signer: Signer<'info>,
 
+    /// The incoming authority co-signs the handover, proving the key is
+    /// controlled. A mistyped or default key can never sign, so a single
+    /// bad update cannot strand governance.
+    pub new_authority_signer: Signer<'info>,
+
     #[account(
         mut,
         seeds = [FUTARCHY_AUTHORITY_SEED_PREFIX],
@@ -147,6 +152,16 @@ pub struct UpdateFutarchyAuthority<'info> {
 
 impl<'info> UpdateFutarchyAuthority<'info> {
     pub fn handle_update(ctx: Context<Self>, args: UpdateFutarchyAuthorityArgs) -> Result<()> {
+        require_keys_eq!(
+            args.new_authority,
+            ctx.accounts.new_authority_signer.key(),
+            ErrorCode::InvalidFutarchyAuthority
+        );
+        require_keys_neq!(
+            args.new_authority,
+            Pubkey::default(),
+            ErrorCode::InvalidFutarchyAuthority
+        );
         let futarchy_authority = &mut ctx.accounts.futarchy_authority;
         futarchy_authority.authority = args.new_authority;
 

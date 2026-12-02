@@ -60,6 +60,16 @@ pub const HLP_TERMINAL_CALLER_BPS: u16 = LIQUIDATION_BACKSTOP_CALLER_BPS;
 /// unwind becomes executable.
 #[constant]
 pub const LIQUIDATION_AUCTION_DURATION_SECONDS: i64 = 5 * 60;
+/// Absolute cap on residual reserve shares redeemed for retiring junior holders.
+/// The relative cap is one reserve share per thousand outstanding receipts.
+#[constant]
+pub const JUNIOR_ARCHIVE_DUST_RESERVE_SHARES: u64 = 1_000;
+/// How far an authenticated oracle publish time may run ahead of the cluster
+/// clock and still be read as clock skew (at zero age) rather than rejected.
+/// Kept small: Pyth sequences are publish times, so a forward time briefly
+/// raises the replay floor for later observations.
+#[constant]
+pub const ORACLE_FUTURE_TIMESTAMP_TOLERANCE_SECONDS: i64 = 2;
 #[constant]
 pub const MARKET_CREATION_FEE_LAMPORTS: u64 = 200_000_000; // 0.2 SOL
 /// Economic timers use a deterministic nominal slot cadence instead of the
@@ -147,8 +157,10 @@ pub const LEVERAGE_MAX_MULTIPLIER_BPS: u64 = 200_000; // 20x circuit breaker
 /// Separate hLP funding offsets preserve pricing principal through payment.
 /// Interest is credited at accrual through a per-asset interest ledger and
 /// per-lane growth indexes. Price EMAs carry signed e18 fractions between updates.
+/// Directly burned srLP is tracked as forfeited supply on each reserve side,
+/// and junior carries the value of rounded-up loss burns.
 #[constant]
-pub const MARKET_LAYOUT_VERSION: u8 = 22;
+pub const MARKET_LAYOUT_VERSION: u8 = 23;
 
 /// Emergency signer authorized to toggle reduce-only mode.
 pub const REDUCE_ONLY_EMERGENCY_AUTHORITY: Pubkey = pubkey!("3YL87sTCrHMB6DYKorE9CCN4dL45kZPahoREcMLDY6QV");

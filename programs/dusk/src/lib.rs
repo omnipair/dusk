@@ -255,6 +255,7 @@ pub mod dusk {
         args: AddLiquidityArgs,
     ) -> Result<()> {
         ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
+        ctx.accounts.reconcile_direct_srlp_burns()?;
         ctx.accounts.update_and_validate(&args)?;
         ledger_checked!(ctx, market, AddLiquidity::handle_add_liquidity(ctx, args))
     }
@@ -281,6 +282,7 @@ pub mod dusk {
         args: RemoveLiquidityArgs,
     ) -> Result<()> {
         ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
+        ctx.accounts.reconcile_direct_srlp_burns()?;
         ctx.accounts.update_and_validate(&args)?;
         ledger_checked!(ctx, market, RemoveLiquidity::handle_remove_liquidity(ctx, args))
     }
@@ -762,11 +764,20 @@ pub mod dusk {
     pub fn abort_stale_legacy_freeze(ctx: Context<AbortStaleLegacyFreeze>) -> Result<()> {
         retirement::handle_abort_stale_freeze(ctx)
     }
+    pub fn commit_legacy_manifest(ctx: Context<CommitLegacyManifest>, args: BeginLegacyRetirementArgs) -> Result<()> {
+        retirement::handle_commit_manifest(ctx, args)
+    }
     pub fn begin_legacy_retirement<'info>(
         ctx: Context<'_, '_, '_, 'info, BeginLegacyRetirement<'info>>,
         args: BeginLegacyRetirementArgs,
     ) -> Result<()> {
         retirement::handle_begin(ctx, args)
+    }
+    pub fn replace_legacy_evidence_root(
+        ctx: Context<ReplaceLegacyEvidenceRoot>,
+        owner_evidence_root: [u8; 32],
+    ) -> Result<()> {
+        retirement::handle_replace_evidence_root(ctx, owner_evidence_root)
     }
     pub fn clear_legacy_owner<'info>(
         ctx: Context<'_, '_, '_, 'info, ClearLegacyOwner<'info>>,

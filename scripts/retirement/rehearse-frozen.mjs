@@ -62,6 +62,12 @@ export async function rehearseFrozen(capture, bundle, model, quote, proof, manif
     const account = svm.getAccount(key(address)); return account ? Buffer.from(account.data).readBigUInt64LE(64) : 0n;
   };
   const before = [...manifest.users, manifest.treasury].map(row => [tokenBalance(row.baseRecipient), tokenBalance(row.quoteRecipient)]);
+  send('publish exact frozen manifest', [retirementInstruction(idl, 'commit_legacy_manifest', { args: beginArgs(manifest) }, {})]);
+  const reviewed = svm.getClock();
+  reviewed.slot += 432_000n;
+  reviewed.unixTimestamp += 86_400n;
+  svm.warpToSlot(reviewed.slot);
+  svm.setClock(reviewed);
   send('begin exact frozen manifest', [retirementInstruction(idl, 'begin_legacy_retirement', { args: beginArgs(manifest) }, {},
     [...scope.vaults.map(address => ({ pubkey: key(address), isWritable: true, isSigner: false })),
       ...scope.mints.map(address => ({ pubkey: key(address), isWritable: false, isSigner: false }))])]);

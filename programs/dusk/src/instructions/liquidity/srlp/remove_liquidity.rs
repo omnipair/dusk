@@ -67,6 +67,13 @@ pub struct RemoveLiquidity<'info> {
 }
 
 impl<'info> RemoveLiquidity<'info> {
+    /// Recognize srLP burned directly through Token-2022 before any market
+    /// transition runs, while the supply identity still holds.
+    pub fn reconcile_direct_srlp_burns(&mut self) -> Result<()> {
+        require_keys_eq!(self.market.srlp_mint, self.srlp_mint.key(), ErrorCode::InvalidLpMintKey);
+        self.market.reconcile_live_srlp_supply(self.srlp_mint.supply)
+    }
+
     pub fn validate(&self, args: &RemoveLiquidityArgs) -> Result<()> {
         validate_srlp_market_pda(&self.market, self.market.key())?;
         // No start check: liquidity added before trading opens can leave

@@ -26,7 +26,11 @@ be closed permissionlessly to their original rent payer.
 
 The immutable digest commits to program, market, operator epoch, nonce,
 policy version, exact targets, complete parameter revisions, metadata and
-execution dates. Nonces continue across transfers and closed accounts. An
+execution dates. Nonces continue across transfers and closed accounts. The
+owner and the manager announce from separate nonce domains: the owner uses
+`next_nonce`, the manager `MANAGER_NONCE_FLAG | next_manager_nonce`. A manager
+announcement therefore never consumes the nonce an owner bundle was prepared
+for (an owner announcement still replaces a manager's pending bundle). An
 execution checks these commitments and current protocol validity again. A
 bundle either executes completely or leaves the market unchanged.
 
@@ -132,18 +136,8 @@ For $100 base interest, 30% operator share and 20% protocol markup:
 | ---: | ---: | ---: | ---: |
 | $120 | $70 | $30 | $20 |
 
-The amount allocated to fees is fixed when interest accrues. Recipient
-entitlement is fixed when borrower cash is collected. Alice's already collected
-cash stays claimable after Bob takes over; unpaid fees collected afterward go
-to Bob. Sub-atom rounding carry follows the current recipient. A recipient
-change seals the outgoing collected cash in an epoch-addressed account, so
-claiming never scans operator history. Public and hLP funding, base and quote,
-remain separate accounting sources.
+The market credits the operator when interest accrues. A recipient change seals the outgoing recipient's accrued entitlement in an epoch-addressed account. Interest accrued after the change belongs to the new recipient. Each asset has its own ledger.
 
-All claims use measured net custody credit, and fees on canceled unpaid
-interest do not create cash. Reserve-funded public-interest advances pay LP
-income only. Referral commissions come from the protocol allocation, never
-from operator income. Fees remain in the existing interest vault with explicit
-backed liabilities. Permissionless claims can pay only the recorded recipient's
+Operator and LP claims draw from available reserve cash. Unpaid claim balances survive a partial payout. Canceling unpaid interest can write off protocol receivables. Referral commissions draw on realized protocol interest cash, and preserve operator income. Permissionless claims can pay only the recorded recipient's
 canonical token account. Swaps and revenue claims do not invoke peripheral
 governance.

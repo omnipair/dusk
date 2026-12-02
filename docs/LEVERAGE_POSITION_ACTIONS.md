@@ -106,6 +106,8 @@ requires borrowing; a debt-free position can be reached by reducing or repaying.
 - `DecreaseLeverageArgs.min_repay_out`: minimum actual internal cash repayment.
   `max_surplus_out`: maximum **gross** unused output refundable to the owner;
   default zero in the SDK. A 1x quote can explicitly allow its rounding surplus.
+  `min_surplus_credit`: minimum **net** surplus credited to the owner's account,
+  after transfer fees; default zero in the SDK.
   The added `owner_debt_account` must belong to the owner and match the debt mint.
 - `CloseLeverageArgs.close_bps`: 1..10000, with SDK default 10000. The existing
   `min_amount_out` protects **net owner receipt**, including output transfer fees.

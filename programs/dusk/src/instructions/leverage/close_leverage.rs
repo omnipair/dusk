@@ -100,7 +100,15 @@ pub fn quote_delegated_close_payout(
         (incentive_basis as u128 * DELEGATED_CLOSE_EXECUTOR_INCENTIVE_BPS as u128).div_ceil(BPS_DENOMINATOR as u128),
     )
     .map_err(|_| error!(ErrorCode::Overflow))?;
-    let executor_debit = executor_target.min(after_protocol);
+    // Like the protocol fee, the incentive is a net amount: gross it up for
+    // the transfer fee so the executor receives the advertised 5% when the
+    // residual can fund it.
+    let executor_inverse_fee = if executor_target == 0 {
+        0
+    } else {
+        get_transfer_inverse_fee_for_epoch(mint_info, executor_target, epoch)?
+    };
+    let executor_debit = executor_target.saturating_add(executor_inverse_fee).min(after_protocol);
     let executor_credit = executor_debit
         .checked_sub(get_transfer_fee_for_epoch(mint_info, executor_debit, epoch)?)
         .ok_or(ErrorCode::MarketMathOverflow)?;
@@ -425,6 +433,7 @@ impl<'info> CloseLeverage<'info> {
             ctx.accounts.event_authority.to_account_info(),
             &ctx.accounts.futarchy_authority,
         )?;
+        let shares_before = ctx.accounts.leverage_position.debt_shares;
         let close_slice = ctx
             .accounts
             .market
@@ -773,6 +782,18 @@ impl<'info> CloseLeverage<'info> {
         }
         require_gte!(residual_credit, args.min_amount_out, ErrorCode::SlippageExceeded);
 
+        let burned = shares_before
+            .checked_sub(ctx.accounts.leverage_position.debt_shares)
+            .ok_or(ErrorCode::DebtMathOverflow)?;
+        let earned_protocol_q64 = ctx.accounts.leverage_position.referral_debt_basis.realize(
+            burned,
+            ctx.accounts
+                .market
+                .side(debt_asset)
+                .fees
+                .ledger
+                .protocol_borrow_index_q64,
+        )?;
         let referral_receipt = record_interest_paid(
             &mut ctx.accounts.market,
             debt_asset,
@@ -784,6 +805,7 @@ impl<'info> CloseLeverage<'info> {
             ctx.accounts.referral_accrual.as_deref_mut(),
             receipt.interest_paid,
             receipt.protocol_paid,
+            earned_protocol_q64,
         )?;
         ctx.accounts.debt_reserve_vault.reload()?;
         ctx.accounts.collateral_reserve_vault.reload()?;

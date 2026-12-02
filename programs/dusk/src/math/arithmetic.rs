@@ -19,12 +19,15 @@ pub(crate) fn distribute_growth_q64(amount: u64, supply: u64, prior_remainder_sc
     Ok((scaled / supply as u128, remainder))
 }
 
-pub fn accrue_fee_liability_with_remainder(
+/// Holder accrual without narrowing the entitlement. Cumulative credited
+/// interest is tracked in u128, so one holder's uncheckpointed claim can
+/// exceed u64 even though every individual payment fits u64.
+pub fn accrue_fee_liability_with_remainder_wide(
     shares: u64,
     fee_growth_index_q64: u128,
     fee_growth_checkpoint_q64: u128,
     prior_remainder_q64: u64,
-) -> Result<(u64, u64)> {
+) -> Result<(u128, u64)> {
     if shares == 0 || fee_growth_index_q64 <= fee_growth_checkpoint_q64 {
         return Ok((0, prior_remainder_q64));
     }
@@ -48,6 +51,21 @@ pub fn accrue_fee_liability_with_remainder(
         .ok_or(ErrorCode::MarketMathOverflow)?;
     let remainder =
         u64::try_from(fractional_scaled & YIELD_GROWTH_FRACTION_MASK_Q64).map_err(|_| ErrorCode::MarketMathOverflow)?;
+    Ok((accrued, remainder))
+}
+
+pub fn accrue_fee_liability_with_remainder(
+    shares: u64,
+    fee_growth_index_q64: u128,
+    fee_growth_checkpoint_q64: u128,
+    prior_remainder_q64: u64,
+) -> Result<(u64, u64)> {
+    let (accrued, remainder) = accrue_fee_liability_with_remainder_wide(
+        shares,
+        fee_growth_index_q64,
+        fee_growth_checkpoint_q64,
+        prior_remainder_q64,
+    )?;
     Ok((
         u64::try_from(accrued).map_err(|_| ErrorCode::MarketMathOverflow)?,
         remainder,

@@ -222,8 +222,9 @@ because the hook accepts only each owner's canonical LP token account.
 
 The hook publishes it by self-CPI, like every other Dusk event, when the LP
 mint's extra-account list includes the event authority and the Dusk program.
-Mints initialized with the earlier seven-entry list still transfer normally
-but publish no receipt; track those balances another way.
+Every accepted list includes both (ten entries for srLP, eleven for hLP and
+junior); a hook execution receives at least 15 accounts and rejects fewer, so
+a mint left on the earlier seven-entry list cannot transfer.
 
 Transfers to the same account never reach the hook and report nothing; a
 zero-amount transfer reports amount `0`. Combine this event with the

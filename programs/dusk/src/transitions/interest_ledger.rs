@@ -37,8 +37,9 @@ pub(crate) enum InterestSource {
 pub(crate) enum ProtocolCash {
     /// Cash must cover the share (`CashReserveUnderflow` otherwise).
     Required,
-    /// A spot swap applying a prepared plan: pay what cash allows. The
-    /// forgone share stays in LP principal.
+    /// Exit-liveness policy, used by spot swaps applying a prepared plan and
+    /// by hLP exits: pay what cash allows. The forgone share stays in LP
+    /// principal, so a holder is never blocked by the protocol's cut.
     IfCashAllows,
 }
 
@@ -318,7 +319,9 @@ impl Market {
             markup <= BPS_DENOMINATOR && operator_share <= crate::state::MAX_OPERATOR_INTEREST_SHARE_BPS,
             ErrorCode::InvalidInterestFeeBps
         );
-        let senior_supply = self.tranches.senior_reserve_shares(self.base_side.shares.srlp_supply)?;
+        let senior_supply = self
+            .tranches
+            .senior_reserve_shares(self.yield_eligible_srlp_supply()?)?;
         let vault_shares = [self.base_hlp_vault.srlp_shares, self.quote_hlp_vault.srlp_shares];
         let fees = &mut self.side_mut(asset).fees;
         let ledger = &mut fees.ledger;
@@ -358,18 +361,27 @@ impl Market {
         // Funding interest goes to ordinary srLP and junior only; public
         // interest also credits the vault-held srLP pro rata.
         let vault_credit = if source == InterestSource::Public && senior_supply > 0 {
-            [
-                checked_u64(mul_div_u128(
-                    u128::from(senior),
-                    u128::from(vault_shares[0]),
-                    u128::from(senior_supply),
-                )?)?,
-                checked_u64(mul_div_u128(
-                    u128::from(senior),
-                    u128::from(vault_shares[1]),
-                    u128::from(senior_supply),
-                )?)?,
-            ]
+            let combined = vault_shares[0]
+                .checked_add(vault_shares[1])
+                .ok_or(ErrorCode::SupplyOverflow)?;
+            if combined == 0 {
+                [0, 0]
+            } else {
+                // A junior loss can leave nominal vault shares above the eligible senior denominator.
+                let vault_amount = split_with_fraction(
+                    senior,
+                    combined.min(senior_supply),
+                    senior_supply,
+                    &mut fees.hlp_interest_fraction_q64,
+                )?;
+                let base = split_with_fraction(
+                    vault_amount,
+                    vault_shares[0],
+                    combined,
+                    &mut fees.base_hlp_interest_fraction_q64,
+                )?;
+                [base, vault_amount - base]
+            }
         } else {
             [0, 0]
         };
@@ -660,19 +672,57 @@ impl Market {
         Ok((settlement.protocol_paid, loss))
     }
 
-    /// Credit liquidation coverage collected for junior. The atoms are in the
-    /// reserve vault; they enter cash and the credited ledger together.
+    pub(crate) fn release_junior_coverage(&mut self, asset: MarketAsset, slot: u64) -> Result<()> {
+        let fees = &mut self.side_mut(asset).fees;
+        let stream = &mut fees.coverage_stream;
+        while stream.amount > 0 {
+            let elapsed = slot.saturating_sub(stream.start_slot).min(stream.duration);
+            let vested = (u128::from(stream.amount) * u128::from(elapsed) / u128::from(stream.duration)) as u64;
+            if vested > stream.released {
+                fees.junior
+                    .allocate(vested - stream.released, TrancheRevenueSource::LiquidationCoverage)?;
+                stream.released = vested;
+            }
+            if vested < stream.amount {
+                break;
+            }
+            stream.start_slot = stream
+                .start_slot
+                .checked_add(stream.duration)
+                .ok_or(ErrorCode::MarketMathOverflow)?;
+            stream.released = 0;
+            stream.amount = std::mem::take(&mut stream.queued);
+        }
+        Ok(())
+    }
+
+    /// A credit is fully cash-backed immediately. Junior holders earn it over the
+    /// minimum exit-notice period and all ownership changes checkpoint first.
     pub(crate) fn record_junior_liquidation_credit(&mut self, asset: MarketAsset, credit: u64) -> Result<()> {
         if credit == 0 {
             return Ok(());
         }
+        let slot = match asset {
+            MarketAsset::Base => self.debt.base_last_accrual_slot,
+            MarketAsset::Quote => self.debt.quote_last_accrual_slot,
+        };
+        let duration = self.junior_exit_config.minimum_notice_slots;
+        require!(duration > 0, ErrorCode::InvalidMarketConfig);
+        self.release_junior_coverage(asset, slot)?;
         let side = self.side_mut(asset);
         require!(side.fees.junior.initialized, ErrorCode::BrokenInvariant);
-        let senior = side
-            .fees
-            .junior
-            .allocate(credit, TrancheRevenueSource::LiquidationCoverage)?;
-        require_eq!(senior, 0, ErrorCode::BrokenInvariant);
+        let stream = &mut side.fees.coverage_stream;
+        if side.fees.junior.reserve_shares == 0 {
+            side.fees
+                .junior
+                .allocate(credit, TrancheRevenueSource::LiquidationCoverage)?;
+        } else if stream.amount == 0 {
+            stream.start_slot = slot;
+            stream.duration = duration;
+            stream.amount = credit;
+        } else {
+            stream.queued = stream.queued.checked_add(credit).ok_or(ErrorCode::MarketMathOverflow)?;
+        }
         side.credit_reserve(credit, true)?;
         side.fees.ledger.credited = side
             .fees
@@ -705,7 +755,7 @@ impl Market {
         require!(ledger.protocol_unpaid <= ledger.interest()?, ErrorCode::BrokenInvariant);
         require!(ledger.operator_claimable <= ledger.credited, ErrorCode::BrokenInvariant);
         require!(
-            u128::from(self.side(asset).fees.junior.seed_interest_amount) <= ledger.credited,
+            self.side(asset).fees.junior.seed_interest_amount <= ledger.credited,
             ErrorCode::BrokenInvariant
         );
         // Any loss beyond LP capital is recorded: C + D + I + Δ = P + Q + Pu.

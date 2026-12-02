@@ -140,10 +140,14 @@ pub struct ProtocolAuctionConfig {
 
 impl ProtocolAuctionConfig {
     pub fn initialize(accepted_mint: Pubkey, treasury: Pubkey, staking_vault: Pubkey) -> Result<Self> {
-        Ok(Self {
+        // Bootstrap must meet the same invariant later updates do, so a lane
+        // is never stored with a default payment mint.
+        let config = Self {
             accepted_mint,
             recipients: ProtocolAuctionRecipients::treasury_only(treasury, staking_vault),
-        })
+        };
+        config.validate()?;
+        Ok(config)
     }
 
     pub fn validate(&self) -> Result<()> {
