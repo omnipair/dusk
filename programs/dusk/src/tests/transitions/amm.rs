@@ -1307,19 +1307,10 @@ fn released_recenter_bucket_is_principal_like_its_entry_price() {
 /// its curve, in the same order as an ordinary swap.
 #[test]
 fn ema_liquidation_preparation_runs_the_recenter_controller() {
-    let mut config = AmmConfig {
-        adjustment_step_nad: NAD / 100,
-        ..AmmConfig::default()
-    };
-    config
-        .set_concentrated_curve_parameters(ConcentratedCurveParameters {
-            peak_amplification_nad: 4 * NAD,
-            core_half_width_bps: 100,
-            fade_width_bps: 400,
-        })
-        .unwrap();
-    let mut market = market_with_liquidity(config);
+    let mut market = market_with_liquidity(controller_config(NAD / 100));
     market.ensure_amm_initialized(10).unwrap();
+    // The controller follows the EMA only toward executable spot (DUSK-003).
+    lift_spot_above_center(&mut market, 10);
     market.amm.price_ema_nad = 2 * NAD;
     market.amm.protected_floor_per_share_nad = 0;
     // An ordinary swap accrues, advances the AMM clock and ramp, then runs
