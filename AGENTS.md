@@ -10,7 +10,8 @@
 These are product decisions, not oversights. Read them before reporting a finding or changing a guard. Record each new decision here with the README section that documents it, and decide it with the user.
 
 - Dusk prices risk rather than blocking users. Actions that add debt (borrow, hLP deposit, collateral withdrawal against debt) are gated on market health. LP exits (`remove_liquidity`, `withdraw_single_sided`) are gated on cash, not market health, and may leave health under `borrow_market_health_floor_bps`. The LPs who stay carry that, junior first. See `programs/dusk/README.md`, "LP exits and market health" (DUSK-006).
-- A borrow position's stored liquidation CF is re-issued for the collateral that remains by `borrow` and `withdraw_collateral`. Deposits, repayments and third parties never change it, and it never outlives the collateral it was issued for. See `programs/dusk/README.md`, "Borrowing Limits" (DUSK-026).
+- New debt is underwritten on a one-way admission depth (`Risk::admission_curve_depth_nad`) that falls with curve depth at once and recovers at the depth EMA's rate. Without the exit gate, any admission path that reads depth a caller can restore within the same transaction can be borrowed against and emptied (audit F1). Keep every admission reader on `Risk::pessimistic_depth_nad`. See `programs/dusk/README.md`, "LP exits and market health".
+- A borrow position's stored liquidation CF is re-issued for the collateral that remains by `borrow` and `withdraw_collateral`. Deposits, repayments and third parties never change it; a partial liquidation keeps it and a full liquidation clears it. See `programs/dusk/README.md`, "Borrowing Limits" (DUSK-026).
 - When a guard is relaxed instead of added, document the residual risk, who carries it, and why, in the README and the PR.
 
 # Required Pre-Commit Workflow
