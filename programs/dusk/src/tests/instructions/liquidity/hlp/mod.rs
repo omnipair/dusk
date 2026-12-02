@@ -317,13 +317,25 @@ fn only_a_cohort_with_receipts_on_record_rotates() {
             error!(ErrorCode::HlpSettlementUnavailable)
         );
 
-        // Terminally closed with receipts outstanding, live or burned.
+        // A swap rounded a dust cohort to zero shares: no terminal settlement
+        // ran, so its outstanding receipts keep the cohort.
+        let mut dust = market.clone();
+        match target {
+            MarketAsset::Base => dust.base_hlp_vault.hlp_supply = 3,
+            MarketAsset::Quote => dust.quote_hlp_vault.hlp_supply = 3,
+        }
+        assert!(dust.hlp_terminally_closed(target));
+        assert_eq!(rotate(&mut dust, target, 3).unwrap_err(), error!(ErrorCode::HlpSettlementUnavailable));
+
+        // Terminally settled with receipts outstanding, live or burned.
         for live_supply in [3, 0] {
             let mut terminal = market.clone();
-            match target {
-                MarketAsset::Base => terminal.base_hlp_vault.hlp_supply = 3,
-                MarketAsset::Quote => terminal.quote_hlp_vault.hlp_supply = 3,
-            }
+            let vault = match target {
+                MarketAsset::Base => &mut terminal.base_hlp_vault,
+                MarketAsset::Quote => &mut terminal.quote_hlp_vault,
+            };
+            vault.hlp_supply = 3;
+            vault.terminal_settled = true;
             assert_eq!(rotate(&mut terminal, target, live_supply).unwrap(), live_supply);
             let fresh = match target {
                 MarketAsset::Base => terminal.base_hlp_vault,

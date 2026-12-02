@@ -27,7 +27,7 @@ fn test_market(base_cash: u64, quote_cash: u64) -> Market {
             cash_reserve: base_cash,
             ..Reserves::default()
         },
-        shares: crate::state::ReserveShares { srlp_supply: crate::constants::MIN_LIQUIDITY },
+        shares: crate::state::ReserveShares { srlp_supply: crate::constants::MIN_LIQUIDITY, forfeited_srlp_supply: 0 },
         ..MarketSide::default()
     };
     let quote_side = MarketSide {
@@ -36,7 +36,7 @@ fn test_market(base_cash: u64, quote_cash: u64) -> Market {
             cash_reserve: quote_cash,
             ..Reserves::default()
         },
-        shares: crate::state::ReserveShares { srlp_supply: crate::constants::MIN_LIQUIDITY },
+        shares: crate::state::ReserveShares { srlp_supply: crate::constants::MIN_LIQUIDITY, forfeited_srlp_supply: 0 },
         ..MarketSide::default()
     };
     Market {

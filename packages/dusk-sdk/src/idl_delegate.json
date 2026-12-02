@@ -2879,6 +2879,13 @@
           },
           {
             "name": "last_trade_price_nad",
+            "docs": [
+              "Price printed by the last executed trade: the input to the AMM price EMA.",
+              "It is historical by design; controller commits, ramp steps, loss rebases",
+              "and bucket releases change the curve without a trade and leave it as is.",
+              "Readers that need the current executable mark use the curve spot",
+              "(`PreviewSide::spot_price_nad`), not this field."
+            ],
             "type": "u64"
           },
           {
@@ -2927,6 +2934,13 @@
               "This is a principal-budget target, never a cap on trader fees."
             ],
             "type": "u128"
+          },
+          {
+            "name": "bucket_price_anchor",
+            "docs": [
+              "A retained-reserve movement awaits an integrated curve rebuild."
+            ],
+            "type": "bool"
           },
           {
             "name": "retention_stop_nad",
@@ -3098,6 +3112,40 @@
               "Original quote borrowed by this position that has not been repaid or written off."
             ],
             "type": "u64"
+          },
+          {
+            "name": "principal_basis",
+            "docs": [
+              "Principal and share basis immediately after the last borrow, per asset."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          },
+          {
+            "name": "share_basis",
+            "type": {
+              "array": [
+                "u128",
+                2
+              ]
+            }
+          },
+          {
+            "name": "referral_debt_basis",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "ReferralDebtBasis"
+                  }
+                },
+                2
+              ]
+            }
           },
           {
             "name": "active_liquidation_session",
@@ -3393,6 +3441,14 @@
             "type": {
               "option": "pubkey"
             }
+          },
+          {
+            "name": "min_owner_refund_out",
+            "docs": [
+              "Owner-signed minimum net refund on execution. A permissionless",
+              "executor can only raise it, never lower it."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -3723,6 +3779,14 @@
         "kind": "struct",
         "fields": [
           {
+            "name": "coverage_stream",
+            "type": {
+              "defined": {
+                "name": "JuniorCoverageStream"
+              }
+            }
+          },
+          {
             "name": "junior",
             "type": {
               "defined": {
@@ -3797,6 +3861,29 @@
               "Booked protocol interest revenue. Its atoms sit in the reserve vault",
               "outside `cash_reserve`."
             ],
+            "type": "u64"
+          },
+          {
+            "name": "interest_buyback_remainder_bps",
+            "type": "u16"
+          },
+          {
+            "name": "swap_buyback_remainder_bps",
+            "type": "u16"
+          },
+          {
+            "name": "liquidation_protocol_remainder_bps",
+            "type": "u16"
+          },
+          {
+            "name": "hlp_interest_fraction_q64",
+            "docs": [
+              "Public senior interest first splits between vault-held and ordinary shares, then between vaults."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "base_hlp_interest_fraction_q64",
             "type": "u64"
           },
           {
@@ -4176,6 +4263,24 @@
           {
             "name": "held_quote_interest",
             "type": "u64"
+          },
+          {
+            "name": "write_off_recovery_exempt",
+            "docs": [
+              "Funding gap, in borrowed atoms, opened by an external write-off that",
+              "did not rebuild this vault. It earns no swap recovery bonus; the next",
+              "swap that rebuilds the vault clears it."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "terminal_settled",
+            "docs": [
+              "Set only by a terminal settlement (native close or full flash). A vault",
+              "a swap merely rounded to zero shares is not settled, so its cohort",
+              "cannot be rotated away while its receipts are outstanding."
+            ],
+            "type": "bool"
           }
         ]
       }
@@ -4194,6 +4299,17 @@
       "type": {
         "kind": "struct",
         "fields": [
+          {
+            "name": "protocol_borrow_index_q64",
+            "docs": [
+              "Cumulative protocol interest per concurrently outstanding debt share."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "protocol_index_fraction_q64",
+            "type": "u64"
+          },
           {
             "name": "public_recognized",
             "docs": [
@@ -4267,6 +4383,37 @@
       }
     },
     {
+      "name": "JuniorCoverageStream",
+      "docs": [
+        "Junior coverage vests linearly. Receipts during an active window queue for the next window."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "start_slot",
+            "type": "u64"
+          },
+          {
+            "name": "duration",
+            "type": "u64"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "released",
+            "type": "u64"
+          },
+          {
+            "name": "queued",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
       "name": "JuniorExitConfig",
       "type": {
         "kind": "struct",
@@ -4322,6 +4469,13 @@
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "grant_generation",
+            "docs": [
+              "Position grant generation at owner authorization."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -4420,6 +4574,13 @@
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "min_owner_refund_out",
+            "docs": [
+              "Owner-signed minimum net refund enforced on permissionless execution."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -4436,8 +4597,10 @@
           {
             "name": "min_owner_refund_out",
             "docs": [
-              "Minimum amount actually credited to the owner on cancel or execution.",
-              "Zero keeps cancellation available when transfer fees consume escrow."
+              "Minimum amount actually credited to the owner. On cancel this is the",
+              "owner's bound; zero keeps cancellation available when transfer fees",
+              "consume escrow. On execution it can only tighten the minimum stored",
+              "at creation."
             ],
             "type": "u64"
           }
@@ -4455,6 +4618,14 @@
         "fields": [
           {
             "name": "reference_collateral",
+            "docs": [
+              "Collateral depth the maintenance tiers are sized against. Lifecycle:",
+              "set from the current reference depth at opening, and again when a fully",
+              "repaid position borrows again; every later size increase lowers it to",
+              "min(stored, current depth), so growth can only move the position into",
+              "higher-rate tiers; decreases, margin changes and price moves never",
+              "change it, so shrinking cannot buy back a larger reference."
+            ],
             "type": "u64"
           },
           {
@@ -4608,6 +4779,13 @@
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "grant_generation",
+            "docs": [
+              "Position grant generation signed by the owner."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -4703,6 +4881,21 @@
               "a new revision even if it reopens in the same slot."
             ],
             "type": "u64"
+          },
+          {
+            "name": "grant_generation",
+            "docs": [
+              "Owner grant counter for this position incarnation."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "referral_debt_basis",
+            "type": {
+              "defined": {
+                "name": "ReferralDebtBasis"
+              }
+            }
           },
           {
             "name": "active_liquidation_session",
@@ -5095,7 +5288,8 @@
           {
             "name": "next_nonce",
             "docs": [
-              "Monotone across authority transfers; a closed proposal PDA cannot be reused."
+              "The owner's announcement nonce. Monotone across authority transfers; a",
+              "closed proposal PDA cannot be reused."
             ],
             "type": "u64"
           },
@@ -5117,6 +5311,15 @@
           {
             "name": "interest_share_bps",
             "type": "u16"
+          },
+          {
+            "name": "next_manager_nonce",
+            "docs": [
+              "The manager's announcement counter; its nonces are",
+              "`MANAGER_NONCE_FLAG | next_manager_nonce`. Also monotone across",
+              "authority and manager changes."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -5637,6 +5840,53 @@
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "pending_commission",
+            "type": {
+              "defined": {
+                "name": "ReferralCommissionCarry"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "ReferralCommissionCarry",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "whole_atoms",
+            "type": "u128"
+          },
+          {
+            "name": "fractional_units",
+            "docs": [
+              "Sub-atom numerator with denominator 10,000 times 2^64."
+            ],
+            "type": "u128"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ReferralDebtBasis",
+      "docs": [
+        "The accrued protocol component of one position's debt shares. The extra",
+        "numerator units preserve earlier accrual exactly when new shares dilute it."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "index_q64",
+            "type": "u128"
+          },
+          {
+            "name": "extra",
+            "type": "u128"
           }
         ]
       }
@@ -5679,6 +5929,16 @@
         "fields": [
           {
             "name": "srlp_supply",
+            "type": "u64"
+          },
+          {
+            "name": "forfeited_srlp_supply",
+            "docs": [
+              "srLP units burned directly through Token-2022 instead of through",
+              "`remove_liquidity`. Their principal is forfeited and stays in",
+              "`srlp_supply`, like `MIN_LIQUIDITY`, but they are excluded from the",
+              "swap-fee and interest denominators so no new yield accrues to them."
+            ],
             "type": "u64"
           }
         ]
@@ -5959,6 +6219,15 @@
           {
             "name": "generation",
             "type": "u64"
+          },
+          {
+            "name": "overburned_loss_value",
+            "docs": [
+              "Value, in the shared market numeraire, by which earlier rounded-up",
+              "loss burns exceeded the losses they covered. It offsets later losses",
+              "so partitioning one loss into many events cannot over-burn junior."
+            ],
+            "type": "u128"
           }
         ]
       }
@@ -6010,7 +6279,7 @@
           },
           {
             "name": "seed_interest_amount",
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "seed_swap_checkpoint",
@@ -6152,11 +6421,19 @@
           },
           {
             "name": "accrued_swap_fee_amount",
+            "docs": [
+              "Bounded by the market's u64 swap-fee liability."
+            ],
             "type": "u64"
           },
           {
             "name": "accrued_interest_amount",
-            "type": "u64"
+            "docs": [
+              "Credited interest is tracked in u128 market-wide, so a holder that",
+              "stays uncheckpointed can accrue more than u64::MAX atoms. Harvest pays",
+              "it in u64-sized slices."
+            ],
+            "type": "u128"
           },
           {
             "name": "swap_fee_remainder_q64",

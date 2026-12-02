@@ -209,6 +209,17 @@ impl<'info> Harvest<'info> {
                             (income.swap_growth_q64, income.interest_growth_q64)
                         }
                     } else if let Ok(hlp_asset) = ctx.accounts.market.asset_for_hlp_mint(ctx.accounts.lp_mint.key()) {
+                        // Recognize direct burns before this holder checkpoints,
+                        // so later growth is spread over live receipts only.
+                        let live_supply = ctx.accounts.lp_mint.supply;
+                        if live_supply > 0 {
+                            crate::instructions::reconcile_live_hlp_supply(
+                                &mut ctx.accounts.market,
+                                hlp_asset,
+                                live_supply,
+                                false,
+                            )?;
+                        }
                         ctx.accounts.market.checkpoint_hlp_yield_from_srlp(hlp_asset)?;
                         ctx.accounts.market.hlp_yield_growth_indexes(hlp_asset, market_asset)
                     } else {

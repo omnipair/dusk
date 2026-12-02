@@ -77,7 +77,6 @@ pub struct PreviewHlpOrderTriggerArgs {
 #[derive(Accounts)]
 pub struct PreviewMarket<'info> {
     #[account(
-        mut,
         constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion,
         seeds = [
             MARKET_V2_SEED_PREFIX,
@@ -93,7 +92,6 @@ pub struct PreviewMarket<'info> {
 #[derive(Accounts)]
 pub struct PreviewHlpOrderTrigger<'info> {
     #[account(
-        mut,
         constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion,
         seeds = [
             MARKET_V2_SEED_PREFIX,
@@ -109,7 +107,6 @@ pub struct PreviewHlpOrderTrigger<'info> {
 #[derive(Accounts)]
 pub struct PreviewAddLiquidity<'info> {
     #[account(
-        mut,
         constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion,
         seeds = [
             MARKET_V2_SEED_PREFIX,
@@ -152,7 +149,6 @@ pub struct PreviewSwap<'info> {
 #[derive(Accounts)]
 pub struct PreviewBorrowCapacity<'info> {
     #[account(
-        mut,
         constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion,
         seeds = [
             MARKET_V2_SEED_PREFIX,
@@ -171,7 +167,6 @@ pub struct PreviewBorrowCapacity<'info> {
 #[derive(Accounts)]
 pub struct PreviewBorrowPosition<'info> {
     #[account(
-        mut,
         constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion,
         seeds = [
             MARKET_V2_SEED_PREFIX,
@@ -268,6 +263,9 @@ pub struct PreviewAmm {
     pub executable_quote_reserve: u64,
     pub center_price_nad: u64,
     pub price_ema_nad: u64,
+    /// Historical last-trade print (the price EMA's input), not a current
+    /// mark; nontrade curve changes leave it unchanged. Use the sides'
+    /// `spot_price_nad` for the executable price.
     pub last_trade_price_nad: u64,
     pub last_observation_slot: u64,
     pub last_adjustment_slot: u64,
@@ -1527,6 +1525,7 @@ pub struct PreviewHlpFlash<'info> {
     #[account(constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion)]
     pub market: Box<Account<'info, Market>>,
     pub futarchy_authority: Box<Account<'info, FutarchyAuthority>>,
+    pub target_hlp_mint: Box<InterfaceAccount<'info, Mint>>,
     pub target_mint: Box<InterfaceAccount<'info, Mint>>,
     pub borrowed_mint: Box<InterfaceAccount<'info, Mint>>,
 }
@@ -1557,6 +1556,13 @@ impl PreviewHlpFlash<'_> {
         let clock = Clock::get()?;
         a.market.accrue_interest_to_slot(clock.slot)?;
         a.market.advance_amm_clock(clock.slot)?;
+        require_keys_eq!(
+            a.target_hlp_mint.key(),
+            a.market.side(target).hlp_mint,
+            ErrorCode::InvalidLpMintKey
+        );
+        require!(a.target_hlp_mint.supply > 0, ErrorCode::InsufficientLiquidity);
+        crate::instructions::reconcile_live_hlp_supply(&mut a.market, target, a.target_hlp_mint.supply, false)?;
         a.market.quote_hlp_flash_recovery(
             target,
             leverage_collateral_fee(&a.target_mint, clock.epoch)?,

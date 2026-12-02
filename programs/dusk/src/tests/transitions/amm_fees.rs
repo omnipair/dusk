@@ -590,3 +590,42 @@ fn huberized_raw_state_is_marginally_capped_and_telescopes() {
     assert!(!whole.1 && !first.1 && !second.1);
     assert_eq!(whole.0, first.0 + second.0);
 }
+
+#[test]
+fn split_child_swaps_still_pay_the_base_fee() {
+    let mut config = default_config();
+    config.base_fee_bps = 30;
+    config.divergence_fee_share_cap_bps = 0;
+    config.volatility_fee_share_cap_bps = 0;
+    config.divergence_coefficient_nad = 0;
+    config.volatility_coefficient_nad = 0;
+    let fee = |gross| {
+        quote_dynamic_fee(config, pre(price(100), 0, 0), path(gross, price(100), price(100), 0, 0))
+            .unwrap()
+            .base_fee_amount
+    };
+    // One 3,000-atom swap pays 9; flooring let 100 children of 30 pay 0.
+    assert_eq!(fee(3_000), 9);
+    assert!((0..100).map(|_| fee(30)).sum::<u64>() >= fee(3_000));
+    // A one-atom swap stays executable inside the half-of-gross budget.
+    assert_eq!(fee(1), 0);
+}
+
+#[test]
+fn volatility_fee_rounds_up_on_both_fee_sides_within_the_gross_caps() {
+    let mut config = default_config();
+    config.base_fee_bps = 0;
+    config.divergence_fee_share_cap_bps = 0;
+    let charges = |gross| {
+        let input = quote_dynamic_fee(config, pre(NAD, NAD / 10, 0), path(gross, NAD, NAD, 0, 0)).unwrap();
+        let output = super::super::output_denominated_dynamic_fee(gross, gross, 0, NAD / 10, 0, config).unwrap();
+        [input.volatility_surcharge_amount, output.volatility_surcharge_amount]
+    };
+    assert_eq!(charges(1), [0, 0]);
+    assert_eq!(charges(10), [1, 1]);
+    let bulk = charges(1_000);
+    for side in 0..2 {
+        assert!(bulk[side] > 1);
+        assert!(100 * charges(10)[side] >= bulk[side]);
+    }
+}

@@ -83,6 +83,13 @@ struct AddLiquidityTransfers {
 }
 
 impl<'info> AddLiquidity<'info> {
+    /// Recognize srLP burned directly through Token-2022 before any market
+    /// transition runs, while the supply identity still holds.
+    pub fn reconcile_direct_srlp_burns(&mut self) -> Result<()> {
+        require_keys_eq!(self.market.srlp_mint, self.srlp_mint.key(), ErrorCode::InvalidLpMintKey);
+        self.market.reconcile_live_srlp_supply(self.srlp_mint.supply)
+    }
+
     pub fn validate(&self, args: &AddLiquidityArgs) -> Result<()> {
         validate_srlp_market_pda(&self.market, self.market.key())?;
         self.market

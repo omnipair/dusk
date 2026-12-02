@@ -8,6 +8,12 @@ use anchor_lang::{prelude::*, solana_program::hash::hashv};
 pub const OPERATOR_PROPOSAL_SEED: &[u8] = b"operator_change";
 #[constant]
 pub const OPERATOR_POLICY_VERSION: u64 = 2;
+/// Manager announcements use their own nonce domain, `MANAGER_NONCE_FLAG |
+/// next_manager_nonce`, disjoint from the owner's `next_nonce`. A manager
+/// announcement therefore cannot invalidate an owner bundle prepared at the
+/// owner's next nonce, and the two domains never share a proposal address.
+#[constant]
+pub const MANAGER_NONCE_FLAG: u64 = 1u64 << 63;
 #[constant]
 pub const OPERATOR_NOTICE_SLOTS: u64 = JUNIOR_MAX_NOTICE_SLOTS + MS_PER_DAY / TARGET_MS_PER_SLOT;
 #[constant]
@@ -178,13 +184,18 @@ pub struct OperatorState {
     pub manager: Pubkey,
     pub epoch: u64,
     pub revenue_epoch: u64,
-    /// Monotone across authority transfers; a closed proposal PDA cannot be reused.
+    /// The owner's announcement nonce. Monotone across authority transfers; a
+    /// closed proposal PDA cannot be reused.
     pub next_nonce: u64,
     pub pending: Pubkey,
     /// Prevents a manager from replacing an operator-authored bundle.
     pub pending_author: Pubkey,
     pub revenue_recipient: Pubkey,
     pub interest_share_bps: u16,
+    /// The manager's announcement counter; its nonces are
+    /// `MANAGER_NONCE_FLAG | next_manager_nonce`. Also monotone across
+    /// authority and manager changes.
+    pub next_manager_nonce: u64,
 }
 
 impl OperatorState {

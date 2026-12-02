@@ -147,7 +147,12 @@ Payment is measured as the repayment vault's balance above its balance at
 Begin, so tokens that reached the vault outside a session never count as
 payment. Every settle route (direct, Dusk AMM and hLP flash) then returns the
 vault's whole remaining balance to the buyer's refund account, including such
-tokens, so nothing stays stranded in the persistent vault.
+tokens, so nothing stays stranded in the vault. Settlement then closes the
+empty vault and returns its rent to the buyer, and the next session for the
+position recreates it. The vault stays open when its Token-2022 account
+still holds withheld transfer fees, which anyone can harvest to a writable mint,
+or when the debt mint has DefaultAccountState, whose issuer could otherwise
+make the recreated vault start frozen and block the next liquidation.
 
 Settlement recomputes the debt, fee and owner-surplus split on current state
 rather than pinning aggregate debt shares at Begin. Begin and settle sit in one
@@ -215,7 +220,7 @@ Begin, route execution, settlement, any insurance draw, and any final write-off 
 
 Use a separate program-controlled session repayment account. Measure its **increase in spendable token amount**, with mint, token program, authority, delegate, close authority, and account address validated. Preexisting donated tokens must not count toward the new obligation. Keep this account distinct from the main reserve, input custody, owner payout, keeper payout, and fee/insurance accounts. Reject aliasing that would let one transfer satisfy two obligations or hide a debit. Route proceeds can enter this account; keepers cannot withdraw from it.
 
-Route output credit is not final reserve repayment credit for a transfer-fee debt token. The later repayment-account-to-reserve transfer can charge a second fee. Settle must observe that reserve credit and distinguish shares cleared through repayment from shares cleared through an authorized final write-off. Count each physical transfer once. The buyer owes the bound net payment; it can retain external route upside on the purchased collateral slice. Dusk must separately account for the bounded solvent insurance contribution and debt repayment. Define rounding and accidental overpayment refunds explicitly. Unsold collateral remains position-owned. An owner wallet cannot be debited as an implicit shortfall source.
+Route output credit is not final reserve repayment credit for a transfer-fee debt token. The later repayment-account-to-reserve transfer can charge a second fee. Settle must observe that reserve credit and distinguish shares cleared through repayment from shares cleared through an authorized final write-off. Count each physical transfer once. The buyer owes the bound net payment; it can retain external route upside on the purchased collateral slice. Dusk must separately account for the bounded solvent insurance contribution and debt repayment. Define rounding and accidental overpayment refunds explicitly. Collateral debit rounding is defined: the discounted obligation is grossed up in normalized units and every conversion rounds up, so a fill releases the smallest whole collateral credit worth the discounted obligation, at most one collateral atom (plus transfer-fee gross-up rounding) above its fractional quote, to the buyer. Unsold collateral remains position-owned. An owner wallet cannot be debited as an implicit shortfall source.
 
 The user explicitly confirmed full loss resolution: principal-first sale recovery, insurance for remaining principal within its limits, then principal write-off and cancellation of unpaid interest without generating fees on canceled interest. A completed full liquidation leaves zero shares/principal for the liquidated debt leg. A borrowing account with unrelated collateral or another debt leg remains open until its own closure conditions are met. A write-off is not cash yield. The phrase "authorized shortfall" must not mean that a finished full liquidation can strand outstanding debt.
 

@@ -514,9 +514,10 @@ fn terminal_close_applies_held_interest_to_the_vault_loss() {
     released.base_hlp_vault.release_held_interest().unwrap();
     let unrecovered = |m: &mut Market| {
         let plan = m.prepare_terminal_hlp_waterfall(MarketAsset::Base, 2, 0, 0).unwrap();
+        let recovery = plan.reference_recovery();
         let receipt = plan.consume(m, u64::MAX).unwrap();
         m.assert_market_invariants().unwrap();
-        receipt.socialized_loss + receipt.interest_canceled
+        receipt.debt_closed.saturating_sub(recovery)
     };
     let mut native_released = released.clone();
     let shortfall = unrecovered(&mut native_released);
@@ -546,4 +547,49 @@ fn terminal_close_applies_held_interest_to_the_vault_loss() {
         flash.base_side.fees.ledger.credited + u128::from(used.target),
         flash_released.base_side.fees.ledger.credited
     );
+}
+
+/// The terminal loss cap bounds the whole waterfall debit. Recovery here covers
+/// principal, but canceling unpaid funding interest still writes capital off,
+/// so a zero cap refuses both routes and the reported loss is the tightest cap.
+#[test]
+fn terminal_loss_cap_includes_canceled_interest() {
+    let market = frozen_vault_with_held_interest();
+    let socialization = || anchor_lang::prelude::error!(ErrorCode::LiquidationSocializationExceeded);
+    let plan = market.clone().prepare_terminal_hlp_waterfall(MarketAsset::Base, 2, 0, 0).unwrap();
+    let loss = plan.consume(&mut market.clone(), u64::MAX).unwrap().socialized_loss;
+    assert!(loss > 0);
+    assert_eq!(plan.consume(&mut market.clone(), loss - 1).unwrap_err(), socialization());
+    assert_eq!(plan.consume(&mut market.clone(), loss).unwrap().socialized_loss, loss);
+
+    let fee = LeverageCollateralFee::default();
+    let settle = |cap| {
+        let mut m = market.clone();
+        let quote = m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap();
+        m.begin_hlp_flash_recovery(quote).unwrap();
+        m.settle_terminal_hlp_flash(quote, cap, 2)
+    };
+    let settled = settle(u64::MAX).unwrap();
+    assert_eq!(settled.loss.principal_written_off, 0);
+    assert!(settled.loss.interest_canceled > 0);
+    assert_eq!(settle(0).unwrap_err(), socialization());
+}
+
+/// Frozen cohorts stay fee-eligible: their srLP is still deployed, and
+/// freezing suspends principal redemption, not fee yield.
+#[test]
+fn frozen_hlp_cohort_keeps_earning_swap_fees() {
+    let mut market = frozen_vault_with_held_interest();
+    assert!(market.hlp_frozen(MarketAsset::Base));
+    let shares = market.base_hlp_vault.srlp_shares;
+    assert!(shares > 0);
+    market.checkpoint_hlp_yield_from_srlp(MarketAsset::Base).unwrap();
+    let before = market.base_hlp_vault.base_swap_fee_growth_index_q64;
+    let supply = market.yield_eligible_srlp_supply().unwrap();
+    market
+        .base_side
+        .record_swap_fee_allocation(1_000_000, 0, 0, 0, 0, Default::default(), supply)
+        .unwrap();
+    market.checkpoint_hlp_yield_from_srlp(MarketAsset::Base).unwrap();
+    assert!(market.base_hlp_vault.base_swap_fee_growth_index_q64 > before);
 }

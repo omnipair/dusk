@@ -59,7 +59,7 @@ const marketState = {
   quoteSide: { assetMint: quoteMint, hlpMint: quoteHlpMint, reserveVault: key(22) },
   baseHlpVault: inactiveHlp(key(24)),
   quoteHlpVault: inactiveHlp(key(25)),
-  tranches: { generation: new BN(0), juniorReserveShares: new BN(0) },
+  tranches: { generation: new BN(0), juniorReserveShares: new BN(0), juniorReceiptSupply: new BN(0) },
 };
 
 function customProgram() {

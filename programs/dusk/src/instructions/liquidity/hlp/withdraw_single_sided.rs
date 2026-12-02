@@ -344,7 +344,7 @@ impl<'info> WithdrawSingleSided<'info> {
             .checked_add(if orphan_close { receipt.target_amount_out } else { 0 })
             .ok_or(ErrorCode::MarketMathOverflow)?;
         if protocol_revenue > 0 {
-            let srlp_supply = ctx.accounts.market.base_side.shares.srlp_supply;
+            let srlp_supply = ctx.accounts.market.yield_eligible_srlp_supply()?;
             ctx.accounts.market.side_mut(target_asset).record_swap_fee_allocation(
                 protocol_revenue,
                 0,

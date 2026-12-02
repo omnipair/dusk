@@ -100,6 +100,7 @@ fn market_with_liquidity(config: AmmConfig) -> Market {
             },
             shares: ReserveShares {
                 srlp_supply: reserve,
+                forfeited_srlp_supply: 0,
             },
             ..MarketSide::default()
         }),
@@ -112,6 +113,7 @@ fn market_with_liquidity(config: AmmConfig) -> Market {
             },
             shares: ReserveShares {
                 srlp_supply: reserve,
+                forfeited_srlp_supply: 0,
             },
             ..MarketSide::default()
         }),
@@ -1115,4 +1117,90 @@ fn oracle_only_repricing_records_volatility_once_without_rehedging() {
     assert_eq!((market.base_side.try_to_vec().unwrap(),market.quote_side.try_to_vec().unwrap(),
         market.base_hlp_vault.try_to_vec().unwrap(),market.debt.try_to_vec().unwrap()),before);
     assert_eq!(market.amm.last_trade_price_nad,market.current_concentrated_spot_price_nad().unwrap().unwrap());
+}
+
+#[test]
+fn minimum_liquidity_reset_returns_the_recenter_bucket_to_cash() {
+    let mut market = market_with_liquidity(concentrated_config());
+    market.ensure_amm_initialized(10).unwrap();
+    market.credit_protected_recenter_reserve(MarketAsset::Base, 1_000).unwrap();
+    let user_shares = market.base_side.shares.srlp_supply - MIN_LIQUIDITY;
+    market.remove_liquidity(user_shares).unwrap();
+    let cash = market.base_side.reserves.cash_reserve;
+    market.finalize_amm_transition_and_observe_risk(11).unwrap();
+    assert!(!market.amm.initialized);
+    assert_eq!(market.base_side.reserves.protected_recenter_reserve, 0);
+    assert_eq!(market.base_side.reserves.cash_reserve, cash + 1_000);
+    assert_eq!(
+        market.base_side.reserves.live_reserve,
+        u128::from(market.base_side.reserves.cash_reserve)
+    );
+}
+
+#[test]
+fn new_retention_is_capped_at_the_live_reserve() {
+    let mut market = market_with_liquidity(concentrated_config());
+    let live = u64::try_from(market.quote_side.reserves.live_reserve).unwrap();
+    let cash = market.quote_side.reserves.cash_reserve;
+    market.credit_protected_recenter_reserve(MarketAsset::Quote, live + 7).unwrap();
+    assert_eq!(market.quote_side.reserves.protected_recenter_reserve, live);
+    assert_eq!(market.quote_side.reserves.cash_reserve, cash + 7);
+    // A later reserve decline leaves existing custody in place. The next
+    // fee goes entirely to cash while the bucket exceeds the live reserve.
+    market.quote_side.debit_reserve(20, true).unwrap();
+    market.credit_protected_recenter_reserve(MarketAsset::Quote, 3).unwrap();
+    assert_eq!(market.quote_side.reserves.protected_recenter_reserve, live);
+    assert_eq!(market.quote_side.reserves.cash_reserve, cash + 7 - 20 + 3);
+}
+
+#[test]
+fn released_recenter_bucket_is_principal_like_its_entry_price() {
+    let mut market = market_with_liquidity(concentrated_config());
+    market.base_side.fees.junior.initialized = true;
+    market.credit_protected_recenter_reserve(MarketAsset::Base, 1_000).unwrap();
+    let cash = market.base_side.reserves.cash_reserve;
+    let fees = market.base_side.fees.swap_fee_liability;
+    market.release_protected_recenter_reserves().unwrap();
+    assert_eq!(market.base_side.reserves.protected_recenter_reserve, 0);
+    assert_eq!(market.base_side.reserves.cash_reserve, cash + 1_000);
+    assert_eq!(market.base_side.fees.swap_fee_liability, fees);
+}
+
+/// EMA liquidation preparation applies a due center target before freezing
+/// its curve, in the same order as an ordinary swap.
+#[test]
+fn ema_liquidation_preparation_runs_the_recenter_controller() {
+    let mut config = AmmConfig {
+        adjustment_step_nad: NAD / 100,
+        ..AmmConfig::default()
+    };
+    config
+        .set_concentrated_curve_parameters(ConcentratedCurveParameters {
+            peak_amplification_nad: 4 * NAD,
+            core_half_width_bps: 100,
+            fade_width_bps: 400,
+        })
+        .unwrap();
+    let mut market = market_with_liquidity(config);
+    market.ensure_amm_initialized(10).unwrap();
+    market.amm.price_ema_nad = 2 * NAD;
+    market.amm.protected_floor_per_share_nad = 0;
+    // An ordinary swap accrues, advances the AMM clock and ramp, then runs
+    // the controller.
+    let mut ordinary = market.clone();
+    ordinary.accrue_interest_to_slot(11).unwrap();
+    ordinary.prepare_amm_for_swap(11).unwrap();
+    assert!(ordinary.advance_one_amm_controller_target(11).unwrap());
+    assert_ne!(ordinary.amm.center_price_nad, market.amm.center_price_nad);
+
+    let request = SwapRequest {
+        current_slot: 11,
+        current_unix_timestamp: 0,
+        asset_in: MarketAsset::Base,
+        reserve_credit: 1_000,
+        protocol_fee_bps: 0,
+    };
+    let _ = request.prepare_ema_liquidation(&mut market, &mut None, &mut Default::default());
+    assert_eq!(market.amm.center_price_nad, ordinary.amm.center_price_nad);
+    assert_eq!(market.amm.concentrated_curve_cache, ordinary.amm.concentrated_curve_cache);
 }

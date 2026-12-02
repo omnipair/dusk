@@ -11,6 +11,9 @@ type TypeNamed<N extends Dusk["types"][number]["name"]> = Extract<
 type DuskAccountTypes = [
   TypeNamed<"operatorRevenueAccount">,
   TypeNamed<"interestLedger">,
+  TypeNamed<"juniorCoverageStream">,
+  TypeNamed<"referralCommissionCarry">,
+  TypeNamed<"referralDebtBasis">,
   TypeNamed<"operatorProposal">,
   TypeNamed<"operatorState">,
   TypeNamed<"concentrationRamp">,

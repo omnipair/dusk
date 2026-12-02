@@ -120,15 +120,25 @@ impl Market {
         v.cached_settlement_price_nad = 0;
         v.funding_apr_ema_nad = 0;
         v.funding_apr_ema_last_slot = 0;
+        v.terminal_settled = true;
         let surplus = self.credit_hlp_terminal_surplus(target, borrowed, loss.surplus)?;
-        self.absorb_funded_credit_loss(
-            borrowed,
-            loss.principal_written_off
-                .checked_add(settlement.lp_loss)
-                .ok_or(ErrorCode::MarketMathOverflow)?,
-        )?;
+        // The cap bounds the whole waterfall debit, including the LP share of
+        // canceled funding interest, not principal alone.
+        let socialized_loss = loss
+            .principal_written_off
+            .checked_add(settlement.lp_loss)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        require_gte!(
+            max_socialized_loss,
+            socialized_loss,
+            ErrorCode::LiquidationSocializationExceeded
+        );
+        // As on the native close, the applied held interest leaves the
+        // credited balances before the loss is absorbed, so the waterfall
+        // sees the LP principal that actually remains.
         require!(wind_down || self.hlp_frozen(target), ErrorCode::BrokenInvariant);
         self.settle_held_hlp_interest(target, held_use)?;
+        self.absorb_funded_credit_loss(borrowed, socialized_loss)?;
         self.clear_frozen_hlp(target)?;
         self.exclude_hlp_funding_payment_from_pricing(borrowed, loss.interest_paid)?;
         self.rebase_concentrated_curve_after_terminal_hlp_loss(inventory_before)?;

@@ -230,10 +230,9 @@ impl<'info> EmergencyLiquidation<'info> {
         // The sale output left cash whole; the junior fee returns to cash as
         // credited junior interest and the protocol fee is booked as
         // liabilities held in the reserve vault outside cash.
-        a.market.record_junior_liquidation_credit(asset, q.fee.junior)?;
         a.market
-            .side_mut(asset)
-            .record_liquidation_protocol_credit(q.fee.protocol, a.futarchy_authority.protocol_auction_split)?;
+            .record_liquidation_fee(asset, q.fee, a.futarchy_authority.protocol_auction_split)?;
+        let earned_protocol_q64 = a.realized_referral_protocol(asset, prepared.allocation.shares, q.loss)?;
         let referral_receipt = record_interest_paid(
             &mut a.market,
             asset,
@@ -245,6 +244,7 @@ impl<'info> EmergencyLiquidation<'info> {
             a.referral_accrual.as_deref_mut(),
             q.loss.interest_paid,
             protocol_paid,
+            earned_protocol_q64,
         )?;
         super::flash_liquidation::emit_liquidation_interest(
             a,

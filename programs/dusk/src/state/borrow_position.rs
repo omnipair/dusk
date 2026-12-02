@@ -131,11 +131,22 @@ pub struct LiquidationFeeAllocation {
 impl LiquidationFeeAllocation {
     /// A fixed 3% charge, bounded by recovered surplus. The protocol share is
     /// allocated first; all underwriting revenue belongs to junior capital.
+    ///
+    /// The charge rounds up. Partial liquidations accept caller-sized fills,
+    /// so a floored fee could be split away entirely: every fill under 34
+    /// atoms would pay nothing. Rounding up makes splitting cost the
+    /// liquidator at least as much as one fill.
     pub fn quote(net_repayment: u64, surplus_cap: u64) -> Self {
-        let total = (u128::from(net_repayment) * u128::from(LIQUIDATION_FEE_BPS) / u128::from(BPS_DENOMINATOR))
+        Self::quote_with_remainder(net_repayment, surplus_cap, &mut 0)
+    }
+
+    pub(crate) fn quote_with_remainder(net_repayment: u64, surplus_cap: u64, remainder: &mut u16) -> Self {
+        let total = (u128::from(net_repayment) * u128::from(LIQUIDATION_FEE_BPS))
+            .div_ceil(u128::from(BPS_DENOMINATOR))
             .min(u128::from(surplus_cap)) as u64;
-        let protocol =
-            (u128::from(total) * u128::from(LIQUIDATION_PROTOCOL_SHARE_BPS) / u128::from(BPS_DENOMINATOR)) as u64;
+        let scaled = u128::from(total) * u128::from(LIQUIDATION_PROTOCOL_SHARE_BPS) + u128::from(*remainder);
+        let protocol = (scaled / u128::from(BPS_DENOMINATOR)) as u64;
+        *remainder = (scaled % u128::from(BPS_DENOMINATOR)) as u16;
         Self {
             total,
             protocol,
@@ -208,6 +219,10 @@ pub struct BorrowPosition {
     pub fixed_base_principal: u64,
     /// Original quote borrowed by this position that has not been repaid or written off.
     pub fixed_quote_principal: u64,
+    /// Principal and share basis immediately after the last borrow, per asset.
+    pub principal_basis: [u64; 2],
+    pub share_basis: [u128; 2],
+    pub referral_debt_basis: [crate::state::ReferralDebtBasis; 2],
     pub active_liquidation_session: Pubkey,
 
     pub auction_debt_asset: u8,
@@ -323,16 +338,16 @@ impl BorrowPosition {
         let position_debt = Debt::shares_to_debt(shares, debt.borrow_index(asset))?;
         require!(position_debt > 0, ErrorCode::DebtMathOverflow);
         require_gte!(position_debt, u128::from(principal), ErrorCode::DebtMathOverflow);
-        let remaining_debt = Debt::shares_to_debt(shares - shares_to_burn, debt.borrow_index(asset))?;
-        let amount = position_debt - remaining_debt;
-        // Principal belongs to this position. The aggregate cash floor can
-        // differ by one atom; using it here can leave principal above the
-        // remaining position debt and prevent a later full repayment.
-        let reduced = u128::from(principal)
-            .checked_mul(amount)
-            .and_then(|value| value.checked_div(position_debt))
-            .ok_or(ErrorCode::DebtMathOverflow)?
-            .min(u128::from(principal));
+        let i = asset.code() as usize;
+        // Synthetic callers may construct a fresh position directly. Real loans set
+        // both basis fields when issuing shares, including when borrowing again.
+        let (basis_principal, basis_shares) = if self.share_basis[i] == 0 {
+            (principal, shares)
+        } else {
+            (self.principal_basis[i], self.share_basis[i])
+        };
+        let remaining = crate::math::mul_div_u128(u128::from(basis_principal), shares - shares_to_burn, basis_shares)?;
+        let reduced = u128::from(principal).saturating_sub(remaining);
         u64::try_from(reduced).map_err(|_| ErrorCode::DebtMathOverflow.into())
     }
 

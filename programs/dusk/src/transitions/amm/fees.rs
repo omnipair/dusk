@@ -59,6 +59,17 @@ pub(crate) fn gross_fee_budget_floor(gross_input: u64, fee_share_bps: u16) -> Re
     .map_err(|_| ErrorCode::FeeMathOverflow.into())
 }
 
+/// The base fee is charged, not a cap, so it rounds up: splitting a trade
+/// into children below one charged atom would otherwise pay no base fee. It
+/// stays within the hard half-of-gross budget, so a one-atom trade remains
+/// executable and fee-free.
+pub(crate) fn base_fee_amount_ceil(gross: u64, base_fee_bps: u16) -> Result<u64> {
+    require!(base_fee_bps <= BPS_DENOMINATOR, ErrorCode::InvalidSwapFeeBps);
+    let fee = u64::try_from((u128::from(gross) * u128::from(base_fee_bps)).div_ceil(u128::from(BPS_DENOMINATOR)))
+        .map_err(|_| ErrorCode::FeeMathOverflow)?;
+    Ok(fee.min(hard_total_fee_budget_floor(gross)))
+}
+
 pub(crate) const fn hard_total_fee_budget_floor(gross_input: u64) -> u64 {
     gross_input / 2
 }

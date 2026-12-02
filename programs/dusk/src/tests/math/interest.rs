@@ -54,3 +54,19 @@ fn price_ema_reaches_one_nad_observation_at_longest_half_life() {
     assert_eq!(price_ema((0, 0), u64::MAX, NAD), (u64::MAX, 0));
     assert_eq!(price_ema((u64::MAX, 0), 1, NAD / 2), (1_u64 << 63, 0));
 }
+
+#[test]
+fn health_saturates_for_overcollateralized_positions() {
+    assert_eq!(health_bps(15_000, 10_000).unwrap(), 15_000);
+    // The ratio no longer fits u64: saturate like zero debt.
+    assert_eq!(health_bps(u128::from(u64::MAX), 1).unwrap(), u64::MAX);
+    // The scaled product no longer fits u128.
+    assert_eq!(health_bps(u128::MAX, 7).unwrap(), u64::MAX);
+    assert_eq!(health_bps(1, 0).unwrap(), u64::MAX);
+}
+
+#[test]
+fn large_balanced_health_keeps_fractional_ratio() {
+    let unit = u128::MAX / 4;
+    assert_eq!(crate::math::health_bps(3 * unit, 2 * unit).unwrap(), 15_000);
+}

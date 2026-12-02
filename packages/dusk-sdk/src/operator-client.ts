@@ -1,7 +1,7 @@
 import type { Program } from "@coral-xyz/anchor";
 import { ComputeBudgetProgram, SystemProgram, Transaction, type AccountMeta, type PublicKey } from "@solana/web3.js";
 import { address, type AddressLike } from "./address.js";
-import { deriveOperatorProposalAddress, deriveOperatorRevenueAddress, MAX_OPERATOR_INTEREST_SHARE_BPS, OPERATOR_POLICY_VERSION } from "./constants.js";
+import { deriveOperatorProposalAddress, deriveOperatorRevenueAddress, MANAGER_NONCE_FLAG, MAX_OPERATOR_INTEREST_SHARE_BPS, OPERATOR_POLICY_VERSION } from "./constants.js";
 import { sha256 } from "./hash.js";
 import {
   anchorParameterUpdate, assertProposalMetadata, canonicalParameterUpdates, integerBN,
@@ -63,7 +63,13 @@ export class DuskOperator {
     }
     const market = address(params.market);
     const state = await this.market(market);
-    const nonce = integerBN(params.nonce ?? state.operator.nextNonce, "nonce");
+    // The owner and the manager announce from disjoint nonce domains.
+    const operator = address(params.operator);
+    const managerAuthored = !operator.equals(state.operator.authority) && operator.equals(state.operator.manager);
+    const defaultNonce = managerAuthored
+      ? MANAGER_NONCE_FLAG | BigInt(state.operator.nextManagerNonce.toString())
+      : BigInt(state.operator.nextNonce.toString());
+    const nonce = integerBN(params.nonce ?? defaultNonce, "nonce");
     const [proposal] = deriveOperatorProposalAddress(market, nonce, this.program.programId);
     const instruction = await this.write.instruction("announceOperatorChange", {
       nonce, expectedEpoch: integerBN(params.expectedEpoch ?? state.operator.epoch, "expectedEpoch"),
