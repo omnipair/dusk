@@ -1500,6 +1500,74 @@ fn collateral_only_preview_preserves_issued_terms_and_reconciles_contributions()
     assert_eq!(after_withdrawal.max_withdraw_amount, Some(0));
 }
 
+/// A market where another borrower's 150,000 quote debt crowds the curve, so
+/// a position's liquidation CF depends on its own collateral size.
+fn crowded_quote_debt_market() -> Market {
+    let mut market = preview_test_market(0, 0);
+    market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
+    let mut other = BorrowPosition::default();
+    other.clear_liquidation_auction();
+    market.deposit_collateral(&mut other, MarketAsset::Base, 500_000).unwrap();
+    market.borrow(&mut other, MarketAsset::Quote, 150_000, 0, 0).unwrap();
+    market
+}
+
+/// DUSK-026: an existing loan cannot keep a CF issued for transient
+/// collateral. Deposit, withdraw one atom, withdraw the rest: the stored CF
+/// ends at the CF of the collateral that remains.
+#[test]
+fn withdrawal_stores_the_cf_of_the_remaining_collateral() {
+    let mut market = crowded_quote_debt_market();
+    let mut position = BorrowPosition::default();
+    position.clear_liquidation_auction();
+    market.deposit_collateral(&mut position, MarketAsset::Base, 100_000).unwrap();
+    market.borrow(&mut position, MarketAsset::Quote, 50_000, 0, 0).unwrap();
+    let issued = position.liquidation_cf_bps(MarketAsset::Quote);
+    assert!(issued < crate::constants::MAX_COLLATERAL_FACTOR_BPS, "{issued}");
+
+    market.deposit_collateral(&mut position, MarketAsset::Base, 10_000_000).unwrap();
+    market.withdraw_collateral(&mut position, MarketAsset::Base, 1, 0).unwrap();
+    let transient = position.liquidation_cf_bps(MarketAsset::Quote);
+    assert!(transient > issued, "{transient} vs {issued}");
+
+    market
+        .withdraw_collateral(&mut position, MarketAsset::Base, 10_000_000 - 1, 0)
+        .unwrap();
+    assert_eq!(position.base_collateral, 100_000);
+    assert_eq!(position.liquidation_cf_bps(MarketAsset::Quote), issued);
+}
+
+/// DUSK-026: a loan drawn against transient collateral cannot withdraw that
+/// collateral once the debt exceeds what the remaining collateral supports.
+#[test]
+fn transient_collateral_does_not_carry_its_cf_to_a_smaller_position() {
+    let mut market = crowded_quote_debt_market();
+    // The most a position that only ever held 100,000 of collateral can draw.
+    let supported = {
+        let mut reference_market = market.clone();
+        let mut reference = BorrowPosition::default();
+        reference.clear_liquidation_auction();
+        reference_market.deposit_collateral(&mut reference, MarketAsset::Base, 100_000).unwrap();
+        reference_market
+            .position_capacity_quote(&reference, MarketAsset::Base, None, true, 0, LeverageCollateralFee::default())
+            .unwrap()
+            .max_borrow_amount
+            .unwrap()
+    };
+    let mut position = BorrowPosition::default();
+    position.clear_liquidation_auction();
+    market.deposit_collateral(&mut position, MarketAsset::Base, 10_100_000).unwrap();
+    // Just above what 100,000 of collateral supports, well inside what
+    // 10,100,000 does.
+    market.borrow(&mut position, MarketAsset::Quote, supported + 1_000, 0, 0).unwrap();
+
+    let err = market
+        .clone()
+        .withdraw_collateral(&mut position.clone(), MarketAsset::Base, 10_000_000, 0)
+        .unwrap_err();
+    assert_eq!(err, anchor_lang::prelude::error!(ErrorCode::InsufficientMarketHealth));
+}
+
 #[test]
 fn debt_free_position_can_withdraw_all_and_zero_draw_remains_zero() {
     let (mut market, _) = existing_position_capacity_fixture(MarketAsset::Quote);

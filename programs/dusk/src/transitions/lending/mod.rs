@@ -120,12 +120,16 @@ impl Market {
                 projected_aggregate,
                 &self.risk,
             )?;
-            // A third party cannot lower this position's already-issued terms.
-            // The owner may withdraw whenever the post-withdraw position remains
-            // inside its stored 5% buffered liquidation CF.
-            let liquidation_cf_bps = borrow_position
-                .liquidation_cf_bps(debt_asset)
-                .max(terms.liquidation_cf_bps);
+            // A withdrawal re-issues the position's terms for the collateral
+            // that remains, as a borrow does. The CF grows with the position's
+            // own collateral, so keeping one issued for larger, transient
+            // collateral would let debt stay against collateral that never
+            // qualified for it (DUSK-026). The fresh CF may be lower than the
+            // stored one when other borrowers have since added debt; the
+            // owner bounds that with `min_liquidation_cf_bps`. Third parties
+            // still cannot lower the stored CF: only the owner's borrow and
+            // withdrawal write it.
+            let liquidation_cf_bps = terms.liquidation_cf_bps;
             let collateral_value_nad = self.collateral_value_nad(market_asset, collateral_exit_credit, &self.risk)?;
             let max_debt_nad = collateral_value_nad
                 .checked_mul(max_cf_bps_from_liquidation_cf(liquidation_cf_bps) as u128)
