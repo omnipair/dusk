@@ -294,17 +294,11 @@ impl<'info> WithdrawSingleSided<'info> {
                 ErrorCode::BrokenInvariant
             );
         } else {
+            // Like an srLP exit, an hLP exit is not gated on market health.
             let current_slot = Clock::get()?.slot;
             ctx.accounts
                 .market
                 .finalize_amm_transition_and_observe_risk(current_slot)?;
-            let fees = crate::instructions::lending_market_admission_fees(
-                &ctx.accounts.market,
-                &ctx.accounts.base_mint,
-                &ctx.accounts.quote_mint,
-                Clock::get()?.epoch,
-            )?;
-            ctx.accounts.market.assert_market_health_with_fees(fees)?;
         }
 
         // Burn backing srLP and transfer the released target asset to the owner.

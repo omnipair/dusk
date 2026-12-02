@@ -9746,6 +9746,29 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     }).transaction(), [payer]);
     expect((await getAccount(connection as any, f.ownerQuoteAccount)).amount > quoteBefore).to.equal(true);
 
+    // srLP exits (liquidity-change prelude and finalizer) pay the healthy
+    // asset's principal and zero of the wiped asset's. An exit is cash-gated,
+    // not health-gated (DUSK-006): the first one runs while B's quote debt
+    // still reads zero health under the 110% floor.
+    const removeLiquidity = async (srlpAmount: number) => {
+      const baseBefore = (await getAccount(connection as any, f.ownerBaseAccount)).amount;
+      await connection.sendTransaction(await program.methods.removeLiquidity({
+        srlpAmount: new BN(srlpAmount), minBaseAmountOut: new BN(1), minQuoteAmountOut: new BN(0),
+      }).accounts({
+        market: f.market, owner: payer.publicKey, baseMint: f.baseMint, quoteMint: f.quoteMint, srlpMint: f.srlpMint,
+        baseReserveVault: f.baseReserveVault, quoteReserveVault: f.quoteReserveVault, ownerBaseAccount: f.ownerBaseAccount,
+        ownerQuoteAccount: f.ownerQuoteAccount, ownerSrlpAccount: f.ownerSrlpAccount,
+        baseYieldAccount: deriveYieldAccountAddress(f.market, payer.publicKey, f.srlpMint, f.baseMint, "srlp")[0],
+        quoteYieldAccount: deriveYieldAccountAddress(f.market, payer.publicKey, f.srlpMint, f.quoteMint, "srlp")[0],
+        tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID, eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+      }).transaction(), [payer]);
+      expect((await getAccount(connection as any, f.ownerBaseAccount)).amount > baseBefore).to.equal(true);
+    };
+    const quoteDebt = accountCoder.decode("Market", Buffer.from(svm.getAccount(f.market)!.data)) as any;
+    expect(quoteDebt.debt.fixed_quote_shares.gtn(0)).to.equal(true);
+    svm.expireBlockhash();
+    await removeLiquidity(1_000);
+
     // Repayment and collateral moves (price-free and plain update preludes).
     // An indebted position cannot withdraw against the frozen price; repaid
     // in full, it withdraws.
@@ -9772,21 +9795,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     svm.expireBlockhash();
     await withdraw();
 
-    // srLP exit (liquidity-change prelude and finalizer): the healthy
-    // asset's principal is paid; the wiped asset's is zero.
+    // A second srLP exit once no quote debt remains.
     svm.expireBlockhash();
-    const baseBefore = (await getAccount(connection as any, f.ownerBaseAccount)).amount;
-    await connection.sendTransaction(await program.methods.removeLiquidity({
-      srlpAmount: new BN(10_000), minBaseAmountOut: new BN(1), minQuoteAmountOut: new BN(0),
-    }).accounts({
-      market: f.market, owner: payer.publicKey, baseMint: f.baseMint, quoteMint: f.quoteMint, srlpMint: f.srlpMint,
-      baseReserveVault: f.baseReserveVault, quoteReserveVault: f.quoteReserveVault, ownerBaseAccount: f.ownerBaseAccount,
-      ownerQuoteAccount: f.ownerQuoteAccount, ownerSrlpAccount: f.ownerSrlpAccount,
-      baseYieldAccount: deriveYieldAccountAddress(f.market, payer.publicKey, f.srlpMint, f.baseMint, "srlp")[0],
-      quoteYieldAccount: deriveYieldAccountAddress(f.market, payer.publicKey, f.srlpMint, f.quoteMint, "srlp")[0],
-      tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID, eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
-    }).transaction(), [payer]);
-    expect((await getAccount(connection as any, f.ownerBaseAccount)).amount > baseBefore).to.equal(true);
+    await removeLiquidity(10_000);
 
     // Swaps have no curve; new credit and new capital are refused.
     await rejectsWith(() => swapBaseForQuote(f, [], 1_000, 1), "InsufficientLiquidity");
