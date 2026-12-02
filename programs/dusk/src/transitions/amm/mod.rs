@@ -3219,9 +3219,10 @@ impl Risk {
             )
         };
         // Admission depth never exceeds the cached or the current observation
-        // and climbs back toward observations only at the depth EMA's rate:
-        // depth that has left stops underwriting debt at once, and depth added
-        // in the same transaction or slot does not underwrite it yet.
+        // and climbs back toward observations with the longer of the depth
+        // EMA's half-life and one hour: depth that has left stops underwriting
+        // debt at once, and depth added for a transaction, a slot or a few
+        // minutes does not underwrite it yet.
         let admission_curve_depth_nad = if self.admission_curve_depth_nad == 0 {
             observed_curve_depth_nad
         } else {
@@ -3230,7 +3231,9 @@ impl Risk {
                 observed_curve_depth_nad,
                 self.last_snapshot_slot,
                 current_slot,
-                config.curve_depth_ema_half_life_ms,
+                config
+                    .curve_depth_ema_half_life_ms
+                    .max(ADMISSION_DEPTH_MIN_RECOVERY_HALF_LIFE_MS),
             )
         }
         .min(observed_curve_depth_nad)

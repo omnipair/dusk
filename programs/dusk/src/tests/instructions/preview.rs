@@ -1588,6 +1588,35 @@ fn depth_restored_in_the_same_slot_does_not_underwrite_new_debt() {
     assert!(new_position_borrow_capacity(&later, 300_000) > honest);
 }
 
+/// Re-audit M-1: holding the restored depth for a few minutes does not buy it
+/// back. Admission depth recovers with at least a one-hour half-life, even
+/// when the depth EMA uses the one-minute minimum.
+#[test]
+fn admission_depth_recovers_no_faster_than_an_hour_half_life() {
+    let (after_exit, reentered) = exit_then_same_slot_reentry(crowded_quote_debt_market());
+    let restored = reentered.risk.observed_curve_depth_nad;
+    let floor = after_exit.risk.admission_curve_depth_nad;
+    assert_eq!(reentered.risk.admission_curve_depth_nad, floor);
+
+    let mut held = reentered.clone();
+    held.config.curve_depth_ema_half_life_ms = crate::constants::MIN_HALF_LIFE_MS;
+    // Four minutes later: four half-lives of the depth EMA, 1/15 of an hour.
+    held
+        .observe_current_risk(1 + 4 * 60 * 1_000 / crate::constants::TARGET_MS_PER_SLOT)
+        .unwrap();
+    let recovered = held.risk.admission_curve_depth_nad - floor;
+    let gap = restored - floor;
+    // An hour half-life recovers 1 - 2^(-1/15), about 4.5%, of the gap. The
+    // depth EMA's own half-life would have recovered 15/16 of it.
+    assert!(recovered > 0);
+    assert!(recovered * 20 < gap, "{recovered} of {gap}");
+    // The borrower who held it still cannot borrow more than the exit left.
+    assert_eq!(
+        new_position_borrow_capacity(&held, 300_000),
+        new_position_borrow_capacity(&after_exit, 300_000)
+    );
+}
+
 /// Audit F1, withdrawal variant: restored depth does not let a borrower take
 /// out collateral the depth that remains does not support.
 #[test]
