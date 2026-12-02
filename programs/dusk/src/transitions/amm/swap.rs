@@ -294,6 +294,7 @@ impl PreparedSwap {
                 }
             }
         }
+        market.amm.bucket_price_anchor = false;
         if inventory.is_some() {
             require!(prepared_cache.is_none(), ErrorCode::BrokenInvariant);
             // Reference pricing can change real invariant depth even without

@@ -58,7 +58,15 @@ impl InitializeJunior<'_> {
         let previous_mint = market.junior_mint;
         if market.junior_mint != Pubkey::default() {
             // A wiped generation, or one holding only bounded dust, is archived.
-            market.forfeit_junior_archive_dust()?;
+            let slot = Clock::get()?.slot;
+            market.accrue_interest_to_slot(slot)?;
+            // Settle the outgoing cohort's remaining coverage before freezing its indexes.
+            for asset in [crate::state::MarketAsset::Base, crate::state::MarketAsset::Quote] {
+                market.release_junior_coverage(asset, u64::MAX)?;
+            }
+            if market.settle_junior_archive_dust()? > 0 {
+                market.finalize_amm_transition_and_observe_risk(slot)?;
+            }
             let old = ctx
                 .accounts
                 .previous_cohort

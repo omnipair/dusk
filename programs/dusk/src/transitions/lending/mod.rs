@@ -1089,6 +1089,7 @@ pub(crate) fn accrue_side<const REPORT: bool>(
     current_slot: u64,
     rate_input: crate::math::borrow_controller::RiskRateInput,
 ) -> Result<Option<InterestAccrualReceipt>> {
+    market.release_junior_coverage(asset, current_slot)?;
     let (index, borrow_apr, last_accrual_slot, fixed_shares, isolated_shares) = match asset {
         MarketAsset::Base => (
             market.debt.base_borrow_index_nad,
@@ -1114,6 +1115,9 @@ pub(crate) fn accrue_side<const REPORT: bool>(
         MarketAsset::Quote => market.base_hlp_vault.debt_shares,
     };
     if fixed_shares == 0 && isolated_shares == 0 && hlp_shares == 0 {
+        let ledger = &mut market.side_mut(asset).fees.ledger;
+        ledger.protocol_borrow_index_q64 = 0;
+        ledger.protocol_index_fraction_q64 = 0;
         let next_borrow_apr = borrow_apr;
         match asset {
             MarketAsset::Base => {
@@ -1203,6 +1207,19 @@ pub(crate) fn accrue_side<const REPORT: bool>(
     }
     let (next_index, next_remainder, debt_after) =
         market.bounded_accrual_index(asset, accrual.integrated_apr_nad_ms)?;
+    let markup = u128::from(market.protocol_interest_markup_bps);
+    if markup > 0 {
+        let denominator = (u128::from(BPS_DENOMINATOR) + markup) * u128::from(NAD);
+        let (whole, rem) = crate::math::mul_div_rem_u128(next_index - index, markup << 64, denominator)?;
+        let ledger = &mut market.side_mut(asset).fees.ledger;
+        let fraction = ((rem << 64) / denominator) + u128::from(ledger.protocol_index_fraction_q64);
+        ledger.protocol_borrow_index_q64 = ledger
+            .protocol_borrow_index_q64
+            .checked_add(whole)
+            .and_then(|v| v.checked_add(fraction >> 64))
+            .ok_or(ErrorCode::DebtMathOverflow)?;
+        ledger.protocol_index_fraction_q64 = fraction as u64;
+    }
     // Fixed and isolated buckets remain separately floored. Combined
     // conversion would manufacture an atom at some index boundaries.
     let [fixed_after, isolated_after, hlp_after] = debt_after;
@@ -1700,6 +1717,12 @@ impl Market {
                 .ok_or(ErrorCode::ReserveUnderflow)?;
         }
 
+        let held = borrow_position.debt_shares(borrow_asset);
+        borrow_position.referral_debt_basis[borrow_asset.code() as usize].issue(
+            held,
+            debt_shares,
+            self.side(borrow_asset).fees.ledger.protocol_borrow_index_q64,
+        )?;
         match borrow_asset {
             MarketAsset::Base => {
                 borrow_position.fixed_base_shares = borrow_position
@@ -1729,6 +1752,9 @@ impl Market {
             .principal(borrow_asset)
             .checked_add(borrow_amount)
             .ok_or(ErrorCode::DebtMathOverflow)?;
+        let i = borrow_asset.code() as usize;
+        borrow_position.principal_basis[i] = borrow_position.principal(borrow_asset);
+        borrow_position.share_basis[i] = borrow_position.debt_shares(borrow_asset);
         // Share rounding can put new debt an atom above its principal.
         self.recognize_interest(borrow_asset)?;
         self.reconcile_global_health_contribution(borrow_position, borrow_asset, target_contribution)?;

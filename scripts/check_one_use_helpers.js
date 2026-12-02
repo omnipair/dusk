@@ -449,6 +449,9 @@ const acceptedOneUseHelpers = new Map([
       "recognize_accrued_interest",
       "book_paid_protocol_interest",
       "protocol_share_bound",
+      // The stream is funded by settlement and independently exercised in
+      // the native liquidation waterfall and tranche ownership tests.
+      "record_junior_liquidation_credit",
     ]),
   ],
   // Flash session boundaries are pure accounting kernels, separately exercised
@@ -583,9 +586,6 @@ const acceptedOneUseHelpers = new Map([
       // A solvent wind-down's in-kind remainder runs in its own SBF frame so
       // the terminal waterfall's frame stays under the 4 KB limit.
       "return_wind_down_remainder",
-      // The write-off boundary records the gap it opens through the vault's
-      // private claim definition; tested natively without a full swap.
-      "exempt_write_off_recovery_gaps",
     ]),
   ],
   [
@@ -599,7 +599,7 @@ const acceptedOneUseHelpers = new Map([
   ["programs/dusk/src/transitions/liquidity/hlp/recovery.rs", new Set(["quote_hlp_recovery"])],
   [
     "programs/dusk/src/transitions/revenue.rs",
-    new Set(["quote_protocol_auction_settlement", "credit_protocol_interest_revenue"]),
+    new Set(["quote_protocol_auction_settlement"]),
   ],
   ["programs/dusk/src/math/risk.rs", new Set(["ema_u128_including_zero"])],
   // The carried referral quote is a pure rounding kernel, exercised natively

@@ -163,17 +163,3 @@ fn partitioned_losses_burn_the_same_junior_shares_as_one_loss() {
         500 - split.junior_reserve_shares
     );
 }
-
-#[test]
-fn junior_entry_fee_stays_with_incumbent_receipts() {
-    let total = 100_000;
-    let mut capital = TrancheCapital::default();
-    // The first entrant has no incumbents and pays nothing.
-    assert_eq!(capital.enter_with_fee(10_000, total).unwrap(), (10_000, 0));
-    // A later entrant's 10,000 shares back 9,950 receipts.
-    assert_eq!(capital.enter_with_fee(10_000, total).unwrap(), (9_950, 50));
-    assert_eq!(capital.junior_reserve_shares, 20_000);
-    assert_eq!(capital.junior_receipt_supply, 19_950);
-    // Rounding up means a one-share entry cannot dodge the fee.
-    assert!(capital.enter_with_fee(1, total).is_err());
-}

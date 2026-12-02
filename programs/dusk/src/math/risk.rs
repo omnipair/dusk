@@ -17,13 +17,15 @@ pub(crate) fn health_bps(utilized_collateral_value_nad: u128, effective_debt_nad
     if effective_debt_nad == 0 {
         return Ok(u64::MAX);
     }
-    // Health is unbounded as debt shrinks. Like zero debt, a ratio beyond u64
-    // saturates instead of failing, so an overcollateralized position can
-    // still be quoted. Divide first when the product would overflow u128.
-    let health = match utilized_collateral_value_nad.checked_mul(BPS_DENOMINATOR as u128) {
-        Some(scaled) => scaled / effective_debt_nad,
-        None => (utilized_collateral_value_nad / effective_debt_nad).saturating_mul(BPS_DENOMINATOR as u128),
-    };
+    // Beyond this whole-number ratio, even the floored result exceeds u64.
+    let scale = u128::from(BPS_DENOMINATOR);
+    if let Some(scaled) = utilized_collateral_value_nad.checked_mul(scale) {
+        return Ok(u64::try_from(scaled / effective_debt_nad).unwrap_or(u64::MAX));
+    }
+    if utilized_collateral_value_nad / effective_debt_nad > u128::from(u64::MAX) / scale {
+        return Ok(u64::MAX);
+    }
+    let health = crate::math::mul_div_u128(utilized_collateral_value_nad, scale, effective_debt_nad)?;
     Ok(u64::try_from(health).unwrap_or(u64::MAX))
 }
 

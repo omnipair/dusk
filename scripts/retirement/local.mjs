@@ -199,7 +199,7 @@ async function main() {
     // window before begin can move claimant custody.
     const committed = Buffer.from(check.frozenState.manifest_sha256).toString('hex');
     if (committed !== manifest.onChainManifestSha256) {
-      await send('commit reviewed manifest digest', [retirementInstruction(check.idl, 'commit_legacy_manifest', { manifest_sha256: [...Buffer.from(manifest.onChainManifestSha256, 'hex')] }, {})]);
+      await send('commit reviewed manifest digest', [retirementInstruction(check.idl, 'commit_legacy_manifest', { args: beginArgs(manifest) }, {})]);
       console.log(JSON.stringify({ committed: manifest.onChainManifestSha256, next: 'rerun after the one-day manifest review window' })); return;
     }
     const ready = BigInt(check.frozenState.manifest_committed_slot.toString()) + 432_000n;

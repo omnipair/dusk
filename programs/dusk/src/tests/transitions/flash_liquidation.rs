@@ -591,6 +591,13 @@ fn external_write_off_gap_earns_no_bonus_and_quotes_from_the_published_point() {
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
         let mut market = active_concentrated_hlp_market();
         let mut position = seeded_position(&mut market, asset, 100_000, 50_000);
+        // A prior funding shortfall remains eligible for recovery. Move vault
+        // shares to ordinary srLP without changing either market-wide supply.
+        let target = asset.opposite();
+        let vault = if target == MarketAsset::Base { &mut market.base_hlp_vault } else { &mut market.quote_hlp_vault };
+        vault.srlp_shares -= vault.srlp_shares / 100;
+        let gap_before = crate::transitions::liquidity::hlp_recovery_gaps(&market).unwrap()[target.code() as usize];
+        assert!(gap_before > 0);
         let fee = LeverageCollateralFee::default();
         let q = market.quote_flash_liquidation(&LiquidationPositionRef::Leverage(&position), asset, 0, true,
             fee, fee, fee, 0, 1).unwrap();
@@ -600,6 +607,8 @@ fn external_write_off_gap_earns_no_bonus_and_quotes_from_the_published_point() {
         // The vault borrowing the written-off asset lost srLP claim, not debt.
         let vault = if asset == MarketAsset::Base { market.quote_hlp_vault } else { market.base_hlp_vault };
         assert!(vault.write_off_recovery_exempt > 0, "{asset:?}");
+        let gap_after = crate::transitions::liquidity::hlp_recovery_gaps(&market).unwrap()[target.code() as usize];
+        assert_eq!(vault.write_off_recovery_exempt, gap_after - gap_before);
         // Until a rebuild, quotes start from the published point.
         let published = market.current_concentrated_spot_price_nad().unwrap();
         let quote = market.quote_leverage_swap(MarketAsset::Base, 1_000, 1).unwrap();
@@ -637,4 +646,34 @@ fn flash_collateral_debit_rounds_up_by_at_most_one_atom() {
             }
         }
     }
+}
+
+#[test]
+fn flash_collateral_quotes_at_low_prices_round_only_the_final_raw_atom() {
+    let market = test_market(1_000_000, 1_000_000);
+    for asset in [MarketAsset::Base, MarketAsset::Quote] {
+        let mut market = market.clone();
+        market.base_side.asset_decimals = crate::constants::MIN_AMOUNT_DECIMALS;
+        market.quote_side.asset_decimals = crate::constants::MIN_AMOUNT_DECIMALS;
+        let price = NAD / 10;
+        let debit = market.flash_collateral_debit_at_price(asset, 1, 0, 100, LeverageCollateralFee::default(), price).unwrap();
+        assert_eq!(debit, 11);
+    }
+}
+
+#[test]
+fn same_slot_hlp_quote_uses_published_price_after_bucket_release() {
+    let mut market = active_concentrated_hlp_market();
+    let initial_gap = crate::transitions::liquidity::hlp_recovery_gaps(&market).unwrap();
+    market.credit_protected_recenter_reserve(MarketAsset::Base, 25_000).unwrap();
+    assert!(market.amm.bucket_price_anchor);
+    assert_eq!(crate::transitions::liquidity::hlp_recovery_gaps(&market).unwrap(), initial_gap);
+    market.release_protected_recenter_reserves().unwrap();
+    assert_eq!(market.base_side.reserves.protected_recenter_reserve, 0);
+    let published = market.current_concentrated_spot_price_nad().unwrap().unwrap();
+    let quote = market.quote_leverage_swap(MarketAsset::Base, 1_000, 1).unwrap();
+    assert_eq!(quote.start_price_nad, published);
+    market.amm.bucket_price_anchor = false;
+    let without_anchor = market.quote_leverage_swap(MarketAsset::Base, 1_000, 1).unwrap();
+    assert_ne!(without_anchor.start_price_nad, published);
 }

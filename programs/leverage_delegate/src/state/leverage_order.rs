@@ -33,9 +33,8 @@ pub struct LeverageOrder {
     /// Executed collateral-sale value in debt tokens, before debt repayment.
     pub staged_execution_value: u64,
     pub bump: u8,
-    /// Slot of the owner's latest create or update. Execution requires it to
-    /// be no earlier than the Dusk delegation's `granted_slot`.
-    pub authorized_slot: u64,
+    /// Position grant generation signed by the owner.
+    pub grant_generation: u64,
 }
 
 impl LeverageOrder {
@@ -53,9 +52,9 @@ impl LeverageOrder {
 
     /// Reject an order authorized under an earlier delegation grant.
     pub fn assert_current_grant(&self, delegation: &dusk::state::LeverageDelegation) -> Result<()> {
-        require_gte!(
-            self.authorized_slot,
-            delegation.granted_slot,
+        require_eq!(
+            self.grant_generation,
+            delegation.grant_generation,
             crate::errors::LeverageDelegateError::InvalidOrder
         );
         Ok(())

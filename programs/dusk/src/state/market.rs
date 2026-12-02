@@ -249,7 +249,7 @@ pub struct TrancheIncome {
     pub swap_remainder: u64,
     pub interest_remainder: u64,
     pub seed_swap_amount: u64,
-    pub seed_interest_amount: u64,
+    pub seed_interest_amount: u128,
     pub seed_swap_checkpoint: u128,
     pub seed_interest_checkpoint: u128,
     pub seed_swap_remainder: u64,
@@ -266,6 +266,9 @@ pub struct TrancheIncome {
 /// `C + D + I + Δ = curve_reserve + Q + Pu`.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
 pub struct InterestLedger {
+    /// Cumulative protocol interest per concurrently outstanding debt share.
+    pub protocol_borrow_index_q64: u128,
+    pub protocol_index_fraction_q64: u64,
     /// Public fixed and isolated interest outstanding (debt minus principal,
     /// clamped as in `public_unpaid_interest`) as last recognized.
     pub public_recognized: u128,
@@ -391,6 +394,8 @@ pub struct AmmState {
     /// Fresh protected-profit target that arms retained surcharge routing.
     /// This is a principal-budget target, never a cap on trader fees.
     pub retention_required_nad: u128,
+    /// A retained-reserve movement awaits an integrated curve rebuild.
+    pub bucket_price_anchor: bool,
     /// Hysteresis threshold below which retention remains armed.
     pub retention_stop_nad: u128,
     /// Maximum protected principal one controller target may request/spend.
@@ -424,6 +429,7 @@ pub struct AmmState {
 impl Default for AmmState {
     fn default() -> Self {
         Self {
+            bucket_price_anchor: false,
             initialized: false,
             concentration_ramp: Default::default(),
             concentrated_curve_cache: ConcentratedCurveCache::default(),
@@ -551,8 +557,19 @@ pub struct Debt {
     pub leverage_quote_collateral: u64,
 }
 
+/// Junior coverage vests linearly. Receipts during an active window queue for the next window.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
+pub struct JuniorCoverageStream {
+    pub start_slot: u64,
+    pub duration: u64,
+    pub amount: u64,
+    pub released: u64,
+    pub queued: u64,
+}
+
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]
 pub struct Fees {
+    pub coverage_stream: JuniorCoverageStream,
     pub junior: TrancheIncome,
     pub ledger: InterestLedger,
     pub swap_fee_growth_index_q64: u128,
@@ -576,6 +593,12 @@ pub struct Fees {
     /// Booked protocol interest revenue. Its atoms sit in the reserve vault
     /// outside `cash_reserve`.
     pub interest_protocol_fee_liability: u64,
+    pub interest_buyback_remainder_bps: u16,
+    pub swap_buyback_remainder_bps: u16,
+    pub liquidation_protocol_remainder_bps: u16,
+    /// Public senior interest first splits between vault-held and ordinary shares, then between vaults.
+    pub hlp_interest_fraction_q64: u64,
+    pub base_hlp_interest_fraction_q64: u64,
     pub interest_buyback_fee_liability: u64,
     pub referral_interest_liability: u64,
     pub fee_swap_auction: ProtocolAuctionState,
@@ -658,11 +681,6 @@ pub struct HlpVault {
     /// recovery that unfreezes the vault publishes it to the holders.
     pub held_base_interest: u64,
     pub held_quote_interest: u64,
-    /// Sub-atom public interest owed to this vault's srLP, per asset,
-    /// carried between accruals so per-slot recognition cannot floor the
-    /// vault's pro-rata share into ordinary srLP.
-    pub base_public_interest_remainder_q64: u64,
-    pub quote_public_interest_remainder_q64: u64,
     /// Funding gap, in borrowed atoms, opened by an external write-off that
     /// did not rebuild this vault. It earns no swap recovery bonus; the next
     /// swap that rebuilds the vault clears it.

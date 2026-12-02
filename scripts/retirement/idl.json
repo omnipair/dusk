@@ -699,12 +699,11 @@
       ],
       "args": [
         {
-          "name": "manifest_sha256",
+          "name": "args",
           "type": {
-            "array": [
-              "u8",
-              32
-            ]
+            "defined": {
+              "name": "BeginLegacyRetirementArgs"
+            }
           }
         }
       ]
@@ -1226,10 +1225,7 @@
                 ]
               }
             ]
-          },
-          "relations": [
-            "market"
-          ]
+          }
         },
         {
           "name": "event_authority",

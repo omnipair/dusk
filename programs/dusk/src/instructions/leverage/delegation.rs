@@ -43,6 +43,7 @@ pub struct CreateLeverageDelegation<'info> {
     pub market: Box<Account<'info, Market>>,
 
     #[account(
+        mut,
         seeds = [
             LEVERAGE_POSITION_SEED_PREFIX,
             market.key().as_ref(),
@@ -91,6 +92,7 @@ pub struct UpdateLeverageDelegation<'info> {
     pub market: Box<Account<'info, Market>>,
 
     #[account(
+        mut,
         seeds = [
             LEVERAGE_POSITION_SEED_PREFIX,
             market.key().as_ref(),
@@ -180,7 +182,7 @@ impl<'info> CreateLeverageDelegation<'info> {
             ctx.bumps.leverage_delegation,
         );
         delegation.open_curve_revision = leverage_position.open_curve_revision;
-        delegation.granted_slot = Clock::get()?.slot;
+        delegation.grant_generation = leverage_position.advance_grant_generation()?;
 
         emit_cpi!(LeverageDelegationUpdated {
             market: market_key,
@@ -230,7 +232,7 @@ impl<'info> UpdateLeverageDelegation<'info> {
 
         delegation.update(args.delegated_program, args.approved_actions);
         delegation.open_curve_revision = leverage_position.open_curve_revision;
-        delegation.granted_slot = Clock::get()?.slot;
+        delegation.grant_generation = leverage_position.advance_grant_generation()?;
 
         emit_cpi!(LeverageDelegationUpdated {
             market: market_key,

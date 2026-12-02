@@ -2936,6 +2936,13 @@
             "type": "u128"
           },
           {
+            "name": "bucket_price_anchor",
+            "docs": [
+              "A retained-reserve movement awaits an integrated curve rebuild."
+            ],
+            "type": "bool"
+          },
+          {
             "name": "retention_stop_nad",
             "docs": [
               "Hysteresis threshold below which retention remains armed."
@@ -3105,6 +3112,40 @@
               "Original quote borrowed by this position that has not been repaid or written off."
             ],
             "type": "u64"
+          },
+          {
+            "name": "principal_basis",
+            "docs": [
+              "Principal and share basis immediately after the last borrow, per asset."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          },
+          {
+            "name": "share_basis",
+            "type": {
+              "array": [
+                "u128",
+                2
+              ]
+            }
+          },
+          {
+            "name": "referral_debt_basis",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "ReferralDebtBasis"
+                  }
+                },
+                2
+              ]
+            }
           },
           {
             "name": "active_liquidation_session",
@@ -3738,6 +3779,14 @@
         "kind": "struct",
         "fields": [
           {
+            "name": "coverage_stream",
+            "type": {
+              "defined": {
+                "name": "JuniorCoverageStream"
+              }
+            }
+          },
+          {
             "name": "junior",
             "type": {
               "defined": {
@@ -3812,6 +3861,29 @@
               "Booked protocol interest revenue. Its atoms sit in the reserve vault",
               "outside `cash_reserve`."
             ],
+            "type": "u64"
+          },
+          {
+            "name": "interest_buyback_remainder_bps",
+            "type": "u16"
+          },
+          {
+            "name": "swap_buyback_remainder_bps",
+            "type": "u16"
+          },
+          {
+            "name": "liquidation_protocol_remainder_bps",
+            "type": "u16"
+          },
+          {
+            "name": "hlp_interest_fraction_q64",
+            "docs": [
+              "Public senior interest first splits between vault-held and ordinary shares, then between vaults."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "base_hlp_interest_fraction_q64",
             "type": "u64"
           },
           {
@@ -4193,19 +4265,6 @@
             "type": "u64"
           },
           {
-            "name": "base_public_interest_remainder_q64",
-            "docs": [
-              "Sub-atom public interest owed to this vault's srLP, per asset,",
-              "carried between accruals so per-slot recognition cannot floor the",
-              "vault's pro-rata share into ordinary srLP."
-            ],
-            "type": "u64"
-          },
-          {
-            "name": "quote_public_interest_remainder_q64",
-            "type": "u64"
-          },
-          {
             "name": "write_off_recovery_exempt",
             "docs": [
               "Funding gap, in borrowed atoms, opened by an external write-off that",
@@ -4240,6 +4299,17 @@
       "type": {
         "kind": "struct",
         "fields": [
+          {
+            "name": "protocol_borrow_index_q64",
+            "docs": [
+              "Cumulative protocol interest per concurrently outstanding debt share."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "protocol_index_fraction_q64",
+            "type": "u64"
+          },
           {
             "name": "public_recognized",
             "docs": [
@@ -4313,6 +4383,37 @@
       }
     },
     {
+      "name": "JuniorCoverageStream",
+      "docs": [
+        "Junior coverage vests linearly. Receipts during an active window queue for the next window."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "start_slot",
+            "type": "u64"
+          },
+          {
+            "name": "duration",
+            "type": "u64"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "released",
+            "type": "u64"
+          },
+          {
+            "name": "queued",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
       "name": "JuniorExitConfig",
       "type": {
         "kind": "struct",
@@ -4370,11 +4471,9 @@
             "type": "u8"
           },
           {
-            "name": "granted_slot",
+            "name": "grant_generation",
             "docs": [
-              "Slot of the latest owner grant (create or update). A delegated program",
-              "must reject instructions authorized before this slot, so re-granting",
-              "after a revoke or close never revives an order from an earlier grant."
+              "Position grant generation at owner authorization."
             ],
             "type": "u64"
           }
@@ -4682,10 +4781,9 @@
             "type": "u8"
           },
           {
-            "name": "authorized_slot",
+            "name": "grant_generation",
             "docs": [
-              "Slot of the owner's latest create or update. Execution requires it to",
-              "be no earlier than the Dusk delegation's `granted_slot`."
+              "Position grant generation signed by the owner."
             ],
             "type": "u64"
           }
@@ -4783,6 +4881,21 @@
               "a new revision even if it reopens in the same slot."
             ],
             "type": "u64"
+          },
+          {
+            "name": "grant_generation",
+            "docs": [
+              "Owner grant counter for this position incarnation."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "referral_debt_basis",
+            "type": {
+              "defined": {
+                "name": "ReferralDebtBasis"
+              }
+            }
           },
           {
             "name": "active_liquidation_session",
@@ -5729,12 +5842,51 @@
             "type": "u8"
           },
           {
-            "name": "share_remainder_bps",
+            "name": "pending_commission",
+            "type": {
+              "defined": {
+                "name": "ReferralCommissionCarry"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "ReferralCommissionCarry",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "whole_atoms",
+            "type": "u128"
+          },
+          {
+            "name": "fractional_units",
             "docs": [
-              "Sub-atom referral share carried between payments, in units of",
-              "1/10,000 atom, so splitting a repayment cannot floor it away."
+              "Sub-atom numerator with denominator 10,000 times 2^64."
             ],
-            "type": "u16"
+            "type": "u128"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ReferralDebtBasis",
+      "docs": [
+        "The accrued protocol component of one position's debt shares. The extra",
+        "numerator units preserve earlier accrual exactly when new shares dilute it."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "index_q64",
+            "type": "u128"
+          },
+          {
+            "name": "extra",
+            "type": "u128"
           }
         ]
       }
@@ -6117,7 +6269,7 @@
           },
           {
             "name": "seed_interest_amount",
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "seed_swap_checkpoint",

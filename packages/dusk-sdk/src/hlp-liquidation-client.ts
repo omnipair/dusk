@@ -109,7 +109,7 @@ export class DuskHlpLiquidations {
   async preview(params: HlpRecoveryParams): Promise<HlpFlashQuote> {
     const r = await this.resolve(params);
     const instruction = await this.write.instruction("previewHlpFlash", [r.target], {
-      accounts: { market: r.market, futarchyAuthority: r.futarchyAuthority, targetMint: r.collateral.assetMint, borrowedMint: r.debt.assetMint },
+      accounts: { market: r.market, futarchyAuthority: r.futarchyAuthority, targetHlpMint: r.collateral.hlpMint, targetMint: r.collateral.assetMint, borrowedMint: r.debt.assetMint },
     });
     return this.program.coder.types.decode("hlpFlashQuote", previewReturnDataBytes(await this.get.simulateReturnData(instruction))) as HlpFlashQuote;
   }

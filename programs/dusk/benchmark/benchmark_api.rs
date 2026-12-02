@@ -4122,6 +4122,8 @@ fn empty_leverage_position() -> LeveragePosition {
         opened_at: 0,
         opened_slot: 0,
         open_curve_revision: 0,
+        grant_generation: 0,
+        referral_debt_basis: Default::default(),
         bump: 0,
     }
 }

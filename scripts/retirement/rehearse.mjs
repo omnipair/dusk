@@ -230,10 +230,9 @@ send(svm, [instruction('abort_stale_legacy_freeze', {}, { authority, market, fro
 const delayed = svm.getClock(); delayed.slot += 10_000n; delayed.unixTimestamp += 4000n;
 svm.warpToSlot(delayed.slot); svm.setClock(delayed);
 checks.push({ label: 'review delay leaves frozen receipt bytes and interest cutoff unchanged', passed: true });
-const manifestDigest = [...createHash('sha256').update(coder.instruction.encode('begin_legacy_retirement', { args }).subarray(8)).digest()];
-const commitManifest = digest => instruction('commit_legacy_manifest', { manifest_sha256: digest }, { authority, frozen, retirement: state, program_data: key(scope.programData) });
+const commitManifest = () => instruction('commit_legacy_manifest', { args }, { authority, frozen, retirement: state, program_data: key(scope.programData) });
 send(svm, [begin()], 'begin before any manifest commitment', 'Evidence');
-send(svm, [commitManifest(manifestDigest)], 'publish the reviewed manifest digest before custody moves');
+send(svm, [commitManifest()], 'publish the reviewed payout table before custody moves');
 send(svm, [begin()], 'begin inside the manifest review window', 'Evidence');
 const reviewed = svm.getClock(); reviewed.slot += 432_000n; reviewed.unixTimestamp += 172_800n;
 svm.warpToSlot(reviewed.slot); svm.setClock(reviewed);

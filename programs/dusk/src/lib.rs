@@ -764,8 +764,8 @@ pub mod dusk {
     pub fn abort_stale_legacy_freeze(ctx: Context<AbortStaleLegacyFreeze>) -> Result<()> {
         retirement::handle_abort_stale_freeze(ctx)
     }
-    pub fn commit_legacy_manifest(ctx: Context<CommitLegacyManifest>, manifest_sha256: [u8; 32]) -> Result<()> {
-        retirement::handle_commit_manifest(ctx, manifest_sha256)
+    pub fn commit_legacy_manifest(ctx: Context<CommitLegacyManifest>, args: BeginLegacyRetirementArgs) -> Result<()> {
+        retirement::handle_commit_manifest(ctx, args)
     }
     pub fn begin_legacy_retirement<'info>(
         ctx: Context<'_, '_, '_, 'info, BeginLegacyRetirement<'info>>,

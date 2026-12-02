@@ -93,26 +93,6 @@ impl TrancheCapital {
     }
 
     /// Shift an existing senior claim to junior without moving either asset.
-    /// User entry into junior capital. Receipts are priced like `enter`, then
-    /// `JUNIOR_ENTRY_FEE_BPS` (rounded up) is withheld: the entrant's full
-    /// reserve shares back fewer receipts, so the fee accrues to incumbent
-    /// receipts. The first entrant of a generation pays nothing because
-    /// there is no incumbent. Returns `(receipts, fee_receipts)`.
-    pub fn enter_with_fee(&mut self, reserve_shares: u64, total_reserve_shares: u64) -> Result<(u64, u64)> {
-        let incumbents = self.junior_receipt_supply > 0;
-        let gross = self.enter(reserve_shares, total_reserve_shares)?;
-        if !incumbents {
-            return Ok((gross, 0));
-        }
-        let fee =
-            u64::try_from((u128::from(gross) * u128::from(crate::constants::JUNIOR_ENTRY_FEE_BPS)).div_ceil(10_000))
-                .map_err(|_| ErrorCode::MarketMathOverflow)?;
-        let receipts = gross - fee;
-        require!(receipts > 0, ErrorCode::AmountZero);
-        self.junior_receipt_supply -= fee;
-        Ok((receipts, fee))
-    }
-
     /// The instruction must burn exactly `reserve_shares` senior tokens and
     /// mint the returned number of current-generation junior tokens.
     pub fn enter(&mut self, reserve_shares: u64, total_reserve_shares: u64) -> Result<u64> {

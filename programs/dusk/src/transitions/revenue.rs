@@ -82,12 +82,8 @@ impl Fees {
         referral: u64,
     ) -> Result<()> {
         require_gte!(protocol, referral, ErrorCode::FeeMathOverflow);
-        let (fee, buyback) = split_protocol_auction_fee_balanced(
-            protocol - referral,
-            &split,
-            self.interest_protocol_fee_liability,
-            self.interest_buyback_fee_liability,
-        )?;
+        let (fee, buyback) =
+            split_protocol_auction_fee(protocol - referral, &split, &mut self.interest_buyback_remainder_bps)?;
         self.referral_interest_liability = self
             .referral_interest_liability
             .checked_add(referral)
@@ -185,34 +181,18 @@ impl Fees {
     }
 }
 
-/// Split one protocol credit between the fee and buyback auction lanes.
-/// The exact buyback share is rarely a whole atom. Flooring every event
-/// would let callers starve the buyback lane by fragmenting revenue, so the
-/// sub-atom remainder goes to whichever lane is below its configured share
-/// of the combined pending liabilities after this credit. Repeated small
-/// credits therefore converge on the configured split without stored carry.
-pub(crate) fn split_protocol_auction_fee_balanced(
+/// Carry the fractional buyback entitlement across credits, independently of auction settlement.
+pub(crate) fn split_protocol_auction_fee(
     protocol_fee: u64,
     split: &ProtocolAuctionSplit,
-    fee_liability: u64,
-    buyback_liability: u64,
+    remainder_bps: &mut u16,
 ) -> Result<(u64, u64)> {
     require!(split.is_valid(), ErrorCode::InvalidDistribution);
     let denominator = u128::from(BPS_DENOMINATOR);
-    let exact = u128::from(protocol_fee) * u128::from(split.buyback_auction_bps);
-    let mut buyback_amount = exact / denominator;
-    if exact % denominator != 0 {
-        let total_after = u128::from(fee_liability) + u128::from(buyback_liability) + u128::from(protocol_fee);
-        let buyback_after = u128::from(buyback_liability) + buyback_amount;
-        if buyback_after * denominator < total_after * u128::from(split.buyback_auction_bps) {
-            buyback_amount += 1;
-        }
-    }
-    let buyback_amount = u64::try_from(buyback_amount).map_err(|_| ErrorCode::MarketMathOverflow)?;
-    let fee_amount = protocol_fee
-        .checked_sub(buyback_amount)
-        .ok_or(ErrorCode::MarketMathOverflow)?;
-    Ok((fee_amount, buyback_amount))
+    let scaled = u128::from(protocol_fee) * u128::from(split.buyback_auction_bps) + u128::from(*remainder_bps);
+    let buyback = (scaled / denominator) as u64;
+    *remainder_bps = (scaled % denominator) as u16;
+    Ok((protocol_fee - buyback, buyback))
 }
 
 #[cfg(test)]

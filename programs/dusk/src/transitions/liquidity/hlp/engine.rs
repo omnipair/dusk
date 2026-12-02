@@ -2682,11 +2682,10 @@ fn hlp_underlying_for_srlp(market: &Market, asset: MarketAsset, srlp_amount: u64
     )
 }
 
-/// Records the funding gap a write-off just opened on each active vault that
-/// this operation does not rebuild, so the next swap pays no recovery bonus
-/// for it.
-pub(crate) fn exempt_write_off_recovery_gaps(market: &mut Market) -> Result<()> {
-    for target in [MarketAsset::Base, MarketAsset::Quote] {
+/// Debt above each active vault’s claim, in borrowed-token atoms.
+pub(crate) fn hlp_recovery_gaps(market: &Market) -> Result<[u64; 2]> {
+    let mut gaps = [0; 2];
+    for (index, target) in [MarketAsset::Base, MarketAsset::Quote].into_iter().enumerate() {
         let vault = match target {
             MarketAsset::Base => market.base_hlp_vault,
             MarketAsset::Quote => market.quote_hlp_vault,
@@ -2701,14 +2700,9 @@ pub(crate) fn exempt_write_off_recovery_gaps(market: &mut Market) -> Result<()> 
             market.debt.borrow_index(borrowed),
         )?)
         .map_err(|_| ErrorCode::DebtMathOverflow)?;
-        let gap = debt.saturating_sub(claim);
-        let vault = match target {
-            MarketAsset::Base => &mut market.base_hlp_vault,
-            MarketAsset::Quote => &mut market.quote_hlp_vault,
-        };
-        vault.write_off_recovery_exempt = vault.write_off_recovery_exempt.max(gap);
+        gaps[index] = debt.saturating_sub(claim);
     }
-    Ok(())
+    Ok(gaps)
 }
 
 pub(super) fn hlp_full_underlying_amount(market: &Market, target: MarketAsset, asset: MarketAsset) -> Result<u64> {

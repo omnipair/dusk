@@ -32,8 +32,7 @@ catalog and program together.
    underlying vault balances. Receipt balances must reconcile to every mint's
    supply, including protocol custody. Ownership and interest cutoff therefore
    survive later receipt burns, account housekeeping and review delays.
-2. **Commit the manifest.** `commit_legacy_manifest` publishes the digest of
-   the exact begin arguments. Begin accepts only those arguments, and only
+2. **Commit the manifest.** `commit_legacy_manifest` publishes the exact begin arguments as transaction data and stores their digest. Begin accepts only those arguments, and only
    after a one-day review window, so the payout table is public and can be
    replaced before any claimant custody moves.
 3. **Begin funded settlement.** After reviewing the frozen old-binary quote,

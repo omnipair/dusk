@@ -1138,13 +1138,19 @@ fn minimum_liquidity_reset_returns_the_recenter_bucket_to_cash() {
 }
 
 #[test]
-fn the_recenter_bucket_never_exceeds_the_live_reserve() {
+fn new_retention_is_capped_at_the_live_reserve() {
     let mut market = market_with_liquidity(concentrated_config());
     let live = u64::try_from(market.quote_side.reserves.live_reserve).unwrap();
     let cash = market.quote_side.reserves.cash_reserve;
     market.credit_protected_recenter_reserve(MarketAsset::Quote, live + 7).unwrap();
     assert_eq!(market.quote_side.reserves.protected_recenter_reserve, live);
     assert_eq!(market.quote_side.reserves.cash_reserve, cash + 7);
+    // A later reserve decline leaves existing custody in place. The next
+    // fee goes entirely to cash while the bucket exceeds the live reserve.
+    market.quote_side.debit_reserve(20, true).unwrap();
+    market.credit_protected_recenter_reserve(MarketAsset::Quote, 3).unwrap();
+    assert_eq!(market.quote_side.reserves.protected_recenter_reserve, live);
+    assert_eq!(market.quote_side.reserves.cash_reserve, cash + 7 - 20 + 3);
 }
 
 #[test]

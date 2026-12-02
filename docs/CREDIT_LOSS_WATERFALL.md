@@ -10,14 +10,14 @@ own accounting.
 There is no standalone insurance fund, insurance token vault, coverage percentage,
 daily draw budget, funding target/taper, or donation/fortify instruction. Market
 creation and liquidation builders do not derive or accept insurance accounts.
-The market account uses layout 13; the parameter ABI has seven families and no
+The market account uses layout 23; the parameter ABI has seven families and no
 insurance update variant.
 
-Entering existing junior capital charges a fixed **50 bps**, rounded up, in
-receipt units: the entrant's senior shares back fewer receipts and the
-difference stays with incumbent receipts. Liquidation coverage is credited to
-junior as a lump sum, so the fee keeps a just-in-time entrant from taking that
-revenue for free. The first entrant of a generation pays nothing.
+Junior entry mints receipts at the current exchange rate. Liquidation coverage
+is backed when received and vests to junior holders over the minimum exit-notice
+period. Payments received during a running window vest in the next window.
+Archival settles remaining coverage to the outgoing generation. When the generation
+has no backing, new coverage accrues to the rebuild seed.
 
 Each fresh junior exit request charges a fixed **50 bps** in receipt units.
 Cancellation is allowed during notice and returns the remaining receipts to
@@ -33,13 +33,11 @@ stay in supply until `initialize_junior` archives the generation, and
 Converting them earlier could empty a wiped generation's supply, after which it
 could no longer be archived and new junior capital would join it.
 
-A generation that losses have left with only dust backing can be archived too.
-At most `JUNIOR_ARCHIVE_DUST_RESERVE_SHARES` (1,000) reserve shares may remain;
-`initialize_junior` moves them into forfeited srLP principal, where they keep
-backing every srLP share but earn no yield, and then archives the generation.
-The old holders' loss from this settlement is bounded by that dust. A
-generation with more backing cannot be archived until its holders exit, since
-new entry against near-zero backing would mint receipts out of proportion.
+A generation may also roll over when backing has fallen to at most one reserve
+share per 1,000 outstanding receipts and at most 1,000 reserve shares total.
+The program redeems those shares through the normal reserve withdrawal formula.
+Both assets must have enough cash. The claimable amounts enter the old cohort's
+final swap-fee indexes before archival, preserving holders' pro-rata claims.
 
 Borrower and leverage liquidations charge a fixed **300 bps** of net debt repaid, capped by recovered
 surplus so the charge cannot create additional bad debt. The existing protocol

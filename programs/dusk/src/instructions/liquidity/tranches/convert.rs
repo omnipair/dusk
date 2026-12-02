@@ -174,8 +174,7 @@ impl<'info> ConvertTranche<'info> {
             } => {
                 require_gte!(a.owner_senior.amount, senior_amount, ErrorCode::InsufficientBalance);
                 let supply = a.market.base_side.shares.srlp_supply;
-                let (junior_amount, junior_fee) = a.market.tranches.enter_with_fee(senior_amount, supply)?;
-                receipt.junior_fee = junior_fee;
+                let junior_amount = a.market.tranches.enter(senior_amount, supply)?;
                 require_gte!(junior_amount, minimum_junior, ErrorCode::InsufficientOutputAmount);
                 token_burn(
                     a.owner.to_account_info(),

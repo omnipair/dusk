@@ -147,16 +147,16 @@ pub fn handle_freeze<'info>(ctx: Context<'_, '_, '_, 'info, FreezeLegacyMarket<'
     Ok(())
 }
 
-/// Publish the digest of the payout manifest computed from this freeze. The
+/// Publish the payout arguments in the transaction and store their digest. The
 /// begin instruction accepts only these exact arguments, and only after
 /// `MANIFEST_REVIEW_SLOTS`, so a mistaken or altered payout table is visible
 /// on-chain and can be replaced before claimant custody moves.
-pub fn handle_commit_manifest(ctx: Context<CommitLegacyManifest>, manifest_sha256: [u8; 32]) -> Result<()> {
+pub fn handle_commit_manifest(ctx: Context<CommitLegacyManifest>, args: BeginLegacyRetirementArgs) -> Result<()> {
     require!(
         ctx.accounts.retirement.owner == &system_program::ID && ctx.accounts.retirement.data_is_empty(),
         RetirementError::Repeated
     );
-    require!(manifest_sha256 != [0; 32], RetirementError::Evidence);
+    let manifest_sha256 = hash(&args.try_to_vec()?).to_bytes();
     let slot = Clock::get()?.slot;
     let frozen = &mut ctx.accounts.frozen;
     frozen.manifest_sha256 = manifest_sha256;

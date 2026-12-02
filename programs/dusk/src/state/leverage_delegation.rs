@@ -13,10 +13,8 @@ pub struct LeverageDelegation {
     pub approved_actions: u32,
     pub open_curve_revision: u64,
     pub bump: u8,
-    /// Slot of the latest owner grant (create or update). A delegated program
-    /// must reject instructions authorized before this slot, so re-granting
-    /// after a revoke or close never revives an order from an earlier grant.
-    pub granted_slot: u64,
+    /// Position grant generation at owner authorization.
+    pub grant_generation: u64,
 }
 
 impl LeverageDelegation {

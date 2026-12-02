@@ -152,6 +152,7 @@ impl<'info> Repay<'info> {
                 )?
                 .cash_repaid;
 
+            let shares_before = accounts.borrow_position.debt_shares(repay_asset);
             let debt_receipt = accounts.market.repay_with_finalization_and_fee(
                 &mut accounts.borrow_position,
                 repay_asset,
@@ -190,6 +191,14 @@ impl<'info> Repay<'info> {
                 .checked_sub(reserve_balance_before)
                 .ok_or(ErrorCode::MarketMathOverflow)?;
             require_eq!(measured_repay_credit, repay_credit, ErrorCode::BrokenInvariant);
+            let burned = shares_before
+                .checked_sub(accounts.borrow_position.debt_shares(repay_asset))
+                .ok_or(ErrorCode::DebtMathOverflow)?;
+            let earned_protocol_q64 = accounts.borrow_position.referral_debt_basis[repay_asset.code() as usize]
+                .realize(
+                    burned,
+                    accounts.market.side(repay_asset).fees.ledger.protocol_borrow_index_q64,
+                )?;
             let referral_receipt = crate::instructions::leverage::settlement::record_interest_paid(
                 &mut accounts.market,
                 repay_asset,
@@ -201,6 +210,7 @@ impl<'info> Repay<'info> {
                 accounts.referral_accrual.as_deref_mut(),
                 debt_receipt.interest_paid,
                 debt_receipt.protocol_paid,
+                earned_protocol_q64,
             )?;
             accounts.reserve_vault.reload()?;
 

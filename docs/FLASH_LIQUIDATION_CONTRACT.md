@@ -150,7 +150,7 @@ vault's whole remaining balance to the buyer's refund account, including such
 tokens, so nothing stays stranded in the vault. Settlement then closes the
 empty vault and returns its rent to the buyer, and the next session for the
 position recreates it. The vault stays open when its Token-2022 account
-still holds withheld transfer fees, which only the fee authority can harvest,
+still holds withheld transfer fees, which anyone can harvest to a writable mint,
 or when the debt mint has DefaultAccountState, whose issuer could otherwise
 make the recreated vault start frozen and block the next liquidation.
 

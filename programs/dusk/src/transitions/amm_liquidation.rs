@@ -198,10 +198,10 @@ impl Market {
             let allocation = self.liquidation_debt_allocation(position, asset, position.shares(asset))?;
             let repayment = allocation.debt.min(budget);
             let surplus = budget - repayment;
-            let (mut low, mut high) = (0, LiquidationFeeAllocation::quote(repayment, surplus).total);
+            let (mut low, mut high) = (0, self.quote_liquidation_fee(asset, repayment, surplus).total);
             while low < high {
                 let cap = low + (high - low).div_ceil(2);
-                let fee = LiquidationFeeAllocation::quote(repayment, cap);
+                let fee = self.quote_liquidation_fee(asset, repayment, cap);
                 let (junior, revenue) = fee_debits(fee);
                 if u128::from(junior) + u128::from(revenue) <= u128::from(surplus) {
                     low = cap;
@@ -209,7 +209,7 @@ impl Market {
                     high = cap - 1;
                 }
             }
-            (allocation, repayment, LiquidationFeeAllocation::quote(repayment, low))
+            (allocation, repayment, self.quote_liquidation_fee(asset, repayment, low))
         } else {
             let (allocation, fee) = self.quote_emergency_partial_repayment(position, asset, budget)?;
             (allocation, allocation.debt, fee)
@@ -304,7 +304,7 @@ impl Market {
         while low < high {
             let shares = low + (high - low).div_ceil(2);
             let allocation = self.liquidation_debt_allocation(position, asset, shares)?;
-            let fee = LiquidationFeeAllocation::quote(allocation.debt, u64::MAX);
+            let fee = self.quote_liquidation_fee(asset, allocation.debt, u64::MAX);
             let (junior, revenue) = fee_debits(fee);
             if u128::from(allocation.debt) + u128::from(junior) + u128::from(revenue) <= u128::from(budget) {
                 low = shares;
@@ -314,7 +314,7 @@ impl Market {
         }
         require_gt!(low, 0, ErrorCode::InsufficientAmount);
         let allocation = self.liquidation_debt_allocation(position, asset, low)?;
-        let fee = LiquidationFeeAllocation::quote(allocation.debt, u64::MAX);
+        let fee = self.quote_liquidation_fee(asset, allocation.debt, u64::MAX);
         Ok((allocation, fee))
     }
 

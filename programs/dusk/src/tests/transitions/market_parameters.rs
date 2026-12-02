@@ -193,6 +193,9 @@ fn invariant_market(base_cash: u64, quote_cash: u64) -> Market {
 
 fn borrow_position_for_debt(debt_asset: MarketAsset, collateral_amount: u64) -> BorrowPosition {
     let mut position = BorrowPosition {
+        principal_basis: [0; 2],
+        share_basis: [0; 2],
+        referral_debt_basis: Default::default(),
         active_liquidation_session: Pubkey::default(),
 
         owner: Pubkey::new_unique(),
@@ -257,6 +260,9 @@ fn add_accrued_cash_backed_interest_to_live_reserve(
 fn borrow_preserves_virtual_reserve_as_cash_plus_debt() {
     let mut market = invariant_market(1_000_000, 1_000_000);
     let mut borrow_position = BorrowPosition {
+        principal_basis: [0; 2],
+        share_basis: [0; 2],
+        referral_debt_basis: Default::default(),
         active_liquidation_session: Pubkey::default(),
 
         owner: Pubkey::new_unique(),
@@ -1286,6 +1292,9 @@ fn repay_keeps_interest_cash_in_reserve_without_breaking_virtual_reserve_invaria
     market.debt.fixed_base_principal = 100;
     market.recognize_accrued_interest(MarketAsset::Base).unwrap();
     let mut borrow_position = BorrowPosition {
+        principal_basis: [0; 2],
+        share_basis: [0; 2],
+        referral_debt_basis: Default::default(),
         active_liquidation_session: Pubkey::default(),
 
         owner: Pubkey::new_unique(),

@@ -134,7 +134,7 @@ pub fn accrue_referral_interest_with_protocol<'info>(
     asset_mint: &InterfaceAccount<'info, Mint>,
     interest_paid: u64,
     protocol_interest_revenue: u64,
-    protocol_markup_bps: u16,
+    earned_protocol_q64: u128,
 ) -> Result<ReferralInterestAccrualReceipt> {
     futarchy_authority.validate_referral_interest_share_cap()?;
     if expected_referral_partner == Pubkey::default() {
@@ -162,8 +162,8 @@ pub fn accrue_referral_interest_with_protocol<'info>(
         interest_paid,
         protocol_interest_revenue,
         interest_share_bps,
-        protocol_markup_bps,
-        &mut accrual.share_remainder_bps,
+        earned_protocol_q64,
+        &mut accrual.pending_commission,
     )?;
     if quote.referral_amount > 0 {
         accrual.accrue(quote.referral_amount)?;

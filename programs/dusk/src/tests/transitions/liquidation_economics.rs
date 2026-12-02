@@ -38,7 +38,7 @@ fn publish_audit_fee(m: &mut Market, side: MarketAsset, fee: LiquidationFeeAlloc
     if fee.junior > 0 && m.side(side).fees.junior.initialized {
         m.record_junior_liquidation_credit(side, fee.junior)?;
     }
-    m.side_mut(side).record_liquidation_protocol_credit(fee.protocol, ProtocolAuctionSplit::default())?;
+    m.side_mut(side).fees.credit_protocol_interest_revenue(fee.protocol, ProtocolAuctionSplit::default(), 0)?;
     m.book_protocol_interest(ProtocolAuctionSplit::default())
 }
 

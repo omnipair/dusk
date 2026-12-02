@@ -195,9 +195,8 @@ impl<'info> BeginHlpFlash<'info> {
         a.market.advance_amm_clock(clock.slot)?;
         // Price recovery over live receipts only.
         let live_hlp_supply = a.target_hlp_mint.supply;
-        if live_hlp_supply > 0 {
-            crate::instructions::reconcile_live_hlp_supply(&mut a.market, target, live_hlp_supply, false)?;
-        }
+        require!(live_hlp_supply > 0, ErrorCode::InsufficientLiquidity);
+        crate::instructions::reconcile_live_hlp_supply(&mut a.market, target, live_hlp_supply, false)?;
         let quote = a.market.quote_hlp_flash_recovery(
             target,
             leverage_collateral_fee(&a.target_mint, clock.epoch)?,

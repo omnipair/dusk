@@ -64,3 +64,9 @@ fn health_saturates_for_overcollateralized_positions() {
     assert_eq!(health_bps(u128::MAX, 7).unwrap(), u64::MAX);
     assert_eq!(health_bps(1, 0).unwrap(), u64::MAX);
 }
+
+#[test]
+fn large_balanced_health_keeps_fractional_ratio() {
+    let unit = u128::MAX / 4;
+    assert_eq!(crate::math::health_bps(3 * unit, 2 * unit).unwrap(), 15_000);
+}

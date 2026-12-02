@@ -610,3 +610,22 @@ fn split_child_swaps_still_pay_the_base_fee() {
     // A one-atom swap stays executable inside the half-of-gross budget.
     assert_eq!(fee(1), 0);
 }
+
+#[test]
+fn volatility_fee_rounds_up_on_both_fee_sides_within_the_gross_caps() {
+    let mut config = default_config();
+    config.base_fee_bps = 0;
+    config.divergence_fee_share_cap_bps = 0;
+    let charges = |gross| {
+        let input = quote_dynamic_fee(config, pre(NAD, NAD / 10, 0), path(gross, NAD, NAD, 0, 0)).unwrap();
+        let output = super::super::output_denominated_dynamic_fee(gross, gross, 0, NAD / 10, 0, config).unwrap();
+        [input.volatility_surcharge_amount, output.volatility_surcharge_amount]
+    };
+    assert_eq!(charges(1), [0, 0]);
+    assert_eq!(charges(10), [1, 1]);
+    let bulk = charges(1_000);
+    for side in 0..2 {
+        assert!(bulk[side] > 1);
+        assert!(100 * charges(10)[side] >= bulk[side]);
+    }
+}

@@ -1222,6 +1222,12 @@ impl Market {
             opened_slot,
             bump,
         );
+        position.referral_debt_basis = crate::state::ReferralDebtBasis::default();
+        position.referral_debt_basis.issue(
+            0,
+            debt_shares,
+            self.side(debt_asset).fees.ledger.protocol_borrow_index_q64,
+        )?;
         position.open_curve_revision = self.curve_revision;
         self.retain_leverage_admission(position, collateral_credit, margin_potential_before, true)?;
         let closeout_value =
@@ -1302,6 +1308,11 @@ impl Market {
         let (base_hlp_rebalance, quote_hlp_rebalance) = (finalized.base_rebalance, finalized.quote_rebalance);
         let added_shares = lifecycle.added_debt_shares;
         require!(borrowed_amount == 0 || added_shares > 0, ErrorCode::BrokenInvariant);
+        position.referral_debt_basis.issue(
+            position.debt_shares,
+            added_shares,
+            self.side(debt_asset).fees.ledger.protocol_borrow_index_q64,
+        )?;
         position.debt_shares = position
             .debt_shares
             .checked_add(added_shares)

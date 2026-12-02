@@ -11,8 +11,7 @@ collections with the same source attribution. Typed events and their
 `SwapOrigin`/`DebtSource` discriminants are exported from this package.
 
 TypeScript SDK for Dusk, the Omnipair V2 protocol architecture. This package
-targets Dusk market layout 11, including bounded oracle policies, aggregate leverage exposure and stored
-position margin terms. Regenerate clients and use matching account layouts.
+targets Dusk market layout 23. Decode market accounts with the packaged IDL and check their version against the exported `MARKET_LAYOUT_VERSION`.
 
 ## Bounded oracle markets
 

@@ -73,6 +73,28 @@ pub struct FlashLiquidationAccounts<'info> {
 }
 
 impl FlashLiquidationAccounts<'_> {
+    pub(crate) fn realized_referral_protocol(
+        &mut self,
+        asset: MarketAsset,
+        burned: u128,
+        loss: crate::state::LiquidationLossAllocation,
+    ) -> Result<u128> {
+        let basis = match (&mut self.borrow_position, &mut self.leverage_position) {
+            (Some(p), None) => &mut p.referral_debt_basis[asset.code() as usize],
+            (None, Some(p)) => &mut p.referral_debt_basis,
+            _ => return err!(ErrorCode::InvalidLiquidationSession),
+        };
+        let earned = basis.realize(burned, self.market.side(asset).fees.ledger.protocol_borrow_index_q64)?;
+        if loss.interest_canceled == 0 {
+            return Ok(earned);
+        }
+        crate::math::mul_div_u128(
+            earned,
+            u128::from(loss.interest_paid),
+            u128::from(loss.interest_paid) + u128::from(loss.interest_canceled),
+        )
+    }
+
     pub(super) fn position(&self) -> Result<LiquidationPositionRef<'_>> {
         match (&self.borrow_position, &self.leverage_position) {
             (Some(p), None) => Ok(LiquidationPositionRef::Borrow(p)),
@@ -700,10 +722,9 @@ impl<'info> SettleFlashLiquidation<'info> {
         };
         // New underwriting income follows loss settlement; it cannot fund
         // this liquidation's preexisting coverage budget.
-        a.market.record_junior_liquidation_credit(asset, fee.junior)?;
         a.market
-            .side_mut(asset)
-            .record_liquidation_protocol_credit(fee.protocol, a.futarchy_authority.protocol_auction_split)?;
+            .record_liquidation_fee(asset, fee, a.futarchy_authority.protocol_auction_split)?;
+        let earned_protocol_q64 = a.realized_referral_protocol(asset, allocation.shares, loss)?;
         let referral_receipt = crate::instructions::leverage::settlement::record_interest_paid(
             &mut a.market,
             asset,
@@ -715,6 +736,7 @@ impl<'info> SettleFlashLiquidation<'info> {
             a.referral_accrual.as_deref_mut(),
             loss.interest_paid,
             protocol_paid,
+            earned_protocol_q64,
         )?;
         emit_liquidation_interest(
             a,

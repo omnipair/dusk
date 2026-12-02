@@ -49,6 +49,9 @@ pub struct LeveragePosition {
     /// Market curve revision committed by this opening. A recreated PDA gets
     /// a new revision even if it reopens in the same slot.
     pub open_curve_revision: u64,
+    /// Owner grant counter for this position incarnation.
+    pub grant_generation: u64,
+    pub referral_debt_basis: crate::state::ReferralDebtBasis,
     pub active_liquidation_session: Pubkey,
     pub close_approval: CloseApprovalQuote,
     pub bump: u8,
@@ -90,9 +93,18 @@ impl LeveragePosition {
         self.multiplier_bps = multiplier_bps;
         self.opened_at = opened_at;
         self.opened_slot = opened_slot;
+        self.grant_generation = 0;
         self.active_liquidation_session = Pubkey::default();
         self.close_approval = CloseApprovalQuote::default();
         self.bump = bump;
+    }
+
+    pub(crate) fn advance_grant_generation(&mut self) -> Result<u64> {
+        self.grant_generation = self
+            .grant_generation
+            .checked_add(1)
+            .ok_or(ErrorCode::InvalidLeverageDelegation)?;
+        Ok(self.grant_generation)
     }
 
     pub fn is_initialized(&self) -> bool {

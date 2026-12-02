@@ -109,7 +109,7 @@ Each market records three Token-2022 LP mints:
 - `hLP_base`: one-sided hedged LP shares targeting base exposure.
 - `hLP_quote`: one-sided hedged LP shares targeting quote exposure.
 
-srLP and hLP mints must be fee-free Token-2022 mints with an immutable transfer hook configured to the Dusk program (`TransferHook.authority = None`), mint authority set to the market PDA, and no freeze authority. `initialize_market` creates all three Metaplex records atomically, with the market PDA as update authority. Production builds additionally enforce vanity suffixes: `srLP` for srLP and `hLP` for each hLP mint. Underlying asset mints may be SPL Token or supported Token-2022 mints, including mints with an issuer freeze authority. The accepted issuer-freeze risk is described below; asset Transfer Hook extensions remain rejected.
+srLP and hLP mints must be fee-free Token-2022 mints with an immutable transfer hook configured to the Dusk program (`TransferHook.authority = None`), mint authority set to the market PDA, and no freeze authority. `initialize_market` creates all three Metaplex records atomically, with the market PDA as update authority. Production builds additionally enforce vanity suffixes: `srLP` for srLP and `hLP` for each hLP mint. Underlying asset mints may be SPL Token or supported Token-2022 mints, including mints with an issuer freeze authority. The mint policy below describes issuer-freeze risk. An asset may have a Transfer Hook extension only while its hook program ID is unset.
 
 ### LP mint addresses, names and metadata
 
@@ -143,13 +143,9 @@ Those buckets belong to the holders of record until a recenter deploys them, so 
 
 A governed share of the LP-owned base fee and non-retained dynamic surcharge may compound into ordinary reserve principal. The remainder becomes a non-compounding swap-fee liability held in reserve-vault custody outside executable `cash_reserve`. Borrower interest is credited to holders at accrual through the side's interest ledger and per-lane Q64 indexes, and claims are paid from reserve cash as it allows (see `docs/LP_INTEREST_ACCOUNTING.md`). Senior public interest is split pro rata across ordinary srLP and the two hLP vaults' srLP; hLP funding interest credits ordinary srLP and junior only, with both vaults' srLP excluded from the denominator. The ordinary lane's sub-atom carry is cleared when only `MIN_LIQUIDITY` remains outside junior and the hLP vaults. While recenter protection is being funded, retained dynamic surcharge accumulates in side-specific, non-quoteable protected reserves. A funded recenter deploys those atoms once; ordinary srLP withdrawals cannot claim them. `YieldAccount` stores its LP mint, owner checkpoints, Q64 remainders, accrued revenue, and an optional external revenue recipient for treasury or protocol-owned liquidity flows.
 
-Token-2022 does not invoke transfer hooks for arbitrary `Burn`. An untracked
-direct srLP burn is therefore an intentional, irreversible donation: Dusk's
-internal srLP denominator does not shrink, the burned share's future yield is
-not redistributed, and the destroyed balance cannot authorize principal
-withdrawal. There is no parameter-voting burn or matching remint path.
+A direct Token-2022 burn bypasses the receipt transfer hook. On srLP add or remove, Dusk compares the live mint supply with its ledger and records forfeited units. Those units continue to back principal and leave the eligible yield supply when reconciled. On hLP reconciliation, the vault records forfeited units separately from live holders. The final exit pays the live holders their proportional principal and books the forfeited share as protocol revenue. If all hLP receipts were burned, anyone can use the orphan close to unwind the vault.
 
-A partial direct hLP burn is recognized lazily on the next deposit or withdrawal for that hLP side. Dusk first checkpoints nested srLP growth against the old stored supply, then replaces the stored hLP supply with the smaller nonzero live mint supply before pricing the operation. Burned hLP principal is donated to the remaining holders; historical nested yield attributable to the burned balance remains stranded, while future nested yield uses the reconciled live supply. If every hLP atom is burned directly, no holder remains to authorize the normal final exit, and later hLP deposits reject until the side is recovered. Anyone can recover it with `withdraw_single_sided` for the whole stored hLP supply and a zero minimum (the orphan close): the vault is unwound exactly as a final exit (its debt is repaid from its srLP backing), the released target-asset value is booked as protocol revenue rather than paid out, and `OrphanedHlpClosed` is emitted. Deposits then start a fresh cohort on the same mint. A terminally closed vault holds no value, so its stored supply simply follows the burned mint to zero and the cohort can rotate. Normal exits must use Dusk's remove/withdraw instructions.
+**Open findings DUSK-035 and DUSK-054.** A swap or interest accrual can publish growth between a direct burn and the next supply reconciliation. That growth uses the old denominator and can leave income assigned to burned receipts. Integrations should redeem principal through Dusk's withdrawal instructions.
 
 `harvest` may be called for srLP or either hLP mint by the LP owner, the `YieldAccount.recipient`, or the optional `YieldAccount.harvest_authority`. The caller must sign; the owner's signature is unnecessary when the recipient or harvest authority calls. Any unrelated signer is rejected with `InvalidSigner`. Payment always goes to the recipient's canonical associated token account for the underlying mint and its token program. Harvest pays income that has already accrued and prices nothing, so on oracle markets it reads the feed only when one is supplied and stays available through an outage. Burning receipts of a terminally closed hLP vault likewise needs no oracle.
 
@@ -484,7 +480,7 @@ The issuer-control extensions (`PermanentDelegate`, `Pausable`,
 `DefaultAccountState`, a hook authority) and an issuer freeze authority are the
 same kind of risk and are accepted on the same terms. That matches v1's policy
 for underlying assets (including USDC). The issuer can freeze, pause, seize from
-or block a protocol reserve, collateral, or interest vault after market
+or block a protocol reserve or collateral vault after market
 creation, blocking transfers, withdrawals, repayments, or liquidations that
 touch it, or removing its balance. Market creation does not certify that an
 issuer will keep its assets transferable. SPL Token/Token-2022 checks continue

@@ -13,7 +13,7 @@ pub const OPERATOR_POLICY_VERSION: u64 = 2;
 /// announcement therefore cannot invalidate an owner bundle prepared at the
 /// owner's next nonce, and the two domains never share a proposal address.
 #[constant]
-pub const MANAGER_NONCE_FLAG: u64 = 1 << 63;
+pub const MANAGER_NONCE_FLAG: u64 = 1u64 << 63;
 #[constant]
 pub const OPERATOR_NOTICE_SLOTS: u64 = JUNIOR_MAX_NOTICE_SLOTS + MS_PER_DAY / TARGET_MS_PER_SLOT;
 #[constant]

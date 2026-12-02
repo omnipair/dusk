@@ -162,6 +162,7 @@ impl<'info> DecreaseLeverage<'info> {
         let collateral_asset = debt_asset.opposite();
         let debt_mint_key = ctx.accounts.debt_mint.key();
         let collateral_mint_key = ctx.accounts.collateral_mint.key();
+        let shares_before = ctx.accounts.leverage_position.debt_shares;
         let position_key = ctx.accounts.leverage_position.key();
 
         // Return position collateral to the reserve and measure its net credit.
@@ -238,6 +239,18 @@ impl<'info> DecreaseLeverage<'info> {
             receipt.quote_hlp_rebalance,
             ctx.accounts.event_authority.to_account_info(),
         )?;
+        let burned = shares_before
+            .checked_sub(ctx.accounts.leverage_position.debt_shares)
+            .ok_or(ErrorCode::DebtMathOverflow)?;
+        let earned_protocol_q64 = ctx.accounts.leverage_position.referral_debt_basis.realize(
+            burned,
+            ctx.accounts
+                .market
+                .side(debt_asset)
+                .fees
+                .ledger
+                .protocol_borrow_index_q64,
+        )?;
         let referral_receipt = record_interest_paid(
             &mut ctx.accounts.market,
             debt_asset,
@@ -249,6 +262,7 @@ impl<'info> DecreaseLeverage<'info> {
             ctx.accounts.referral_accrual.as_deref_mut(),
             receipt.interest_paid,
             receipt.protocol_paid,
+            earned_protocol_q64,
         )?;
 
         // Return output not needed to burn debt shares, including final 1x rounding.

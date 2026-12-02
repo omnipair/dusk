@@ -60,10 +60,8 @@ pub const HLP_TERMINAL_CALLER_BPS: u16 = LIQUIDATION_BACKSTOP_CALLER_BPS;
 /// unwind becomes executable.
 #[constant]
 pub const LIQUIDATION_AUCTION_DURATION_SECONDS: i64 = 5 * 60;
-/// Most junior reserve shares a generation may still hold and be archived.
-/// A nearly wiped generation otherwise blocks rollover: new entry prices
-/// receipts against dust backing. Archival forfeits the dust as srLP
-/// principal, bounding the old holders' loss to this many shares.
+/// Absolute cap on residual reserve shares redeemed for retiring junior holders.
+/// The relative cap is one reserve share per thousand outstanding receipts.
 #[constant]
 pub const JUNIOR_ARCHIVE_DUST_RESERVE_SHARES: u64 = 1_000;
 /// How far an authenticated oracle publish time may run ahead of the cluster
@@ -93,12 +91,6 @@ pub const MIN_JUNIOR_INCOME_SHARE_BPS: u16 = 1_000;
 pub const MAX_JUNIOR_INCOME_SHARE_BPS: u16 = 9_000;
 #[constant]
 pub const JUNIOR_EXIT_FEE_BPS: u16 = 50;
-/// Fee on converting senior srLP into existing junior capital. Liquidation
-/// coverage credits junior as a lump sum, so a just-in-time entrant would
-/// otherwise share revenue from risk incumbents carried. The fee stays as
-/// junior backing for incumbent receipts.
-#[constant]
-pub const JUNIOR_ENTRY_FEE_BPS: u16 = 50;
 #[constant]
 pub const LIQUIDATION_FEE_BPS: u16 = 300;
 

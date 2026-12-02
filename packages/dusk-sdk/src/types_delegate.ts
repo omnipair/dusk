@@ -2942,6 +2942,13 @@ export type LeverageDelegate = {
             "type": "u128"
           },
           {
+            "name": "bucketPriceAnchor",
+            "docs": [
+              "A retained-reserve movement awaits an integrated curve rebuild."
+            ],
+            "type": "bool"
+          },
+          {
             "name": "retentionStopNad",
             "docs": [
               "Hysteresis threshold below which retention remains armed."
@@ -3111,6 +3118,40 @@ export type LeverageDelegate = {
               "Original quote borrowed by this position that has not been repaid or written off."
             ],
             "type": "u64"
+          },
+          {
+            "name": "principalBasis",
+            "docs": [
+              "Principal and share basis immediately after the last borrow, per asset."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          },
+          {
+            "name": "shareBasis",
+            "type": {
+              "array": [
+                "u128",
+                2
+              ]
+            }
+          },
+          {
+            "name": "referralDebtBasis",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "referralDebtBasis"
+                  }
+                },
+                2
+              ]
+            }
           },
           {
             "name": "activeLiquidationSession",
@@ -3744,6 +3785,14 @@ export type LeverageDelegate = {
         "kind": "struct",
         "fields": [
           {
+            "name": "coverageStream",
+            "type": {
+              "defined": {
+                "name": "juniorCoverageStream"
+              }
+            }
+          },
+          {
             "name": "junior",
             "type": {
               "defined": {
@@ -3818,6 +3867,29 @@ export type LeverageDelegate = {
               "Booked protocol interest revenue. Its atoms sit in the reserve vault",
               "outside `cash_reserve`."
             ],
+            "type": "u64"
+          },
+          {
+            "name": "interestBuybackRemainderBps",
+            "type": "u16"
+          },
+          {
+            "name": "swapBuybackRemainderBps",
+            "type": "u16"
+          },
+          {
+            "name": "liquidationProtocolRemainderBps",
+            "type": "u16"
+          },
+          {
+            "name": "hlpInterestFractionQ64",
+            "docs": [
+              "Public senior interest first splits between vault-held and ordinary shares, then between vaults."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "baseHlpInterestFractionQ64",
             "type": "u64"
           },
           {
@@ -4199,19 +4271,6 @@ export type LeverageDelegate = {
             "type": "u64"
           },
           {
-            "name": "basePublicInterestRemainderQ64",
-            "docs": [
-              "Sub-atom public interest owed to this vault's srLP, per asset,",
-              "carried between accruals so per-slot recognition cannot floor the",
-              "vault's pro-rata share into ordinary srLP."
-            ],
-            "type": "u64"
-          },
-          {
-            "name": "quotePublicInterestRemainderQ64",
-            "type": "u64"
-          },
-          {
             "name": "writeOffRecoveryExempt",
             "docs": [
               "Funding gap, in borrowed atoms, opened by an external write-off that",
@@ -4246,6 +4305,17 @@ export type LeverageDelegate = {
       "type": {
         "kind": "struct",
         "fields": [
+          {
+            "name": "protocolBorrowIndexQ64",
+            "docs": [
+              "Cumulative protocol interest per concurrently outstanding debt share."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "protocolIndexFractionQ64",
+            "type": "u64"
+          },
           {
             "name": "publicRecognized",
             "docs": [
@@ -4319,6 +4389,37 @@ export type LeverageDelegate = {
       }
     },
     {
+      "name": "juniorCoverageStream",
+      "docs": [
+        "Junior coverage vests linearly. Receipts during an active window queue for the next window."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "startSlot",
+            "type": "u64"
+          },
+          {
+            "name": "duration",
+            "type": "u64"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "released",
+            "type": "u64"
+          },
+          {
+            "name": "queued",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
       "name": "juniorExitConfig",
       "type": {
         "kind": "struct",
@@ -4376,11 +4477,9 @@ export type LeverageDelegate = {
             "type": "u8"
           },
           {
-            "name": "grantedSlot",
+            "name": "grantGeneration",
             "docs": [
-              "Slot of the latest owner grant (create or update). A delegated program",
-              "must reject instructions authorized before this slot, so re-granting",
-              "after a revoke or close never revives an order from an earlier grant."
+              "Position grant generation at owner authorization."
             ],
             "type": "u64"
           }
@@ -4688,10 +4787,9 @@ export type LeverageDelegate = {
             "type": "u8"
           },
           {
-            "name": "authorizedSlot",
+            "name": "grantGeneration",
             "docs": [
-              "Slot of the owner's latest create or update. Execution requires it to",
-              "be no earlier than the Dusk delegation's `granted_slot`."
+              "Position grant generation signed by the owner."
             ],
             "type": "u64"
           }
@@ -4789,6 +4887,21 @@ export type LeverageDelegate = {
               "a new revision even if it reopens in the same slot."
             ],
             "type": "u64"
+          },
+          {
+            "name": "grantGeneration",
+            "docs": [
+              "Owner grant counter for this position incarnation."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "referralDebtBasis",
+            "type": {
+              "defined": {
+                "name": "referralDebtBasis"
+              }
+            }
           },
           {
             "name": "activeLiquidationSession",
@@ -5735,12 +5848,51 @@ export type LeverageDelegate = {
             "type": "u8"
           },
           {
-            "name": "shareRemainderBps",
+            "name": "pendingCommission",
+            "type": {
+              "defined": {
+                "name": "referralCommissionCarry"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "referralCommissionCarry",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "wholeAtoms",
+            "type": "u128"
+          },
+          {
+            "name": "fractionalUnits",
             "docs": [
-              "Sub-atom referral share carried between payments, in units of",
-              "1/10,000 atom, so splitting a repayment cannot floor it away."
+              "Sub-atom numerator with denominator 10,000 times 2^64."
             ],
-            "type": "u16"
+            "type": "u128"
+          }
+        ]
+      }
+    },
+    {
+      "name": "referralDebtBasis",
+      "docs": [
+        "The accrued protocol component of one position's debt shares. The extra",
+        "numerator units preserve earlier accrual exactly when new shares dilute it."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "indexQ64",
+            "type": "u128"
+          },
+          {
+            "name": "extra",
+            "type": "u128"
           }
         ]
       }
@@ -6123,7 +6275,7 @@ export type LeverageDelegate = {
           },
           {
             "name": "seedInterestAmount",
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "seedSwapCheckpoint",

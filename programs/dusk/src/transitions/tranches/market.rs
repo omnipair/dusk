@@ -31,15 +31,13 @@ impl Market {
         Ok(())
     }
 
-    /// Bounded dust settlement before archiving a junior generation. A
-    /// generation holding at most `JUNIOR_ARCHIVE_DUST_RESERVE_SHARES` of
-    /// backing moves that dust into forfeited srLP principal, which keeps
-    /// backing every srLP share and earns no yield, so the generation can be
-    /// archived. Larger backing is refused: its holders must exit.
-    pub fn forfeit_junior_archive_dust(&mut self) -> Result<u64> {
+    /// Redeem a severely impaired generation's residual common shares at the ordinary
+    /// withdrawal price. The old mint's final growth indexes preserve the asset claims.
+    pub fn settle_junior_archive_dust(&mut self) -> Result<u64> {
         let dust = self.tranches.junior_reserve_shares;
+        let receipts = self.tranches.junior_receipt_supply;
         require!(
-            dust <= crate::constants::JUNIOR_ARCHIVE_DUST_RESERVE_SHARES && self.tranches.junior_receipt_supply > 0,
+            receipts > 0 && dust <= crate::constants::JUNIOR_ARCHIVE_DUST_RESERVE_SHARES && dust <= receipts / 1_000,
             ErrorCode::InvalidArgument
         );
         if dust == 0 {
@@ -48,15 +46,31 @@ impl Market {
         self.checkpoint_junior_seed()?;
         self.base_side.carry_forward_swap_fees()?;
         self.quote_side.carry_forward_swap_fees()?;
-        for side in [&mut self.base_side, &mut self.quote_side] {
-            side.shares.forfeited_srlp_supply = side
-                .shares
-                .forfeited_srlp_supply
-                .checked_add(dust)
-                .ok_or(ErrorCode::SupplyOverflow)?;
-        }
         self.tranches.junior_reserve_shares = 0;
         self.tranches.overburned_loss_value = 0;
+        let redemption = self.remove_liquidity(dust)?;
+        for (side, amount) in [
+            (&mut self.base_side, redemption.base_amount_out),
+            (&mut self.quote_side, redemption.quote_amount_out),
+        ] {
+            let fees = &mut side.fees;
+            let (growth, remainder) = crate::math::distribute_growth_q64(amount, receipts, fees.junior.swap_remainder)?;
+            fees.junior.swap_growth_q64 = fees
+                .junior
+                .swap_growth_q64
+                .checked_add(growth)
+                .ok_or(ErrorCode::MarketMathOverflow)?;
+            fees.junior.swap_remainder = remainder;
+            fees.swap_fee_liability = fees
+                .swap_fee_liability
+                .checked_add(amount)
+                .ok_or(ErrorCode::MarketMathOverflow)?;
+            fees.swap_fee_custody_balance = fees
+                .swap_fee_custody_balance
+                .checked_add(amount)
+                .ok_or(ErrorCode::MarketMathOverflow)?;
+            fees.assert_backed()?;
+        }
         Ok(dust)
     }
 

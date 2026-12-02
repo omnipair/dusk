@@ -255,7 +255,7 @@ impl Market {
                 .map_err(|_| ErrorCode::MarketMathOverflow)?;
                 let repayment = purchase.min(full_debt.cash_repaid);
                 let surplus = purchase.saturating_sub(repayment);
-                let fee = LiquidationFeeAllocation::quote(repayment, surplus);
+                let fee = self.quote_liquidation_fee(asset, repayment, surplus);
                 (
                     available,
                     credit,
@@ -276,7 +276,7 @@ impl Market {
                     .ok_or(ErrorCode::InsufficientDebt)?;
                 let repay =
                     position.bounded_share_repayment(self, asset, requested.shares_to_burn.min(maximum_burn))?;
-                let fee = LiquidationFeeAllocation::quote(repay.cash_repaid, u64::MAX);
+                let fee = self.quote_liquidation_fee(asset, repay.cash_repaid, u64::MAX);
                 // Search the finite discount domain from high to low. Each
                 // interval combines its best remaining value and lowest MM;
                 // if even that state cannot improve, every discount in it fails.
@@ -430,7 +430,7 @@ impl Market {
             let debit = self.flash_collateral_debit_at_price(
                 asset,
                 repayment.cash_repaid,
-                LiquidationFeeAllocation::quote(repayment.cash_repaid, u64::MAX).total,
+                self.quote_liquidation_fee(asset, repayment.cash_repaid, u64::MAX).total,
                 discount,
                 collateral_fee,
                 price,
@@ -495,12 +495,15 @@ impl Market {
         price: u64,
     ) -> Result<u64> {
         let obligation = repayment.checked_add(fee).ok_or(ErrorCode::MarketMathOverflow)?;
-        // Gross up for the discount in normalized units: rounding it up to a
-        // whole debt atom first could add a full debt atom's worth of
-        // collateral, many collateral atoms at a low price.
+        // Combine the discount and price before rounding. Converting the resulting
+        // ceiling to raw atoms with another ceiling preserves the final integer quote.
+        require!(discount < 10_000 && price > 0, ErrorCode::InvalidArgument);
         let normalized_obligation = self.normalize_amount(obligation as u128, self.side(asset).asset_decimals)?;
-        let normalized = mul_div_ceil_u128(normalized_obligation, 10_000, (10_000 - discount) as u128)?;
-        let normalized_collateral = mul_div_ceil_u128(normalized, NAD as u128, price as u128)?;
+        let normalized_collateral = mul_div_ceil_u128(
+            normalized_obligation,
+            10_000 * u128::from(NAD),
+            u128::from(10_000 - discount) * u128::from(price),
+        )?;
         let credit = self.denormalize_amount_ceil(normalized_collateral, self.side(asset.opposite()).asset_decimals)?;
         collateral_fee.effective_gross_for_credit(credit)
     }

@@ -372,6 +372,8 @@ fn split_share_burns_do_not_ratchet_principal_into_interest() {
             let position = crate::state::BorrowPosition {
                 fixed_base_shares: shares,
                 fixed_base_principal: principal,
+                principal_basis: [principal, 0],
+                share_basis: [shares, 0],
                 ..Default::default()
             };
             for burn in 1..shares {
@@ -391,7 +393,7 @@ fn split_share_burns_do_not_ratchet_principal_into_interest() {
                         Debt::shares_to_debt(split.fixed_base_shares, debt.base_borrow_index_nad).unwrap();
                     assert!(u128::from(split.fixed_base_principal) <= remaining_debt);
                 }
-                assert!(repaid >= whole, "index={index_permille} shares={shares} burn={burn}");
+                assert_eq!(repaid, whole, "index={index_permille} shares={shares} burn={burn}");
             }
         }
     }

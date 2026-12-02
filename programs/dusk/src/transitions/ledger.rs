@@ -1,8 +1,6 @@
 use anchor_lang::prelude::*;
 
-use crate::transitions::{
-    lending::total_cash_backed_borrowed, revenue::split_protocol_auction_fee_balanced, SwapFeeBreakdown,
-};
+use crate::transitions::{lending::total_cash_backed_borrowed, revenue::split_protocol_auction_fee, SwapFeeBreakdown};
 use crate::{errors::ErrorCode, math::*, state::*};
 
 impl ReserveShares {
@@ -113,31 +111,6 @@ impl MarketAsset {
 }
 
 impl MarketSide {
-    /// Book the already-selected protocol share without another LP deduction.
-    pub(crate) fn record_liquidation_protocol_credit(
-        &mut self,
-        protocol: u64,
-        split: ProtocolAuctionSplit,
-    ) -> Result<()> {
-        let (fee, buyback) = split_protocol_auction_fee_balanced(
-            protocol,
-            &split,
-            self.fees.interest_protocol_fee_liability,
-            self.fees.interest_buyback_fee_liability,
-        )?;
-        self.fees.interest_protocol_fee_liability = self
-            .fees
-            .interest_protocol_fee_liability
-            .checked_add(fee)
-            .ok_or(ErrorCode::FeeMathOverflow)?;
-        self.fees.interest_buyback_fee_liability = self
-            .fees
-            .interest_buyback_fee_liability
-            .checked_add(buyback)
-            .ok_or(ErrorCode::FeeMathOverflow)?;
-        Ok(())
-    }
-
     #[inline(always)]
     pub fn assert_share_backing(&self) -> Result<()> {
         if self.shares.srlp_supply == 0 {
@@ -266,11 +239,10 @@ impl MarketSide {
             .checked_add(claimable_dynamic_surcharge)
             .ok_or(ErrorCode::MarketMathOverflow)?;
         let claimable_fee_credit = protocol_fee.checked_add(lp_fee).ok_or(ErrorCode::MarketMathOverflow)?;
-        let (fee_auction_amount, buyback_auction_amount) = split_protocol_auction_fee_balanced(
+        let (fee_auction_amount, buyback_auction_amount) = split_protocol_auction_fee(
             protocol_fee,
             &protocol_auction_split,
-            self.fees.swap_protocol_fee_liability,
-            self.fees.swap_buyback_fee_liability,
+            &mut self.fees.swap_buyback_remainder_bps,
         )?;
         self.fees.swap_fee_custody_balance = self
             .fees

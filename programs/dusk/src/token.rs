@@ -371,8 +371,7 @@ pub(crate) const SUPPORTED_ASSET_EXTENSIONS: &[ExtensionType] = &[
 
 /// Closes a settled liquidation payment vault to `destination` when that is
 /// safe and the token program allows it. The vault must be empty, and a
-/// Token-2022 transfer-fee vault must hold no withheld fees (only the fee
-/// authority can harvest those). A DefaultAccountState mint keeps its vault:
+/// Token-2022 transfer-fee vault must hold no withheld fees. Anyone can harvest them to a writable mint. A DefaultAccountState mint keeps its vault:
 /// the issuer could make a recreated vault start frozen and block the next
 /// session. Returns whether the vault was closed; otherwise it stays for reuse.
 pub(crate) fn close_settled_payment_vault<'a>(
