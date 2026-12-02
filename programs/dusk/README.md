@@ -214,6 +214,27 @@ Public borrowing on each side draws on a 24-hour leaky bucket sized by `max_dail
 
 Withdrawing collateral from a position with debt may lower market health, but it cannot take market health from at or above `borrow_market_health_floor_bps` to below it. A withdrawal while the market is already below the floor is not blocked by this rule; the position's own health checks still apply. Positions without debt withdraw freely.
 
+Each borrow position stores a liquidation CF per debt asset. It is size-aware: it grows with the position's own collateral and shrinks as other borrowers' debt crowds the pessimistic curve. `borrow` and `withdraw_collateral` re-issue it for the collateral that remains; `deposit_collateral`, `repay` and every third-party action leave it unchanged. A withdrawal, even of one atom, can therefore lower the stored CF when other borrowers have added debt since it was issued, and the owner bounds that with `min_liquidation_cf_bps`. No stored CF outlives the collateral it was issued for, so collateral deposited and withdrawn again cannot leave a higher CF behind (DUSK-026).
+
+## LP exits and market health
+
+Market health is, per debt side, the pessimistic liquidation value of all borrower collateral divided by that side's debt. Borrowing and hLP deposits, which add debt, need health at or above `borrow_market_health_floor_bps`; a collateral withdrawal against debt cannot take it from at or above the floor to below it.
+
+LP exits are not gated on market health. `remove_liquidity` and `withdraw_single_sided`, including keeper-executed protection and hLP orders that redeem through them, are bounded only by reserve cash, slippage, and the hLP settlement checks. This is a product decision (DUSK-006):
+
+- Exits return the LPs' own capital. A health gate let any trader (a same-slot price round trip), any borrower, or a wiped side's frozen debt block every exit, and a rule that only blocks crossing the floor can be sidestepped for two swap fees, so it mostly stopped honest exits.
+- Borrowers may withdraw collateral while the market is under the floor. LPs are not held to a stricter rule than the positions that create the risk.
+
+The risk is priced and carried, not removed:
+
+- An exit removes curve depth, which lowers liquidation value and so market health, possibly under the floor or under 100%.
+- The LPs who stay carry the larger bad-debt exposure, junior first. Junior capital absorbs losses before senior and waits out its exit notice, while senior srLP can leave at once; junior's income share is the price of holding that position.
+- Cash leaving raises utilization; above the controller's band the borrow APR rises (`docs/BORROW_RATE_CONTROLLER.md`), paying those who stay more and pushing borrowers to repay.
+- Under the floor no new debt enters: `borrow` and hLP deposits refuse until health recovers. Liquidation is unaffected.
+- `remove_liquidity` emits `MarketHealthUpdated`, so monitors see the health an exit leaves behind.
+
+In a wiped market the wiped side's remaining debt reads zero health under any admitted floor; srLP exits still pay the healthy asset's principal and zero of the wiped one's (`docs/LP_INTEREST_ACCOUNTING.md`). On an oracle market `remove_liquidity` still binds a live oracle; that dependency is tracked with the wiped-market terminal close (DUSK-024).
+
 ## Isolated Leverage
 
 Dusk includes isolated spot-margin leverage inside the market account model. A leverage position is a user-owned PDA that records margin, collateral, borrowed principal, debt shares, and the debt side for a single market-local position.
@@ -375,7 +396,8 @@ different.
 - Isolated leverage debt contributes to utilization without entering normal borrower health.
 - Leverage collateral vault balances are matched by open leverage position collateral accounting.
 - Delegated close must validate both the delegate's close approval and settlement approval return data.
-- Individual borrower health uses all position collateral and the position's stored liquidation CF.
+- Individual borrower health uses all position collateral and the position's stored liquidation CF, issued for the collateral that remained at its last borrow or withdrawal.
+- LP exits are cash-gated, not health-gated; only actions that add debt require the market-health floor (see "LP exits and market health").
 - Global-health contributions are debt-capped underwriting signals and never prevent collateral withdrawal or change another position's stored terms.
 - Pessimistic risk depth uses the lower of observed curve depth and its EMA. Public borrowing uses only full-range CPMM tail liquidity. Borrowing and leverage liquidation eligibility use symmetric price EMA; internal emergency settlement uses the EMA price and smoothed depth with the configured concentrated curve and full fees.
 - Referral binding never changes requested principal, debt, interest, health, or liquidation terms; accruals are carved only from realized protocol interest revenue.

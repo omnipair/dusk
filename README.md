@@ -207,7 +207,8 @@ A direct Token-2022 hLP burn forfeits the principal backing those receipts. Dusk
 Dusk is designed around market-local risk accounting:
 
 - Lending is isolated by market.
-- Individual health and liquidation use all collateral held by the position and its stored liquidation CF.
+- Individual health and liquidation use all collateral held by the position and its stored liquidation CF, which `borrow` and `withdraw_collateral` re-issue for the collateral that remains.
+- LP exits are cash-gated, not health-gated: an exit may leave market health under the borrow floor, and the LPs who stay carry that, junior first. Only actions that add debt need the floor (`programs/dusk/README.md`, "LP exits and market health").
 - Debt-capped global-health contributions improve new-borrow underwriting without locking collateral or changing existing terms.
 - Pessimistic depth is the lower of observed curve depth and its EMA. Public borrowing uses only the full-range CPMM tail at the lower of symmetric and directional price EMAs. Borrowing and leverage liquidatability use linear symmetric-EMA value. Ordinary flash payment is fixed from that value and the bounded discount. Emergency AMM execution is separately gated at 70% of maintenance; its execution price does not make a reference-healthy position liquidatable.
 - Isolated leverage has its own position state and debt buckets.

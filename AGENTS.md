@@ -5,6 +5,14 @@
 - Do not disable features, add production-only launch gates, or make deployment/release-scope decisions merely to close an audit finding. Surface the unresolved design risk and ask before changing product scope.
 - A Cargo feature named `production` is a prospective build profile, not evidence that a production deployment exists.
 
+# Risk Design Principles
+
+These are product decisions, not oversights. Read them before reporting a finding or changing a guard. Record each new decision here with the README section that documents it, and decide it with the user.
+
+- Dusk prices risk rather than blocking users. Actions that add debt (borrow, hLP deposit, collateral withdrawal against debt) are gated on market health. LP exits (`remove_liquidity`, `withdraw_single_sided`) are gated on cash, not market health, and may leave health under `borrow_market_health_floor_bps`. The LPs who stay carry that, junior first. See `programs/dusk/README.md`, "LP exits and market health" (DUSK-006).
+- A borrow position's stored liquidation CF is re-issued for the collateral that remains by `borrow` and `withdraw_collateral`. Deposits, repayments and third parties never change it, and it never outlives the collateral it was issued for. See `programs/dusk/README.md`, "Borrowing Limits" (DUSK-026).
+- When a guard is relaxed instead of added, document the residual risk, who carries it, and why, in the README and the PR.
+
 # Required Pre-Commit Workflow
 
 - Before the first Anchor command in a clean checkout, run `node scripts/prepare_build.js`. Anchor 0.31.1 otherwise rewrites devnet program IDs when `target/deploy` is missing. The package build commands include this setup.

@@ -121,7 +121,8 @@ observation. Price-free exits therefore keep working: harvest and the
 operator, referral and protocol claims (first come, from remaining cash),
 repayment, collateral deposits, withdrawals by debt-free positions (repay
 first otherwise), srLP exits (the healthy asset's principal, zero of the
-wiped one's), flash liquidation at the last observation, and burning a
+wiped one's; exits are not gated on market health, so the wiped side's
+remaining debt does not hold them), flash liquidation at the last observation, and burning a
 terminally closed vault's hLP receipts. A position that still owes either
 asset cannot withdraw collateral against the frozen price, and an hLP exit,
 which needs a curve price, refuses with `InterestDeficit`; a vault the

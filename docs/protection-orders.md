@@ -32,7 +32,7 @@ After harvesting, the sponsor can call `close_protection_order` on a cancelled o
 
 1. Refresh market accounting in a read-only copy, bind the target, and check expiry, budget, and trigger.
 2. Repay or add collateral using the keeper's own payment token account. Measure its actual gross debit.
-3. Redeem the authorized LP through native Dusk withdrawal. All existing market-health, reserve, and hLP solvency checks remain active.
+3. Redeem the authorized LP through native Dusk withdrawal. Its reserve-cash and hLP solvency checks remain active. LP exits are not gated on market health (Dusk README, "LP exits and market health"), so a redemption may lower market health; step 6 still requires the position's own health to improve.
 4. Reimburse the keeper's debit plus the authorized proportional reward, and pay the additional 10 bps protocol fee from sponsor redemption proceeds. Account for transfer fees and verify both credits. Redemption must cover both payments within the sponsor's existing LP limits.
 5. Return unused redemption proceeds to the sponsor. For srLP, this includes the other asset; no swap or external route is used.
 6. Reload the market and position and require final health to exceed its starting value. It must also reach the sponsor's target, unless the execution spends a whole per-execution allowance: a payment of `max_payment_per_execution`, or an LP burn equal to the lesser of `max_lp_per_execution` and the remaining budget. In a large price move one capped execution may not restore the target; it still settles when it improves health, and keepers can repeat it while the trigger holds. Deduct the LP burned from the budget.
