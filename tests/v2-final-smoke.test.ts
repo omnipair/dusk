@@ -4880,19 +4880,24 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     config.amm.coreHalfWidthBps = 100;
     config.amm.fadeWidthBps = 400;
     const f = await addBalancedLiquidity(253, config);
+    // A real trade lifts spot above the centre. The controller follows the
+    // price EMA only as far as spot (DUSK-003).
+    await swapQuoteForBase(f, [], 10_000, 1);
+    const spot = BigInt((decodePreviewMarketReturnData(await simulateReturnData(
+      await program.methods.previewMarket().accounts({ market: f.market }).transaction())) as any).base.spotPriceNad.toString());
     const [baseBucket, quoteBucket] = [20_000n, 40_000n];
     await mintTo(connection as any, payer, f.baseMint, f.baseReserveVault, payer, baseBucket);
     await mintTo(connection as any, payer, f.quoteMint, f.quoteReserveVault, payer, quoteBucket);
     const decode = () => accountCoder.decode("Market", Buffer.from(svm.getAccount(f.market)!.data)) as any;
     const account = svm.getAccount(f.market)!;
     const market = decode();
+    const center = BigInt(market.amm.center_price_nad.toString());
+    expect(spot > center + center / 100n, `spot ${spot} center ${center}`).to.equal(true);
     market.base_side.reserves.protected_recenter_reserve = new BN(baseBucket.toString());
     market.quote_side.reserves.protected_recenter_reserve = new BN(quoteBucket.toString());
-    // The price EMA sits at twice the centre, so the next operation in a
-    // later slot takes one funded controller step toward it.
-    const ema = new BN(market.amm.center_price_nad.toString()).muln(2);
-    market.amm.price_ema_nad = ema;
-    market.amm.last_trade_price_nad = ema;
+    // The price EMA sits beyond spot, so the next operation in a later slot
+    // takes one funded controller step toward spot.
+    market.amm.price_ema_nad = new BN((center * 2n).toString());
     const body = Buffer.alloc(account.data.length - 8);
     const length = (accountCoder as any).accountLayouts.get("Market").layout.encode(market, body);
     svm.setAccount(f.market, { ...account, data: new Uint8Array(Buffer.concat([
@@ -4924,7 +4929,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     // The bucket reached the holders of record before the entry was priced.
     expect(after.base_side.reserves.protected_recenter_reserve.toString()).to.equal("0");
     expect(after.quote_side.reserves.protected_recenter_reserve.toString()).to.equal("0");
-    expect(after.amm.center_price_nad.toString()).to.not.equal(market.amm.center_price_nad.toString());
+    const newCenter = BigInt(after.amm.center_price_nad.toString());
+    expect(newCenter > center && newCenter <= spot, `centre ${center} -> ${newCenter}, spot ${spot}`).to.equal(true);
     const minted = (await getAccount(connection as any, f.ownerSrlpAccount, undefined, TOKEN_2022_PROGRAM_ID)).amount - srlpBefore;
     expect(minted.toString()).to.equal(preview.srlpAmount.toString());
     // With the bucket deployed, the entry pays no premium.
@@ -13804,7 +13810,16 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
             data.writeBigUInt64LE(data.readBigUInt64LE(136)+1n,136);svm.setAccount(key,{...account,data});
           };
           refresh();
-          await connection.sendTransaction((await operator.execute({market:fixture.market,proposal:bundle.proposal})).transaction,[payer]);
+          const shapeBefore=(accountCoder.decode("Market",Buffer.from(svm.getAccount(fixture.market)!.data)) as any).config.amm;
+          const executed=await connection.sendTransactionMeasured(
+            (await operator.execute({market:fixture.market,proposal:bundle.proposal})).transaction,[payer]);
+          // The market's ramp record follows the applied shape; the event keeps where the ramp started.
+          const scheduled=cpiEvent(executed.transaction,"concentrationRampScheduled");
+          expect(scheduled.market.equals(fixture.market)&&scheduled.proposal.equals(bundle.proposal)).to.equal(true);
+          expect(scheduled.start.peakAmplificationNad.toString()).to.equal(shapeBefore.peak_amplification_nad.toString());
+          expect(scheduled.target.peakAmplificationNad.toString()).to.equal("8000000000");
+          expect([scheduled.target.coreHalfWidthBps,scheduled.target.fadeWidthBps]).to.deep.equal([1000,4000]);
+          expect(scheduled.endSlot.sub(scheduled.startSlot).toString()).to.equal("432000");
           operatorAtSlot(svm.getClock().slot+432_000n);refresh();
           const rampSwap=await sdk.buildSwapTransaction({market:fixture.market,trader:payer.publicKey,
             assetInMint:fixture.baseMint,assetOutMint:fixture.quoteMint,exactAssetIn:100_000,minAssetOut:1});

@@ -49,6 +49,20 @@ pub struct OperatorChangeResolved {
     pub proposal: Pubkey,
     pub executed: bool,
 }
+/// A proposal scheduled a concentration ramp. `start` is the shape applied
+/// when it was scheduled; the market's ramp record stops keeping it once a
+/// step applies. Steps move the applied shape toward `target` on the schedule
+/// from `start_slot` to `end_slot`, and a ramp held back by a guard catches up
+/// in bounded steps after `end_slot`.
+#[event]
+pub struct ConcentrationRampScheduled {
+    pub market: Pubkey,
+    pub proposal: Pubkey,
+    pub start: ConcentratedCurveParameters,
+    pub target: ConcentratedCurveParameters,
+    pub start_slot: u64,
+    pub end_slot: u64,
+}
 
 #[event_cpi]
 #[derive(Accounts)]
@@ -251,6 +265,21 @@ impl ExecuteOperatorChange<'_> {
         )?;
         if !proposal.updates.is_empty() {
             market.execute_parameter_updates_authenticated(&proposal.updates, &clock, ctx.remaining_accounts)?;
+            if proposal
+                .updates
+                .iter()
+                .any(|update| matches!(update, MarketParameterUpdate::Concentration { .. }))
+            {
+                let ramp = market.amm.concentration_ramp;
+                emit_cpi!(ConcentrationRampScheduled {
+                    market: market.key(),
+                    proposal: proposal.key(),
+                    start: ramp.start,
+                    target: ramp.target,
+                    start_slot: ramp.start_slot,
+                    end_slot: ramp.end_slot,
+                });
+            }
         }
         if proposal
             .interest_share_bps

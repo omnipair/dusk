@@ -1128,9 +1128,10 @@ fn preview_and_spot_share_the_exact_post_quote_state_lifecycle() {
     };
     *retained_market.amm = crate::state::AmmState::default();
     retained_market.prepare_amm_for_swap(1).unwrap();
-    // The EMA is far from the center, so a move is wanted; none can be
-    // applied in the initialization slot, which keeps the target stale.
-    retained_market.amm.price_ema_nad = 2 * retained_market.amm.center_price_nad;
+    // The EMA is far below the center and the first trade sells base, moving
+    // spot toward it, so a move is wanted; none can be applied in the
+    // initialization slot, which keeps the target stale.
+    retained_market.amm.price_ema_nad = retained_market.amm.center_price_nad / 2;
     let mut first = SwapRequest {
         current_slot: 1,
         current_unix_timestamp: 0,

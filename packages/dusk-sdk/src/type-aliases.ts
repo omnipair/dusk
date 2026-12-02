@@ -81,6 +81,8 @@ type DuskEventTypes = [
   TypeNamed<"managerChanged">,
   TypeNamed<"operatorChangeAnnounced">,
   TypeNamed<"operatorChangeResolved">,
+  TypeNamed<"concentrationRampScheduled">,
+  TypeNamed<"concentratedCurveParameters">,
   TypeNamed<"juniorCohortInitialized">,
   TypeNamed<"juniorSeedCompounded">,
   TypeNamed<"juniorSeedFunded">,

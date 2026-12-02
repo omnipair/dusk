@@ -11399,6 +11399,19 @@
       ]
     },
     {
+      "name": "ConcentrationRampScheduled",
+      "discriminator": [
+        103,
+        172,
+        251,
+        204,
+        20,
+        155,
+        96,
+        29
+      ]
+    },
+    {
       "name": "DebtFreePositionClosed",
       "discriminator": [
         220,
@@ -14397,6 +14410,53 @@
             "docs": [
               "Successful or rejected steps are attempted at most once per slot."
             ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ConcentrationRampScheduled",
+      "docs": [
+        "A proposal scheduled a concentration ramp. `start` is the shape applied",
+        "when it was scheduled; the market's ramp record stops keeping it once a",
+        "step applies. Steps move the applied shape toward `target` on the schedule",
+        "from `start_slot` to `end_slot`, and a ramp held back by a guard catches up",
+        "in bounded steps after `end_slot`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "proposal",
+            "type": "pubkey"
+          },
+          {
+            "name": "start",
+            "type": {
+              "defined": {
+                "name": "ConcentratedCurveParameters"
+              }
+            }
+          },
+          {
+            "name": "target",
+            "type": {
+              "defined": {
+                "name": "ConcentratedCurveParameters"
+              }
+            }
+          },
+          {
+            "name": "start_slot",
+            "type": "u64"
+          },
+          {
+            "name": "end_slot",
             "type": "u64"
           }
         ]

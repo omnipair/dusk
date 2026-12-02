@@ -279,6 +279,12 @@ impl OperatorProposal {
 #[constant]
 pub const MIN_CONCENTRATION_RAMP_SLOTS: u64 = MS_PER_DAY / TARGET_MS_PER_SLOT;
 
+/// Schedule progress one guarded ramp attempt may apply: 1/200 of the
+/// shortest admitted ramp, about seven minutes at the target slot time.
+/// Progress skipped while no attempt ran, or while a guard rejected one, is
+/// caught up in steps of at most this size instead of one repricing jump.
+pub const MAX_CONCENTRATION_RAMP_STEP_SLOTS: u64 = MIN_CONCENTRATION_RAMP_SLOTS / 200;
+
 /// Scheduled targets do not mutate live geometry until a guarded step succeeds.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
 pub struct ConcentrationRamp {

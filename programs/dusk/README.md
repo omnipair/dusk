@@ -331,6 +331,8 @@ Indexers should consume Dusk events from the standalone Dusk IDL:
 - `ProtocolAuctionSplitUpdated`
 - `ReferralInterestShareCapUpdated`, `ReferralPartnerConfigured`, `ReferralRecipientUpdated`, `ReferralBound`, `ReferralInterestAccrued`, `ReferralInterestClaimed`
 - `OperatorChangeAnnounced`, `OperatorChanged`, `OperatorChangeResolved`, `OperatorRevenueClaimed`
+- `ConcentrationRampScheduled`: the shape a ramp starts from, its target and
+  schedule. The market's ramp record follows the applied shape afterwards.
 
 Most market-scoped Dusk events carry `MarketEventMetadata` with signer, market,
 and slot. Compact hot-path receipts expose `market` and their relevant actor

@@ -1485,10 +1485,12 @@ fn concentration_execution_schedules_guarded_intermediate_and_final_shapes() {
         .unwrap();
     assert_eq!(market.config.amm.peak_amplification_nad, NAD);
     assert_eq!(market.amm.concentration_ramp.target.peak_amplification_nad, 4 * NAD);
+    // Half the window has elapsed, but one attempt applies only one bounded
+    // step of the schedule.
     assert!(market
         .advance_concentration_ramp(2 + MIN_CONCENTRATION_RAMP_SLOTS / 2)
         .unwrap());
-    assert_eq!(market.config.amm.peak_amplification_nad, 5 * NAD / 2);
+    assert_eq!(market.config.amm.peak_amplification_nad, NAD + 3 * NAD / 200);
     assert!(market.amm.concentration_ramp.active);
     let intermediate = market.try_to_vec().unwrap();
     assert!(!market.advance_concentration_ramp(2 + MIN_CONCENTRATION_RAMP_SLOTS / 2).unwrap());
@@ -1503,12 +1505,98 @@ fn concentration_execution_schedules_guarded_intermediate_and_final_shapes() {
     );
     assert_eq!(market.funded_reserve_value().unwrap(), old_value);
     assert_eq!(market.amm.spendable_protected_profit_nad(), 0);
-    assert!(market
-        .advance_concentration_ramp(2 + MIN_CONCENTRATION_RAMP_SLOTS)
-        .unwrap());
+    market.complete_concentration_ramp(2 + MIN_CONCENTRATION_RAMP_SLOTS);
     assert_eq!(market.config.amm.peak_amplification_nad, 4 * NAD);
     assert!(!market.amm.concentration_ramp.active);
     assert_eq!(market.parameter_revisions, [0, 1, 0, 0, 0, 0, 0]);
+}
+
+/// NM-002: progress skipped while no attempt ran is applied in bounded
+/// steps, never in one jump to the clock's position.
+#[test]
+fn concentration_ramp_catches_up_skipped_progress_in_bounded_steps() {
+    let mut market = controller_market(1_000_000, 1_000_000);
+    market.finalize_amm_transition_and_observe_risk(1).unwrap();
+    market
+        .execute_parameter_updates(
+            &[MarketParameterUpdate::Concentration {
+                peak_amplification_nad: 4 * NAD,
+                core_half_width_bps: 100,
+                fade_width_bps: 400,
+                ramp_duration_slots: MIN_CONCENTRATION_RAMP_SLOTS,
+            }],
+            2,
+        )
+        .unwrap();
+    let end = market.amm.concentration_ramp.end_slot;
+    let max_step = 3 * NAD / 200;
+
+    // The whole window passed without an attempt. The first attempt after it
+    // applies one bounded step, not the target.
+    assert!(market.advance_concentration_ramp(end).unwrap());
+    assert_eq!(market.config.amm.peak_amplification_nad, NAD + max_step);
+    assert_eq!(
+        market.amm.concentration_ramp.start_slot,
+        2 + MAX_CONCENTRATION_RAMP_STEP_SLOTS
+    );
+    assert!(market.amm.concentration_ramp.active);
+
+    let mut slot = end;
+    let mut steps = 1;
+    while market.amm.concentration_ramp.active {
+        let before = market.config.amm.peak_amplification_nad;
+        slot += 1;
+        assert!(market.advance_concentration_ramp(slot).unwrap());
+        let applied = market.config.amm.peak_amplification_nad;
+        assert!(applied > before && applied - before <= max_step + 1, "{before} -> {applied}");
+        steps += 1;
+    }
+    assert_eq!(steps, MIN_CONCENTRATION_RAMP_SLOTS / MAX_CONCENTRATION_RAMP_STEP_SLOTS);
+    assert_eq!(market.config.amm.peak_amplification_nad, 4 * NAD);
+    assert_eq!(market.config.amm.core_half_width_bps, 100);
+    assert_eq!(market.config.amm.fade_width_bps, 400);
+    market.assert_market_invariants().unwrap();
+}
+
+/// NM-002: holding the utilization guard over the window and then releasing
+/// it does not let the next swap apply the whole held-back change at once.
+#[test]
+fn concentration_ramp_held_back_by_a_guard_resumes_in_bounded_steps() {
+    let mut market = controller_market(1_000_000, 1_000_000);
+    market.finalize_amm_transition_and_observe_risk(1).unwrap();
+    market
+        .execute_parameter_updates(
+            &[MarketParameterUpdate::Concentration {
+                peak_amplification_nad: 4 * NAD,
+                core_half_width_bps: 100,
+                fade_width_bps: 400,
+                ramp_duration_slots: MIN_CONCENTRATION_RAMP_SLOTS,
+            }],
+            2,
+        )
+        .unwrap();
+    let end = market.amm.concentration_ramp.end_slot;
+    let debt = market.debt.clone();
+    let cash = market.base_side.reserves.cash_reserve;
+    market.debt.fixed_base_shares = 900_000;
+    market.debt.fixed_base_principal = 900_000;
+    market.base_side.reserves.cash_reserve = 100_000;
+    assert!(market.assert_parameter_execution_utilization().is_err());
+    let mut slot = 2;
+    while slot < end {
+        slot += MAX_CONCENTRATION_RAMP_STEP_SLOTS;
+        assert!(!market.advance_concentration_ramp(slot).unwrap());
+        assert_eq!(market.config.amm.peak_amplification_nad, NAD);
+    }
+    assert_eq!(market.amm.concentration_ramp.start_slot, 2);
+
+    market.debt = debt;
+    market.base_side.reserves.cash_reserve = cash;
+    assert!(market.advance_concentration_ramp(slot + 1).unwrap());
+    assert_eq!(market.config.amm.peak_amplification_nad, NAD + 3 * NAD / 200);
+    assert!(market.amm.concentration_ramp.active);
+    market.complete_concentration_ramp(slot + 2);
+    assert_eq!(market.config.amm.peak_amplification_nad, 4 * NAD);
 }
 
 #[test]
@@ -1541,9 +1629,7 @@ fn concentration_requires_the_minimum_base_fee() {
     market
         .execute_parameter_updates(&[MarketParameterUpdate::Fee(minimum), concentration], 2)
         .unwrap();
-    assert!(market
-        .advance_concentration_ramp(2 + MIN_CONCENTRATION_RAMP_SLOTS)
-        .unwrap());
+    market.complete_concentration_ramp(2 + MIN_CONCENTRATION_RAMP_SLOTS);
     assert_eq!(market.config.amm.peak_amplification_nad, 4 * NAD);
 
     // Once concentrated, the fee cannot return below the minimum.
@@ -1570,8 +1656,7 @@ fn returning_to_cpmm_releases_retained_principal_only_at_a_guarded_step() {
     market
         .execute_parameter_updates(&[update(2 * NAD, 100, 400)], 2)
         .unwrap();
-    let end = 2 + MIN_CONCENTRATION_RAMP_SLOTS;
-    assert!(market.advance_concentration_ramp(end).unwrap());
+    let end = market.complete_concentration_ramp(2 + MIN_CONCENTRATION_RAMP_SLOTS);
     let before = market.try_to_vec().unwrap();
     assert!(market
         .execute_parameter_updates(
@@ -1588,9 +1673,7 @@ fn returning_to_cpmm_releases_retained_principal_only_at_a_guarded_step() {
     let quote = market.quote_side.reserves.live_reserve;
     market.execute_parameter_updates(&[update(NAD, 0, 0)], end + 1).unwrap();
     assert_eq!(market.base_side.reserves.protected_recenter_reserve, protected);
-    assert!(market
-        .advance_concentration_ramp(end + 1 + MIN_CONCENTRATION_RAMP_SLOTS)
-        .unwrap());
+    market.complete_concentration_ramp(end + 1 + MIN_CONCENTRATION_RAMP_SLOTS);
     assert_eq!(market.config.amm.peak_amplification_nad, NAD);
     assert_eq!(market.base_side.reserves.protected_recenter_reserve, 0);
     assert_eq!(market.quote_side.reserves.protected_recenter_reserve, 0);
@@ -1627,9 +1710,7 @@ fn active_or_residual_hlp_allows_scheduling_and_guarded_concentration_steps() {
             .execute_parameter_updates(core::slice::from_ref(&update), 1)
             .unwrap();
         assert_eq!(market.amm.concentrated_curve_cache.peak_amplification_nad, NAD);
-        assert!(market
-            .advance_concentration_ramp(1 + MIN_CONCENTRATION_RAMP_SLOTS)
-            .unwrap());
+        market.complete_concentration_ramp(1 + MIN_CONCENTRATION_RAMP_SLOTS);
         assert_eq!(market.amm.concentrated_curve_cache.peak_amplification_nad, 4 * NAD);
     }
 }
@@ -1851,9 +1932,7 @@ fn every_family_closes_its_windows_before_any_family_moves() {
         assert!(together.borrowed_bucket > 0 && together.last_decay_slot == half_day_slot);
     }
     assert_eq!(together.amm.concentrated_curve_cache.peak_amplification_nad, NAD);
-    assert!(together
-        .advance_concentration_ramp(half_day_slot + MIN_CONCENTRATION_RAMP_SLOTS)
-        .unwrap());
+    together.complete_concentration_ramp(half_day_slot + MIN_CONCENTRATION_RAMP_SLOTS);
     assert_eq!(together.amm.concentrated_curve_cache.peak_amplification_nad, 4 * NAD);
     assert_eq!(together.parameter_revisions, [0, 1, 0, 0, 1, 0, 0]);
 }
@@ -1880,16 +1959,14 @@ fn curve_and_center_controller_validate_together_and_cannot_disable_centering() 
         .unwrap();
     assert_eq!(market.config.amm.peak_amplification_nad, NAD);
     assert_eq!(market.config.amm.adjustment_step_nad, NAD / 500);
-    assert!(market
-        .advance_concentration_ramp(1 + MIN_CONCENTRATION_RAMP_SLOTS)
-        .unwrap());
+    let done = market.complete_concentration_ramp(1 + MIN_CONCENTRATION_RAMP_SLOTS);
     assert_eq!(market.config.amm.peak_amplification_nad, 2 * NAD);
     assert_eq!(market.parameter_revisions, [0, 1, 0, 0, 0, 1, 0]);
     let before = market.try_to_vec().unwrap();
     assert!(market
         .execute_parameter_updates(
             &[MarketParameterUpdate::CenterController { adjustment_step_nad: 0 }],
-            2 + MIN_CONCENTRATION_RAMP_SLOTS
+            done + 1
         )
         .is_err());
     assert_eq!(market.try_to_vec().unwrap(), before);
