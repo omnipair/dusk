@@ -50,9 +50,10 @@ directly from the layout-13 inputs, together with the SDK's
 so the authority fixture stays `vob-authority-layout18.bin`. The layout-18
 Market fixtures remain as the inputs of that step; no test reads them.
 
-The layout-22 fixtures initialize both forfeited hLP principal balances and
-all five signed price EMA fractions to zero. The original balances and
-whole-NAD prices are preserved in the native replays and SDK batch.
+The layout-22 fixtures initialize both forfeited hLP principal balances, all
+five signed price EMA fractions and the one-way admission depth to zero. The
+original balances and whole-NAD prices are preserved in the native replays and
+SDK batch; the admission depth takes its first value at the next risk refresh.
 
 Historical reserve, debt, price and observation inputs otherwise remain
 unchanged. These are test-data conversions, not deployed-account migrations.
@@ -66,9 +67,9 @@ unchanged. These are test-data conversions, not deployed-account migrations.
 | `hlp-entry-layout19.bin` | `e59093281c392ff5466ef0e02173b4b266f4201f9175c38e8ba11cb1b7011b1c` |
 | `vob-market-layout19.bin` | `654868b6d03cb7463a9f2e16d68800ed29718aa95745e69918f80008a95f04a7` |
 | `hlp-entry-funding-layout19.bin` | `4c82944234e92dbc8b7e5eb9b1a49791543d49b90c3f7bbffb46db04d07907df` |
-| `hlp-entry-funding-layout22.bin` | `3b91ed6613614a8eb462a85b7e4fd0e10d6ace9ca756bf3a828e8d40f73ff5c0` |
-| `hlp-entry-layout22.bin` | `510c7fc3292a0258a5535a5051db3c13e31b47f78dec961d9e09309393af5497` |
-| `vob-market-layout22.bin` | `ad8ca7eb052154e8cfb50450a0dba9047b6544902ecab2e1a9b443edc8a82e23` |
+| `hlp-entry-funding-layout22.bin` | `41a1b9723bd9fda103cb9ac0323a11003ff7023a55428bae5a166d06a1ed7261` |
+| `hlp-entry-layout22.bin` | `edb0393e3da4acbaa247ef5b39820b73cdd57f2f187f8e21908ae7d4eb217f09` |
+| `vob-market-layout22.bin` | `df1a11d8b11255c11e639f7ec5102a04c122543dac1df035c746f471926a3a32` |
 
 ## Indexed-funding hLP entry snapshot
 

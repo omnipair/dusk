@@ -3129,8 +3129,10 @@ pub fn retention_target(
 }
 
 impl Risk {
+    /// Depth that underwrites new debt: the lowest of the observed depth, its
+    /// EMA and the one-way admission depth, ignoring an unset (zero) value.
     pub const fn pessimistic_depth_nad(&self) -> u128 {
-        if self.curve_depth_ema_nad == 0 {
+        let depth = if self.curve_depth_ema_nad == 0 {
             self.observed_curve_depth_nad
         } else if self.observed_curve_depth_nad == 0 {
             self.curve_depth_ema_nad
@@ -3138,6 +3140,11 @@ impl Risk {
             self.observed_curve_depth_nad
         } else {
             self.curve_depth_ema_nad
+        };
+        if self.admission_curve_depth_nad != 0 && self.admission_curve_depth_nad < depth {
+            self.admission_curve_depth_nad
+        } else {
+            depth
         }
     }
 
@@ -3211,6 +3218,23 @@ impl Risk {
                 config.curve_depth_ema_half_life_ms,
             )
         };
+        // Admission depth never exceeds the cached or the current observation
+        // and climbs back toward observations only at the depth EMA's rate:
+        // depth that has left stops underwriting debt at once, and depth added
+        // in the same transaction or slot does not underwrite it yet.
+        let admission_curve_depth_nad = if self.admission_curve_depth_nad == 0 {
+            observed_curve_depth_nad
+        } else {
+            ema_u128(
+                self.admission_curve_depth_nad,
+                observed_curve_depth_nad,
+                self.last_snapshot_slot,
+                current_slot,
+                config.curve_depth_ema_half_life_ms,
+            )
+        }
+        .min(observed_curve_depth_nad)
+        .min(current_curve_depth_nad);
 
         Ok(Self {
             base_price_ema_nad,
@@ -3225,6 +3249,7 @@ impl Risk {
             cached_spot_quote_price_nad: current_quote_price_nad,
             observed_curve_depth_nad: current_curve_depth_nad,
             curve_depth_ema_nad,
+            admission_curve_depth_nad,
             last_snapshot_slot: current_slot,
         })
     }
