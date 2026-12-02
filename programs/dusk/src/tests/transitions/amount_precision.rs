@@ -9,7 +9,7 @@ use crate::{
     constants::{BPS_DENOMINATOR, DEFAULT_BORROW_APR_NAD, MARKET_LAYOUT_VERSION, MIN_CONCENTRATED_SWAP_FEE_BPS, MIN_HALF_LIFE_MS, NAD},
     state::{
         AmmConfig, BorrowPosition, ConcentratedCurveParameters, Debt, MarketAsset, MarketConfig, MarketParameterUpdate, ProtocolAuctionSplit,
-        DEFAULT_DAILY_BORROW_BPS, MAX_AMM_AMPLIFICATION_NAD, MIN_CONCENTRATION_RAMP_SLOTS,
+        DEFAULT_DAILY_BORROW_BPS, MAX_AMM_AMPLIFICATION_NAD, MAX_CONCENTRATION_RAMP_STEP_SLOTS, MIN_CONCENTRATION_RAMP_SLOTS,
     },
     transitions::amm::{ConcentratedCurvePoint, SwapRequest},
 };
@@ -755,11 +755,18 @@ fn concentration_ramp_steps_keep_zero_fee_round_trips_bounded() {
                         2,
                     )
                     .unwrap();
-                for step in 1..=4 {
-                    let slot = 2 + MIN_CONCENTRATION_RAMP_SLOTS * step / 4;
+                // Attempts one full step apart apply one bounded step each;
+                // the round trips sample the shape at each quarter.
+                let steps = MIN_CONCENTRATION_RAMP_SLOTS / MAX_CONCENTRATION_RAMP_STEP_SLOTS;
+                for attempt in 1..=steps {
+                    let slot = 2 + MAX_CONCENTRATION_RAMP_STEP_SLOTS * attempt;
                     if market.advance_concentration_ramp(slot).unwrap() {
                         applied_steps += 1;
                     }
+                    if attempt % (steps / 4) != 0 {
+                        continue;
+                    }
+                    let step = attempt / (steps / 4);
                     market.assert_market_invariants().unwrap();
                     let mut zero_fee = market.clone();
                     zero_fee.config.swap_fee_bps = 0;

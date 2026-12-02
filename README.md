@@ -298,7 +298,8 @@ income allocation. Oracle sources/policy and initial APR are creation-only.
 Borrowing has a fixed 1% APR floor, no configurable economic ceiling and a
 12-hour–30-day adaptation half-life. Concentration changes ramp over at least one
 protocol day, with guarded intermediate steps and 0.1×–10× targets. Automatic
-centering uses an adaptive EMA step with funded-profit protection.
+centering uses an adaptive EMA step, never past executable spot, with
+funded-profit protection.
 
 Protocol-auction settlement always specifies both `lane` (`fee` or `buyback`)
 and `source` (`swap` or `interest`). The source is never inferred: swap revenue
