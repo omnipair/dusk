@@ -101,6 +101,10 @@ pub const MAX_PROPOSAL_DESCRIPTION_BYTES: u32 = 32_768;
 
 pub const MIN_HALF_LIFE_MS: u64 = 60_000;
 pub const MAX_HALF_LIFE_MS: u64 = 12 * 60 * 60 * 1_000;
+/// Slowest recovery the one-way admission depth (`Risk::admission_curve_depth_nad`)
+/// may use: it climbs back with the longer of the depth EMA's half-life and this,
+/// so liquidity held for a few minutes cannot buy back borrowing capacity.
+pub const ADMISSION_DEPTH_MIN_RECOVERY_HALF_LIFE_MS: u64 = 60 * 60 * 1_000;
 /// Stop-rate orders observe a protocol-defined funding signal rather than an
 /// instantaneous utilization spike. This is deliberately fixed, not governed,
 /// so order semantics cannot change after a user signs an order.

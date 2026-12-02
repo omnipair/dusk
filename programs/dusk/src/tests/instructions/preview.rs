@@ -1501,6 +1501,174 @@ fn collateral_only_preview_preserves_issued_terms_and_reconciles_contributions()
     assert_eq!(after_withdrawal.max_withdraw_amount, Some(0));
 }
 
+/// A market where another borrower's 150,000 quote debt crowds the curve, so
+/// a position's liquidation CF depends on its own collateral size.
+fn crowded_quote_debt_market() -> Market {
+    let mut market = preview_test_market(0, 0);
+    market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
+    let mut other = BorrowPosition::default();
+    other.clear_liquidation_auction();
+    market.deposit_collateral(&mut other, MarketAsset::Base, 500_000).unwrap();
+    market.borrow(&mut other, MarketAsset::Quote, 150_000, 0, 0).unwrap();
+    market
+}
+
+/// DUSK-026: an existing loan cannot keep a CF issued for transient
+/// collateral. Deposit, withdraw one atom, withdraw the rest: the stored CF
+/// ends at the CF of the collateral that remains.
+#[test]
+fn withdrawal_stores_the_cf_of_the_remaining_collateral() {
+    let mut market = crowded_quote_debt_market();
+    let mut position = BorrowPosition::default();
+    position.clear_liquidation_auction();
+    market.deposit_collateral(&mut position, MarketAsset::Base, 100_000).unwrap();
+    market.borrow(&mut position, MarketAsset::Quote, 50_000, 0, 0).unwrap();
+    let issued = position.liquidation_cf_bps(MarketAsset::Quote);
+    assert!(issued < crate::constants::MAX_COLLATERAL_FACTOR_BPS, "{issued}");
+
+    market.deposit_collateral(&mut position, MarketAsset::Base, 10_000_000).unwrap();
+    market.withdraw_collateral(&mut position, MarketAsset::Base, 1, 0).unwrap();
+    let transient = position.liquidation_cf_bps(MarketAsset::Quote);
+    assert!(transient > issued, "{transient} vs {issued}");
+
+    market
+        .withdraw_collateral(&mut position, MarketAsset::Base, 10_000_000 - 1, 0)
+        .unwrap();
+    assert_eq!(position.base_collateral, 100_000);
+    assert_eq!(position.liquidation_cf_bps(MarketAsset::Quote), issued);
+}
+
+/// An LP exits half the pool and the same depth returns in the same slot, as
+/// a flash-funded `add_liquidity` around a borrow would return it. Returns
+/// the market after the exit and after the re-entry.
+fn exit_then_same_slot_reentry(mut market: Market) -> (Market, Market) {
+    market.config.curve_depth_ema_half_life_ms = 3_600_000;
+    let slot = 1;
+    market.observe_current_risk(slot).unwrap();
+    let exit = market.remove_liquidity(market.base_side.shares.srlp_supply / 2).unwrap();
+    market.finalize_amm_transition_and_observe_risk(slot).unwrap();
+    let after_exit = market.clone();
+    market.add_liquidity(exit.base_amount_out, exit.quote_amount_out).unwrap();
+    market.finalize_amm_transition_and_observe_risk(slot).unwrap();
+    assert!(market.risk.observed_curve_depth_nad > after_exit.risk.observed_curve_depth_nad);
+    (after_exit, market)
+}
+
+fn new_position_borrow_capacity(market: &Market, collateral: u64) -> u64 {
+    let mut market = market.clone();
+    let mut position = BorrowPosition::default();
+    position.clear_liquidation_auction();
+    market.deposit_collateral(&mut position, MarketAsset::Base, collateral).unwrap();
+    market
+        .position_capacity_quote(&position, MarketAsset::Base, None, true, 0, LeverageCollateralFee::default())
+        .unwrap()
+        .max_borrow_amount
+        .unwrap()
+}
+
+/// Audit F1 (opened by DUSK-006): depth that left cannot be restored for the
+/// length of a transaction to underwrite new debt. Borrow capacity and market
+/// health stay where the exit left them, then recover at the depth EMA rate.
+#[test]
+fn depth_restored_in_the_same_slot_does_not_underwrite_new_debt() {
+    let (after_exit, reentered) = exit_then_same_slot_reentry(crowded_quote_debt_market());
+    let honest = new_position_borrow_capacity(&after_exit, 300_000);
+    assert_eq!(new_position_borrow_capacity(&reentered, 300_000), honest);
+    assert_eq!(
+        reentered.market_health().unwrap().quote_debt_health_bps,
+        after_exit.market_health().unwrap().quote_debt_health_bps
+    );
+
+    // Depth that stays is underwriting again after it has been observed for
+    // a while.
+    let mut later = reentered.clone();
+    // Four depth half-lives later.
+    later
+        .observe_current_risk(1 + crate::constants::MS_PER_DAY / 6 / crate::constants::TARGET_MS_PER_SLOT)
+        .unwrap();
+    assert!(new_position_borrow_capacity(&later, 300_000) > honest);
+}
+
+/// Re-audit M-1: holding the restored depth for a few minutes does not buy it
+/// back. Admission depth recovers with at least a one-hour half-life, even
+/// when the depth EMA uses the one-minute minimum.
+#[test]
+fn admission_depth_recovers_no_faster_than_an_hour_half_life() {
+    let (after_exit, reentered) = exit_then_same_slot_reentry(crowded_quote_debt_market());
+    let restored = reentered.risk.observed_curve_depth_nad;
+    let floor = after_exit.risk.admission_curve_depth_nad;
+    assert_eq!(reentered.risk.admission_curve_depth_nad, floor);
+
+    let mut held = reentered.clone();
+    held.config.curve_depth_ema_half_life_ms = crate::constants::MIN_HALF_LIFE_MS;
+    // Four minutes later: four half-lives of the depth EMA, 1/15 of an hour.
+    held
+        .observe_current_risk(1 + 4 * 60 * 1_000 / crate::constants::TARGET_MS_PER_SLOT)
+        .unwrap();
+    let recovered = held.risk.admission_curve_depth_nad - floor;
+    let gap = restored - floor;
+    // An hour half-life recovers 1 - 2^(-1/15), about 4.5%, of the gap. The
+    // depth EMA's own half-life would have recovered 15/16 of it.
+    assert!(recovered > 0);
+    assert!(recovered * 20 < gap, "{recovered} of {gap}");
+    // The borrower who held it still cannot borrow more than the exit left.
+    assert_eq!(
+        new_position_borrow_capacity(&held, 300_000),
+        new_position_borrow_capacity(&after_exit, 300_000)
+    );
+}
+
+/// Audit F1, withdrawal variant: restored depth does not let a borrower take
+/// out collateral the depth that remains does not support.
+#[test]
+fn depth_restored_in_the_same_slot_does_not_free_collateral() {
+    let mut market = crowded_quote_debt_market();
+    let mut position = BorrowPosition::default();
+    position.clear_liquidation_auction();
+    market.deposit_collateral(&mut position, MarketAsset::Base, 300_000).unwrap();
+    market.borrow(&mut position, MarketAsset::Quote, 60_000, 0, 0).unwrap();
+    let (after_exit, reentered) = exit_then_same_slot_reentry(market);
+    let withdrawable = |market: &Market| {
+        market
+            .position_capacity_quote(&position, MarketAsset::Base, Some(0), false, 0, LeverageCollateralFee::default())
+            .unwrap()
+            .max_withdraw_amount
+            .unwrap()
+    };
+    assert_eq!(withdrawable(&reentered), withdrawable(&after_exit));
+}
+
+/// DUSK-026: a loan drawn against transient collateral cannot withdraw that
+/// collateral once the debt exceeds what the remaining collateral supports.
+#[test]
+fn transient_collateral_does_not_carry_its_cf_to_a_smaller_position() {
+    let mut market = crowded_quote_debt_market();
+    // The most a position that only ever held 100,000 of collateral can draw.
+    let supported = {
+        let mut reference_market = market.clone();
+        let mut reference = BorrowPosition::default();
+        reference.clear_liquidation_auction();
+        reference_market.deposit_collateral(&mut reference, MarketAsset::Base, 100_000).unwrap();
+        reference_market
+            .position_capacity_quote(&reference, MarketAsset::Base, None, true, 0, LeverageCollateralFee::default())
+            .unwrap()
+            .max_borrow_amount
+            .unwrap()
+    };
+    let mut position = BorrowPosition::default();
+    position.clear_liquidation_auction();
+    market.deposit_collateral(&mut position, MarketAsset::Base, 10_100_000).unwrap();
+    // Just above what 100,000 of collateral supports, well inside what
+    // 10,100,000 does.
+    market.borrow(&mut position, MarketAsset::Quote, supported + 1_000, 0, 0).unwrap();
+
+    let err = market
+        .clone()
+        .withdraw_collateral(&mut position.clone(), MarketAsset::Base, 10_000_000, 0)
+        .unwrap_err();
+    assert_eq!(err, anchor_lang::prelude::error!(ErrorCode::InsufficientMarketHealth));
+}
+
 #[test]
 fn debt_free_position_can_withdraw_all_and_zero_draw_remains_zero() {
     let (mut market, _) = existing_position_capacity_fixture(MarketAsset::Quote);

@@ -52,10 +52,11 @@ Market fixtures remain as the inputs of that step; no test reads them.
 
 The layout-23 fixtures initialize both forfeited hLP principal balances, both
 forfeited srLP balances, the junior over-burn carry, the hLP public-interest
-carries, the hLP write-off recovery exemptions and all five signed price EMA
-fractions and the operator manager-nonce counter to zero, and clear both hLP
-terminal-settled flags. The original balances
-and whole-NAD prices are preserved in the native replays and SDK batch.
+carries, the hLP write-off recovery exemptions, all five signed price EMA
+fractions, the operator manager-nonce counter and the one-way admission depth
+to zero, and clear both hLP terminal-settled flags. The original balances and
+whole-NAD prices are preserved in the native replays and SDK batch; the
+admission depth takes its first value at the next risk refresh.
 
 Historical reserve, debt, price and observation inputs otherwise remain
 unchanged. These are test-data conversions, not deployed-account migrations.
@@ -69,9 +70,9 @@ unchanged. These are test-data conversions, not deployed-account migrations.
 | `hlp-entry-layout19.bin` | `e59093281c392ff5466ef0e02173b4b266f4201f9175c38e8ba11cb1b7011b1c` |
 | `vob-market-layout19.bin` | `654868b6d03cb7463a9f2e16d68800ed29718aa95745e69918f80008a95f04a7` |
 | `hlp-entry-funding-layout19.bin` | `4c82944234e92dbc8b7e5eb9b1a49791543d49b90c3f7bbffb46db04d07907df` |
-| `hlp-entry-funding-layout23.bin` | `717bc2db17101290edc7b35ec8fcf2262df9974dcb48b72cdc16e0b2281d80dc` |
-| `hlp-entry-layout23.bin` | `77aae0beb23aaafd82ed1199fe18e7d1072a8650897e5db1bc08a570e26a53b6` |
-| `vob-market-layout23.bin` | `f6c08a761be3dff9ddfabfe7a9cdfa607971a981a9cc0ab55d5b4231c8b36f6e` |
+| `hlp-entry-funding-layout23.bin` | `3f43f097d1615673c0db980309e30903094095b3fb4381bc2ea1e697634afdec` |
+| `hlp-entry-layout23.bin` | `bd531f81f8d81c78801b0d063d91b87b40608be6f009cf674496ec207e226d5b` |
+| `vob-market-layout23.bin` | `7894e6af15e4e111e61ad750af322735e782bd1b23af7c6fdbee5b4e341bc770` |
 
 ## Indexed-funding hLP entry snapshot
 

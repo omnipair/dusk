@@ -918,6 +918,11 @@ pub struct Risk {
     pub observed_curve_depth_nad: u128,
     /// EMA of total active curve depth in market amount units (see Market).
     pub curve_depth_ema_nad: u128,
+    /// One-way depth for admitting new debt: it falls at once to the lowest
+    /// observed depth and recovers with the longer of the depth EMA's half-life
+    /// and one hour, so depth added and removed around a borrow cannot
+    /// underwrite it. Zero before the first observation.
+    pub admission_curve_depth_nad: u128,
     pub last_snapshot_slot: u64,
 }
 

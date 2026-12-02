@@ -2138,8 +2138,8 @@ impl Market {
         } else {
             market.refresh_risk()?;
         }
-        let health = market.market_health()?;
-        market.assert_market_health_snapshot(&health)?;
+        // An exit is not gated on market health; the remaining LPs carry the
+        // depth it removes (README, "LP exits and market health").
         market.assert_virtual_reserve_invariant(MarketAsset::Base)?;
         market.assert_virtual_reserve_invariant(MarketAsset::Quote)?;
         Ok(receipt)

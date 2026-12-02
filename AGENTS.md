@@ -5,6 +5,15 @@
 - Do not disable features, add production-only launch gates, or make deployment/release-scope decisions merely to close an audit finding. Surface the unresolved design risk and ask before changing product scope.
 - A Cargo feature named `production` is a prospective build profile, not evidence that a production deployment exists.
 
+# Risk Design Principles
+
+These are product decisions, not oversights. Read them before reporting a finding or changing a guard. Record each new decision here with the README section that documents it, and decide it with the user.
+
+- Dusk prices risk rather than blocking users. Actions that add debt (borrow, hLP deposit, collateral withdrawal against debt) are gated on market health. LP exits (`remove_liquidity`, `withdraw_single_sided`) are gated on cash, not market health, and may leave health under `borrow_market_health_floor_bps`. The LPs who stay carry that, junior first. See `programs/dusk/README.md`, "LP exits and market health" (DUSK-006).
+- New debt is underwritten on a one-way admission depth (`Risk::admission_curve_depth_nad`) that falls with curve depth at once and recovers with the longer of the depth EMA's half-life and one hour (`ADMISSION_DEPTH_MIN_RECOVERY_HALF_LIFE_MS`). Without the exit gate, any admission path that reads depth a caller can restore within the same transaction can be borrowed against and emptied (audit F1); a recovery as fast as the one-minute depth EMA lets the same depth buy most of it back within minutes (re-audit M-1). Keep every admission reader on `Risk::pessimistic_depth_nad`. See `programs/dusk/README.md`, "LP exits and market health".
+- A borrow position's stored liquidation CF is re-issued for the collateral that remains by `borrow` and `withdraw_collateral`. Deposits, repayments and third parties never change it; a partial liquidation keeps it and a full liquidation clears it. See `programs/dusk/README.md`, "Borrowing Limits" (DUSK-026).
+- When a guard is relaxed instead of added, document the residual risk, who carries it, and why, in the README and the PR.
+
 # Required Pre-Commit Workflow
 
 - Before the first Anchor command in a clean checkout, run `node scripts/prepare_build.js`. Anchor 0.31.1 otherwise rewrites devnet program IDs when `target/deploy` is missing. The package build commands include this setup.

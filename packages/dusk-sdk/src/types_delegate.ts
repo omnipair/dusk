@@ -6132,6 +6132,16 @@ export type LeverageDelegate = {
             "type": "u128"
           },
           {
+            "name": "admissionCurveDepthNad",
+            "docs": [
+              "One-way depth for admitting new debt: it falls at once to the lowest",
+              "observed depth and recovers with the longer of the depth EMA's half-life",
+              "and one hour, so depth added and removed around a borrow cannot",
+              "underwrite it. Zero before the first observation."
+            ],
+            "type": "u128"
+          },
+          {
             "name": "lastSnapshotSlot",
             "type": "u64"
           }

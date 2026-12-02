@@ -184,8 +184,6 @@ fn deficit_keeps_price_free_exits_open() {
         .expect("liquidity finalizer");
     assert!(removed.base_amount_out > 0);
     assert_eq!(removed.quote_amount_out, 0);
-    exit.assert_market_health_with_fees(Default::default())
-        .expect("liquidity exit health check");
     exit.assert_market_invariants().unwrap();
 
     // Flash liquidation of a position underwater at the last observed price.
@@ -259,6 +257,27 @@ fn deficit_keeps_price_free_exits_open() {
     ] {
         assert!(matches!(result, Err(error) if error == error!(ErrorCode::InterestDeficit)));
     }
+}
+
+/// DUSK-006: an srLP exit is cash-gated, not health-gated. In a wiped market
+/// the wiped side's remaining debt reads health zero under any admitted
+/// floor; the exit still pays the healthy asset's principal.
+#[test]
+fn srlp_exit_leaves_a_market_under_its_health_floor() {
+    let (mut market, _, _) = wiped_market();
+    market.config.borrow_market_health_floor_bps = 11_000;
+    let slot = 3;
+    market.update_at_slot(slot).unwrap();
+    assert!(market.assert_market_health().is_err(), "the wiped side's debt is under the floor");
+
+    let removed = market.remove_liquidity(10_000 * UNIT).expect("remove liquidity");
+    market
+        .finalize_amm_transition_and_observe_risk(slot)
+        .expect("liquidity finalizer");
+    assert!(removed.base_amount_out > 0);
+    assert_eq!(removed.quote_amount_out, 0);
+    assert!(market.assert_market_health().is_err());
+    market.assert_market_invariants().unwrap();
 }
 
 /// An insolvent base hLP vault (it borrows quote) whose quote funding has
