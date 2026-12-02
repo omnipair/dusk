@@ -4854,19 +4854,24 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     config.amm.coreHalfWidthBps = 100;
     config.amm.fadeWidthBps = 400;
     const f = await addBalancedLiquidity(253, config);
+    // A real trade lifts spot above the centre. The controller follows the
+    // price EMA only as far as spot (DUSK-003).
+    await swapQuoteForBase(f, [], 10_000, 1);
+    const spot = BigInt((decodePreviewMarketReturnData(await simulateReturnData(
+      await program.methods.previewMarket().accounts({ market: f.market }).transaction())) as any).base.spotPriceNad.toString());
     const [baseBucket, quoteBucket] = [20_000n, 40_000n];
     await mintTo(connection as any, payer, f.baseMint, f.baseReserveVault, payer, baseBucket);
     await mintTo(connection as any, payer, f.quoteMint, f.quoteReserveVault, payer, quoteBucket);
     const decode = () => accountCoder.decode("Market", Buffer.from(svm.getAccount(f.market)!.data)) as any;
     const account = svm.getAccount(f.market)!;
     const market = decode();
+    const center = BigInt(market.amm.center_price_nad.toString());
+    expect(spot > center + center / 100n, `spot ${spot} center ${center}`).to.equal(true);
     market.base_side.reserves.protected_recenter_reserve = new BN(baseBucket.toString());
     market.quote_side.reserves.protected_recenter_reserve = new BN(quoteBucket.toString());
-    // The price EMA sits at twice the centre, so the next operation in a
-    // later slot takes one funded controller step toward it.
-    const ema = new BN(market.amm.center_price_nad.toString()).muln(2);
-    market.amm.price_ema_nad = ema;
-    market.amm.last_trade_price_nad = ema;
+    // The price EMA sits beyond spot, so the next operation in a later slot
+    // takes one funded controller step toward spot.
+    market.amm.price_ema_nad = new BN((center * 2n).toString());
     const body = Buffer.alloc(account.data.length - 8);
     const length = (accountCoder as any).accountLayouts.get("Market").layout.encode(market, body);
     svm.setAccount(f.market, { ...account, data: new Uint8Array(Buffer.concat([
@@ -4898,7 +4903,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     // The bucket reached the holders of record before the entry was priced.
     expect(after.base_side.reserves.protected_recenter_reserve.toString()).to.equal("0");
     expect(after.quote_side.reserves.protected_recenter_reserve.toString()).to.equal("0");
-    expect(after.amm.center_price_nad.toString()).to.not.equal(market.amm.center_price_nad.toString());
+    const newCenter = BigInt(after.amm.center_price_nad.toString());
+    expect(newCenter > center && newCenter <= spot, `centre ${center} -> ${newCenter}, spot ${spot}`).to.equal(true);
     const minted = (await getAccount(connection as any, f.ownerSrlpAccount, undefined, TOKEN_2022_PROGRAM_ID)).amount - srlpBefore;
     expect(minted.toString()).to.equal(preview.srlpAmount.toString());
     // With the bucket deployed, the entry pays no premium.
