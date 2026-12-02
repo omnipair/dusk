@@ -116,6 +116,10 @@ impl<'info> Borrow<'info> {
         );
 
         require_supported_asset_mint(&self.debt_asset_mint)?;
+        // New credit also depends on the collateral staying transferable for
+        // liquidation. A collateral mint that has since configured a transfer
+        // hook (or another unsupported extension) must not back new debt.
+        require_supported_asset_mint(&self.collateral_asset_mint)?;
         self.borrow_position
             .assert_position(self.owner.key(), self.market.key())?;
 

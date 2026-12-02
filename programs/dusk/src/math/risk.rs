@@ -17,11 +17,16 @@ pub(crate) fn health_bps(utilized_collateral_value_nad: u128, effective_debt_nad
     if effective_debt_nad == 0 {
         return Ok(u64::MAX);
     }
-    let health = utilized_collateral_value_nad
-        .checked_mul(BPS_DENOMINATOR as u128)
-        .and_then(|value| value.checked_div(effective_debt_nad))
-        .ok_or(ErrorCode::MarketMathOverflow)?;
-    u64::try_from(health).map_err(|_| ErrorCode::MarketMathOverflow.into())
+    // Beyond this whole-number ratio, even the floored result exceeds u64.
+    let scale = u128::from(BPS_DENOMINATOR);
+    if let Some(scaled) = utilized_collateral_value_nad.checked_mul(scale) {
+        return Ok(u64::try_from(scaled / effective_debt_nad).unwrap_or(u64::MAX));
+    }
+    if utilized_collateral_value_nad / effective_debt_nad > u128::from(u64::MAX) / scale {
+        return Ok(u64::MAX);
+    }
+    let health = crate::math::mul_div_u128(utilized_collateral_value_nad, scale, effective_debt_nad)?;
+    Ok(u64::try_from(health).unwrap_or(u64::MAX))
 }
 
 pub(crate) fn ema_decay_nad(last_slot: u64, current_slot: u64, half_life_ms: u64) -> u64 {

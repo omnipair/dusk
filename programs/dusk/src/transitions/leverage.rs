@@ -1222,16 +1222,25 @@ impl Market {
             opened_slot,
             bump,
         );
+        position.referral_debt_basis = crate::state::ReferralDebtBasis::default();
+        position.referral_debt_basis.issue(
+            0,
+            debt_shares,
+            self.side(debt_asset).fees.ledger.protocol_borrow_index_q64,
+        )?;
         position.open_curve_revision = self.curve_revision;
         self.retain_leverage_admission(position, collateral_credit, margin_potential_before, true)?;
         let closeout_value =
             self.require_position_initial_leverage_health(position, opened_slot, opened_at, collateral_fee)?;
+        // Debt shares round up, so canonical debt can exceed the borrowed
+        // principal. Report the debt the position actually owes.
+        let debt_amount = position.debt_amount(&self.debt)?;
         let equity = closeout_value
-            .checked_sub(borrowed_amount)
+            .checked_sub(debt_amount)
             .ok_or(ErrorCode::LeverageInitialMarginTooLow)?;
         Ok(LeverageOpenReceipt {
             borrowed_amount,
-            debt_amount: borrowed_amount,
+            debt_amount,
             debt_shares,
             notional,
             collateral_amount: collateral_credit,
@@ -1261,6 +1270,12 @@ impl Market {
         let swap = prepared_swap.leverage_quote();
         position.require_collateral()?;
         let was_repaid = position.debt_shares == 0;
+        if was_repaid && borrowed_amount > 0 {
+            // A repaid position starts a new borrowing lifecycle; the referral
+            // bound to the old debt does not carry over to it.
+            position.referral_partner = Pubkey::default();
+            position.referral_interest_share_bps = 0;
+        }
         let notional = borrowed_amount
             .checked_add(margin_credit)
             .ok_or(ErrorCode::MarketMathOverflow)?;
@@ -1293,6 +1308,11 @@ impl Market {
         let (base_hlp_rebalance, quote_hlp_rebalance) = (finalized.base_rebalance, finalized.quote_rebalance);
         let added_shares = lifecycle.added_debt_shares;
         require!(borrowed_amount == 0 || added_shares > 0, ErrorCode::BrokenInvariant);
+        position.referral_debt_basis.issue(
+            position.debt_shares,
+            added_shares,
+            self.side(debt_asset).fees.ledger.protocol_borrow_index_q64,
+        )?;
         position.debt_shares = position
             .debt_shares
             .checked_add(added_shares)

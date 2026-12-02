@@ -581,6 +581,7 @@ pub fn record_interest_paid<'info>(
     referral_accrual: Option<&mut Account<'info, ReferralAccrual>>,
     interest_paid: u64,
     protocol_paid: u64,
+    earned_protocol_q64: u128,
 ) -> Result<ReferralInterestAccrualReceipt> {
     let referral_receipt = crate::instructions::referral::accounting::accrue_referral_interest_with_protocol(
         expected_referral_partner,
@@ -592,6 +593,7 @@ pub fn record_interest_paid<'info>(
         debt_mint,
         interest_paid,
         protocol_paid,
+        earned_protocol_q64,
     )?;
     market.book_paid_protocol_interest(
         debt_asset,

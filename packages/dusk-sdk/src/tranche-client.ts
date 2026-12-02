@@ -74,7 +74,11 @@ export class DuskTranches {
     assertLpTokenMetadata(params.metadata);
     const state = await this.marketState(market);
     const first = state.juniorMint.equals(PublicKey.default);
-    if (!first && !state.tranches.juniorReserveShares.isZero()) throw new Error("Current junior capital is not wiped out");
+    const backing = BigInt(state.tranches.juniorReserveShares.toString());
+    const receipts = BigInt(state.tranches.juniorReceiptSupply.toString());
+    if (!first && (receipts === 0n || backing > 1_000n || backing > receipts / 1_000n)) {
+      throw new Error("Current junior capital exceeds the archive threshold");
+    }
     const generation = BigInt(state.tranches.generation.toString()) + (first ? 0n : 1n);
     const juniorMint = deriveJuniorMintAddress(market, generation, this.program.programId)[0];
     const cohort = deriveJuniorCohortAddress(market, juniorMint, this.program.programId)[0];

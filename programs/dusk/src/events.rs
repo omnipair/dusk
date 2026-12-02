@@ -983,7 +983,9 @@ pub struct HlpTerminalLiquidated {
     pub interest_paid: u64,
     /// Borrowed-asset amount credited to the caller after transfer fees.
     pub caller_bounty: u64,
-    /// Residual funded principal loss. Unpaid interest is reported separately.
+    /// Funded capital loss passed to the credit waterfall: principal written
+    /// off, the LP share of canceled interest and any caller bounty paid from
+    /// pool cash. All canceled interest is reported separately.
     pub socialized_loss: u64,
     pub interest_canceled: u64,
     /// Existing holder tokens remain burnable for zero principal while their

@@ -871,6 +871,14 @@ export type Dusk = {
             },
             {
               "name": "borrowedTokenProgram"
+            },
+            {
+              "name": "targetHlpMint",
+              "docs": [
+                "The target vault's current hLP receipt mint, read for its live supply",
+                "so a direct Token-2022 burn is recognized before the session prices",
+                "recovery and cannot go unnoticed during it."
+              ]
             }
           ]
         },
@@ -2782,6 +2790,7 @@ export type Dusk = {
         },
         {
           "name": "leveragePosition",
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -6412,7 +6421,6 @@ export type Dusk = {
       "accounts": [
         {
           "name": "market",
-          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -6485,7 +6493,6 @@ export type Dusk = {
       "accounts": [
         {
           "name": "market",
-          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -6558,7 +6565,6 @@ export type Dusk = {
       "accounts": [
         {
           "name": "market",
-          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -7144,6 +7150,9 @@ export type Dusk = {
           "name": "futarchyAuthority"
         },
         {
+          "name": "targetHlpMint"
+        },
+        {
           "name": "targetMint"
         },
         {
@@ -7177,7 +7186,6 @@ export type Dusk = {
       "accounts": [
         {
           "name": "market",
-          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -7323,7 +7331,6 @@ export type Dusk = {
       "accounts": [
         {
           "name": "market",
-          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -8338,6 +8345,40 @@ export type Dusk = {
           }
         },
         {
+          "name": "newCohort",
+          "docs": [
+            "this market has ever used (current or retired) has one, so an empty",
+            "record proves the mint is new to the market's receipt domain."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  108,
+                  112,
+                  95,
+                  99,
+                  111,
+                  104,
+                  111,
+                  114,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              },
+              {
+                "kind": "account",
+                "path": "newHlpMint"
+              }
+            ]
+          }
+        },
+        {
           "name": "newTokenMetadata",
           "writable": true,
           "pda": {
@@ -9270,6 +9311,14 @@ export type Dusk = {
             },
             {
               "name": "borrowedTokenProgram"
+            },
+            {
+              "name": "targetHlpMint",
+              "docs": [
+                "The target vault's current hLP receipt mint, read for its live supply",
+                "so a direct Token-2022 burn is recognized before the session prices",
+                "recovery and cannot go unnoticed during it."
+              ]
             }
           ]
         },
@@ -9699,6 +9748,15 @@ export type Dusk = {
           "signer": true
         },
         {
+          "name": "newAuthoritySigner",
+          "docs": [
+            "The incoming authority co-signs the handover, proving the key is",
+            "controlled. A mistyped or default key can never sign, so a single",
+            "bad update cannot strand governance."
+          ],
+          "signer": true
+        },
+        {
           "name": "futarchyAuthority",
           "writable": true,
           "pda": {
@@ -9792,6 +9850,7 @@ export type Dusk = {
         },
         {
           "name": "leveragePosition",
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -13110,6 +13169,13 @@ export type Dusk = {
           },
           {
             "name": "lastTradePriceNad",
+            "docs": [
+              "Price printed by the last executed trade: the input to the AMM price EMA.",
+              "It is historical by design; controller commits, ramp steps, loss rebases",
+              "and bucket releases change the curve without a trade and leave it as is.",
+              "Readers that need the current executable mark use the curve spot",
+              "(`PreviewSide::spot_price_nad`), not this field."
+            ],
             "type": "u64"
           },
           {
@@ -13158,6 +13224,13 @@ export type Dusk = {
               "This is a principal-budget target, never a cap on trader fees."
             ],
             "type": "u128"
+          },
+          {
+            "name": "bucketPriceAnchor",
+            "docs": [
+              "A retained-reserve movement awaits an integrated curve rebuild."
+            ],
+            "type": "bool"
           },
           {
             "name": "retentionStopNad",
@@ -13734,6 +13807,40 @@ export type Dusk = {
               "Original quote borrowed by this position that has not been repaid or written off."
             ],
             "type": "u64"
+          },
+          {
+            "name": "principalBasis",
+            "docs": [
+              "Principal and share basis immediately after the last borrow, per asset."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          },
+          {
+            "name": "shareBasis",
+            "type": {
+              "array": [
+                "u128",
+                2
+              ]
+            }
+          },
+          {
+            "name": "referralDebtBasis",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "referralDebtBasis"
+                  }
+                },
+                2
+              ]
+            }
           },
           {
             "name": "activeLiquidationSession",
@@ -14626,6 +14733,14 @@ export type Dusk = {
               "prevents wallet payouts; a bounded value permits final 1x rounding."
             ],
             "type": "u64"
+          },
+          {
+            "name": "minSurplusCredit",
+            "docs": [
+              "Minimum debt-token surplus the owner's account must be credited,",
+              "measured after any transfer fee. Zero accepts any surplus."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -15070,6 +15185,14 @@ export type Dusk = {
         "kind": "struct",
         "fields": [
           {
+            "name": "coverageStream",
+            "type": {
+              "defined": {
+                "name": "juniorCoverageStream"
+              }
+            }
+          },
+          {
             "name": "junior",
             "type": {
               "defined": {
@@ -15144,6 +15267,29 @@ export type Dusk = {
               "Booked protocol interest revenue. Its atoms sit in the reserve vault",
               "outside `cash_reserve`."
             ],
+            "type": "u64"
+          },
+          {
+            "name": "interestBuybackRemainderBps",
+            "type": "u16"
+          },
+          {
+            "name": "swapBuybackRemainderBps",
+            "type": "u16"
+          },
+          {
+            "name": "liquidationProtocolRemainderBps",
+            "type": "u16"
+          },
+          {
+            "name": "hlpInterestFractionQ64",
+            "docs": [
+              "Public senior interest first splits between vault-held and ordinary shares, then between vaults."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "baseHlpInterestFractionQ64",
             "type": "u64"
           },
           {
@@ -16234,7 +16380,9 @@ export type Dusk = {
           {
             "name": "socializedLoss",
             "docs": [
-              "Residual funded principal loss. Unpaid interest is reported separately."
+              "Funded capital loss passed to the credit waterfall: principal written",
+              "off, the LP share of canceled interest and any caller bounty paid from",
+              "pool cash. All canceled interest is reported separately."
             ],
             "type": "u64"
           },
@@ -16435,6 +16583,24 @@ export type Dusk = {
           {
             "name": "heldQuoteInterest",
             "type": "u64"
+          },
+          {
+            "name": "writeOffRecoveryExempt",
+            "docs": [
+              "Funding gap, in borrowed atoms, opened by an external write-off that",
+              "did not rebuild this vault. It earns no swap recovery bonus; the next",
+              "swap that rebuilds the vault clears it."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "terminalSettled",
+            "docs": [
+              "Set only by a terminal settlement (native close or full flash). A vault",
+              "a swap merely rounded to zero shares is not settled, so its cohort",
+              "cannot be rotated away while its receipts are outstanding."
+            ],
+            "type": "bool"
           }
         ]
       }
@@ -16703,6 +16869,17 @@ export type Dusk = {
         "kind": "struct",
         "fields": [
           {
+            "name": "protocolBorrowIndexQ64",
+            "docs": [
+              "Cumulative protocol interest per concurrently outstanding debt share."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "protocolIndexFractionQ64",
+            "type": "u64"
+          },
+          {
             "name": "publicRecognized",
             "docs": [
               "Public fixed and isolated interest outstanding (debt minus principal,",
@@ -16835,6 +17012,37 @@ export type Dusk = {
           {
             "name": "previousMint",
             "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "juniorCoverageStream",
+      "docs": [
+        "Junior coverage vests linearly. Receipts during an active window queue for the next window."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "startSlot",
+            "type": "u64"
+          },
+          {
+            "name": "duration",
+            "type": "u64"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "released",
+            "type": "u64"
+          },
+          {
+            "name": "queued",
+            "type": "u64"
           }
         ]
       }
@@ -17011,6 +17219,13 @@ export type Dusk = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "grantGeneration",
+            "docs": [
+              "Position grant generation at owner authorization."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -17066,6 +17281,14 @@ export type Dusk = {
         "fields": [
           {
             "name": "referenceCollateral",
+            "docs": [
+              "Collateral depth the maintenance tiers are sized against. Lifecycle:",
+              "set from the current reference depth at opening, and again when a fully",
+              "repaid position borrows again; every later size increase lowers it to",
+              "min(stored, current depth), so growth can only move the position into",
+              "higher-rate tiers; decreases, margin changes and price moves never",
+              "change it, so shrinking cannot buy back a larger reference."
+            ],
             "type": "u64"
           },
           {
@@ -17192,6 +17415,21 @@ export type Dusk = {
               "a new revision even if it reopens in the same slot."
             ],
             "type": "u64"
+          },
+          {
+            "name": "grantGeneration",
+            "docs": [
+              "Owner grant counter for this position incarnation."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "referralDebtBasis",
+            "type": {
+              "defined": {
+                "name": "referralDebtBasis"
+              }
+            }
           },
           {
             "name": "activeLiquidationSession",
@@ -19585,7 +19823,8 @@ export type Dusk = {
           {
             "name": "nextNonce",
             "docs": [
-              "Monotone across authority transfers; a closed proposal PDA cannot be reused."
+              "The owner's announcement nonce. Monotone across authority transfers; a",
+              "closed proposal PDA cannot be reused."
             ],
             "type": "u64"
           },
@@ -19607,6 +19846,15 @@ export type Dusk = {
           {
             "name": "interestShareBps",
             "type": "u16"
+          },
+          {
+            "name": "nextManagerNonce",
+            "docs": [
+              "The manager's announcement counter; its nonces are",
+              "`MANAGER_NONCE_FLAG | next_manager_nonce`. Also monotone across",
+              "authority and manager changes."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -19999,6 +20247,11 @@ export type Dusk = {
           },
           {
             "name": "lastTradePriceNad",
+            "docs": [
+              "Historical last-trade print (the price EMA's input), not a current",
+              "mark; nontrade curve changes leave it unchanged. Use the sides'",
+              "`spot_price_nad` for the executable price."
+            ],
             "type": "u64"
           },
           {
@@ -20798,6 +21051,14 @@ export type Dusk = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "pendingCommission",
+            "type": {
+              "defined": {
+                "name": "referralCommissionCarry"
+              }
+            }
           }
         ]
       }
@@ -20842,6 +21103,45 @@ export type Dusk = {
                 "name": "marketEventMetadata"
               }
             }
+          }
+        ]
+      }
+    },
+    {
+      "name": "referralCommissionCarry",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "wholeAtoms",
+            "type": "u128"
+          },
+          {
+            "name": "fractionalUnits",
+            "docs": [
+              "Sub-atom numerator with denominator 10,000 times 2^64."
+            ],
+            "type": "u128"
+          }
+        ]
+      }
+    },
+    {
+      "name": "referralDebtBasis",
+      "docs": [
+        "The accrued protocol component of one position's debt shares. The extra",
+        "numerator units preserve earlier accrual exactly when new shares dilute it."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "indexQ64",
+            "type": "u128"
+          },
+          {
+            "name": "extra",
+            "type": "u128"
           }
         ]
       }
@@ -21100,6 +21400,16 @@ export type Dusk = {
         "fields": [
           {
             "name": "srlpSupply",
+            "type": "u64"
+          },
+          {
+            "name": "forfeitedSrlpSupply",
+            "docs": [
+              "srLP units burned directly through Token-2022 instead of through",
+              "`remove_liquidity`. Their principal is forfeited and stays in",
+              "`srlp_supply`, like `MIN_LIQUIDITY`, but they are excluded from the",
+              "swap-fee and interest denominators so no new yield accrues to them."
+            ],
             "type": "u64"
           }
         ]
@@ -22136,6 +22446,15 @@ export type Dusk = {
           {
             "name": "generation",
             "type": "u64"
+          },
+          {
+            "name": "overburnedLossValue",
+            "docs": [
+              "Value, in the shared market numeraire, by which earlier rounded-up",
+              "loss burns exceeded the losses they covered. It offsets later losses",
+              "so partitioning one loss into many events cannot over-burn junior."
+            ],
+            "type": "u128"
           }
         ]
       }
@@ -22227,7 +22546,7 @@ export type Dusk = {
           },
           {
             "name": "seedInterestAmount",
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "seedSwapCheckpoint",
@@ -22568,11 +22887,19 @@ export type Dusk = {
           },
           {
             "name": "accruedSwapFeeAmount",
+            "docs": [
+              "Bounded by the market's u64 swap-fee liability."
+            ],
             "type": "u64"
           },
           {
             "name": "accruedInterestAmount",
-            "type": "u64"
+            "docs": [
+              "Credited interest is tracked in u128 market-wide, so a holder that",
+              "stays uncheckpointed can accrue more than u64::MAX atoms. Harvest pays",
+              "it in u64-sized slices."
+            ],
+            "type": "u128"
           },
           {
             "name": "swapFeeRemainderQ64",
@@ -22780,6 +23107,15 @@ export type Dusk = {
       "value": "50"
     },
     {
+      "name": "juniorArchiveDustReserveShares",
+      "docs": [
+        "Absolute cap on residual reserve shares redeemed for retiring junior holders.",
+        "The relative cap is one reserve share per thousand outstanding receipts."
+      ],
+      "type": "u64",
+      "value": "1000"
+    },
+    {
       "name": "juniorExitFeeBps",
       "type": "u16",
       "value": "50"
@@ -22857,6 +23193,17 @@ export type Dusk = {
       "value": "500"
     },
     {
+      "name": "managerNonceFlag",
+      "docs": [
+        "Manager announcements use their own nonce domain, `MANAGER_NONCE_FLAG |",
+        "next_manager_nonce`, disjoint from the owner's `next_nonce`. A manager",
+        "announcement therefore cannot invalidate an owner bundle prepared at the",
+        "owner's next nonce, and the two domains never share a proposal address."
+      ],
+      "type": "u64",
+      "value": "9223372036854775808"
+    },
+    {
       "name": "marketCollateralVaultSeedPrefix",
       "type": "bytes",
       "value": "[109, 97, 114, 107, 101, 116, 95, 99, 111, 108, 108, 97, 116, 101, 114, 97, 108]"
@@ -22878,10 +23225,12 @@ export type Dusk = {
         "Aggregate virtual reserves use u128; physical token amounts remain u64.",
         "Separate hLP funding offsets preserve pricing principal through payment.",
         "Interest is credited at accrual through a per-asset interest ledger and",
-        "per-lane growth indexes. Price EMAs carry signed e18 fractions between updates."
+        "per-lane growth indexes. Price EMAs carry signed e18 fractions between updates.",
+        "Directly burned srLP is tracked as forfeited supply on each reserve side,",
+        "and junior carries the value of rounded-up loss burns."
       ],
       "type": "u8",
-      "value": "22"
+      "value": "23"
     },
     {
       "name": "marketParamsHashDomain",
@@ -23016,6 +23365,17 @@ export type Dusk = {
     {
       "name": "operatorPolicyVersion",
       "type": "u64",
+      "value": "2"
+    },
+    {
+      "name": "oracleFutureTimestampToleranceSeconds",
+      "docs": [
+        "How far an authenticated oracle publish time may run ahead of the cluster",
+        "clock and still be read as clock skew (at zero age) rather than rejected.",
+        "Kept small: Pyth sequences are publish times, so a forward time briefly",
+        "raises the replay floor for later observations."
+      ],
+      "type": "i64",
       "value": "2"
     },
     {

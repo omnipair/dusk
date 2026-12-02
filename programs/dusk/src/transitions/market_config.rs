@@ -612,8 +612,30 @@ impl Market {
             return Ok(());
         }
         let old = self.config.fee_profile();
+        // Launch settings are frozen only while they can still act. Once both
+        // launch windows have ended, governance may clear them entirely, which
+        // also lifts the constraints they put on later fee parameters.
+        let launch_end = self.config.start_time.saturating_add(
+            old.launch_fee_duration_seconds
+                .max(old.launch_rate_limit_duration_seconds)
+                .min(i64::MAX as u64) as i64,
+        );
         for update in updates {
             if let MarketParameterUpdate::Fee(next) = update {
+                let clears_launch = next.launch_fee_start_bps == 0
+                    && next.launch_fee_duration_seconds == 0
+                    && next.launch_fee_decay_mode == LAUNCH_FEE_DECAY_DISABLED
+                    && next.launch_market_price_step_bps == 0
+                    && next.launch_market_number_of_periods == 0
+                    && next.launch_market_reduction_factor_bps == 0
+                    && next.launch_rate_limit_asset == LAUNCH_RATE_LIMIT_ASSET_DISABLED
+                    && next.launch_rate_limit_reference_nad == 0
+                    && next.launch_rate_limit_increment_bps == 0
+                    && next.launch_rate_limit_max_fee_bps == 0
+                    && next.launch_rate_limit_duration_seconds == 0;
+                if clears_launch && now >= launch_end {
+                    continue;
+                }
                 require!(
                     old.launch_fee_start_bps == next.launch_fee_start_bps
                         && old.launch_fee_duration_seconds == next.launch_fee_duration_seconds

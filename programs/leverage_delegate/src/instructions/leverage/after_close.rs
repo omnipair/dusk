@@ -1,5 +1,5 @@
 use super::*;
-use crate::instructions::fees::{order_protocol_fee, OrderProtocolFeePaid};
+use crate::instructions::fees::OrderProtocolFeePaid;
 
 #[derive(Accounts)]
 #[instruction(args: ExecuteOrderArgs)]
@@ -110,7 +110,9 @@ impl<'info> AfterCloseOrder<'info> {
             owner: order.owner,
             mint: ctx.accounts.token_mint.key(),
             value: order.staged_execution_value,
-            fee: order_protocol_fee(order.staged_execution_value),
+            // The fee actually collected: Dusk caps the debit by the residual
+            // and a transfer fee can reduce its credit.
+            fee: order.staged_protocol_fee_credit,
             debit: order.staged_protocol_fee_debit,
             credited: order.staged_protocol_fee_credit,
         });

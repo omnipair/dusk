@@ -114,7 +114,7 @@ fn collected_revenue_is_split_and_seed_keeps_its_own_earnings() {
     assert_eq!(fees.interest_growth_index_q64 * senior as u128 >> 64, 5_000);
     assert_eq!(fees.junior.interest_growth_q64 * junior as u128 >> 64, 5_000);
     market.checkpoint_junior_seed().unwrap();
-    assert_eq!(market.base_side.fees.junior.seed_interest_amount, 5_000 * old_seed / junior);
+    assert_eq!(market.base_side.fees.junior.seed_interest_amount, u128::from(5_000 * old_seed / junior));
     // An exit fee changes seed ownership only after its old income checkpoint.
     market.tranches.pay_seed_fee(100).unwrap();
     market.synchronize_tranche_income();
@@ -328,4 +328,76 @@ fn native_compounding_allocates_half_to_each_tranche_including_empty_seed() {
             }
         }
     }
+}
+
+#[test]
+fn junior_archive_pays_residual_assets_only_to_an_impaired_generation() {
+    let mut market = market();
+    market.tranches.junior_reserve_shares = 10;
+    market.tranches.junior_receipt_supply = 10;
+    assert!(market.settle_junior_archive_dust().is_err());
+    market.tranches.junior_receipt_supply = 20_000;
+    market.tranches.permanent_receipts = 0;
+    market.synchronize_tranche_income();
+    let supply = market.base_side.shares.srlp_supply;
+    let cash = market.base_side.reserves.cash_reserve;
+    let liability = market.base_side.fees.swap_fee_liability;
+    assert_eq!(market.settle_junior_archive_dust().unwrap(), 10);
+    assert_eq!(market.base_side.shares.srlp_supply, supply - 10);
+    let paid = cash - market.base_side.reserves.cash_reserve;
+    assert!(paid > 0);
+    assert_eq!(market.base_side.fees.swap_fee_liability - liability, paid);
+    assert!(market.base_side.fees.junior.swap_growth_q64 > 0);
+    market.tranches.retire_wiped_generation().unwrap();
+}
+
+#[test]
+fn seed_interest_above_one_token_transfer_remains_fundable() {
+    let mut market = market();
+    let side = &mut market.base_side;
+    side.fees.junior.seed_interest_amount = u128::from(u64::MAX);
+    side.fees.junior.interest_growth_q64 = 1_u128 << 64;
+    side.fees.ledger.credited = u128::from(u64::MAX) + u128::from(market.tranches.permanent_receipts);
+    side.reserves.cash_reserve = 13;
+    let before = side.fees.ledger.credited;
+    assert_eq!(market.fund_junior_seed(MarketAsset::Base).unwrap(), 13);
+    assert_eq!(market.base_side.fees.junior.seed_interest_amount, before - 13);
+}
+
+#[test]
+fn coverage_vests_over_notice_and_later_fees_keep_the_first_schedule() {
+    let mut market = market();
+    let asset = MarketAsset::Base;
+    market.junior_exit_config.minimum_notice_slots = 10;
+    market.debt.base_last_accrual_slot = 100;
+    let initial = market.base_side.fees.junior.interest_growth_q64;
+    market.record_junior_liquidation_credit(asset, 100).unwrap();
+    assert_eq!(market.base_side.fees.junior.interest_growth_q64, initial);
+    market.debt.base_last_accrual_slot = 105;
+    market.record_junior_liquidation_credit(asset, 60).unwrap();
+    let half = market.base_side.fees.junior.interest_growth_q64;
+    assert!(half > initial);
+    assert_eq!(market.base_side.fees.coverage_stream.released, 50);
+    assert_eq!(market.base_side.fees.coverage_stream.queued, 60);
+    market.release_junior_coverage(asset, 110).unwrap();
+    assert!(market.base_side.fees.junior.interest_growth_q64 > half);
+    assert_eq!(market.base_side.fees.coverage_stream.amount, 60);
+    assert_eq!(market.base_side.fees.coverage_stream.released, 0);
+    market.release_junior_coverage(asset, 120).unwrap();
+    assert_eq!(market.base_side.fees.coverage_stream.amount, 0);
+    assert_eq!(market.base_side.fees.ledger.credited, 160);
+}
+
+#[test]
+fn repeated_one_atom_liquidation_fees_fund_the_protocol_share() {
+    let mut market = market();
+    for i in 1..=5 {
+        let fee = market.quote_liquidation_fee(MarketAsset::Base, 1, 1);
+        assert_eq!(fee.total, 1);
+        assert_eq!(fee.protocol, u64::from(i == 5));
+        market.record_liquidation_fee(MarketAsset::Base, fee, Default::default()).unwrap();
+    }
+    let fees = &market.base_side.fees;
+    assert_eq!(fees.interest_protocol_fee_liability + fees.interest_buyback_fee_liability, 1);
+    assert_eq!(fees.ledger.credited, 4);
 }

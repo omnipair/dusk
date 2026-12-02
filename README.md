@@ -91,7 +91,7 @@ Normal LPs enter with `add_liquidity`, depositing both assets at the current mar
 asset_claim = user_srlp_shares * live_reserve / total_srlp_supply
 ```
 
-An operator-configured share of the LP-owned base fee and non-retained dynamic surcharge may compound into ordinary reserve principal. The remainder is claimable yield: swap-fee liabilities stay physically in the reserve vault as `swap_fee_custody_balance`, outside executable `cash_reserve`, while interest liabilities stay in the side-specific interest vault. Public-borrow interest uses the all-srLP growth lane, while hLP funding interest uses a separate non-hLP denominator and source-specific rounding carry. The LP owner, designated yield recipient, or separately designated harvest authority may trigger `harvest`; payment goes only to the recipient's canonical associated token account. Only the LP owner may change the recipient or set, rotate, and revoke the harvest authority. Dynamic surcharge retained while recenter protection is being funded enters a custody-backed, non-quoteable Base/Quote bucket; a later admitted recenter deploys that bucket, and ordinary srLP withdrawals cannot claim it.
+An operator-configured share of the LP-owned base fee and non-retained dynamic surcharge may compound into ordinary reserve principal. The remainder is claimable yield: swap-fee liabilities stay physically in the reserve vault as `swap_fee_custody_balance`, outside executable `cash_reserve`, while the interest ledger records claims payable from available reserve cash. Public-borrow interest uses the all-srLP growth lane, while hLP funding interest uses a separate non-hLP denominator and source-specific rounding carry. The LP owner, designated yield recipient, or separately designated harvest authority may trigger `harvest`; payment goes only to the recipient's canonical associated token account. Only the LP owner may change the recipient or set, rotate, and revoke the harvest authority. Dynamic surcharge retained while recenter protection is being funded enters a custody-backed, non-quoteable Base/Quote bucket; a later admitted recenter deploys that bucket, and ordinary srLP withdrawals cannot claim it.
 
 ## Isolated Leverage
 
@@ -120,17 +120,9 @@ Owners can also approve a leverage delegate program for a position. The delegate
 
 Futarchy may list any wallet or application as a referrer and configure its share of protocol interest revenue. A listed partner can be supplied when a borrow debt side is first opened or when a leverage position is opened. Dusk snapshots the capped share at that point. The partner and snapshotted share remain bound until the debt side is fully repaid or the leverage position closes; increasing existing debt cannot replace or reprice them. Deactivating a partner blocks new bindings only, so existing positions retain their agreed referral economics.
 
-Referral never increases principal, debt, interest, LTV utilization, or liquidation risk. Borrowers receive and owe the same amounts as unreferred borrowers. When an interest payment credits the market interest vault, Dusk calculates:
+Referral never increases principal, debt, interest, LTV utilization, or liquidation risk. Borrowers receive and owe the same amounts as unreferred borrowers. Each debt share earns protocol markup at the rates in effect while the borrower holds it. When shares are retired, the partner earns its bound share of their historical markup on the interest actually paid. The partner's ledger carries fractional commissions and any whole atoms that exceed the available protocol cash. Every payment funds at most the protocol cash collected for that payment. Later changes to the partner, cap or active status apply only to new bindings.
 
-```text
-protocol_interest_revenue = cash allocated to the frozen protocol-fee receivable
-bound_referral_share      = min(partner_share_bps, runtime_cap_bps) at initial binding
-referral_accrual          = floor(protocol_interest_revenue * bound_referral_share / 10_000)
-```
-
-Later partner, cap, or active-status changes apply only to new bindings. The referral amount is carved only from the DAO's configured share of realized interest; LP allocations are unchanged. Using actual vault credit keeps Token-2022 transfer fees from creating an unbacked claim.
-
-Each `ReferralAccrual` is scoped to one partner, market, and asset mint. Funds remain in the market interest vault while the account records the claimable liability. The partner authority may rotate its designated recipient, and `claim_referral_interest` pays that recipient using the asset mint's SPL Token or Token-2022 program.
+Each `ReferralAccrual` is scoped to one partner, market, and asset mint. Funds remain in the reserve vault while the account records the claimable liability. The partner authority may rotate its designated recipient, and `claim_referral_interest` pays that recipient using the asset mint's SPL Token or Token-2022 program.
 
 ## hLP Vaults
 
@@ -152,15 +144,7 @@ user target asset
 Closing burns hLP shares, removes the vault's proportional srLP liquidity, repays funding debt, realizes any interest from borrowed-side cash, and returns remaining target-side inventory to the user.
 
 hLP funding debt bears the full indexed borrow rate without a self- or
-cross-hLP rebate. When that funding interest is paid, Dusk measures the net
-interest-vault token credit, settles the frozen protocol and operator fee allocations, and indexes
-the remaining LP amount only over non-hLP srLP supply frozen for the operation.
-Both hLP vaults are excluded. Permanently burned `MIN_LIQUIDITY` remains in the
-denominator; if no ordinary srLP holder exists, it is the complete backed sink,
-so a later deposit cannot capture previously paid interest. This is deliberate
-payment-time ownership: ordinary srLP present at the operation snapshot
-participates, while ordinary srLP that exits beforehand does not. Public-borrow
-interest and swap fees retain their ordinary all-srLP eligibility rules.
+cross-hLP rebate. Dusk fixes ownership when funding interest accrues. After reserving the protocol markup and crediting the operator, it allocates the LP share to junior and eligible ordinary srLP. Both hLP vaults are excluded from the senior allocation of funding interest. Public-borrow interest also credits vault-held srLP. A later payment restores reserve cash available for claims. Transferring a receipt checkpoints the sender and recipient against the published growth index.
 
 Active hLP uses the market's exact applied CPMM or concentrated curve. For an
 active-hLP swap or swap-like leverage operation, Dusk freezes the ordinary
@@ -290,7 +274,7 @@ update_protocol_revenue
 update_revenue_recipients
 update_protocol_auction_config
 update_protocol_auction_recipients
-update_protocol_auction_route
+configure_protocol_auction
 set_global_reduce_only
 settle_protocol_auction
 ```
@@ -318,7 +302,7 @@ centering uses an adaptive EMA step with funded-profit protection.
 Protocol-auction settlement always specifies both `lane` (`fee` or `buyback`)
 and `source` (`swap` or `interest`). The source is never inferred: swap revenue
 is sold from reserve-vault custody and debits the matching swap-fee liability;
-interest revenue is sold from the side-specific interest vault and debits the
+interest revenue is paid from available cash in the same reserve vault and debits the
 matching interest-fee liability.
 
 Fee auctions use continuous virtual constant-product pricing, following
@@ -420,8 +404,8 @@ Other invariants:
 
 - srLP supply is backed by reserve-side principal accounting.
 - No operation mints srLP without corresponding reserve value.
-- srLP principal reserves exclude reserve-custodied swap-fee liabilities and interest-vault balances.
-- Physical reserve custody is at least `cash_reserve + swap_fee_custody_balance + base_hlp_backing_inventory + quote_hlp_backing_inventory`. Protocol transitions conserve the accounted amount exactly; unsolicited donations remain non-executable. Interest liabilities are separately backed by the interest vault.
+- srLP principal reserves exclude reserve-custodied swap-fee liabilities and credited interest claims.
+- Physical reserve custody is at least `cash_reserve + swap_fee_custody_balance + base_hlp_backing_inventory + quote_hlp_backing_inventory`; the backing-inventory terms are reserved fields that no transition credits, so they are always zero. Protocol transitions conserve the accounted amount exactly; unsolicited donations remain non-executable. Interest claims are paid from available reserve cash against the interest ledger.
 - Synthetic hLP live reserve is not directly withdrawable cash; swaps, withdrawals, debt repayment, and interest realization are still constrained by cash reserves.
 - Every hLP funding increase must keep aggregate indexed funding debt within current borrowed-asset cash. Terminal exhausted-vault recovery is separate and permissionless through `close_insolvent_hlp`, with a caller-supplied socialized-loss bound.
 - Dusk does not enforce `R_hLP_live[i] <= D_hLP_funding[i]` per asset; hLP live depth is a balanced GAMM coordinate, not a standalone per-asset liability.
@@ -429,7 +413,7 @@ Other invariants:
 - hLP operations never use srLP-denominated debt.
 - Isolated leverage debt contributes to utilization without contaminating normal borrower health checks.
 - Referral binding never changes principal, debt, interest, health, or liquidation terms; referral claims are bounded liabilities carved from realized protocol interest revenue.
-- Referral claims can only debit the matching `ReferralAccrual` from its market interest vault and pay a token account owned by the partner's current designated recipient.
+- Referral claims can only debit the matching `ReferralAccrual` from its market reserve and pay a token account owned by the partner's current designated recipient.
 - Leverage collateral vault balances are matched by open leverage position collateral accounting.
 - Delegated close requires both a close approval payload and a settlement approval payload from the approved delegate program.
 
@@ -448,7 +432,7 @@ The core GAMM reserve/lending relationship is preserved, while the swap invarian
 - Normal borrow and repay paths still preserve `R_live = R_cash + D_cash_backed`.
 - Cash constraints still matter: virtual depth can quote, but only cash can leave vaults or settle realized liabilities.
 - LP minting and burning still use the V1-style proportional reserve math with permanently locked minimum liquidity.
-- The configured compounded share of LP-owned base and distributed dynamic fees enters ordinary principal. The remaining claimable swap fees stay reserve-custodied outside executable cash, while borrow interest stays in the interest vault.
+- The configured compounded share of LP-owned base and distributed dynamic fees enters ordinary principal. The remaining claimable swap fees stay reserve-custodied outside executable cash, while borrow-interest claims are paid from reserve cash.
 - Dynamic surcharge may be retained for protected recentering, compounded under the fee profile, or distributed as claimable yield; those buckets are accounted separately.
 
 Dusk extends the invariant set where hLP needs curve-aware one-sided hedging:

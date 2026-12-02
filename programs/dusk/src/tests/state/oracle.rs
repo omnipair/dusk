@@ -92,7 +92,7 @@ fn normalized_reports_require_identity_source_age_and_confidence() {
             4=>bad.price_nad=0,
             5=>bad.confidence_nad=bad.price_nad,
             6=>bad.confidence_nad=bad.price_nad/100+1,
-            7=>bad.publish_time=1001,
+            7=>bad.publish_time=1000+ORACLE_FUTURE_TIMESTAMP_TOLERANCE_SECONDS+1,
             8=>bad.publish_time=969,
             9=>bad.publish_slot=101,
             10=>bad.publish_slot=79,
@@ -179,7 +179,7 @@ fn pyth_ratio_reads_both_assets_and_requires_full_verification() {
         assert!(read(policy,base.info(),quote.info()).is_err());
     }
     base.data=pyth([1;32],2_000_000_000,Verification::Full,995,95);
-    for (time,slot) in [(969,95),(1001,95),(989,95),(995,79),(995,101)] {
+    for (time,slot) in [(969,95),(1000+ORACLE_FUTURE_TIMESTAMP_TOLERANCE_SECONDS+1,95),(989,95),(995,79),(995,101)] {
         quote.data=pyth([2;32],101_000_000,Verification::Full,time,slot);
         assert!(read(policy,base.info(),quote.info()).is_err(),"accepted time={time} slot={slot}");
     }
@@ -264,7 +264,7 @@ fn normalized_ratio_authenticates_both_assets_denomination_and_uncertainty() {
             0=>bad.quote_mint=Pubkey::new_unique(),1=>bad.base_mint=market.base_side.asset_mint,
             2=>bad.feed_id=[9;32],3=>bad.price_nad=0,4=>bad.confidence_nad=bad.price_nad,
             5=>bad.confidence_nad=bad.price_nad/2,6=>bad.status=0,7=>bad.sequence=0,
-            8=>bad.publish_time=1001,9=>bad.publish_time=969,10=>bad.publish_slot=101,
+            8=>bad.publish_time=1000+ORACLE_FUTURE_TIMESTAMP_TOLERANCE_SECONDS+1,9=>bad.publish_time=969,10=>bad.publish_slot=101,
             11=>bad.publish_slot=79,12=>bad.publish_time=990,_=>unreachable!(),
         }
         b.data=bad.try_to_vec().unwrap();
@@ -304,4 +304,17 @@ fn runtime_shape_reconfiguration_preserves_outstanding_quotes_and_reuses_exclusi
     assert!(runtime.curve(shape(0), 2 * NAD, policy).is_err());
     let restored = runtime.curve(shape(6), 2 * NAD, policy).unwrap();
     assert_eq!(restored.spot_price_nad(point).unwrap(), fresh.spot_price_nad(point).unwrap());
+}
+
+#[test]
+fn publish_time_within_the_skew_tolerance_is_accepted_at_zero_age() {
+    let (market,feed,mut fixture)=normalized();
+    let policy=market.oracle.policy;
+    for ahead in 1..=ORACLE_FUTURE_TIMESTAMP_TOLERANCE_SECONDS {
+        let mut skewed=feed;
+        skewed.publish_time=clock().unix_timestamp+ahead;
+        fixture.data=skewed.try_to_vec().unwrap();
+        let observed=policy.read(&[fixture.info()],&clock(),market.base_side.asset_mint,market.quote_side.asset_mint).unwrap();
+        assert_eq!(observed.price_nad,60*NAD);
+    }
 }

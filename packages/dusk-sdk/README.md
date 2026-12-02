@@ -11,8 +11,7 @@ collections with the same source attribution. Typed events and their
 `SwapOrigin`/`DebtSource` discriminants are exported from this package.
 
 TypeScript SDK for Dusk, the Omnipair V2 protocol architecture. This package
-targets Dusk market layout 11, including bounded oracle policies, aggregate leverage exposure and stored
-position margin terms. Regenerate clients and use matching account layouts.
+targets Dusk market layout 23. Decode market accounts with the packaged IDL and check their version against the exported `MARKET_LAYOUT_VERSION`.
 
 ## Bounded oracle markets
 
@@ -536,10 +535,12 @@ the last event's post-swap spot as the next trade's starting price.
 
 `LpTransferred` reports each srLP or hLP transfer through the Dusk transfer
 hook as an ordinary CPI event. `buildLpTransferHookAccountMetas` includes the
-event authority the hook needs; Token-2022 ignores it for mints initialized
-with the earlier seven-entry list, which transfer without a receipt.
+event authority the hook needs. The program accepts only the current lists
+(ten entries for srLP, eleven for hLP and junior) and rejects a hook call with
+fewer than 15 accounts.
 `buildLpTransferHookValidationAccountData({ ..., legacyLayout: true })`
-encodes that earlier list.
+still encodes the earlier seven-entry list for inspecting old fixtures; the
+program does not accept it.
 
 ### Market operator
 
@@ -575,7 +576,9 @@ To transfer authority, announce `nextOperator`; execution also requires
 `acceptingOperator` to sign. A governance program accepts through CPI using its
 PDA. An explicit all-zero next authority permanently renounces control; there
 is no LP election or automatic deployer fallback. The monotonically increasing
-nonce prevents reusing a closed announcement address.
+nonce prevents reusing a closed announcement address. `announce` picks the
+signer's domain: the owner's `nextNonce`, or `MANAGER_NONCE_FLAG |
+nextManagerNonce` when the market manager signs.
 
 Use `feeParameterUpdate`, `concentrationParameterUpdate`, `irmParameterUpdate`,
 `emaHalfLivesParameterUpdate`, `dailyBorrowLimitParameterUpdate`,
@@ -1123,7 +1126,7 @@ quote asset mint, base reserve vault, quote reserve vault]`. The program reads
 the first three; the leverage delegate recognizes all seven. Everything after
 the first three is read as hook or callback accounts, so a raw
 `delegatedCloseLeverage` must place only the three-account prefix before its
-callback accounts. Market layout 22 includes the forfeited hLP principal units and the five fractional price EMA fields. Use the regenerated IDL.
+callback accounts. Market layout 23 includes the forfeited hLP principal units, the forfeited srLP units on each reserve side and the five fractional price EMA fields. Use the regenerated IDL.
 Older snapshots are incompatible.
 
 ### Vault-wide hLP flash recovery

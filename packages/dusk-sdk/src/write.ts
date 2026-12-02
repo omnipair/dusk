@@ -1199,6 +1199,7 @@ export class DuskWrite {
         oldHlpMint,
         newHlpMint,
         oldCohort: deriveHlpCohortAddress(market, oldHlpMint, this.program.programId)[0],
+        newCohort: deriveHlpCohortAddress(market, newHlpMint, this.program.programId)[0],
         newTokenMetadata: deriveTokenMetadataAddress(newHlpMint)[0],
         sysvarInstructions: SYSVAR_INSTRUCTIONS_PUBKEY,
         token2022Program: TOKEN_2022_PROGRAM_ID,
@@ -1838,6 +1839,7 @@ export class DuskWrite {
         ),
         minRepayOut: integerBN(params.minRepayOut, "minRepayOut"),
         maxSurplusOut: integerBN(params.maxSurplusOut ?? 0n, "maxSurplusOut"),
+        minSurplusCredit: integerBN(params.minSurplusCredit ?? 0n, "minSurplusCredit"),
       },
       {
         accounts: {
@@ -2171,6 +2173,9 @@ export interface DecreaseLeverageParams extends LeverageAccounts {
   ownerDebtAccount: AddressLike;
   /** Gross surplus limit; defaults to zero. Use a bounded value for 1x rounding. */
   maxSurplusOut?: RawAmount;
+  /** Minimum surplus credited to `ownerDebtAccount` after transfer fees;
+   * defaults to zero. */
+  minSurplusCredit?: RawAmount;
 }
 
 export interface LeverageMarginParams extends LeverageAccounts {

@@ -302,10 +302,7 @@ impl Market {
             .ok_or(ErrorCode::InvariantOverflow)?;
         let curve_depth_nad = self.recognized_oracle_depth(curve_depth_nad)?;
         // NAD² fits u64, so the exact reciprocal avoids a costly wide divide.
-        let quote_price_nad = NAD
-            .checked_mul(NAD)
-            .and_then(|value| value.checked_div(price_nad))
-            .ok_or(ErrorCode::MarketMathOverflow)?;
+        let quote_price_nad = quote_price_from_base_nad(price_nad)?;
         self.risk
             .refreshed(price_nad, quote_price_nad, curve_depth_nad, &self.config, current_slot)
     }
@@ -326,10 +323,7 @@ impl Market {
             ErrorCode::InsufficientLiquidity
         );
         // NAD² fits u64; keep this exact reciprocal on the swap hot path.
-        let current_quote_price_nad = NAD
-            .checked_mul(NAD)
-            .and_then(|value| value.checked_div(current_base_price_nad))
-            .ok_or(ErrorCode::MarketMathOverflow)?;
+        let current_quote_price_nad = quote_price_from_base_nad(current_base_price_nad)?;
         self.risk = self.risk.refreshed(
             current_base_price_nad,
             current_quote_price_nad,
@@ -989,8 +983,13 @@ impl Market {
         }
     }
 
+    /// Daily-limit depth of each borrowable side. Each side is priced at its
+    /// own borrow direction's pessimistic point, whose collateral is the
+    /// opposite asset; `pessimistic_virtual_reserves_nad` returns
+    /// `(collateral, debt)` reserves for that collateral.
     pub(crate) fn pessimistic_borrow_reserve_depths(&self, risk: &Risk) -> Result<(u64, u64)> {
-        let (base_nad, quote_nad) = self.pessimistic_virtual_reserves_nad(MarketAsset::Base, risk, true)?;
+        let (_, base_nad) = self.pessimistic_virtual_reserves_nad(MarketAsset::Quote, risk, true)?;
+        let (_, quote_nad) = self.pessimistic_virtual_reserves_nad(MarketAsset::Base, risk, true)?;
         // A virtual reserve at a mark far from spot can exceed any token
         // account; the actual curve reserve bounds each depth.
         Ok((
@@ -1090,6 +1089,7 @@ pub(crate) fn accrue_side<const REPORT: bool>(
     current_slot: u64,
     rate_input: crate::math::borrow_controller::RiskRateInput,
 ) -> Result<Option<InterestAccrualReceipt>> {
+    market.release_junior_coverage(asset, current_slot)?;
     let (index, borrow_apr, last_accrual_slot, fixed_shares, isolated_shares) = match asset {
         MarketAsset::Base => (
             market.debt.base_borrow_index_nad,
@@ -1115,6 +1115,9 @@ pub(crate) fn accrue_side<const REPORT: bool>(
         MarketAsset::Quote => market.base_hlp_vault.debt_shares,
     };
     if fixed_shares == 0 && isolated_shares == 0 && hlp_shares == 0 {
+        let ledger = &mut market.side_mut(asset).fees.ledger;
+        ledger.protocol_borrow_index_q64 = 0;
+        ledger.protocol_index_fraction_q64 = 0;
         let next_borrow_apr = borrow_apr;
         match asset {
             MarketAsset::Base => {
@@ -1204,6 +1207,19 @@ pub(crate) fn accrue_side<const REPORT: bool>(
     }
     let (next_index, next_remainder, debt_after) =
         market.bounded_accrual_index(asset, accrual.integrated_apr_nad_ms)?;
+    let markup = u128::from(market.protocol_interest_markup_bps);
+    if markup > 0 {
+        let denominator = (u128::from(BPS_DENOMINATOR) + markup) * u128::from(NAD);
+        let (whole, rem) = crate::math::mul_div_rem_u128(next_index - index, markup << 64, denominator)?;
+        let ledger = &mut market.side_mut(asset).fees.ledger;
+        let fraction = ((rem << 64) / denominator) + u128::from(ledger.protocol_index_fraction_q64);
+        ledger.protocol_borrow_index_q64 = ledger
+            .protocol_borrow_index_q64
+            .checked_add(whole)
+            .and_then(|v| v.checked_add(fraction >> 64))
+            .ok_or(ErrorCode::DebtMathOverflow)?;
+        ledger.protocol_index_fraction_q64 = fraction as u64;
+    }
     // Fixed and isolated buckets remain separately floored. Combined
     // conversion would manufacture an atom at some index boundaries.
     let [fixed_after, isolated_after, hlp_after] = debt_after;
@@ -1701,6 +1717,12 @@ impl Market {
                 .ok_or(ErrorCode::ReserveUnderflow)?;
         }
 
+        let held = borrow_position.debt_shares(borrow_asset);
+        borrow_position.referral_debt_basis[borrow_asset.code() as usize].issue(
+            held,
+            debt_shares,
+            self.side(borrow_asset).fees.ledger.protocol_borrow_index_q64,
+        )?;
         match borrow_asset {
             MarketAsset::Base => {
                 borrow_position.fixed_base_shares = borrow_position
@@ -1730,6 +1752,9 @@ impl Market {
             .principal(borrow_asset)
             .checked_add(borrow_amount)
             .ok_or(ErrorCode::DebtMathOverflow)?;
+        let i = borrow_asset.code() as usize;
+        borrow_position.principal_basis[i] = borrow_position.principal(borrow_asset);
+        borrow_position.share_basis[i] = borrow_position.debt_shares(borrow_asset);
         // Share rounding can put new debt an atom above its principal.
         self.recognize_interest(borrow_asset)?;
         self.reconcile_global_health_contribution(borrow_position, borrow_asset, target_contribution)?;
@@ -1960,3 +1985,15 @@ mod market_interest_tests {
 
 #[cfg(test)]
 include!("../../tests/support/lending.rs");
+
+/// Quote price as the reciprocal of a base price, both in NAD. A base mark
+/// above NAD² is representable, but its floored reciprocal is zero, which
+/// risk observation rejects and which would freeze the market. Such a quote
+/// price is below one NAD unit, so it is clamped to the smallest unit.
+#[inline(always)]
+pub(crate) fn quote_price_from_base_nad(base_price_nad: u64) -> Result<u64> {
+    NAD.checked_mul(NAD)
+        .and_then(|value| value.checked_div(base_price_nad))
+        .map(|value| value.max(1))
+        .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
+}

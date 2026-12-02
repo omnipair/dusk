@@ -115,6 +115,21 @@ until the controller next values the target, and while a valued move impairs
 srLP depth. When the controller finds no move pending, dynamic surcharge is
 distributed as LP fee income.
 
+Base and volatility charges round up on both fee sides. The volatility component
+budget rounds down, and total fees cannot exceed half the gross atoms. When a
+budget has less than one whole atom of room, that component collects zero.
+A one-atom gross trade therefore collects no fee.
+
+When a surcharge is credited, the side admits only what fits between the current
+bucket and live reserve. The excess enters cash as ordinary LP principal. A later
+reserve decrease can leave a previously funded bucket above the new reserve.
+Further retention waits until capacity returns. When the last user withdraws and srLP supply
+returns to the minimum liquidity, the reset moves both buckets back into cash,
+owned with the minimum liquidity, before the curve is cleared. Entrants pay for
+the bucket as reserve principal held pro rata by srLP share, and a bucket
+released when the operator removes its controller goes to cash on the same
+terms rather than through the swap-fee lanes.
+
 ## hLP hedge
 
 Perfect hedge means zero net opposite-asset exposure, not literal constant

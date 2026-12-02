@@ -111,13 +111,15 @@ fn tranche_capital_encoding_matches_fixed_borsh_field_order() {
         permanent_receipts: 17,
         queued_receipts: 23,
         generation: 42,
+        overburned_loss_value: 0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10,
     };
-    let expected: Vec<u8> = [capital.junior_reserve_shares, capital.junior_receipt_supply,
+    let mut expected: Vec<u8> = [capital.junior_reserve_shares, capital.junior_receipt_supply,
         capital.permanent_receipts, capital.queued_receipts, capital.generation]
         .into_iter().flat_map(u64::to_le_bytes).collect();
+    expected.extend_from_slice(&capital.overburned_loss_value.to_le_bytes());
     assert_eq!(capital.try_to_vec().unwrap(), expected);
     assert_eq!(TrancheCapital::try_from_slice(&expected).unwrap(), capital);
-    assert!(TrancheCapital::try_from_slice(&expected[..39]).is_err());
+    assert!(TrancheCapital::try_from_slice(&expected[..55]).is_err());
 }
 
 #[test]
@@ -131,4 +133,33 @@ fn junior_can_be_fully_wiped_in_one_loss_before_senior_pays_the_remainder() {
     assert_eq!(loss.senior_loss_value, 40);
     assert_eq!(capital.junior_reserve_shares, 0);
     assert_eq!(total, 40);
+}
+
+#[test]
+fn partitioned_losses_burn_the_same_junior_shares_as_one_loss() {
+    // 1,000 reserve shares worth 1,000,000: one share is worth 1,000.
+    let fresh = || TrancheCapital {
+        junior_reserve_shares: 500,
+        junior_receipt_supply: 500,
+        ..TrancheCapital::default()
+    };
+    let mut aggregate = fresh();
+    let mut aggregate_total = 1_000;
+    aggregate.absorb_loss(1_000_000, 10_000, &mut aggregate_total).unwrap();
+    assert_eq!(aggregate.junior_reserve_shares, 490);
+
+    // The same 10,000 of loss in 100 events of 100 each. Rounding each event
+    // up alone would burn one whole share per event, 100 shares in total.
+    let mut split = fresh();
+    let mut total = 1_000_u64;
+    let mut value = 1_000_000_u128;
+    for _ in 0..100 {
+        split.absorb_loss(value, 100, &mut total).unwrap();
+        value -= 100;
+    }
+    assert!(
+        split.junior_reserve_shares + 1 >= aggregate.junior_reserve_shares,
+        "split burned {} shares, aggregate 10",
+        500 - split.junior_reserve_shares
+    );
 }

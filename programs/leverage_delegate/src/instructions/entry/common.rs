@@ -18,14 +18,33 @@ pub struct CreateLeverageEntryOrderArgs {
     pub min_collateral_out: u64,
     pub expiry_unix_timestamp: i64,
     pub referrer: Option<Pubkey>,
+    /// Owner-signed minimum net refund on execution. A permissionless
+    /// executor can only raise it, never lower it.
+    pub min_owner_refund_out: u64,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
 pub struct LeverageEntryOrderIdArgs {
     pub order_id: u64,
-    /// Minimum amount actually credited to the owner on cancel or execution.
-    /// Zero keeps cancellation available when transfer fees consume escrow.
+    /// Minimum amount actually credited to the owner. On cancel this is the
+    /// owner's bound; zero keeps cancellation available when transfer fees
+    /// consume escrow. On execution it can only tighten the minimum stored
+    /// at creation.
     pub min_owner_refund_out: u64,
+}
+
+/// Whether a delegated entry can execute at some time no later than its
+/// expiry. Execution needs trading to have started, and OpenLeverage rejects
+/// the executor's CPI while the launch buy-size limiter protects the asset
+/// the order buys. An order whose whole life falls before the start or
+/// inside that window could never fill, so creation refuses it.
+pub(crate) fn entry_order_executable_before_expiry(
+    config: &dusk::state::MarketConfig,
+    debt_asset: MarketAsset,
+    expiry_unix_timestamp: i64,
+) -> bool {
+    expiry_unix_timestamp >= config.start_time
+        && !config.launch_rate_limit_active_for_swap(debt_asset, expiry_unix_timestamp)
 }
 
 pub(crate) fn leverage_entry_funding_vault_address(

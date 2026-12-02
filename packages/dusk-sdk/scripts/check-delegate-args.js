@@ -127,6 +127,7 @@ const entryArgs = {
   minCollateralOut: 1n,
   expiryUnixTimestamp: 1_900_000_000n,
   referrer: null,
+  minOwnerRefundOut: 0n,
 };
 const entryAccounts = {
   market,

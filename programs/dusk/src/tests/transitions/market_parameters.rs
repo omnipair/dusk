@@ -193,6 +193,9 @@ fn invariant_market(base_cash: u64, quote_cash: u64) -> Market {
 
 fn borrow_position_for_debt(debt_asset: MarketAsset, collateral_amount: u64) -> BorrowPosition {
     let mut position = BorrowPosition {
+        principal_basis: [0; 2],
+        share_basis: [0; 2],
+        referral_debt_basis: Default::default(),
         active_liquidation_session: Pubkey::default(),
 
         owner: Pubkey::new_unique(),
@@ -257,6 +260,9 @@ fn add_accrued_cash_backed_interest_to_live_reserve(
 fn borrow_preserves_virtual_reserve_as_cash_plus_debt() {
     let mut market = invariant_market(1_000_000, 1_000_000);
     let mut borrow_position = BorrowPosition {
+        principal_basis: [0; 2],
+        share_basis: [0; 2],
+        referral_debt_basis: Default::default(),
         active_liquidation_session: Pubkey::default(),
 
         owner: Pubkey::new_unique(),
@@ -826,7 +832,9 @@ fn daily_borrow_bucket_track_post_swap_reserve_ratio() {
 fn daily_borrow_bucket_uses_live_depth_when_depth_ema_is_empty_or_above_spot() {
     let mut market = invariant_market(800_000, 1_200_000);
 
-    assert_eq!(market.daily_limit_for_side(MarketAsset::Base, 2_500).unwrap(), 200_000);
+    // Base borrowing is priced at its own (quote-collateral) point, whose
+    // reconstructed reserve can floor one atom below the live reserve.
+    assert!((199_999..=200_000).contains(&market.daily_limit_for_side(MarketAsset::Base, 2_500).unwrap()));
     assert!(
         market
             .daily_limit_for_side(MarketAsset::Quote, 2_500)
@@ -836,7 +844,7 @@ fn daily_borrow_bucket_uses_live_depth_when_depth_ema_is_empty_or_above_spot() {
     );
 
     market.risk.curve_depth_ema_nad = zero_decimal_nad(2_000_000);
-    assert_eq!(market.daily_limit_for_side(MarketAsset::Base, 2_500).unwrap(), 200_000);
+    assert!((199_999..=200_000).contains(&market.daily_limit_for_side(MarketAsset::Base, 2_500).unwrap()));
     assert!(
         market
             .daily_limit_for_side(MarketAsset::Quote, 2_500)
@@ -1284,6 +1292,9 @@ fn repay_keeps_interest_cash_in_reserve_without_breaking_virtual_reserve_invaria
     market.debt.fixed_base_principal = 100;
     market.recognize_accrued_interest(MarketAsset::Base).unwrap();
     let mut borrow_position = BorrowPosition {
+        principal_basis: [0; 2],
+        share_basis: [0; 2],
+        referral_debt_basis: Default::default(),
         active_liquidation_session: Pubkey::default(),
 
         owner: Pubkey::new_unique(),
@@ -2012,7 +2023,7 @@ fn high_decimal_launch_fee_buckets_keep_nine_decimal_config_units() {
                     crate::transitions::amm::DynamicFeePreState::default(),
                 )
                 .unwrap();
-            let expected_fee = (u128::from(input) * u128::from(fee_bps) / u128::from(BPS_DENOMINATOR)) as u64;
+            let expected_fee = (u128::from(input) * u128::from(fee_bps)).div_ceil(u128::from(BPS_DENOMINATOR)) as u64;
             assert_eq!(
                 quote.amount_in_for_quote,
                 input - expected_fee,
@@ -2288,4 +2299,56 @@ fn collateral_withdrawal_cannot_cross_the_market_health_floor() {
     assert!(withdraw_at(after).is_ok());
     // Already below the floor: surplus collateral is not trapped.
     assert!(withdraw_at(before + 1).is_ok());
+}
+
+/// Each side's daily limit is valued at its own borrow direction: base debt
+/// at the quote-collateral point, quote debt at the base-collateral point.
+#[test]
+fn daily_limit_prices_each_side_at_its_own_collateral_point() {
+    let plain = invariant_market(1_000_000, 1_000_000);
+    let mut stressed = plain.clone();
+    // A low quote EMA moves only the quote-collateral point. That point prices
+    // base debt, so base depth shrinks; quote debt, priced at the untouched
+    // base-collateral point, keeps its depth.
+    stressed.risk.quote_price_ema_nad = NAD / 2;
+    stressed.risk.directional_quote_price_ema_nad = NAD / 2;
+    let (plain_base, plain_quote) = plain.pessimistic_borrow_reserve_depths(&plain.risk).unwrap();
+    let (base, quote) = stressed.pessimistic_borrow_reserve_depths(&stressed.risk).unwrap();
+    assert!(base < plain_base, "{base} vs {plain_base}");
+    assert_eq!(quote, plain_quote);
+}
+
+/// Launch settings stay frozen while they can act, but once both launch
+/// windows have ended governance can clear them, lifting the limits they
+/// place on later fee parameters (here, a base fee above the old peak).
+#[test]
+fn an_expired_launch_schedule_can_be_cleared() {
+    let mut market = invariant_market(1_000_000, 1_000_000);
+    market.config.start_time = 100;
+    let mut launch = market.config.fee_profile();
+    launch.launch_fee_start_bps = launch.base_fee_bps + 50;
+    launch.launch_fee_duration_seconds = 1_000;
+    launch.launch_fee_decay_mode = LAUNCH_FEE_DECAY_LINEAR;
+    market.config.apply_fee_profile(launch).unwrap();
+    market.config.validate().unwrap();
+
+    let mut cleared = launch;
+    cleared.launch_fee_start_bps = 0;
+    cleared.launch_fee_duration_seconds = 0;
+    cleared.launch_fee_decay_mode = LAUNCH_FEE_DECAY_DISABLED;
+    cleared.base_fee_bps = launch.launch_fee_start_bps + 10;
+    let updates = [MarketParameterUpdate::Fee(cleared)];
+    assert_eq!(
+        market.assert_launch_settings_unchanged_after_start(&updates, 1_099).unwrap_err(),
+        error!(ErrorCode::LaunchSettingsImmutable)
+    );
+    market.assert_launch_settings_unchanged_after_start(&updates, 1_100).unwrap();
+    market.validate_parameter_updates(&updates).unwrap();
+
+    // Only a complete clear is allowed; editing an expired schedule is not.
+    let mut edited = launch;
+    edited.launch_fee_duration_seconds = 2_000;
+    assert!(market
+        .assert_launch_settings_unchanged_after_start(&[MarketParameterUpdate::Fee(edited)], 1_100)
+        .is_err());
 }

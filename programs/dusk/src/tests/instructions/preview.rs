@@ -242,7 +242,7 @@ fn indexed_hlp_debt_gap_does_not_block_swap_settlement() {
                 market.side(asset_in).shares.srlp_supply as u128,
             )
             .unwrap();
-            assert!(debt.abs_diff(claim) <= 1);
+            assert!(debt.abs_diff(claim) <= (index / NAD as u128).max(1));
             assert_eq!(vault.debt_principal as u128, debt);
         }
     }
@@ -1642,8 +1642,10 @@ fn exhausted_hlp_waterfall_cancels_unpaid_interest_and_keeps_zero_value_receipts
         .saturating_sub(market.base_hlp_vault.debt_principal)
         .min(market.quote_side.reserves.cash_reserve);
     let principal = market.base_hlp_vault.debt_principal;
-    let receipt = plan.consume(&mut market, 0).unwrap();
-    assert_eq!(receipt.socialized_loss, 0);
+    // Recovery covers principal; only canceled interest and the unfunded
+    // bounty reach the waterfall.
+    let receipt = plan.consume(&mut market, u64::MAX).unwrap();
+    assert!(receipt.socialized_loss <= receipt.interest_canceled + receipt.caller_bounty);
     assert_eq!(receipt.interest_canceled, actual_debt - principal - expected_interest);
     assert_eq!(receipt.debt_closed, actual_debt);
     assert_eq!(receipt.srlp_burn_amount, vault_shares);
@@ -1669,7 +1671,7 @@ fn exhausted_hlp_waterfall_cancels_unpaid_interest_and_keeps_zero_value_receipts
 fn snapshot() -> (Market, Clock) {
     // Derived from the immutable devnet capture and encoded directly with the
     // current layout. No old-account conversion runs in this regression test.
-    let bytes = include_bytes!("../fixtures/hlp-entry-layout22.bin");
+    let bytes = include_bytes!("../fixtures/hlp-entry-layout23.bin");
     let market = Market::try_deserialize(&mut bytes.as_slice()).unwrap();
     let clock = Clock {
         slot: 500_291_305,

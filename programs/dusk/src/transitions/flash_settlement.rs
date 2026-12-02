@@ -39,6 +39,31 @@ pub(crate) struct FlashAmmSettlementTerms {
 }
 
 impl Market {
+    pub(crate) fn quote_liquidation_fee(
+        &self,
+        asset: MarketAsset,
+        repayment: u64,
+        cap: u64,
+    ) -> LiquidationFeeAllocation {
+        let mut remainder = self.side(asset).fees.liquidation_protocol_remainder_bps;
+        LiquidationFeeAllocation::quote_with_remainder(repayment, cap, &mut remainder)
+    }
+
+    pub(crate) fn record_liquidation_fee(
+        &mut self,
+        asset: MarketAsset,
+        fee: LiquidationFeeAllocation,
+        split: crate::state::ProtocolAuctionSplit,
+    ) -> Result<()> {
+        let side = self.side_mut(asset);
+        let scaled = u128::from(fee.total) * u128::from(crate::state::LIQUIDATION_PROTOCOL_SHARE_BPS)
+            + u128::from(side.fees.liquidation_protocol_remainder_bps);
+        require_eq!(fee.protocol, (scaled / 10_000) as u64, ErrorCode::BrokenInvariant);
+        side.fees.liquidation_protocol_remainder_bps = (scaled % 10_000) as u16;
+        side.fees.credit_protocol_interest_revenue(fee.protocol, split, 0)?;
+        self.record_junior_liquidation_credit(asset, fee.junior)
+    }
+
     /// Compute the exact debt-side obligation used by paired Dusk-AMM flash
     /// settlement. Preview and settle share this calculation so the buyer can
     /// bind slippage to the final debt-token payout, rather than the temporary
@@ -62,7 +87,7 @@ impl Market {
             require_gte!(quote.repayment, allocation.debt, ErrorCode::InvalidLiquidationSession);
             allocation.debt
         };
-        let fee = LiquidationFeeAllocation::quote(repayment, (budget - repayment).min(quote.fee.total));
+        let fee = self.quote_liquidation_fee(asset, repayment, (budget - repayment).min(quote.fee.total));
         let owner_surplus = budget
             .checked_sub(repayment)
             .and_then(|v| v.checked_sub(fee.total))
@@ -181,6 +206,11 @@ impl Market {
             .principal_repaid
             .checked_add(loss.interest_paid)
             .ok_or(ErrorCode::MarketMathOverflow)?;
+        let gaps_before = if sale_recovery < allocation.debt {
+            crate::transitions::liquidity::hlp_recovery_gaps(self)?
+        } else {
+            [0, 0]
+        };
         let (aggregate_shares, aggregate_principal) =
             match (matches!(position, LiquidationPositionMut::Leverage(_)), asset) {
                 (false, MarketAsset::Base) => (&mut self.debt.fixed_base_shares, &mut self.debt.fixed_base_principal),
@@ -206,6 +236,18 @@ impl Market {
             self.settle_public_debt(asset, cash_repaid, loss.interest_paid, allocation.debt)?;
         self.apply_liquidation_position(position, asset, allocation, collateral_debit, full)?;
         if pool_loss > 0 {
+            // No hLP is rebuilt here; keep the gap this loss opens out of the
+            // next swap's recovery bonus.
+            let gaps_after = crate::transitions::liquidity::hlp_recovery_gaps(self)?;
+            for (index, vault) in [&mut self.base_hlp_vault, &mut self.quote_hlp_vault]
+                .into_iter()
+                .enumerate()
+            {
+                let previous = vault.write_off_recovery_exempt.min(gaps_before[index]);
+                vault.write_off_recovery_exempt = previous
+                    .saturating_add(gaps_after[index].saturating_sub(gaps_before[index]))
+                    .min(gaps_after[index]);
+            }
             self.finalize_amm_socialized_loss_and_observe_risk(slot, inventory_before)?;
         } else {
             self.finalize_debt_repayment(slot, before_curve)?;
@@ -266,6 +308,12 @@ impl Market {
                     p.set_liquidation_cf_bps(asset, 0);
                     p.clear_referral_binding(asset);
                 }
+                // Liquidated public principal frees the daily borrow capacity
+                // exactly as an ordinary repayment does; every liquidation
+                // route reduces position debt here.
+                self.side_mut(asset)
+                    .daily_borrow_bucket
+                    .record_repayment(allocation.principal);
             }
             LiquidationPositionMut::Leverage(p) => {
                 self.reduce_leverage_collateral(p, collateral_debit)?;

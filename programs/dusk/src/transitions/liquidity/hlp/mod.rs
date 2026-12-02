@@ -44,6 +44,8 @@ impl HlpVault {
             .checked_add(amount)
             .ok_or(ErrorCode::SupplyOverflow)?;
         self.hlp_supply += amount;
+        // New receipts start a live cohort; it is no longer terminal.
+        self.terminal_settled = false;
         Ok(())
     }
 
@@ -287,6 +289,9 @@ impl Market {
             MarketAsset::Base => &mut self.base_hlp_vault,
             MarketAsset::Quote => &mut self.quote_hlp_vault,
         };
+        // Only an explicit terminal settlement retires a cohort; a vault a
+        // swap rounded to zero keeps it until its holders exit.
+        require!(vault.terminal_settled, ErrorCode::HlpSettlementUnavailable);
         require!(vault.flash_collateral_debit == 0, ErrorCode::LiquidationSessionActive);
         Ok(core::mem::replace(
             vault,
