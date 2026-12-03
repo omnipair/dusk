@@ -2686,6 +2686,11 @@ export type LeverageDelegate = {
       "code": 6010,
       "name": "protocolFeeEscrowInsufficient",
       "msg": "The order's protocol fee deposit does not cover the entry fee"
+    },
+    {
+      "code": 6011,
+      "name": "ownerSignatureRequired",
+      "msg": "Yield in a transfer-fee asset is settled only with the order owner's signature"
     }
   ],
   "types": [

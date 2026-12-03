@@ -24,4 +24,6 @@ pub enum LeverageDelegateError {
     UnclaimedYield,
     #[msg("The order's protocol fee deposit does not cover the entry fee")]
     ProtocolFeeEscrowInsufficient,
+    #[msg("Yield in a transfer-fee asset is settled only with the order owner's signature")]
+    OwnerSignatureRequired,
 }

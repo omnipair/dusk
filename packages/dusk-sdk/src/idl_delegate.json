@@ -2680,6 +2680,11 @@
       "code": 6010,
       "name": "ProtocolFeeEscrowInsufficient",
       "msg": "The order's protocol fee deposit does not cover the entry fee"
+    },
+    {
+      "code": 6011,
+      "name": "OwnerSignatureRequired",
+      "msg": "Yield in a transfer-fee asset is settled only with the order owner's signature"
     }
   ],
   "types": [
