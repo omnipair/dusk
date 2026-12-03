@@ -102,3 +102,25 @@ fn an_entry_order_living_only_inside_the_launch_window_is_refused() {
     // Base debt buys Quote, which the limiter does not protect.
     assert!(entry_order_executable_before_expiry(&config, MarketAsset::Base, 1_050));
 }
+
+/// Creation requires the fee on `margin * multiplier`; execution charges the
+/// fee on the opened notional (credited margin plus debt from the forwarded
+/// margin), which can never exceed it, so a funded order stays executable
+/// under an unchanged transfer-fee schedule (DUSK-009).
+#[test]
+fn creation_fee_deposit_covers_every_executable_notional() {
+    for margin in [1_u64, 7, 999, 1_000, 123_456, 10_000_000_000] {
+        for multiplier in [10_001_u64, 15_000, 20_000, 99_999, LEVERAGE_MAX_MULTIPLIER_BPS] {
+            let max_notional = u64::try_from(u128::from(margin) * u128::from(multiplier) / 10_000).unwrap();
+            let required = crate::instructions::fees::order_protocol_fee(max_notional);
+            for forwarded in [margin, margin - margin / 3, margin / 2 + 1] {
+                let debt = u128::from(forwarded) * u128::from(multiplier) / 10_000 - u128::from(forwarded);
+                for credited in [forwarded, forwarded - forwarded / 100] {
+                    let executed = u64::try_from(u128::from(credited) + debt).unwrap();
+                    assert!(executed <= max_notional);
+                    assert!(crate::instructions::fees::order_protocol_fee(executed) <= required);
+                }
+            }
+        }
+    }
+}

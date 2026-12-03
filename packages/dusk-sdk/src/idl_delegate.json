@@ -2675,6 +2675,11 @@
       "code": 6009,
       "name": "UnclaimedYield",
       "msg": "Harvest the order's swap fees before closing it"
+    },
+    {
+      "code": 6010,
+      "name": "ProtocolFeeEscrowInsufficient",
+      "msg": "The order's protocol fee deposit does not cover the entry fee"
     }
   ],
   "types": [

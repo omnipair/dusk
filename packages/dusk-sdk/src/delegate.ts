@@ -35,6 +35,18 @@ export function calculateOrderProtocolFee(executedValue: RawAmount): bigint {
   return (value * ORDER_PROTOCOL_FEE_BPS + 9_999n) / 10_000n;
 }
 
+/** Minimum net `protocolFeeDepositAmount` for a leverage entry order: the fee
+ * on its largest notional, `marginAmount * multiplierBps / 10_000`. Creation
+ * rejects a smaller credited deposit and execution charges the actual
+ * notional's fee, refunding the rest. For a Token-2022 debt mint with a
+ * transfer fee, gross the result up for the deposit transfer and leave room
+ * for a fee increase before execution. */
+export function entryOrderProtocolFeeDeposit(marginAmount: RawAmount, multiplierBps: RawAmount): bigint {
+  const margin = BigInt(integerBN(marginAmount, "marginAmount").toString());
+  const multiplier = BigInt(integerBN(multiplierBps, "multiplierBps").toString());
+  return calculateOrderProtocolFee(margin * multiplier / 10_000n);
+}
+
 /** Average execution price in whole debt tokens per whole collateral token, scaled by 1e9. */
 export function calculateLeverageCloseoutPrice(value: RawAmount, collateral: RawAmount,
   debtDecimals: number, collateralDecimals: number): bigint {

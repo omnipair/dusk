@@ -2681,6 +2681,11 @@ export type LeverageDelegate = {
       "code": 6009,
       "name": "unclaimedYield",
       "msg": "Harvest the order's swap fees before closing it"
+    },
+    {
+      "code": 6010,
+      "name": "protocolFeeEscrowInsufficient",
+      "msg": "The order's protocol fee deposit does not cover the entry fee"
     }
   ],
   "types": [

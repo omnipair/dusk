@@ -207,19 +207,27 @@ impl<'info> ExecuteLeverageEntryOrder<'info> {
             .get(hook_account_offset..)
             .ok_or(LeverageDelegateError::InvalidOrder)?;
 
-        let fee_budget = ctx
-            .accounts
-            .funding_vault
-            .amount
-            .checked_sub(bounty_debit)
-            .ok_or(LeverageDelegateError::InvalidOrder)?;
-        ctx.accounts.protocol_fee.collect_with_budget(
+        // The entry fee is mandatory, unlike the best-effort fee on exits:
+        // the escrow must still hold the bounty plus the full gross fee for
+        // the opened notional, or the whole entry reverts.
+        let fee_debit = gross_debit_for_net(
+            &ctx.accounts.debt_mint.to_account_info(),
+            order_protocol_fee(execution_value),
+            clock.epoch,
+        )?;
+        require_gte!(
+            ctx.accounts.funding_vault.amount,
+            bounty_debit
+                .checked_add(fee_debit)
+                .ok_or(LeverageDelegateError::MathOverflow)?,
+            LeverageDelegateError::ProtocolFeeEscrowInsufficient
+        );
+        ctx.accounts.protocol_fee.collect(
             owner_key,
             ctx.accounts.order.key(),
             &ctx.accounts.debt_mint,
             &ctx.accounts.futarchy_authority,
             execution_value,
-            fee_budget,
             ctx.accounts.funding_vault.to_account_info(),
             ctx.accounts.order.to_account_info(),
             signer,
