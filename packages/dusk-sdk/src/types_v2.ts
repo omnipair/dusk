@@ -1486,7 +1486,8 @@ export type Dusk = {
     {
       "name": "claimOperatorRevenue",
       "docs": [
-        "Permissionlessly pay earned interest fees to the immutable recipient ATA."
+        "Pay earned interest fees to the immutable recipient ATA. Permissionless,",
+        "except that a transfer-fee asset needs the recipient's signature."
       ],
       "discriminator": [
         189,
@@ -12878,6 +12879,11 @@ export type Dusk = {
       "code": 6148,
       "name": "interestDeficit",
       "msg": "Market has an interest deficit: no new capital, credit or curve-priced exit"
+    },
+    {
+      "code": 6149,
+      "name": "recipientSignatureRequired",
+      "msg": "Revenue in a transfer-fee asset is claimed only with the recipient's signature"
     }
   ],
   "types": [

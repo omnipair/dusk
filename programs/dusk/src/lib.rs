@@ -241,7 +241,8 @@ pub mod dusk {
     pub fn initialize_operator_revenue(ctx: Context<InitializeOperatorRevenue>) -> Result<()> {
         InitializeOperatorRevenue::handle(ctx)
     }
-    /// Permissionlessly pay earned interest fees to the immutable recipient ATA.
+    /// Pay earned interest fees to the immutable recipient ATA. Permissionless,
+    /// except that a transfer-fee asset needs the recipient's signature.
     pub fn claim_operator_revenue<'info>(
         ctx: Context<'_, '_, '_, 'info, ClaimOperatorRevenue<'info>>,
         args: ClaimOperatorRevenueArgs,

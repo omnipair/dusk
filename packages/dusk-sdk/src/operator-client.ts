@@ -11,7 +11,7 @@ import { assertCurrentMarketLayout } from "./market-layout.js";
 import type { Market, OperatorProposal, OperatorRevenueAccount } from "./type-aliases.js";
 import type { Dusk } from "./types_v2.js";
 import { DuskWrite } from "./write.js";
-import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, getMint } from "@solana/spl-token";
+import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, getMint, getTransferFeeConfig } from "@solana/spl-token";
 import { tokenProgramForMint, resolveTransferHookAccountMetas } from "./referral.js";
 
 export interface AnnounceOperatorChangeParams {
@@ -149,8 +149,12 @@ export class DuskOperator {
       maxDebit:integerBN(debit,"maxDebit"),minimumCredit:integerBN(params.minimumCredit??0,"minimumCredit")},
       {accounts:{market,revenue,recipient,assetMint:mint,reserveVault:side.reserveVault,recipientAssetAccount:ata,
         tokenProgram:TOKEN_PROGRAM_ID,token2022Program:TOKEN_2022_PROGRAM_ID},remainingAccounts:[...hook,...(params.remainingAccounts??[])]});
+    // A transfer-fee asset is claimed only with the recipient's signature,
+    // so callers cannot split its revenue into fee-burning dust transfers.
+    const recipientMustSign=getTransferFeeConfig(mintState)!==null;
+    if(recipientMustSign)instruction.keys.find(key=>key.pubkey.equals(recipient))!.isSigner=true;
     const transaction=new Transaction().add(createAssociatedTokenAccountIdempotentInstruction(payer,ata,recipient,mint,tokenProgram),instruction);
-    return {instruction,transaction,recipient,revenue,recipientAssetAccount:ata};
+    return {instruction,transaction,recipient,revenue,recipientAssetAccount:ata,recipientMustSign};
   }
   async resolve(params: {market: AddressLike; proposal: AddressLike; operator?: AddressLike; cancel?: boolean}) {
     const proposal = await this.proposal(params.proposal);

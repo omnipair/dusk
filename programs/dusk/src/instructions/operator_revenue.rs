@@ -8,7 +8,7 @@ use crate::{
         validate_swap_fee_custody_accounts,
     },
     state::*,
-    token::transfer_checked_with_remaining_accounts,
+    token::{is_fee_free_mint, transfer_checked_with_remaining_accounts},
 };
 use anchor_lang::prelude::*;
 use anchor_spl::{
@@ -64,7 +64,7 @@ pub struct ClaimOperatorRevenue<'info> {
     pub market: Box<Account<'info, Market>>,
     #[account(mut)]
     pub revenue: Option<Box<Account<'info, OperatorRevenueAccount>>>,
-    /// CHECK: Entitlement recipient is checked against the current role or a sealed archive.
+    /// CHECK: Entitlement recipient is checked against the current role or a sealed archive, and must sign for a transfer-fee mint.
     pub recipient: UncheckedAccount<'info>,
     pub asset_mint: Box<InterfaceAccount<'info, Mint>>,
     #[account(mut)]
@@ -102,6 +102,17 @@ impl ClaimOperatorRevenue<'_> {
             archive.recipient
         };
         require_keys_eq!(a.recipient.key(), recipient, ErrorCode::InvalidRecipient);
+        // Claims are otherwise permissionless, and the caller sets max_debit
+        // and minimum_credit. A transfer fee charges every transfer (at least
+        // one atom of a positive-bps fee), so dust claims could turn the
+        // recipient's revenue into withheld fees. When the mint carries the
+        // extension, even at a zero rate its authority can raise, only the
+        // recipient chooses the transfer size; this holds for current and
+        // sealed epochs alike.
+        require!(
+            a.recipient.is_signer || is_fee_free_mint(&a.asset_mint)?,
+            ErrorCode::RecipientSignatureRequired
+        );
         let token_program = token_program_for_mint(&a.asset_mint, &a.token_program, &a.token_2022_program)?;
         let ata = get_associated_token_address_with_program_id(&recipient, &a.asset_mint.key(), token_program.key);
         require_keys_eq!(a.recipient_asset_account.key(), ata, ErrorCode::InvalidTokenAccount);
