@@ -419,7 +419,7 @@ const acceptedOneUseHelpers = new Map([
   // Keep the shared index capacity search and exact fractional-growth kernel
   // separate from market writes. Boundary tests exercise index overflow,
   // exhausted LP units, fee conservation, repayment, and liquidation recovery.
-  ["programs/dusk/src/transitions/lending/accrual.rs", new Set(["bounded_accrual_index", "unbounded_accrual_index"])],
+  ["programs/dusk/src/transitions/lending/accrual.rs", new Set(["unbounded_accrual_index"])],
   // Separate SBF frames keep the large swap/market scratch state out of the
   // caller's 4 KiB stack. These boundaries are exercised by native liquidation
   // and compound-fee conservation tests and the executable SBF paths.

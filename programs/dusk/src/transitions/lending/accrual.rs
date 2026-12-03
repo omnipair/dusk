@@ -1,29 +1,38 @@
 //! One shared index is limited before any debt or interest ledger changes.
-//! The only limit is the u64 atom domain of each debt bucket; interest is
-//! never forgone for bookkeeping reasons.
+//! The only limit is the u64 atom domain of each debt bucket. Interest is
+//! never forgone for bookkeeping reasons: a checkpoint that would carry a
+//! bucket past that domain accrues only the time that still fits, and the
+//! rest stays pending until repayment makes room.
 use super::*;
 
+/// New borrowing may take a fixed or isolated debt bucket to at most a
+/// quarter of the u64 atom domain, leaving existing debt room to grow fourfold
+/// through interest before any checkpoint has to hold time back.
+pub const DEBT_BUCKET_ADMISSION_LIMIT: u64 = u64::MAX / 4;
+
 impl Market {
-    /// New borrowing keeps every fixed and isolated debt bucket in the u64
-    /// atom domain that settlement and the accrual clip rely on.
+    /// New borrowing keeps every fixed and isolated debt bucket well inside
+    /// the u64 atom domain that settlement and accrual rely on.
     pub(crate) fn check_borrow_debt_domain(&self, asset: MarketAsset, projected: &Debt) -> Result<()> {
         let (fixed, isolated) = match asset {
             MarketAsset::Base => (projected.fixed_base_debt()?, projected.isolated_debt(asset)?),
             MarketAsset::Quote => (projected.fixed_quote_debt()?, projected.isolated_debt(asset)?),
         };
-        require!(
-            fixed <= u64::MAX as u128 && isolated <= u64::MAX as u128,
-            ErrorCode::DebtMathOverflow
-        );
+        let limit = u128::from(DEBT_BUCKET_ADMISSION_LIMIT);
+        require!(fixed <= limit && isolated <= limit, ErrorCode::DebtMathOverflow);
         Ok(())
     }
 
+    /// The index after `integrated_apr`, with its remainder and each bucket's
+    /// debt, or `None` when that growth would carry a bucket past the u64
+    /// atom domain. The caller then accrues less time; growth is never
+    /// clipped and discarded.
     #[inline(never)]
     pub(super) fn bounded_accrual_index(
         &self,
         asset: MarketAsset,
         integrated_apr: u128,
-    ) -> Result<(u128, u128, [u128; 3])> {
+    ) -> Result<Option<(u128, u128, [u128; 3])>> {
         let (index, remainder, shares) = match asset {
             MarketAsset::Base => (
                 self.debt.base_borrow_index_nad,
@@ -59,15 +68,13 @@ impl Market {
             .min()
             .ok_or(ErrorCode::BrokenInvariant)?;
         require_gte!(ceiling, index, ErrorCode::BrokenInvariant);
-        let desired = self.unbounded_accrual_index(index, remainder, integrated_apr);
-        // No excess fractional growth survives a clipped checkpoint.
-        let (next, next_remainder) = match desired {
+        let (next, next_remainder) = match self.unbounded_accrual_index(index, remainder, integrated_apr) {
             Ok((next, fraction)) if next <= ceiling => (next, fraction),
-            Ok(_) => (ceiling, 0),
+            Ok(_) => return Ok(None),
             Err(anchor_lang::error::Error::AnchorError(detail))
                 if detail.error_code_number == u32::from(ErrorCode::MarketMathOverflow) =>
             {
-                (ceiling, 0)
+                return Ok(None)
             }
             Err(error) => return Err(error),
         };
@@ -76,7 +83,7 @@ impl Market {
             Debt::shares_to_debt(shares[1], next)?,
             Debt::shares_to_debt(shares[2], next)?,
         ];
-        Ok((next, next_remainder, debt))
+        Ok(Some((next, next_remainder, debt)))
     }
 
     fn unbounded_accrual_index(&self, index: u128, remainder: u128, integrated_apr: u128) -> Result<(u128, u128)> {

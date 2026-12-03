@@ -1176,8 +1176,39 @@ pub(crate) fn accrue_side<const REPORT: bool>(
         .checked_mul(NAD as u128)
         .and_then(|value| value.checked_add(fraction as u128))
         .ok_or(ErrorCode::MarketMathOverflow)?;
-    let accrual =
+    let accrue_for = |slots: u64| -> Result<_> {
+        let dt_ms = slots_to_ms(last_accrual_slot, last_accrual_slot + slots).ok_or(ErrorCode::MarketMathOverflow)?;
+        crate::math::borrow_controller::accrue_risk_rate(&market.config.irm, previous_e18, rate_input, dt_ms)
+    };
+    let mut accrual =
         crate::math::borrow_controller::accrue_risk_rate(&market.config.irm, previous_e18, rate_input, dt_ms)?;
+    let mut accrued_to_slot = current_slot;
+    let bounded = match market.bounded_accrual_index(asset, accrual.integrated_apr_nad_ms)? {
+        Some(bounded) => bounded,
+        None => {
+            // The full interval would carry a debt bucket past the u64 atom
+            // domain. Accrue the longest prefix that fits, found by bisection
+            // (index growth is monotone in time), and leave the rest pending:
+            // the clock stops where interest stopped, so no growth is lost.
+            let (mut fits, mut overflows) = (0_u64, current_slot - last_accrual_slot);
+            while overflows - fits > 1 {
+                let middle = fits + (overflows - fits) / 2;
+                if market
+                    .bounded_accrual_index(asset, accrue_for(middle)?.integrated_apr_nad_ms)?
+                    .is_some()
+                {
+                    fits = middle;
+                } else {
+                    overflows = middle;
+                }
+            }
+            accrued_to_slot = last_accrual_slot + fits;
+            accrual = accrue_for(fits)?;
+            market
+                .bounded_accrual_index(asset, accrual.integrated_apr_nad_ms)?
+                .ok_or(ErrorCode::BrokenInvariant)?
+        }
+    };
     let next_borrow_apr = accrual.end_apr_e18 / NAD as u128;
     let next_borrow_apr_fraction = (accrual.end_apr_e18 % NAD as u128) as u64;
     let rate = crate::math::mul_div_u128(
@@ -1200,8 +1231,7 @@ pub(crate) fn accrue_side<const REPORT: bool>(
         );
         vault.funding_apr_ema_last_slot = current_slot;
     }
-    let (next_index, next_remainder, debt_after) =
-        market.bounded_accrual_index(asset, accrual.integrated_apr_nad_ms)?;
+    let (next_index, next_remainder, debt_after) = bounded;
     let markup = u128::from(market.protocol_interest_markup_bps);
     if markup > 0 {
         let denominator = (u128::from(BPS_DENOMINATOR) + markup) * u128::from(NAD);
@@ -1237,14 +1267,14 @@ pub(crate) fn accrue_side<const REPORT: bool>(
             market.debt.base_borrow_index_remainder = next_remainder;
             market.debt.base_borrow_apr_nad = next_borrow_apr;
             market.debt.base_borrow_apr_fraction_e18 = next_borrow_apr_fraction;
-            market.debt.base_last_accrual_slot = current_slot;
+            market.debt.base_last_accrual_slot = accrued_to_slot;
         }
         MarketAsset::Quote => {
             market.debt.quote_borrow_index_nad = next_index;
             market.debt.quote_borrow_index_remainder = next_remainder;
             market.debt.quote_borrow_apr_nad = next_borrow_apr;
             market.debt.quote_borrow_apr_fraction_e18 = next_borrow_apr_fraction;
-            market.debt.quote_last_accrual_slot = current_slot;
+            market.debt.quote_last_accrual_slot = accrued_to_slot;
         }
     }
     let credit = market.recognize_accrued_interest(asset)?;
@@ -1255,7 +1285,7 @@ pub(crate) fn accrue_side<const REPORT: bool>(
         credit,
         asset,
         from_slot: last_accrual_slot,
-        to_slot: current_slot,
+        to_slot: accrued_to_slot,
         index_before: index,
         index_after: next_index,
         credit_interest: fixed_after
