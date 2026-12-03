@@ -128,3 +128,50 @@ fn auction_lane_bootstrap_rejects_a_default_payment_mint() {
     assert!(ProtocolAuctionConfig::initialize(Pubkey::default(), treasury, Pubkey::default()).is_err());
     assert!(ProtocolAuctionConfig::initialize(Pubkey::new_unique(), treasury, Pubkey::default()).is_ok());
 }
+
+/// DUSK-113: fees sent to a token account the default key owns can never move
+/// again, so every paid revenue recipient must be a real key.
+#[test]
+fn revenue_recipients_reject_the_default_key() {
+    let key = Pubkey::new_unique;
+    let initialize = |treasury, buybacks_vault, team_treasury| {
+        FutarchyAuthority::initialize(
+            key(),
+            None,
+            None,
+            0,
+            treasury,
+            buybacks_vault,
+            team_treasury,
+            key(),
+            key(),
+            key(),
+            BPS_DENOMINATOR,
+            0,
+            0,
+            1,
+        )
+    };
+    for (treasury, buybacks_vault, team_treasury) in [
+        (Pubkey::default(), key(), key()),
+        (key(), Pubkey::default(), key()),
+        (key(), key(), Pubkey::default()),
+    ] {
+        assert_eq!(
+            initialize(treasury, buybacks_vault, team_treasury).unwrap_err(),
+            error!(ErrorCode::InvalidRecipient)
+        );
+    }
+    initialize(key(), key(), key()).unwrap();
+
+    // An auction recipient with a share must be a real key; an unpaid one may
+    // stay unset.
+    let mut auction = ProtocolAuctionConfig::initialize(key(), key(), Pubkey::default()).unwrap();
+    auction.recipients.treasury_bps = BPS_DENOMINATOR - 1;
+    auction.recipients.staking_vault_bps = 1;
+    assert_eq!(auction.validate().unwrap_err(), error!(ErrorCode::InvalidRecipient));
+    auction.recipients.staking_vault = key();
+    auction.validate().unwrap();
+    auction.recipients.treasury = Pubkey::default();
+    assert_eq!(auction.validate().unwrap_err(), error!(ErrorCode::InvalidRecipient));
+}

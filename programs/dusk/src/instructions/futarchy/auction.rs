@@ -117,7 +117,7 @@ impl<'info> UpdateProtocolAuctionRecipients<'info> {
             auction.recipients.staking_vault_bps = staking_vault_bps;
         }
 
-        require!(auction.recipients.is_valid(), ErrorCode::InvalidDistribution);
+        auction.validate()?;
         let recipients = auction.recipients;
 
         emit_cpi!(ProtocolAuctionRecipientsUpdated {

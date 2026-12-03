@@ -120,6 +120,7 @@ impl<'info> UpdateRevenueRecipients<'info> {
         if let Some(team_treasury) = args.team_treasury {
             futarchy_authority.recipients.team_treasury = team_treasury;
         }
+        futarchy_authority.recipients.validate()?;
 
         Ok(())
     }

@@ -51,6 +51,18 @@ pub struct RevenueRecipients {
     pub team_treasury: Pubkey,
 }
 
+impl RevenueRecipients {
+    /// Fees land in token accounts these wallets own. The default key can
+    /// never sign a token transfer, so fees sent to it would be locked for
+    /// good (DUSK-113).
+    pub fn validate(&self) -> Result<()> {
+        for owner in [self.futarchy_treasury, self.buybacks_vault, self.team_treasury] {
+            require_keys_neq!(owner, Pubkey::default(), ErrorCode::InvalidRecipient);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, AnchorSerialize, AnchorDeserialize, InitSpace)]
 pub struct RevenueDistribution {
     pub futarchy_treasury_bps: u16,
@@ -153,6 +165,15 @@ impl ProtocolAuctionConfig {
     pub fn validate(&self) -> Result<()> {
         require_keys_neq!(self.accepted_mint, Pubkey::default(), ErrorCode::InvalidMint);
         require!(self.recipients.is_valid(), ErrorCode::InvalidDistribution);
+        // A paid recipient owning the default key could never move its
+        // proceeds out of the token account they land in (DUSK-113).
+        let recipients = &self.recipients;
+        for (owner, bps) in [
+            (recipients.treasury, recipients.treasury_bps),
+            (recipients.staking_vault, recipients.staking_vault_bps),
+        ] {
+            require!(bps == 0 || owner != Pubkey::default(), ErrorCode::InvalidRecipient);
+        }
         Ok(())
     }
 }
@@ -234,14 +255,17 @@ impl FutarchyAuthority {
             ErrorCode::InvalidReferralInterestShareBps
         );
 
+        let recipients = RevenueRecipients {
+            futarchy_treasury,
+            buybacks_vault,
+            team_treasury,
+        };
+        recipients.validate()?;
+
         Ok(Self {
             version: Self::CURRENT_VERSION,
             authority,
-            recipients: RevenueRecipients {
-                futarchy_treasury,
-                buybacks_vault,
-                team_treasury,
-            },
+            recipients,
             revenue_share: RevenueShare { swap_bps, interest_bps },
             max_referral_interest_share_bps,
             revenue_distribution,
