@@ -3267,25 +3267,29 @@ impl Risk {
             cached_spot_quote_price_nad,
             alpha,
         );
+        // The directional marks take the fresh prices, not the cached spots:
+        // an adverse move (such as a lower oracle revision bound in this
+        // instruction) must snap them down before this refresh admits debt.
+        // Upward moves still climb only at the directional half-life.
         // Both components participate in the cap, even when the rounded prices match.
         let (directional_base_price_ema_nad, directional_base_price_ema_fraction_e18) = price_ema(
             (
                 self.directional_base_price_ema_nad,
                 self.directional_base_price_ema_fraction_e18,
             ),
-            cached_spot_base_price_nad,
+            current_base_price_nad,
             directional_alpha,
         )
-        .min((cached_spot_base_price_nad, 0));
+        .min((current_base_price_nad, 0));
         let (directional_quote_price_ema_nad, directional_quote_price_ema_fraction_e18) = price_ema(
             (
                 self.directional_quote_price_ema_nad,
                 self.directional_quote_price_ema_fraction_e18,
             ),
-            cached_spot_quote_price_nad,
+            current_quote_price_nad,
             directional_alpha,
         )
-        .min((cached_spot_quote_price_nad, 0));
+        .min((current_quote_price_nad, 0));
         let curve_depth_ema_nad = if self.curve_depth_ema_nad == 0 {
             observed_curve_depth_nad
         } else {

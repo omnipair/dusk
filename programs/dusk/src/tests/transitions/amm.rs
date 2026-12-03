@@ -84,6 +84,34 @@ fn directional_price_cap_clears_fraction_at_equal_rounded_price() {
     assert_eq!(refreshed.base_price_ema_fraction_e18, 42);
 }
 
+#[test]
+fn adverse_fresh_price_snaps_the_directional_mark_on_the_first_refresh() {
+    // An oracle revision bound in this instruction lowers the current price
+    // below the cached spot; the borrow that follows must see the lower mark.
+    let risk = Risk {
+        base_price_ema_nad: 10_000,
+        quote_price_ema_nad: NAD,
+        directional_base_price_ema_nad: 10_000,
+        directional_quote_price_ema_nad: NAD,
+        cached_spot_base_price_nad: 10_000,
+        cached_spot_quote_price_nad: NAD,
+        observed_curve_depth_nad: 1,
+        last_snapshot_slot: 7,
+        ..Risk::default()
+    };
+    let config = MarketConfig::default();
+    for slot in [7, 8] {
+        let refreshed = risk.refreshed(8_000, NAD / 2, 1, &config, slot).unwrap();
+        assert_eq!(refreshed.directional_base_price_ema_nad, 8_000);
+        assert_eq!(refreshed.directional_quote_price_ema_nad, NAD / 2);
+        assert_eq!((refreshed.cached_spot_base_price_nad, refreshed.cached_spot_quote_price_nad), (8_000, NAD / 2));
+    }
+    // A favourable fresh price does not lift the mark in the same slot.
+    let up = risk.refreshed(12_000, 2 * NAD, 1, &config, 7).unwrap();
+    assert_eq!(up.directional_base_price_ema_nad, 10_000);
+    assert_eq!(up.directional_quote_price_ema_nad, NAD);
+}
+
 fn market_with_liquidity(config: AmmConfig) -> Market {
     let reserve = 1_000_000 * NAD;
     Market {
