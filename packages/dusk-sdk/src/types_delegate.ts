@@ -6249,6 +6249,23 @@ export type LeverageDelegate = {
               "fee stream is split across swaps cannot move senior principal."
             ],
             "type": "u64"
+          },
+          {
+            "name": "restrictedSlots",
+            "docs": [
+              "Slots, summed over closed intervals, during which an hLP vault was",
+              "frozen with outstanding funding debt. Junior exit conversion is",
+              "blocked then, and a ticket's exercise window does not run."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "restrictedSince",
+            "docs": [
+              "One plus the slot at which the current restriction began; zero when",
+              "no restriction is active."
+            ],
+            "type": "u64"
           }
         ]
       }

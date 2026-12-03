@@ -431,6 +431,10 @@ const acceptedOneUseHelpers = new Map([
   // the controller's economic branches. apply is the debt-index carry boundary.
   ["programs/dusk/src/math/borrow_controller.rs", new Set(["fractional_factor", "half_life_crossing_ms"])],
   ["programs/dusk/src/transitions/tranches/risk_rate_book.rs", new Set(["apply"])],
+  // The junior-conversion gate is one authenticated predicate (flash
+  // sessions, frozen hLP debt, EMA insolvency) tested without the Anchor
+  // ConvertTranche accounts it guards.
+  ["programs/dusk/src/transitions/tranches/market.rs", new Set(["junior_conversion_blocked"])],
   // Pure event construction is tested without Anchor account fixtures; the
   // instruction helper emits the result through the shared self-CPI path.
   // Each accrual chunk and the vault netting step run in their own SBF frames

@@ -27,6 +27,13 @@ full protocol-defined notice and pays the fee on its full amount. There is no
 in-place addition or renewal. Capital remains loss-bearing and earns junior
 income until conversion. Senior and hLP withdrawals do not gain this fee.
 
+A queued request also cannot convert while an hLP loss is pending: during
+an open flash recovery, while an hLP vault is frozen with outstanding
+funding debt, or while a vault's EMA collateral no longer covers its debt
+(the terminal close would accept it). Frozen-vault time since the request
+is recorded on a market restricted-slot clock and extends the ticket's
+exercise window, so honest holders keep their full window.
+
 Queued requests of a fully wiped generation are not converted. Their receipts
 stay in supply until `initialize_junior` archives the generation, and
 `burn_retired_junior` then burns them; their retired income claims are kept.

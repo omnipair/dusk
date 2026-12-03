@@ -26,6 +26,8 @@ impl AnchorSerialize for TrancheCapital {
         }
         bytes[40..56].copy_from_slice(&self.overburned_loss_value.to_le_bytes());
         bytes[56..64].copy_from_slice(&self.junior_compound_carry_q64.to_le_bytes());
+        bytes[64..72].copy_from_slice(&self.restricted_slots.to_le_bytes());
+        bytes[72..80].copy_from_slice(&self.restricted_since.to_le_bytes());
         writer.write_all(&bytes)
     }
 }
@@ -44,6 +46,8 @@ impl AnchorDeserialize for TrancheCapital {
             generation: field(4),
             overburned_loss_value: u128::from_le_bytes(bytes[40..56].try_into().expect("fixed-width field")),
             junior_compound_carry_q64: u64::from_le_bytes(bytes[56..64].try_into().expect("fixed-width field")),
+            restricted_slots: u64::from_le_bytes(bytes[64..72].try_into().expect("fixed-width field")),
+            restricted_since: u64::from_le_bytes(bytes[72..80].try_into().expect("fixed-width field")),
         })
     }
 }
@@ -57,6 +61,17 @@ pub struct TrancheLoss {
 }
 
 impl TrancheCapital {
+    /// Restricted slots up to `slot`, including an interval still open.
+    pub fn restricted_slots_at(&self, slot: u64) -> Result<u64> {
+        let open = match self.restricted_since {
+            0 => 0,
+            since => slot.saturating_sub(since - 1),
+        };
+        self.restricted_slots
+            .checked_add(open)
+            .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
+    }
+
     pub fn validate(&self, total_reserve_shares: u64) -> Result<()> {
         require!(
             self.junior_reserve_shares <= total_reserve_shares,

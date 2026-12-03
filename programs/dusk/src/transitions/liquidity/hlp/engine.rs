@@ -755,7 +755,11 @@ impl Market {
     /// The terminal close's view of a vault: its target and borrowed srLP
     /// claims, their value in the borrowed asset at the terminal EMA mark,
     /// and its funding debt. No curve price is read.
-    fn hlp_terminal_marks(&self, target_asset: MarketAsset, current_slot: u64) -> Result<(u64, u64, u64, u64)> {
+    pub(crate) fn hlp_terminal_marks(
+        &self,
+        target_asset: MarketAsset,
+        current_slot: u64,
+    ) -> Result<(u64, u64, u64, u64)> {
         let vault = match target_asset {
             MarketAsset::Base => self.base_hlp_vault,
             MarketAsset::Quote => self.quote_hlp_vault,

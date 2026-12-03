@@ -17279,6 +17279,14 @@ export type Dusk = {
               "Exclusive end before adding verified blocked time after ready_at."
             ],
             "type": "u64"
+          },
+          {
+            "name": "restrictedSlotsAtRequest",
+            "docs": [
+              "The market's restricted-slot clock when this ticket was requested.",
+              "Restricted time since then extends the exercise window."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -22621,6 +22629,23 @@ export type Dusk = {
               "junior beyond `junior_reserve_shares`. Compounding floors junior's",
               "whole shares and settles the carry once it crosses a share, so how a",
               "fee stream is split across swaps cannot move senior principal."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "restrictedSlots",
+            "docs": [
+              "Slots, summed over closed intervals, during which an hLP vault was",
+              "frozen with outstanding funding debt. Junior exit conversion is",
+              "blocked then, and a ticket's exercise window does not run."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "restrictedSince",
+            "docs": [
+              "One plus the slot at which the current restriction began; zero when",
+              "no restriction is active."
             ],
             "type": "u64"
           }

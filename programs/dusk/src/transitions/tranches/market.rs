@@ -10,6 +10,58 @@ use crate::{
 use anchor_lang::prelude::*;
 
 impl Market {
+    /// A frozen hLP vault with outstanding funding debt has a recorded loss
+    /// that the terminal waterfall has not realized yet.
+    fn frozen_hlp_debt_outstanding(&self) -> bool {
+        (self.hlp_frozen(MarketAsset::Base) && self.base_hlp_vault.debt_shares > 0)
+            || (self.hlp_frozen(MarketAsset::Quote) && self.quote_hlp_vault.debt_shares > 0)
+    }
+
+    /// Advance the restricted-slot clock to `slot` from the frozen state this
+    /// instruction found. It runs at every interest checkpoint, so an
+    /// interval opens and closes at the first checkpoint after the change.
+    pub(crate) fn sync_junior_restriction(&mut self, slot: u64) -> Result<()> {
+        let active = self.frozen_hlp_debt_outstanding();
+        let tranches = &mut self.tranches;
+        match (active, tranches.restricted_since) {
+            (true, 0) => tranches.restricted_since = slot.checked_add(1).ok_or(ErrorCode::MarketMathOverflow)?,
+            (false, since) if since > 0 => {
+                tranches.restricted_slots = tranches.restricted_slots_at(slot)?;
+                tranches.restricted_since = 0;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Junior exit conversion would hand a holder senior receipts ahead of a
+    /// loss: an open flash recovery, a frozen vault with funding debt, or a
+    /// vault the terminal close would accept (EMA collateral no longer
+    /// covering its debt).
+    pub(crate) fn junior_conversion_blocked(&self, slot: u64) -> Result<bool> {
+        if self.base_side.reserves.flash_receivable > 0
+            || self.quote_side.reserves.flash_receivable > 0
+            || self.base_hlp_vault.flash_collateral_debit > 0
+            || self.quote_hlp_vault.flash_collateral_debit > 0
+            || self.frozen_hlp_debt_outstanding()
+        {
+            return Ok(true);
+        }
+        for target in [MarketAsset::Base, MarketAsset::Quote] {
+            let vault = match target {
+                MarketAsset::Base => self.base_hlp_vault,
+                MarketAsset::Quote => self.quote_hlp_vault,
+            };
+            if vault.hlp_supply > 0 && vault.srlp_shares > 0 && vault.debt_shares > 0 {
+                let (_, _, value, debt) = self.hlp_terminal_marks(target, slot)?;
+                if debt >= value {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     /// Direct Token-2022 burns donate future ownership to the permanent seed.
     /// They cannot recreate the sender's abandoned, uncheckpointed interest.
     pub fn reconcile_junior_receipts(&mut self, live_mint_supply: u64) -> Result<()> {

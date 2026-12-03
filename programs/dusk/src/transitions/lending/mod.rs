@@ -1426,6 +1426,7 @@ impl Market {
 
     #[inline(always)]
     pub(crate) fn accrue_interest_to_slot(&mut self, current_slot: u64) -> Result<()> {
+        self.sync_junior_restriction(current_slot)?;
         // Most scratch quotes share the already-closed slot. Avoid two full
         // debt-kernel calls while preserving their backward-slot checks.
         if self.debt.base_last_accrual_slot == current_slot && self.debt.quote_last_accrual_slot == current_slot {

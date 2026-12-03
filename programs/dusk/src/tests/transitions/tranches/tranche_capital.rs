@@ -132,15 +132,19 @@ fn tranche_capital_encoding_matches_fixed_borsh_field_order() {
         generation: 42,
         overburned_loss_value: 0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10,
         junior_compound_carry_q64: 0x1122_3344_5566_7788,
+        restricted_slots: 0x0a0b_0c0d,
+        restricted_since: 0x1a1b_1c1d,
     };
     let mut expected: Vec<u8> = [capital.junior_reserve_shares, capital.junior_receipt_supply,
         capital.permanent_receipts, capital.queued_receipts, capital.generation]
         .into_iter().flat_map(u64::to_le_bytes).collect();
     expected.extend_from_slice(&capital.overburned_loss_value.to_le_bytes());
-    expected.extend_from_slice(&capital.junior_compound_carry_q64.to_le_bytes());
+    for value in [capital.junior_compound_carry_q64, capital.restricted_slots, capital.restricted_since] {
+        expected.extend_from_slice(&value.to_le_bytes());
+    }
     assert_eq!(capital.try_to_vec().unwrap(), expected);
     assert_eq!(TrancheCapital::try_from_slice(&expected).unwrap(), capital);
-    assert!(TrancheCapital::try_from_slice(&expected[..63]).is_err());
+    assert!(TrancheCapital::try_from_slice(&expected[..79]).is_err());
 }
 
 #[test]

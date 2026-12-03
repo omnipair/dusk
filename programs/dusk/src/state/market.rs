@@ -230,6 +230,13 @@ pub struct TrancheCapital {
     /// whole shares and settles the carry once it crosses a share, so how a
     /// fee stream is split across swaps cannot move senior principal.
     pub junior_compound_carry_q64: u64,
+    /// Slots, summed over closed intervals, during which an hLP vault was
+    /// frozen with outstanding funding debt. Junior exit conversion is
+    /// blocked then, and a ticket's exercise window does not run.
+    pub restricted_slots: u64,
+    /// One plus the slot at which the current restriction began; zero when
+    /// no restriction is active.
+    pub restricted_since: u64,
 }
 
 /// Carry sub-basis-point atoms across credits so splitting a payment into many

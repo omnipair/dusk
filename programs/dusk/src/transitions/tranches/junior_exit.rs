@@ -85,6 +85,7 @@ impl JuniorExitTicket {
             receipts: net,
             ready_at,
             expires_at,
+            restricted_slots_at_request: capital.restricted_slots_at(clock)?,
         };
         Ok(fee)
     }

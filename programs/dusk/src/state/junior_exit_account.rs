@@ -10,6 +10,9 @@ pub struct JuniorExitTicket {
     pub ready_at: u64,
     /// Exclusive end before adding verified blocked time after ready_at.
     pub expires_at: u64,
+    /// The market's restricted-slot clock when this ticket was requested.
+    /// Restricted time since then extends the exercise window.
+    pub restricted_slots_at_request: u64,
 }
 
 /// Burned receipt units in this account remain junior claims. They earn income
