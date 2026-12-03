@@ -10,7 +10,7 @@ use dusk::{
     token::get_transfer_fee,
 };
 
-use crate::{constants::*, errors::*, state::*};
+use crate::{constants::*, errors::*, state::*, token::canonical_token_account};
 
 mod after_close;
 mod before_close;

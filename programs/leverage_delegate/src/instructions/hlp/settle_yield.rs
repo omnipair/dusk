@@ -34,6 +34,7 @@ pub struct SettleHlpOrderYield<'info> {
     #[account(
         mut,
         constraint = owner_hlp_account.owner == order.owner @ LeverageDelegateError::InvalidTokenAccount,
+        constraint = owner_hlp_account.key() == canonical_token_account(&order.owner, &target_hlp_mint.to_account_info()) @ LeverageDelegateError::InvalidTokenAccount,
         constraint = owner_hlp_account.mint == target_hlp_mint.key() @ LeverageDelegateError::InvalidTokenAccount,
     )]
     pub owner_hlp_account: Box<InterfaceAccount<'info, TokenAccount>>,
@@ -50,12 +51,14 @@ pub struct SettleHlpOrderYield<'info> {
     #[account(
         mut,
         constraint = owner_base_account.owner == order.owner @ LeverageDelegateError::InvalidTokenAccount,
+        constraint = owner_base_account.key() == canonical_token_account(&order.owner, &base_mint.to_account_info()) @ LeverageDelegateError::InvalidTokenAccount,
         constraint = owner_base_account.mint == base_mint.key() @ LeverageDelegateError::InvalidTokenAccount,
     )]
     pub owner_base_account: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(
         mut,
         constraint = owner_quote_account.owner == order.owner @ LeverageDelegateError::InvalidTokenAccount,
+        constraint = owner_quote_account.key() == canonical_token_account(&order.owner, &quote_mint.to_account_info()) @ LeverageDelegateError::InvalidTokenAccount,
         constraint = owner_quote_account.mint == quote_mint.key() @ LeverageDelegateError::InvalidTokenAccount,
     )]
     pub owner_quote_account: Box<InterfaceAccount<'info, TokenAccount>>,

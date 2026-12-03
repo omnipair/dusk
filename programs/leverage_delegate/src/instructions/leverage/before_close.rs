@@ -35,11 +35,13 @@ pub struct BeforeLeverageOrder<'info> {
     pub leverage_delegation: Box<Account<'info, LeverageDelegation>>,
     #[account(
         constraint = owner_token_account.owner == order.owner @ LeverageDelegateError::InvalidTokenAccount,
+        constraint = owner_token_account.key() == canonical_token_account(&order.owner, &token_mint.to_account_info()) @ LeverageDelegateError::InvalidTokenAccount,
         constraint = owner_token_account.mint == token_mint.key() @ LeverageDelegateError::InvalidTokenAccount,
     )]
     pub owner_token_account: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(
         constraint = fee_recipient.owner == futarchy_authority.recipients.futarchy_treasury @ LeverageDelegateError::InvalidTokenAccount,
+        constraint = fee_recipient.key() == canonical_token_account(&futarchy_authority.recipients.futarchy_treasury, &token_mint.to_account_info()) @ LeverageDelegateError::InvalidTokenAccount,
         constraint = fee_recipient.mint == token_mint.key() @ LeverageDelegateError::InvalidTokenAccount,
     )]
     pub fee_recipient: Box<InterfaceAccount<'info, TokenAccount>>,

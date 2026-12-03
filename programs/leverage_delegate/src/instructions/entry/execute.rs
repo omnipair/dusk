@@ -52,6 +52,7 @@ pub struct ExecuteLeverageEntryOrder<'info> {
     #[account(
         mut,
         constraint = owner_refund_account.owner == order.owner @ LeverageDelegateError::InvalidTokenAccount,
+        constraint = owner_refund_account.key() == canonical_token_account(&order.owner, &debt_mint.to_account_info()) @ LeverageDelegateError::InvalidTokenAccount,
         constraint = owner_refund_account.mint == debt_mint.key() @ LeverageDelegateError::InvalidTokenAccount,
     )]
     pub owner_refund_account: Box<InterfaceAccount<'info, TokenAccount>>,

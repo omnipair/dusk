@@ -91,6 +91,14 @@ impl<'info> OrderFeePayment<'info> {
             mint.key(),
             LeverageDelegateError::InvalidTokenAccount
         );
+        require_keys_eq!(
+            self.fee_recipient.key(),
+            canonical_token_account(
+                &futarchy.recipients.futarchy_treasury,
+                &mint.to_account_info()
+            ),
+            LeverageDelegateError::InvalidTokenAccount
+        );
         require_keys_neq!(
             source.key(),
             self.fee_recipient.key(),

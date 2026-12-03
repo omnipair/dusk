@@ -47,6 +47,7 @@ pub struct AfterCloseOrder<'info> {
     #[account(
         constraint = fee_recipient.key() == order.staged_fee_recipient @ LeverageDelegateError::InvalidTokenAccount,
         constraint = fee_recipient.owner == futarchy_authority.recipients.futarchy_treasury @ LeverageDelegateError::InvalidTokenAccount,
+        constraint = fee_recipient.key() == canonical_token_account(&futarchy_authority.recipients.futarchy_treasury, &token_mint.to_account_info()) @ LeverageDelegateError::InvalidTokenAccount,
         constraint = fee_recipient.mint == token_mint.key() @ LeverageDelegateError::InvalidTokenAccount,
     )]
     pub fee_recipient: Box<InterfaceAccount<'info, TokenAccount>>,
