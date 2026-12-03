@@ -98,7 +98,9 @@ export class DuskOperator {
     const builder = this.write.builder("executeOperatorChange", undefined, {
       oraclePolicy: state.oracle?.policy,
       accounts: {market: address(params.market), proposal: address(params.proposal), previousRevenue,
-        acceptingOperator: params.acceptingOperator === undefined ? null : address(params.acceptingOperator)},
+        acceptingOperator: params.acceptingOperator === undefined ? null : address(params.acceptingOperator),
+        // Market health after execution discounts collateral by both mints' transfer fees.
+        baseMint: state.baseSide.assetMint, quoteMint: state.quoteSide.assetMint},
       remainingAccounts: params.remainingAccounts,
     });
     const instruction = await builder.instruction();

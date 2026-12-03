@@ -2274,7 +2274,7 @@ fn queued_launch_change_cannot_cross_launch_boundary_at_execution() {
         ..Default::default()
     };
     let error = market
-        .execute_parameter_updates_authenticated(&updates, &clock, &[])
+        .execute_parameter_updates_authenticated(&updates, &clock, &[], Default::default())
         .unwrap_err();
     assert_eq!(error, error!(ErrorCode::LaunchSettingsImmutable));
     assert_eq!(market.config, before_config);

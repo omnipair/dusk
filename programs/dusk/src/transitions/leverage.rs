@@ -42,6 +42,19 @@ impl LeverageCollateralFee {
         Self { pending, ..self }
     }
 
+    /// An uncapped fee at `haircut_bps`, for a health check against a fee
+    /// rate recorded earlier (a governance-approved ramp).
+    pub fn from_haircut_bps(haircut_bps: u16) -> Self {
+        if haircut_bps == 0 {
+            return Self::default();
+        }
+        Self::new(Some(TransferFee {
+            epoch: 0.into(),
+            maximum_fee: u64::MAX.into(),
+            transfer_fee_basis_points: haircut_bps.into(),
+        }))
+    }
+
     /// Net credit under the worst carried fee schedule.
     pub fn unwind_credit(self, gross_collateral: u64) -> Result<u64> {
         let mut credit = gross_collateral;

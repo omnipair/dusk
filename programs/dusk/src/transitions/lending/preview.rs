@@ -747,7 +747,13 @@ impl Market {
                 collateral_fee,
             )?;
             let keeps_floor = withdrawal.position_debt == 0
-                || self.withdrawal_keeps_health_floor(position, debt_asset, withdrawal.target_contribution, risk)?;
+                || self.withdrawal_keeps_health_floor(
+                    position,
+                    debt_asset,
+                    withdrawal.target_contribution,
+                    risk,
+                    collateral_fee,
+                )?;
             if withdrawal.max_debt as u128 >= withdrawal.position_debt && keeps_floor {
                 low = midpoint;
             } else {

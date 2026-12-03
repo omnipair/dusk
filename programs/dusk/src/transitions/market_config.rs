@@ -766,14 +766,23 @@ impl Market {
         updates: &[MarketParameterUpdate],
         clock: &Clock,
         accounts: &[AccountInfo],
+        collateral_fees: crate::transitions::LendingCollateralFees,
     ) -> Result<()> {
         self.assert_launch_settings_unchanged_after_start(updates, clock.unix_timestamp)?;
         self.bind_oracle(accounts, clock)?;
-        self.execute_parameter_updates_inner(updates, clock.slot)
+        self.execute_parameter_updates_inner(updates, clock.slot, collateral_fees)
     }
 
+    /// `collateral_fees` are both mints' admission fees: the post-update
+    /// market health check discounts collateral contributions by them, as
+    /// position admission does.
     #[inline(never)]
-    fn execute_parameter_updates_inner(&mut self, updates: &[MarketParameterUpdate], current_slot: u64) -> Result<()> {
+    fn execute_parameter_updates_inner(
+        &mut self,
+        updates: &[MarketParameterUpdate],
+        current_slot: u64,
+        collateral_fees: crate::transitions::LendingCollateralFees,
+    ) -> Result<()> {
         self.assert_current_version()?;
         let next_config = self.validate_parameter_updates(updates)?;
         let previous_oracle = self.oracle.clone();
@@ -851,6 +860,10 @@ impl Market {
                         .checked_add(duration)
                         .ok_or(ErrorCode::MarketMathOverflow)?,
                     last_attempt_slot: current_slot,
+                    collateral_fee_haircut_bps: [
+                        collateral_fees.base.haircut_bps(),
+                        collateral_fees.quote.haircut_bps(),
+                    ],
                 };
                 self.config
                     .amm
@@ -885,7 +898,7 @@ impl Market {
             self.finalize_amm_transition(current_slot)?;
 
             self.refresh_risk_at_slot(current_slot)?;
-            self.assert_market_health()?;
+            self.assert_market_health_with_fees(collateral_fees)?;
             for update in updates {
                 let family_index = update.family().code() as usize;
                 self.parameter_revisions[family_index] = self.parameter_revisions[family_index]

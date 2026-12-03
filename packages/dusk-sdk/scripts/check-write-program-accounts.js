@@ -150,7 +150,7 @@ test("operator execution needs no LP governance, balance or voting accounts", as
   const {DuskOperator}=await import("../dist/operator-client.js");
   const result=await new DuskOperator(program).execute({market,proposal:key(12)});
   const accounts=program.idl.instructions.find(ix=>ix.name==="executeOperatorChange").accounts;
-  assert.deepEqual(accounts.map(account=>account.name),["market","futarchyAuthority","proposal","acceptingOperator","previousRevenue","eventAuthority","program"]);
+  assert.deepEqual(accounts.map(account=>account.name),["market","futarchyAuthority","proposal","acceptingOperator","previousRevenue","baseMint","quoteMint","eventAuthority","program"]);
   assert(result.instruction.keys[0].pubkey.equals(market));
   assert.equal(result.transaction.instructions.length,2);
 });
@@ -298,7 +298,8 @@ test("operator execution reads and budgets only the immutable market oracle", as
   const {DuskOperator}=await import("../dist/operator-client.js");
   for(const current of [0,2500]) {
     const client=new anchor.Program(IDL,provider);
-    client.account.market.fetch=async()=>({ version: MARKET_LAYOUT_VERSION,oracle:{policy:policy(current)},operator:{revenueRecipient:owner,revenueEpoch:new anchor.BN(0)}});
+    client.account.market.fetch=async()=>({ version: MARKET_LAYOUT_VERSION,oracle:{policy:policy(current)},operator:{revenueRecipient:owner,revenueEpoch:new anchor.BN(0)},
+      baseSide:{assetMint:key(30)},quoteSide:{assetMint:key(31)}});
     client.account.operatorProposal.fetch=async()=>({revenueRecipient:null,nextOperator:null});
     const result=await new DuskOperator(client).execute({market,proposal:key(12)});
     assert.equal(result.transaction.instructions.length,current>0?3:2);

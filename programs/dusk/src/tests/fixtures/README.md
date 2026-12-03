@@ -70,9 +70,9 @@ unchanged. These are test-data conversions, not deployed-account migrations.
 | `hlp-entry-layout19.bin` | `e59093281c392ff5466ef0e02173b4b266f4201f9175c38e8ba11cb1b7011b1c` |
 | `vob-market-layout19.bin` | `654868b6d03cb7463a9f2e16d68800ed29718aa95745e69918f80008a95f04a7` |
 | `hlp-entry-funding-layout19.bin` | `4c82944234e92dbc8b7e5eb9b1a49791543d49b90c3f7bbffb46db04d07907df` |
-| `hlp-entry-funding-layout23.bin` | `3d04e05d7965ca17b039718506a71190cedd96c2f06ace55df379baa3ede6c51` |
-| `hlp-entry-layout23.bin` | `b5b5ef9df74879e5d4e76f7b3711eb6e2f56eae73cc7e3d21c75f4ce7718ab58` |
-| `vob-market-layout23.bin` | `2f68c1a12dcf9196b7d16c017470263acb77a63b2c3678fc2099e027c6c0af6e` |
+| `hlp-entry-funding-layout23.bin` | `11afb9866ced63180139f1aa9c9bb60d40835cdea36774ef231cf95ac602c2f4` |
+| `hlp-entry-layout23.bin` | `bc2d714d5b211d24405e8dc0a90e55c8242c11bcb8b3635c9d027150ad76df8b` |
+| `vob-market-layout23.bin` | `2838e57a651b5520d9a2be5f83c7c841af9db6b717fe87342b7f5b25a6bd2731` |
 
 ## Indexed-funding hLP entry snapshot
 

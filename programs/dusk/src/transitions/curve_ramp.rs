@@ -46,7 +46,13 @@ impl Market {
                 self.funded_reserve_value()? >= funded_before,
                 ErrorCode::OperatorPolicyExceeded
             );
-            self.assert_market_health()?;
+            // Judge health on collateral discounted by the fee haircuts read
+            // when governance approved the ramp.
+            let [base_bps, quote_bps] = ramp.collateral_fee_haircut_bps;
+            self.assert_market_health_with_fees(crate::transitions::LendingCollateralFees {
+                base: crate::transitions::LeverageCollateralFee::from_haircut_bps(base_bps),
+                quote: crate::transitions::LeverageCollateralFee::from_haircut_bps(quote_bps),
+            })?;
             Ok(candidate)
         })();
         let Ok(candidate) = attempt else {

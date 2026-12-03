@@ -509,6 +509,7 @@ impl Market {
         debt_asset: MarketAsset,
         target_contribution: u64,
         risk: &Risk,
+        collateral_fee: LeverageCollateralFee,
     ) -> Result<bool> {
         let (aggregate, current) = match debt_asset {
             MarketAsset::Base => (
@@ -524,9 +525,25 @@ impl Market {
             .checked_sub(current)
             .and_then(|value| value.checked_add(target_contribution))
             .ok_or(ErrorCode::MarketMathOverflow)?;
+        // Contributions are stored in gross collateral units. Judge the floor
+        // on the fee-discounted value position admission uses, so a transfer
+        // fee cannot hide a crossing below the adjusted floor.
+        let haircut = collateral_fee.haircut_bps();
         let total_debt = self.total_fixed_debt_nad(debt_asset)?;
-        let (_, before) = self.global_side_health(debt_asset, total_debt, total_debt, aggregate, risk)?;
-        let (_, after) = self.global_side_health(debt_asset, total_debt, total_debt, projected, risk)?;
+        let (_, before) = self.global_side_health(
+            debt_asset,
+            total_debt,
+            total_debt,
+            fee_discounted_contribution(aggregate, haircut),
+            risk,
+        )?;
+        let (_, after) = self.global_side_health(
+            debt_asset,
+            total_debt,
+            total_debt,
+            fee_discounted_contribution(projected, haircut),
+            risk,
+        )?;
         let floor = u64::from(self.config.borrow_market_health_floor_bps);
         Ok(before < floor || after >= floor)
     }
@@ -776,10 +793,6 @@ impl Market {
             borrow_position.clear_liquidation_auction();
         }
         Ok(())
-    }
-
-    pub fn assert_market_health(&self) -> Result<()> {
-        self.assert_market_health_snapshot(&self.market_health()?)
     }
 
     pub fn assert_market_health_with_fees(&self, fees: LendingCollateralFees) -> Result<()> {
@@ -1556,7 +1569,13 @@ impl Market {
             require_gte!(max_debt as u128, position_debt, ErrorCode::InsufficientMarketHealth);
             require_gte!(liquidation_cf_bps, min_liquidation_cf_bps, ErrorCode::SlippageExceeded);
             require!(
-                self.withdrawal_keeps_health_floor(borrow_position, debt_asset, target_contribution, &self.risk)?,
+                self.withdrawal_keeps_health_floor(
+                    borrow_position,
+                    debt_asset,
+                    target_contribution,
+                    &self.risk,
+                    collateral_fee
+                )?,
                 ErrorCode::InsufficientMarketHealth
             );
         }

@@ -222,6 +222,12 @@ pub struct ExecuteOperatorChange<'info> {
     pub accepting_operator: Option<Signer<'info>>,
     #[account(mut)]
     pub previous_revenue: Option<Box<Account<'info, OperatorRevenueAccount>>>,
+    /// Both asset mints: parameter execution and an interest-share increase
+    /// check market health on collateral discounted by their transfer fees.
+    #[account(address = market.base_side.asset_mint @ ErrorCode::InvalidMint)]
+    pub base_mint: Box<InterfaceAccount<'info, anchor_spl::token_interface::Mint>>,
+    #[account(address = market.quote_side.asset_mint @ ErrorCode::InvalidMint)]
+    pub quote_mint: Box<InterfaceAccount<'info, anchor_spl::token_interface::Mint>>,
 }
 
 impl ExecuteOperatorChange<'_> {
@@ -263,8 +269,19 @@ impl ExecuteOperatorChange<'_> {
             ctx.accounts.event_authority.to_account_info(),
             &ctx.accounts.futarchy_authority,
         )?;
+        let collateral_fees = crate::instructions::lending_market_admission_fees(
+            market,
+            &ctx.accounts.base_mint,
+            &ctx.accounts.quote_mint,
+            clock.epoch,
+        )?;
         if !proposal.updates.is_empty() {
-            market.execute_parameter_updates_authenticated(&proposal.updates, &clock, ctx.remaining_accounts)?;
+            market.execute_parameter_updates_authenticated(
+                &proposal.updates,
+                &clock,
+                ctx.remaining_accounts,
+                collateral_fees,
+            )?;
             if proposal
                 .updates
                 .iter()
@@ -288,7 +305,7 @@ impl ExecuteOperatorChange<'_> {
             market.bind_oracle(ctx.remaining_accounts, &clock)?;
             market.refresh_risk_at_slot(clock.slot)?;
             market.assert_parameter_execution_utilization()?;
-            market.assert_market_health()?;
+            market.assert_market_health_with_fees(collateral_fees)?;
         }
         if recipient != market.operator.revenue_recipient {
             let archive = ctx

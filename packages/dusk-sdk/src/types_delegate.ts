@@ -3357,6 +3357,20 @@ export type LeverageDelegate = {
               "Successful or rejected steps are attempted at most once per slot."
             ],
             "type": "u64"
+          },
+          {
+            "name": "collateralFeeHaircutBps",
+            "docs": [
+              "Base and quote collateral transfer-fee haircuts (bps, the worse of the",
+              "effective and announced fee) read when the ramp was approved. Each",
+              "step checks market health on contributions discounted by them."
+            ],
+            "type": {
+              "array": [
+                "u16",
+                2
+              ]
+            }
           }
         ]
       }
