@@ -230,7 +230,7 @@ pub enum ErrorCode {
     #[msg("Wrong LP decimals")]
     WrongLpDecimals,
 
-    #[msg("Asset mint decimals exceed Dusk's 9-decimal AMM precision")]
+    #[msg("Asset mint decimals are too far apart for one market amount scale")]
     UnsupportedAssetDecimals,
 
     #[msg("Invalid vault - token_in_vault and token_out_vault must be different")]

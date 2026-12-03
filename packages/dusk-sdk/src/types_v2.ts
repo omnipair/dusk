@@ -12532,7 +12532,7 @@ export type Dusk = {
     {
       "code": 6079,
       "name": "unsupportedAssetDecimals",
-      "msg": "Asset mint decimals exceed Dusk's 9-decimal AMM precision"
+      "msg": "Asset mint decimals are too far apart for one market amount scale"
     },
     {
       "code": 6080,

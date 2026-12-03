@@ -478,10 +478,15 @@ with a `_nad` suffix also follow this rule; the SDK exposes
 `marketAmountDecimals(market)` for decoding them. Markets with both mints at
 twelve or fewer decimals therefore use twelve-decimal amounts.
 
-Checked integer bounds still apply: extreme decimal differences or quantities
-that exceed the math representation return an arithmetic error. There is no
-fixed mint-decimal cap. Equal-precision mints need no decimal multiplication,
-even above 18 decimals.
+Market creation bounds how far apart the two mints' decimals may be: the
+amount scale may exceed the less precise mint's decimals by at most 19
+(`MAX_AMOUNT_SCALE_GAP`), so every token amount of either mint is exact at
+that scale. A wider pair fails with `UnsupportedAssetDecimals`. Above 19 only
+a narrow band of deposit sizes works, and from 29 no first deposit can seed
+the market. Each mint's own decimals are not capped: equal-precision mints
+need no decimal multiplication, even above 18 decimals. Checked integer bounds
+still apply: quantities that exceed the math representation return an
+arithmetic error.
 
 ## Token-2022 asset extensions
 
