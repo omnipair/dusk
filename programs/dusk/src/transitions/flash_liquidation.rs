@@ -224,6 +224,7 @@ impl Market {
         let health_before = self.flash_liquidation_health(position, asset, eligibility_fee)?;
         require!(health_before.eligible()?, ErrorCode::PositionNotLiquidatable);
         let mut rates = health_before.rates()?;
+        let ramp_discount = rates.buyer_discount_bps;
         let available = position.collateral(asset);
         let full_debt = position.bounded_repayment(self, asset, u64::MAX)?;
         let (collateral_debit, collateral_credit, repayment, fee, owner_surplus, debt_shares_to_burn, remaining_debt) =
@@ -277,71 +278,16 @@ impl Market {
                 let repay =
                     position.bounded_share_repayment(self, asset, requested.shares_to_burn.min(maximum_burn))?;
                 let fee = self.quote_liquidation_fee(asset, repay.cash_repaid, u64::MAX);
-                // Search the finite discount domain from high to low. Each
-                // interval combines its best remaining value and lowest MM;
-                // if even that state cannot improve, every discount in it fails.
-                // This prunes flat-tier ranges without assuming monotone health
-                // across rounded maintenance-tier boundaries.
-                let risk = self.current_risk()?;
-                let price = self.pessimistic_collateral_price_nad(asset.opposite(), &risk, false);
-                let debit_at = |discount| {
-                    self.flash_collateral_debit_at_price(
-                        asset,
-                        repay.cash_repaid,
-                        fee.total,
-                        discount,
-                        collateral_fee,
-                        price,
-                    )
-                };
-                let mut affordable = None;
-                let mut pending = Vec::with_capacity(10);
-                // Preserve the cheap common case: the ramp maximum already
-                // works. Only search lower intervals when that exact rate fails.
-                if rates.buyer_discount_bps > LIQUIDATION_MINIMUM_DISCOUNT_BPS {
-                    pending.push((
-                        LIQUIDATION_MINIMUM_DISCOUNT_BPS,
-                        rates.buyer_discount_bps - 1,
-                        None,
-                        None,
-                    ));
-                }
-                pending.push((rates.buyer_discount_bps, rates.buyer_discount_bps, None, None));
-                while let Some((low, high, low_debit, high_debit)) = pending.pop() {
-                    let low_debit = match low_debit {
-                        Some(value) => value,
-                        None => debit_at(low)?,
-                    };
-                    if low_debit >= available {
-                        continue;
-                    }
-                    let high_debit = match high_debit {
-                        Some(value) => value,
-                        None => debit_at(high)?,
-                    };
-                    let optimistic = LiquidationHealth {
-                        collateral_value: self.denormalize_amount_floor(
-                            self.linear_liquidation_collateral_value_nad(
-                                asset.opposite(),
-                                eligibility_fee.unwind_credit(available - low_debit)?,
-                                &risk,
-                            )?,
-                            self.side(asset).asset_decimals,
-                        )?,
-                        debt: repay.remaining_position_debt,
-                        maintenance_bps: position.maintenance(asset, available.saturating_sub(high_debit).max(1))?,
-                    };
-                    if !health_before.improves(optimistic)? {
-                        continue;
-                    }
-                    if low == high {
-                        affordable = Some((low_debit, low));
-                        break;
-                    }
-                    let middle = low + (high - low) / 2;
-                    pending.push((low, middle, Some(low_debit), None));
-                    pending.push((middle + 1, high, None, Some(high_debit)));
-                }
+                let affordable = self.partial_flash_discount(
+                    position,
+                    asset,
+                    &repay,
+                    fee.total,
+                    ramp_discount,
+                    health_before,
+                    collateral_fee,
+                    eligibility_fee,
+                )?;
                 let (debit, discount) = affordable.ok_or(ErrorCode::LiquidationDoesNotImproveHealth)?;
                 rates.buyer_discount_bps = discount;
                 (
@@ -370,7 +316,8 @@ impl Market {
                     position,
                     asset,
                     debt_shares_to_burn,
-                    rates.buyer_discount_bps,
+                    ramp_discount,
+                    health_before,
                     collateral_fee,
                     eligibility_fee,
                 )?;
@@ -410,35 +357,110 @@ impl Market {
         })
     }
 
+    /// Highest buyer discount, at most `ramp_discount`, at which burning
+    /// `repay` improves health; the partial quote executes at exactly this
+    /// discount. Returns its collateral debit, or `None` when no discount
+    /// improves health and the burn cannot be quoted.
+    ///
+    /// Search the finite discount domain from high to low. Each interval
+    /// combines its best remaining value and lowest MM; if even that state
+    /// cannot improve, every discount in it fails. This prunes flat-tier
+    /// ranges without assuming monotone health across rounded
+    /// maintenance-tier boundaries.
+    #[allow(clippy::too_many_arguments)]
+    fn partial_flash_discount(
+        &self,
+        position: &LiquidationPositionRef<'_>,
+        asset: MarketAsset,
+        repay: &DebtRepaymentQuote,
+        fee: u64,
+        ramp_discount: u16,
+        health_before: LiquidationHealth,
+        collateral_fee: LeverageCollateralFee,
+        eligibility_fee: LeverageCollateralFee,
+    ) -> Result<Option<(u64, u16)>> {
+        let available = position.collateral(asset);
+        let risk = self.current_risk()?;
+        let price = self.pessimistic_collateral_price_nad(asset.opposite(), &risk, false);
+        let debit_at = |discount| {
+            self.flash_collateral_debit_at_price(asset, repay.cash_repaid, fee, discount, collateral_fee, price)
+        };
+        let mut pending = Vec::with_capacity(10);
+        // Preserve the cheap common case: the ramp maximum already
+        // works. Only search lower intervals when that exact rate fails.
+        if ramp_discount > LIQUIDATION_MINIMUM_DISCOUNT_BPS {
+            pending.push((LIQUIDATION_MINIMUM_DISCOUNT_BPS, ramp_discount - 1, None, None));
+        }
+        pending.push((ramp_discount, ramp_discount, None, None));
+        while let Some((low, high, low_debit, high_debit)) = pending.pop() {
+            let low_debit = match low_debit {
+                Some(value) => value,
+                None => debit_at(low)?,
+            };
+            if low_debit >= available {
+                continue;
+            }
+            let high_debit = match high_debit {
+                Some(value) => value,
+                None => debit_at(high)?,
+            };
+            let optimistic = LiquidationHealth {
+                collateral_value: self.denormalize_amount_floor(
+                    self.linear_liquidation_collateral_value_nad(
+                        asset.opposite(),
+                        eligibility_fee.unwind_credit(available - low_debit)?,
+                        &risk,
+                    )?,
+                    self.side(asset).asset_decimals,
+                )?,
+                debt: repay.remaining_position_debt,
+                maintenance_bps: position.maintenance(asset, available.saturating_sub(high_debit).max(1))?,
+            };
+            if !health_before.improves(optimistic)? {
+                continue;
+            }
+            if low == high {
+                return Ok(Some((low_debit, low)));
+            }
+            let middle = low + (high - low) / 2;
+            pending.push((low, middle, Some(low_debit), None));
+            pending.push((middle + 1, high, None, Some(high_debit)));
+        }
+        Ok(None)
+    }
+
     /// Certify the first recovery crossing over all smaller integer share
     /// burns. A local predecessor check is insufficient: atom rounding can
     /// cross, dip below the target, and cross again at a larger sale.
+    ///
+    /// Each smaller burn is judged at the discount its own partial quote
+    /// would select, which can be lower than the requested burn's: a lower
+    /// discount sells less collateral, so a smaller burn may already recover
+    /// where the requested burn's discount says it does not.
     #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
     fn require_first_flash_recovery(
         &self,
         position: &LiquidationPositionRef<'_>,
         asset: MarketAsset,
         shares: u128,
-        discount: u16,
+        ramp_discount: u16,
+        health_before: LiquidationHealth,
         collateral_fee: LeverageCollateralFee,
         eligibility_fee: LeverageCollateralFee,
     ) -> Result<()> {
         let risk = self.current_risk()?;
         let price = self.pessimistic_collateral_price_nad(asset.opposite(), &risk, false);
-        let health = |burn| -> Result<LiquidationHealth> {
-            let repayment = position.bounded_share_repayment(self, asset, burn)?;
+        let health_at = |repayment: &DebtRepaymentQuote, fee: u64, discount| -> Result<LiquidationHealth> {
             let debit = self.flash_collateral_debit_at_price(
                 asset,
                 repayment.cash_repaid,
-                self.quote_liquidation_fee(asset, repayment.cash_repaid, u64::MAX).total,
+                fee,
                 discount,
                 collateral_fee,
                 price,
             )?;
-            let remaining = position
-                .collateral(asset)
-                .checked_sub(debit)
-                .ok_or(ErrorCode::LiquidationRepayTooLarge)?;
+            let remaining = position.collateral(asset).saturating_sub(debit);
             Ok(LiquidationHealth {
                 collateral_value: self.denormalize_amount_floor(
                     self.linear_liquidation_collateral_value_nad(
@@ -452,13 +474,23 @@ impl Market {
                 maintenance_bps: position.maintenance(asset, remaining.max(1))?,
             })
         };
+        let quote = |burn| -> Result<(DebtRepaymentQuote, u64)> {
+            let repayment = position.bounded_share_repayment(self, asset, burn)?;
+            let fee = self.quote_liquidation_fee(asset, repayment.cash_repaid, u64::MAX).total;
+            Ok((repayment, fee))
+        };
         let mut pending = vec![(1, shares - 1)];
         for _ in 0..2048 {
             let Some((lo, hi)) = pending.pop() else {
                 return Ok(());
             };
-            let left = health(lo)?;
-            let right = if lo == hi { left } else { health(hi)? };
+            // Optimistic over the interval and every admissible discount:
+            // the most collateral left (smallest burn, lowest discount) and
+            // the least debt and maintenance (largest burn, highest discount).
+            let (low_repay, low_fee) = quote(lo)?;
+            let (high_repay, high_fee) = if lo == hi { (low_repay, low_fee) } else { quote(hi)? };
+            let left = health_at(&low_repay, low_fee, LIQUIDATION_MINIMUM_DISCOUNT_BPS)?;
+            let right = health_at(&high_repay, high_fee, ramp_discount)?;
             let optimistic = LiquidationHealth {
                 collateral_value: left.collateral_value,
                 debt: right.debt,
@@ -467,7 +499,27 @@ impl Market {
             if !optimistic.recovered()? {
                 continue;
             }
-            require!(lo != hi, ErrorCode::LiquidationRepayTooLarge);
+            if lo == hi {
+                // The burn's own quote: no improving discount means it is not
+                // executable and cannot be an earlier recovery.
+                let selected = self.partial_flash_discount(
+                    position,
+                    asset,
+                    &low_repay,
+                    low_fee,
+                    ramp_discount,
+                    health_before,
+                    collateral_fee,
+                    eligibility_fee,
+                )?;
+                if let Some((_, discount)) = selected {
+                    require!(
+                        !health_at(&low_repay, low_fee, discount)?.recovered()?,
+                        ErrorCode::LiquidationRepayTooLarge
+                    );
+                }
+                continue;
+            }
             let mid = lo + (hi - lo) / 2;
             pending.push((mid + 1, hi));
             pending.push((lo, mid));
