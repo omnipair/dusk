@@ -160,6 +160,10 @@ pub struct PreviewBorrowCapacity<'info> {
     )]
     pub market: Box<Account<'info, Market>>,
 
+    /// Borrowing is disabled in global or market reduce-only mode.
+    #[account(seeds = [FUTARCHY_AUTHORITY_SEED_PREFIX], bump = futarchy_authority.bump)]
+    pub futarchy_authority: Box<Account<'info, FutarchyAuthority>>,
+
     pub collateral_asset_mint: Box<InterfaceAccount<'info, Mint>>,
     pub debt_asset_mint: Box<InterfaceAccount<'info, Mint>>,
 }
@@ -213,6 +217,9 @@ pub struct PreviewBorrowPositionCapacity<'info> {
         constraint = borrow_position.market == market.key() @ ErrorCode::InvalidPositionMarket
     )]
     pub borrow_position: Box<Account<'info, BorrowPosition>>,
+    /// Borrowing is disabled in global or market reduce-only mode.
+    #[account(seeds = [FUTARCHY_AUTHORITY_SEED_PREFIX], bump = futarchy_authority.bump)]
+    pub futarchy_authority: Box<Account<'info, FutarchyAuthority>>,
     pub collateral_asset_mint: Box<InterfaceAccount<'info, Mint>>,
     pub debt_asset_mint: Box<InterfaceAccount<'info, Mint>>,
 }
@@ -412,6 +419,9 @@ pub struct BorrowCapacityPreview {
     pub max_cf_bps: u16,
     pub liquidation_cf_bps: u16,
     pub liquidation_debt_per_collateral_price_nad: u64,
+    /// Global or market reduce-only mode: `max_debt` and `max_borrow_amount`
+    /// are zero because every borrow would revert.
+    pub reduce_only: bool,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -470,6 +480,9 @@ pub struct BorrowPositionCapacityPreview {
     pub liquidation_cf_bps: u16,
     pub liquidation_debt_per_collateral_price_nad: u64,
     pub borrow_allowed: bool,
+    /// Global or market reduce-only mode: borrowing is disabled, and
+    /// collateral can leave only once the position has no debt.
+    pub reduce_only: bool,
 }
 
 impl<'info> PreviewBorrowPositionCapacity<'info> {
@@ -536,6 +549,20 @@ impl<'info> PreviewBorrowPositionCapacity<'info> {
             Clock::get()?.slot,
             fees,
         )?;
+        // Execution rejects every borrow in reduce-only mode and lets
+        // collateral leave only a debt-free position.
+        let reduce_only = ctx.accounts.futarchy_authority.is_reduce_only(market.reduce_only);
+        let has_debt = position.fixed_base_debt(&market.debt)? > 0 || position.fixed_quote_debt(&market.debt)? > 0;
+        let (max_borrow_amount, borrow_allowed) = if reduce_only {
+            (quote.max_borrow_amount.map(|_| 0), false)
+        } else {
+            (quote.max_borrow_amount, quote.borrow_allowed)
+        };
+        let max_withdraw_amount = if reduce_only && has_debt {
+            quote.max_withdraw_amount.map(|_| 0)
+        } else {
+            quote.max_withdraw_amount
+        };
         Ok(BorrowPositionCapacityPreview {
             owner: position.owner,
             market: market_key,
@@ -545,15 +572,16 @@ impl<'info> PreviewBorrowPositionCapacity<'info> {
             current_collateral_amount,
             collateral_amount: position.collateral(collateral_asset),
             existing_debt_amount: quote.existing_debt,
-            max_borrow_amount: quote.max_borrow_amount,
-            max_withdraw_amount: quote.max_withdraw_amount,
+            max_borrow_amount,
+            max_withdraw_amount,
             projected_borrow_amount: quote.projected_borrow_amount,
             projected_debt_amount: quote.projected_debt_amount,
             collateral_value_nad: quote.collateral_value_nad,
             max_cf_bps: quote.max_cf_bps,
             liquidation_cf_bps: quote.liquidation_cf_bps,
             liquidation_debt_per_collateral_price_nad: quote.liquidation_price_nad,
-            borrow_allowed: quote.borrow_allowed,
+            borrow_allowed,
+            reduce_only,
         })
     }
 }
@@ -875,6 +903,9 @@ impl<'info> PreviewBorrowCapacity<'info> {
             args.projected_borrow_amount,
             slot,
         )?;
+        // Execution rejects every borrow in reduce-only mode.
+        let reduce_only = ctx.accounts.futarchy_authority.is_reduce_only(market.reduce_only);
+        let max_debt = if reduce_only { 0 } else { quote.max_debt };
 
         Ok(BorrowCapacityPreview {
             collateral_asset,
@@ -884,8 +915,8 @@ impl<'info> PreviewBorrowCapacity<'info> {
             max_debt_by_health: quote.max_debt_by_health,
             max_debt_by_cash: quote.max_debt_by_cash,
             max_debt_by_daily_limit: quote.max_debt_by_daily_limit,
-            max_debt: quote.max_debt,
-            max_borrow_amount: quote.max_debt,
+            max_debt,
+            max_borrow_amount: max_debt,
             borrow_market_health_floor_bps: market.config.borrow_market_health_floor_bps,
             global_health_contribution_cap_bps: market.config.global_health_contribution_cap_bps,
             projected_borrow_amount: quote.projected_debt_amount,
@@ -897,6 +928,7 @@ impl<'info> PreviewBorrowCapacity<'info> {
             max_cf_bps: quote.projected_terms.max_cf_bps,
             liquidation_cf_bps: quote.projected_terms.liquidation_cf_bps,
             liquidation_debt_per_collateral_price_nad: quote.liquidation_debt_per_collateral_price_nad,
+            reduce_only,
         })
     }
 }

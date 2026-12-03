@@ -6529,6 +6529,39 @@ export type Dusk = {
           }
         },
         {
+          "name": "futarchyAuthority",
+          "docs": [
+            "Borrowing is disabled in global or market reduce-only mode."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  117,
+                  116,
+                  97,
+                  114,
+                  99,
+                  104,
+                  121,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
           "name": "collateralAssetMint"
         },
         {
@@ -6751,6 +6784,39 @@ export type Dusk = {
                 "kind": "account",
                 "path": "borrow_position.position_id",
                 "account": "borrowPosition"
+              }
+            ]
+          }
+        },
+        {
+          "name": "futarchyAuthority",
+          "docs": [
+            "Borrowing is disabled in global or market reduce-only mode."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  117,
+                  116,
+                  97,
+                  114,
+                  99,
+                  104,
+                  121,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
               }
             ]
           }
@@ -13599,6 +13665,14 @@ export type Dusk = {
           {
             "name": "liquidationDebtPerCollateralPriceNad",
             "type": "u64"
+          },
+          {
+            "name": "reduceOnly",
+            "docs": [
+              "Global or market reduce-only mode: `max_debt` and `max_borrow_amount`",
+              "are zero because every borrow would revert."
+            ],
+            "type": "bool"
           }
         ]
       }
@@ -13985,6 +14059,14 @@ export type Dusk = {
           },
           {
             "name": "borrowAllowed",
+            "type": "bool"
+          },
+          {
+            "name": "reduceOnly",
+            "docs": [
+              "Global or market reduce-only mode: borrowing is disabled, and",
+              "collateral can leave only once the position has no debt."
+            ],
             "type": "bool"
           }
         ]

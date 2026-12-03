@@ -1741,6 +1741,10 @@ impl BenchmarkMarket {
                 u64::try_from(price).map_err(|_| ErrorCode::MarketMathOverflow)?
             };
 
+        // As in the native preview, reduce-only mode disables every borrow.
+        // This entry point models the market flag; it has no global input.
+        let reduce_only = preview.reduce_only;
+        let max_debt = if reduce_only { 0 } else { max_debt };
         Ok(BorrowCapacityPreview {
             collateral_asset,
             debt_asset,
@@ -1762,6 +1766,7 @@ impl BenchmarkMarket {
             max_cf_bps: projected_terms.max_cf_bps,
             liquidation_cf_bps: projected_terms.liquidation_cf_bps,
             liquidation_debt_per_collateral_price_nad,
+            reduce_only,
         })
     }
 
