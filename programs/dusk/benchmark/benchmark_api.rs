@@ -1709,6 +1709,8 @@ impl BenchmarkMarket {
             }
         };
         let max_debt = max_debt_by_health.min(max_debt_by_cash).min(max_debt_by_daily_limit);
+        let reduce_only = preview.reduce_only;
+        let max_debt = if reduce_only { 0 } else { max_debt };
         let projected_borrow_amount = projected_borrow_amount.unwrap_or(max_debt);
         let (projected_terms, projected_global_health_contribution) = if collateral_exit_credit == 0 {
             (DynamicBorrowTerms::default(), 0)
@@ -1741,10 +1743,6 @@ impl BenchmarkMarket {
                 u64::try_from(price).map_err(|_| ErrorCode::MarketMathOverflow)?
             };
 
-        // As in the native preview, reduce-only mode disables every borrow.
-        // This entry point models the market flag; it has no global input.
-        let reduce_only = preview.reduce_only;
-        let max_debt = if reduce_only { 0 } else { max_debt };
         Ok(BorrowCapacityPreview {
             collateral_asset,
             debt_asset,

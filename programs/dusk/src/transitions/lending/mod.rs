@@ -1199,20 +1199,30 @@ pub(crate) fn accrue_side<const REPORT: bool>(
     let bounded = match market.bounded_accrual_index(asset, accrual.integrated_apr_nad_ms)? {
         Some(bounded) => bounded,
         None => {
-            // The full interval would carry a debt bucket past the u64 atom
-            // domain. Accrue the longest prefix that fits, found by bisection
-            // (index growth is monotone in time), and leave the rest pending:
-            // the clock stops where interest stopped, so no growth is lost.
-            let (mut fits, mut overflows) = (0_u64, current_slot - last_accrual_slot);
-            while overflows - fits > 1 {
-                let middle = fits + (overflows - fits) / 2;
-                if market
-                    .bounded_accrual_index(asset, accrue_for(middle)?.integrated_apr_nad_ms)?
+            // Keep repayment within the transaction compute budget, even after
+            // an arbitrarily long idle period. Commit only a verified prefix.
+            let elapsed = current_slot - last_accrual_slot;
+            let mut fits = 0;
+            if elapsed > 1
+                && market
+                    .bounded_accrual_index(asset, accrue_for(1)?.integrated_apr_nad_ms)?
                     .is_some()
-                {
-                    fits = middle;
-                } else {
-                    overflows = middle;
+            {
+                fits = 1;
+                let mut overflows = elapsed;
+                for _ in 0..6 {
+                    if overflows - fits <= 1 {
+                        break;
+                    }
+                    let middle = fits + (overflows - fits) / 2;
+                    if market
+                        .bounded_accrual_index(asset, accrue_for(middle)?.integrated_apr_nad_ms)?
+                        .is_some()
+                    {
+                        fits = middle;
+                    } else {
+                        overflows = middle;
+                    }
                 }
             }
             accrued_to_slot = last_accrual_slot + fits;

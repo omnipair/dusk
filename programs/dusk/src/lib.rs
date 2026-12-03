@@ -242,7 +242,7 @@ pub mod dusk {
         InitializeOperatorRevenue::handle(ctx)
     }
     /// Pay earned interest fees to the immutable recipient ATA. Permissionless,
-    /// except that a transfer-fee asset needs the recipient's signature.
+    /// a recipient signs to accept a transfer fee or a sponsor covers the shortfall.
     pub fn claim_operator_revenue<'info>(
         ctx: Context<'_, '_, '_, 'info, ClaimOperatorRevenue<'info>>,
         args: ClaimOperatorRevenueArgs,
@@ -337,7 +337,7 @@ pub mod dusk {
         ctx: Context<PreviewHlpFlash>,
         target_asset: u8,
     ) -> Result<transitions::liquidity::HlpFlashQuote> {
-        ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
+        ctx.accounts.market.bind_hlp_recovery_oracle(ctx.remaining_accounts)?;
         PreviewHlpFlash::handle(ctx, target_asset)
     }
 
@@ -350,7 +350,7 @@ pub mod dusk {
         ctx.accounts
             .accounts
             .market
-            .bind_current_oracle(ctx.remaining_accounts)?;
+            .bind_hlp_recovery_oracle(ctx.remaining_accounts)?;
         ledger_checked!(ctx, accounts.market, BeginHlpFlash::handle(ctx, args))
     }
 
@@ -359,7 +359,7 @@ pub mod dusk {
         ctx.accounts
             .accounts
             .market
-            .bind_current_oracle(ctx.remaining_accounts)?;
+            .bind_hlp_recovery_oracle(ctx.remaining_accounts)?;
         ledger_checked!(ctx, accounts.market, SettleHlpFlash::handle(ctx))
     }
 
@@ -375,17 +375,7 @@ pub mod dusk {
         ctx: Context<'_, '_, '_, 'info, CloseInsolventHlp<'info>>,
         args: CloseInsolventHlpArgs,
     ) -> Result<()> {
-        // A wiped market's terminal waterfall prices nothing: it values the
-        // vault at the frozen risk snapshot and keeps target inventory. Like
-        // withdraw_single_sided, it then reads the oracle only when supplied,
-        // so a stale or retired feed cannot block the vault's wind-down.
-        if ctx.accounts.market.curve_wiped() {
-            ctx.accounts
-                .market
-                .bind_optional_repayment_oracle(ctx.remaining_accounts, &Clock::get()?);
-        } else {
-            ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
-        }
+        ctx.accounts.market.bind_hlp_recovery_oracle(ctx.remaining_accounts)?;
         let current_slot = ctx.accounts.update_and_validate(&args)?;
         ledger_checked!(ctx, market, CloseInsolventHlp::handle(ctx, args, current_slot))
     }

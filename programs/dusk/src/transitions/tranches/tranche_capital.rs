@@ -28,6 +28,7 @@ impl AnchorSerialize for TrancheCapital {
         bytes[56..64].copy_from_slice(&self.junior_compound_carry_q64.to_le_bytes());
         bytes[64..72].copy_from_slice(&self.restricted_slots.to_le_bytes());
         bytes[72..80].copy_from_slice(&self.restricted_since.to_le_bytes());
+        bytes[80..82].copy_from_slice(&self.opening_receipt_padding.to_le_bytes());
         writer.write_all(&bytes)
     }
 }
@@ -48,6 +49,7 @@ impl AnchorDeserialize for TrancheCapital {
             junior_compound_carry_q64: u64::from_le_bytes(bytes[56..64].try_into().expect("fixed-width field")),
             restricted_slots: u64::from_le_bytes(bytes[64..72].try_into().expect("fixed-width field")),
             restricted_since: u64::from_le_bytes(bytes[72..80].try_into().expect("fixed-width field")),
+            opening_receipt_padding: u16::from_le_bytes(bytes[80..82].try_into().expect("fixed-width field")),
         })
     }
 }
@@ -148,6 +150,9 @@ impl TrancheCapital {
         } else {
             0
         };
+        if first_entry {
+            self.opening_receipt_padding = u16::try_from(padding).map_err(|_| ErrorCode::MarketMathOverflow)?;
+        }
         let issued = receipts.checked_add(padding).ok_or(ErrorCode::MarketMathOverflow)?;
         self.junior_receipt_supply = self
             .junior_receipt_supply

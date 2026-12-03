@@ -76,7 +76,8 @@ export class DuskTranches {
     const first = state.juniorMint.equals(PublicKey.default);
     const backing = BigInt(state.tranches.juniorReserveShares.toString());
     const receipts = BigInt(state.tranches.juniorReceiptSupply.toString());
-    if (!first && (receipts === 0n || backing > 1_000n || backing > receipts / 1_000n)) {
+    const openingBacking = 1_000n - BigInt(state.tranches.openingReceiptPadding);
+    if (!first && (receipts === 0n || backing > 1_000n || backing * 1_000_000n > receipts * openingBacking)) {
       throw new Error("Current junior capital exceeds the archive threshold");
     }
     const generation = BigInt(state.tranches.generation.toString()) + (first ? 0n : 1n);

@@ -106,8 +106,8 @@ fn adverse_fresh_price_snaps_the_directional_mark_on_the_first_refresh() {
         assert_eq!(refreshed.directional_quote_price_ema_nad, NAD / 2);
         assert_eq!((refreshed.cached_spot_base_price_nad, refreshed.cached_spot_quote_price_nad), (8_000, NAD / 2));
     }
-    // A favourable fresh price does not lift the mark in the same slot.
-    let up = risk.refreshed(12_000, 2 * NAD, 1, &config, 7).unwrap();
+    // Idle time before a favorable observation cannot count toward its recovery.
+    let up = risk.refreshed(12_000, 2 * NAD, 1, &config, 100_007).unwrap();
     assert_eq!(up.directional_base_price_ema_nad, 10_000);
     assert_eq!(up.directional_quote_price_ema_nad, NAD);
 }

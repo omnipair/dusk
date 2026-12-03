@@ -359,7 +359,7 @@ deltas use i128 so the full unsigned token range can be reported.
 
 Accrual keeps one numeric bound: the shared borrow index never takes a debt
 bucket out of the u64 domain. A checkpoint whose full interval would cross
-it accrues only the longest prefix of slots that fits, and the accrual slot
+it checks a bounded number of candidate intervals and accrues only a prefix that fits. The accrual slot
 stops there; the remaining time stays pending until repayment makes room,
 so no interest is forgone. New borrowing may take a fixed or isolated
 bucket to at most a quarter of the u64 domain

@@ -120,6 +120,7 @@ fn sub_thousand_atom_creator_deposit_can_still_fund_its_seed() {
     assert_eq!(capital.junior_value(1_017, 1_017).unwrap(), 1);
     assert_eq!(capital.junior_reserve_shares, 1);
     assert_eq!(capital.senior_reserve_shares(1_017).unwrap(), 1_016);
+
 }
 
 #[test]
@@ -134,6 +135,7 @@ fn tranche_capital_encoding_matches_fixed_borsh_field_order() {
         junior_compound_carry_q64: 0x1122_3344_5566_7788,
         restricted_slots: 0x0a0b_0c0d,
         restricted_since: 0x1a1b_1c1d,
+        opening_receipt_padding: 999,
     };
     let mut expected: Vec<u8> = [capital.junior_reserve_shares, capital.junior_receipt_supply,
         capital.permanent_receipts, capital.queued_receipts, capital.generation]
@@ -142,6 +144,7 @@ fn tranche_capital_encoding_matches_fixed_borsh_field_order() {
     for value in [capital.junior_compound_carry_q64, capital.restricted_slots, capital.restricted_since] {
         expected.extend_from_slice(&value.to_le_bytes());
     }
+    expected.extend_from_slice(&capital.opening_receipt_padding.to_le_bytes());
     assert_eq!(capital.try_to_vec().unwrap(), expected);
     assert_eq!(TrancheCapital::try_from_slice(&expected).unwrap(), capital);
     assert!(TrancheCapital::try_from_slice(&expected[..79]).is_err());

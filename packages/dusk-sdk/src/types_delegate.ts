@@ -4873,14 +4873,17 @@ export type LeverageDelegate = {
             "name": "marginAmount",
             "docs": [
               "Entry equity valued in debt-token atoms, for the collateral still held.",
-              "A partial close releases the sold share in proportion to collateral."
+              "Every collateral debit (decrease, partial close or partial liquidation)",
+              "releases the debited share in proportion to collateral; an increase",
+              "adds its committed margin."
             ],
             "type": "u64"
           },
           {
             "name": "openNotional",
             "docs": [
-              "Entry notional for the collateral still held, released like `margin_amount`."
+              "Entry notional for the collateral still held, maintained like",
+              "`margin_amount`; an increase adds its borrowed amount plus margin."
             ],
             "type": "u64"
           },
@@ -6285,6 +6288,13 @@ export type LeverageDelegate = {
               "no restriction is active."
             ],
             "type": "u64"
+          },
+          {
+            "name": "openingReceiptPadding",
+            "docs": [
+              "Unfunded portion of the opening 1,000 receipts, used to normalize the archive threshold."
+            ],
+            "type": "u16"
           }
         ]
       }

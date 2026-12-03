@@ -48,7 +48,7 @@ final swap-fee indexes before archival, preserving holders' pro-rata claims.
 
 Every generation keeps at least 1,000 permanent seed receipts
 (`JUNIOR_MIN_PERMANENT_RECEIPTS`). Genesis pads a smaller creator seed with
-virtual permanent receipts up to that minimum. After a rollover, the first
+virtual permanent receipts up to that minimum. The archive threshold measures impairment against the opening backing per receipt, including any padding. After a rollover, the first
 holder entry must bring more than 1,000 senior shares; 1,000 of its receipts
 are locked to the permanent seed and the holder receives the rest. A one-atom
 first mover therefore cannot own a generation's whole income lane or leave

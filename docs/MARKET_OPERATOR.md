@@ -138,8 +138,4 @@ For $100 base interest, 30% operator share and 20% protocol markup:
 
 The market credits the operator when interest accrues. A recipient change seals the outgoing recipient's accrued entitlement in an epoch-addressed account. Interest accrued after the change belongs to the new recipient. Each asset has its own ledger.
 
-Operator and LP claims draw from available reserve cash. Unpaid claim balances survive a partial payout. Canceling unpaid interest can write off protocol receivables. Referral commissions draw on realized protocol interest cash, and preserve operator income. Permissionless claims can pay only the recorded recipient's
-canonical token account. When the asset mint carries a Token-2022 transfer
-fee, an operator revenue claim also needs the recipient's signature, so no
-caller can split the payout into dust transfers that turn it into withheld
-fees. Swaps and revenue claims do not invoke peripheral governance.
+Operator and LP claims draw from available reserve cash. Unpaid claim balances survive a partial payout. Canceling unpaid interest can write off protocol receivables. Referral commissions draw on realized protocol interest cash, and preserve operator income. Claims pay only the recorded recipient's canonical token account. If a transfer would reduce the recipient's spendable credit, the recipient can sign to accept the fee. Alternatively, a sponsor can sign and cover the full shortfall from its own tokens, up to its specified maximum debit. The same rule applies to sealed epochs.

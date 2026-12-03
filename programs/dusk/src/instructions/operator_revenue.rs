@@ -8,7 +8,7 @@ use crate::{
         validate_swap_fee_custody_accounts,
     },
     state::*,
-    token::{is_fee_free_mint, transfer_checked_with_remaining_accounts},
+    token::{get_transfer_inverse_fee, transfer_checked_with_remaining_accounts},
 };
 use anchor_lang::prelude::*;
 use anchor_spl::{
@@ -47,6 +47,7 @@ pub struct ClaimOperatorRevenueArgs {
     pub revenue_epoch: u64,
     pub max_debit: u64,
     pub minimum_credit: u64,
+    pub max_sponsor_debit: u64,
 }
 #[event]
 pub struct OperatorRevenueClaimed {
@@ -64,7 +65,7 @@ pub struct ClaimOperatorRevenue<'info> {
     pub market: Box<Account<'info, Market>>,
     #[account(mut)]
     pub revenue: Option<Box<Account<'info, OperatorRevenueAccount>>>,
-    /// CHECK: Entitlement recipient is checked against the current role or a sealed archive, and must sign for a transfer-fee mint.
+    /// CHECK: Entitlement recipient is checked against the current role or a sealed archive, and signs to accept any transfer fee deducted from its entitlement.
     pub recipient: UncheckedAccount<'info>,
     pub asset_mint: Box<InterfaceAccount<'info, Mint>>,
     #[account(mut)]
@@ -73,6 +74,9 @@ pub struct ClaimOperatorRevenue<'info> {
     pub recipient_asset_account: Box<InterfaceAccount<'info, TokenAccount>>,
     pub token_program: Program<'info, Token>,
     pub token_2022_program: Program<'info, Token2022>,
+    pub fee_sponsor: Option<Signer<'info>>,
+    #[account(mut)]
+    pub sponsor_asset_account: Option<Box<InterfaceAccount<'info, TokenAccount>>>,
 }
 impl ClaimOperatorRevenue<'_> {
     pub fn handle<'info>(
@@ -102,17 +106,6 @@ impl ClaimOperatorRevenue<'_> {
             archive.recipient
         };
         require_keys_eq!(a.recipient.key(), recipient, ErrorCode::InvalidRecipient);
-        // Claims are otherwise permissionless, and the caller sets max_debit
-        // and minimum_credit. A transfer fee charges every transfer (at least
-        // one atom of a positive-bps fee), so dust claims could turn the
-        // recipient's revenue into withheld fees. When the mint carries the
-        // extension, even at a zero rate its authority can raise, only the
-        // recipient chooses the transfer size; this holds for current and
-        // sealed epochs alike.
-        require!(
-            a.recipient.is_signer || is_fee_free_mint(&a.asset_mint)?,
-            ErrorCode::RecipientSignatureRequired
-        );
         let token_program = token_program_for_mint(&a.asset_mint, &a.token_program, &a.token_2022_program)?;
         let ata = get_associated_token_address_with_program_id(&recipient, &a.asset_mint.key(), token_program.key);
         require_keys_eq!(a.recipient_asset_account.key(), ata, ErrorCode::InvalidTokenAccount);
@@ -160,7 +153,7 @@ impl ClaimOperatorRevenue<'_> {
             a.reserve_vault.to_account_info(),
             a.recipient_asset_account.to_account_info(),
             a.asset_mint.to_account_info(),
-            token_program,
+            token_program.clone(),
             total,
             a.asset_mint.decimals,
             &[&generate_market_seeds!(a.market)[..]],
@@ -169,7 +162,38 @@ impl ClaimOperatorRevenue<'_> {
         a.recipient_asset_account.reload()?;
         a.reserve_vault.reload()?;
         require_reserve_custody(a.reserve_vault.amount, a.market.side(asset))?;
-        let credit = token_account_credit(before, &a.recipient_asset_account)?;
+        let mut credit = token_account_credit(before, &a.recipient_asset_account)?;
+        if !a.recipient.is_signer && credit < total {
+            // The entitlement may only be reduced by its full spendable value
+            // unless its beneficiary consents. A sponsor can cover both fees.
+            let sponsor = a.fee_sponsor.as_ref().ok_or(ErrorCode::RecipientSignatureRequired)?;
+            let source = a.sponsor_asset_account.as_ref().ok_or(ErrorCode::InvalidTokenAccount)?;
+            require_keys_eq!(source.owner, sponsor.key(), ErrorCode::InvalidTokenAccount);
+            require_keys_neq!(
+                source.key(),
+                a.recipient_asset_account.key(),
+                ErrorCode::InvalidTokenAccount
+            );
+            let shortfall = total - credit;
+            let gross = shortfall
+                .checked_add(get_transfer_inverse_fee(&a.asset_mint.to_account_info(), shortfall)?)
+                .ok_or(ErrorCode::MarketMathOverflow)?;
+            require_gte!(args.max_sponsor_debit, gross, ErrorCode::InsufficientOutputAmount);
+            transfer_checked_with_remaining_accounts(
+                sponsor.to_account_info(),
+                source.to_account_info(),
+                a.recipient_asset_account.to_account_info(),
+                a.asset_mint.to_account_info(),
+                token_program,
+                gross,
+                a.asset_mint.decimals,
+                &[],
+                ctx.remaining_accounts,
+            )?;
+            a.recipient_asset_account.reload()?;
+            credit = token_account_credit(before, &a.recipient_asset_account)?;
+            require_gte!(credit, total, ErrorCode::InsufficientOutputAmount);
+        }
         require_gte!(credit, args.minimum_credit, ErrorCode::InsufficientOutputAmount);
         let event = OperatorRevenueClaimed {
             market: a.market.key(),

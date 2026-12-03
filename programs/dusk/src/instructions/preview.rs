@@ -506,6 +506,8 @@ impl<'info> PreviewBorrowPositionCapacity<'info> {
             ErrorCode::InvalidArgument
         );
         market.update()?;
+        let reduce_only = ctx.accounts.futarchy_authority.is_reduce_only(market.reduce_only);
+        let has_debt = position.fixed_base_debt(&market.debt)? > 0 || position.fixed_quote_debt(&market.debt)? > 0;
         let current_collateral_amount = position.collateral(collateral_asset);
         let epoch = Clock::get()?.epoch;
         let change = u64::try_from(args.collateral_change.unsigned_abs()).map_err(|_| ErrorCode::MarketMathOverflow)?;
@@ -517,6 +519,7 @@ impl<'info> PreviewBorrowPositionCapacity<'info> {
                 crate::instructions::leverage_collateral_fee(&ctx.accounts.collateral_asset_mint, epoch)?,
             )?;
         } else if args.collateral_change < 0 {
+            require!(!reduce_only || !has_debt, ErrorCode::ReduceOnlyHasDebt);
             market.withdraw_collateral_with_fee(
                 position,
                 collateral_asset,
@@ -544,15 +547,14 @@ impl<'info> PreviewBorrowPositionCapacity<'info> {
         let quote = market.position_capacity_quote_with_market_fees(
             position,
             collateral_asset,
-            args.projected_borrow_amount,
+            args.projected_borrow_amount.or(reduce_only.then_some(0)),
             borrow_capacity,
             Clock::get()?.slot,
             fees,
         )?;
         // Execution rejects every borrow in reduce-only mode and lets
         // collateral leave only a debt-free position.
-        let reduce_only = ctx.accounts.futarchy_authority.is_reduce_only(market.reduce_only);
-        let has_debt = position.fixed_base_debt(&market.debt)? > 0 || position.fixed_quote_debt(&market.debt)? > 0;
+
         let (max_borrow_amount, borrow_allowed) = if reduce_only {
             (quote.max_borrow_amount.map(|_| 0), false)
         } else {
@@ -896,15 +898,14 @@ impl<'info> PreviewBorrowCapacity<'info> {
                 Clock::get()?.epoch,
             )?,
         };
+        let reduce_only = ctx.accounts.futarchy_authority.is_reduce_only(market.reduce_only);
         let quote = market.borrow_capacity_quote_with_market_fees(
             collateral_asset,
             args.collateral_amount,
             fees,
-            args.projected_borrow_amount,
+            args.projected_borrow_amount.or(reduce_only.then_some(0)),
             slot,
         )?;
-        // Execution rejects every borrow in reduce-only mode.
-        let reduce_only = ctx.accounts.futarchy_authority.is_reduce_only(market.reduce_only);
         let max_debt = if reduce_only { 0 } else { quote.max_debt };
 
         Ok(BorrowCapacityPreview {

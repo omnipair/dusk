@@ -237,6 +237,8 @@ pub struct TrancheCapital {
     /// One plus the slot at which the current restriction began; zero when
     /// no restriction is active.
     pub restricted_since: u64,
+    /// Unfunded portion of the opening 1,000 receipts, used to normalize the archive threshold.
+    pub opening_receipt_padding: u16,
 }
 
 /// Carry sub-basis-point atoms across credits so splitting a payment into many

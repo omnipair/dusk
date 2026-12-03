@@ -88,8 +88,14 @@ impl Market {
     pub fn settle_junior_archive_dust(&mut self) -> Result<u64> {
         let dust = self.tranches.junior_reserve_shares;
         let receipts = self.tranches.junior_receipt_supply;
+        let unit = u128::from(crate::constants::JUNIOR_MIN_PERMANENT_RECEIPTS);
+        let opening_backing = unit
+            .checked_sub(u128::from(self.tranches.opening_receipt_padding))
+            .ok_or(ErrorCode::BrokenInvariant)?;
         require!(
-            receipts > 0 && dust <= crate::constants::JUNIOR_ARCHIVE_DUST_RESERVE_SHARES && dust <= receipts / 1_000,
+            receipts > 0
+                && dust <= crate::constants::JUNIOR_ARCHIVE_DUST_RESERVE_SHARES
+                && u128::from(dust) * unit * 1_000 <= u128::from(receipts) * opening_backing,
             ErrorCode::InvalidArgument
         );
         if dust == 0 {

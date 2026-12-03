@@ -339,6 +339,12 @@ fn native_compounding_allocates_half_to_each_tranche_including_empty_seed() {
 #[test]
 fn junior_archive_pays_residual_assets_only_to_an_impaired_generation() {
     let mut market = market();
+    market.tranches = Default::default();
+    market.tranches.seed_from_creator(17, 1_017).unwrap();
+    assert!(market.settle_junior_archive_dust().is_err());
+    market.tranches.enter(999, 1_017).unwrap();
+    assert!(market.settle_junior_archive_dust().is_err());
+    market.tranches = Default::default();
     market.tranches.junior_reserve_shares = 10;
     market.tranches.junior_receipt_supply = 10;
     assert!(market.settle_junior_archive_dust().is_err());
