@@ -1322,6 +1322,15 @@ impl Market {
             .checked_add(borrowed_amount as u128)
             .ok_or(ErrorCode::DebtMathOverflow)?;
         position.credit_collateral(collateral_credit)?;
+        // The opening basis gains the committed margin and the new notional.
+        position.margin_amount = position
+            .margin_amount
+            .checked_add(margin_credit)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        position.open_notional = position
+            .open_notional
+            .checked_add(notional)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
         if position.debt_shares > 0 {
             // Fully repaid collateral was removed from aggregate exposure. A new
             // borrow must admit the entire position at current depth/crowding.
@@ -1642,18 +1651,8 @@ impl Market {
         let (remaining_debt_amount, remaining_closeout_value) =
             if let Some(current_unix_timestamp) = partial_close_unix_timestamp {
                 position.require_collateral()?;
-                // Opening metadata describes the collateral still held. A later
-                // full delegated close bills its executor incentive on
-                // `margin_amount`, so release the closed slice's proportional
-                // share instead of charging it again.
-                let collateral_held = u128::from(position.collateral_amount);
-                let collateral_before = collateral_held + u128::from(collateral_sold);
-                let held = |opening: u64| -> Result<u64> {
-                    u64::try_from(mul_div_u128(u128::from(opening), collateral_held, collateral_before)?)
-                        .map_err(|_| ErrorCode::MarketMathOverflow.into())
-                };
-                position.margin_amount = held(position.margin_amount)?;
-                position.open_notional = held(position.open_notional)?;
+                // The collateral debit above already released the closed
+                // slice's share of the opening basis.
                 let remaining_debt = position.debt_amount(&self.debt)?;
                 let remaining_closeout = if !had_debt {
                     0

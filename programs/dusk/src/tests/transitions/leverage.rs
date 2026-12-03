@@ -2072,6 +2072,43 @@ fn concentrated_increase_leverage_checkpoints_active_hlp_exposure() {
     assert_final_leverage_risk_observation(&market, 1, revision_before);
 }
 
+/// Opening basis must describe the collateral still held (DUSK-008): every
+/// debit releases its share once, and an increase adds its commitment.
+#[test]
+fn resizing_keeps_margin_and_notional_on_the_collateral_held() {
+    let scale = 1_000_000;
+    let mut market = active_concentrated_hlp_market_with_decimals(6);
+    let mut position = seeded_position(&mut market, MarketAsset::Base, 1_000 * scale, 10_000 * scale);
+    position.margin_amount = 100_000;
+    position.open_notional = 300_000;
+
+    // Decrease: a tenth of the collateral leaves, so does a tenth of the basis.
+    let mut prepared = prepare_leverage_swap_with_policy(&mut market, MarketAsset::Quote, 1_000 * scale, 1,
+        SwapCashPolicy::Decrease { debt_asset: MarketAsset::Base, debt_shares: position.debt_shares,
+            debt_principal: position.debt_principal });
+    let quote = prepared.leverage_quote();
+    market.decrease_leverage(&mut position, 1_000 * scale, 0, u64::MAX, &mut prepared, full_fee_credit(&quote), 0,
+        ProtocolAuctionSplit::default(), 1, 0, LeverageCollateralFee::default()).unwrap();
+    assert_eq!(position.collateral_amount, 9_000 * scale);
+    assert_eq!((position.margin_amount, position.open_notional), (90_000, 270_000));
+
+    // Increase: the borrowed amount and committed margin join the basis.
+    let prepared = prepare_leverage_swap_with_policy(&mut market, MarketAsset::Base, 100 * scale, 1,
+        SwapCashPolicy::Borrow { asset: MarketAsset::Base, amount: 100 * scale });
+    let quote = prepared.leverage_quote();
+    market.increase_leverage(&mut position, 100 * scale, 0, quote.amount_out, prepared, full_fee_credit(&quote), 0,
+        ProtocolAuctionSplit::default(), 1, 0, LeverageCollateralFee::default()).unwrap();
+    assert_eq!((position.margin_amount, position.open_notional), (90_000, 270_000 + 100 * scale));
+
+    // A partial liquidation debits collateral through the same writer: the
+    // audit's 1,000 -> 100 collateral example keeps 10% of the basis.
+    let mut small = seeded_position(&mut market, MarketAsset::Base, 10, 1_000);
+    small.margin_amount = 100_000;
+    small.open_notional = 200_000;
+    market.reduce_leverage_collateral(&mut small, 900).unwrap();
+    assert_eq!((small.collateral_amount, small.margin_amount, small.open_notional), (100, 10_000, 20_000));
+}
+
 #[test]
 fn concentrated_decrease_leverage_checkpoints_active_hlp_exposure() {
     let scale = 1_000_000;
