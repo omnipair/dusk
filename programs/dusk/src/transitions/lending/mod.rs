@@ -408,16 +408,7 @@ impl Market {
         let collateral_price_nad =
             self.pessimistic_collateral_price_nad(collateral_asset, risk, include_directional_ema);
         require!(collateral_price_nad > 0, ErrorCode::InvalidSettlementPrice);
-        let base_price_nad = match collateral_asset {
-            MarketAsset::Base => collateral_price_nad as u128,
-            MarketAsset::Quote => ceil_div(
-                (NAD as u128)
-                    .checked_mul(NAD as u128)
-                    .ok_or(ErrorCode::MarketMathOverflow)?,
-                collateral_price_nad as u128,
-            )
-            .ok_or(ErrorCode::MarketMathOverflow)?,
-        };
+        let base_price_nad = collateral_curve_base_price_nad(collateral_asset, collateral_price_nad)?;
         let direction = match collateral_asset {
             MarketAsset::Base => ConcentratedCurveDirection::BaseToQuote,
             MarketAsset::Quote => ConcentratedCurveDirection::QuoteToBase,
@@ -1989,6 +1980,26 @@ mod market_interest_tests {
 
 #[cfg(test)]
 include!("../../tests/support/lending.rs");
+
+/// Base-price curve coordinate of a collateral mark, both in NAD. Quote
+/// collateral is executed quote-to-base, so its reciprocal is rounded up:
+/// a higher base price values the quote collateral lower, never above the
+/// mark health uses. Shared by lending admission and the EMA liquidation curve.
+pub(crate) fn collateral_curve_base_price_nad(
+    collateral_asset: MarketAsset,
+    collateral_price_nad: u64,
+) -> Result<u128> {
+    match collateral_asset {
+        MarketAsset::Base => Ok(u128::from(collateral_price_nad)),
+        MarketAsset::Quote => ceil_div(
+            u128::from(NAD)
+                .checked_mul(u128::from(NAD))
+                .ok_or(ErrorCode::MarketMathOverflow)?,
+            u128::from(collateral_price_nad),
+        )
+        .ok_or_else(|| ErrorCode::MarketMathOverflow.into()),
+    }
+}
 
 /// Quote price as the reciprocal of a base price, both in NAD. A base mark
 /// above NAD² is representable, but its floored reciprocal is zero, which
