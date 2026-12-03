@@ -57,6 +57,27 @@ impl TrancheIncome {
         Ok(())
     }
 
+    /// Income lane for the generation that replaces a wiped one. The growth
+    /// indexes and seed checkpoints restart; the retired cohort keeps the old
+    /// indexes. The permanent seed's whole amounts, the revenue carry and all
+    /// four sub-atom Q64 remainders move across. The remainders are absolute
+    /// 2^-64-atom amounts, and the retired cohort reads only its indexes, so
+    /// dropping them would strand that dust in custody (DUSK-105).
+    pub fn successor(&self, income_share_bps: u16) -> Self {
+        Self {
+            initialized: true,
+            income_share_bps,
+            swap_remainder: self.swap_remainder,
+            interest_remainder: self.interest_remainder,
+            seed_swap_amount: self.seed_swap_amount,
+            seed_interest_amount: self.seed_interest_amount,
+            seed_swap_remainder: self.seed_swap_remainder,
+            seed_interest_remainder: self.seed_interest_remainder,
+            carry: self.carry,
+            ..Default::default()
+        }
+    }
+
     pub fn synchronize(&mut self, capital: &TrancheCapital) {
         self.initialized = true;
         self.reserve_shares = capital.junior_reserve_shares;
