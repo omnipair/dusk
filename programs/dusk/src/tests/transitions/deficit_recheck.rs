@@ -367,6 +367,38 @@ fn native_wind_down_returns_only_the_live_share_of_remaining_principal() {
     assert!(total_credit > 0);
 }
 
+/// close_insolvent_hlp binds the oracle only optionally in a wiped market:
+/// the native terminal waterfall must wind the vault down with no feed.
+#[test]
+fn native_wind_down_in_a_wiped_market_needs_no_oracle_observation() {
+    let target = MarketAsset::Base;
+    let mut market = amm_market(2_000, 0);
+    market.deposit_single_sided(target, 20_000 * UNIT, 1).unwrap();
+    wipe(&mut market, target);
+    market.update_at_slot(2).unwrap();
+    let key = Pubkey::new_unique();
+    market.oracle.policy = crate::state::OraclePolicy {
+        format: crate::state::NORMALIZED_ORACLE_V1, provider: Pubkey::new_unique(), base_account: key,
+        base_feed_id: [7; 32], lambda_bps: 5_000, adjustment_cap_nad: 2 * NAD, max_age_seconds: 1_000,
+        max_age_slots: 1_000, max_confidence_bps: 100, ..Default::default()
+    };
+    // The configured feed is omitted (stale or retired): a required bind fails.
+    let clock = Clock { slot: 3, unix_timestamp: 100, ..Clock::default() };
+    assert!(market.clone().bind_oracle(&[], &clock).is_err());
+    assert!(market.curve_wiped());
+    market.bind_optional_repayment_oracle(&[], &clock);
+    assert!(market.oracle_price_unavailable());
+    market.accrue_interest_to_slot(3).unwrap();
+    market.advance_amm_clock(3).unwrap();
+    let supply = market.base_hlp_vault.hlp_supply;
+    let plan = market.prepare_terminal_hlp_waterfall(target, 3, 100, 0).unwrap();
+    plan.consume(&mut market, u64::MAX).unwrap();
+    market.finalize_amm_socialized_loss_and_observe_risk(3, Default::default()).unwrap();
+    market.assert_market_invariants().unwrap();
+    assert!(market.hlp_terminally_closed(target));
+    market.withdraw_single_sided(target, supply).unwrap();
+}
+
 /// Outside a wiped market the terminal close keeps its insolvency gate.
 #[test]
 fn solvent_vault_cannot_be_wound_down_in_a_healthy_market() {

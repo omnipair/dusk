@@ -374,7 +374,17 @@ pub mod dusk {
         ctx: Context<'_, '_, '_, 'info, CloseInsolventHlp<'info>>,
         args: CloseInsolventHlpArgs,
     ) -> Result<()> {
-        ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
+        // A wiped market's terminal waterfall prices nothing: it values the
+        // vault at the frozen risk snapshot and keeps target inventory. Like
+        // withdraw_single_sided, it then reads the oracle only when supplied,
+        // so a stale or retired feed cannot block the vault's wind-down.
+        if ctx.accounts.market.curve_wiped() {
+            ctx.accounts
+                .market
+                .bind_optional_repayment_oracle(ctx.remaining_accounts, &Clock::get()?);
+        } else {
+            ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
+        }
         let current_slot = ctx.accounts.update_and_validate(&args)?;
         ledger_checked!(ctx, market, CloseInsolventHlp::handle(ctx, args, current_slot))
     }
