@@ -287,7 +287,11 @@ impl Market {
 
         let srlp_amount = if self.base_side.shares.srlp_supply == 0 {
             let seed = srlp_amount / 1_000 + u64::from(!srlp_amount.is_multiple_of(1_000));
-            srlp_amount.checked_sub(seed).ok_or(ErrorCode::SupplyUnderflow)?
+            let creator_amount = srlp_amount.checked_sub(seed).ok_or(ErrorCode::SupplyUnderflow)?;
+            // The rounded-up junior seed can take the whole share; the first
+            // depositor must still receive redeemable srLP (DUSK-111).
+            require!(creator_amount > 0, ErrorCode::SlippageExceeded);
+            creator_amount
         } else {
             srlp_amount
         };
