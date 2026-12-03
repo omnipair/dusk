@@ -129,6 +129,18 @@ fn auction_lane_bootstrap_rejects_a_default_payment_mint() {
     assert!(ProtocolAuctionConfig::initialize(Pubkey::new_unique(), treasury, Pubkey::default()).is_ok());
 }
 
+/// DUSK-104: settlement refuses a bidder among the paid owners; a recipient
+/// without a share is not paid and may bid.
+#[test]
+fn auction_paid_owners_skip_recipients_without_a_share() {
+    let (treasury, staking_vault) = (Pubkey::new_unique(), Pubkey::new_unique());
+    let mut recipients = ProtocolAuctionRecipients::treasury_only(treasury, staking_vault);
+    assert_eq!(recipients.paid_owners().collect::<Vec<_>>(), vec![treasury]);
+    recipients.treasury_bps = 7_000;
+    recipients.staking_vault_bps = 3_000;
+    assert_eq!(recipients.paid_owners().collect::<Vec<_>>(), vec![treasury, staking_vault]);
+}
+
 /// DUSK-113: fees sent to a token account the default key owns can never move
 /// again, so every paid revenue recipient must be a real key.
 #[test]

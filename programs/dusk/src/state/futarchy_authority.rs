@@ -140,6 +140,17 @@ impl ProtocolAuctionRecipients {
     pub fn is_valid(&self) -> bool {
         self.treasury_bps.saturating_add(self.staking_vault_bps) == BPS_DENOMINATOR
     }
+
+    /// Owners with a nonzero share of each auction payment.
+    pub fn paid_owners(&self) -> impl Iterator<Item = Pubkey> {
+        [
+            (self.treasury, self.treasury_bps),
+            (self.staking_vault, self.staking_vault_bps),
+        ]
+        .into_iter()
+        .filter(|(_, bps)| *bps > 0)
+        .map(|(owner, _)| owner)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, AnchorSerialize, AnchorDeserialize, InitSpace)]
@@ -167,12 +178,8 @@ impl ProtocolAuctionConfig {
         require!(self.recipients.is_valid(), ErrorCode::InvalidDistribution);
         // A paid recipient owning the default key could never move its
         // proceeds out of the token account they land in (DUSK-113).
-        let recipients = &self.recipients;
-        for (owner, bps) in [
-            (recipients.treasury, recipients.treasury_bps),
-            (recipients.staking_vault, recipients.staking_vault_bps),
-        ] {
-            require!(bps == 0 || owner != Pubkey::default(), ErrorCode::InvalidRecipient);
+        for owner in self.recipients.paid_owners() {
+            require_keys_neq!(owner, Pubkey::default(), ErrorCode::InvalidRecipient);
         }
         Ok(())
     }

@@ -6920,6 +6920,33 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(String(rejectedError)).to.include("InsufficientAuctionPayment");
     expect(Buffer.from(svm.getAccount(fixture.market)!.data)).to.deep.equal(failureSnapshot);
     expect((await getAccount(connection as any, treasuryAccounts.quoteAccount)).amount).to.equal(0n);
+    // A paid recipient cannot bid, even with one account in both roles, where
+    // the transfer would move nothing (DUSK-104).
+    const setFeeTreasury = (owner: PublicKey) => program.methods.updateProtocolAuctionRecipients({
+      lane: { fee: {} }, treasury: owner, stakingVault: null, treasuryBps: null, stakingVaultBps: null,
+    }).accounts({
+      authoritySigner: payer.publicKey, futarchyAuthority, systemProgram: SystemProgram.programId,
+      eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+    }).transaction();
+    await connection.sendTransaction(await setFeeTreasury(payer.publicKey), [payer]);
+    const selfPaid = await program.methods.settleProtocolAuction({
+      lane: { fee: {} }, source: { swap: {} },
+      soldAmount: new BN(3), maxPaymentAmount: new BN(1_000),
+    }).accounts({
+      bidder: payer.publicKey, market: fixture.market, futarchyAuthority,
+      soldMint: fixture.baseMint, acceptedMint: fixture.quoteMint,
+      soldVault: fixture.baseReserveVault, bidderPaymentAccount: fixture.ownerQuoteAccount,
+      bidderReceiveAccount: fixture.ownerBaseAccount,
+      treasuryPaymentAccount: fixture.ownerQuoteAccount,
+      stakingVaultPaymentAccount: stakingAccounts.quoteAccount,
+      tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
+      eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+    }).transaction();
+    let selfPaidError: unknown;
+    try { await connection.sendTransaction(selfPaid, [payer]); } catch (error) { selfPaidError = error; }
+    expect(String(selfPaidError)).to.include("InvalidRecipient");
+    expect(Buffer.from(svm.getAccount(fixture.market)!.data)).to.deep.equal(failureSnapshot);
+    await connection.sendTransaction(await setFeeTreasury(treasury), [payer]);
     await connection.sendTransaction(settleTx, [payer]);
     trackV2Instruction("settleProtocolAuction", this.test?.title);
 
