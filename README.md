@@ -341,6 +341,11 @@ and custody are debited gross. Accepted payment mints must be fee-free. The SDK
 exports `quoteProtocolAuction` for exact integer payment quotes; callers still
 need to check actual inventory and supply a `maxPaymentAmount` limit.
 
+A recipient with a nonzero share of the payment cannot bid on its lane, since
+part or all of its payment would go to itself. Revenue recipients cannot be the
+default key: it can never sign a token transfer, so fees sent there would be
+locked. An auction recipient with a zero share may stay unset.
+
 ## Integrator Notes
 
 Dusk is a standalone program and should be integrated through its own IDL, program ID, and market account model:
