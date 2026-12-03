@@ -19,8 +19,10 @@ period. Payments received during a running window vest in the next window.
 Archival settles remaining coverage to the outgoing generation. When the generation
 has no backing, new coverage accrues to the rebuild seed.
 
-Each fresh junior exit request charges a fixed **50 bps** in receipt units.
-Cancellation is allowed during notice and returns the remaining receipts to
+Each fresh junior exit request charges a fixed **50 bps** in receipt units,
+rounded up, so splitting an exit across requests or owners never lowers its
+total fee. The fee never takes the last receipt: a one-receipt request pays
+nothing, so every holder can still exit. Cancellation is allowed during notice and returns the remaining receipts to
 junior without refunding the fee. To change the amount or restart an expired
 request, cancel and submit a new nonzero request; every new request starts a
 full protocol-defined notice and pays the fee on its full amount. There is no
