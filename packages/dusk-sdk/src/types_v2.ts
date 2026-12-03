@@ -12950,6 +12950,11 @@ export type Dusk = {
       "code": 6149,
       "name": "recipientSignatureRequired",
       "msg": "Revenue in a transfer-fee asset is claimed only with the recipient's signature"
+    },
+    {
+      "code": 6150,
+      "name": "multisigOwnerUnsupported",
+      "msg": "Multisig LP owners are not supported for yield; hold LP under a single-key owner"
     }
   ],
   "types": [

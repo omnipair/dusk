@@ -431,4 +431,6 @@ pub enum ErrorCode {
     InterestDeficit,
     #[msg("Revenue in a transfer-fee asset is claimed only with the recipient's signature")]
     RecipientSignatureRequired,
+    #[msg("Multisig LP owners are not supported for yield; hold LP under a single-key owner")]
+    MultisigOwnerUnsupported,
 }
