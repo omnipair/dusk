@@ -293,6 +293,10 @@ impl Market {
             .shares(asset)
             .checked_sub(1)
             .ok_or(ErrorCode::InsufficientDebt)?;
+        // Unlike the canonical repayment routine, the search need not test
+        // the share above this bound: it repays at least `budget` of
+        // aggregate debt and its fee rounds up to at least one atom, so it
+        // never fits (DUSK-103, closed by DUSK-053's fee rounding).
         let (mut low, mut high) = (
             0,
             maximum.min(mul_div_u128(
