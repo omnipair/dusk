@@ -52,23 +52,30 @@ pub(crate) struct HeldInterestUse {
     pub value: u64,
 }
 
-/// Split of newly recognized interest, for the accrual event.
+/// Split of newly recognized interest, for the accrual event. One
+/// recognition can exceed `u64::MAX` across its chunks, so the totals are
+/// `u128` like the ledgers they mirror and are never clamped (DUSK-107).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct InterestCredit {
-    pub protocol: u64,
-    pub operator: u64,
+    pub protocol: u128,
+    pub operator: u128,
     /// LP share: junior lane (or seed), ordinary srLP and both hLP vaults.
-    pub lp: u64,
+    pub lp: u128,
     /// hLP vault public interest netted against its funding debt.
-    pub netted: u64,
+    pub netted: u128,
 }
 
 impl InterestCredit {
-    fn add(&mut self, other: Self) {
-        self.protocol = self.protocol.saturating_add(other.protocol);
-        self.operator = self.operator.saturating_add(other.operator);
-        self.lp = self.lp.saturating_add(other.lp);
-        self.netted = self.netted.saturating_add(other.netted);
+    fn add(&mut self, other: Self) -> Result<()> {
+        for (total, part) in [
+            (&mut self.protocol, other.protocol),
+            (&mut self.operator, other.operator),
+            (&mut self.lp, other.lp),
+            (&mut self.netted, other.netted),
+        ] {
+            *total = total.checked_add(part).ok_or(ErrorCode::MarketMathOverflow)?;
+        }
+        Ok(())
     }
 }
 
@@ -300,7 +307,7 @@ impl Market {
         while remaining > 0 {
             let chunk = remaining.min(u128::from(u64::MAX));
             remaining -= chunk;
-            receipt.add(self.credit_interest_chunk(asset, source, chunk as u64, net)?);
+            receipt.add(self.credit_interest_chunk(asset, source, chunk as u64, net)?)?;
         }
         Ok(receipt)
     }
@@ -403,9 +410,9 @@ impl Market {
             fees.interest_growth_remainder_scaled = carry;
         }
         let mut receipt = InterestCredit {
-            protocol,
-            operator,
-            lp,
+            protocol: protocol.into(),
+            operator: operator.into(),
+            lp: lp.into(),
             netted: 0,
         };
         if source == InterestSource::Public {
@@ -418,7 +425,7 @@ impl Market {
             } else {
                 0
             };
-            receipt.netted = netted;
+            receipt.netted = netted.into();
             // A frozen vault owes its creditors more than it holds: its
             // credit stays with it for the terminal waterfall instead of
             // reaching its holders. Either way it is in `credited`, so the
@@ -529,7 +536,7 @@ impl Market {
                 InterestSource::Funding,
                 funding_now - funding_recognized,
                 false,
-            )?);
+            )?)?;
         } else if funding_now < funding_recognized {
             let settlement = self.settle_removed_interest(
                 asset,
@@ -543,7 +550,7 @@ impl Market {
         let public_now = self.public_unpaid_interest(asset)?;
         let public_recognized = self.side(asset).fees.ledger.public_recognized;
         if public_now > public_recognized {
-            receipt.add(self.credit_interest(asset, InterestSource::Public, public_now - public_recognized, net)?);
+            receipt.add(self.credit_interest(asset, InterestSource::Public, public_now - public_recognized, net)?)?;
         } else if public_now < public_recognized {
             let settlement = self.settle_removed_interest(
                 asset,

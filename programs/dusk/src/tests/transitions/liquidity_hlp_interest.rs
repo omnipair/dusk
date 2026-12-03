@@ -511,7 +511,7 @@ fn accrued_interest_preserves_raw_curve_and_rehedged_value() {
             market.side_mut(interest_asset).reserves.cash_reserve -= 400_000 * UNIT;
             market.side_mut(interest_asset).reserves.live_reserve += u128::from(unpaid_tokens * UNIT);
             let credit = market.recognize_accrued_interest(interest_asset).unwrap();
-            assert_eq!(credit.lp, unpaid_tokens * UNIT, "amp={amplification} asset={interest_asset:?} unpaid={unpaid_tokens}: {credit:?}");
+            assert_eq!(credit.lp, u128::from(unpaid_tokens * UNIT), "amp={amplification} asset={interest_asset:?} unpaid={unpaid_tokens}: {credit:?}");
             // The credit offsets the receivable it creates.
             assert_eq!(market.curve_reserves_nad().unwrap(), raw_before);
             assert_eq!(current_hlp_curve_prices(&market).unwrap(), prices);

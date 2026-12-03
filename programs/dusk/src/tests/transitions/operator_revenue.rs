@@ -32,7 +32,7 @@ fn accrue_base(market: &mut Market, bps: u128) -> InterestCredit {
 #[test]
 fn operator_and_protocol_split_carries_conserve_each_accrual() {
     let mut market = operator_market(2_000, 3_000, 100_000);
-    let (mut gross, mut protocol, mut operator) = (0_u64, 0_u64, 0_u64);
+    let (mut gross, mut protocol, mut operator) = (0_u128, 0_u128, 0_u128);
     for bps in [1, 3, 7, 11, 13, 101, 997] {
         let credit = accrue_base(&mut market, bps);
         assert_eq!(credit.netted, 0);
@@ -42,15 +42,35 @@ fn operator_and_protocol_split_carries_conserve_each_accrual() {
     }
     let ledger = market.base_side.fees.ledger;
     // The markup is added on top of the base rate: protocol = gross × m/(1+m).
-    let exact_protocol = u128::from(gross) * 2_000 / 12_000;
-    assert!(u128::from(protocol) <= exact_protocol && u128::from(protocol) + 1 >= exact_protocol);
-    let exact_operator = u128::from(gross - protocol) * 3 / 10;
-    assert!(u128::from(operator).abs_diff(exact_operator) <= 1);
-    assert_eq!(ledger.protocol_unpaid, u128::from(protocol));
-    assert_eq!(ledger.operator_claimable, u128::from(operator));
-    assert_eq!(ledger.credited, u128::from(gross - protocol));
-    assert_eq!(ledger.public_recognized, u128::from(gross));
+    let exact_protocol = gross * 2_000 / 12_000;
+    assert!(protocol <= exact_protocol && protocol + 1 >= exact_protocol);
+    let exact_operator = (gross - protocol) * 3 / 10;
+    assert!(operator.abs_diff(exact_operator) <= 1);
+    assert_eq!(ledger.protocol_unpaid, protocol);
+    assert_eq!(ledger.operator_claimable, operator);
+    assert_eq!(ledger.credited, gross - protocol);
+    assert_eq!(ledger.public_recognized, gross);
     market.assert_interest_ledger(MarketAsset::Base).unwrap();
+}
+
+/// A recognition above `u64::MAX` is credited in u64 chunks. The event split
+/// reports the exact totals the ledgers receive instead of clamping each
+/// one at `u64::MAX` (DUSK-107).
+#[test]
+fn a_multi_chunk_recognition_reports_exact_totals() {
+    let mut market = operator_market(2_000, 3_000, 100_000);
+    let gross = u128::from(u64::MAX) * 2 + 5;
+    let credit = market
+        .credit_interest(MarketAsset::Base, InterestSource::Funding, gross, false)
+        .unwrap();
+    let ledger = market.base_side.fees.ledger;
+    assert_eq!(credit.protocol + credit.operator + credit.lp, gross);
+    assert!(credit.lp > u128::from(u64::MAX));
+    assert_eq!(credit.protocol, ledger.protocol_unpaid);
+    assert_eq!(credit.operator, ledger.operator_claimable);
+    assert_eq!(ledger.credited, gross - credit.protocol);
+    assert_eq!(ledger.funding_recognized, gross);
+    assert_eq!(credit.netted, 0);
 }
 
 #[test]

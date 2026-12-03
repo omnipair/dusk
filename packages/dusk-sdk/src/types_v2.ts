@@ -13652,21 +13652,22 @@ export type Dusk = {
             "docs": [
               "Split of the interest recognized by this accrual: protocol share",
               "(paid only), operator and LP credits, and hLP vault public interest",
-              "netted against its funding debt."
+              "netted against its funding debt. Exact `u128` totals: one accrual can",
+              "recognize more than `u64::MAX` atoms."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "operatorCredit",
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "lpCredit",
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "vaultNetted",
-            "type": "u64"
+            "type": "u128"
           }
         ]
       }

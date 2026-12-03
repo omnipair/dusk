@@ -181,7 +181,7 @@ impl Model {
     /// Credits net of netting, which removes the borrowing vault's credit
     /// from `credited` together with its funding debt.
     fn record_credit(&mut self, code: usize, credited_before: u128, credit: InterestCredit) {
-        self.protocol_accrued[code] += u128::from(credit.protocol);
+        self.protocol_accrued[code] += credit.protocol;
         self.credited_in[code] += self.market.side(asset(code)).fees.ledger.credited - credited_before;
     }
 
