@@ -16425,8 +16425,9 @@ export type Dusk = {
           {
             "name": "interestPaid",
             "docs": [
-              "Borrowed-asset funding interest credited to srLP after caller bounty and",
-              "transfer fees."
+              "Borrowed-asset funding interest the waterfall recovered, gross, as in",
+              "`BorrowInterestPaid.interest_paid`. The caller bounty is not deducted:",
+              "the waterfall pays it from pool cash and counts it in `socialized_loss`."
             ],
             "type": "u64"
           },
