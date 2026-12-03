@@ -96,12 +96,7 @@ impl Market {
         }
         let funded = self.add_liquidity(receipt.base_reserve_credit, receipt.quote_reserve_credit)?;
         require_eq!(funded.srlp_amount, receipt.srlp_amount, ErrorCode::BrokenInvariant);
-        let issued = self.tranches.enter(funded.srlp_amount, funded.srlp_supply)?;
-        self.tranches.permanent_receipts = self
-            .tranches
-            .permanent_receipts
-            .checked_add(issued)
-            .ok_or(ErrorCode::MarketMathOverflow)?;
+        self.tranches.enter_permanent(funded.srlp_amount, funded.srlp_supply)?;
         self.synchronize_tranche_income();
         Ok(funded)
     }

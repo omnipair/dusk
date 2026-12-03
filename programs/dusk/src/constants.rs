@@ -114,6 +114,11 @@ pub const NATURAL_LOG_OF_TWO_NAD: u64 = 693_147_180;
 pub const MS_PER_DAY: u64 = 86_400_000;
 pub const MS_PER_YEAR: u64 = 365 * MS_PER_DAY;
 pub const MIN_LIQUIDITY: u64 = 1_000;
+/// Minimum permanent receipts of every junior generation. Genesis pads a small
+/// creator seed with virtual permanent receipts up to it, and a rolled-over
+/// generation's first entry must exceed it and locks that many to the seed.
+#[constant]
+pub const JUNIOR_MIN_PERMANENT_RECEIPTS: u64 = 1_000;
 /// Default starting APR for the active coverage-band borrow controller.
 pub const DEFAULT_BORROW_APR_NAD: u128 = 4 * NAD as u128 / 100;
 

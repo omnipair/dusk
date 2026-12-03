@@ -23199,6 +23199,16 @@ export type Dusk = {
       "value": "4320000"
     },
     {
+      "name": "juniorMinPermanentReceipts",
+      "docs": [
+        "Minimum permanent receipts of every junior generation. Genesis pads a small",
+        "creator seed with virtual permanent receipts up to it, and a rolled-over",
+        "generation's first entry must exceed it and locks that many to the seed."
+      ],
+      "type": "u64",
+      "value": "1000"
+    },
+    {
       "name": "leverageCollateralVaultSeedPrefix",
       "type": "bytes",
       "value": "[108, 101, 118, 101, 114, 97, 103, 101, 95, 99, 111, 108, 108, 97, 116, 101, 114, 97, 108]"

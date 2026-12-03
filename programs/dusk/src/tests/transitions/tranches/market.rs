@@ -108,13 +108,15 @@ fn collected_revenue_is_split_and_seed_keeps_its_own_earnings() {
     let senior = 80_000;
     let junior = 20_000;
     let old_seed = market.tranches.permanent_receipts;
+    let receipts = market.tranches.junior_receipt_supply;
     market.base_side.record_interest_credit_with_supply(10_000, 0, Default::default(), 0, senior + junior).unwrap();
     let fees = &market.base_side.fees;
     assert_eq!(fees.ledger.credited, 10_000);
     assert_eq!(fees.interest_growth_index_q64 * senior as u128 >> 64, 5_000);
-    assert_eq!(fees.junior.interest_growth_q64 * junior as u128 >> 64, 5_000);
+    // The per-receipt index rounds down once over the padded receipt supply.
+    assert!((4_999..=5_000).contains(&(fees.junior.interest_growth_q64 * receipts as u128 >> 64)));
     market.checkpoint_junior_seed().unwrap();
-    assert_eq!(market.base_side.fees.junior.seed_interest_amount, u128::from(5_000 * old_seed / junior));
+    assert_eq!(market.base_side.fees.junior.seed_interest_amount, u128::from(5_000 * old_seed / receipts));
     // An exit fee changes seed ownership only after its old income checkpoint.
     market.tranches.pay_seed_fee(100).unwrap();
     market.synchronize_tranche_income();
@@ -128,6 +130,7 @@ fn permanent_seed_reinvestment_does_not_mint_senior_claims() {
     let mut market = market();
     let senior_before = market.tranches.senior_reserve_shares(market.base_side.shares.srlp_supply).unwrap();
     let seed_before = market.tranches.permanent_receipts;
+    let receipts_before = market.tranches.junior_receipt_supply;
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
         // The seed's credited interest is paid from reserve cash into
         // swap-fee custody; no token moves and the curve does not change.
@@ -145,7 +148,10 @@ fn permanent_seed_reinvestment_does_not_mint_senior_claims() {
     let funded = market.compound_junior_seed().unwrap();
     assert_eq!(funded.srlp_amount, 1_000);
     assert_eq!(market.tranches.senior_reserve_shares(funded.srlp_supply).unwrap(), senior_before);
-    assert_eq!(market.tranches.permanent_receipts, seed_before + 1_000);
+    // Every receipt the reinvestment issues belongs to the permanent seed.
+    let issued = market.tranches.junior_receipt_supply - receipts_before;
+    assert!(issued > 0);
+    assert_eq!(market.tranches.permanent_receipts, seed_before + issued);
     assert_eq!(market.base_side.fees.swap_fee_custody_balance, 0);
     assert_eq!(market.base_side.reserves.cash_reserve, 21_000);
     market.assert_market_invariants().unwrap();

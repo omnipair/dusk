@@ -1,6 +1,7 @@
 use anchor_lang::prelude::*;
 
 use crate::{
+    constants::JUNIOR_MIN_PERMANENT_RECEIPTS,
     errors::ErrorCode,
     math::{mul_div_ceil_u128, mul_div_u128},
     state::TrancheCapital,
@@ -95,7 +96,54 @@ impl TrancheCapital {
     /// Shift an existing senior claim to junior without moving either asset.
     /// The instruction must burn exactly `reserve_shares` senior tokens and
     /// mint the returned number of current-generation junior tokens.
+    ///
+    /// The first holder entry of a rolled-over generation must bring more
+    /// than `JUNIOR_MIN_PERMANENT_RECEIPTS` reserve shares, and that many of
+    /// its receipts are locked to the permanent seed; the rest are returned.
+    /// A one-atom first mover therefore cannot own the generation's whole
+    /// income lane or price later entrants against a dust receipt supply.
     pub fn enter(&mut self, reserve_shares: u64, total_reserve_shares: u64) -> Result<u64> {
+        let first_entry = self.junior_receipt_supply == 0;
+        if !(first_entry && self.generation > 0) {
+            return self.issue(reserve_shares, total_reserve_shares);
+        }
+        let minimum = JUNIOR_MIN_PERMANENT_RECEIPTS;
+        require_gt!(reserve_shares, minimum, ErrorCode::InsufficientLiquidity);
+        let receipts = self.issue(reserve_shares, total_reserve_shares)?;
+        self.permanent_receipts = self
+            .permanent_receipts
+            .checked_add(minimum)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        Ok(receipts - minimum)
+    }
+
+    /// Issue receipts that all belong to the permanent seed (the genesis seed
+    /// and seed reinvestment). When this is a generation's first entry, the
+    /// supply is padded with virtual permanent receipts up to
+    /// `JUNIOR_MIN_PERMANENT_RECEIPTS`: no holder exists yet to dilute, and
+    /// later entrants then price against a supply compounding cannot make
+    /// coarse. Returns the receipts issued, padding included.
+    pub fn enter_permanent(&mut self, reserve_shares: u64, total_reserve_shares: u64) -> Result<u64> {
+        let first_entry = self.junior_receipt_supply == 0;
+        let receipts = self.issue(reserve_shares, total_reserve_shares)?;
+        let padding = if first_entry {
+            JUNIOR_MIN_PERMANENT_RECEIPTS.saturating_sub(receipts)
+        } else {
+            0
+        };
+        let issued = receipts.checked_add(padding).ok_or(ErrorCode::MarketMathOverflow)?;
+        self.junior_receipt_supply = self
+            .junior_receipt_supply
+            .checked_add(padding)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        self.permanent_receipts = self
+            .permanent_receipts
+            .checked_add(issued)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        Ok(issued)
+    }
+
+    fn issue(&mut self, reserve_shares: u64, total_reserve_shares: u64) -> Result<u64> {
         self.validate(total_reserve_shares)?;
         require!(reserve_shares > 0, ErrorCode::AmountZero);
         require_gte!(
@@ -138,8 +186,7 @@ impl TrancheCapital {
         );
         require!(creator_reserve_shares > 0, ErrorCode::AmountZero);
         let seed = creator_reserve_shares / 1_000 + u64::from(!creator_reserve_shares.is_multiple_of(1_000));
-        let receipts = self.enter(seed, total_reserve_shares)?;
-        self.permanent_receipts = receipts;
+        self.enter_permanent(seed, total_reserve_shares)?;
         Ok(seed)
     }
 

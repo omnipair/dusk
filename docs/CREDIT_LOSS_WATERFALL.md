@@ -39,6 +39,14 @@ The program redeems those shares through the normal reserve withdrawal formula.
 Both assets must have enough cash. The claimable amounts enter the old cohort's
 final swap-fee indexes before archival, preserving holders' pro-rata claims.
 
+Every generation keeps at least 1,000 permanent seed receipts
+(`JUNIOR_MIN_PERMANENT_RECEIPTS`). Genesis pads a smaller creator seed with
+virtual permanent receipts up to that minimum. After a rollover, the first
+holder entry must bring more than 1,000 senior shares; 1,000 of its receipts
+are locked to the permanent seed and the holder receives the rest. A one-atom
+first mover therefore cannot own a generation's whole income lane or leave
+later entrants pricing against a dust receipt supply.
+
 Borrower and leverage liquidations charge a fixed **300 bps** of net debt repaid, capped by recovered
 surplus so the charge cannot create additional bad debt. The existing protocol
 share is deducted once; all remaining underwriting revenue goes to junior.
