@@ -5028,6 +5028,12 @@ export type Dusk = {
           "writable": true
         },
         {
+          "name": "srlpTokenMetadata",
+          "docs": [
+            "Junior receipt metadata is derived from it, never from the caller."
+          ]
+        },
+        {
           "name": "sysvarInstructions",
           "address": "Sysvar1nstructions1111111111111111111111111"
         },
@@ -8385,6 +8391,12 @@ export type Dusk = {
         },
         {
           "name": "oldHlpMint"
+        },
+        {
+          "name": "oldTokenMetadata",
+          "docs": [
+            "The replacement receipt copies its name, symbol and URI."
+          ]
         },
         {
           "name": "newHlpMint",
@@ -16887,14 +16899,6 @@ export type Dusk = {
           {
             "name": "generation",
             "type": "u64"
-          },
-          {
-            "name": "metadata",
-            "type": {
-              "defined": {
-                "name": "initializeLpMetadataArgs"
-              }
-            }
           }
         ]
       }
@@ -21901,14 +21905,6 @@ export type Dusk = {
           {
             "name": "targetAsset",
             "type": "u8"
-          },
-          {
-            "name": "metadata",
-            "type": {
-              "defined": {
-                "name": "initializeLpMetadataArgs"
-              }
-            }
           }
         ]
       }

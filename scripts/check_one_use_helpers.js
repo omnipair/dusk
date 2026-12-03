@@ -435,6 +435,9 @@ const acceptedOneUseHelpers = new Map([
   // sessions, frozen hLP debt, EMA insolvency) tested without the Anchor
   // ConvertTranche accounts it guards.
   ["programs/dusk/src/transitions/tranches/market.rs", new Set(["junior_conversion_blocked"])],
+  // Junior receipt metadata derivation is a pure, length-bounded naming
+  // rule tested without the Metaplex accounts initialize_junior passes.
+  ["programs/dusk/src/instructions/market/initialization.rs", new Set(["junior_lp_metadata"])],
   // Pure event construction is tested without Anchor account fixtures; the
   // instruction helper emits the result through the shared self-CPI path.
   // Each accrual chunk and the vault netting step run in their own SBF frames

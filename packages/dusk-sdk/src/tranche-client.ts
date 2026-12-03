@@ -4,7 +4,6 @@ import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAd
 import { address, type AddressLike } from "./address.js";
 import { deriveJuniorMintAddress, deriveJuniorCohortAddress, deriveJuniorExitAddress, deriveYieldAccountAddress, deriveTokenMetadataAddress, TOKEN_METADATA_PROGRAM_ID } from "./constants.js";
 import { integerBN, type IntegerLike } from "./parameters.js";
-import { assertLpTokenMetadata, type LpTokenMetadataInput } from "./lp-naming.js";
 import { oracleComputeBudgetInstructions, oracleReadAccounts } from "./oracle.js";
 import { DuskWrite } from "./write.js";
 import { assertCurrentMarketLayout } from "./market-layout.js";
@@ -69,9 +68,10 @@ export class DuskTranches {
     };
   }
 
-  async initialize(params: { market: AddressLike; payer: AddressLike; metadata: LpTokenMetadataInput }) {
+  /** Junior receipt metadata is derived on-chain from the market's srLP
+   * metadata (name + " Junior", "j" + symbol, same URI). */
+  async initialize(params: { market: AddressLike; payer: AddressLike }) {
     const market = address(params.market), payer = address(params.payer);
-    assertLpTokenMetadata(params.metadata);
     const state = await this.marketState(market);
     const first = state.juniorMint.equals(PublicKey.default);
     const backing = BigInt(state.tranches.juniorReserveShares.toString());
@@ -84,10 +84,10 @@ export class DuskTranches {
     const cohort = deriveJuniorCohortAddress(market, juniorMint, this.program.programId)[0];
     const initialize = await this.write.instruction("initializeJunior", {
       generation: integerBN(generation, "generation"),
-      metadata: params.metadata,
     }, { accounts: {
       payer, market, juniorMint, cohort,
-      tokenMetadata: deriveTokenMetadataAddress(juniorMint)[0], sysvarInstructions: SYSVAR_INSTRUCTIONS_PUBKEY, tokenMetadataProgram: TOKEN_METADATA_PROGRAM_ID,
+      tokenMetadata: deriveTokenMetadataAddress(juniorMint)[0],
+      srlpTokenMetadata: deriveTokenMetadataAddress(state.srlpMint)[0], sysvarInstructions: SYSVAR_INSTRUCTIONS_PUBKEY, tokenMetadataProgram: TOKEN_METADATA_PROGRAM_ID,
       previousCohort: first ? null : deriveJuniorCohortAddress(market, state.juniorMint, this.program.programId)[0],
       token2022Program: TOKEN_2022_PROGRAM_ID, systemProgram: SystemProgram.programId,
     } });

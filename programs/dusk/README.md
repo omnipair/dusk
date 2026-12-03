@@ -53,6 +53,14 @@ Dusk exposes the current market instruction set:
 - `preview_market`, `preview_hlp_order_trigger`, `preview_hlp_deposit_capacity`, `preview_add_liquidity`, `preview_swap`, `preview_borrow_capacity`, `preview_borrow_position_capacity`, `preview_borrow_position`
 - Futarchy and revenue administration: `init_futarchy_authority`, `update_futarchy_authority`, `update_protocol_revenue`, `update_revenue_recipients`, `update_protocol_auction_config`, `update_protocol_auction_recipients`, `configure_protocol_auction`, `set_global_reduce_only`, `settle_protocol_auction`
 
+`initialize_junior` and `rotate_hlp_cohort` are permissionless, so neither
+takes receipt metadata from its caller. A new junior generation derives its
+Metaplex name, symbol and URI from the market's srLP record (the srLP name
+plus " Junior", a "j"-prefixed symbol, the same URI). A rotated hLP cohort
+copies the retiring receipt's record, and its replacement mint may carry
+only the transfer-hook extension, never embedded Token-2022 metadata. The
+operator can still edit current receipts' metadata with `update_lp_metadata`.
+
 `settle_protocol_auction` requires an explicit revenue `source` in addition to
 the `fee` or `buyback` lane. Both `swap` and `interest` sources sell from
 reserve-vault custody. Settlement books pending protocol interest first and

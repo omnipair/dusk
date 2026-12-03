@@ -5022,6 +5022,12 @@
           "writable": true
         },
         {
+          "name": "srlp_token_metadata",
+          "docs": [
+            "Junior receipt metadata is derived from it, never from the caller."
+          ]
+        },
+        {
           "name": "sysvar_instructions",
           "address": "Sysvar1nstructions1111111111111111111111111"
         },
@@ -8379,6 +8385,12 @@
         },
         {
           "name": "old_hlp_mint"
+        },
+        {
+          "name": "old_token_metadata",
+          "docs": [
+            "The replacement receipt copies its name, symbol and URI."
+          ]
         },
         {
           "name": "new_hlp_mint",
@@ -16881,14 +16893,6 @@
           {
             "name": "generation",
             "type": "u64"
-          },
-          {
-            "name": "metadata",
-            "type": {
-              "defined": {
-                "name": "InitializeLpMetadataArgs"
-              }
-            }
           }
         ]
       }
@@ -21895,14 +21899,6 @@
           {
             "name": "target_asset",
             "type": "u8"
-          },
-          {
-            "name": "metadata",
-            "type": {
-              "defined": {
-                "name": "InitializeLpMetadataArgs"
-              }
-            }
           }
         ]
       }

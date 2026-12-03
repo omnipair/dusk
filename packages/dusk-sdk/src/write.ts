@@ -1177,26 +1177,27 @@ export class DuskWrite {
     return this.hlpLiquidityAction("withdrawSingleSided", params, options);
   }
 
-  /** Begin a fresh hLP receipt cohort after the current vault has terminally closed. */
+  /** Begin a fresh hLP receipt cohort after the current vault has terminally
+   * closed. The new receipt copies the retiring receipt's name, symbol and
+   * URI; the replacement mint may carry only the transfer-hook extension. */
   rotateHlpCohortInstruction(params: {
     payer: AddressLike;
     market: AddressLike;
     oldHlpMint: AddressLike;
     newHlpMint: AddressLike;
     targetAsset: "base" | "quote";
-    metadata: { name: string; symbol: string; uri: string };
   }): Promise<TransactionInstruction> {
     const market = address(params.market);
     const oldHlpMint = address(params.oldHlpMint);
     const newHlpMint = address(params.newHlpMint);
     return this.instruction("rotateHlpCohort", {
       targetAsset: params.targetAsset === "base" ? 0 : 1,
-      metadata: params.metadata,
     }, {
       accounts: {
         payer: address(params.payer),
         market,
         oldHlpMint,
+        oldTokenMetadata: deriveTokenMetadataAddress(oldHlpMint)[0],
         newHlpMint,
         oldCohort: deriveHlpCohortAddress(market, oldHlpMint, this.program.programId)[0],
         newCohort: deriveHlpCohortAddress(market, newHlpMint, this.program.programId)[0],

@@ -1856,8 +1856,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(Buffer.from(svm.getAccount(f.market)!.data).equals(marketBefore)).to.equal(true);
     expect(Buffer.from(svm.getAccount(f.quoteHlpMint)!.data).equals(mintBefore)).to.equal(true);
     // The same instruction is usable for all current LP receipt kinds.
-    const junior = await new DuskTranches(createDuskProgram({ connection: connection as any })).initialize({ market: f.market, payer: payer.publicKey,
-      metadata: { name: "META/USDC jrLP", symbol: "jrME/US", uri: "https://example.invalid/junior.json" } });
+    const junior = await new DuskTranches(createDuskProgram({ connection: connection as any })).initialize({ market: f.market, payer: payer.publicKey });
     await connection.sendTransaction(junior.transaction, [payer]);
     for (const lpMint of [f.srlpMint, f.baseHlpMint, junior.juniorMint]) {
       await connection.sendTransaction(new Transaction().add(await write.updateLpMetadataInstruction({ ...params, lpMint })), [payer]);
@@ -1998,11 +1997,6 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     await connection.sendTransaction((await tranches.initialize({
       market: f.market,
       payer: payer.publicKey,
-      metadata: {
-        name: "Base/Quote jrLP",
-        symbol: "jrBA/QU",
-        uri: "https://example.invalid/junior.json",
-      },
     })).transaction, [payer]);
 
     const swapAccounts = [...hlpSwapAccounts(f), ...oracle.publish(f)];
@@ -2477,8 +2471,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const initial = await sdkProgram.account.market.fetch(f.market);
     const seniorBefore = (await getAccount(connection as any, f.ownerSrlpAccount, undefined, TOKEN_2022_PROGRAM_ID)).amount;
     expect(BigInt(initial.tranches.permanentReceipts.toString())).to.equal(141n);
-    const init = await tranches.initialize({ market: f.market, payer: payer.publicKey,
-      metadata: { name: "Base/Quote jrLP", symbol: "jrBA/QU", uri: "https://example.invalid/junior.json" } });
+    const init = await tranches.initialize({ market: f.market, payer: payer.publicKey });
     await connection.sendTransaction(init.transaction, [payer]);
     trackV2Instruction("initializeJunior", this.test?.title);
     const mint = await getMint(connection as any, init.juniorMint, undefined, TOKEN_2022_PROGRAM_ID);
@@ -2537,8 +2530,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const sdkProgram = createDuskProgram({ provider: program.provider });
     const tranches = new DuskTranches(sdkProgram);
     const owner = payer.publicKey;
-    const init = await tranches.initialize({ market: f.market, payer: owner,
-      metadata: { name: "Base/Quote jrLP", symbol: "jrBA/QU", uri: "https://example.invalid/junior.json" } });
+    const init = await tranches.initialize({ market: f.market, payer: owner });
     await connection.sendTransaction(init.transaction, [payer]);
     await connection.sendTransaction((await tranches.convert({ market: f.market, owner,
       action: { kind: "enter", seniorAmount: 20_000, minimumJunior: 20_000 } })).transaction, [payer]);
@@ -2606,8 +2598,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const sdkProgram = createDuskProgram({ provider: program.provider });
     const tranches = new DuskTranches(sdkProgram);
     const yields = new DuskYield(sdkProgram, payer.publicKey);
-    await connection.sendTransaction((await tranches.initialize({ market: f.market, payer: payer.publicKey,
-      metadata: { name: "Base/Quote jrLP", symbol: "jrBA/QU", uri: "https://example.invalid/junior.json" } })).transaction, [payer]);
+    await connection.sendTransaction((await tranches.initialize({ market: f.market, payer: payer.publicKey })).transaction, [payer]);
     for (const debtIsBase of [true, false]) {
       const positionId = Keypair.generate().publicKey;
       const borrowPosition = deriveBorrowPositionAddress(f.market, payer.publicKey, positionId)[0];
@@ -2683,8 +2674,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const f = await addBalancedLiquidity(247);
     const sdkProgram = createDuskProgram({ provider: program.provider });
     const tranches = new DuskTranches(sdkProgram);
-    const first = await tranches.initialize({ market: f.market, payer: payer.publicKey,
-      metadata: { name: "Base/Quote jrLP", symbol: "jrBA/QU", uri: "https://example.invalid/junior-0.json" } });
+    const first = await tranches.initialize({ market: f.market, payer: payer.publicKey });
     await connection.sendTransaction(first.transaction, [payer]);
     await connection.sendTransaction((await tranches.convert({ market: f.market, owner: payer.publicKey,
       action: { kind: "enter", seniorAmount: 20_000, minimumJunior: 20_000 } })).transaction, [payer]);
@@ -2716,8 +2706,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const data = Buffer.from(reserve.data);
     data.writeBigUInt64LE(data.readBigUInt64LE(64) - baseLoss, 64);
     svm.setAccount(f.baseReserveVault, { ...reserve, data: new Uint8Array(data) });
-    const second = await tranches.initialize({ market: f.market, payer: payer.publicKey,
-      metadata: { name: "Base/Quote jrLP", symbol: "jrBA/QU", uri: "https://example.invalid/junior-1.json" } });
+    const second = await tranches.initialize({ market: f.market, payer: payer.publicKey });
     expect(second.generation).to.equal(1n);
     expect(second.juniorMint.equals(first.juniorMint)).to.equal(false);
     await connection.sendTransaction(second.transaction, [payer]);
@@ -2810,8 +2799,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       minSrlp: 1, baseMint: 1_000_000_000_000n, quoteMint: 2_000_000_000_000n,
     });
     const tranches = new DuskTranches(createDuskProgram({ provider: program.provider }));
-    await connection.sendTransaction((await tranches.initialize({ market: fixture.market, payer: payer.publicKey,
-      metadata: { name: "Base/Quote jrLP", symbol: "jrBA/QU", uri: "https://example.invalid/junior.json" } })).transaction, [payer]);
+    await connection.sendTransaction((await tranches.initialize({ market: fixture.market, payer: payer.publicKey })).transaction, [payer]);
     const senior = (await getAccount(connection as any, fixture.ownerSrlpAccount, undefined, TOKEN_2022_PROGRAM_ID)).amount;
     await connection.sendTransaction((await tranches.convert({ market: fixture.market, owner: payer.publicKey,
       action: { kind: "enter", seniorAmount: senior / 4n, minimumJunior: 1n } })).transaction, [payer]);
@@ -7678,9 +7666,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const oldCohort = deriveHlpCohortAddress(fixture.market, fixture.baseHlpMint)[0];
     await connection.sendTransaction(await program.methods.rotateHlpCohort({
       targetAsset: 0,
-      metadata: { name: "Omnipair V2 (Dusk) Base hLP 2", symbol: "hLP", uri: "https://omnipair.fi/metadata/dusk/base-hlp-2.json" },
     }).accounts({
       payer: payer.publicKey, market: fixture.market, oldHlpMint: fixture.baseHlpMint,
+      oldTokenMetadata: deriveTokenMetadataAddress(fixture.baseHlpMint)[0],
       newHlpMint: freshMint, oldCohort, newCohort: deriveHlpCohortAddress(fixture.market, freshMint)[0],
       newTokenMetadata: deriveTokenMetadataAddress(freshMint)[0],
       sysvarInstructions: SYSVAR_INSTRUCTIONS_PUBKEY, token2022Program: TOKEN_2022_PROGRAM_ID,
@@ -12542,8 +12530,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         expect(short.juniorExitConfig.minimumNoticeSlots.toString()).to.equal("2500");
         expect(short.juniorExitConfig.maximumNoticeSlots.toString()).to.equal("2500");
         expect(short.juniorExitConfig.exerciseWindowSlots.toString()).to.equal("864000");
-        await send(await tranches.initialize({market: f.market, payer: owner,
-          metadata: {name: "Devnet notice test jrLP", symbol: "jrTest", uri: "https://example.invalid/junior.json"}}));
+        await send(await tranches.initialize({market: f.market, payer: owner }));
         await send(await tranches.convert({market: f.market, owner,
           action: {kind: "enter", seniorAmount: 20_000, minimumJunior: 20_000}}));
         if (seed === 252) {
@@ -13616,9 +13603,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const freshMint = await createHookedLpMint(f.market);
     await connection.sendTransaction(await program.methods.rotateHlpCohort({
       targetAsset: 0,
-      metadata: { name: "Omnipair V2 (Dusk) Base hLP 2", symbol: "hLP", uri: "https://omnipair.fi/metadata/dusk/base-hlp-2.json" },
     }).accounts({
       payer: payer.publicKey, market: f.market, oldHlpMint: f.baseHlpMint, newHlpMint: freshMint,
+      oldTokenMetadata: deriveTokenMetadataAddress(f.baseHlpMint)[0],
       oldCohort: deriveHlpCohortAddress(f.market, f.baseHlpMint)[0],
       newCohort: deriveHlpCohortAddress(f.market, freshMint)[0], newTokenMetadata: deriveTokenMetadataAddress(freshMint)[0],
       sysvarInstructions: SYSVAR_INSTRUCTIONS_PUBKEY, token2022Program: TOKEN_2022_PROGRAM_ID,
