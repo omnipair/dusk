@@ -54,7 +54,7 @@ pub(crate) struct IntegratedCurveState {
     pub ordinary_base_book_offset: i128,
     pub ordinary_quote_book_offset: i128,
     /// Compounded revenue changes junior common units, never senior wallet units.
-    pub junior_compound: Option<(u64, u64, u8, u16)>,
+    pub junior_compound: Option<(u64, u64, u8, u16, u64)>,
     /// Rebuild income remains seed-only custody until the wiped cohort is archived.
     pub junior_seed_compound: u64,
     pub base_atom_nad: u128,

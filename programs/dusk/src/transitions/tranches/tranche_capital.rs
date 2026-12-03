@@ -25,6 +25,7 @@ impl AnchorSerialize for TrancheCapital {
             bytes[i * 8..i * 8 + 8].copy_from_slice(&value.to_le_bytes());
         }
         bytes[40..56].copy_from_slice(&self.overburned_loss_value.to_le_bytes());
+        bytes[56..64].copy_from_slice(&self.junior_compound_carry_q64.to_le_bytes());
         writer.write_all(&bytes)
     }
 }
@@ -42,6 +43,7 @@ impl AnchorDeserialize for TrancheCapital {
             queued_receipts: field(3),
             generation: field(4),
             overburned_loss_value: u128::from_le_bytes(bytes[40..56].try_into().expect("fixed-width field")),
+            junior_compound_carry_q64: u64::from_le_bytes(bytes[56..64].try_into().expect("fixed-width field")),
         })
     }
 }

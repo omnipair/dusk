@@ -6228,6 +6228,16 @@
               "so partitioning one loss into many events cannot over-burn junior."
             ],
             "type": "u128"
+          },
+          {
+            "name": "junior_compound_carry_q64",
+            "docs": [
+              "Fraction of one reserve share (Q64) that compounded swap fees owe",
+              "junior beyond `junior_reserve_shares`. Compounding floors junior's",
+              "whole shares and settles the carry once it crosses a share, so how a",
+              "fee stream is split across swaps cannot move senior principal."
+            ],
+            "type": "u64"
           }
         ]
       }

@@ -225,6 +225,11 @@ pub struct TrancheCapital {
     /// loss burns exceeded the losses they covered. It offsets later losses
     /// so partitioning one loss into many events cannot over-burn junior.
     pub overburned_loss_value: u128,
+    /// Fraction of one reserve share (Q64) that compounded swap fees owe
+    /// junior beyond `junior_reserve_shares`. Compounding floors junior's
+    /// whole shares and settles the carry once it crosses a share, so how a
+    /// fee stream is split across swaps cannot move senior principal.
+    pub junior_compound_carry_q64: u64,
 }
 
 /// Carry sub-basis-point atoms across credits so splitting a payment into many

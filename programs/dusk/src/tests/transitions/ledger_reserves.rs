@@ -120,7 +120,7 @@ fn v1_style_reserve_for_liquidity(reserve: u128, srlp_supply: u64, srlp_amount: 
 }
 
 #[test]
-fn dust_compounded_swaps_cannot_floor_away_junior_reserve_shares() {
+fn dust_compounded_swaps_neither_floor_away_nor_round_up_junior_shares() {
     use crate::transitions::{amm::SwapRequest, liquidity::SwapCashPolicy, LeverageSwapFeeCredit};
     let mut market = empty_market();
     market.config.swap_fee_bps = 30;
@@ -130,8 +130,9 @@ fn dust_compounded_swaps_cannot_floor_away_junior_reserve_shares() {
     let seed = market.tranches.junior_reserve_shares;
     assert_eq!(seed, 1_414);
     // Each swap compounds a fee of about one atom. Junior's share of most of
-    // them rounds to zero; flooring its share count used to strip one whole
-    // reserve share per swap and reached zero after 1,766 swaps.
+    // them rounds to zero; flooring its share count without a carry used to
+    // strip one whole reserve share per swap and reached zero after 1,766
+    // swaps.
     for i in 0..2_000_u64 {
         let asset = if i % 2 == 0 { MarketAsset::Base } else { MarketAsset::Quote };
         let before = market.tranches.junior_reserve_shares;
@@ -161,9 +162,15 @@ fn dust_compounded_swaps_cannot_floor_away_junior_reserve_shares() {
             )
             .unwrap();
         market.assert_market_invariants().unwrap();
-        assert!(market.tranches.junior_reserve_shares >= before);
+        // Whole shares are floored and the fraction is carried, so a swap
+        // can leave junior at most one share below its previous count.
+        assert!(market.tranches.junior_reserve_shares + 1 >= before);
     }
     assert!(market.tranches.junior_reserve_shares >= seed);
+    // A per-swap ceiling settled a share on almost every dust swap and
+    // reached 2,214 shares here, moving senior principal to junior (DUSK-017).
+    // The carry settles only the fractions that accumulate (1,826 shares).
+    assert!(market.tranches.junior_reserve_shares < seed + 500);
     assert_eq!(market.tranches.junior_receipt_supply, seed);
 }
 

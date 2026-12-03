@@ -144,7 +144,7 @@ impl Default for HlpRebalanceReceipt {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ConcentratedHlpTransition {
     frozen_hlp_mask: u8,
-    junior_compound: Option<(u64, u64, u8, u16)>,
+    junior_compound: Option<(u64, u64, u8, u16, u64)>,
     junior_seed_compound: u64,
     expected_curve_revision: u64,
     expected_srlp_supply: u64,
@@ -1018,7 +1018,7 @@ pub(crate) fn prepare_concentrated_hlp_transition_from_end(
     // derived ordinary tranche can lose a few reserve atoms.
     let endpoint = integrated::materialized_hlp_endpoint(end)?;
     let (book_base, book_quote) = end.book_ordinary()?;
-    let static_supply = if let Some((old, new, _, _)) = end.junior_compound {
+    let static_supply = if let Some((old, new, _, _, _)) = end.junior_compound {
         require_eq!(market.tranches.junior_reserve_shares, old, ErrorCode::BrokenInvariant);
         static_supply
             .checked_sub(old)
@@ -1463,9 +1463,10 @@ impl ConcentratedHlpTransition {
             ErrorCode::BrokenInvariant
         );
 
-        if let Some((old, new, asset, carry)) = self.junior_compound {
+        if let Some((old, new, asset, carry, compound_carry_q64)) = self.junior_compound {
             require_eq!(market.tranches.junior_reserve_shares, old, ErrorCode::BrokenInvariant);
             market.tranches.junior_reserve_shares = new;
+            market.tranches.junior_compound_carry_q64 = compound_carry_q64;
             let side = market.side_mut(MarketAsset::try_from_code(asset)?);
             side.fees.junior.carry.swap_remainder_bps = carry;
             let seed = self.junior_seed_compound;
