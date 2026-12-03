@@ -120,12 +120,6 @@ impl<'info> BeforeLeverageOrder<'info> {
             ),
             _ => return err!(LeverageDelegateError::InvalidOrder),
         }
-        // These three payout accounts must remain distinct.
-        require_keys_neq!(
-            ctx.accounts.owner_token_account.key(),
-            ctx.accounts.fee_recipient.key(),
-            LeverageDelegateError::InvalidTokenAccount
-        );
         require_keys_neq!(
             ctx.accounts.owner_token_account.key(),
             ctx.accounts.executor_token_account.key(),

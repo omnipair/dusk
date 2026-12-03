@@ -114,6 +114,18 @@ test("cancelOrderInstruction encodes the same bytes as before, however the order
   await assert.rejects(orders.cancelOrderInstruction({ owner, orderId: 9n }), /needs `order`, or `leveragePosition`/);
 });
 
+test("yield settlement requires the owner's signature only when requested", async () => {
+  const instruction = program.idl.instructions.find((ix) => ix.name === "settleHlpOrderYield");
+  const accounts = Object.fromEntries(instruction.accounts.map((account, i) => [account.name, key(i + 10)]));
+  accounts.owner = owner;
+  const args = { orderId: 1n };
+  const ordinary = await orders.instruction("settleHlpOrderYield", args, { accounts });
+  const authorized = await orders.instruction("settleHlpOrderYield", args, { accounts, authorizeYieldSettlement: true });
+  assert.equal(ordinary.keys.some((meta) => meta.pubkey.equals(owner) && meta.isSigner), false);
+  assert.deepEqual(authorized.keys.slice(0, -1), ordinary.keys);
+  assert.deepEqual(authorized.keys.at(-1), { pubkey: owner, isSigner: true, isWritable: false });
+});
+
 const entryArgs = {
   orderId: 11n,
   positionId,

@@ -716,14 +716,17 @@ impl Market {
         target_asset: MarketAsset,
         target_claim: u64,
         borrowed_claim: u64,
-        current_slot: u64,
+        observation_slot: Option<u64>,
     ) -> Result<u64> {
         let borrowed_asset = target_asset.opposite();
         // Refresh the stored observation to the current slot without persisting
         // it. Terminal eligibility and the EMA execution quote must see the
         // same time-adjusted symmetric EMA; otherwise an old snapshot can keep
         // a recovered vault liquidatable (or delay a newly insolvent close).
-        let risk = self.current_risk_at_slot(current_slot)?;
+        let risk = match observation_slot {
+            Some(slot) => self.current_risk_at_slot(slot)?,
+            None => self.risk,
+        };
         let ema = match target_asset {
             MarketAsset::Base => risk.base_price_ema_nad,
             MarketAsset::Quote => risk.quote_price_ema_nad,
@@ -758,7 +761,7 @@ impl Market {
     pub(crate) fn hlp_terminal_marks(
         &self,
         target_asset: MarketAsset,
-        current_slot: u64,
+        observation_slot: Option<u64>,
     ) -> Result<(u64, u64, u64, u64)> {
         let vault = match target_asset {
             MarketAsset::Base => self.base_hlp_vault,
@@ -768,7 +771,7 @@ impl Market {
         let borrowed_asset = target_asset.opposite();
         let borrowed_claim = hlp_full_underlying_amount(self, target_asset, borrowed_asset)?;
         let value =
-            self.hlp_ema_collateral_value_in_borrowed(target_asset, target_claim, borrowed_claim, current_slot)?;
+            self.hlp_ema_collateral_value_in_borrowed(target_asset, target_claim, borrowed_claim, observation_slot)?;
         let debt = u64::try_from(Debt::shares_to_debt(
             vault.debt_shares,
             self.debt.borrow_index(borrowed_asset),
@@ -791,7 +794,7 @@ impl Market {
             if self.hlp_frozen(target) || vault.hlp_supply == 0 || vault.srlp_shares == 0 || vault.debt_shares == 0 {
                 continue;
             }
-            let (_, _, value, debt) = self.hlp_terminal_marks(target, current_slot)?;
+            let (_, _, value, debt) = self.hlp_terminal_marks(target, Some(current_slot))?;
             if debt >= value {
                 self.amm.frozen_hlp_mask |= bit;
             }
@@ -833,7 +836,7 @@ impl Market {
         require_eq!(supply, self.quote_side.shares.srlp_supply, ErrorCode::BrokenInvariant);
         require!(supply > 0, ErrorCode::SupplyUnderflow);
         let (target_claim, borrowed_claim, eligibility_value_in_borrowed, debt) =
-            self.hlp_terminal_marks(target_asset, current_slot)?;
+            self.hlp_terminal_marks(target_asset, Some(current_slot))?;
         require!(
             wind_down || debt >= eligibility_value_in_borrowed,
             ErrorCode::HlpNotLiquidatable

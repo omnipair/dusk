@@ -307,6 +307,22 @@ impl ExecuteOperatorChange<'_> {
             market.assert_parameter_execution_utilization()?;
             market.assert_market_health_with_fees(collateral_fees)?;
         }
+        if proposal
+            .updates
+            .iter()
+            .any(|update| matches!(update, MarketParameterUpdate::Concentration { .. }))
+        {
+            market.amm.concentration_ramp.collateral_fee_haircut_bps = [
+                crate::instructions::ramp_fallback_haircut(
+                    &ctx.accounts.base_mint,
+                    collateral_fees.base.haircut_bps(),
+                )?,
+                crate::instructions::ramp_fallback_haircut(
+                    &ctx.accounts.quote_mint,
+                    collateral_fees.quote.haircut_bps(),
+                )?,
+            ];
+        }
         if recipient != market.operator.revenue_recipient {
             let archive = ctx
                 .accounts

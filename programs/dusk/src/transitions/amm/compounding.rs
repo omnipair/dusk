@@ -101,8 +101,20 @@ impl Market {
                 if static_senior == 0 || self.tranches.junior_reserve_shares == 0 || capitalized_fee == 0 {
                     (static_supply, carry_q64)
                 } else {
-                    let senior_value = mul_div_u128(before, static_senior as u128, static_supply as u128)?
-                        .checked_add(mul_div_u128(senior_fee_value, static_senior as u128, senior as u128)?)
+                    // Preserve sub-atom senior value before dividing. Flooring it to
+                    // whole numeraire atoms on each swap also biases junior's price.
+                    let precision = before
+                        .max(after)
+                        .max(senior_fee_value)
+                        .leading_zeros()
+                        .saturating_sub(1)
+                        .min(64);
+                    let senior_value = mul_div_u128(before << precision, static_senior as u128, static_supply as u128)?
+                        .checked_add(mul_div_u128(
+                            senior_fee_value << precision,
+                            static_senior as u128,
+                            senior as u128,
+                        )?)
                         .ok_or(ErrorCode::MarketMathOverflow)?;
                     // Senior keeps its share count, so the rounding of the new
                     // static supply falls entirely on junior. Neither rounding
@@ -110,7 +122,7 @@ impl Market {
                     // move senior principal to junior, and a bare floor strips
                     // junior a share per swap. Floor the whole shares and carry
                     // the Q64 fraction, settling a share once it accumulates.
-                    let exact_q64 = mul_div_u128(u128::from(static_senior) << 64, after, senior_value)?;
+                    let exact_q64 = mul_div_u128(u128::from(static_senior) << 64, after << precision, senior_value)?;
                     let carried = u128::from(exact_q64 as u64) + u128::from(carry_q64);
                     let whole = (exact_q64 >> 64)
                         .checked_add(carried >> 64)

@@ -113,6 +113,11 @@ survives the last external LP exit and subsequent AMM reinitialization. When the
 applied shape reaches the end of the schedule, the ramp installs the exact
 announced target and becomes inactive.
 
+A swap and its preview read both mints and check the step against the higher
+of each mint’s current and announced transfer fees. A step without the mints
+uses the fee bounds recorded at approval. For a mint whose transfer-fee
+authority can still change the schedule, that bound is 100%.
+
 The timelock gives notice, not guaranteed immediate cash. Senior and hLP exits
 still need available liquidity; junior exits also require their normal notice
 and exercise window. Configuration execution checks live utilization and

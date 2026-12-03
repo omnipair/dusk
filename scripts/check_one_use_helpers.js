@@ -434,7 +434,6 @@ const acceptedOneUseHelpers = new Map([
   // The junior-conversion gate is one authenticated predicate (flash
   // sessions, frozen hLP debt, EMA insolvency) tested without the Anchor
   // ConvertTranche accounts it guards.
-  ["programs/dusk/src/transitions/tranches/market.rs", new Set(["junior_conversion_blocked"])],
   // Junior receipt metadata derivation is a pure, length-bounded naming
   // rule tested without the Metaplex accounts initialize_junior passes.
   ["programs/dusk/src/instructions/market/initialization.rs", new Set(["junior_lp_metadata"])],

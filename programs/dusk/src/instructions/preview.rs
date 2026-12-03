@@ -759,6 +759,12 @@ impl<'info> PreviewSwap<'info> {
         // the in-memory simulation. Reusing its already-deserialized storage
         // avoids allocating a second full Market solely for preview.
         let quote_market: &mut Market = &mut ctx.accounts.market;
+        crate::instructions::bind_ramp_fee_haircuts(
+            quote_market,
+            &ctx.accounts.asset_in_mint,
+            &ctx.accounts.asset_out_mint,
+            clock.epoch,
+        )?;
         let asset_in = quote_market.asset_for_mint(ctx.accounts.asset_in_mint.key())?;
         let asset_out = quote_market.asset_for_mint(ctx.accounts.asset_out_mint.key())?;
         require!(asset_out == asset_in.opposite(), ErrorCode::InvalidMint);

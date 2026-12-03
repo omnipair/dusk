@@ -58,6 +58,9 @@ pub struct LeveragePosition {
     pub active_liquidation_session: Pubkey,
     pub close_approval: CloseApprovalQuote,
     pub bump: u8,
+    /// Fractional opening basis retained across proportional collateral debits.
+    pub margin_remainder_q64: u64,
+    pub notional_remainder_q64: u64,
 }
 
 impl LeveragePosition {
@@ -91,6 +94,8 @@ impl LeveragePosition {
         self.margin_terms = LeverageMarginTerms::default();
         self.margin_amount = margin_amount;
         self.open_notional = open_notional;
+        self.margin_remainder_q64 = 0;
+        self.notional_remainder_q64 = 0;
         self.debt_principal = debt_principal as u128;
         self.debt_shares = debt_shares;
         self.multiplier_bps = multiplier_bps;
@@ -182,17 +187,13 @@ impl LeveragePosition {
         if before == 0 {
             return Ok(());
         }
-        let held = |opening: u64| -> Result<u64> {
-            u64::try_from(
-                u128::from(opening)
-                    .checked_mul(u128::from(self.collateral_amount))
-                    .ok_or(ErrorCode::MarketMathOverflow)?
-                    / u128::from(before),
-            )
-            .map_err(|_| ErrorCode::MarketMathOverflow.into())
+        let held = |whole: u64, fraction: u64| -> Result<(u64, u64)> {
+            let basis = (u128::from(whole) << 64) | u128::from(fraction);
+            let remaining = crate::math::mul_div_u128(basis, u128::from(self.collateral_amount), u128::from(before))?;
+            Ok(((remaining >> 64) as u64, remaining as u64))
         };
-        self.margin_amount = held(self.margin_amount)?;
-        self.open_notional = held(self.open_notional)?;
+        (self.margin_amount, self.margin_remainder_q64) = held(self.margin_amount, self.margin_remainder_q64)?;
+        (self.open_notional, self.notional_remainder_q64) = held(self.open_notional, self.notional_remainder_q64)?;
         Ok(())
     }
 }

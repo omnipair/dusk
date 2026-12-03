@@ -592,13 +592,17 @@ fn saturation_allows_partial_repayment_then_resumes_only_future_interest() {
 #[test]
 fn new_debt_stops_at_a_quarter_of_the_bucket_domain() {
     use crate::transitions::lending::accrual::DEBT_BUCKET_ADMISSION_LIMIT;
-    let market = numeric_limit_market();
-    for (fixed, isolated, ok) in [
-        (DEBT_BUCKET_ADMISSION_LIMIT, 0, true),
-        (0, DEBT_BUCKET_ADMISSION_LIMIT, true),
-        (DEBT_BUCKET_ADMISSION_LIMIT + 1, 0, false),
-        (0, DEBT_BUCKET_ADMISSION_LIMIT + 1, false),
+    let mut market = numeric_limit_market();
+    let limit = DEBT_BUCKET_ADMISSION_LIMIT;
+    for (fixed, isolated, funding, ok) in [
+        (limit, 0, 0, true),
+        (0, limit, 0, true),
+        (0, 0, limit, true),
+        (limit + 1, 0, 0, false),
+        (0, limit + 1, 0, false),
+        (0, 0, limit + 1, false),
     ] {
+        market.quote_hlp_vault.debt_shares = u128::from(funding);
         let mut projected = market.debt;
         projected.base_borrow_index_nad = NAD as u128;
         projected.fixed_base_shares = u128::from(fixed);

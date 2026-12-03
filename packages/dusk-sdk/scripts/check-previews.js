@@ -202,9 +202,15 @@ test("hung preview simulations can time out or abort without accepting a late re
 });
 
 test("order fees use 10 bps, round up, and reject non-u64 values", async () => {
-  const { calculateOrderProtocolFee, ORDER_PROTOCOL_FEE_BPS, orderProtocolFeeAccounts } = await import("../dist/delegate.js");
+  const { calculateOrderProtocolFee, entryOrderProtocolFeeDeposit, ORDER_PROTOCOL_FEE_BPS, orderProtocolFeeAccounts } = await import("../dist/delegate.js");
   const { getAssociatedTokenAddressSync, TOKEN_2022_PROGRAM_ID } = await import("@solana/spl-token");
   assert.equal(ORDER_PROTOCOL_FEE_BPS, 10n);
+  assert.equal(entryOrderProtocolFeeDeposit(1000, 20000), 2n);
+  const notice = { effective: { transferFeeBasisPoints: 1000, maximumFee: 50n, epoch: 0n } };
+  assert.equal(entryOrderProtocolFeeDeposit(1000, 20000, notice), 4n);
+  const pending = { transferFeeBasisPoints: 5000, maximumFee: 50n, epoch: 2n };
+  assert.equal(entryOrderProtocolFeeDeposit(1000, 20000, { ...notice, pending }), 5n);
+  assert.throws(() => entryOrderProtocolFeeDeposit(-1000, -20000), /marginAmount must be an unsigned 64-bit integer/);
   assert.equal(calculateOrderProtocolFee(0), 0n);
   assert.equal(calculateOrderProtocolFee(1), 1n);
   assert.equal(calculateOrderProtocolFee(1_001), 2n);

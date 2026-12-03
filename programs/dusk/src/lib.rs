@@ -87,7 +87,11 @@ macro_rules! ledger_checked {
             let $ctx = Context::new(program_id, &mut *accounts, remaining_accounts, bumps);
             $handler?;
         }
-        accounts.$($market).+.assert_interest_ledgers()
+        let market = &mut accounts.$($market).+;
+        if market.tranches.queued_receipts > 0 || market.tranches.restricted_since != 0 {
+            market.sync_junior_restriction(Clock::get()?.slot)?;
+        }
+        market.assert_interest_ledgers()
     }};
 }
 

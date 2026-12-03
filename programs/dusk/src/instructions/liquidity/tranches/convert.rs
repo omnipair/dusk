@@ -217,10 +217,10 @@ impl<'info> ConvertTranche<'info> {
             TrancheAction::ConvertExit { minimum_senior } => {
                 // A pending hLP loss blocks conversion, so a holder cannot
                 // take senior receipts ahead of its write-off. The exercise
-                // window does not run during recorded frozen-vault time since
+                // window does not run during recorded loss restrictions since
                 // the request; it can exceed the slots since ready_at only by
                 // restriction during notice, so it is capped there.
-                let blocked = a.market.junior_conversion_blocked(slot)?;
+                let blocked = a.market.junior_conversion_blocked(Some(slot))?;
                 let ticket = a.exit.ticket;
                 let restricted = a
                     .market
@@ -259,6 +259,7 @@ impl<'info> ConvertTranche<'info> {
                 receipt.junior_amount = junior_amount;
             }
         }
+        a.market.sync_junior_restriction(slot)?;
         let next_exit_receipts = a.exit.ticket.receipts;
         a.junior_base_yield.escrow_balance = a
             .junior_base_yield

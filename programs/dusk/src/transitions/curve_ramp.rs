@@ -32,6 +32,13 @@ impl Market {
         let risk_revision = self.risk_revision;
         let observation = self.last_marginal_observation_nad;
         let last_update_slot = self.last_update_slot;
+        // A live mint pair supplies current admission fees. Other instructions
+        // use a bound that remains valid even if a mutable fee changes.
+        let [base_bps, quote_bps] = self
+            .oracle
+            .runtime
+            .ramp_fee_haircuts
+            .unwrap_or(ramp.collateral_fee_haircut_bps);
         let attempt: Result<ConcentratedCurveParameters> = (|| {
             self.assert_parameter_execution_utilization()?;
             let funded_before = self.funded_reserve_value()?;
@@ -46,9 +53,6 @@ impl Market {
                 self.funded_reserve_value()? >= funded_before,
                 ErrorCode::OperatorPolicyExceeded
             );
-            // Judge health on collateral discounted by the fee haircuts read
-            // when governance approved the ramp.
-            let [base_bps, quote_bps] = ramp.collateral_fee_haircut_bps;
             self.assert_market_health_with_fees(crate::transitions::LendingCollateralFees {
                 base: crate::transitions::LeverageCollateralFee::from_haircut_bps(base_bps),
                 quote: crate::transitions::LeverageCollateralFee::from_haircut_bps(quote_bps),

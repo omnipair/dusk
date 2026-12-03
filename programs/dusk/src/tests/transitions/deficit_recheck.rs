@@ -425,7 +425,7 @@ fn frozen_hlp_debt_blocks_junior_conversion_and_pauses_the_window() {
     market.deposit_single_sided(MarketAsset::Base, 20_000 * UNIT, 1).unwrap();
     market.update_at_slot(2).unwrap();
     assert!(market.base_hlp_vault.debt_shares > 0);
-    assert!(!market.junior_conversion_blocked(2).unwrap());
+    assert!(!market.junior_conversion_blocked(Some(2)).unwrap());
 
     // A ticket is requested at slot 10; its window is [ready_at, expires_at).
     let config = crate::state::JuniorExitConfig {
@@ -442,10 +442,10 @@ fn frozen_hlp_debt_blocks_junior_conversion_and_pauses_the_window() {
 
     // The vault freezes at slot 120 and is closed at slot 200.
     market.amm.frozen_hlp_mask |= 1;
-    assert!(market.junior_conversion_blocked(120).unwrap());
+    assert!(market.junior_conversion_blocked(Some(120)).unwrap());
     market.sync_junior_restriction(120).unwrap();
     assert_eq!(market.tranches.restricted_slots_at(150).unwrap(), 30);
-    let blocked = market.junior_conversion_blocked(150).unwrap();
+    let blocked = market.junior_conversion_blocked(Some(150)).unwrap();
     assert!(ticket.convert(&mut market.tranches.clone(), 150, 0, blocked).is_err());
     market.amm.frozen_hlp_mask &= !1;
     market.sync_junior_restriction(200).unwrap();
@@ -456,9 +456,31 @@ fn frozen_hlp_debt_blocks_junior_conversion_and_pauses_the_window() {
     let restricted = |slot: u64, t: &crate::state::JuniorExitTicket, m: &Market| {
         (m.tranches.restricted_slots_at(slot).unwrap() - t.restricted_slots_at_request).min(slot - t.ready_at)
     };
-    assert!(!market.junior_conversion_blocked(210).unwrap());
+    assert!(!market.junior_conversion_blocked(Some(210)).unwrap());
     let mut late = ticket;
     assert!(late.convert(&mut market.tranches.clone(), 240, restricted(240, &ticket, &market), false).is_err());
     let credit = restricted(210, &ticket, &market);
     assert!(late.convert(&mut market.tranches, 210, credit, false).unwrap() > 0);
+}
+
+#[test]
+fn queued_exit_pauses_on_recorded_insolvency_before_a_freeze() {
+    let mut market = amm_market(2_000, 0);
+    market.deposit_single_sided(MarketAsset::Base, 20_000 * UNIT, 1).unwrap();
+    market.update_at_slot(2).unwrap();
+    let supply = market.base_side.shares.srlp_supply;
+    let receipts = market.tranches.enter(supply / 20, supply).unwrap() / 2;
+    let config = crate::state::JuniorExitConfig {
+        minimum_notice_slots: 10, maximum_notice_slots: 10, exercise_window_slots: 50,
+    };
+    crate::state::JuniorExitTicket::default().request(&mut market.tranches, &config, receipts, 10).unwrap();
+    let index = market.debt.quote_borrow_index_nad;
+    market.debt.quote_borrow_index_nad = index * 2;
+    market.risk.base_price_ema_nad = NAD / 10;
+    assert!(!market.hlp_frozen(MarketAsset::Base));
+    market.sync_junior_restriction(30).unwrap();
+    assert_eq!(market.tranches.restricted_slots_at(45).unwrap(), 15);
+    market.risk.base_price_ema_nad = 4 * NAD;
+    market.sync_junior_restriction(50).unwrap();
+    assert_eq!(market.tranches.restricted_slots_at(80).unwrap(), 20);
 }

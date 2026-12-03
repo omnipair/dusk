@@ -3361,9 +3361,9 @@ export type LeverageDelegate = {
           {
             "name": "collateralFeeHaircutBps",
             "docs": [
-              "Base and quote collateral transfer-fee haircuts (bps, the worse of the",
-              "effective and announced fee) read when the ramp was approved. Each",
-              "step checks market health on contributions discounted by them."
+              "Base and quote fee bounds for steps without mint accounts. A mutable",
+              "schedule uses 10,000 bps. An immutable schedule uses the greater of",
+              "its effective and announced fees at approval."
             ],
             "type": {
               "array": [
@@ -4945,6 +4945,17 @@ export type LeverageDelegate = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "marginRemainderQ64",
+            "docs": [
+              "Fractional opening basis retained across proportional collateral debits."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "notionalRemainderQ64",
+            "type": "u64"
           }
         ]
       }
@@ -6275,8 +6286,8 @@ export type LeverageDelegate = {
           {
             "name": "restrictedSlots",
             "docs": [
-              "Slots, summed over closed intervals, during which an hLP vault was",
-              "frozen with outstanding funding debt. Junior exit conversion is",
+              "Slots, summed over closed intervals, during which a pending hLP loss",
+              "restricted queued junior exits. Junior exit conversion is",
               "blocked then, and a ticket's exercise window does not run."
             ],
             "type": "u64"

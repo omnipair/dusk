@@ -229,6 +229,7 @@ impl<'info> ExecuteHlpOrder<'info> {
             MarketAsset::Base => ctx.accounts.base_mint.decimals,
             MarketAsset::Quote => ctx.accounts.quote_mint.decimals,
         };
+        ctx.accounts.executor_target_account.reload()?;
         let executor_balance_before = ctx.accounts.executor_target_account.amount;
         if incentive_debit > 0 {
             transfer_checked(
@@ -263,6 +264,7 @@ impl<'info> ExecuteHlpOrder<'info> {
         // withdrawal plus anything the account held before it.
         ctx.accounts.custody_target_account.reload()?;
         let owner_transfer = ctx.accounts.custody_target_account.amount;
+        ctx.accounts.owner_target_account.reload()?;
         let owner_balance_before = ctx.accounts.owner_target_account.amount;
         if owner_transfer > 0 {
             transfer_checked(

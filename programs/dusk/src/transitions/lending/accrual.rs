@@ -19,7 +19,15 @@ impl Market {
             MarketAsset::Quote => (projected.fixed_quote_debt()?, projected.isolated_debt(asset)?),
         };
         let limit = u128::from(DEBT_BUCKET_ADMISSION_LIMIT);
-        require!(fixed <= limit && isolated <= limit, ErrorCode::DebtMathOverflow);
+        let funding_shares = match asset {
+            MarketAsset::Base => self.quote_hlp_vault.debt_shares,
+            MarketAsset::Quote => self.base_hlp_vault.debt_shares,
+        };
+        let funding = Debt::shares_to_debt(funding_shares, projected.borrow_index(asset))?;
+        require!(
+            fixed <= limit && isolated <= limit && funding <= limit,
+            ErrorCode::DebtMathOverflow
+        );
         Ok(())
     }
 

@@ -408,7 +408,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     await resetFutarchyDefaults();
   });
 
-  async function seedFutarchyAuthority() {
+  async function seedFutarchyAuthority(treasury = Keypair.generate().publicKey) {
     const [authority, bump] = deriveFutarchyAuthorityAddress();
     futarchyAuthority = authority;
     const auctionRecipients = {
@@ -425,7 +425,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       version: 1,
       authority: payer.publicKey,
       recipients: {
-        futarchy_treasury: Keypair.generate().publicKey,
+        futarchy_treasury: treasury,
         buybacks_vault: payer.publicKey,
         team_treasury: teamTreasury,
       },
@@ -4029,8 +4029,19 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(preview.principalNavPerTokenNad.toNumber()).to.be.greaterThan(0);
   });
 
-  it("lets the designated recipient harvest hLP order yield, and nobody else", async function () {
-    const fixture = await addBalancedLiquidity(123);
+  for (const feeExtension of [false, true]) {
+    it(`checks the hLP order recipient and settlement signature (fee extension: ${feeExtension})`, async function () {
+      await checkOrderYieldSettlement.call(this, feeExtension);
+    });
+  }
+
+  async function checkOrderYieldSettlement(this: Mocha.Context, feeExtension: boolean) {
+    const assetProgram = feeExtension ? TOKEN_2022_PROGRAM_ID : TOKEN_PROGRAM_ID;
+    const mints = feeExtension ? {
+      base: await createTransferFeeMint(payer.publicKey, 6, 0),
+      quote: await createTransferFeeMint(payer.publicKey, 6, 0),
+    } : undefined;
+    const fixture = await addBalancedLiquidity(123, marketConfig(), undefined, 6, assetProgram, mints);
     const hedge = await openBaseHedge(fixture, 10_000);
     await initializeLpTransferHook(fixture, fixture.baseHlpMint);
     const attacker = Keypair.generate();
@@ -4151,7 +4162,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     // the whole reason the caller and the owner are separate accounts.
     await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
     const orderBeforeHarvest = Buffer.from(svm.getAccount(order)!.data);
-    const ownerBalanceBeforeHarvest = (await getAccount(connection as any, fixture.ownerBaseAccount)).amount;
+    const ownerBalanceBeforeHarvest = (await getAccount(connection as any, fixture.ownerBaseAccount, undefined, assetProgram)).amount;
 
     const harvestAccounts = {
       market: fixture.market,
@@ -4182,7 +4193,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       strangerRejection = error;
     }
     expect(strangerRejection).to.not.equal(undefined);
-    expect((await getAccount(connection as any, fixture.ownerBaseAccount)).amount).to.equal(
+    expect((await getAccount(connection as any, fixture.ownerBaseAccount, undefined, assetProgram)).amount).to.equal(
       ownerBalanceBeforeHarvest
     );
 
@@ -4207,7 +4218,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     harvestTx.feePayer = payer.publicKey;
     await connection.sendTransaction(harvestTx, [payer]);
     expect(cpiEvent(harvestTx, "yieldClaimed").metadata.signer.equals(payer.publicKey)).to.equal(true);
-    expect((await getAccount(connection as any, fixture.ownerBaseAccount)).amount > ownerBalanceBeforeHarvest).to.equal(true);
+    expect((await getAccount(connection as any, fixture.ownerBaseAccount, undefined, assetProgram)).amount > ownerBalanceBeforeHarvest).to.equal(true);
     expect(Buffer.from(svm.getAccount(order)!.data).equals(orderBeforeHarvest)).to.equal(true);
     expect((await getAccount(connection as any, custodyHlpAccount, undefined, TOKEN_2022_PROGRAM_ID)).amount).to.equal(1_001n);
 
@@ -4256,7 +4267,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       )).amount
     ).to.equal(0n);
 
-    const ownerBalanceBeforeSettle = (await getAccount(connection as any, fixture.ownerBaseAccount)).amount;
+    const ownerBalanceBeforeSettle = (await getAccount(connection as any, fixture.ownerBaseAccount, undefined, assetProgram)).amount;
     const settleTx = await leverageDelegateProgram.methods
       .settleHlpOrderYield({ orderId })
       .accounts({
@@ -4280,13 +4291,28 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         token2022Program: TOKEN_2022_PROGRAM_ID,
       })
       .transaction();
-    await connection.sendTransaction(settleTx, [payer]);
+    settleTx.feePayer = attacker.publicKey;
+    if (feeExtension) {
+      const before = Buffer.from(svm.getAccount(order)!.data);
+      let rejection: unknown;
+      try {
+        await connection.sendTransaction(settleTx, [attacker]);
+      } catch (error) {
+        rejection = error;
+      }
+      expect(String(rejection)).to.include("OwnerSignatureRequired");
+      expect(Buffer.from(svm.getAccount(order)!.data).equals(before)).to.equal(true);
+      settleTx.feePayer = payer.publicKey;
+      await connection.sendTransaction(settleTx, [payer]);
+    } else {
+      await connection.sendTransaction(settleTx, [attacker]);
+    }
     trackV2Instruction("settleHlpOrderYield", this.test?.title);
 
-    expect((await getAccount(connection as any, fixture.ownerBaseAccount)).amount > ownerBalanceBeforeSettle).to.equal(true);
+    expect((await getAccount(connection as any, fixture.ownerBaseAccount, undefined, assetProgram)).amount > ownerBalanceBeforeSettle).to.equal(true);
     expect(svm.getAccount(order)).to.equal(null);
     expect(svm.getAccount(custodyHlpAccount)).to.equal(null);
-  });
+  }
 
   it("SDK hLP builder repairs prefunded System-owned yield and srLP vault PDAs in the action transaction", async function () {
     const fixture = await addBalancedLiquidity(94);
@@ -11246,13 +11272,14 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(event.debtRepaid.toNumber()).to.be.within(999, 1000);
   });
 
-  for (const mode of ["legacy", "grouped", "transfer-fee", "partial", "oracle", "oracle-partial", "oracle-transfer-fee"]) {
+  for (const mode of ["legacy", "grouped", "transfer-fee", "partial", "oracle", "oracle-partial", "oracle-transfer-fee", "shared-treasury"]) {
     const groupedUi = mode === "grouped";
     const transferFee = mode.endsWith("transfer-fee");
     const partial = mode === "partial" || mode === "oracle-partial";
     const oracleMode = mode.startsWith("oracle");
     const closeBps = partial ? 5_000 : 10_000;
     it(`closes a leverage position through a delegated callback settlement (${mode})`, async function () {
+      if (mode === "shared-treasury") await seedFutarchyAuthority(payer.publicKey);
       const assetProgram = transferFee || groupedUi ? TOKEN_2022_PROGRAM_ID : TOKEN_PROGRAM_ID;
       const mints = groupedUi ? await createGroupedUiAssets() : undefined;
       const config = marketConfig();
@@ -11540,7 +11567,13 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       const fee = BigInt(feeEvent.fee.toString());
       const feeDebit = BigInt(feeEvent.debit.toString());
       expect(fee).to.equal((value + 999n) / 1_000n);
-      expect((await getAccount(connection as any, feeRecipient, undefined, assetProgram)).amount).to.equal(fee);
+      const treasuryBalance = (await getAccount(connection as any, feeRecipient, undefined, assetProgram)).amount;
+      if (mode === "shared-treasury") {
+        expect(feeRecipient.equals(fixture.ownerQuoteAccount)).to.equal(true);
+        expect(treasuryBalance - ownerQuoteBefore.amount > fee).to.equal(true);
+      } else {
+        expect(treasuryBalance).to.equal(fee);
+      }
       const expectedBounty = (BigInt(openedPosition.margin_amount.toString()) * 500n + 9_999n) / 10_000n;
       if (transferFee) {
         const feeConfig = getTransferFeeConfig(await getMint(connection as any, fixture.quoteMint, undefined, assetProgram))!;
@@ -11562,6 +11595,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       expect(executorQuoteAfter.amount > executorQuoteBefore.amount).to.equal(true);
       expect(svm.getAccount(leveragePosition) === null).to.equal(!partial);
       expect(svm.getAccount(order)).to.equal(null);
+      if (mode === "shared-treasury") await resetFutarchyDefaults();
     });
   }
 

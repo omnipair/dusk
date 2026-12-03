@@ -169,8 +169,8 @@ fn dust_compounded_swaps_neither_floor_away_nor_round_up_junior_shares() {
     assert!(market.tranches.junior_reserve_shares >= seed);
     // A per-swap ceiling settled a share on almost every dust swap and
     // reached 2,214 shares here, moving senior principal to junior (DUSK-017).
-    // The carry settles only the fractions that accumulate (1,826 shares).
-    assert!(market.tranches.junior_reserve_shares < seed + 500);
+    // Only accumulated whole shares settle to junior.
+    assert_eq!(market.tranches.junior_reserve_shares, 1_826);
     assert_eq!(market.tranches.junior_receipt_supply, seed);
 }
 

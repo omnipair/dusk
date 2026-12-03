@@ -17,11 +17,15 @@ impl Market {
             || (self.hlp_frozen(MarketAsset::Quote) && self.quote_hlp_vault.debt_shares > 0)
     }
 
-    /// Advance the restricted-slot clock to `slot` from the frozen state this
-    /// instruction found. It runs at every interest checkpoint, so an
-    /// interval opens and closes at the first checkpoint after the change.
+    /// Checkpoint the outstanding tickets' loss restriction at this transition.
     pub(crate) fn sync_junior_restriction(&mut self, slot: u64) -> Result<()> {
-        let active = self.frozen_hlp_debt_outstanding();
+        // Use the last committed symmetric marks for the persistent clock.
+        // Oracle-independent instructions may also realize or clear this loss.
+        let active = if self.tranches.queued_receipts > 0 {
+            self.junior_conversion_blocked(None)?
+        } else {
+            self.frozen_hlp_debt_outstanding()
+        };
         let tranches = &mut self.tranches;
         match (active, tranches.restricted_since) {
             (true, 0) => tranches.restricted_since = slot.checked_add(1).ok_or(ErrorCode::MarketMathOverflow)?,
@@ -38,7 +42,7 @@ impl Market {
     /// loss: an open flash recovery, a frozen vault with funding debt, or a
     /// vault the terminal close would accept (EMA collateral no longer
     /// covering its debt).
-    pub(crate) fn junior_conversion_blocked(&self, slot: u64) -> Result<bool> {
+    pub(crate) fn junior_conversion_blocked(&self, slot: Option<u64>) -> Result<bool> {
         if self.base_side.reserves.flash_receivable > 0
             || self.quote_side.reserves.flash_receivable > 0
             || self.base_hlp_vault.flash_collateral_debit > 0

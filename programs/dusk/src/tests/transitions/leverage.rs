@@ -163,6 +163,8 @@ fn empty_position() -> LeveragePosition {
         margin_terms: crate::state::LeverageMarginTerms::default(),
         margin_amount: 0,
         open_notional: 0,
+        margin_remainder_q64: 0,
+        notional_remainder_q64: 0,
         debt_principal: 0,
         debt_shares: 0,
         multiplier_bps: 0,
@@ -2105,6 +2107,13 @@ fn resizing_keeps_margin_and_notional_on_the_collateral_held() {
     let mut small = seeded_position(&mut market, MarketAsset::Base, 10, 1_000);
     small.margin_amount = 100_000;
     small.open_notional = 200_000;
+    let mut split = small.clone();
+    split.margin_amount = 17;
+    split.open_notional = 39;
+    for _ in 0..100 {
+        split.debit_collateral(1).unwrap();
+    }
+    assert_eq!((split.margin_amount, split.open_notional), (15, 35));
     market.reduce_leverage_collateral(&mut small, 900).unwrap();
     assert_eq!((small.collateral_amount, small.margin_amount, small.open_notional), (100, 10_000, 20_000));
 }

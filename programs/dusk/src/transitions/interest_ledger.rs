@@ -202,7 +202,7 @@ impl Market {
                 value: borrowed,
             });
         }
-        let full = self.hlp_ema_collateral_value_in_borrowed(target, held_target, 0, current_slot)?;
+        let full = self.hlp_ema_collateral_value_in_borrowed(target, held_target, 0, Some(current_slot))?;
         let (used, value) = if full <= rest {
             (held_target, full)
         } else {
@@ -213,7 +213,7 @@ impl Market {
             )?)?;
             (
                 used,
-                self.hlp_ema_collateral_value_in_borrowed(target, used, 0, current_slot)?,
+                self.hlp_ema_collateral_value_in_borrowed(target, used, 0, Some(current_slot))?,
             )
         };
         Ok(HeldInterestUse {

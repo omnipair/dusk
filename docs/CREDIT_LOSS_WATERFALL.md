@@ -30,9 +30,7 @@ income until conversion. Senior and hLP withdrawals do not gain this fee.
 A queued request also cannot convert while an hLP loss is pending: during
 an open flash recovery, while an hLP vault is frozen with outstanding
 funding debt, or while a vault's EMA collateral no longer covers its debt
-(the terminal close would accept it). Frozen-vault time since the request
-is recorded on a market restricted-slot clock and extends the ticket's
-exercise window, so honest holders keep their full window.
+(the terminal close would accept it). The market records restricted time using the committed symmetric prices and vault balances at accounting checkpoints and at the end of settlement. The ticket cannot open before its wall-clock notice ends. Recorded restrictions extend its expiry, including restrictions observed during notice.
 
 Queued requests of a fully wiped generation are not converted. Their receipts
 stay in supply until `initialize_junior` archives the generation, and
@@ -40,15 +38,16 @@ stay in supply until `initialize_junior` archives the generation, and
 Converting them earlier could empty a wiped generation's supply, after which it
 could no longer be archived and new junior capital would join it.
 
-A generation may also roll over when backing has fallen to at most one reserve
-share per 1,000 outstanding receipts and at most 1,000 reserve shares total.
+A generation may also roll over when backing per outstanding receipt falls
+to 0.1% or less of its opening value and at most 1,000 reserve shares remain.
 The program redeems those shares through the normal reserve withdrawal formula.
 Both assets must have enough cash. The claimable amounts enter the old cohort's
 final swap-fee indexes before archival, preserving holders' pro-rata claims.
 
 Every generation keeps at least 1,000 permanent seed receipts
 (`JUNIOR_MIN_PERMANENT_RECEIPTS`). Genesis pads a smaller creator seed with
-virtual permanent receipts up to that minimum. The archive threshold measures impairment against the opening backing per receipt, including any padding. After a rollover, the first
+virtual permanent receipts up to that minimum. These receipts count when
+calculating opening backing per receipt. After a rollover, the first
 holder entry must bring more than 1,000 senior shares; 1,000 of its receipts
 are locked to the permanent seed and the holder receives the rest. A one-atom
 first mover therefore cannot own a generation's whole income lane or leave

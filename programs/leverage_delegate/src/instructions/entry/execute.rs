@@ -241,6 +241,7 @@ impl<'info> ExecuteLeverageEntryOrder<'info> {
             bounty_debit,
             LeverageDelegateError::InvalidTokenAccount
         );
+        ctx.accounts.executor_bounty_account.reload()?;
         let executor_balance_before = ctx.accounts.executor_bounty_account.amount;
         if bounty_debit > 0 {
             transfer_checked(
@@ -273,6 +274,7 @@ impl<'info> ExecuteLeverageEntryOrder<'info> {
         );
         ctx.accounts.funding_vault.reload()?;
         let surplus = ctx.accounts.funding_vault.amount;
+        ctx.accounts.owner_refund_account.reload()?;
         let owner_balance_before = ctx.accounts.owner_refund_account.amount;
         if surplus > 0 {
             transfer_checked(

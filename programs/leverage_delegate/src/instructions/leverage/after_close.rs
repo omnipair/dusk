@@ -81,11 +81,20 @@ impl<'info> AfterCloseOrder<'info> {
             order.staged_remaining_collateral_amount,
             LeverageDelegateError::InvalidOrder
         );
+        let combined = ctx.accounts.owner_token_account.key() == ctx.accounts.fee_recipient.key();
+        let owner_credit = if combined {
+            order
+                .staged_output_amount
+                .checked_add(order.staged_protocol_fee_credit)
+                .ok_or(LeverageDelegateError::MathOverflow)?
+        } else {
+            order.staged_output_amount
+        };
         require_eq!(
             ctx.accounts.owner_token_account.amount,
             order
                 .staged_owner_balance
-                .checked_add(order.staged_output_amount)
+                .checked_add(owner_credit)
                 .ok_or(LeverageDelegateError::MathOverflow)?,
             LeverageDelegateError::InvalidTokenAccount
         );
@@ -93,7 +102,11 @@ impl<'info> AfterCloseOrder<'info> {
             ctx.accounts.fee_recipient.amount,
             order
                 .staged_fee_balance
-                .checked_add(order.staged_protocol_fee_credit)
+                .checked_add(if combined {
+                    owner_credit
+                } else {
+                    order.staged_protocol_fee_credit
+                })
                 .ok_or(LeverageDelegateError::MathOverflow)?,
             LeverageDelegateError::InvalidTokenAccount
         );
