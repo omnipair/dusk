@@ -22,17 +22,18 @@ fn request_keeps_backing_and_limits_exercise_to_one_window() {
     assert_eq!(fee, 100);
     assert_eq!(capital.junior_reserve_shares, 100_000);
     assert_eq!(capital.queued_receipts, 19_900);
-    assert_eq!(ticket.ready_at, 7_697);
-    assert_eq!(ticket.expires_at, 9_697);
-    assert!(ticket.convert(&mut capital, 7_696, 0, false).is_err());
-    assert!(ticket.convert(&mut capital, 9_697, 0, false).is_err());
+    assert_eq!(ticket.ready_at, 10_100);
+    assert_eq!(ticket.expires_at, 12_100);
+    assert!(ticket.convert(&mut capital, 10_099, 0, false).is_err());
+    assert!(ticket.convert(&mut capital, 10_100, 0, true).is_err());
+    assert!(ticket.convert(&mut capital, 12_100, 0, false).is_err());
     assert_eq!(capital.queued_receipts, 19_900);
-    assert_eq!(ticket.convert(&mut capital, 7_697, 0, false).unwrap(), 19_900);
+    assert_eq!(ticket.convert(&mut capital, 10_100, 0, false).unwrap(), 19_900);
     assert_eq!(capital.queued_receipts, 0);
 }
 
 #[test]
-fn large_and_expired_requests_still_count_as_crowding() {
+fn expired_receipts_stay_queued_without_delaying_later_requests() {
     let (mut capital, config) = setup();
     let mut whale = JuniorExitTicket::default();
     whale.request(&mut capital, &config, 80_000, 0).unwrap();
@@ -40,7 +41,32 @@ fn large_and_expired_requests_still_count_as_crowding() {
     let now = whale.expires_at + 100;
     second.request(&mut capital, &config, 10_000, now).unwrap();
     assert_eq!(capital.queued_receipts, 89_550);
-    assert_eq!(second.ready_at - now, 9_687);
+    assert_eq!(second.ready_at - now, 10_000);
+}
+
+#[test]
+fn splitting_a_request_preserves_maturity_and_expiry_at_any_queue_size() {
+    let config = JuniorExitConfig::default();
+    let notice = if cfg!(feature = "devnet-short-notice") { 2_500 } else { 4_320_000 };
+    assert_eq!((config.minimum_notice_slots, config.maximum_notice_slots), (notice, notice));
+
+    for already_queued in [0, 80_000] {
+        let (mut capital, _) = setup();
+        if already_queued > 0 {
+            JuniorExitTicket::default().request(&mut capital, &config, already_queued, 1).unwrap();
+        }
+        let mut split_capital = capital;
+        let mut whole = JuniorExitTicket::default();
+        let slot = 100;
+        whole.request(&mut capital, &config, 10_000, slot).unwrap();
+        assert_eq!(whole.ready_at, slot + notice);
+        for amount in [2_000, 3_000, 5_000] {
+            let mut part = JuniorExitTicket::default();
+            part.request(&mut split_capital, &config, amount, slot).unwrap();
+            assert_eq!((part.ready_at, part.expires_at), (whole.ready_at, whole.expires_at));
+        }
+        assert_eq!(split_capital, capital);
+    }
 }
 
 #[test]
@@ -86,7 +112,7 @@ fn larger_and_smaller_replacements_restart_the_full_notice() {
         assert_eq!(fee, amount / 200);
         assert_eq!(ticket.receipts, amount - fee);
         assert_eq!(capital.queued_receipts, amount - fee);
-        assert!(ticket.ready_at >= now + config.minimum_notice_slots);
+        assert_eq!(ticket.ready_at, now + config.maximum_notice_slots);
         assert_eq!(ticket.expires_at, ticket.ready_at + config.exercise_window_slots);
         assert!(ticket.convert(&mut capital, previous_ready, 0, false).is_err());
         assert_eq!(capital.junior_reserve_shares, 100_000);

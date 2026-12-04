@@ -377,25 +377,27 @@ fn seed_interest_above_one_token_transfer_remains_fundable() {
 }
 
 #[test]
-fn coverage_vests_over_notice_and_later_fees_keep_the_first_schedule() {
+fn coverage_keeps_its_vesting_period_and_later_fees_keep_the_first_schedule() {
     let mut market = market();
     let asset = MarketAsset::Base;
-    market.junior_exit_config.minimum_notice_slots = 10;
-    market.debt.base_last_accrual_slot = 100;
+    let duration = if cfg!(feature = "devnet-short-notice") { 2_500 } else { 3_024_000 };
+    let start = 100;
+    market.debt.base_last_accrual_slot = start;
     let initial = market.base_side.fees.junior.interest_growth_q64;
     market.record_junior_liquidation_credit(asset, 100).unwrap();
     assert_eq!(market.base_side.fees.junior.interest_growth_q64, initial);
-    market.debt.base_last_accrual_slot = 105;
+    assert_eq!(market.base_side.fees.coverage_stream.duration, duration);
+    market.debt.base_last_accrual_slot = start + duration / 2;
     market.record_junior_liquidation_credit(asset, 60).unwrap();
     let half = market.base_side.fees.junior.interest_growth_q64;
     assert!(half > initial);
     assert_eq!(market.base_side.fees.coverage_stream.released, 50);
     assert_eq!(market.base_side.fees.coverage_stream.queued, 60);
-    market.release_junior_coverage(asset, 110).unwrap();
+    market.release_junior_coverage(asset, start + duration).unwrap();
     assert!(market.base_side.fees.junior.interest_growth_q64 > half);
     assert_eq!(market.base_side.fees.coverage_stream.amount, 60);
     assert_eq!(market.base_side.fees.coverage_stream.released, 0);
-    market.release_junior_coverage(asset, 120).unwrap();
+    market.release_junior_coverage(asset, start + 2 * duration).unwrap();
     assert_eq!(market.base_side.fees.coverage_stream.amount, 0);
     assert_eq!(market.base_side.fees.ledger.credited, 160);
 }

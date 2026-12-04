@@ -14,12 +14,15 @@ The market account uses layout 23; the parameter ABI has seven families and no
 insurance update variant.
 
 Junior entry mints receipts at the current exchange rate. Liquidation coverage
-is backed when received and vests to junior holders over the minimum exit-notice
-period. Payments received during a running window vest in the next window.
+is backed when received and vests to junior holders over seven protocol days. Payments received during a running window vest in the next window.
 Archival settles remaining coverage to the outgoing generation. When the generation
 has no backing, new coverage accrues to the rebuild seed.
 
-Each fresh junior exit request charges a fixed **50 bps** in receipt units.
+Each fresh junior exit request charges **50 bps** in receipt units and matures
+after **ten protocol days** (4,320,000 slots), regardless of request size or
+queue depth. Tickets requested in the same slot share a maturity and a two-day
+exercise window. The short-notice devnet build uses 2,500 slots for notice and
+coverage vesting.
 Cancellation is allowed during notice and returns the remaining receipts to
 junior without refunding the fee. To change the amount or restart an expired
 request, cancel and submit a new nonzero request; every new request starts a

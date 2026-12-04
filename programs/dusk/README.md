@@ -254,6 +254,11 @@ Each borrow position stores a liquidation CF per debt asset. It is size-aware: i
 
 ## LP exits and market health
 
+Every junior-to-senior exit ticket has a fixed ten-protocol-day notice and a
+two-day exercise window. Splitting an exit across wallets gives every same-slot
+ticket the same maturity. Queued receipts earn junior income and absorb junior
+losses until conversion. Liquidation coverage vests over seven protocol days.
+
 Market health is, per debt side, the pessimistic liquidation value of all borrower collateral divided by that side's debt. Borrowing and hLP deposits, which add debt, need health at or above `borrow_market_health_floor_bps`; a collateral withdrawal against debt cannot take it from at or above the floor to below it.
 
 LP exits are not gated on market health. `remove_liquidity` and `withdraw_single_sided`, including keeper-executed protection and hLP orders that redeem through them, are bounded only by reserve cash, slippage, and the hLP settlement checks. This is a product decision (DUSK-006):

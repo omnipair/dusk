@@ -2493,10 +2493,14 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const ownerJunior = getAssociatedTokenAddressSync(init.juniorMint, payer.publicKey, true, TOKEN_2022_PROGRAM_ID);
     expect((await getAccount(connection as any, ownerJunior, undefined, TOKEN_2022_PROGRAM_ID)).amount).to.equal(minted);
     expect((await getAccount(connection as any, f.ownerSrlpAccount, undefined, TOKEN_2022_PROGRAM_ID)).amount).to.equal(seniorBefore - 20_000n);
+    const requestSlot = svm.getClock().slot;
     const request = await tranches.convert({ market: f.market, owner: payer.publicKey,
       action: { kind: "requestExit", juniorAmount: 10_000 } });
     await connection.sendTransaction(request.transaction, [payer]);
     const queued = await sdkProgram.account.juniorExitAccount.fetch(request.exit);
+    const notice = process.env.DUSK_EXPECT_SHORT_NOTICE === "1" ? 2_500n : 4_320_000n;
+    expect(BigInt(queued.ticket.readyAt.toString())).to.equal(requestSlot + notice);
+    expect(BigInt(queued.ticket.expiresAt.toString())).to.equal(requestSlot + notice + 864_000n);
     expect(queued.ticket.receipts.toString()).to.equal("9950");
     const afterRequest = await sdkProgram.account.market.fetch(f.market);
     expect(afterRequest.tranches.juniorReserveShares.toString()).to.equal("20141");
@@ -2567,7 +2571,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       await connection.sendTransaction(new Transaction().add(...cancel.instructions, ...replace.instructions), [payer]);
       queued = await sdkProgram.account.juniorExitAccount.fetch(request.exit);
       const current = await sdkProgram.account.market.fetch(f.market);
-      expect(BigInt(queued.ticket.readyAt.toString()) >= previousReady - 1n + BigInt(current.juniorExitConfig.minimumNoticeSlots.toString())).to.equal(true);
+      expect(BigInt(queued.ticket.readyAt.toString())).to.equal(previousReady - 1n + BigInt(current.juniorExitConfig.maximumNoticeSlots.toString()));
       expect(queued.ticket.receipts.toNumber()).to.equal(juniorAmount - juniorAmount / 200);
       expect(current.tranches.queuedReceipts.toString()).to.equal(queued.ticket.receipts.toString());
       expect(current.tranches.juniorReserveShares.toString()).to.equal("20141");
@@ -12605,7 +12609,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         await send(await tranches.convert({market: f.market, owner,
           action: {kind: "enter", seniorAmount: 20_000, minimumJunior: 20_000}}));
         if (seed === 252) {
-          // An existing market can still mirror the standard schedule until
+          // An existing market can still mirror the earlier 7–10 day schedule until
           // its first exit request under the short-notice build.
           const account = svm.getAccount(f.market)!;
           const data = Buffer.from(account.data);
@@ -12631,8 +12635,10 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         expect(BigInt(exit.ticket.readyAt.toString()) - slot).to.equal(2500n);
         expect(proposal.executeAfterSlot.sub(proposal.announcedAtSlot).toString()).to.equal("3750");
         expect(proposal.deadlineSlot.sub(proposal.executeAfterSlot).toString()).to.equal("3024000");
+        const expectedSenior = exit.ticket.receipts.mul(updated.tranches.juniorReserveShares)
+          .div(updated.tranches.juniorReceiptSupply);
         const convert = async () => send(await tranches.convert({market: f.market, owner,
-          action: {kind: "convertExit", minimumSenior: 9_950}}));
+          action: {kind: "convertExit", minimumSenior: expectedSenior}}));
         const execute = async () => send(await operator.execute({market: f.market, proposal: announcement.proposal}));
 
         operatorAtSlot(exit.ticket.readyAt.subn(1));
@@ -12641,7 +12647,10 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         expect(String(error)).to.include("InvalidArgument");
         operatorAtSlot(exit.ticket.readyAt);
         await convert();
-        expect((await operator.market(f.market)).tranches.queuedReceipts.toString()).to.equal("0");
+        const converted = await operator.market(f.market);
+        expect(converted.tranches.queuedReceipts.toString()).to.equal("0");
+        expect(updated.tranches.juniorReserveShares.sub(converted.tranches.juniorReserveShares).toString())
+          .to.equal(expectedSenior.toString());
         operatorAtSlot(proposal.executeAfterSlot.subn(1));
         error = undefined;
         try { await execute(); } catch (e) { error = e; }

@@ -15,7 +15,7 @@
 //! waterfall absorbs; the protocol part leaves `protocol_unpaid`. The part
 //! of a loss beyond LP capital is recorded in `deficit`.
 use crate::{
-    constants::{BPS_DENOMINATOR, NAD},
+    constants::{BPS_DENOMINATOR, JUNIOR_COVERAGE_VESTING_SLOTS, NAD},
     errors::ErrorCode,
     math::{distribute_growth_q64, mul_div_ceil_u128, mul_div_u128},
     state::{Debt, Fees, HlpVault, InterestLedger, Market, MarketAsset, MarketSide, ProtocolAuctionSplit},
@@ -697,7 +697,7 @@ impl Market {
     }
 
     /// A credit is fully cash-backed immediately. Junior holders earn it over the
-    /// minimum exit-notice period and all ownership changes checkpoint first.
+    /// coverage vesting period and all ownership changes checkpoint first.
     pub(crate) fn record_junior_liquidation_credit(&mut self, asset: MarketAsset, credit: u64) -> Result<()> {
         if credit == 0 {
             return Ok(());
@@ -706,8 +706,6 @@ impl Market {
             MarketAsset::Base => self.debt.base_last_accrual_slot,
             MarketAsset::Quote => self.debt.quote_last_accrual_slot,
         };
-        let duration = self.junior_exit_config.minimum_notice_slots;
-        require!(duration > 0, ErrorCode::InvalidMarketConfig);
         self.release_junior_coverage(asset, slot)?;
         let side = self.side_mut(asset);
         require!(side.fees.junior.initialized, ErrorCode::BrokenInvariant);
@@ -718,7 +716,7 @@ impl Market {
                 .allocate(credit, TrancheRevenueSource::LiquidationCoverage)?;
         } else if stream.amount == 0 {
             stream.start_slot = slot;
-            stream.duration = duration;
+            stream.duration = JUNIOR_COVERAGE_VESTING_SLOTS;
             stream.amount = credit;
         } else {
             stream.queued = stream.queued.checked_add(credit).ok_or(ErrorCode::MarketMathOverflow)?;

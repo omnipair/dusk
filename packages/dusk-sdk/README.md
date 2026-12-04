@@ -1254,8 +1254,9 @@ const request = await dusk.tranches.convert({
 Exit requests escrow receipts. They continue earning junior income and taking
 losses during notice and the exercise window. After notice, `convertExit` burns
 the escrowed jrLP and mints srLP at its current value. It does not withdraw cash.
-Read the returned `exit` account for its actual `readyAt` and `expiresAt` slots;
-the configured crowding rule determines the notice. Cancel at any time to return
+The standard notice is ten protocol days for every request, followed by a two-day
+exercise window. Read the returned `exit` account for its `readyAt` and `expiresAt`
+slots. Cancel at any time to return
 the queued claim to jrLP, without refunding the request fee or ending junior
 exposure. To change an exit amount or restart an expired request, cancel first
 and request a nonzero `juniorAmount` with a fresh full notice and request fee.
