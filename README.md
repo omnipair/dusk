@@ -348,7 +348,7 @@ wallet and its lane's treasury together, and every lane reroute emits
 `ProtocolAuctionRecipientsUpdated`. A lane's `treasury_bps` and
 `staking_vault_bps` split each payment between that wallet and the staking
 vault. There is no percentage split across the three wallets: v1's revenue
-distribution is retired (DUSK-101), and the team treasury receives the market
+distribution is removed (DUSK-101), and the team treasury receives the market
 creation fee.
 
 A recipient with a nonzero share of the payment cannot bid on its lane, since

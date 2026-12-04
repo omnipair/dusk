@@ -181,10 +181,6 @@ pub struct FutarchyAuthority {
     pub recipients: RevenueRecipients,
     pub revenue_share: RevenueShare,
     pub max_referral_interest_share_bps: u16,
-    /// Unused. The retired v1 revenue percentages: each lane now pays its own
-    /// wallet (DUSK-101). Kept so existing authority accounts keep their
-    /// layout.
-    pub retired_revenue_distribution: [u8; 6],
     pub protocol_auction_split: ProtocolAuctionSplit,
     pub fee_auction: ProtocolAuctionConfig,
     pub buyback_auction: ProtocolAuctionConfig,
@@ -269,7 +265,6 @@ impl FutarchyAuthority {
             recipients,
             revenue_share: RevenueShare { swap_bps, interest_bps },
             max_referral_interest_share_bps,
-            retired_revenue_distribution: [0; 6],
             protocol_auction_split: ProtocolAuctionSplit::default(),
             fee_auction: ProtocolAuctionConfig::initialize(
                 fee_auction_accepted_mint,

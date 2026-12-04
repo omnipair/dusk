@@ -15683,20 +15683,6 @@ export type Dusk = {
             "type": "u16"
           },
           {
-            "name": "retiredRevenueDistribution",
-            "docs": [
-              "Unused. The retired v1 revenue percentages: each lane now pays its own",
-              "wallet (DUSK-101). Kept so existing authority accounts keep their",
-              "layout."
-            ],
-            "type": {
-              "array": [
-                "u8",
-                6
-              ]
-            }
-          },
-          {
             "name": "protocolAuctionSplit",
             "type": {
               "defined": {

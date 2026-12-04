@@ -434,7 +434,6 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         interest_bps: 0,
       },
       max_referral_interest_share_bps: 5_000,
-      retired_revenue_distribution: [0, 0, 0, 0, 0, 0],
       protocol_auction_split: {
         fee_auction_bps: 10_000,
         buyback_auction_bps: 0,
@@ -2272,7 +2271,6 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       expect(authority.buyback_auction.recipients.treasury.toString()).to.equal(buybacksVault.toString());
       expect(authority.fee_auction.recipients.treasury_bps).to.equal(10_000);
       expect(authority.buyback_auction.recipients.treasury_bps).to.equal(10_000);
-      expect(authority.retired_revenue_distribution).to.deep.equal([0, 0, 0, 0, 0, 0]);
 
       const update = await isolatedProgram.methods
         .updateProtocolRevenue({
