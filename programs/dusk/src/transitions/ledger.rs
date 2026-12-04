@@ -453,8 +453,7 @@ impl Market {
         // 2. r_virtual >= r_cash_backed_debt (Solvency invariant)
         // with a state transition:
         // ΔR_virtual = ΔR_cash + ΔR_cash_backed_debt + ΔR_hlp_live.
-        // hLP funding debt is priced through utilization and hLP NAV, but it is
-        // not same-side cash-backed reserve debt.
+        // hLP funding affects junior coverage and hLP NAV. Its principal stays inside the pool.
         let expected_live_reserve = (side.reserves.cash_reserve as u128)
             .checked_add(cash_backed_debt)
             .and_then(|value| value.checked_add(u128::from(side.reserves.flash_receivable)))

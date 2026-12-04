@@ -238,6 +238,7 @@ pub struct PreviewSide {
     pub conservative_depth_nad: u128,
     pub borrow_index_nad: u128,
     pub borrow_apr_nad: u128,
+    /// Indexed fixed and isolated debt divided by that debt plus reserve cash, in basis points.
     pub utilization_bps: u64,
     pub fixed_debt: u128,
     pub isolated_debt: u128,

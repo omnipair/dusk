@@ -88,16 +88,14 @@ impl Market {
             MarketAsset::Quote => self.debt.fixed_quote_debt()?,
         };
         let isolated_debt = self.debt.isolated_debt(asset)?;
-        let (hlp_debt_shares, hlp_borrow_index_nad) = match asset {
-            MarketAsset::Base => (self.quote_hlp_vault.debt_shares, self.debt.base_borrow_index_nad),
-            MarketAsset::Quote => (self.base_hlp_vault.debt_shares, self.debt.quote_borrow_index_nad),
-        };
-        let hlp_funding_debt = Debt::shares_to_debt(hlp_debt_shares, hlp_borrow_index_nad)?;
-        let total_debt = fixed_debt
+        let public_debt = fixed_debt
             .checked_add(isolated_debt)
-            .and_then(|value| value.checked_add(hlp_funding_debt))
             .ok_or(ErrorCode::MarketMathOverflow)?;
-        let utilization_bps = utilization_bps(total_debt, side.reserves.cash_reserve as u128)?;
+        let hlp_funding_debt = self.hlp_funding_debt(asset)?;
+        let total_debt = public_debt
+            .checked_add(hlp_funding_debt)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        let utilization_bps = utilization_bps(public_debt, side.reserves.cash_reserve as u128)?;
         let daily_borrow_limit = self.daily_limit_for_side(asset, self.config.max_daily_borrow_bps)?;
         let daily_borrow_remaining = self
             .side(asset)

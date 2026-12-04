@@ -920,6 +920,12 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(swap.baseLiveReserve.toString()).to.equal(state.base_side.reserves.live_reserve.toString());
     expect(swap.quoteLiveReserve.toString()).to.equal(state.quote_side.reserves.live_reserve.toString());
     for (const [name, side] of [["base", state.base_side], ["quote", state.quote_side]] as const) {
+      const lending = preview[name];
+      const publicDebt = BigInt(lending.fixedDebt.toString()) + BigInt(lending.isolatedDebt.toString());
+      const cash = BigInt(side.reserves.cash_reserve.toString());
+      const utilization = publicDebt === 0n ? 0n : publicDebt * 10_000n / (publicDebt + cash);
+      expect(lending.utilizationBps.toString(), `${name} public utilization`).to.equal(utilization.toString());
+      expect(BigInt(lending.totalDebt.toString())).to.equal(publicDebt + BigInt(lending.hlpFundingDebt.toString()));
       const snapshot = swap[name];
       expect(snapshot.spotPriceNad.toString(), `${name} spot price`).to.equal(
         preview[name].spotPriceNad.toString()

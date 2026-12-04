@@ -3,9 +3,10 @@ use crate::{
     errors::ErrorCode,
     math::{
         borrow_controller::{coverage_signal_nad, RiskRateInput},
-        mul_div_u128, utilization_bps,
+        mul_div_u128,
     },
-    state::{Debt, Market, MarketAsset},
+    state::{Market, MarketAsset},
+    transitions::lending::total_cash_backed_borrowed,
 };
 use anchor_lang::prelude::*;
 
@@ -199,18 +200,8 @@ impl Market {
     }
     /// Consolidated borrower exposure, including opposite-vault hLP funding.
     pub fn covered_debt(&self, asset: MarketAsset) -> Result<u128> {
-        let public = match asset {
-            MarketAsset::Base => self.debt.fixed_base_debt()?,
-            MarketAsset::Quote => self.debt.fixed_quote_debt()?,
-        }
-        .checked_add(self.debt.isolated_debt(asset)?)
-        .ok_or(ErrorCode::MarketMathOverflow)?;
-        let hlp = match asset {
-            MarketAsset::Base => self.quote_hlp_vault.debt_shares,
-            MarketAsset::Quote => self.base_hlp_vault.debt_shares,
-        };
-        public
-            .checked_add(Debt::shares_to_debt(hlp, self.debt.borrow_index(asset))?)
+        total_cash_backed_borrowed(self, asset, self.debt.borrow_index(asset))?
+            .checked_add(self.hlp_funding_debt(asset)?)
             .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
     }
 
@@ -242,17 +233,12 @@ impl Market {
     /// Freeze both utilization inputs and the single junior/debt coverage factor
     /// before either debt index changes. No debt on an asset holds its APR.
     pub fn tranche_rate_inputs(&self) -> Result<[RiskRateInput; 2]> {
-        let debts = [
-            self.covered_debt(MarketAsset::Base)?,
-            self.covered_debt(MarketAsset::Quote)?,
-        ];
-        let utilization = [
-            utilization_bps(debts[0], self.base_side.reserves.cash_reserve as u128)?,
-            utilization_bps(debts[1], self.quote_side.reserves.cash_reserve as u128)?,
-        ];
+        let mut debts = [0; 2];
         let mut inputs = [RiskRateInput::default(); 2];
-        for i in 0..2 {
-            inputs[i].utilization_bps = utilization[i];
+        for asset in [MarketAsset::Base, MarketAsset::Quote] {
+            let i = asset.code() as usize;
+            debts[i] = self.covered_debt(asset)?;
+            inputs[i].utilization_bps = self.lending_utilization_bps(asset)?;
         }
         if self.tranches.junior_reserve_shares == 0 {
             for i in 0..2 {
@@ -285,7 +271,7 @@ impl Market {
         for asset in [MarketAsset::Base, MarketAsset::Quote] {
             let i = asset.code() as usize;
             if debts[i] > 0 {
-                inputs[i].signal_nad = coverage_signal_nad(junior_value, total_debt_value, utilization[i])?;
+                inputs[i].signal_nad = coverage_signal_nad(junior_value, total_debt_value, inputs[i].utilization_bps)?;
             }
         }
         Ok(inputs)

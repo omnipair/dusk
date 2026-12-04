@@ -41,6 +41,14 @@ test("both assets share one junior budget while using their own cash constraint"
   assert.throws(() => riskCoverageSignalNad(-1n, 100n, 80n, 20n));
 });
 
+test("hLP consumes shared junior coverage while utilization measures public borrowing", () => {
+  // The lending preview reports 400 total debt: 25 public and 375 funding.
+  assert.equal(riskCoverageSignalNad(20n, 400n, 400n, 100n, 375n), 40_000_000n);
+  assert.equal(riskCoverageSignalNad(20n, 400n, 400n, 100n, 400n), 50_000_000n);
+  assert.equal(riskCoverageSignalNad(20n, 400n, 400n, 0n, 400n), 50_000_000n);
+  assert.throws(() => riskCoverageSignalNad(20n, 400n, 10n, 100n, 11n));
+});
+
 test("creation defaults retain the approved half-life and explicit uncapped rate", () => {
   assert.equal(RISK_RATE_DEFAULTS.halfLifeMs, 1_209_600_000);
   assert.equal(RISK_RATE_DEFAULTS.lowerSignalNad, 50_000_000);

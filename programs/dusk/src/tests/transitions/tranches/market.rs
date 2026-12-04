@@ -31,6 +31,28 @@ fn one_shared_junior_budget_produces_reference_signal_on_both_sides() {
 }
 
 #[test]
+fn hlp_only_funding_prices_shared_junior_coverage_without_using_public_cash() {
+    let mut market = market();
+    // Replace the quote public debt with the same amount of indexed hLP funding.
+    market.debt.fixed_quote_shares = 0;
+    market.debt.fixed_quote_principal = 0;
+    market.base_hlp_vault.debt_shares = 80_000;
+    market.base_hlp_vault.debt_principal = 80_000;
+    market.base_hlp_vault.quote_hlp_live_reserve = 80_000;
+    market.assert_virtual_reserve_invariant(MarketAsset::Quote).unwrap();
+    let [base, quote] = market.tranche_rate_inputs().unwrap();
+    assert_eq!(base, RiskRateInput { signal_nad: Some(50_000_000), utilization_bps: 8_000 });
+    assert_eq!(quote, RiskRateInput { signal_nad: Some(250_000_000), utilization_bps: 0 });
+
+    // More quote funding dilutes the same junior budget on both assets.
+    market.base_hlp_vault.debt_shares *= 2;
+    market.base_hlp_vault.debt_principal *= 2;
+    let [base, quote] = market.tranche_rate_inputs().unwrap();
+    assert_eq!(base, RiskRateInput { signal_nad: Some(33_333_333), utilization_bps: 8_000 });
+    assert_eq!(quote, RiskRateInput { signal_nad: Some(166_666_666), utilization_bps: 0 });
+}
+
+#[test]
 fn senior_exit_changes_cash_signal_without_changing_junior_value() {
     let mut market = market();
     let before = market.tranches.junior_value(market.funded_reserve_value().unwrap(), 100_000).unwrap();

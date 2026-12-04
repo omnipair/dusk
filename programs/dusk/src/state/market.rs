@@ -647,8 +647,8 @@ pub struct HlpVault {
     /// in `r_virtual = r_cash + r_cash_backed_debt + r_hlp_live`.
     pub base_hlp_live_reserve: u64,
     pub quote_hlp_live_reserve: u64,
-    /// Funding debt used by the hLP vault. It accrues interest and counts
-    /// toward utilization, but is not same-side cash-backed reserve debt.
+    /// Indexed hLP funding debt counts toward junior coverage. Only public
+    /// loans and isolated leverage enter cash utilization.
     pub debt_shares: u128,
     /// Raw borrowed token atoms; products and indexed shares stay `u128`.
     pub debt_principal: u64,

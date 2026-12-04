@@ -1179,8 +1179,7 @@ pub(crate) fn accrue_side<const REPORT: bool>(
         Debt::shares_to_debt(hlp_shares, index)?
     };
 
-    // Calculate utilization rates. hLP funding debt counts toward funding cost,
-    // but only cash-backed debt accrual grows virtual reserves.
+    // Funding pays the same indexed rate. Only cash-backed debt accrual grows virtual reserves.
     let fraction = match asset {
         MarketAsset::Base => market.debt.base_borrow_apr_fraction_e18,
         MarketAsset::Quote => market.debt.quote_borrow_apr_fraction_e18,
@@ -2000,21 +1999,10 @@ impl Market {
         Ok((cash_repaid - principal_credit, principal_credit))
     }
 
-    /// Point-in-time lending utilization used by both the IRM and parameter
-    /// execution guard. Funding debt belongs to the side whose token was
-    /// borrowed, so it is stored on the opposite hLP aggregate vault.
+    /// Public utilization used by parameter execution and curve ramps.
     pub fn lending_utilization_bps(&self, asset: MarketAsset) -> Result<u64> {
-        let fixed_debt = match asset {
-            MarketAsset::Base => self.debt.fixed_base_debt()?,
-            MarketAsset::Quote => self.debt.fixed_quote_debt()?,
-        };
-        let isolated_debt = self.debt.isolated_debt(asset)?;
-        let hlp_funding_debt = self.hlp_funding_debt(asset)?;
-        let total_debt = fixed_debt
-            .checked_add(isolated_debt)
-            .and_then(|value| value.checked_add(hlp_funding_debt))
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-        utilization_bps(total_debt, self.side(asset).reserves.cash_reserve as u128)
+        let public_debt = total_cash_backed_borrowed(self, asset, self.debt.borrow_index(asset))?;
+        utilization_bps(public_debt, self.side(asset).reserves.cash_reserve as u128)
     }
 }
 

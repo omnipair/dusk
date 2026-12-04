@@ -1283,7 +1283,11 @@ balances do not count as productive junior coverage until reinvested.
 
 Rate defaults are exported as `RISK_RATE_DEFAULTS`; the market configuration and
 creation helpers can override initial terms; the operator can tune future dynamics after notice. `riskCoverageSignalNad` uses one junior
-capital budget across both debt assets, with each asset's own utilization.
+capital budget across both debt assets. Pass the side's `totalDebt`, `cashReserve`,
+and `hlpFundingDebt` from the market preview as its final three arguments.
+Only omit the funding argument when the side has zero hLP funding. Public loans
+and isolated leverage determine `utilizationBps`. An hLP-only side has zero
+public utilization and participates in the shared junior-coverage signal.
 
 The operator can appoint a parameter manager using a timed announcement with
 `nextManager`. Managers cannot change ownership, manager appointments, revenue

@@ -204,9 +204,7 @@ fn missing_junior_doubles_rate_over_one_half_life() {
 
 #[test]
 fn hlp_funding_interest_does_not_grow_virtual_reserve() {
-    // hLP funding debt counts toward utilization and accrues interest, but
-    // it is not same-side cash-backed reserve debt. Its interest reduces
-    // hLP NAV without growing virtual reserves.
+    // Indexed hLP interest reduces vault NAV without growing virtual reserves.
     let mut market = test_market(1_000_000, 150);
     market.quote_side.reserves.live_reserve = 1_000;
     market.base_hlp_vault.debt_shares = 850;
@@ -259,14 +257,12 @@ fn cash_backed_interest_increases_virtual_reserve_with_debt() {
 }
 
 #[test]
-fn margin_and_hlp_debt_both_count_toward_utilization() {
-    // Quote debt = 480 margin + 480 base-hLP = 960 borrowed, 40 cash -> 96%
-    // (> target), so the anchor must rise. If either leg were ignored, util
-    // would fall below target and the anchor would instead drop.
+fn margin_debt_uses_cash_while_hlp_funding_accrues_at_the_same_rate() {
     let mut market = test_market(1_000_000, 40);
     market.quote_side.reserves.live_reserve = 1_000;
     market.debt.fixed_quote_shares = 480;
     market.base_hlp_vault.debt_shares = 480;
+    assert_eq!(market.tranche_rate_inputs().unwrap()[1].utilization_bps, 9_230);
     market.base_hlp_vault.quote_hlp_live_reserve = 480;
     market.assert_virtual_reserve_invariant(MarketAsset::Quote).unwrap();
     market.accrue_interest_to_slot(slots_for_ms(MS_PER_YEAR)).unwrap();

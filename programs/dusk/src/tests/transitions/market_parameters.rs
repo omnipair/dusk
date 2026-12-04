@@ -1336,13 +1336,24 @@ fn repay_keeps_interest_cash_in_reserve_without_breaking_virtual_reserve_invaria
 }
 
 #[test]
-fn governance_utilization_counts_every_debt_ledger_and_is_strict_at_eighty_percent() {
+fn governance_and_preview_use_public_utilization_and_keep_the_eighty_percent_boundary() {
     let mut market = invariant_market(1_000, 1_000);
+    market.base_side.reserves.cash_reserve = 200;
+    market.quote_hlp_vault.debt_shares = 800;
+    assert_eq!(market.lending_utilization_bps(MarketAsset::Base).unwrap(), 0);
+    market.assert_parameter_execution_utilization().unwrap();
+    assert_eq!(market.hlp_funding_headroom(MarketAsset::Base).unwrap(), 0);
+
     market.debt.fixed_base_shares = 300;
     market.debt.isolated_base_shares = 200;
-    // Base funding debt is held by the opposite (quote) hLP aggregate vault.
-    market.quote_hlp_vault.debt_shares = 300;
-    market.base_side.reserves.cash_reserve = 200;
+    let preview = market.lending_side_preview(MarketAsset::Base, 0).unwrap();
+    assert_eq!((preview.fixed_debt, preview.isolated_debt, preview.hlp_funding_debt), (300, 200, 800));
+    assert_eq!(preview.total_debt, 1_300);
+    assert_eq!(preview.utilization_bps, 7_142);
+    assert_eq!(market.lending_utilization_bps(MarketAsset::Base).unwrap(), preview.utilization_bps);
+    market.assert_parameter_execution_utilization().unwrap();
+
+    market.debt.isolated_base_shares += 300;
 
     assert_eq!(market.lending_utilization_bps(MarketAsset::Base).unwrap(), 8_000);
     assert_eq!(
