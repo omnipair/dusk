@@ -411,16 +411,17 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
   async function seedFutarchyAuthority(treasury = Keypair.generate().publicKey) {
     const [authority, bump] = deriveFutarchyAuthorityAddress();
     futarchyAuthority = authority;
-    const auctionRecipients = {
-      treasury: payer.publicKey,
-      staking_vault: payer.publicKey,
-      treasury_bps: 10_000,
-      staking_vault_bps: 0,
-    };
-    const auctionConfig = {
+    // Each lane's treasury is its revenue wallet (DUSK-101): the fee lane pays
+    // the futarchy treasury and the buyback lane pays the buybacks vault.
+    const auctionConfig = (laneTreasury: PublicKey) => ({
       accepted_mint: NATIVE_MINT,
-      recipients: auctionRecipients,
-    };
+      recipients: {
+        treasury: laneTreasury,
+        staking_vault: payer.publicKey,
+        treasury_bps: 10_000,
+        staking_vault_bps: 0,
+      },
+    });
     const data = await accountCoder.encode("FutarchyAuthority", {
       version: 1,
       authority: payer.publicKey,
@@ -438,8 +439,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         fee_auction_bps: 10_000,
         buyback_auction_bps: 0,
       },
-      fee_auction: auctionConfig,
-      buyback_auction: auctionConfig,
+      fee_auction: auctionConfig(treasury),
+      buyback_auction: auctionConfig(payer.publicKey),
       global_reduce_only: false,
       bump,
     });
