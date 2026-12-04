@@ -633,6 +633,9 @@ pub struct ProtocolAuctionState {
     pub last_update_slot: u64,
     /// Fractional streamed atoms, with a denominator of nominal slots per day.
     pub stream_remainder: u64,
+    /// Fractional staking-vault share of past payments, in basis points of one
+    /// accepted-token atom, paid with the next settlement (DUSK-110).
+    pub staking_remainder_bps: u16,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]

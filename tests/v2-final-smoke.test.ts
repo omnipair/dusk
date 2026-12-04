@@ -6929,6 +6929,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         soldRatePerDay: configured.sold_rate_per_day,
         lastUpdateSlot: configured.last_update_slot,
         streamRemainder: configured.stream_remainder,
+        stakingRemainderBps: configured.staking_remainder_bps,
       },
       soldNetAmount: 3n, currentSlot: svm.getClock().slot,
     });

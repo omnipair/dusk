@@ -206,6 +206,7 @@ impl ConfigureProtocolAuction<'_> {
             sold_rate_per_day: args.params.sold_rate_per_day,
             last_update_slot: current_slot,
             stream_remainder: 0,
+            staking_remainder_bps: 0,
         };
 
         emit_cpi!(ProtocolAuctionConfigured {
