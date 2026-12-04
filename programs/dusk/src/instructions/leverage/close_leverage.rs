@@ -6,11 +6,11 @@ use anchor_spl::{
 };
 
 use super::settlement::{
-    invoke_delegated_approval_callback, leverage_collateral_credit, leverage_collateral_fee, leverage_swap_fee_credit,
-    prepare_leverage_swap, record_interest_paid, settle_inline_leverage_hlp, split_delegated_accounts,
-    validate_leverage_futarchy_pda, validate_leverage_market_pda, validate_leverage_mints,
-    validate_leverage_reserve_accounts, DelegatedCallbackBuffers, DelegatedCpiArgs, LEVERAGE_DELEGATE_CLOSE,
-    LEVERAGE_DELEGATE_CLOSE_SETTLED,
+    invoke_delegated_approval_callback, leverage_collateral_admission_fee, leverage_collateral_credit,
+    leverage_collateral_fee, leverage_swap_fee_credit, prepare_leverage_swap, record_interest_paid,
+    settle_inline_leverage_hlp, split_delegated_accounts, validate_leverage_futarchy_pda, validate_leverage_market_pda,
+    validate_leverage_mints, validate_leverage_reserve_accounts, DelegatedCallbackBuffers, DelegatedCpiArgs,
+    LEVERAGE_DELEGATE_CLOSE, LEVERAGE_DELEGATE_CLOSE_SETTLED,
 };
 use crate::{
     constants::*,
@@ -687,7 +687,8 @@ impl<'info> CloseLeverage<'info> {
                 ctx.accounts.futarchy_authority.protocol_auction_split,
                 current_slot,
                 current_unix_timestamp,
-                leverage_collateral_fee(&ctx.accounts.collateral_mint, current_epoch)?,
+                // The residual paid out is checked against any announced fee (DUSK-115).
+                leverage_collateral_admission_fee(&ctx.accounts.collateral_mint, current_epoch)?,
             )?
         };
 

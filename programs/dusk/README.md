@@ -284,6 +284,8 @@ user margin + isolated borrow
 
 Users can increase or decrease exposure, add or remove margin, and close the position. Liquidation is permissionless once closeout value falls below the maintenance threshold. Isolated leverage debt contributes to utilization and interest accrual, but it is kept separate from normal borrower debt and aggregate hLP vault debt.
 
+A partial close pays its residual to the owner, so what it leaves open must clear maintenance under both the current collateral transfer fee and any announced change, as a collateral withdrawal does (DUSK-115). An announced fee never blocks paying down debt: a full close leaves no position to check, and a decrease that leaves debt open pays out at most debt-share rounding dust, so it keeps the current fee.
+
 Owners can approve a position-scoped `LeverageDelegation` PDA for a delegate program. Delegated close uses a before-hook approval payload and an after-hook settlement payload, allowing keeper-style take-profit or stop-loss execution while binding the close to the expected market, owner, position, delegation, output mint, recipient, and residual amount.
 
 ## Referral Interest Sharing

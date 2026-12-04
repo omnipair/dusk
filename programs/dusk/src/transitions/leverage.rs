@@ -1512,6 +1512,9 @@ impl Market {
         )
     }
 
+    /// `collateral_fee` values only what stays open. The residual leaves the
+    /// position, so callers pass the effective fee plus any announced change,
+    /// as for a collateral withdrawal (DUSK-115).
     #[allow(clippy::too_many_arguments)]
     pub fn partial_close_leverage(
         &mut self,
