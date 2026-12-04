@@ -367,6 +367,38 @@ fn native_wind_down_returns_only_the_live_share_of_remaining_principal() {
     assert!(total_credit > 0);
 }
 
+/// close_insolvent_hlp binds the oracle only optionally in a wiped market:
+/// the native terminal waterfall must wind the vault down with no feed.
+#[test]
+fn native_wind_down_in_a_wiped_market_needs_no_oracle_observation() {
+    let target = MarketAsset::Base;
+    let mut market = amm_market(2_000, 0);
+    market.deposit_single_sided(target, 20_000 * UNIT, 1).unwrap();
+    wipe(&mut market, target);
+    market.update_at_slot(2).unwrap();
+    let key = Pubkey::new_unique();
+    market.oracle.policy = crate::state::OraclePolicy {
+        format: crate::state::NORMALIZED_ORACLE_V1, provider: Pubkey::new_unique(), base_account: key,
+        base_feed_id: [7; 32], lambda_bps: 5_000, adjustment_cap_nad: 2 * NAD, max_age_seconds: 1_000,
+        max_age_slots: 1_000, max_confidence_bps: 100, ..Default::default()
+    };
+    // The configured feed is omitted (stale or retired): a required bind fails.
+    let clock = Clock { slot: 3, unix_timestamp: 100, ..Clock::default() };
+    assert!(market.clone().bind_oracle(&[], &clock).is_err());
+    assert!(market.curve_wiped());
+    market.bind_optional_repayment_oracle(&[], &clock);
+    assert!(market.oracle_price_unavailable());
+    market.accrue_interest_to_slot(3).unwrap();
+    market.advance_amm_clock(3).unwrap();
+    let supply = market.base_hlp_vault.hlp_supply;
+    let plan = market.prepare_terminal_hlp_waterfall(target, 3, 100, 0).unwrap();
+    plan.consume(&mut market, u64::MAX).unwrap();
+    market.finalize_amm_socialized_loss_and_observe_risk(3, Default::default()).unwrap();
+    market.assert_market_invariants().unwrap();
+    assert!(market.hlp_terminally_closed(target));
+    market.withdraw_single_sided(target, supply).unwrap();
+}
+
 /// Outside a wiped market the terminal close keeps its insolvency gate.
 #[test]
 fn solvent_vault_cannot_be_wound_down_in_a_healthy_market() {
@@ -382,4 +414,73 @@ fn solvent_vault_cannot_be_wound_down_in_a_healthy_market() {
         market.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).map(|_| ()),
         ErrorCode::HlpNotLiquidatable
     ));
+}
+
+/// A frozen hLP vault with funding debt holds a loss the terminal waterfall
+/// has not realized: junior conversion is blocked, the restricted-slot clock
+/// runs, and an exit ticket's window is extended by that time (DUSK-020).
+#[test]
+fn frozen_hlp_debt_blocks_junior_conversion_and_pauses_the_window() {
+    let mut market = amm_market(2_000, 0);
+    market.deposit_single_sided(MarketAsset::Base, 20_000 * UNIT, 1).unwrap();
+    market.update_at_slot(2).unwrap();
+    assert!(market.base_hlp_vault.debt_shares > 0);
+    assert!(!market.junior_conversion_blocked(Some(2)).unwrap());
+
+    // A ticket is requested at slot 10; its window is [ready_at, expires_at).
+    let config = crate::state::JuniorExitConfig {
+        minimum_notice_slots: 100,
+        maximum_notice_slots: 100,
+        exercise_window_slots: 50,
+    };
+    market.sync_junior_restriction(10).unwrap();
+    let mut ticket = crate::state::JuniorExitTicket::default();
+    let supply = market.base_side.shares.srlp_supply;
+    let receipts = market.tranches.enter(supply / 20, supply).unwrap() / 2;
+    ticket.request(&mut market.tranches, &config, receipts, 10).unwrap();
+    assert_eq!((ticket.ready_at, ticket.expires_at), (110, 160));
+
+    // The vault freezes at slot 120 and is closed at slot 200.
+    market.amm.frozen_hlp_mask |= 1;
+    assert!(market.junior_conversion_blocked(Some(120)).unwrap());
+    market.sync_junior_restriction(120).unwrap();
+    assert_eq!(market.tranches.restricted_slots_at(150).unwrap(), 30);
+    let blocked = market.junior_conversion_blocked(Some(150)).unwrap();
+    assert!(ticket.convert(&mut market.tranches.clone(), 150, 0, blocked).is_err());
+    market.amm.frozen_hlp_mask &= !1;
+    market.sync_junior_restriction(200).unwrap();
+    assert_eq!((market.tranches.restricted_slots, market.tranches.restricted_since), (80, 0));
+
+    // At slot 210 the unextended window closed long ago, but 80 restricted
+    // slots extend it to slot 240, as ConvertExit computes.
+    let restricted = |slot: u64, t: &crate::state::JuniorExitTicket, m: &Market| {
+        (m.tranches.restricted_slots_at(slot).unwrap() - t.restricted_slots_at_request).min(slot - t.ready_at)
+    };
+    assert!(!market.junior_conversion_blocked(Some(210)).unwrap());
+    let mut late = ticket;
+    assert!(late.convert(&mut market.tranches.clone(), 240, restricted(240, &ticket, &market), false).is_err());
+    let credit = restricted(210, &ticket, &market);
+    assert!(late.convert(&mut market.tranches, 210, credit, false).unwrap() > 0);
+}
+
+#[test]
+fn queued_exit_pauses_on_recorded_insolvency_before_a_freeze() {
+    let mut market = amm_market(2_000, 0);
+    market.deposit_single_sided(MarketAsset::Base, 20_000 * UNIT, 1).unwrap();
+    market.update_at_slot(2).unwrap();
+    let supply = market.base_side.shares.srlp_supply;
+    let receipts = market.tranches.enter(supply / 20, supply).unwrap() / 2;
+    let config = crate::state::JuniorExitConfig {
+        minimum_notice_slots: 10, maximum_notice_slots: 10, exercise_window_slots: 50,
+    };
+    crate::state::JuniorExitTicket::default().request(&mut market.tranches, &config, receipts, 10).unwrap();
+    let index = market.debt.quote_borrow_index_nad;
+    market.debt.quote_borrow_index_nad = index * 2;
+    market.risk.base_price_ema_nad = NAD / 10;
+    assert!(!market.hlp_frozen(MarketAsset::Base));
+    market.sync_junior_restriction(30).unwrap();
+    assert_eq!(market.tranches.restricted_slots_at(45).unwrap(), 15);
+    market.risk.base_price_ema_nad = 4 * NAD;
+    market.sync_junior_restriction(50).unwrap();
+    assert_eq!(market.tranches.restricted_slots_at(80).unwrap(), 20);
 }

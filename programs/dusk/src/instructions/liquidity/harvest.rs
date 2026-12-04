@@ -15,8 +15,8 @@ use crate::{
 };
 
 use crate::instructions::accounts::{
-    require_reserve_custody, token_account_credit, token_program_for_mint, validate_owner_lp_account,
-    validate_swap_fee_custody_accounts,
+    require_reserve_custody, require_single_key_yield_owner, token_account_credit, token_program_for_mint,
+    validate_owner_lp_account, validate_swap_fee_custody_accounts,
 };
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
@@ -95,6 +95,7 @@ impl<'info> Harvest<'info> {
             }
         }
         validate_owner_lp_account(self.owner.key(), &self.lp_mint, &self.owner_lp_account)?;
+        require_single_key_yield_owner(&self.owner)?;
 
         // The owner controls who may trigger settlement. A separate harvest
         // authority can automate claims without becoming the yield recipient.

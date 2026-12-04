@@ -48,10 +48,12 @@ pub struct ExecuteProtectionOrder<'info> {
     #[account(mut)]
     pub quote_yield_account: Box<Account<'info, YieldAccount>>,
     #[account(mut, constraint = owner_base_account.owner == order.owner @ LeverageDelegateError::InvalidTokenAccount,
-        constraint = owner_base_account.mint == base_mint.key() @ LeverageDelegateError::InvalidTokenAccount)]
+        constraint = owner_base_account.mint == base_mint.key() @ LeverageDelegateError::InvalidTokenAccount,
+        constraint = owner_base_account.key() == canonical_token_account(&order.owner, &base_mint.to_account_info()) @ LeverageDelegateError::InvalidTokenAccount)]
     pub owner_base_account: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(mut, constraint = owner_quote_account.owner == order.owner @ LeverageDelegateError::InvalidTokenAccount,
-        constraint = owner_quote_account.mint == quote_mint.key() @ LeverageDelegateError::InvalidTokenAccount)]
+        constraint = owner_quote_account.mint == quote_mint.key() @ LeverageDelegateError::InvalidTokenAccount,
+        constraint = owner_quote_account.key() == canonical_token_account(&order.owner, &quote_mint.to_account_info()) @ LeverageDelegateError::InvalidTokenAccount)]
     pub owner_quote_account: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(mut, constraint = keeper_payment_account.owner == keeper.key() @ LeverageDelegateError::InvalidTokenAccount)]
     pub keeper_payment_account: Box<InterfaceAccount<'info, TokenAccount>>,

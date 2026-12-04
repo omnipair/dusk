@@ -295,6 +295,10 @@ pub struct ConcentrationRamp {
     pub end_slot: u64,
     /// Successful or rejected steps are attempted at most once per slot.
     pub last_attempt_slot: u64,
+    /// Base and quote fee bounds for steps without mint accounts. A mutable
+    /// schedule uses 10,000 bps. An immutable schedule uses the greater of
+    /// its effective and announced fees at approval.
+    pub collateral_fee_haircut_bps: [u16; 2],
 }
 impl ConcentrationRamp {
     pub fn validate_target(

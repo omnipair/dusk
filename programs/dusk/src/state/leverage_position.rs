@@ -37,9 +37,12 @@ pub struct LeveragePosition {
     pub collateral_amount: u64,
     pub margin_terms: LeverageMarginTerms,
     /// Entry equity valued in debt-token atoms, for the collateral still held.
-    /// A partial close releases the sold share in proportion to collateral.
+    /// Every collateral debit (decrease, partial close or partial liquidation)
+    /// releases the debited share in proportion to collateral; an increase
+    /// adds its committed margin.
     pub margin_amount: u64,
-    /// Entry notional for the collateral still held, released like `margin_amount`.
+    /// Entry notional for the collateral still held, maintained like
+    /// `margin_amount`; an increase adds its borrowed amount plus margin.
     pub open_notional: u64,
     pub debt_principal: u128,
     pub debt_shares: u128,
@@ -55,6 +58,9 @@ pub struct LeveragePosition {
     pub active_liquidation_session: Pubkey,
     pub close_approval: CloseApprovalQuote,
     pub bump: u8,
+    /// Fractional opening basis retained across proportional collateral debits.
+    pub margin_remainder_q64: u64,
+    pub notional_remainder_q64: u64,
 }
 
 impl LeveragePosition {
@@ -88,6 +94,8 @@ impl LeveragePosition {
         self.margin_terms = LeverageMarginTerms::default();
         self.margin_amount = margin_amount;
         self.open_notional = open_notional;
+        self.margin_remainder_q64 = 0;
+        self.notional_remainder_q64 = 0;
         self.debt_principal = debt_principal as u128;
         self.debt_shares = debt_shares;
         self.multiplier_bps = multiplier_bps;
@@ -164,10 +172,28 @@ impl LeveragePosition {
     pub fn debit_collateral(&mut self, amount: u64) -> Result<()> {
         self.require_idle()?;
         require!(amount > 0, ErrorCode::AmountZero);
+        let before = self.collateral_amount;
         self.collateral_amount = self
             .collateral_amount
             .checked_sub(amount)
             .ok_or(ErrorCode::InsufficientAmount)?;
+        self.release_opening_basis(before)
+    }
+
+    /// Scale the opening basis to the collateral still held after a debit
+    /// from `before`, so a later delegated close cannot bill its incentive on
+    /// margin that has already left the position.
+    pub(crate) fn release_opening_basis(&mut self, before: u64) -> Result<()> {
+        if before == 0 {
+            return Ok(());
+        }
+        let held = |whole: u64, fraction: u64| -> Result<(u64, u64)> {
+            let basis = (u128::from(whole) << 64) | u128::from(fraction);
+            let remaining = crate::math::mul_div_u128(basis, u128::from(self.collateral_amount), u128::from(before))?;
+            Ok(((remaining >> 64) as u64, remaining as u64))
+        };
+        (self.margin_amount, self.margin_remainder_q64) = held(self.margin_amount, self.margin_remainder_q64)?;
+        (self.open_notional, self.notional_remainder_q64) = held(self.open_notional, self.notional_remainder_q64)?;
         Ok(())
     }
 }

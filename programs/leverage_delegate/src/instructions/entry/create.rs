@@ -1,5 +1,5 @@
 use super::*;
-use crate::instructions::fees::gross_debit_for_net;
+use crate::instructions::fees::{gross_debit_for_net, order_protocol_fee};
 
 #[derive(Accounts)]
 #[instruction(args: CreateLeverageEntryOrderArgs)]
@@ -129,6 +129,21 @@ impl<'info> CreateLeverageEntryOrder<'info> {
         );
         require!(margin_amount > 0, LeverageDelegateError::InvalidOrder);
 
+        // The entry fee is mandatory: the separately transferred deposit must
+        // credit at least the fee on the order's largest notional (its margin
+        // at the full multiplier) under the current transfer-fee schedule.
+        // Execution charges the fee on the actual notional and refunds the rest.
+        let max_notional = u64::try_from(
+            u128::from(margin_amount) * u128::from(args.multiplier_bps)
+                / u128::from(BPS_DENOMINATOR),
+        )
+        .map_err(|_| LeverageDelegateError::MathOverflow)?;
+        let required_fee_credit = gross_debit_for_net(
+            &ctx.accounts.debt_mint.to_account_info(),
+            order_protocol_fee(max_notional),
+            Clock::get()?.epoch,
+        )?;
+        let fee_vault_before = ctx.accounts.funding_vault.amount;
         transfer_checked(
             token_program_for_mint(
                 &ctx.accounts.debt_mint.to_account_info(),
@@ -144,6 +159,18 @@ impl<'info> CreateLeverageEntryOrder<'info> {
             &[],
             ctx.remaining_accounts,
         )?;
+        ctx.accounts.funding_vault.reload()?;
+        let fee_credit = ctx
+            .accounts
+            .funding_vault
+            .amount
+            .checked_sub(fee_vault_before)
+            .ok_or(LeverageDelegateError::MathOverflow)?;
+        require_gte!(
+            fee_credit,
+            required_fee_credit,
+            LeverageDelegateError::ProtocolFeeEscrowInsufficient
+        );
 
         let order = &mut ctx.accounts.order;
         order.owner = ctx.accounts.owner.key();

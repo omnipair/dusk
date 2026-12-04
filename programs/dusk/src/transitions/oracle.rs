@@ -67,6 +67,15 @@ impl Market {
         self.accrue_interest_to_slot(Clock::get()?.slot)
     }
 
+    pub(crate) fn bind_hlp_recovery_oracle(&mut self, accounts: &[AccountInfo]) -> Result<()> {
+        if self.curve_wiped() {
+            self.bind_optional_repayment_oracle(accounts, &Clock::get()?);
+            Ok(())
+        } else {
+            self.bind_current_oracle(accounts)
+        }
+    }
+
     pub(crate) fn bind_current_oracle(&mut self, accounts: &[AccountInfo]) -> Result<()> {
         if self.oracle.policy.lambda_bps == 0 {
             self.oracle.runtime = RuntimePricing::default();

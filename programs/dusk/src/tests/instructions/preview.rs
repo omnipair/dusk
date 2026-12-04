@@ -1774,7 +1774,7 @@ fn exhausted_hlp_waterfall_cancels_unpaid_interest_and_keeps_zero_value_receipts
     )
     .unwrap();
     let eligibility_collateral = market
-        .hlp_ema_collateral_value_in_borrowed(target_asset, target_claim, borrowed_claim, 1)
+        .hlp_ema_collateral_value_in_borrowed(target_asset, target_claim, borrowed_claim, Some(1))
         .unwrap();
     let reference_swap_output = crate::transitions::amm::SwapRequest {
         current_slot: 1,

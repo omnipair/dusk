@@ -42,6 +42,19 @@ impl LeverageCollateralFee {
         Self { pending, ..self }
     }
 
+    /// An uncapped fee at `haircut_bps`, for a health check against a fee
+    /// rate recorded earlier (a governance-approved ramp).
+    pub fn from_haircut_bps(haircut_bps: u16) -> Self {
+        if haircut_bps == 0 {
+            return Self::default();
+        }
+        Self::new(Some(TransferFee {
+            epoch: 0.into(),
+            maximum_fee: u64::MAX.into(),
+            transfer_fee_basis_points: haircut_bps.into(),
+        }))
+    }
+
     /// Net credit under the worst carried fee schedule.
     pub fn unwind_credit(self, gross_collateral: u64) -> Result<u64> {
         let mut credit = gross_collateral;
@@ -1322,6 +1335,15 @@ impl Market {
             .checked_add(borrowed_amount as u128)
             .ok_or(ErrorCode::DebtMathOverflow)?;
         position.credit_collateral(collateral_credit)?;
+        // The opening basis gains the committed margin and the new notional.
+        position.margin_amount = position
+            .margin_amount
+            .checked_add(margin_credit)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        position.open_notional = position
+            .open_notional
+            .checked_add(notional)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
         if position.debt_shares > 0 {
             // Fully repaid collateral was removed from aggregate exposure. A new
             // borrow must admit the entire position at current depth/crowding.
@@ -1645,18 +1667,8 @@ impl Market {
         let (remaining_debt_amount, remaining_closeout_value) =
             if let Some(current_unix_timestamp) = partial_close_unix_timestamp {
                 position.require_collateral()?;
-                // Opening metadata describes the collateral still held. A later
-                // full delegated close bills its executor incentive on
-                // `margin_amount`, so release the closed slice's proportional
-                // share instead of charging it again.
-                let collateral_held = u128::from(position.collateral_amount);
-                let collateral_before = collateral_held + u128::from(collateral_sold);
-                let held = |opening: u64| -> Result<u64> {
-                    u64::try_from(mul_div_u128(u128::from(opening), collateral_held, collateral_before)?)
-                        .map_err(|_| ErrorCode::MarketMathOverflow.into())
-                };
-                position.margin_amount = held(position.margin_amount)?;
-                position.open_notional = held(position.open_notional)?;
+                // The collateral debit above already released the closed
+                // slice's share of the opening basis.
                 let remaining_debt = position.debt_amount(&self.debt)?;
                 let remaining_closeout = if !had_debt {
                     0

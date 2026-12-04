@@ -1254,8 +1254,9 @@ const request = await dusk.tranches.convert({
 Exit requests escrow receipts. They continue earning junior income and taking
 losses during notice and the exercise window. After notice, `convertExit` burns
 the escrowed jrLP and mints srLP at its current value. It does not withdraw cash.
-Read the returned `exit` account for its actual `readyAt` and `expiresAt` slots;
-the configured crowding rule determines the notice. Cancel at any time to return
+The standard notice is ten protocol days for every request, followed by a two-day
+exercise window. Read the returned `exit` account for its `readyAt` and `expiresAt`
+slots. Cancel at any time to return
 the queued claim to jrLP, without refunding the request fee or ending junior
 exposure. To change an exit amount or restart an expired request, cancel first
 and request a nonzero `juniorAmount` with a fresh full notice and request fee.
@@ -1282,7 +1283,11 @@ balances do not count as productive junior coverage until reinvested.
 
 Rate defaults are exported as `RISK_RATE_DEFAULTS`; the market configuration and
 creation helpers can override initial terms; the operator can tune future dynamics after notice. `riskCoverageSignalNad` uses one junior
-capital budget across both debt assets, with each asset's own utilization.
+capital budget across both debt assets. Pass the side's `totalDebt`, `cashReserve`,
+and `hlpFundingDebt` from the market preview as its final three arguments.
+Only omit the funding argument when the side has zero hLP funding. Public loans
+and isolated leverage determine `utilizationBps`. An hLP-only side has zero
+public utilization and participates in the shared junior-coverage signal.
 
 The operator can appoint a parameter manager using a timed announcement with
 `nextManager`. Managers cannot change ownership, manager appointments, revenue

@@ -94,8 +94,8 @@ export async function genericPath(): Promise<void> {
   // @ts-expect-error and the borrow position
   await write.instruction("borrow", borrowArgs, { accounts: borrowWithoutPosition });
   // @ts-expect-error even when it lists a relation, which Anchor does not try for a PDA it cannot derive
-  await write.instruction("executeOperatorChange", undefined, { accounts: { proposal: key, previousRevenue: null } });
-  await write.instruction("executeOperatorChange", undefined, { accounts: { market: key, proposal: key, previousRevenue: null } });
+  await write.instruction("executeOperatorChange", undefined, { accounts: { proposal: key, previousRevenue: null, baseMint: key, quoteMint: key } });
+  await write.instruction("executeOperatorChange", undefined, { accounts: { market: key, proposal: key, previousRevenue: null, baseMint: key, quoteMint: key } });
   // A relation alone still resolves: `rentRefund` comes from the proposal.
   await write.instruction("resolveOperatorChange", false, { accounts: { market: key, proposal: key } });
   // A self-seeded PDA inside a nested group is required too.

@@ -2681,6 +2681,16 @@ export type LeverageDelegate = {
       "code": 6009,
       "name": "unclaimedYield",
       "msg": "Harvest the order's swap fees before closing it"
+    },
+    {
+      "code": 6010,
+      "name": "protocolFeeEscrowInsufficient",
+      "msg": "The order's protocol fee deposit does not cover the entry fee"
+    },
+    {
+      "code": 6011,
+      "name": "ownerSignatureRequired",
+      "msg": "Yield in a transfer-fee asset is settled only with the order owner's signature"
     }
   ],
   "types": [
@@ -3347,6 +3357,20 @@ export type LeverageDelegate = {
               "Successful or rejected steps are attempted at most once per slot."
             ],
             "type": "u64"
+          },
+          {
+            "name": "collateralFeeHaircutBps",
+            "docs": [
+              "Base and quote fee bounds for steps without mint accounts. A mutable",
+              "schedule uses 10,000 bps. An immutable schedule uses the greater of",
+              "its effective and announced fees at approval."
+            ],
+            "type": {
+              "array": [
+                "u16",
+                2
+              ]
+            }
           }
         ]
       }
@@ -4116,8 +4140,8 @@ export type LeverageDelegate = {
           {
             "name": "debtShares",
             "docs": [
-              "Funding debt used by the hLP vault. It accrues interest and counts",
-              "toward utilization, but is not same-side cash-backed reserve debt."
+              "Indexed hLP funding debt counts toward junior coverage. Only public",
+              "loans and isolated leverage enter cash utilization."
             ],
             "type": "u128"
           },
@@ -4841,14 +4865,17 @@ export type LeverageDelegate = {
             "name": "marginAmount",
             "docs": [
               "Entry equity valued in debt-token atoms, for the collateral still held.",
-              "A partial close releases the sold share in proportion to collateral."
+              "Every collateral debit (decrease, partial close or partial liquidation)",
+              "releases the debited share in proportion to collateral; an increase",
+              "adds its committed margin."
             ],
             "type": "u64"
           },
           {
             "name": "openNotional",
             "docs": [
-              "Entry notional for the collateral still held, released like `margin_amount`."
+              "Entry notional for the collateral still held, maintained like",
+              "`margin_amount`; an increase adds its borrowed amount plus margin."
             ],
             "type": "u64"
           },
@@ -4910,6 +4937,17 @@ export type LeverageDelegate = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "marginRemainderQ64",
+            "docs": [
+              "Fractional opening basis retained across proportional collateral debits."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "notionalRemainderQ64",
+            "type": "u64"
           }
         ]
       }
@@ -6216,6 +6254,40 @@ export type LeverageDelegate = {
               "so partitioning one loss into many events cannot over-burn junior."
             ],
             "type": "u128"
+          },
+          {
+            "name": "juniorCompoundCarryQ64",
+            "docs": [
+              "Fraction of one reserve share (Q64) that compounded swap fees owe",
+              "junior beyond `junior_reserve_shares`. Compounding floors junior's",
+              "whole shares and settles the carry once it crosses a share, so how a",
+              "fee stream is split across swaps cannot move senior principal."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "restrictedSlots",
+            "docs": [
+              "Slots, summed over closed intervals, during which a pending hLP loss",
+              "restricted queued junior exits. Junior exit conversion is",
+              "blocked then, and a ticket's exercise window does not run."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "restrictedSince",
+            "docs": [
+              "One plus the slot at which the current restriction began; zero when",
+              "no restriction is active."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "openingReceiptPadding",
+            "docs": [
+              "Unfunded portion of the opening 1,000 receipts, used to normalize the archive threshold."
+            ],
+            "type": "u16"
           }
         ]
       }

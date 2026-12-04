@@ -94,7 +94,7 @@ impl Market {
             u128::from(before),
         )?;
         position.collateral_amount = remaining;
-        Ok(())
+        position.release_opening_basis(before)
     }
 
     pub fn leverage_reference_protection_health(

@@ -149,7 +149,7 @@ fn hlp_exit_is_not_gated_on_market_health() {
     let health = market.market_health().unwrap().quote_debt_health_bps;
     assert!(health > 10_000, "{health}");
     market.config.borrow_market_health_floor_bps = u16::try_from(health + 1).unwrap();
-    assert!(market.assert_market_health().is_err());
+    assert!(market.assert_market_health_with_fees(Default::default()).is_err());
 
     let exit = market
         .withdraw_single_sided(MarketAsset::Base, market.base_hlp_vault.hlp_supply / 2)

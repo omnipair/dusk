@@ -1,7 +1,7 @@
 use crate::{
     account::get_size_with_discriminator,
     errors::ErrorCode,
-    instructions::market::{validate_lp_metadata_args, InitializeLpMetadataArgs},
+    instructions::market::{junior_lp_metadata, read_lp_metadata},
     state::{JuniorCohort, Market},
 };
 use anchor_lang::prelude::*;
@@ -19,7 +19,6 @@ pub struct JuniorCohortInitialized {
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
 pub struct InitializeJuniorArgs {
     pub generation: u64,
-    pub metadata: InitializeLpMetadataArgs,
 }
 
 #[event_cpi]
@@ -42,6 +41,9 @@ pub struct InitializeJunior<'info> {
     /// CHECK: The metadata program validates the canonical mint metadata PDA.
     #[account(mut)]
     pub token_metadata: UncheckedAccount<'info>,
+    /// CHECK: The srLP mint's canonical Metaplex metadata, verified when read.
+    /// Junior receipt metadata is derived from it, never from the caller.
+    pub srlp_token_metadata: UncheckedAccount<'info>,
     /// CHECK: Fixed instructions sysvar, validated by the metadata program.
     #[account(address = anchor_lang::solana_program::sysvar::instructions::ID)]
     pub sysvar_instructions: UncheckedAccount<'info>,
@@ -52,7 +54,10 @@ pub struct InitializeJunior<'info> {
 
 impl InitializeJunior<'_> {
     pub fn handle_initialize(ctx: Context<Self>, args: InitializeJuniorArgs) -> Result<()> {
-        validate_lp_metadata_args(&args.metadata)?;
+        let metadata = junior_lp_metadata(read_lp_metadata(
+            &ctx.accounts.srlp_token_metadata.to_account_info(),
+            ctx.accounts.market.srlp_mint,
+        )?)?;
         let market = &mut ctx.accounts.market;
         market.assert_current_version()?;
         let previous_mint = market.junior_mint;
@@ -118,7 +123,7 @@ impl InitializeJunior<'_> {
             &ctx.accounts.sysvar_instructions,
             &ctx.accounts.token_2022_program,
             &ctx.accounts.token_metadata_program,
-            args.metadata,
+            metadata,
         )?;
         emit_cpi!(JuniorCohortInitialized {
             market: market.key(),

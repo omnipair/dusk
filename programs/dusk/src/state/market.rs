@@ -225,6 +225,20 @@ pub struct TrancheCapital {
     /// loss burns exceeded the losses they covered. It offsets later losses
     /// so partitioning one loss into many events cannot over-burn junior.
     pub overburned_loss_value: u128,
+    /// Fraction of one reserve share (Q64) that compounded swap fees owe
+    /// junior beyond `junior_reserve_shares`. Compounding floors junior's
+    /// whole shares and settles the carry once it crosses a share, so how a
+    /// fee stream is split across swaps cannot move senior principal.
+    pub junior_compound_carry_q64: u64,
+    /// Slots, summed over closed intervals, during which a pending hLP loss
+    /// restricted queued junior exits. Junior exit conversion is
+    /// blocked then, and a ticket's exercise window does not run.
+    pub restricted_slots: u64,
+    /// One plus the slot at which the current restriction began; zero when
+    /// no restriction is active.
+    pub restricted_since: u64,
+    /// Unfunded portion of the opening 1,000 receipts, used to normalize the archive threshold.
+    pub opening_receipt_padding: u16,
 }
 
 /// Carry sub-basis-point atoms across credits so splitting a payment into many
@@ -633,8 +647,8 @@ pub struct HlpVault {
     /// in `r_virtual = r_cash + r_cash_backed_debt + r_hlp_live`.
     pub base_hlp_live_reserve: u64,
     pub quote_hlp_live_reserve: u64,
-    /// Funding debt used by the hLP vault. It accrues interest and counts
-    /// toward utilization, but is not same-side cash-backed reserve debt.
+    /// Indexed hLP funding debt counts toward junior coverage. Only public
+    /// loans and isolated leverage enter cash utilization.
     pub debt_shares: u128,
     /// Raw borrowed token atoms; products and indexed shares stay `u128`.
     pub debt_principal: u64,

@@ -307,6 +307,39 @@ fn recovery_target_cannot_be_crossed_twice_by_larger_permitted_fills() {
     }
 }
 
+/// A smaller burn is quoted at its own highest improving discount, which can
+/// be lower than a larger burn's. The first-recovery proof must judge it at
+/// that discount: once any smaller executable quote recovers, no larger
+/// partial may be accepted. Exhaustive over small integers; before the fix,
+/// for example, 103 collateral and 97 debt accepted burn 81 after burn 77
+/// had already recovered.
+#[test]
+fn first_recovery_proof_uses_each_smaller_burns_own_discount() {
+    let fee = LeverageCollateralFee::default();
+    let mut searched = 0;
+    for collateral in 60_u64..=120 {
+        for debt in (collateral * 8 / 10)..(collateral * 11 / 10) {
+            let mut market = test_market(50_000, 50_000);
+            let position = seeded_position(&mut market, MarketAsset::Quote, debt, collateral);
+            let reference = LiquidationPositionRef::Leverage(&position);
+            let mut first_recovery = None;
+            for size in 1..debt {
+                let Ok(q) = market.quote_flash_liquidation(&reference, MarketAsset::Quote, size, false,
+                    fee, fee, fee, 0, 0) else { continue };
+                assert!(first_recovery.is_none(),
+                    "collateral {collateral}, debt {debt}: burn {} accepted after {first_recovery:?} recovered",
+                    q.debt_shares_to_burn);
+                if q.health_after.recovered().unwrap() {
+                    first_recovery = Some(q.debt_shares_to_burn);
+                }
+                if q.rates.buyer_discount_bps < q.health_before.rates().unwrap().buyer_discount_bps { searched += 1; }
+            }
+        }
+    }
+    // The cases exercise quotes below the ramp discount.
+    assert!(searched > 0);
+}
+
 #[test]
 fn useful_partials_have_no_economic_remaining_debt_floor() {
     for asset in [MarketAsset::Base, MarketAsset::Quote] {

@@ -477,3 +477,23 @@ fn readme_asset_extension_table_matches_the_enforced_policy() {
         .collect();
     assert_eq!(documented, enforced);
 }
+
+/// Yield operations refuse a token-program Multisig owner instead of
+/// accepting its address's own signature as M-of-N authority (DUSK-015).
+#[test]
+fn yield_owners_must_be_single_key() {
+    let key = Pubkey::new_unique();
+    let system = anchor_lang::solana_program::system_program::ID;
+    for (program, len, ok) in [
+        (Token2022::id(), 355, false),
+        (Token::id(), 355, false),
+        (system, 0, true),
+        (Token2022::id(), 165, true),
+        (crate::ID, 355, true),
+    ] {
+        let mut lamports = 1;
+        let mut data = vec![0_u8; len];
+        let owner = AccountInfo::new(&key, false, false, &mut lamports, &mut data, &program, false, 0);
+        assert_eq!(require_single_key_yield_owner(&owner).is_ok(), ok, "{program} {len}");
+    }
+}

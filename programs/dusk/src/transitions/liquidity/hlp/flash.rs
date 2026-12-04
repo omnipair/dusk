@@ -65,7 +65,8 @@ impl Market {
             ErrorCode::HlpNotLiquidatable
         );
         let current_slot = self.amm.last_observation_slot;
-        let ema_collateral = self.hlp_ema_collateral_value_in_borrowed(target, target_claim, opposite, current_slot)?;
+        let ema_collateral =
+            self.hlp_ema_collateral_value_in_borrowed(target, target_claim, opposite, Some(current_slot))?;
         let full = wind_down || ema_collateral <= debt;
         // Reuse the native recovery incentive's health bands. Payment is frozen
         // against the symmetric EMA, independently of the route's execution.

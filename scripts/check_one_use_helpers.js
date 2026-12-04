@@ -419,7 +419,7 @@ const acceptedOneUseHelpers = new Map([
   // Keep the shared index capacity search and exact fractional-growth kernel
   // separate from market writes. Boundary tests exercise index overflow,
   // exhausted LP units, fee conservation, repayment, and liquidation recovery.
-  ["programs/dusk/src/transitions/lending/accrual.rs", new Set(["bounded_accrual_index", "unbounded_accrual_index"])],
+  ["programs/dusk/src/transitions/lending/accrual.rs", new Set(["unbounded_accrual_index"])],
   // Separate SBF frames keep the large swap/market scratch state out of the
   // caller's 4 KiB stack. These boundaries are exercised by native liquidation
   // and compound-fee conservation tests and the executable SBF paths.
@@ -431,6 +431,12 @@ const acceptedOneUseHelpers = new Map([
   // the controller's economic branches. apply is the debt-index carry boundary.
   ["programs/dusk/src/math/borrow_controller.rs", new Set(["fractional_factor", "half_life_crossing_ms"])],
   ["programs/dusk/src/transitions/tranches/risk_rate_book.rs", new Set(["apply"])],
+  // The junior-conversion gate is one authenticated predicate (flash
+  // sessions, frozen hLP debt, EMA insolvency) tested without the Anchor
+  // ConvertTranche accounts it guards.
+  // Junior receipt metadata derivation is a pure, length-bounded naming
+  // rule tested without the Metaplex accounts initialize_junior passes.
+  ["programs/dusk/src/instructions/market/initialization.rs", new Set(["junior_lp_metadata"])],
   // Pure event construction is tested without Anchor account fixtures; the
   // instruction helper emits the result through the shared self-CPI path.
   // Each accrual chunk and the vault netting step run in their own SBF frames

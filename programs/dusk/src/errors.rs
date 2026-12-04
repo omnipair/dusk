@@ -429,4 +429,8 @@ pub enum ErrorCode {
     HlpFirstDepositTooSmall,
     #[msg("Market has an interest deficit: no new capital, credit or curve-priced exit")]
     InterestDeficit,
+    #[msg("Revenue in a transfer-fee asset is claimed only with the recipient's signature")]
+    RecipientSignatureRequired,
+    #[msg("Multisig LP owners are not supported for yield; hold LP under a single-key owner")]
+    MultisigOwnerUnsupported,
 }

@@ -180,7 +180,7 @@ fn terminal_hlp_eligibility_refreshes_ema_to_the_current_slot() {
     assert!(borrowed_claim + stale_target_value <= debt);
 
     let refreshed = market
-        .hlp_ema_collateral_value_in_borrowed(target, target_claim, borrowed_claim, 100_000)
+        .hlp_ema_collateral_value_in_borrowed(target, target_claim, borrowed_claim, Some(100_000))
         .unwrap();
     assert!(refreshed > debt);
     let fee = LeverageCollateralFee::default();

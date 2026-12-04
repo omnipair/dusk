@@ -1,11 +1,11 @@
 use super::swap::InventorySettlement;
 use crate::{
-    constants::NAD,
     errors::ErrorCode,
     state::*,
     transitions::{
         amm::{ConcentratedCurveGeometry, PreparedSwap, SwapRequest},
         flash_liquidation::LiquidationReads,
+        lending::collateral_curve_base_price_nad,
         liquidity::{prepare_concentrated_hlp_transition_at_current_state, IntegratedCurveState, SwapCashPolicy},
         AmmSwapQuote, HlpRebalanceReceipt, HlpYieldEligibility,
     },
@@ -32,13 +32,11 @@ impl Market {
         let collateral_price = self.pessimistic_collateral_price_nad(collateral_asset, &risk, false);
         require_gt!(collateral_price, 0, ErrorCode::InvalidSettlementPrice);
         // The two symmetric EMAs are averaged independently; they are not
-        // generally reciprocals. Use the same collateral direction as health.
-        let price = if collateral_asset == MarketAsset::Base {
-            collateral_price
-        } else {
-            u64::try_from(u128::from(NAD).pow(2) / u128::from(collateral_price))
-                .map_err(|_| ErrorCode::MarketMathOverflow)?
-        };
+        // generally reciprocals. Use the same collateral direction as health,
+        // and the lending curve's rounded-up reciprocal, so quote collateral
+        // never executes above its health mark.
+        let price = u64::try_from(collateral_curve_base_price_nad(collateral_asset, collateral_price)?)
+            .map_err(|_| ErrorCode::MarketMathOverflow)?;
         let curve = reads.ema_curve(
             price,
             risk.curve_depth_ema_nad,

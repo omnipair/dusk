@@ -42,8 +42,12 @@ impl Market {
         // With an interest deficit any vault may be wound down; otherwise
         // only an insolvent one closes.
         let wind_down = self.curve_wiped();
-        let collateral_value =
-            self.hlp_ema_collateral_value_in_borrowed(target, quote.collateral_debit, quote.borrowed_claim, slot)?;
+        let collateral_value = self.hlp_ema_collateral_value_in_borrowed(
+            target,
+            quote.collateral_debit,
+            quote.borrowed_claim,
+            Some(slot),
+        )?;
         require!(wind_down || collateral_value <= debt, ErrorCode::HlpNotLiquidatable);
         // Interest the frozen vault held for its creditors covers what the
         // payment leaves unrecovered; the rest goes to its holders.

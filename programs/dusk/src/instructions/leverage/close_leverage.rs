@@ -341,11 +341,6 @@ impl<'info> CloseLeverage<'info> {
             ErrorCode::InvalidTokenAccount
         );
         require_keys_neq!(
-            fee_recipient.key(),
-            self.owner_debt_account.key(),
-            ErrorCode::InvalidTokenAccount
-        );
-        require_keys_neq!(
             executor_account.key(),
             self.owner_debt_account.key(),
             ErrorCode::InvalidTokenAccount
@@ -519,6 +514,11 @@ impl<'info> CloseLeverage<'info> {
         // Keep this collection on the heap: 24 public keys consume 768 bytes,
         // which is large enough to push this already-wide SBF handler over its
         // verifier-enforced stack frame limit.
+        let shared_payout = ctx
+            .accounts
+            .delegate_fee_recipient
+            .as_ref()
+            .is_some_and(|fee| fee.key() == ctx.accounts.owner_debt_account.key());
         let mut protected_accounts = Vec::with_capacity(24);
         let hook_account_count = h_lp_accounts.hook_accounts(remaining_accounts).len();
         let before_account_count = usize::from(delegated.before_accounts_len);
@@ -586,6 +586,7 @@ impl<'info> CloseLeverage<'info> {
                 core::mem::take(&mut delegated.before_ix_data),
                 before_accounts,
                 &protected_accounts,
+                shared_payout,
                 &[],
                 LEVERAGE_DELEGATE_CLOSE,
                 market_key,
@@ -762,6 +763,9 @@ impl<'info> CloseLeverage<'info> {
                 payout.executor_credit,
                 ErrorCode::BrokenInvariant
             );
+        }
+        if shared_payout {
+            ctx.accounts.owner_debt_account.reload()?;
         }
         let owner_balance_before = ctx.accounts.owner_debt_account.amount;
         transfer_checked_with_remaining_accounts_and_instruction(
@@ -949,6 +953,7 @@ impl<'info> CloseLeverage<'info> {
                 delegated.after_ix_data,
                 after_accounts,
                 &protected_accounts,
+                shared_payout,
                 &writable_protected_accounts,
                 LEVERAGE_DELEGATE_CLOSE_SETTLED,
                 market_key,
