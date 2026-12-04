@@ -1480,7 +1480,8 @@
     {
       "name": "claim_operator_revenue",
       "docs": [
-        "Permissionlessly pay earned interest fees to the immutable recipient ATA."
+        "Pay earned interest fees to the immutable recipient ATA. Permissionless,",
+        "a recipient signs to accept a transfer fee or a sponsor covers the shortfall."
       ],
       "discriminator": [
         189,
@@ -1556,6 +1557,16 @@
         {
           "name": "token_2022_program",
           "address": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        },
+        {
+          "name": "fee_sponsor",
+          "signer": true,
+          "optional": true
+        },
+        {
+          "name": "sponsor_asset_account",
+          "writable": true,
+          "optional": true
         },
         {
           "name": "event_authority",
@@ -4208,6 +4219,16 @@
           "optional": true
         },
         {
+          "name": "base_mint",
+          "docs": [
+            "Both asset mints: parameter execution and an interest-share increase",
+            "check market health on collateral discounted by their transfer fees."
+          ]
+        },
+        {
+          "name": "quote_mint"
+        },
+        {
           "name": "event_authority",
           "pda": {
             "seeds": [
@@ -5009,6 +5030,12 @@
         {
           "name": "token_metadata",
           "writable": true
+        },
+        {
+          "name": "srlp_token_metadata",
+          "docs": [
+            "Junior receipt metadata is derived from it, never from the caller."
+          ]
         },
         {
           "name": "sysvar_instructions",
@@ -6522,6 +6549,39 @@
           }
         },
         {
+          "name": "futarchy_authority",
+          "docs": [
+            "Borrowing is disabled in global or market reduce-only mode."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  117,
+                  116,
+                  97,
+                  114,
+                  99,
+                  104,
+                  121,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
           "name": "collateral_asset_mint"
         },
         {
@@ -6744,6 +6804,39 @@
                 "kind": "account",
                 "path": "borrow_position.position_id",
                 "account": "BorrowPosition"
+              }
+            ]
+          }
+        },
+        {
+          "name": "futarchy_authority",
+          "docs": [
+            "Borrowing is disabled in global or market reduce-only mode."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  117,
+                  116,
+                  97,
+                  114,
+                  99,
+                  104,
+                  121,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
               }
             ]
           }
@@ -8302,6 +8395,12 @@
         },
         {
           "name": "old_hlp_mint"
+        },
+        {
+          "name": "old_token_metadata",
+          "docs": [
+            "The replacement receipt copies its name, symbol and URI."
+          ]
         },
         {
           "name": "new_hlp_mint",
@@ -12872,6 +12971,16 @@
       "code": 6148,
       "name": "InterestDeficit",
       "msg": "Market has an interest deficit: no new capital, credit or curve-priced exit"
+    },
+    {
+      "code": 6149,
+      "name": "RecipientSignatureRequired",
+      "msg": "Revenue in a transfer-fee asset is claimed only with the recipient's signature"
+    },
+    {
+      "code": 6150,
+      "name": "MultisigOwnerUnsupported",
+      "msg": "Multisig LP owners are not supported for yield; hold LP under a single-key owner"
     }
   ],
   "types": [
@@ -13587,6 +13696,14 @@
           {
             "name": "liquidation_debt_per_collateral_price_nad",
             "type": "u64"
+          },
+          {
+            "name": "reduce_only",
+            "docs": [
+              "Global or market reduce-only mode: `max_debt` and `max_borrow_amount`",
+              "are zero because every borrow would revert."
+            ],
+            "type": "bool"
           }
         ]
       }
@@ -13974,6 +14091,14 @@
           {
             "name": "borrow_allowed",
             "type": "bool"
+          },
+          {
+            "name": "reduce_only",
+            "docs": [
+              "Global or market reduce-only mode: borrowing is disabled, and",
+              "collateral can leave only once the position has no debt."
+            ],
+            "type": "bool"
           }
         ]
       }
@@ -14197,6 +14322,10 @@
           {
             "name": "minimum_credit",
             "type": "u64"
+          },
+          {
+            "name": "max_sponsor_debit",
+            "type": "u64"
           }
         ]
       }
@@ -14411,6 +14540,20 @@
               "Successful or rejected steps are attempted at most once per slot."
             ],
             "type": "u64"
+          },
+          {
+            "name": "collateral_fee_haircut_bps",
+            "docs": [
+              "Base and quote fee bounds for steps without mint accounts. A mutable",
+              "schedule uses 10,000 bps. An immutable schedule uses the greater of",
+              "its effective and announced fees at approval."
+            ],
+            "type": {
+              "array": [
+                "u16",
+                2
+              ]
+            }
           }
         ]
       }
@@ -16492,8 +16635,8 @@
           {
             "name": "debt_shares",
             "docs": [
-              "Funding debt used by the hLP vault. It accrues interest and counts",
-              "toward utilization, but is not same-side cash-backed reserve debt."
+              "Indexed hLP funding debt counts toward junior coverage. Only public",
+              "loans and isolated leverage enter cash utilization."
             ],
             "type": "u128"
           },
@@ -16764,14 +16907,6 @@
           {
             "name": "generation",
             "type": "u64"
-          },
-          {
-            "name": "metadata",
-            "type": {
-              "defined": {
-                "name": "InitializeLpMetadataArgs"
-              }
-            }
           }
         ]
       }
@@ -17185,6 +17320,14 @@
               "Exclusive end before adding verified blocked time after ready_at."
             ],
             "type": "u64"
+          },
+          {
+            "name": "restricted_slots_at_request",
+            "docs": [
+              "The market's restricted-slot clock when this ticket was requested.",
+              "Restricted time since then extends the exercise window."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -17431,14 +17574,17 @@
             "name": "margin_amount",
             "docs": [
               "Entry equity valued in debt-token atoms, for the collateral still held.",
-              "A partial close releases the sold share in proportion to collateral."
+              "Every collateral debit (decrease, partial close or partial liquidation)",
+              "releases the debited share in proportion to collateral; an increase",
+              "adds its committed margin."
             ],
             "type": "u64"
           },
           {
             "name": "open_notional",
             "docs": [
-              "Entry notional for the collateral still held, released like `margin_amount`."
+              "Entry notional for the collateral still held, maintained like",
+              "`margin_amount`; an increase adds its borrowed amount plus margin."
             ],
             "type": "u64"
           },
@@ -17500,6 +17646,17 @@
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "margin_remainder_q64",
+            "docs": [
+              "Fractional opening basis retained across proportional collateral debits."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "notional_remainder_q64",
+            "type": "u64"
           }
         ]
       }
@@ -20592,6 +20749,9 @@
           },
           {
             "name": "utilization_bps",
+            "docs": [
+              "Indexed fixed and isolated debt divided by that debt plus reserve cash, in basis points."
+            ],
             "type": "u64"
           },
           {
@@ -21770,14 +21930,6 @@
           {
             "name": "target_asset",
             "type": "u8"
-          },
-          {
-            "name": "metadata",
-            "type": {
-              "defined": {
-                "name": "InitializeLpMetadataArgs"
-              }
-            }
           }
         ]
       }
@@ -22519,6 +22671,40 @@
               "so partitioning one loss into many events cannot over-burn junior."
             ],
             "type": "u128"
+          },
+          {
+            "name": "junior_compound_carry_q64",
+            "docs": [
+              "Fraction of one reserve share (Q64) that compounded swap fees owe",
+              "junior beyond `junior_reserve_shares`. Compounding floors junior's",
+              "whole shares and settles the carry once it crosses a share, so how a",
+              "fee stream is split across swaps cannot move senior principal."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "restricted_slots",
+            "docs": [
+              "Slots, summed over closed intervals, during which a pending hLP loss",
+              "restricted queued junior exits. Junior exit conversion is",
+              "blocked then, and a ticket's exercise window does not run."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "restricted_since",
+            "docs": [
+              "One plus the slot at which the current restriction began; zero when",
+              "no restriction is active."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "opening_receipt_padding",
+            "docs": [
+              "Unfunded portion of the opening 1,000 receipts, used to normalize the archive threshold."
+            ],
+            "type": "u16"
           }
         ]
       }
@@ -23191,6 +23377,16 @@
       ],
       "type": "u64",
       "value": "4320000"
+    },
+    {
+      "name": "JUNIOR_MIN_PERMANENT_RECEIPTS",
+      "docs": [
+        "Minimum permanent receipts of every junior generation. Genesis pads a small",
+        "creator seed with virtual permanent receipts up to it, and a rolled-over",
+        "generation's first entry must exceed it and locks that many to the seed."
+      ],
+      "type": "u64",
+      "value": "1000"
     },
     {
       "name": "LEVERAGE_COLLATERAL_VAULT_SEED_PREFIX",

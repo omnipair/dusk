@@ -15,7 +15,7 @@ impl Market {
         updates: &[MarketParameterUpdate],
         current_slot: u64,
     ) -> Result<()> {
-        self.execute_parameter_updates_inner(updates, current_slot)
+        self.execute_parameter_updates_inner(updates, current_slot, Default::default())
     }
 
     /// Attempts the announced ramp once per slot from `slot` until it

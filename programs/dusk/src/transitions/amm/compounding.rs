@@ -96,20 +96,42 @@ impl Market {
             } else {
                 senior_fee
             };
-            let new_static = if static_senior == 0 || self.tranches.junior_reserve_shares == 0 || capitalized_fee == 0 {
-                static_supply
-            } else {
-                let senior_value = mul_div_u128(before, static_senior as u128, static_supply as u128)?
-                    .checked_add(mul_div_u128(senior_fee_value, static_senior as u128, senior as u128)?)
-                    .ok_or(ErrorCode::MarketMathOverflow)?;
-                // Senior keeps its share count, so the rounding of the new
-                // static supply falls entirely on junior. Round it up: a fee
-                // junior did not share in must not floor away a whole junior
-                // reserve share, or repeated dust swaps empty the first-loss
-                // tranche while its receipts stay outstanding.
-                u64::try_from(mul_div_ceil_u128(static_senior as u128, after, senior_value)?)
-                    .map_err(|_| ErrorCode::SupplyOverflow)?
-            };
+            let carry_q64 = self.tranches.junior_compound_carry_q64;
+            let (new_static, carry_q64) =
+                if static_senior == 0 || self.tranches.junior_reserve_shares == 0 || capitalized_fee == 0 {
+                    (static_supply, carry_q64)
+                } else {
+                    // Preserve sub-atom senior value before dividing. Flooring it to
+                    // whole numeraire atoms on each swap also biases junior's price.
+                    let precision = before
+                        .max(after)
+                        .max(senior_fee_value)
+                        .leading_zeros()
+                        .saturating_sub(1)
+                        .min(64);
+                    let senior_value = mul_div_u128(before << precision, static_senior as u128, static_supply as u128)?
+                        .checked_add(mul_div_u128(
+                            senior_fee_value << precision,
+                            static_senior as u128,
+                            senior as u128,
+                        )?)
+                        .ok_or(ErrorCode::MarketMathOverflow)?;
+                    // Senior keeps its share count, so the rounding of the new
+                    // static supply falls entirely on junior. Neither rounding
+                    // direction may repeat per swap: a ceiling lets dust swaps
+                    // move senior principal to junior, and a bare floor strips
+                    // junior a share per swap. Floor the whole shares and carry
+                    // the Q64 fraction, settling a share once it accumulates.
+                    let exact_q64 = mul_div_u128(u128::from(static_senior) << 64, after << precision, senior_value)?;
+                    let carried = u128::from(exact_q64 as u64) + u128::from(carry_q64);
+                    let whole = (exact_q64 >> 64)
+                        .checked_add(carried >> 64)
+                        .ok_or(ErrorCode::SupplyOverflow)?;
+                    (
+                        u64::try_from(whole).map_err(|_| ErrorCode::SupplyOverflow)?,
+                        carried as u64,
+                    )
+                };
             let new_junior = new_static
                 .checked_sub(static_senior)
                 .ok_or(ErrorCode::SupplyUnderflow)?;
@@ -120,6 +142,7 @@ impl Market {
                 new_junior,
                 fee_asset.code(),
                 carry.swap_remainder_bps,
+                carry_q64,
             ));
             end.junior_seed_compound = allocation.rebuild_seed;
         }

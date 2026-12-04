@@ -1709,6 +1709,8 @@ impl BenchmarkMarket {
             }
         };
         let max_debt = max_debt_by_health.min(max_debt_by_cash).min(max_debt_by_daily_limit);
+        let reduce_only = preview.reduce_only;
+        let max_debt = if reduce_only { 0 } else { max_debt };
         let projected_borrow_amount = projected_borrow_amount.unwrap_or(max_debt);
         let (projected_terms, projected_global_health_contribution) = if collateral_exit_credit == 0 {
             (DynamicBorrowTerms::default(), 0)
@@ -1762,6 +1764,7 @@ impl BenchmarkMarket {
             max_cf_bps: projected_terms.max_cf_bps,
             liquidation_cf_bps: projected_terms.liquidation_cf_bps,
             liquidation_debt_per_collateral_price_nad,
+            reduce_only,
         })
     }
 
@@ -4126,6 +4129,8 @@ fn empty_leverage_position() -> LeveragePosition {
         margin_terms: crate::state::LeverageMarginTerms::default(),
         margin_amount: 0,
         open_notional: 0,
+        margin_remainder_q64: 0,
+        notional_remainder_q64: 0,
         debt_principal: 0,
         debt_shares: 0,
         multiplier_bps: 0,

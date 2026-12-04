@@ -27,6 +27,7 @@ import {
   type ProgramInstructionArgs,
 } from "../src/index.js";
 
+declare const yieldAccounts: LeverageDelegateInstructionAccounts<"settleHlpOrderYield">;
 declare const program: LeverageDelegateProgram;
 const orders = new DuskLeverageOrders(program);
 const key = PublicKey.default;
@@ -78,6 +79,9 @@ const { order: executeHlpOrder, ...executeHlpWithoutOrder } = executeHlpAccounts
 void executeHlpOrder;
 
 export async function genericPath(): Promise<void> {
+  await orders.instruction("settleHlpOrderYield", { orderId: 1n }, { accounts: yieldAccounts, authorizeYieldSettlement: true });
+  // @ts-expect-error Only a yield settlement accepts owner authorization.
+  await orders.instruction("createLeverageEntryOrder", entryArgs, { accounts: entryAccounts, authorizeYieldSettlement: true });
   // Integers in any form; Anchor resolves the order PDA, the signer and the programs.
   await orders.instruction("createLeverageEntryOrder", entryArgs, { accounts: entryAccounts, remainingAccounts: [] });
   await orders.transaction("createLeverageEntryOrder", [entryArgs], { accounts: entryAccounts });

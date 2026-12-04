@@ -53,6 +53,14 @@ Dusk exposes the current market instruction set:
 - `preview_market`, `preview_hlp_order_trigger`, `preview_hlp_deposit_capacity`, `preview_add_liquidity`, `preview_swap`, `preview_borrow_capacity`, `preview_borrow_position_capacity`, `preview_borrow_position`
 - Futarchy and revenue administration: `init_futarchy_authority`, `update_futarchy_authority`, `update_protocol_revenue`, `update_revenue_recipients`, `update_protocol_auction_config`, `update_protocol_auction_recipients`, `configure_protocol_auction`, `set_global_reduce_only`, `settle_protocol_auction`
 
+`initialize_junior` and `rotate_hlp_cohort` are permissionless, so neither
+takes receipt metadata from its caller. A new junior generation derives its
+Metaplex name, symbol and URI from the market's srLP record (the srLP name
+plus " Junior", a "j"-prefixed symbol, the same URI). A rotated hLP cohort
+copies the retiring receipt's record, and its replacement mint may carry
+only the transfer-hook extension, never embedded Token-2022 metadata. The
+operator can still edit current receipts' metadata with `update_lp_metadata`.
+
 `settle_protocol_auction` requires an explicit revenue `source` in addition to
 the `fee` or `buyback` lane. Both `swap` and `interest` sources sell from
 reserve-vault custody. Settlement books pending protocol interest first and
@@ -86,7 +94,7 @@ Operator changes use `announce_operator_change`,
 the maximum junior-exit notice plus one protocol day. Only one bundle is
 current; replacement restarts the complete notice, and permissionless execution
 checks the immutable intent, operator epoch, parameter-family revisions,
-execution window, market health, and both sides' utilization below 80%.
+execution window, market health, and public borrowing utilization below 80% on both sides.
 
 Typed updates cover fees, concentration, interest-controller dynamics,
 price/depth EMA half-lives, daily borrow limits, adaptive centering, and junior
@@ -151,7 +159,7 @@ A direct Token-2022 burn bypasses the receipt transfer hook. On srLP add or remo
 
 Only the LP owner may change the recipient through `set_yield_recipient` or set, rotate, and revoke the independent caller through `set_harvest_authority`. The latter accepts `Some(pubkey)` to delegate and `None` to revoke; a zero public key is rejected. New yield accounts have no harvest authority. Both settings are scoped to the yield account's owner, market, LP mint, and underlying asset, and updating either leaves the other unchanged. This allows owner A to retain the LP, recipient B to receive yield, and keeper C to trigger harvests. The keeper cannot change either setting or acquire withdrawal permission through this role.
 
-LP custody must still preserve an authority that can sign Dusk's withdrawal and permission-update instructions. A normal wallet works directly; a PDA owner uses its controlling program's `invoke_signed`. Active hLP order PDAs retain the existing recipient-signed harvest path; an independent keeper for PDA custody requires the controlling program to invoke `set_harvest_authority`. SPL multisig-owned LP accounts cannot sign owner-authorized instructions directly, although their configured recipient or harvest authority can harvest without the owner's signature.
+LP custody must still preserve an authority that can sign Dusk's withdrawal and permission-update instructions. A normal wallet works directly; a PDA owner uses its controlling program's `invoke_signed`. Active hLP order PDAs retain the existing recipient-signed harvest path; an independent keeper for PDA custody requires the controlling program to invoke `set_harvest_authority`. Yield ownership is single-key: `harvest`, `set_yield_recipient` and `set_harvest_authority` reject an owner that is an SPL Token or Token-2022 multisig account with `MultisigOwnerUnsupported`. Those instructions check one signature, not a multisig's M-of-N member signers, so the multisig address's own key must never stand in for its threshold. Hold yield-bearing LP under a single-key wallet or a program-controlled PDA.
 
 ## hLP Vaults
 
@@ -195,6 +203,14 @@ user target asset
 ```
 
 Closing hLP burns hLP shares, burns the vault's proportional srLP, repays the borrowed-side vault debt, and returns remaining target-side inventory to the user. hLP debt is denominated in the borrowed underlying asset and tracked on the aggregate hLP vault, not as borrower margin debt. The reserves also carry source-scoped `base_hlp_backing_inventory` and `quote_hlp_backing_inventory` fields for non-executable hLP backing, but no transition in this build credits them, so they are always zero. hLP exits still run the pro-rata release path, which releases nothing, and the custody invariant still counts the fields, which adds nothing. They are reserved layout, not a live accounting lane; a future writer would need its own conservation rules.
+
+New deposits that increase funding must keep the resulting indexed hLP debt within
+the borrowed asset's cash. Swaps and flash settlements can rebuild a hedge above
+that cap to keep the vault matched. Further deposits requiring that funding wait
+until headroom returns. The hedge principal stays in the pool, so public loans
+and isolated leverage alone determine cash utilization for governance, ramps
+and the rate controller. Junior LPs still back potential hLP losses. All indexed
+funding therefore counts in the controller's shared junior-coverage calculation.
 
 hLP funding debt pays the full indexed rate. Its interest never rebates either
 the paying hLP or the opposite hLP: after the protocol split, only non-hLP srLP
@@ -245,6 +261,11 @@ Withdrawing collateral from a position with debt may lower market health, but it
 Each borrow position stores a liquidation CF per debt asset. It is size-aware: it grows with the position's own collateral and shrinks as other borrowers' debt crowds the pessimistic curve. `borrow` and `withdraw_collateral` re-issue it for the collateral that remains; `deposit_collateral`, `repay` and every third-party action leave it unchanged. A withdrawal, even of one atom, can therefore lower the stored CF when other borrowers have added debt since it was issued, and the owner bounds that with `min_liquidation_cf_bps`. Collateral deposited and withdrawn again therefore cannot leave a higher CF behind (DUSK-026). A partial liquidation keeps the stored CF, since the position is already past its liquidation line and pays the liquidation fee; a full liquidation clears it.
 
 ## LP exits and market health
+
+Every junior-to-senior exit ticket has a fixed ten-protocol-day notice and a
+two-day exercise window. Splitting an exit across wallets gives every same-slot
+ticket the same maturity. Queued receipts earn junior income and absorb junior
+losses until conversion. Liquidation coverage vests over seven protocol days.
 
 Market health is, per debt side, the pessimistic liquidation value of all borrower collateral divided by that side's debt. Borrowing and hLP deposits, which add debt, need health at or above `borrow_market_health_floor_bps`; a collateral withdrawal against debt cannot take it from at or above the floor to below it.
 
@@ -310,7 +331,7 @@ bounds decide whether the resulting market quote is acceptable.
 
 One-times `peak_amplification` with zero widths is exact CPMM. Concentrated markets expose three product controls: peak amplification, core half-width, and fade width. Dusk derives a nonzero full-range CPMM tail plus a nested core and shoulder from those values. Quotes use at most five closed-form segments and four precomputed boundary crossings. Fees, EMA half-life, adjustment threshold, and recenter cadence remain separate controller settings. A trade is hedged and committed at its quoted endpoint before its observation can schedule a later, protected center move. Dusk never consults an external oracle.
 
-hLP checkpointing computes endpoint NAV and reconstructs srLP ownership and funding debt algebraically so each vault's opposite-asset claim equals its debt to the canonical atom. The quote therefore prices the hedge through ordinary reserves; hLP leverage is not advertised as free trader-visible depth. There is no finite-difference, Jacobian, or Broyden solve in the swap path. Positive funding transitions remain cash-capped. This is admission-only and never reserves cash from ordinary exits, repayment, liquidation, or deleveraging. Terminal exhausted-hLP recovery is handled separately by `close_insolvent_hlp` with a caller-supplied socialized-loss bound.
+hLP checkpointing computes endpoint NAV and reconstructs srLP ownership and funding debt algebraically so each vault's opposite-asset claim equals its debt to the canonical atom. The quote therefore prices the hedge through ordinary reserves; hLP leverage is not advertised as free trader-visible depth. There is no finite-difference, Jacobian, or Broyden solve in the swap path. The cash cap applies to funding increases on hLP deposits. Existing hedges can rebalance as prices change. Terminal exhausted-hLP recovery is handled separately by `close_insolvent_hlp` with a caller-supplied socialized-loss bound.
 
 ## PDA Map
 
@@ -420,7 +441,7 @@ different.
 - Swaps, previews, leverage, and predictive hLP positioning use the live
   applied curve. Public borrowing deliberately uses a stricter full-range-tail
   CPMM shadow curve.
-- Every hLP funding increase leaves projected aggregate indexed funding debt no greater than current borrowed-asset cash; the cap never blocks debt-reducing paths. Solvent vaults can use external flash recovery; terminal closure uses native `close_insolvent_hlp` or full hLP flash settlement.
+- An hLP deposit that increases funding must leave aggregate indexed funding debt within cash on that side. Solvent vaults can use external flash recovery; terminal closure uses native `close_insolvent_hlp` or full hLP flash settlement.
 - hLP debt shares stay matched to aggregate hLP vault debt.
 - hLP operations never use srLP-denominated debt.
 - Isolated leverage debt contributes to utilization without entering normal borrower health.

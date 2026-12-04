@@ -17,6 +17,8 @@ fn leverage_position_tracks_debt_asset_and_current_debt() {
         margin_terms: crate::state::LeverageMarginTerms::default(),
         margin_amount: 0,
         open_notional: 0,
+        margin_remainder_q64: 0,
+        notional_remainder_q64: 0,
         debt_principal: 0,
         debt_shares: 0,
         multiplier_bps: 0,

@@ -5,7 +5,9 @@ use proptest::prelude::*;
 fn creator_seed_is_funded_once_and_not_a_second_claim() {
     let mut capital = TrancheCapital::default();
     assert_eq!(capital.seed_from_creator(100_000, 101_000).unwrap(), 100);
-    assert_eq!(capital.permanent_receipts, 100);
+    // The 100-share seed is padded with virtual receipts to the minimum.
+    assert_eq!(capital.permanent_receipts, JUNIOR_MIN_PERMANENT_RECEIPTS);
+    assert_eq!(capital.junior_receipt_supply, JUNIOR_MIN_PERMANENT_RECEIPTS);
     assert_eq!(capital.senior_reserve_shares(101_000).unwrap(), 100_900);
     assert!(capital.seed_from_creator(100_000, 101_000).is_err());
     assert_eq!(capital.junior_value(101_000, 101_000).unwrap(), 100);
@@ -44,16 +46,32 @@ fn exit_uses_current_value_and_does_not_withdraw_cash() {
 #[test]
 fn wipe_requires_new_generation_and_does_not_revive_old_receipts() {
     let mut capital = TrancheCapital::default();
-    let mut total = 100;
-    capital.enter(20, total).unwrap();
-    capital.absorb_loss(100, 20, &mut total).unwrap();
-    assert!(capital.enter(5, total).is_err());
+    let mut total = 10_000;
+    capital.enter(2_000, total).unwrap();
+    capital.absorb_loss(10_000, 2_000, &mut total).unwrap();
+    assert!(capital.enter(1_005, total).is_err());
     let retired = capital.retire_wiped_generation().unwrap();
-    assert_eq!(retired.junior_receipt_supply, 20);
+    assert_eq!(retired.junior_receipt_supply, 2_000);
     assert_eq!(retired.junior_reserve_shares, 0);
     assert_eq!(capital.generation, 1);
-    assert_eq!(capital.enter(5, total).unwrap(), 5);
-    assert_eq!(capital.junior_receipt_supply, 5);
+    assert_eq!(capital.enter(1_005, total).unwrap(), 5);
+    assert_eq!(capital.junior_receipt_supply, 1_005);
+    assert_eq!(capital.permanent_receipts, JUNIOR_MIN_PERMANENT_RECEIPTS);
+}
+
+#[test]
+fn rolled_over_generation_cannot_start_on_a_dust_first_entry() {
+    let mut capital = TrancheCapital { generation: 1, ..TrancheCapital::default() };
+    for dust in [1, JUNIOR_MIN_PERMANENT_RECEIPTS] {
+        assert!(capital.enter(dust, 100_000).is_err());
+    }
+    assert_eq!(capital, TrancheCapital { generation: 1, ..TrancheCapital::default() });
+    // The first mover keeps only what exceeds the locked minimum, so it no
+    // longer owns the whole income lane, and later entrants price normally.
+    assert_eq!(capital.enter(JUNIOR_MIN_PERMANENT_RECEIPTS + 1, 100_000).unwrap(), 1);
+    assert_eq!(capital.permanent_receipts, JUNIOR_MIN_PERMANENT_RECEIPTS);
+    assert_eq!(capital.enter(5_000, 100_000).unwrap(), 5_000);
+    assert_eq!(capital.permanent_receipts, JUNIOR_MIN_PERMANENT_RECEIPTS);
 }
 
 #[test]
@@ -98,9 +116,11 @@ proptest! {
 fn sub_thousand_atom_creator_deposit_can_still_fund_its_seed() {
     let mut capital = TrancheCapital::default();
     assert_eq!(capital.seed_from_creator(17, 1_017).unwrap(), 1);
-    assert_eq!(capital.permanent_receipts, 1);
+    assert_eq!(capital.permanent_receipts, JUNIOR_MIN_PERMANENT_RECEIPTS);
+    assert_eq!(capital.junior_value(1_017, 1_017).unwrap(), 1);
     assert_eq!(capital.junior_reserve_shares, 1);
     assert_eq!(capital.senior_reserve_shares(1_017).unwrap(), 1_016);
+
 }
 
 #[test]
@@ -112,14 +132,22 @@ fn tranche_capital_encoding_matches_fixed_borsh_field_order() {
         queued_receipts: 23,
         generation: 42,
         overburned_loss_value: 0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10,
+        junior_compound_carry_q64: 0x1122_3344_5566_7788,
+        restricted_slots: 0x0a0b_0c0d,
+        restricted_since: 0x1a1b_1c1d,
+        opening_receipt_padding: 999,
     };
     let mut expected: Vec<u8> = [capital.junior_reserve_shares, capital.junior_receipt_supply,
         capital.permanent_receipts, capital.queued_receipts, capital.generation]
         .into_iter().flat_map(u64::to_le_bytes).collect();
     expected.extend_from_slice(&capital.overburned_loss_value.to_le_bytes());
+    for value in [capital.junior_compound_carry_q64, capital.restricted_slots, capital.restricted_since] {
+        expected.extend_from_slice(&value.to_le_bytes());
+    }
+    expected.extend_from_slice(&capital.opening_receipt_padding.to_le_bytes());
     assert_eq!(capital.try_to_vec().unwrap(), expected);
     assert_eq!(TrancheCapital::try_from_slice(&expected).unwrap(), capital);
-    assert!(TrancheCapital::try_from_slice(&expected[..55]).is_err());
+    assert!(TrancheCapital::try_from_slice(&expected[..79]).is_err());
 }
 
 #[test]

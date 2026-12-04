@@ -268,7 +268,7 @@ fn srlp_exit_leaves_a_market_under_its_health_floor() {
     market.config.borrow_market_health_floor_bps = 11_000;
     let slot = 3;
     market.update_at_slot(slot).unwrap();
-    assert!(market.assert_market_health().is_err(), "the wiped side's debt is under the floor");
+    assert!(market.assert_market_health_with_fees(Default::default()).is_err(), "the wiped side's debt is under the floor");
 
     let removed = market.remove_liquidity(10_000 * UNIT).expect("remove liquidity");
     market
@@ -276,7 +276,7 @@ fn srlp_exit_leaves_a_market_under_its_health_floor() {
         .expect("liquidity finalizer");
     assert!(removed.base_amount_out > 0);
     assert_eq!(removed.quote_amount_out, 0);
-    assert!(market.assert_market_health().is_err());
+    assert!(market.assert_market_health_with_fees(Default::default()).is_err());
     market.assert_market_invariants().unwrap();
 }
 

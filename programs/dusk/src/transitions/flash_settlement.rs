@@ -329,6 +329,8 @@ impl Market {
                     require_eq!(p.debt_principal, 0, ErrorCode::BrokenInvariant);
                     p.margin_amount = 0;
                     p.open_notional = 0;
+                    p.margin_remainder_q64 = 0;
+                    p.notional_remainder_q64 = 0;
                     p.multiplier_bps = 0;
                     p.referral_partner = Pubkey::default();
                     p.referral_interest_share_bps = 0;

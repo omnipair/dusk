@@ -75,6 +75,8 @@ fn recreated_position_requires_owner_to_reauthorize_order() {
         margin_terms: dusk::state::LeverageMarginTerms::at_entry(100).unwrap(),
         margin_amount: 1,
         open_notional: 1,
+        margin_remainder_q64: 0,
+        notional_remainder_q64: 0,
         debt_principal: 1,
         debt_shares: 1,
         multiplier_bps: 20_000,

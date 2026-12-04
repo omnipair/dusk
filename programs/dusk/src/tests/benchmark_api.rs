@@ -850,7 +850,7 @@ fn balanced_srlp_wrappers_match_native_transition_order_exactly() {
     native
         .finalize_amm_transition_and_observe_risk(remove_clock.slot)
         .unwrap();
-    native.assert_market_health().unwrap();
+    native.assert_market_health_with_fees(Default::default()).unwrap();
 
     let remove = benchmark
         .execute_remove_srlp(BenchmarkRemoveSrlpRequest {

@@ -3267,7 +3267,8 @@ impl Risk {
             cached_spot_quote_price_nad,
             alpha,
         );
-        // Both components participate in the cap, even when the rounded prices match.
+        // Integrate the price observed during the elapsed interval. A fresh adverse
+        // observation caps admission immediately, including the fractional mark.
         let (directional_base_price_ema_nad, directional_base_price_ema_fraction_e18) = price_ema(
             (
                 self.directional_base_price_ema_nad,
@@ -3276,7 +3277,7 @@ impl Risk {
             cached_spot_base_price_nad,
             directional_alpha,
         )
-        .min((cached_spot_base_price_nad, 0));
+        .min((current_base_price_nad, 0));
         let (directional_quote_price_ema_nad, directional_quote_price_ema_fraction_e18) = price_ema(
             (
                 self.directional_quote_price_ema_nad,
@@ -3285,7 +3286,7 @@ impl Risk {
             cached_spot_quote_price_nad,
             directional_alpha,
         )
-        .min((cached_spot_quote_price_nad, 0));
+        .min((current_quote_price_nad, 0));
         let curve_depth_ema_nad = if self.curve_depth_ema_nad == 0 {
             observed_curve_depth_nad
         } else {

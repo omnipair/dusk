@@ -84,7 +84,7 @@ pub struct Swap<'info> {
 
 impl<'info> Swap<'info> {
     pub fn handle_swap(mut ctx: Context<'_, '_, '_, 'info, Self>, args: SwapArgs) -> Result<()> {
-        let accounts = &ctx.accounts;
+        let accounts = &mut *ctx.accounts;
         // Read the sysvar once for the complete swap. Unix time only gates the
         // existing launch schedule; AMM/debt economic time below uses its slot.
         // Do not call `Market::assert_started`, which would fetch it again.
@@ -158,6 +158,12 @@ impl<'info> Swap<'info> {
         require_supported_asset_mint(&accounts.asset_out_mint)?;
         let current_slot = clock.slot;
         let current_epoch = clock.epoch;
+        crate::instructions::bind_ramp_fee_haircuts(
+            &mut accounts.market,
+            &accounts.asset_in_mint,
+            &accounts.asset_out_mint,
+            current_epoch,
+        )?;
         let current_unix_timestamp = clock.unix_timestamp;
         // The fixed hLP prefix is checked before transfer-fee, invariant,
         // controller, or hedge math. Only the trailing account slice is ever

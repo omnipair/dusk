@@ -230,3 +230,21 @@ fn lp_metadata_validation_rejects_bad_or_oversized_uri() {
     assert!(metadata.uri.len() > 200);
     assert!(validate_lp_metadata_args(&metadata).is_err());
 }
+
+/// Junior receipts take deterministic metadata from the market's own srLP
+/// record instead of a caller's (DUSK-011), within Metaplex length limits.
+#[test]
+fn junior_metadata_is_derived_from_the_srlp_record() {
+    let srlp = |name: &str, symbol: &str| InitializeLpMetadataArgs {
+        name: name.into(),
+        symbol: symbol.into(),
+        uri: "https://omnipair.fi/metadata/dusk/srlp.json".into(),
+    };
+    let short = junior_lp_metadata(srlp("Base/Quote srLP", "srBA/QU")).unwrap();
+    assert_eq!((short.name.as_str(), short.symbol.as_str()), ("Base/Quote srLP Junior", "jsrBA/QU"));
+    assert_eq!(short.uri, "https://omnipair.fi/metadata/dusk/srlp.json");
+    let long = junior_lp_metadata(srlp(&"N".repeat(32), &"S".repeat(10))).unwrap();
+    assert_eq!(long.name, format!("{} Junior", "N".repeat(25)));
+    assert_eq!(long.symbol, format!("j{}", "S".repeat(9)));
+    validate_lp_metadata_args(&long).unwrap();
+}

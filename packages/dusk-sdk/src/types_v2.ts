@@ -1486,7 +1486,8 @@ export type Dusk = {
     {
       "name": "claimOperatorRevenue",
       "docs": [
-        "Permissionlessly pay earned interest fees to the immutable recipient ATA."
+        "Pay earned interest fees to the immutable recipient ATA. Permissionless,",
+        "a recipient signs to accept a transfer fee or a sponsor covers the shortfall."
       ],
       "discriminator": [
         189,
@@ -1562,6 +1563,16 @@ export type Dusk = {
         {
           "name": "token2022Program",
           "address": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        },
+        {
+          "name": "feeSponsor",
+          "signer": true,
+          "optional": true
+        },
+        {
+          "name": "sponsorAssetAccount",
+          "writable": true,
+          "optional": true
         },
         {
           "name": "eventAuthority",
@@ -4214,6 +4225,16 @@ export type Dusk = {
           "optional": true
         },
         {
+          "name": "baseMint",
+          "docs": [
+            "Both asset mints: parameter execution and an interest-share increase",
+            "check market health on collateral discounted by their transfer fees."
+          ]
+        },
+        {
+          "name": "quoteMint"
+        },
+        {
           "name": "eventAuthority",
           "pda": {
             "seeds": [
@@ -5015,6 +5036,12 @@ export type Dusk = {
         {
           "name": "tokenMetadata",
           "writable": true
+        },
+        {
+          "name": "srlpTokenMetadata",
+          "docs": [
+            "Junior receipt metadata is derived from it, never from the caller."
+          ]
         },
         {
           "name": "sysvarInstructions",
@@ -6528,6 +6555,39 @@ export type Dusk = {
           }
         },
         {
+          "name": "futarchyAuthority",
+          "docs": [
+            "Borrowing is disabled in global or market reduce-only mode."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  117,
+                  116,
+                  97,
+                  114,
+                  99,
+                  104,
+                  121,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
           "name": "collateralAssetMint"
         },
         {
@@ -6750,6 +6810,39 @@ export type Dusk = {
                 "kind": "account",
                 "path": "borrow_position.position_id",
                 "account": "borrowPosition"
+              }
+            ]
+          }
+        },
+        {
+          "name": "futarchyAuthority",
+          "docs": [
+            "Borrowing is disabled in global or market reduce-only mode."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  117,
+                  116,
+                  97,
+                  114,
+                  99,
+                  104,
+                  121,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
               }
             ]
           }
@@ -8308,6 +8401,12 @@ export type Dusk = {
         },
         {
           "name": "oldHlpMint"
+        },
+        {
+          "name": "oldTokenMetadata",
+          "docs": [
+            "The replacement receipt copies its name, symbol and URI."
+          ]
         },
         {
           "name": "newHlpMint",
@@ -12878,6 +12977,16 @@ export type Dusk = {
       "code": 6148,
       "name": "interestDeficit",
       "msg": "Market has an interest deficit: no new capital, credit or curve-priced exit"
+    },
+    {
+      "code": 6149,
+      "name": "recipientSignatureRequired",
+      "msg": "Revenue in a transfer-fee asset is claimed only with the recipient's signature"
+    },
+    {
+      "code": 6150,
+      "name": "multisigOwnerUnsupported",
+      "msg": "Multisig LP owners are not supported for yield; hold LP under a single-key owner"
     }
   ],
   "types": [
@@ -13593,6 +13702,14 @@ export type Dusk = {
           {
             "name": "liquidationDebtPerCollateralPriceNad",
             "type": "u64"
+          },
+          {
+            "name": "reduceOnly",
+            "docs": [
+              "Global or market reduce-only mode: `max_debt` and `max_borrow_amount`",
+              "are zero because every borrow would revert."
+            ],
+            "type": "bool"
           }
         ]
       }
@@ -13980,6 +14097,14 @@ export type Dusk = {
           {
             "name": "borrowAllowed",
             "type": "bool"
+          },
+          {
+            "name": "reduceOnly",
+            "docs": [
+              "Global or market reduce-only mode: borrowing is disabled, and",
+              "collateral can leave only once the position has no debt."
+            ],
+            "type": "bool"
           }
         ]
       }
@@ -14203,6 +14328,10 @@ export type Dusk = {
           {
             "name": "minimumCredit",
             "type": "u64"
+          },
+          {
+            "name": "maxSponsorDebit",
+            "type": "u64"
           }
         ]
       }
@@ -14417,6 +14546,20 @@ export type Dusk = {
               "Successful or rejected steps are attempted at most once per slot."
             ],
             "type": "u64"
+          },
+          {
+            "name": "collateralFeeHaircutBps",
+            "docs": [
+              "Base and quote fee bounds for steps without mint accounts. A mutable",
+              "schedule uses 10,000 bps. An immutable schedule uses the greater of",
+              "its effective and announced fees at approval."
+            ],
+            "type": {
+              "array": [
+                "u16",
+                2
+              ]
+            }
           }
         ]
       }
@@ -16498,8 +16641,8 @@ export type Dusk = {
           {
             "name": "debtShares",
             "docs": [
-              "Funding debt used by the hLP vault. It accrues interest and counts",
-              "toward utilization, but is not same-side cash-backed reserve debt."
+              "Indexed hLP funding debt counts toward junior coverage. Only public",
+              "loans and isolated leverage enter cash utilization."
             ],
             "type": "u128"
           },
@@ -16770,14 +16913,6 @@ export type Dusk = {
           {
             "name": "generation",
             "type": "u64"
-          },
-          {
-            "name": "metadata",
-            "type": {
-              "defined": {
-                "name": "initializeLpMetadataArgs"
-              }
-            }
           }
         ]
       }
@@ -17191,6 +17326,14 @@ export type Dusk = {
               "Exclusive end before adding verified blocked time after ready_at."
             ],
             "type": "u64"
+          },
+          {
+            "name": "restrictedSlotsAtRequest",
+            "docs": [
+              "The market's restricted-slot clock when this ticket was requested.",
+              "Restricted time since then extends the exercise window."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -17437,14 +17580,17 @@ export type Dusk = {
             "name": "marginAmount",
             "docs": [
               "Entry equity valued in debt-token atoms, for the collateral still held.",
-              "A partial close releases the sold share in proportion to collateral."
+              "Every collateral debit (decrease, partial close or partial liquidation)",
+              "releases the debited share in proportion to collateral; an increase",
+              "adds its committed margin."
             ],
             "type": "u64"
           },
           {
             "name": "openNotional",
             "docs": [
-              "Entry notional for the collateral still held, released like `margin_amount`."
+              "Entry notional for the collateral still held, maintained like",
+              "`margin_amount`; an increase adds its borrowed amount plus margin."
             ],
             "type": "u64"
           },
@@ -17506,6 +17652,17 @@ export type Dusk = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "marginRemainderQ64",
+            "docs": [
+              "Fractional opening basis retained across proportional collateral debits."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "notionalRemainderQ64",
+            "type": "u64"
           }
         ]
       }
@@ -20598,6 +20755,9 @@ export type Dusk = {
           },
           {
             "name": "utilizationBps",
+            "docs": [
+              "Indexed fixed and isolated debt divided by that debt plus reserve cash, in basis points."
+            ],
             "type": "u64"
           },
           {
@@ -21776,14 +21936,6 @@ export type Dusk = {
           {
             "name": "targetAsset",
             "type": "u8"
-          },
-          {
-            "name": "metadata",
-            "type": {
-              "defined": {
-                "name": "initializeLpMetadataArgs"
-              }
-            }
           }
         ]
       }
@@ -22525,6 +22677,40 @@ export type Dusk = {
               "so partitioning one loss into many events cannot over-burn junior."
             ],
             "type": "u128"
+          },
+          {
+            "name": "juniorCompoundCarryQ64",
+            "docs": [
+              "Fraction of one reserve share (Q64) that compounded swap fees owe",
+              "junior beyond `junior_reserve_shares`. Compounding floors junior's",
+              "whole shares and settles the carry once it crosses a share, so how a",
+              "fee stream is split across swaps cannot move senior principal."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "restrictedSlots",
+            "docs": [
+              "Slots, summed over closed intervals, during which a pending hLP loss",
+              "restricted queued junior exits. Junior exit conversion is",
+              "blocked then, and a ticket's exercise window does not run."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "restrictedSince",
+            "docs": [
+              "One plus the slot at which the current restriction began; zero when",
+              "no restriction is active."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "openingReceiptPadding",
+            "docs": [
+              "Unfunded portion of the opening 1,000 receipts, used to normalize the archive threshold."
+            ],
+            "type": "u16"
           }
         ]
       }
@@ -23197,6 +23383,16 @@ export type Dusk = {
       ],
       "type": "u64",
       "value": "4320000"
+    },
+    {
+      "name": "juniorMinPermanentReceipts",
+      "docs": [
+        "Minimum permanent receipts of every junior generation. Genesis pads a small",
+        "creator seed with virtual permanent receipts up to it, and a rolled-over",
+        "generation's first entry must exceed it and locks that many to the seed."
+      ],
+      "type": "u64",
+      "value": "1000"
     },
     {
       "name": "leverageCollateralVaultSeedPrefix",

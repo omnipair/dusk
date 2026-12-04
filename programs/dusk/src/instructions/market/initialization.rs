@@ -553,6 +553,49 @@ pub(crate) fn validate_lp_metadata_args(args: &InitializeLpMetadataArgs) -> Resu
     Ok(())
 }
 
+/// Name, symbol and URI recorded in `mint`'s canonical Metaplex metadata,
+/// which the market wrote when it issued that receipt. Permissionless
+/// cohort transitions copy authorized branding from here rather than take
+/// it from the caller.
+pub(crate) fn read_lp_metadata(metadata: &AccountInfo, mint: Pubkey) -> Result<InitializeLpMetadataArgs> {
+    use anchor_spl::metadata::mpl_token_metadata::accounts::Metadata as MetadataAccount;
+    require_keys_eq!(
+        *metadata.key,
+        MetadataAccount::find_pda(&mint).0,
+        ErrorCode::InvalidLpMintKey
+    );
+    require_keys_eq!(
+        *metadata.owner,
+        MPL_TOKEN_METADATA_PROGRAM_ID,
+        ErrorCode::InvalidLpMintKey
+    );
+    let data = metadata.try_borrow_data()?;
+    let parsed = MetadataAccount::from_bytes(&data).map_err(|_| ErrorCode::InvalidLpMintKey)?;
+    require_keys_eq!(parsed.mint, mint, ErrorCode::InvalidLpMintKey);
+    // Metaplex pads each string with NUL bytes to its fixed width.
+    let trim = |value: String| value.trim_end_matches('\0').to_string();
+    let args = InitializeLpMetadataArgs {
+        name: trim(parsed.name),
+        symbol: trim(parsed.symbol),
+        uri: trim(parsed.uri),
+    };
+    validate_lp_metadata_args(&args)?;
+    Ok(args)
+}
+
+/// Junior receipt metadata derived from the market's srLP metadata: the
+/// srLP name with " Junior", a "j"-prefixed symbol, and the srLP URI.
+pub(crate) fn junior_lp_metadata(srlp: InitializeLpMetadataArgs) -> Result<InitializeLpMetadataArgs> {
+    let prefix = |value: &str, length: usize| value.chars().take(length).collect::<String>();
+    let args = InitializeLpMetadataArgs {
+        name: format!("{} Junior", prefix(srlp.name.trim_end(), 25)),
+        symbol: format!("j{}", prefix(&srlp.symbol, 9)),
+        uri: srlp.uri,
+    };
+    validate_lp_metadata_args(&args)?;
+    Ok(args)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn create_lp_metadata<'info>(
     market: &Account<'info, Market>,

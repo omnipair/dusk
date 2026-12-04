@@ -31,6 +31,28 @@ fn one_shared_junior_budget_produces_reference_signal_on_both_sides() {
 }
 
 #[test]
+fn hlp_only_funding_prices_shared_junior_coverage_without_using_public_cash() {
+    let mut market = market();
+    // Replace the quote public debt with the same amount of indexed hLP funding.
+    market.debt.fixed_quote_shares = 0;
+    market.debt.fixed_quote_principal = 0;
+    market.base_hlp_vault.debt_shares = 80_000;
+    market.base_hlp_vault.debt_principal = 80_000;
+    market.base_hlp_vault.quote_hlp_live_reserve = 80_000;
+    market.assert_virtual_reserve_invariant(MarketAsset::Quote).unwrap();
+    let [base, quote] = market.tranche_rate_inputs().unwrap();
+    assert_eq!(base, RiskRateInput { signal_nad: Some(50_000_000), utilization_bps: 8_000 });
+    assert_eq!(quote, RiskRateInput { signal_nad: Some(250_000_000), utilization_bps: 0 });
+
+    // More quote funding dilutes the same junior budget on both assets.
+    market.base_hlp_vault.debt_shares *= 2;
+    market.base_hlp_vault.debt_principal *= 2;
+    let [base, quote] = market.tranche_rate_inputs().unwrap();
+    assert_eq!(base, RiskRateInput { signal_nad: Some(33_333_333), utilization_bps: 8_000 });
+    assert_eq!(quote, RiskRateInput { signal_nad: Some(166_666_666), utilization_bps: 0 });
+}
+
+#[test]
 fn senior_exit_changes_cash_signal_without_changing_junior_value() {
     let mut market = market();
     let before = market.tranches.junior_value(market.funded_reserve_value().unwrap(), 100_000).unwrap();
@@ -108,13 +130,15 @@ fn collected_revenue_is_split_and_seed_keeps_its_own_earnings() {
     let senior = 80_000;
     let junior = 20_000;
     let old_seed = market.tranches.permanent_receipts;
+    let receipts = market.tranches.junior_receipt_supply;
     market.base_side.record_interest_credit_with_supply(10_000, 0, Default::default(), 0, senior + junior).unwrap();
     let fees = &market.base_side.fees;
     assert_eq!(fees.ledger.credited, 10_000);
     assert_eq!(fees.interest_growth_index_q64 * senior as u128 >> 64, 5_000);
-    assert_eq!(fees.junior.interest_growth_q64 * junior as u128 >> 64, 5_000);
+    // The per-receipt index rounds down once over the padded receipt supply.
+    assert!((4_999..=5_000).contains(&(fees.junior.interest_growth_q64 * receipts as u128 >> 64)));
     market.checkpoint_junior_seed().unwrap();
-    assert_eq!(market.base_side.fees.junior.seed_interest_amount, u128::from(5_000 * old_seed / junior));
+    assert_eq!(market.base_side.fees.junior.seed_interest_amount, u128::from(5_000 * old_seed / receipts));
     // An exit fee changes seed ownership only after its old income checkpoint.
     market.tranches.pay_seed_fee(100).unwrap();
     market.synchronize_tranche_income();
@@ -128,6 +152,7 @@ fn permanent_seed_reinvestment_does_not_mint_senior_claims() {
     let mut market = market();
     let senior_before = market.tranches.senior_reserve_shares(market.base_side.shares.srlp_supply).unwrap();
     let seed_before = market.tranches.permanent_receipts;
+    let receipts_before = market.tranches.junior_receipt_supply;
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
         // The seed's credited interest is paid from reserve cash into
         // swap-fee custody; no token moves and the curve does not change.
@@ -145,7 +170,10 @@ fn permanent_seed_reinvestment_does_not_mint_senior_claims() {
     let funded = market.compound_junior_seed().unwrap();
     assert_eq!(funded.srlp_amount, 1_000);
     assert_eq!(market.tranches.senior_reserve_shares(funded.srlp_supply).unwrap(), senior_before);
-    assert_eq!(market.tranches.permanent_receipts, seed_before + 1_000);
+    // Every receipt the reinvestment issues belongs to the permanent seed.
+    let issued = market.tranches.junior_receipt_supply - receipts_before;
+    assert!(issued > 0);
+    assert_eq!(market.tranches.permanent_receipts, seed_before + issued);
     assert_eq!(market.base_side.fees.swap_fee_custody_balance, 0);
     assert_eq!(market.base_side.reserves.cash_reserve, 21_000);
     market.assert_market_invariants().unwrap();
@@ -333,6 +361,12 @@ fn native_compounding_allocates_half_to_each_tranche_including_empty_seed() {
 #[test]
 fn junior_archive_pays_residual_assets_only_to_an_impaired_generation() {
     let mut market = market();
+    market.tranches = Default::default();
+    market.tranches.seed_from_creator(17, 1_017).unwrap();
+    assert!(market.settle_junior_archive_dust().is_err());
+    market.tranches.enter(999, 1_017).unwrap();
+    assert!(market.settle_junior_archive_dust().is_err());
+    market.tranches = Default::default();
     market.tranches.junior_reserve_shares = 10;
     market.tranches.junior_receipt_supply = 10;
     assert!(market.settle_junior_archive_dust().is_err());
@@ -365,25 +399,27 @@ fn seed_interest_above_one_token_transfer_remains_fundable() {
 }
 
 #[test]
-fn coverage_vests_over_notice_and_later_fees_keep_the_first_schedule() {
+fn coverage_keeps_its_vesting_period_and_later_fees_keep_the_first_schedule() {
     let mut market = market();
     let asset = MarketAsset::Base;
-    market.junior_exit_config.minimum_notice_slots = 10;
-    market.debt.base_last_accrual_slot = 100;
+    let duration = if cfg!(feature = "devnet-short-notice") { 2_500 } else { 3_024_000 };
+    let start = 100;
+    market.debt.base_last_accrual_slot = start;
     let initial = market.base_side.fees.junior.interest_growth_q64;
     market.record_junior_liquidation_credit(asset, 100).unwrap();
     assert_eq!(market.base_side.fees.junior.interest_growth_q64, initial);
-    market.debt.base_last_accrual_slot = 105;
+    assert_eq!(market.base_side.fees.coverage_stream.duration, duration);
+    market.debt.base_last_accrual_slot = start + duration / 2;
     market.record_junior_liquidation_credit(asset, 60).unwrap();
     let half = market.base_side.fees.junior.interest_growth_q64;
     assert!(half > initial);
     assert_eq!(market.base_side.fees.coverage_stream.released, 50);
     assert_eq!(market.base_side.fees.coverage_stream.queued, 60);
-    market.release_junior_coverage(asset, 110).unwrap();
+    market.release_junior_coverage(asset, start + duration).unwrap();
     assert!(market.base_side.fees.junior.interest_growth_q64 > half);
     assert_eq!(market.base_side.fees.coverage_stream.amount, 60);
     assert_eq!(market.base_side.fees.coverage_stream.released, 0);
-    market.release_junior_coverage(asset, 120).unwrap();
+    market.release_junior_coverage(asset, start + 2 * duration).unwrap();
     assert_eq!(market.base_side.fees.coverage_stream.amount, 0);
     assert_eq!(market.base_side.fees.ledger.credited, 160);
 }

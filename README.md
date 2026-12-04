@@ -375,7 +375,7 @@ borrow a:
   R_live[i]         unchanged
 ```
 
-hLP adds a named synthetic live-reserve coordinate, not an unnamed exception. hLP funding debt is part of total utilization and accrues interest, but it is not same-side cash-backed reserve debt:
+hLP adds a synthetic live-reserve coordinate. Indexed hLP funding accrues interest and counts toward shared junior coverage. Cash utilization measures fixed loans and isolated leverage.
 
 ```text
 D_total[i] = D_cash_backed[i] + D_hLP_funding[i]
@@ -409,7 +409,7 @@ Other invariants:
 - srLP principal reserves exclude reserve-custodied swap-fee liabilities and credited interest claims.
 - Physical reserve custody is at least `cash_reserve + swap_fee_custody_balance + base_hlp_backing_inventory + quote_hlp_backing_inventory`; the backing-inventory terms are reserved fields that no transition credits, so they are always zero. Protocol transitions conserve the accounted amount exactly; unsolicited donations remain non-executable. Interest claims are paid from available reserve cash against the interest ledger.
 - Synthetic hLP live reserve is not directly withdrawable cash; swaps, withdrawals, debt repayment, and interest realization are still constrained by cash reserves.
-- Every hLP funding increase must keep aggregate indexed funding debt within current borrowed-asset cash. Terminal exhausted-vault recovery is separate and permissionless through `close_insolvent_hlp`, with a caller-supplied socialized-loss bound.
+- Funding increases on hLP deposits must fit within current borrowed-asset cash. Automatic rebalances can exceed that cap to keep each vault hedged. Terminal exhausted-vault recovery is separate and permissionless through `close_insolvent_hlp`, with a caller-supplied socialized-loss bound.
 - Dusk does not enforce `R_hLP_live[i] <= D_hLP_funding[i]` per asset; hLP live depth is a balanced GAMM coordinate, not a standalone per-asset liability.
 - hLP debt shares stay matched to aggregate hLP vault funding debt.
 - hLP operations never use srLP-denominated debt.
@@ -442,7 +442,7 @@ Dusk extends the invariant set where hLP needs curve-aware one-sided hedging:
 - V1 had no hLP component, so `R_hLP_live = 0`.
 - Dusk allows only hLP transitions to mutate `R_hLP_live`.
 - hLP leverage-up/deleverage uses the same live-basis share accounting as srLP redemption. It changes only depth when unpaid-interest loads are proportional, and otherwise also reprices the executable curve before the authoritative quote.
-- hLP funding debt affects utilization and funding cost, aggregate cash admission constrains new funding, and `close_insolvent_hlp` handles a terminal exhausted-vault waterfall without allowing loss to reach original principal.
+- hLP funding pays the market rate and consumes junior coverage. The cash cap constrains new deposits, and `close_insolvent_hlp` handles a terminal exhausted-vault waterfall without allowing loss to reach original principal.
 - Cash-constrained hLP leverage-up does not block swaps; unexecuted rebalance is carried as `residual_exposure`.
 
 ## Program ID
