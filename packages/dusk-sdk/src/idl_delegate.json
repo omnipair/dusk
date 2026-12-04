@@ -3975,11 +3975,17 @@
             "type": "u16"
           },
           {
-            "name": "revenue_distribution",
+            "name": "retired_revenue_distribution",
+            "docs": [
+              "Unused. The retired v1 revenue percentages: each lane now pays its own",
+              "wallet (DUSK-101). Kept so existing authority accounts keep their",
+              "layout."
+            ],
             "type": {
-              "defined": {
-                "name": "RevenueDistribution"
-              }
+              "array": [
+                "u8",
+                6
+              ]
             }
           },
           {
@@ -6000,44 +6006,34 @@
       }
     },
     {
-      "name": "RevenueDistribution",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "futarchy_treasury_bps",
-            "type": "u16"
-          },
-          {
-            "name": "buybacks_vault_bps",
-            "type": "u16"
-          },
-          {
-            "name": "team_treasury_bps",
-            "type": "u16"
-          }
-        ]
-      }
-    },
-    {
       "name": "RevenueRecipients",
       "docs": [
-        "Revenue recipient wallet addresses. Recipient token accounts are derived or",
-        "validated against these owners when protocol fees are claimed."
+        "Protocol revenue wallets, as in v1. Each auction lane pays its wallet as",
+        "the lane treasury (DUSK-101). Recipient token accounts are validated",
+        "against these owners."
       ],
       "type": {
         "kind": "struct",
         "fields": [
           {
             "name": "futarchy_treasury",
+            "docs": [
+              "Treasury of the fee auction lane; also receives delegated leverage-close fees."
+            ],
             "type": "pubkey"
           },
           {
             "name": "buybacks_vault",
+            "docs": [
+              "Treasury of the buyback auction lane."
+            ],
             "type": "pubkey"
           },
           {
             "name": "team_treasury",
+            "docs": [
+              "Receives the market creation fee."
+            ],
             "type": "pubkey"
           }
         ]

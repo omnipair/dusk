@@ -3,8 +3,8 @@ use anchor_lang::prelude::*;
 use crate::{
     constants::{BPS_DENOMINATOR, FUTARCHY_AUTHORITY_SEED_PREFIX, MAX_REFERRAL_INTEREST_SHARE_BPS},
     errors::ErrorCode,
-    events::{ProtocolAuctionSplitUpdated, ReferralInterestShareCapUpdated},
-    state::{FutarchyAuthority, ProtocolAuctionSplit, RevenueDistribution},
+    events::{ProtocolAuctionRecipientsUpdated, ProtocolAuctionSplitUpdated, ReferralInterestShareCapUpdated},
+    state::{FutarchyAuthority, ProtocolAuctionLane, ProtocolAuctionSplit},
 };
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
@@ -12,7 +12,6 @@ pub struct UpdateProtocolRevenueArgs {
     pub swap_bps: Option<u16>,
     pub interest_bps: Option<u16>,
     pub max_referral_interest_share_bps: Option<u16>,
-    pub revenue_distribution: Option<RevenueDistribution>,
     pub protocol_auction_split: Option<ProtocolAuctionSplit>,
 }
 
@@ -64,11 +63,6 @@ impl<'info> UpdateProtocolRevenue<'info> {
             });
         }
 
-        if let Some(revenue_distribution) = args.revenue_distribution {
-            require!(revenue_distribution.is_valid(), ErrorCode::InvalidDistribution);
-            futarchy_authority.revenue_distribution = revenue_distribution;
-        }
-
         if let Some(protocol_auction_split) = args.protocol_auction_split {
             require!(protocol_auction_split.is_valid(), ErrorCode::InvalidDistribution);
             futarchy_authority.protocol_auction_split = protocol_auction_split;
@@ -86,11 +80,14 @@ impl<'info> UpdateProtocolRevenue<'info> {
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
 pub struct UpdateRevenueRecipientsArgs {
+    /// Also the fee auction lane's treasury.
     pub futarchy_treasury: Option<Pubkey>,
+    /// Also the buyback auction lane's treasury.
     pub buybacks_vault: Option<Pubkey>,
     pub team_treasury: Option<Pubkey>,
 }
 
+#[event_cpi]
 #[derive(Accounts)]
 pub struct UpdateRevenueRecipients<'info> {
     #[account(
@@ -109,18 +106,42 @@ pub struct UpdateRevenueRecipients<'info> {
 
 impl<'info> UpdateRevenueRecipients<'info> {
     pub fn handle_update(ctx: Context<Self>, args: UpdateRevenueRecipientsArgs) -> Result<()> {
-        let futarchy_authority = &mut ctx.accounts.futarchy_authority;
-
-        if let Some(futarchy_treasury) = args.futarchy_treasury {
-            futarchy_authority.recipients.futarchy_treasury = futarchy_treasury;
-        }
-        if let Some(buybacks_vault) = args.buybacks_vault {
-            futarchy_authority.recipients.buybacks_vault = buybacks_vault;
+        let UpdateRevenueRecipients {
+            authority_signer,
+            futarchy_authority,
+            ..
+        } = ctx.accounts;
+        // The futarchy treasury and buybacks vault are the fee and buyback
+        // lanes' treasuries, so a new wallet reroutes that lane (DUSK-101).
+        let lane_wallets = [
+            (ProtocolAuctionLane::Fee, args.futarchy_treasury),
+            (ProtocolAuctionLane::Buyback, args.buybacks_vault),
+        ];
+        for (lane, wallet) in lane_wallets {
+            if let Some(wallet) = wallet {
+                futarchy_authority.set_lane_treasury(lane, wallet);
+            }
         }
         if let Some(team_treasury) = args.team_treasury {
             futarchy_authority.recipients.team_treasury = team_treasury;
         }
         futarchy_authority.recipients.validate()?;
+
+        for (lane, wallet) in lane_wallets {
+            if wallet.is_none() {
+                continue;
+            }
+            let recipients = futarchy_authority.auction_config(lane).recipients;
+            emit_cpi!(ProtocolAuctionRecipientsUpdated {
+                authority: futarchy_authority.key(),
+                lane: lane.code(),
+                treasury: recipients.treasury,
+                staking_vault: recipients.staking_vault,
+                treasury_bps: recipients.treasury_bps,
+                staking_vault_bps: recipients.staking_vault_bps,
+                signer: authority_signer.key(),
+            });
+        }
 
         Ok(())
     }

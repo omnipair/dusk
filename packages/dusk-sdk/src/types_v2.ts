@@ -10420,6 +10420,38 @@ export type Dusk = {
               }
             ]
           }
+        },
+        {
+          "name": "eventAuthority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  95,
+                  95,
+                  101,
+                  118,
+                  101,
+                  110,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "program"
         }
       ],
       "args": [
@@ -15651,11 +15683,17 @@ export type Dusk = {
             "type": "u16"
           },
           {
-            "name": "revenueDistribution",
+            "name": "retiredRevenueDistribution",
+            "docs": [
+              "Unused. The retired v1 revenue percentages: each lane now pays its own",
+              "wallet (DUSK-101). Kept so existing authority accounts keep their",
+              "layout."
+            ],
             "type": {
-              "defined": {
-                "name": "revenueDistribution"
-              }
+              "array": [
+                "u8",
+                6
+              ]
             }
           },
           {
@@ -16727,27 +16765,21 @@ export type Dusk = {
           },
           {
             "name": "futarchyTreasury",
+            "docs": [
+              "Also the fee auction lane's treasury."
+            ],
             "type": "pubkey"
-          },
-          {
-            "name": "futarchyTreasuryBps",
-            "type": "u16"
           },
           {
             "name": "buybacksVault",
+            "docs": [
+              "Also the buyback auction lane's treasury."
+            ],
             "type": "pubkey"
-          },
-          {
-            "name": "buybacksVaultBps",
-            "type": "u16"
           },
           {
             "name": "teamTreasury",
             "type": "pubkey"
-          },
-          {
-            "name": "teamTreasuryBps",
-            "type": "u16"
           },
           {
             "name": "stakingVault",
@@ -21561,44 +21593,34 @@ export type Dusk = {
       }
     },
     {
-      "name": "revenueDistribution",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "futarchyTreasuryBps",
-            "type": "u16"
-          },
-          {
-            "name": "buybacksVaultBps",
-            "type": "u16"
-          },
-          {
-            "name": "teamTreasuryBps",
-            "type": "u16"
-          }
-        ]
-      }
-    },
-    {
       "name": "revenueRecipients",
       "docs": [
-        "Revenue recipient wallet addresses. Recipient token accounts are derived or",
-        "validated against these owners when protocol fees are claimed."
+        "Protocol revenue wallets, as in v1. Each auction lane pays its wallet as",
+        "the lane treasury (DUSK-101). Recipient token accounts are validated",
+        "against these owners."
       ],
       "type": {
         "kind": "struct",
         "fields": [
           {
             "name": "futarchyTreasury",
+            "docs": [
+              "Treasury of the fee auction lane; also receives delegated leverage-close fees."
+            ],
             "type": "pubkey"
           },
           {
             "name": "buybacksVault",
+            "docs": [
+              "Treasury of the buyback auction lane."
+            ],
             "type": "pubkey"
           },
           {
             "name": "teamTreasury",
+            "docs": [
+              "Receives the market creation fee."
+            ],
             "type": "pubkey"
           }
         ]
@@ -22755,6 +22777,10 @@ export type Dusk = {
           },
           {
             "name": "treasury",
+            "docs": [
+              "Also sets the lane's revenue wallet: the futarchy treasury for the fee",
+              "lane, the buybacks vault for the buyback lane."
+            ],
             "type": {
               "option": "pubkey"
             }
@@ -22804,16 +22830,6 @@ export type Dusk = {
             }
           },
           {
-            "name": "revenueDistribution",
-            "type": {
-              "option": {
-                "defined": {
-                  "name": "revenueDistribution"
-                }
-              }
-            }
-          },
-          {
             "name": "protocolAuctionSplit",
             "type": {
               "option": {
@@ -22833,12 +22849,18 @@ export type Dusk = {
         "fields": [
           {
             "name": "futarchyTreasury",
+            "docs": [
+              "Also the fee auction lane's treasury."
+            ],
             "type": {
               "option": "pubkey"
             }
           },
           {
             "name": "buybacksVault",
+            "docs": [
+              "Also the buyback auction lane's treasury."
+            ],
             "type": {
               "option": "pubkey"
             }

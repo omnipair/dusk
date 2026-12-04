@@ -14,9 +14,6 @@ use super::*;
                 Pubkey::new_unique(),
                 Pubkey::new_unique(),
                 Pubkey::new_unique(),
-                BPS_DENOMINATOR,
-                0,
-                0,
                 1,
             )
         };
@@ -86,9 +83,6 @@ use super::*;
             staking_vault,
             fee_accepted_mint,
             buyback_accepted_mint,
-            BPS_DENOMINATOR,
-            0,
-            0,
             42,
         )
         .unwrap();
@@ -109,6 +103,10 @@ use super::*;
             BPS_DENOMINATOR
         );
         assert_eq!(futarchy.fee_auction.recipients.staking_vault_bps, 0);
+        // DUSK-101: the buyback lane pays the buybacks vault, not the treasury.
+        assert_eq!(futarchy.buyback_auction.recipients.treasury, buybacks_vault);
+        assert_eq!(futarchy.buyback_auction.recipients.staking_vault, staking_vault);
+        assert_eq!(futarchy.recipients.team_treasury, team_treasury);
         futarchy.validate().unwrap();
 
         futarchy.max_referral_interest_share_bps = 0;
@@ -127,6 +125,67 @@ fn auction_lane_bootstrap_rejects_a_default_payment_mint() {
     let treasury = Pubkey::new_unique();
     assert!(ProtocolAuctionConfig::initialize(Pubkey::default(), treasury, Pubkey::default()).is_err());
     assert!(ProtocolAuctionConfig::initialize(Pubkey::new_unique(), treasury, Pubkey::default()).is_ok());
+}
+
+/// DUSK-101: each auction lane pays its v1 revenue wallet, and every path that
+/// changes one changes the other. A lane treasury that drifts from its wallet
+/// fails validation, so settlement cannot pay it.
+#[test]
+fn lane_treasuries_follow_their_revenue_wallets() {
+    let key = Pubkey::new_unique;
+    let (treasury, buybacks_vault) = (key(), key());
+    let mut futarchy =
+        FutarchyAuthority::initialize(key(), None, None, 0, treasury, buybacks_vault, key(), key(), key(), key(), 1)
+            .unwrap();
+    let lanes = |futarchy: &FutarchyAuthority| {
+        [
+            (futarchy.recipients.futarchy_treasury, futarchy.fee_auction.recipients.treasury),
+            (futarchy.recipients.buybacks_vault, futarchy.buyback_auction.recipients.treasury),
+        ]
+    };
+    assert_eq!(lanes(&futarchy), [(treasury, treasury), (buybacks_vault, buybacks_vault)]);
+
+    let new_treasury = key();
+    futarchy.set_lane_treasury(ProtocolAuctionLane::Fee, new_treasury);
+    assert_eq!(lanes(&futarchy), [(new_treasury, new_treasury), (buybacks_vault, buybacks_vault)]);
+    futarchy.validate().unwrap();
+
+    let new_vault = key();
+    futarchy.set_lane_treasury(ProtocolAuctionLane::Buyback, new_vault);
+    assert_eq!(lanes(&futarchy), [(new_treasury, new_treasury), (new_vault, new_vault)]);
+    futarchy.validate().unwrap();
+
+    for lane in [ProtocolAuctionLane::Fee, ProtocolAuctionLane::Buyback] {
+        let mut drifted = futarchy.clone();
+        drifted.auction_config_mut(lane).recipients.treasury = key();
+        assert_eq!(drifted.validate().unwrap_err(), error!(ErrorCode::InvalidRecipient));
+    }
+    let mut drifted = futarchy.clone();
+    drifted.recipients.buybacks_vault = key();
+    assert_eq!(drifted.validate().unwrap_err(), error!(ErrorCode::InvalidRecipient));
+}
+
+/// The live mainnet authority is a 355-byte account. Retiring the v1
+/// percentages keeps their six bytes in place, so an upgraded program still
+/// reads every later field where that account stores it.
+#[test]
+fn retired_revenue_percentages_keep_the_authority_layout() {
+    let key = Pubkey::new_unique;
+    let mut futarchy =
+        FutarchyAuthority::initialize(key(), None, None, 0, key(), key(), key(), key(), key(), key(), 1).unwrap();
+    assert_eq!(futarchy.retired_revenue_distribution, [0; 6]);
+    assert_eq!(8 + FutarchyAuthority::INIT_SPACE, 355);
+    futarchy.retired_revenue_distribution = [1, 2, 3, 4, 5, 6];
+    futarchy.protocol_auction_split = ProtocolAuctionSplit {
+        fee_auction_bps: 7_000,
+        buyback_auction_bps: 3_000,
+    };
+    let bytes = futarchy.try_to_vec().unwrap();
+    assert_eq!(bytes.len(), FutarchyAuthority::INIT_SPACE);
+    // version, authority, three recipients, revenue share, referral cap.
+    let offset = 1 + 32 + 3 * 32 + 4 + 2;
+    assert_eq!(bytes[offset..offset + 6], [1, 2, 3, 4, 5, 6]);
+    assert_eq!(bytes[offset + 6..offset + 10], [0x58, 0x1b, 0xb8, 0x0b]);
 }
 
 /// DUSK-104: settlement refuses a bidder among the paid owners; a recipient
@@ -158,9 +217,6 @@ fn revenue_recipients_reject_the_default_key() {
             key(),
             key(),
             key(),
-            BPS_DENOMINATOR,
-            0,
-            0,
             1,
         )
     };

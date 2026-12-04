@@ -341,10 +341,20 @@ and custody are debited gross. Accepted payment mints must be fee-free. The SDK
 exports `quoteProtocolAuction` for exact integer payment quotes; callers still
 need to check actual inventory and supply a `maxPaymentAmount` limit.
 
+Each lane pays a v1 revenue wallet as its treasury: the fee lane pays the
+futarchy treasury and the buyback lane pays the buybacks vault.
+`update_revenue_recipients` and `update_protocol_auction_recipients` set the
+wallet and its lane's treasury together, and every lane reroute emits
+`ProtocolAuctionRecipientsUpdated`. A lane's `treasury_bps` and
+`staking_vault_bps` split each payment between that wallet and the staking
+vault. There is no percentage split across the three wallets: v1's revenue
+distribution is retired (DUSK-101), and the team treasury receives the market
+creation fee.
+
 A recipient with a nonzero share of the payment cannot bid on its lane, since
 part or all of its payment would go to itself. Revenue recipients cannot be the
 default key: it can never sign a token transfer, so fees sent there would be
-locked. An auction recipient with a zero share may stay unset.
+locked. A staking vault with a zero share may stay unset.
 
 ## Integrator Notes
 

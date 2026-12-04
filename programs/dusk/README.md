@@ -58,6 +58,13 @@ the `fee` or `buyback` lane. Both `swap` and `interest` sources sell from
 reserve-vault custody. Settlement books pending protocol interest first and
 debits only the liability bucket selected by that lane/source pair.
 
+The fee lane pays the futarchy treasury and the buyback lane pays the buybacks
+vault, as v1's fee claim did. Both recipient instructions set the wallet and the
+lane treasury together and emit `ProtocolAuctionRecipientsUpdated` for each
+rerouted lane. The `FutarchyAuthority` keeps six unused bytes where v1's
+revenue percentages were, so existing authority accounts keep their layout
+(DUSK-101).
+
 Protocol-auction governance is intentionally retroactive for unsettled
 inventory. A lane keeps each market/source inventory epoch's original start
 slot, while settlement uses the lane's current accepted mint, price curve,

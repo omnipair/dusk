@@ -68,7 +68,6 @@ type DuskAccountTypes = [
   TypeNamed<"referralPartner">,
   TypeNamed<"reserveShares">,
   TypeNamed<"reserves">,
-  TypeNamed<"revenueDistribution">,
   TypeNamed<"revenueRecipients">,
   TypeNamed<"revenueShare">,
   TypeNamed<"risk">,

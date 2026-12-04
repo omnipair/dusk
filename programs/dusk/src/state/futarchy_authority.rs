@@ -42,12 +42,16 @@ impl ProtocolRevenueSource {
     }
 }
 
-/// Revenue recipient wallet addresses. Recipient token accounts are derived or
-/// validated against these owners when protocol fees are claimed.
+/// Protocol revenue wallets, as in v1. Each auction lane pays its wallet as
+/// the lane treasury (DUSK-101). Recipient token accounts are validated
+/// against these owners.
 #[derive(Clone, Debug, Default, PartialEq, Eq, AnchorSerialize, AnchorDeserialize, InitSpace)]
 pub struct RevenueRecipients {
+    /// Treasury of the fee auction lane; also receives delegated leverage-close fees.
     pub futarchy_treasury: Pubkey,
+    /// Treasury of the buyback auction lane.
     pub buybacks_vault: Pubkey,
+    /// Receives the market creation fee.
     pub team_treasury: Pubkey,
 }
 
@@ -60,22 +64,6 @@ impl RevenueRecipients {
             require_keys_neq!(owner, Pubkey::default(), ErrorCode::InvalidRecipient);
         }
         Ok(())
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, AnchorSerialize, AnchorDeserialize, InitSpace)]
-pub struct RevenueDistribution {
-    pub futarchy_treasury_bps: u16,
-    pub buybacks_vault_bps: u16,
-    pub team_treasury_bps: u16,
-}
-
-impl RevenueDistribution {
-    pub fn is_valid(&self) -> bool {
-        self.futarchy_treasury_bps
-            .saturating_add(self.buybacks_vault_bps)
-            .saturating_add(self.team_treasury_bps)
-            == BPS_DENOMINATOR
     }
 }
 
@@ -193,7 +181,10 @@ pub struct FutarchyAuthority {
     pub recipients: RevenueRecipients,
     pub revenue_share: RevenueShare,
     pub max_referral_interest_share_bps: u16,
-    pub revenue_distribution: RevenueDistribution,
+    /// Unused. The retired v1 revenue percentages: each lane now pays its own
+    /// wallet (DUSK-101). Kept so existing authority accounts keep their
+    /// layout.
+    pub retired_revenue_distribution: [u8; 6],
     pub protocol_auction_split: ProtocolAuctionSplit,
     pub fee_auction: ProtocolAuctionConfig,
     pub buyback_auction: ProtocolAuctionConfig,
@@ -209,10 +200,22 @@ impl FutarchyAuthority {
     pub fn validate(&self) -> Result<()> {
         require_eq!(self.version, Self::CURRENT_VERSION, ErrorCode::InvalidVersion);
         self.validate_referral_interest_share_cap()?;
-        require!(self.revenue_distribution.is_valid(), ErrorCode::InvalidDistribution);
         require!(self.protocol_auction_split.is_valid(), ErrorCode::InvalidDistribution);
+        self.recipients.validate()?;
         self.fee_auction.validate()?;
         self.buyback_auction.validate()?;
+        // One payout configuration: each lane's treasury is its revenue
+        // wallet (DUSK-101).
+        for (lane, wallet) in [
+            (ProtocolAuctionLane::Fee, self.recipients.futarchy_treasury),
+            (ProtocolAuctionLane::Buyback, self.recipients.buybacks_vault),
+        ] {
+            require_keys_eq!(
+                self.auction_config(lane).recipients.treasury,
+                wallet,
+                ErrorCode::InvalidRecipient
+            );
+        }
         Ok(())
     }
 
@@ -241,21 +244,12 @@ impl FutarchyAuthority {
         staking_vault: Pubkey,
         fee_auction_accepted_mint: Pubkey,
         buyback_auction_accepted_mint: Pubkey,
-        futarchy_treasury_bps: u16,
-        buybacks_vault_bps: u16,
-        team_treasury_bps: u16,
         bump: u8,
     ) -> Result<Self> {
         let swap_bps = swap_bps.unwrap_or(DEFAULT_PROTOCOL_REVENUE_SHARE_BPS);
         let interest_bps = interest_bps.unwrap_or(DEFAULT_PROTOCOL_REVENUE_SHARE_BPS);
         require_gte!(BPS_DENOMINATOR, swap_bps, ErrorCode::InvalidSwapFeeBps);
         require_gte!(BPS_DENOMINATOR, interest_bps, ErrorCode::InvalidInterestFeeBps);
-        let revenue_distribution = RevenueDistribution {
-            futarchy_treasury_bps,
-            buybacks_vault_bps,
-            team_treasury_bps,
-        };
-        require!(revenue_distribution.is_valid(), ErrorCode::InvalidDistribution);
         require_gte!(
             MAX_REFERRAL_INTEREST_SHARE_BPS,
             max_referral_interest_share_bps,
@@ -275,7 +269,7 @@ impl FutarchyAuthority {
             recipients,
             revenue_share: RevenueShare { swap_bps, interest_bps },
             max_referral_interest_share_bps,
-            revenue_distribution,
+            retired_revenue_distribution: [0; 6],
             protocol_auction_split: ProtocolAuctionSplit::default(),
             fee_auction: ProtocolAuctionConfig::initialize(
                 fee_auction_accepted_mint,
@@ -284,7 +278,7 @@ impl FutarchyAuthority {
             )?,
             buyback_auction: ProtocolAuctionConfig::initialize(
                 buyback_auction_accepted_mint,
-                futarchy_treasury,
+                buybacks_vault,
                 staking_vault,
             )?,
             global_reduce_only: false,
@@ -304,6 +298,18 @@ impl FutarchyAuthority {
             ProtocolAuctionLane::Fee => &mut self.fee_auction,
             ProtocolAuctionLane::Buyback => &mut self.buyback_auction,
         }
+    }
+
+    /// Route a lane's auction proceeds as v1 routed fees: the fee lane pays
+    /// the futarchy treasury and the buyback lane the buybacks vault. The
+    /// wallet and the lane treasury are set together, so they never disagree
+    /// (DUSK-101).
+    pub fn set_lane_treasury(&mut self, lane: ProtocolAuctionLane, treasury: Pubkey) {
+        match lane {
+            ProtocolAuctionLane::Fee => self.recipients.futarchy_treasury = treasury,
+            ProtocolAuctionLane::Buyback => self.recipients.buybacks_vault = treasury,
+        }
+        self.auction_config_mut(lane).recipients.treasury = treasury;
     }
 }
 

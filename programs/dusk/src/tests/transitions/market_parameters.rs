@@ -100,9 +100,6 @@ fn ordinary_liquidity_can_seed_before_start_but_reduce_only_still_blocks_it() {
         Pubkey::new_unique(),
         Pubkey::new_unique(),
         Pubkey::new_unique(),
-        BPS_DENOMINATOR,
-        0,
-        0,
         1,
     )
     .unwrap();
