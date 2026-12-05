@@ -2,6 +2,19 @@ use super::*;
 use crate::{constants::*, math::*, state::*};
 
 impl Debt {
+    pub fn global_health_contribution(&self, debt_asset: MarketAsset) -> HealthContribution {
+        match debt_asset {
+            MarketAsset::Base => HealthContribution {
+                collateral: self.global_health_quote_contribution_for_base_debt,
+                value_nad: self.global_health_quote_value_for_base_debt_nad,
+            },
+            MarketAsset::Quote => HealthContribution {
+                collateral: self.global_health_base_contribution_for_quote_debt,
+                value_nad: self.global_health_base_value_for_quote_debt_nad,
+            },
+        }
+    }
+
     pub fn debt_to_shares(amount: u64, borrow_index_nad: u128) -> Result<u128> {
         require!(amount > 0, ErrorCode::AmountZero);
         ceil_div(

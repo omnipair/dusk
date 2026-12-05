@@ -1392,6 +1392,8 @@ impl BenchmarkBorrowPosition {
             quote_collateral: 0,
             global_health_base_contribution_for_quote_debt: 0,
             global_health_quote_contribution_for_base_debt: 0,
+            global_health_base_value_for_quote_debt_nad: 0,
+            global_health_quote_value_for_base_debt_nad: 0,
             base_liquidation_cf_bps: 0,
             quote_liquidation_cf_bps: 0,
             base_referral_partner: Pubkey::default(),
@@ -1682,10 +1684,7 @@ impl BenchmarkMarket {
             collateral_fee,
             risk: &risk,
             existing_total_debt_nad: preview.total_fixed_debt_nad(debt_asset)?,
-            current_aggregate_contribution: match debt_asset {
-                MarketAsset::Base => preview.debt.global_health_quote_contribution_for_base_debt,
-                MarketAsset::Quote => preview.debt.global_health_base_contribution_for_quote_debt,
-            },
+            current_aggregate_contribution: preview.debt.global_health_contribution(debt_asset),
         };
         let max_debt_by_health = {
             let current_health = preview.market_health_from_risk_with_fees(&risk, market_fees)?;
@@ -4874,7 +4873,7 @@ impl ExistingPositionCapacityContext<'_> {
                 target_contribution,
             )?,
             self.collateral_fee.haircut_bps(),
-        );
+        )?;
         let projected_total_debt_nad = self
             .market
             .normalize_amount(projected_total_debt, self.market.side(self.debt_asset).asset_decimals)?;
@@ -5038,7 +5037,7 @@ struct NewPositionCapacityContext<'a> {
     collateral_fee: LeverageCollateralFee,
     risk: &'a Risk,
     existing_total_debt_nad: u128,
-    current_aggregate_contribution: u64,
+    current_aggregate_contribution: crate::state::HealthContribution,
 }
 
 impl NewPositionCapacityContext<'_> {
@@ -5059,10 +5058,9 @@ impl NewPositionCapacityContext<'_> {
         )?;
         let projected_aggregate = fee_discounted_contribution(
             self.current_aggregate_contribution
-                .checked_add(contribution)
-                .ok_or(ErrorCode::MarketMathOverflow)?,
+                .replacing(crate::state::HealthContribution::default(), contribution)?,
             self.collateral_fee.haircut_bps(),
-        );
+        )?;
         let terms = self.market.dynamic_borrow_terms(
             self.debt_asset,
             self.collateral_fee.unwind_credit(self.collateral_amount)?,
@@ -5071,7 +5069,7 @@ impl NewPositionCapacityContext<'_> {
             projected_aggregate,
             self.risk,
         )?;
-        Ok((terms, contribution))
+        Ok((terms, contribution.collateral))
     }
 }
 

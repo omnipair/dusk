@@ -546,6 +546,9 @@ pub struct Debt {
     pub quote_borrow_apr_fraction_e18: u64,
     pub global_health_base_contribution_for_quote_debt: u64,
     pub global_health_quote_contribution_for_base_debt: u64,
+    /// Sum of the positions' contribution values, in debt nad (DUSK-027).
+    pub global_health_base_value_for_quote_debt_nad: u128,
+    pub global_health_quote_value_for_base_debt_nad: u128,
     pub base_last_accrual_slot: u64,
     pub quote_last_accrual_slot: u64,
     // Debt tracking (r_debt)

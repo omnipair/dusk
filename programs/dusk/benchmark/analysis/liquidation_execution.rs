@@ -292,7 +292,7 @@ impl Liquidation {
                     target_contribution,
                 )?,
                 collateral_fee.haircut_bps(),
-            );
+            )?;
             let terms = market.dynamic_borrow_terms(
                 self.debt_asset,
                 remaining_collateral_effective,
@@ -333,7 +333,7 @@ impl Liquidation {
             junior_fee_funded,
             socialized_loss,
             remaining_debt: position_debt(market, borrow_position, self.debt_asset)?,
-            remaining_global_health_contribution: borrow_position.global_health_contribution(self.debt_asset),
+            remaining_global_health_contribution: borrow_position.global_health_contribution(self.debt_asset).collateral,
             remaining_liquidation_cf_bps: borrow_position.liquidation_cf_bps(self.debt_asset),
             liquidation_incentive_bps: self.terms.liquidation_incentive_bps,
             junior_fee_bps: self.terms.junior_fee_bps,

@@ -4,7 +4,7 @@ use crate::state::AmmConfig;
 use crate::transitions::amm::PreparedSwap;
 use crate::{
     math::mul_div_u128,
-    state::{ConcentratedCurveParameters, Debt, Risk},
+    state::{ConcentratedCurveParameters, Debt, HealthContribution, Risk},
     transitions::{
         lending::NewPositionPreviewContext, HlpRebalanceReceipt, LeverageCollateralFee, SwapFeeBreakdown,
     },
@@ -32,10 +32,7 @@ impl<'a> NewPositionPreviewContext<'a> {
             collateral_fee: LeverageCollateralFee::default(),
             risk,
             existing_total_debt_nad: market.total_fixed_debt_nad(debt_asset)?,
-            current_aggregate_contribution: match debt_asset {
-                MarketAsset::Base => market.debt.global_health_quote_contribution_for_base_debt,
-                MarketAsset::Quote => market.debt.global_health_base_contribution_for_quote_debt,
-            },
+            current_aggregate_contribution: market.debt.global_health_contribution(debt_asset),
         })
     }
 
@@ -83,7 +80,6 @@ fn preview_test_market(existing_base_debt: u64, aggregate_quote_contribution: u6
     market.debt.base_borrow_index_nad = NAD as u128;
     market.debt.quote_borrow_index_nad = NAD as u128;
     market.debt.fixed_base_shares = existing_base_debt as u128;
-    market.debt.global_health_quote_contribution_for_base_debt = aggregate_quote_contribution;
     market.config.global_health_contribution_cap_bps = 15_000;
     market.config.borrow_market_health_floor_bps = 11_000;
     let curve_depth_ema_nad = market.normalize_amount(1_000_000, 0).unwrap();
@@ -96,6 +92,7 @@ fn preview_test_market(existing_base_debt: u64, aggregate_quote_contribution: u6
         ..Risk::default()
     };
     market.prepare_amm_for_swap(0).unwrap();
+    market.set_global_health_contribution_at_current_price(MarketAsset::Base, aggregate_quote_contribution);
     market
 }
 
@@ -1350,8 +1347,10 @@ proptest! {
         let (cached_terms, cached_contribution, _) = context.terms(lower_candidate).unwrap();
         let projected_debt_nad = market.normalize_amount(lower_candidate as u128, 0).unwrap();
         let existing_debt_nad = market.normalize_amount(existing_debt as u128, 0).unwrap();
-        let projected_aggregate = aggregate_contribution
-            .checked_add(cached_contribution)
+        let projected_aggregate = market
+            .debt
+            .global_health_contribution(MarketAsset::Base)
+            .replacing(HealthContribution::default(), cached_contribution)
             .unwrap();
         let full_terms = market
             .dynamic_borrow_terms(

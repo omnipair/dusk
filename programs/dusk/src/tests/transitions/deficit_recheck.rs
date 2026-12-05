@@ -59,7 +59,9 @@ fn default_position(market: &mut Market, position: &mut BorrowPosition, asset: M
     }
     position.quote_collateral = 0;
     position.base_collateral = 0;
-    market.reconcile_global_health_contribution(position, asset, 0).unwrap();
+    market
+        .reconcile_global_health_contribution(position, asset, crate::state::HealthContribution::default())
+        .unwrap();
     market.settle_public_debt(asset, 0, 0, removed).unwrap();
 }
 
