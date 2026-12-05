@@ -123,8 +123,13 @@ export function projectDuskVirtualBookCurve(
   }
   const anchor = point(hi);
   // A different curve implementation must fail closed, not draw plausible depth.
-  const difference = anchor.quote > quote ? anchor.quote - quote : quote - anchor.quote;
-  if (difference > quote / 100_000n + 100n)
+  // The reserves sit between two adjacent whole-nad square-root prices, lo and
+  // hi, so their quote must lie between those two points' quotes. One step
+  // moves quote by a share 1/sqrt of it: under 10 ppm above a 10 nad price, but
+  // 23 ppm at 1.94 nad (sqrt 44,062), where a fixed tolerance around hi alone
+  // refused a correct curve. Keep the 10 ppm tolerance on both ends.
+  const tolerance = quote / 100_000n + 100n;
+  if (quote + tolerance < point(lo).quote || quote > anchor.quote + tolerance)
     throw new Error("Depth curve does not match the current reserves");
   const mid = (Number(hi) / 1e9) ** 2;
   // Nominal row width at the mid. Rows themselves follow the grid below.
