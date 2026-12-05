@@ -359,13 +359,24 @@ export function combineVirtualBookBatches(
     volatilityRate * (highVolatility - lowVolatility) > MAX_CLOCK_DRIFT_NAD * highVolatility
   )
     throw new Error("Market depth price changed during native previews");
+  // The program reports the start price in whole nad. Below a million nad that
+  // rounding exceeds one part per million: a market at 1.94 nad starts at 1.
+  // There the mid sampled from the reserves, when it agrees with the native
+  // start price to within that rounding, is the precise one.
+  const native = start === undefined ? undefined : Number(start);
+  const mid =
+    native === undefined
+      ? emptyMid
+      : native < 1_000_000 && Math.abs(emptyMid * 1e9 - native) <= 1
+        ? emptyMid
+        : native / 1e9;
   return {
     ...snapshot,
     account: first?.market ?? snapshot.account,
     slot: lastSlot,
     firstQuoteSlot,
     groupingBps,
-    mid: start ? Number(start) / 1e9 : emptyMid,
+    mid,
     quotes: {
       bids: allQuotes.filter((quote) => quote.side === "bids"),
       asks: allQuotes.filter((quote) => quote.side === "asks"),
