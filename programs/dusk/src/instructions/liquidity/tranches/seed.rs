@@ -37,6 +37,16 @@ impl<'info> FundJuniorSeed<'info> {
         let a = &mut *ctx.accounts;
         a.market.assert_current_version()?;
         let asset = validate_swap_fee_custody_accounts(&a.market, &a.asset_mint, &a.reserve_vault)?;
+        // Close the elapsed interval at the cash it actually had before this
+        // debit moves utilization.
+        let market_key = a.market.key();
+        let event_authority = a.event_authority.to_account_info();
+        crate::instructions::accounting::accrue_market_interest_data(
+            &mut a.market,
+            market_key,
+            Clock::get()?.slot,
+            event_authority,
+        )?;
         let amount = a.market.fund_junior_seed(asset)?;
         require!(amount > 0, ErrorCode::AmountZero);
         require_reserve_custody(a.reserve_vault.amount, a.market.side(asset))?;

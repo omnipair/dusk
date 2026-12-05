@@ -158,6 +158,22 @@ fn ema_reference_uses_collateral_direction_even_when_price_emas_are_not_reciproc
 }
 
 #[test]
+fn ema_reference_rounds_a_non_dividing_quote_mark_against_the_collateral() {
+    // Quote collateral executes quote-to-base, so a floored reciprocal would
+    // rebuild the curve at a lower base price and value the collateral above
+    // its health mark. Low coordinates make that gap large (10 instead of 11).
+    for (quote_mark, base_price) in [(95_454_545_527_272_727, 11), (3 * NAD, NAD / 3 + 1)] {
+        let mut m = market(4, false);
+        m.risk.quote_price_ema_nad = quote_mark;
+        m.risk.last_snapshot_slot = 1;
+        let mut scratch = None;
+        let (view, _, _) = m.ema_liquidation_curve(MarketAsset::Quote, 1, &mut scratch, &mut Default::default()).unwrap();
+        assert_eq!(view.amm.center_price_nad, base_price);
+        assert!(u128::from(NAD).pow(2) <= u128::from(quote_mark) * u128::from(base_price));
+    }
+}
+
+#[test]
 fn ema_emergency_pays_accrued_hlp_funding_from_real_cash_and_cancels_unpaid_loan_interest() {
     for amp in [1, 4, 10] { for asset in [MarketAsset::Base, MarketAsset::Quote] {
         let mut m = market(amp, true);

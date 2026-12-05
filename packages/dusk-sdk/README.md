@@ -11,8 +11,7 @@ collections with the same source attribution. Typed events and their
 `SwapOrigin`/`DebtSource` discriminants are exported from this package.
 
 TypeScript SDK for Dusk, the Omnipair V2 protocol architecture. This package
-targets Dusk market layout 11, including bounded oracle policies, aggregate leverage exposure and stored
-position margin terms. Regenerate clients and use matching account layouts.
+targets Dusk market layout 23. Decode market accounts with the packaged IDL and check their version against the exported `MARKET_LAYOUT_VERSION`.
 
 ## Bounded oracle markets
 
@@ -536,10 +535,12 @@ the last event's post-swap spot as the next trade's starting price.
 
 `LpTransferred` reports each srLP or hLP transfer through the Dusk transfer
 hook as an ordinary CPI event. `buildLpTransferHookAccountMetas` includes the
-event authority the hook needs; Token-2022 ignores it for mints initialized
-with the earlier seven-entry list, which transfer without a receipt.
+event authority the hook needs. The program accepts only the current lists
+(ten entries for srLP, eleven for hLP and junior) and rejects a hook call with
+fewer than 15 accounts.
 `buildLpTransferHookValidationAccountData({ ..., legacyLayout: true })`
-encodes that earlier list.
+still encodes the earlier seven-entry list for inspecting old fixtures; the
+program does not accept it.
 
 ### Market operator
 
@@ -575,7 +576,9 @@ To transfer authority, announce `nextOperator`; execution also requires
 `acceptingOperator` to sign. A governance program accepts through CPI using its
 PDA. An explicit all-zero next authority permanently renounces control; there
 is no LP election or automatic deployer fallback. The monotonically increasing
-nonce prevents reusing a closed announcement address.
+nonce prevents reusing a closed announcement address. `announce` picks the
+signer's domain: the owner's `nextNonce`, or `MANAGER_NONCE_FLAG |
+nextManagerNonce` when the market manager signs.
 
 Use `feeParameterUpdate`, `concentrationParameterUpdate`, `irmParameterUpdate`,
 `emaHalfLivesParameterUpdate`, `dailyBorrowLimitParameterUpdate`,
@@ -1123,7 +1126,7 @@ quote asset mint, base reserve vault, quote reserve vault]`. The program reads
 the first three; the leverage delegate recognizes all seven. Everything after
 the first three is read as hook or callback accounts, so a raw
 `delegatedCloseLeverage` must place only the three-account prefix before its
-callback accounts. The Market layout is version 19; use the regenerated IDL.
+callback accounts. Market layout 23 includes the forfeited hLP principal units, the forfeited srLP units on each reserve side and the five fractional price EMA fields. Use the regenerated IDL.
 Older snapshots are incompatible.
 
 ### Vault-wide hLP flash recovery
@@ -1251,8 +1254,9 @@ const request = await dusk.tranches.convert({
 Exit requests escrow receipts. They continue earning junior income and taking
 losses during notice and the exercise window. After notice, `convertExit` burns
 the escrowed jrLP and mints srLP at its current value. It does not withdraw cash.
-Read the returned `exit` account for its actual `readyAt` and `expiresAt` slots;
-the configured crowding rule determines the notice. Cancel at any time to return
+The standard notice is ten protocol days for every request, followed by a two-day
+exercise window. Read the returned `exit` account for its `readyAt` and `expiresAt`
+slots. Cancel at any time to return
 the queued claim to jrLP, without refunding the request fee or ending junior
 exposure. To change an exit amount or restart an expired request, cancel first
 and request a nonzero `juniorAmount` with a fresh full notice and request fee.
@@ -1279,7 +1283,11 @@ balances do not count as productive junior coverage until reinvested.
 
 Rate defaults are exported as `RISK_RATE_DEFAULTS`; the market configuration and
 creation helpers can override initial terms; the operator can tune future dynamics after notice. `riskCoverageSignalNad` uses one junior
-capital budget across both debt assets, with each asset's own utilization.
+capital budget across both debt assets. Pass the side's `totalDebt`, `cashReserve`,
+and `hlpFundingDebt` from the market preview as its final three arguments.
+Only omit the funding argument when the side has zero hLP funding. Public loans
+and isolated leverage determine `utilizationBps`. An hLP-only side has zero
+public utilization and participates in the shared junior-coverage signal.
 
 The operator can appoint a parameter manager using a timed announcement with
 `nextManager`. Managers cannot change ownership, manager appointments, revenue

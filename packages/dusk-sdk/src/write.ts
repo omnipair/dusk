@@ -1177,28 +1177,30 @@ export class DuskWrite {
     return this.hlpLiquidityAction("withdrawSingleSided", params, options);
   }
 
-  /** Begin a fresh hLP receipt cohort after the current vault has terminally closed. */
+  /** Begin a fresh hLP receipt cohort after the current vault has terminally
+   * closed. The new receipt copies the retiring receipt's name, symbol and
+   * URI; the replacement mint may carry only the transfer-hook extension. */
   rotateHlpCohortInstruction(params: {
     payer: AddressLike;
     market: AddressLike;
     oldHlpMint: AddressLike;
     newHlpMint: AddressLike;
     targetAsset: "base" | "quote";
-    metadata: { name: string; symbol: string; uri: string };
   }): Promise<TransactionInstruction> {
     const market = address(params.market);
     const oldHlpMint = address(params.oldHlpMint);
     const newHlpMint = address(params.newHlpMint);
     return this.instruction("rotateHlpCohort", {
       targetAsset: params.targetAsset === "base" ? 0 : 1,
-      metadata: params.metadata,
     }, {
       accounts: {
         payer: address(params.payer),
         market,
         oldHlpMint,
+        oldTokenMetadata: deriveTokenMetadataAddress(oldHlpMint)[0],
         newHlpMint,
         oldCohort: deriveHlpCohortAddress(market, oldHlpMint, this.program.programId)[0],
+        newCohort: deriveHlpCohortAddress(market, newHlpMint, this.program.programId)[0],
         newTokenMetadata: deriveTokenMetadataAddress(newHlpMint)[0],
         sysvarInstructions: SYSVAR_INSTRUCTIONS_PUBKEY,
         token2022Program: TOKEN_2022_PROGRAM_ID,
@@ -1838,6 +1840,7 @@ export class DuskWrite {
         ),
         minRepayOut: integerBN(params.minRepayOut, "minRepayOut"),
         maxSurplusOut: integerBN(params.maxSurplusOut ?? 0n, "maxSurplusOut"),
+        minSurplusCredit: integerBN(params.minSurplusCredit ?? 0n, "minSurplusCredit"),
       },
       {
         accounts: {
@@ -2171,6 +2174,9 @@ export interface DecreaseLeverageParams extends LeverageAccounts {
   ownerDebtAccount: AddressLike;
   /** Gross surplus limit; defaults to zero. Use a bounded value for 1x rounding. */
   maxSurplusOut?: RawAmount;
+  /** Minimum surplus credited to `ownerDebtAccount` after transfer fees;
+   * defaults to zero. */
+  minSurplusCredit?: RawAmount;
 }
 
 export interface LeverageMarginParams extends LeverageAccounts {

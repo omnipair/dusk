@@ -55,7 +55,7 @@ for (const expected of [scope.legacyIdentity.dusk, scope.legacyIdentity.delegate
 for (const row of quote.bank.accounts) assert.equal(canonical(row.account), canonical(rows.get(row.address)), 'Quote bank is not the exact captured subset');
 const binary = readFileSync(binaryFile), idl = JSON.parse(readFileSync(idlFile)), coder = new BorshCoder(idl);
 assert.equal(idl.address, scope.program);
-assert.deepEqual(idl.instructions.map(row => row.name).sort(), ['abort_stale_legacy_freeze', 'begin_legacy_retirement', 'clear_legacy_owner', 'finish_legacy_retirement', 'freeze_legacy_market', 'pay_legacy_owner']);
+assert.deepEqual(idl.instructions.map(row => row.name).sort(), ['abort_stale_legacy_freeze', 'begin_legacy_retirement', 'clear_legacy_owner', 'commit_legacy_manifest', 'finish_legacy_retirement', 'freeze_legacy_market', 'pay_legacy_owner', 'replace_legacy_evidence_root']);
 const program = key(scope.program), authority = key(scope.authority), market = key(scope.market);
 const loader = key('BPFLoaderUpgradeab1e11111111111111111111111');
 const eventAuthority = PublicKey.findProgramAddressSync([Buffer.from('__event_authority')], program)[0];
@@ -230,6 +230,14 @@ send(svm, [instruction('abort_stale_legacy_freeze', {}, { authority, market, fro
 const delayed = svm.getClock(); delayed.slot += 10_000n; delayed.unixTimestamp += 4000n;
 svm.warpToSlot(delayed.slot); svm.setClock(delayed);
 checks.push({ label: 'review delay leaves frozen receipt bytes and interest cutoff unchanged', passed: true });
+const commitManifest = () => instruction('commit_legacy_manifest', { args }, { authority, frozen, retirement: state, program_data: key(scope.programData) });
+send(svm, [begin()], 'begin before any manifest commitment', 'Evidence');
+send(svm, [commitManifest()], 'publish the reviewed payout table before custody moves');
+send(svm, [begin()], 'begin inside the manifest review window', 'Evidence');
+const reviewed = svm.getClock(); reviewed.slot += 432_000n; reviewed.unixTimestamp += 172_800n;
+svm.warpToSlot(reviewed.slot); svm.setClock(reviewed);
+send(svm, [begin({ ...args, source_slot: new BN(args.source_slot.toString()).addn(1) })], 'begin with arguments other than the committed manifest', 'Evidence');
+checks.push({ label: 'begin accepts only the committed manifest after its review window', passed: true });
 for (const [label, tx, expected, payer] of [
   ['foreign begin authority', begin(args, { ...beginAccounts, authority: key(scope.owners[4]) }), 'ConstraintAddress', key(scope.owners[4])],
   ['missing bank evidence', begin({ ...args, bank_sha256: Array(32).fill(0) }), 'Evidence'],
@@ -368,7 +376,7 @@ if (successorBinaryFile) {
     { pubkey: authority, isWritable: true, isSigner: true }, { pubkey: key(fRow.address), isWritable: true, isSigner: false },
     { pubkey: eventAuthority, isWritable: false, isSigner: false }, { pubkey: program, isWritable: false, isSigner: false },
   ], data: successorCoder.instruction.encode('update_protocol_revenue', { args: { swap_bps: null, interest_bps: null,
-    max_referral_interest_share_bps: null, revenue_distribution: null, protocol_auction_split: null } }) })], 'successor preserves existing futarchy configuration and authority');
+    max_referral_interest_share_bps: null, protocol_auction_split: null } }) })], 'successor preserves existing futarchy configuration and authority');
   assert.deepEqual(Buffer.from(svm.getAccount(key(fRow.address)).data), before);
   const delegateBinary = readFileSync(delegateBinaryFile), delegateIdl = JSON.parse(readFileSync(delegateIdlFile));
   const delegateCoder = new BorshCoder(delegateIdl), orderKey = key(scope.preservedOwnerOrderRentClaim.address);

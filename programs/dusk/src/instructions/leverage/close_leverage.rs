@@ -6,11 +6,11 @@ use anchor_spl::{
 };
 
 use super::settlement::{
-    invoke_delegated_approval_callback, leverage_collateral_credit, leverage_collateral_fee, leverage_swap_fee_credit,
-    prepare_leverage_swap, record_interest_paid, settle_inline_leverage_hlp, split_delegated_accounts,
-    validate_leverage_futarchy_pda, validate_leverage_market_pda, validate_leverage_mints,
-    validate_leverage_reserve_accounts, DelegatedCallbackBuffers, DelegatedCpiArgs, LEVERAGE_DELEGATE_CLOSE,
-    LEVERAGE_DELEGATE_CLOSE_SETTLED,
+    invoke_delegated_approval_callback, leverage_collateral_admission_fee, leverage_collateral_credit,
+    leverage_collateral_fee, leverage_swap_fee_credit, prepare_leverage_swap, record_interest_paid,
+    settle_inline_leverage_hlp, split_delegated_accounts, validate_leverage_futarchy_pda, validate_leverage_market_pda,
+    validate_leverage_mints, validate_leverage_reserve_accounts, DelegatedCallbackBuffers, DelegatedCpiArgs,
+    LEVERAGE_DELEGATE_CLOSE, LEVERAGE_DELEGATE_CLOSE_SETTLED,
 };
 use crate::{
     constants::*,
@@ -100,7 +100,15 @@ pub fn quote_delegated_close_payout(
         (incentive_basis as u128 * DELEGATED_CLOSE_EXECUTOR_INCENTIVE_BPS as u128).div_ceil(BPS_DENOMINATOR as u128),
     )
     .map_err(|_| error!(ErrorCode::Overflow))?;
-    let executor_debit = executor_target.min(after_protocol);
+    // Like the protocol fee, the incentive is a net amount: gross it up for
+    // the transfer fee so the executor receives the advertised 5% when the
+    // residual can fund it.
+    let executor_inverse_fee = if executor_target == 0 {
+        0
+    } else {
+        get_transfer_inverse_fee_for_epoch(mint_info, executor_target, epoch)?
+    };
+    let executor_debit = executor_target.saturating_add(executor_inverse_fee).min(after_protocol);
     let executor_credit = executor_debit
         .checked_sub(get_transfer_fee_for_epoch(mint_info, executor_debit, epoch)?)
         .ok_or(ErrorCode::MarketMathOverflow)?;
@@ -333,11 +341,6 @@ impl<'info> CloseLeverage<'info> {
             ErrorCode::InvalidTokenAccount
         );
         require_keys_neq!(
-            fee_recipient.key(),
-            self.owner_debt_account.key(),
-            ErrorCode::InvalidTokenAccount
-        );
-        require_keys_neq!(
             executor_account.key(),
             self.owner_debt_account.key(),
             ErrorCode::InvalidTokenAccount
@@ -425,6 +428,7 @@ impl<'info> CloseLeverage<'info> {
             ctx.accounts.event_authority.to_account_info(),
             &ctx.accounts.futarchy_authority,
         )?;
+        let shares_before = ctx.accounts.leverage_position.debt_shares;
         let close_slice = ctx
             .accounts
             .market
@@ -510,6 +514,11 @@ impl<'info> CloseLeverage<'info> {
         // Keep this collection on the heap: 24 public keys consume 768 bytes,
         // which is large enough to push this already-wide SBF handler over its
         // verifier-enforced stack frame limit.
+        let shared_payout = ctx
+            .accounts
+            .delegate_fee_recipient
+            .as_ref()
+            .is_some_and(|fee| fee.key() == ctx.accounts.owner_debt_account.key());
         let mut protected_accounts = Vec::with_capacity(24);
         let hook_account_count = h_lp_accounts.hook_accounts(remaining_accounts).len();
         let before_account_count = usize::from(delegated.before_accounts_len);
@@ -577,6 +586,7 @@ impl<'info> CloseLeverage<'info> {
                 core::mem::take(&mut delegated.before_ix_data),
                 before_accounts,
                 &protected_accounts,
+                shared_payout,
                 &[],
                 LEVERAGE_DELEGATE_CLOSE,
                 market_key,
@@ -678,7 +688,8 @@ impl<'info> CloseLeverage<'info> {
                 ctx.accounts.futarchy_authority.protocol_auction_split,
                 current_slot,
                 current_unix_timestamp,
-                leverage_collateral_fee(&ctx.accounts.collateral_mint, current_epoch)?,
+                // The residual paid out is checked against any announced fee (DUSK-115).
+                leverage_collateral_admission_fee(&ctx.accounts.collateral_mint, current_epoch)?,
             )?
         };
 
@@ -753,6 +764,9 @@ impl<'info> CloseLeverage<'info> {
                 ErrorCode::BrokenInvariant
             );
         }
+        if shared_payout {
+            ctx.accounts.owner_debt_account.reload()?;
+        }
         let owner_balance_before = ctx.accounts.owner_debt_account.amount;
         transfer_checked_with_remaining_accounts_and_instruction(
             &mut transfer_instruction,
@@ -773,6 +787,18 @@ impl<'info> CloseLeverage<'info> {
         }
         require_gte!(residual_credit, args.min_amount_out, ErrorCode::SlippageExceeded);
 
+        let burned = shares_before
+            .checked_sub(ctx.accounts.leverage_position.debt_shares)
+            .ok_or(ErrorCode::DebtMathOverflow)?;
+        let earned_protocol_q64 = ctx.accounts.leverage_position.referral_debt_basis.realize(
+            burned,
+            ctx.accounts
+                .market
+                .side(debt_asset)
+                .fees
+                .ledger
+                .protocol_borrow_index_q64,
+        )?;
         let referral_receipt = record_interest_paid(
             &mut ctx.accounts.market,
             debt_asset,
@@ -784,6 +810,7 @@ impl<'info> CloseLeverage<'info> {
             ctx.accounts.referral_accrual.as_deref_mut(),
             receipt.interest_paid,
             receipt.protocol_paid,
+            earned_protocol_q64,
         )?;
         ctx.accounts.debt_reserve_vault.reload()?;
         ctx.accounts.collateral_reserve_vault.reload()?;
@@ -926,6 +953,7 @@ impl<'info> CloseLeverage<'info> {
                 delegated.after_ix_data,
                 after_accounts,
                 &protected_accounts,
+                shared_payout,
                 &writable_protected_accounts,
                 LEVERAGE_DELEGATE_CLOSE_SETTLED,
                 market_key,

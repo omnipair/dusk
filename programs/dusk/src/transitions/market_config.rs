@@ -612,8 +612,30 @@ impl Market {
             return Ok(());
         }
         let old = self.config.fee_profile();
+        // Launch settings are frozen only while they can still act. Once both
+        // launch windows have ended, governance may clear them entirely, which
+        // also lifts the constraints they put on later fee parameters.
+        let launch_end = self.config.start_time.saturating_add(
+            old.launch_fee_duration_seconds
+                .max(old.launch_rate_limit_duration_seconds)
+                .min(i64::MAX as u64) as i64,
+        );
         for update in updates {
             if let MarketParameterUpdate::Fee(next) = update {
+                let clears_launch = next.launch_fee_start_bps == 0
+                    && next.launch_fee_duration_seconds == 0
+                    && next.launch_fee_decay_mode == LAUNCH_FEE_DECAY_DISABLED
+                    && next.launch_market_price_step_bps == 0
+                    && next.launch_market_number_of_periods == 0
+                    && next.launch_market_reduction_factor_bps == 0
+                    && next.launch_rate_limit_asset == LAUNCH_RATE_LIMIT_ASSET_DISABLED
+                    && next.launch_rate_limit_reference_nad == 0
+                    && next.launch_rate_limit_increment_bps == 0
+                    && next.launch_rate_limit_max_fee_bps == 0
+                    && next.launch_rate_limit_duration_seconds == 0;
+                if clears_launch && now >= launch_end {
+                    continue;
+                }
                 require!(
                     old.launch_fee_start_bps == next.launch_fee_start_bps
                         && old.launch_fee_duration_seconds == next.launch_fee_duration_seconds
@@ -744,14 +766,23 @@ impl Market {
         updates: &[MarketParameterUpdate],
         clock: &Clock,
         accounts: &[AccountInfo],
+        collateral_fees: crate::transitions::LendingCollateralFees,
     ) -> Result<()> {
         self.assert_launch_settings_unchanged_after_start(updates, clock.unix_timestamp)?;
         self.bind_oracle(accounts, clock)?;
-        self.execute_parameter_updates_inner(updates, clock.slot)
+        self.execute_parameter_updates_inner(updates, clock.slot, collateral_fees)
     }
 
+    /// `collateral_fees` are both mints' admission fees: the post-update
+    /// market health check discounts collateral contributions by them, as
+    /// position admission does.
     #[inline(never)]
-    fn execute_parameter_updates_inner(&mut self, updates: &[MarketParameterUpdate], current_slot: u64) -> Result<()> {
+    fn execute_parameter_updates_inner(
+        &mut self,
+        updates: &[MarketParameterUpdate],
+        current_slot: u64,
+        collateral_fees: crate::transitions::LendingCollateralFees,
+    ) -> Result<()> {
         self.assert_current_version()?;
         let next_config = self.validate_parameter_updates(updates)?;
         let previous_oracle = self.oracle.clone();
@@ -829,6 +860,10 @@ impl Market {
                         .checked_add(duration)
                         .ok_or(ErrorCode::MarketMathOverflow)?,
                     last_attempt_slot: current_slot,
+                    collateral_fee_haircut_bps: [
+                        collateral_fees.base.haircut_bps(),
+                        collateral_fees.quote.haircut_bps(),
+                    ],
                 };
                 self.config
                     .amm
@@ -863,7 +898,7 @@ impl Market {
             self.finalize_amm_transition(current_slot)?;
 
             self.refresh_risk_at_slot(current_slot)?;
-            self.assert_market_health()?;
+            self.assert_market_health_with_fees(collateral_fees)?;
             for update in updates {
                 let family_index = update.family().code() as usize;
                 self.parameter_revisions[family_index] = self.parameter_revisions[family_index]

@@ -120,7 +120,7 @@ fn v1_style_reserve_for_liquidity(reserve: u128, srlp_supply: u64, srlp_amount: 
 }
 
 #[test]
-fn dust_compounded_swaps_cannot_floor_away_junior_reserve_shares() {
+fn dust_compounded_swaps_neither_floor_away_nor_round_up_junior_shares() {
     use crate::transitions::{amm::SwapRequest, liquidity::SwapCashPolicy, LeverageSwapFeeCredit};
     let mut market = empty_market();
     market.config.swap_fee_bps = 30;
@@ -130,8 +130,9 @@ fn dust_compounded_swaps_cannot_floor_away_junior_reserve_shares() {
     let seed = market.tranches.junior_reserve_shares;
     assert_eq!(seed, 1_414);
     // Each swap compounds a fee of about one atom. Junior's share of most of
-    // them rounds to zero; flooring its share count used to strip one whole
-    // reserve share per swap and reached zero after 1,766 swaps.
+    // them rounds to zero; flooring its share count without a carry used to
+    // strip one whole reserve share per swap and reached zero after 1,766
+    // swaps.
     for i in 0..2_000_u64 {
         let asset = if i % 2 == 0 { MarketAsset::Base } else { MarketAsset::Quote };
         let before = market.tranches.junior_reserve_shares;
@@ -161,9 +162,15 @@ fn dust_compounded_swaps_cannot_floor_away_junior_reserve_shares() {
             )
             .unwrap();
         market.assert_market_invariants().unwrap();
-        assert!(market.tranches.junior_reserve_shares >= before);
+        // Whole shares are floored and the fraction is carried, so a swap
+        // can leave junior at most one share below its previous count.
+        assert!(market.tranches.junior_reserve_shares + 1 >= before);
     }
     assert!(market.tranches.junior_reserve_shares >= seed);
+    // A per-swap ceiling settled a share on almost every dust swap and
+    // reached 2,214 shares here, moving senior principal to junior (DUSK-017).
+    // Only accumulated whole shares settle to junior.
+    assert_eq!(market.tranches.junior_reserve_shares, 1_826);
     assert_eq!(market.tranches.junior_receipt_supply, seed);
 }
 
@@ -198,6 +205,21 @@ fn add_liquidity_accepts_ratio_quote_with_raw_rounding_dust() {
 
     assert!(receipt.srlp_amount > 0);
     market.assert_market_invariants().unwrap();
+}
+
+/// DUSK-111: one srLP above MIN_LIQUIDITY is all junior seed, so the first
+/// depositor would receive nothing redeemable. Two leave it one srLP.
+#[test]
+fn first_deposit_must_leave_the_creator_redeemable_srlp() {
+    let market = empty_market();
+    assert_eq!(
+        market.preview_add_liquidity(1_001, 1_001).err(),
+        Some(error!(ErrorCode::SlippageExceeded))
+    );
+    assert_eq!(market.preview_add_liquidity(1_002, 1_002).unwrap().srlp_amount, 1);
+    let mut market = empty_market();
+    assert!(market.add_liquidity(1_001, 1_001).is_err());
+    assert_eq!(market.add_liquidity(1_002, 1_002).unwrap().srlp_amount, 1);
 }
 
 #[test]

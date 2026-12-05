@@ -94,6 +94,9 @@ fn liquidatable_quote_debt_position() -> (Market, BorrowPosition) {
     market.prepare_amm_for_swap(0).unwrap();
     market.refresh_risk().unwrap();
     let borrow_position = BorrowPosition {
+        principal_basis: [0; 2],
+        share_basis: [0; 2],
+        referral_debt_basis: Default::default(),
         active_liquidation_session: Pubkey::default(),
 
         owner: Pubkey::new_unique(),
@@ -160,6 +163,9 @@ fn market_with_cash_backed_debt(
     };
     let collateral_amount = u64::try_from(current_debt).unwrap().checked_mul(2).unwrap();
     let mut borrow_position = BorrowPosition {
+        principal_basis: [0; 2],
+        share_basis: [0; 2],
+        referral_debt_basis: Default::default(),
         active_liquidation_session: Pubkey::default(),
 
         owner: Pubkey::new_unique(),

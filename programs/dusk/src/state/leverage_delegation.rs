@@ -13,6 +13,8 @@ pub struct LeverageDelegation {
     pub approved_actions: u32,
     pub open_curve_revision: u64,
     pub bump: u8,
+    /// Position grant generation at owner authorization.
+    pub grant_generation: u64,
 }
 
 impl LeverageDelegation {

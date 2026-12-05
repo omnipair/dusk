@@ -4,10 +4,7 @@ use bincode::Options;
 
 use crate::{
     account::get_size_with_discriminator,
-    constants::{
-        BPS_DENOMINATOR, FUTARCHY_AUTHORITY_SEED_PREFIX, MAX_REFERRAL_INTEREST_SHARE_BPS,
-        REDUCE_ONLY_EMERGENCY_AUTHORITY,
-    },
+    constants::{FUTARCHY_AUTHORITY_SEED_PREFIX, MAX_REFERRAL_INTEREST_SHARE_BPS, REDUCE_ONLY_EMERGENCY_AUTHORITY},
     errors::ErrorCode,
     state::FutarchyAuthority,
 };
@@ -20,12 +17,11 @@ pub struct InitFutarchyAuthorityArgs {
     /// Global additive interest markup. None uses the protocol default; Some(0) disables markup.
     pub interest_bps: Option<u16>,
     pub max_referral_interest_share_bps: u16,
+    /// Also the fee auction lane's treasury.
     pub futarchy_treasury: Pubkey,
-    pub futarchy_treasury_bps: u16,
+    /// Also the buyback auction lane's treasury.
     pub buybacks_vault: Pubkey,
-    pub buybacks_vault_bps: u16,
     pub team_treasury: Pubkey,
-    pub team_treasury_bps: u16,
     pub staking_vault: Pubkey,
     pub fee_auction_accepted_mint: Pubkey,
     pub buyback_auction_accepted_mint: Pubkey,
@@ -94,14 +90,6 @@ impl<'info> InitFutarchyAuthority<'info> {
             ErrorCode::InvalidReferralInterestShareBps
         );
 
-        let total_percentage = args
-            .futarchy_treasury_bps
-            .checked_add(args.buybacks_vault_bps)
-            .ok_or(ErrorCode::FeeMathOverflow)?
-            .checked_add(args.team_treasury_bps)
-            .ok_or(ErrorCode::FeeMathOverflow)?;
-        require_eq!(total_percentage, BPS_DENOMINATOR, ErrorCode::InvalidDistribution);
-
         let authority = FutarchyAuthority::initialize(
             args.authority,
             args.swap_bps,
@@ -113,9 +101,6 @@ impl<'info> InitFutarchyAuthority<'info> {
             args.staking_vault,
             args.fee_auction_accepted_mint,
             args.buyback_auction_accepted_mint,
-            args.futarchy_treasury_bps,
-            args.buybacks_vault_bps,
-            args.team_treasury_bps,
             ctx.bumps.futarchy_authority,
         )?;
         futarchy_authority.set_inner(authority);
@@ -137,6 +122,11 @@ pub struct UpdateFutarchyAuthority<'info> {
     )]
     pub authority_signer: Signer<'info>,
 
+    /// The incoming authority co-signs the handover, proving the key is
+    /// controlled. A mistyped or default key can never sign, so a single
+    /// bad update cannot strand governance.
+    pub new_authority_signer: Signer<'info>,
+
     #[account(
         mut,
         seeds = [FUTARCHY_AUTHORITY_SEED_PREFIX],
@@ -147,6 +137,16 @@ pub struct UpdateFutarchyAuthority<'info> {
 
 impl<'info> UpdateFutarchyAuthority<'info> {
     pub fn handle_update(ctx: Context<Self>, args: UpdateFutarchyAuthorityArgs) -> Result<()> {
+        require_keys_eq!(
+            args.new_authority,
+            ctx.accounts.new_authority_signer.key(),
+            ErrorCode::InvalidFutarchyAuthority
+        );
+        require_keys_neq!(
+            args.new_authority,
+            Pubkey::default(),
+            ErrorCode::InvalidFutarchyAuthority
+        );
         let futarchy_authority = &mut ctx.accounts.futarchy_authority;
         futarchy_authority.authority = args.new_authority;
 

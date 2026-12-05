@@ -180,7 +180,7 @@ fn terminal_hlp_eligibility_refreshes_ema_to_the_current_slot() {
     assert!(borrowed_claim + stale_target_value <= debt);
 
     let refreshed = market
-        .hlp_ema_collateral_value_in_borrowed(target, target_claim, borrowed_claim, 100_000)
+        .hlp_ema_collateral_value_in_borrowed(target, target_claim, borrowed_claim, Some(100_000))
         .unwrap();
     assert!(refreshed > debt);
     let fee = LeverageCollateralFee::default();
@@ -723,7 +723,9 @@ fn terminal_paths_exclude_paid_funding_from_pricing() {
                         .prepare_terminal_hlp_waterfall(target, 1, 0, 0)
                         .unwrap();
                     let receipt = plan.consume(&mut market, u64::MAX).unwrap();
-                    assert_eq!(receipt.socialized_loss, 0);
+                    // No principal is lost; only canceled interest or an
+                    // unfunded bounty can reach the waterfall.
+                    assert!(receipt.socialized_loss <= receipt.interest_canceled + receipt.caller_bounty);
                     receipt.interest_paid
                 };
                 assert!(interest_paid > 0);

@@ -69,6 +69,12 @@ impl Market {
         slot: u64,
         protocol_fee_bps: u16,
     ) -> Result<PreparedEmergencyLiquidation> {
+        // Advance the clock, any due concentration-ramp step and any earlier
+        // center target first, so the recovery certificate and the execution
+        // quote read the same curve. Swap preparation repeats these
+        // idempotently at the same slot.
+        self.prepare_amm_for_swap(slot)?;
+        self.advance_one_amm_controller_target(slot)?;
         // Prove the bound against the unchanged market before preparation.
         // Copying the entire market solely for this read exhausted SBF heap.
         // The proof and the quote share one reference copy for the same reason.
@@ -192,10 +198,10 @@ impl Market {
             let allocation = self.liquidation_debt_allocation(position, asset, position.shares(asset))?;
             let repayment = allocation.debt.min(budget);
             let surplus = budget - repayment;
-            let (mut low, mut high) = (0, LiquidationFeeAllocation::quote(repayment, surplus).total);
+            let (mut low, mut high) = (0, self.quote_liquidation_fee(asset, repayment, surplus).total);
             while low < high {
                 let cap = low + (high - low).div_ceil(2);
-                let fee = LiquidationFeeAllocation::quote(repayment, cap);
+                let fee = self.quote_liquidation_fee(asset, repayment, cap);
                 let (junior, revenue) = fee_debits(fee);
                 if u128::from(junior) + u128::from(revenue) <= u128::from(surplus) {
                     low = cap;
@@ -203,7 +209,7 @@ impl Market {
                     high = cap - 1;
                 }
             }
-            (allocation, repayment, LiquidationFeeAllocation::quote(repayment, low))
+            (allocation, repayment, self.quote_liquidation_fee(asset, repayment, low))
         } else {
             let (allocation, fee) = self.quote_emergency_partial_repayment(position, asset, budget)?;
             (allocation, allocation.debt, fee)
@@ -287,6 +293,10 @@ impl Market {
             .shares(asset)
             .checked_sub(1)
             .ok_or(ErrorCode::InsufficientDebt)?;
+        // Unlike the canonical repayment routine, the search need not test
+        // the share above this bound: it repays at least `budget` of
+        // aggregate debt and its fee rounds up to at least one atom, so it
+        // never fits (DUSK-103, closed by DUSK-053's fee rounding).
         let (mut low, mut high) = (
             0,
             maximum.min(mul_div_u128(
@@ -298,7 +308,7 @@ impl Market {
         while low < high {
             let shares = low + (high - low).div_ceil(2);
             let allocation = self.liquidation_debt_allocation(position, asset, shares)?;
-            let fee = LiquidationFeeAllocation::quote(allocation.debt, u64::MAX);
+            let fee = self.quote_liquidation_fee(asset, allocation.debt, u64::MAX);
             let (junior, revenue) = fee_debits(fee);
             if u128::from(allocation.debt) + u128::from(junior) + u128::from(revenue) <= u128::from(budget) {
                 low = shares;
@@ -308,7 +318,7 @@ impl Market {
         }
         require_gt!(low, 0, ErrorCode::InsufficientAmount);
         let allocation = self.liquidation_debt_allocation(position, asset, low)?;
-        let fee = LiquidationFeeAllocation::quote(allocation.debt, u64::MAX);
+        let fee = self.quote_liquidation_fee(asset, allocation.debt, u64::MAX);
         Ok((allocation, fee))
     }
 

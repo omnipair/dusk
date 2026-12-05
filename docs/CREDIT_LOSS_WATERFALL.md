@@ -10,10 +10,22 @@ own accounting.
 There is no standalone insurance fund, insurance token vault, coverage percentage,
 daily draw budget, funding target/taper, or donation/fortify instruction. Market
 creation and liquidation builders do not derive or accept insurance accounts.
-The market account uses layout 13; the parameter ABI has seven families and no
+The market account uses layout 23; the parameter ABI has seven families and no
 insurance update variant.
 
-Each fresh junior exit request charges a fixed **50 bps** in receipt units.
+Junior entry mints receipts at the current exchange rate. Liquidation coverage
+is backed when received and vests to junior holders over seven protocol days. Payments received during a running window vest in the next window.
+Archival settles remaining coverage to the outgoing generation. When the generation
+has no backing, new coverage accrues to the rebuild seed.
+
+Each fresh junior exit request charges a fixed **50 bps** in receipt units,
+rounded up, so splitting an exit across requests or owners never lowers its
+total fee. The fee never takes the last receipt: a one-receipt request pays
+nothing, so every holder can still exit. Every request matures after **ten
+protocol days** (4,320,000 slots), regardless of request size or queue depth.
+Tickets requested in the same slot share a maturity and a two-day exercise
+window. The short-notice devnet build uses 2,500 slots for notice and coverage
+vesting.
 Cancellation is allowed during notice and returns the remaining receipts to
 junior without refunding the fee. To change the amount or restart an expired
 request, cancel and submit a new nonzero request; every new request starts a
@@ -21,11 +33,31 @@ full protocol-defined notice and pays the fee on its full amount. There is no
 in-place addition or renewal. Capital remains loss-bearing and earns junior
 income until conversion. Senior and hLP withdrawals do not gain this fee.
 
+A queued request also cannot convert while an hLP loss is pending: during
+an open flash recovery, while an hLP vault is frozen with outstanding
+funding debt, or while a vault's EMA collateral no longer covers its debt
+(the terminal close would accept it). The market records restricted time using the committed symmetric prices and vault balances at accounting checkpoints and at the end of settlement. The ticket cannot open before its wall-clock notice ends. Recorded restrictions extend its expiry, including restrictions observed during notice.
+
 Queued requests of a fully wiped generation are not converted. Their receipts
 stay in supply until `initialize_junior` archives the generation, and
 `burn_retired_junior` then burns them; their retired income claims are kept.
 Converting them earlier could empty a wiped generation's supply, after which it
 could no longer be archived and new junior capital would join it.
+
+A generation may also roll over when backing per outstanding receipt falls
+to 0.1% or less of its opening value and at most 1,000 reserve shares remain.
+The program redeems those shares through the normal reserve withdrawal formula.
+Both assets must have enough cash. The claimable amounts enter the old cohort's
+final swap-fee indexes before archival, preserving holders' pro-rata claims.
+
+Every generation keeps at least 1,000 permanent seed receipts
+(`JUNIOR_MIN_PERMANENT_RECEIPTS`). Genesis pads a smaller creator seed with
+virtual permanent receipts up to that minimum. These receipts count when
+calculating opening backing per receipt. After a rollover, the first
+holder entry must bring more than 1,000 senior shares; 1,000 of its receipts
+are locked to the permanent seed and the holder receives the rest. A one-atom
+first mover therefore cannot own a generation's whole income lane or leave
+later entrants pricing against a dust receipt supply.
 
 Borrower and leverage liquidations charge a fixed **300 bps** of net debt repaid, capped by recovered
 surplus so the charge cannot create additional bad debt. The existing protocol

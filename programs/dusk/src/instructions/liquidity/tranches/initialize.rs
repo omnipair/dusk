@@ -1,8 +1,8 @@
 use crate::{
     account::get_size_with_discriminator,
     errors::ErrorCode,
-    instructions::market::{validate_lp_metadata_args, InitializeLpMetadataArgs},
-    state::{JuniorCohort, Market, TrancheIncome},
+    instructions::market::{junior_lp_metadata, read_lp_metadata},
+    state::{JuniorCohort, Market},
 };
 use anchor_lang::prelude::*;
 use anchor_spl::metadata::Metadata;
@@ -19,7 +19,6 @@ pub struct JuniorCohortInitialized {
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
 pub struct InitializeJuniorArgs {
     pub generation: u64,
-    pub metadata: InitializeLpMetadataArgs,
 }
 
 #[event_cpi]
@@ -42,6 +41,9 @@ pub struct InitializeJunior<'info> {
     /// CHECK: The metadata program validates the canonical mint metadata PDA.
     #[account(mut)]
     pub token_metadata: UncheckedAccount<'info>,
+    /// CHECK: The srLP mint's canonical Metaplex metadata, verified when read.
+    /// Junior receipt metadata is derived from it, never from the caller.
+    pub srlp_token_metadata: UncheckedAccount<'info>,
     /// CHECK: Fixed instructions sysvar, validated by the metadata program.
     #[account(address = anchor_lang::solana_program::sysvar::instructions::ID)]
     pub sysvar_instructions: UncheckedAccount<'info>,
@@ -52,12 +54,24 @@ pub struct InitializeJunior<'info> {
 
 impl InitializeJunior<'_> {
     pub fn handle_initialize(ctx: Context<Self>, args: InitializeJuniorArgs) -> Result<()> {
-        validate_lp_metadata_args(&args.metadata)?;
+        let metadata = junior_lp_metadata(read_lp_metadata(
+            &ctx.accounts.srlp_token_metadata.to_account_info(),
+            ctx.accounts.market.srlp_mint,
+        )?)?;
         let market = &mut ctx.accounts.market;
         market.assert_current_version()?;
         let previous_mint = market.junior_mint;
         if market.junior_mint != Pubkey::default() {
-            require_eq!(market.tranches.junior_reserve_shares, 0, ErrorCode::InvalidArgument);
+            // A wiped generation, or one holding only bounded dust, is archived.
+            let slot = Clock::get()?.slot;
+            market.accrue_interest_to_slot(slot)?;
+            // Settle the outgoing cohort's remaining coverage before freezing its indexes.
+            for asset in [crate::state::MarketAsset::Base, crate::state::MarketAsset::Quote] {
+                market.release_junior_coverage(asset, u64::MAX)?;
+            }
+            if market.settle_junior_archive_dust()? > 0 {
+                market.finalize_amm_transition_and_observe_risk(slot)?;
+            }
             let old = ctx
                 .accounts
                 .previous_cohort
@@ -84,15 +98,7 @@ impl InitializeJunior<'_> {
             let income_share_bps = market.tranche_policy.junior_income_share_bps;
             for asset in [crate::state::MarketAsset::Base, crate::state::MarketAsset::Quote] {
                 let side = market.side_mut(asset);
-                let previous = side.fees.junior;
-                side.fees.junior = TrancheIncome {
-                    initialized: true,
-                    income_share_bps,
-                    seed_swap_amount: previous.seed_swap_amount,
-                    seed_interest_amount: previous.seed_interest_amount,
-                    carry: previous.carry,
-                    ..Default::default()
-                };
+                side.fees.junior = side.fees.junior.successor(income_share_bps);
             }
             market.synchronize_tranche_income();
         } else {
@@ -117,7 +123,7 @@ impl InitializeJunior<'_> {
             &ctx.accounts.sysvar_instructions,
             &ctx.accounts.token_2022_program,
             &ctx.accounts.token_metadata_program,
-            args.metadata,
+            metadata,
         )?;
         emit_cpi!(JuniorCohortInitialized {
             market: market.key(),

@@ -53,3 +53,14 @@ fn a_full_bucket_refills_completely_after_one_day() {
     assert_eq!(limits.decay_remainder_ms, 0);
     assert_eq!(limits.remaining(limit, day_slots).unwrap(), limit);
 }
+
+#[test]
+fn a_base_mark_above_nad_squared_keeps_a_positive_quote_price() {
+    use crate::constants::NAD;
+    assert_eq!(quote_price_from_base_nad(NAD).unwrap(), NAD);
+    assert_eq!(quote_price_from_base_nad(NAD * NAD).unwrap(), 1);
+    // Floored, this reciprocal is zero and risk observation would reject it.
+    assert_eq!(quote_price_from_base_nad(NAD * NAD + 1).unwrap(), 1);
+    assert_eq!(quote_price_from_base_nad(u64::MAX).unwrap(), 1);
+    assert!(quote_price_from_base_nad(0).is_err());
+}

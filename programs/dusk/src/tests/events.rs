@@ -156,6 +156,7 @@ fn indexer_receipts_remain_compact() {
         hlp_supply: 7,
         base_live_reserve: 8,
         quote_live_reserve: 9,
+        forfeited_principal: 10,
     };
     let liquidated = BorrowPositionLiquidated {
         market: Pubkey::new_unique(),
@@ -195,7 +196,7 @@ fn indexer_receipts_remain_compact() {
         224
     );
     assert_eq!(HlpOpened::DISCRIMINATOR.len() + opened.try_to_vec().unwrap().len(), 153);
-    assert_eq!(HlpClosed::DISCRIMINATOR.len() + closed.try_to_vec().unwrap().len(), 161);
+    assert_eq!(HlpClosed::DISCRIMINATOR.len() + closed.try_to_vec().unwrap().len(), 169);
     assert_eq!(
         BorrowPositionLiquidated::DISCRIMINATOR.len() + liquidated.try_to_vec().unwrap().len(),
         263

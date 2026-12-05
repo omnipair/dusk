@@ -41,6 +41,11 @@ fn native_hlp_first_deposit_prices_backing_before_receipt_mint() {
 }
 
 fn fund_recenter(market: &mut Market) {
+    // The controller follows the EMA only toward executable spot, so a sale
+    // first moves spot below the center, toward the EMA set below.
+    let center = market.amm.center_price_nad;
+    *market = sale(market, MarketAsset::Base, 1_000 * CALIBRATION_UNIT, 2).unwrap().0;
+    assert!(market.current_concentrated_spot_price_nad().unwrap().unwrap() < center - center / 200);
     market
         .credit_protected_recenter_reserve(MarketAsset::Base, 1_000 * CALIBRATION_UNIT)
         .unwrap();
@@ -57,14 +62,21 @@ fn fund_recenter(market: &mut Market) {
 fn native_hlp_swap_after_funded_recenter() {
     let mut market = hlp_market();
     fund_recenter(&mut market);
-    // Before the fix the quote inferred 10,333 / 10,667 tokens of hLP debt
-    // from changed claims while the ledger still recorded 10,000 each.
+    // Before the fix the quote inferred hLP debt from changed claims (10,333
+    // / 10,667 tokens against 10,000 recorded). It must read the ledger.
     let state = market.integrated_curve_state_nad().unwrap();
-    let ten_thousand_tokens_nad = market
-        .normalize_amount(u128::from(10_000 * CALIBRATION_UNIT), market.quote_side.asset_decimals)
-        .unwrap();
-    assert_eq!(state.base_hlp_quote_debt, ten_thousand_tokens_nad);
-    assert_eq!(state.quote_hlp_base_debt, state.base_hlp_quote_debt);
+    let base_debt =
+        Debt::shares_to_debt(market.base_hlp_vault.debt_shares, market.debt.quote_borrow_index_nad).unwrap();
+    let quote_debt =
+        Debt::shares_to_debt(market.quote_hlp_vault.debt_shares, market.debt.base_borrow_index_nad).unwrap();
+    assert_eq!(
+        state.base_hlp_quote_debt,
+        market.normalize_amount(base_debt, market.quote_side.asset_decimals).unwrap()
+    );
+    assert_eq!(
+        state.quote_hlp_base_debt,
+        market.normalize_amount(quote_debt, market.base_side.asset_decimals).unwrap()
+    );
     // The funding proof and committed cache must use the point which will
     // actually be quoted, including hLP's share of the deployed inventory.
     assert_eq!(

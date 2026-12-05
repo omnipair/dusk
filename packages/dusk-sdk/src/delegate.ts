@@ -1,3 +1,4 @@
+import { transferInverseFee, type TransferFeeNotice } from "./transfer-fees.js";
 import { AnchorProvider, Program, type BN } from "@coral-xyz/anchor";
 import {
   PublicKey,
@@ -33,6 +34,21 @@ export function calculateOrderProtocolFee(executedValue: RawAmount): bigint {
   const value = BigInt(integerBN(executedValue, "executedValue").toString());
   if (value < 0n || value > 0xffffffffffffffffn) throw new RangeError("executedValue must fit u64");
   return (value * ORDER_PROTOCOL_FEE_BPS + 9_999n) / 10_000n;
+}
+
+/** Gross deposit for funding escrow now and paying the treasury under either
+ * the effective or an announced fee. A later fee change can require a new order. */
+export function entryOrderProtocolFeeDeposit(marginAmount: RawAmount, multiplierBps: RawAmount, notice?: TransferFeeNotice): bigint {
+  const margin = BigInt(integerBN(marginAmount, "marginAmount").toString());
+  const multiplier = BigInt(integerBN(multiplierBps, "multiplierBps").toString());
+  const fee = calculateOrderProtocolFee(margin * multiplier / 10_000n);
+  if (!notice) return fee;
+  const effectiveFee = transferInverseFee(fee, notice);
+  const pendingFee = notice.pending ? transferInverseFee(fee, { ...notice, effective: notice.pending }) : 0n;
+  const escrowDebit = fee + (effectiveFee > pendingFee ? effectiveFee : pendingFee);
+  const gross = escrowDebit + transferInverseFee(escrowDebit, notice);
+  if (gross > 0xffffffffffffffffn) throw new RangeError("Entry order deposit exceeds u64");
+  return gross;
 }
 
 /** Average execution price in whole debt tokens per whole collateral token, scaled by 1e9. */
@@ -168,10 +184,12 @@ export interface LeverageDelegateBuildOptions<
   out N extends LeverageDelegateInstructionName = LeverageDelegateInstructionName,
 > extends LeverageDelegateBuildOptionsBase {
   accounts?: LeverageDelegateInstructionAccounts<N>;
+  /** Have the hLP order owner authorize harvest at the current transfer-fee epoch. */
+  authorizeYieldSettlement?: N extends "settleHlpOrderYield" ? boolean : never;
 }
 
 type LeverageDelegateBuildOptionsWithAccounts<N extends LeverageDelegateInstructionName> =
-  LeverageDelegateBuildOptionsBase & {
+  LeverageDelegateBuildOptions<N> & {
     accounts: LeverageDelegateInstructionAccounts<N>;
   };
 
@@ -207,6 +225,7 @@ type AnchorMethods = Record<string, (...args: unknown[]) => AnchorMethodBuilder>
 
 // What the public signatures narrow down to once the name is known.
 interface UncheckedBuildOptions extends LeverageDelegateBuildOptionsBase {
+  authorizeYieldSettlement?: boolean;
   accounts?: Record<string, unknown>;
 }
 
@@ -306,8 +325,15 @@ export class DuskLeverageOrders {
     if (options.accounts) {
       builder = builder.accounts(normalizeInstructionAccounts(this.program.idl, name, options.accounts));
     }
-    if (options.remainingAccounts?.length) {
-      builder = builder.remainingAccounts(options.remainingAccounts);
+    const remaining = [...(options.remainingAccounts ?? [])];
+    if (options.authorizeYieldSettlement) {
+      if (name !== "settleHlpOrderYield" || !options.accounts?.owner) {
+        throw new Error("A yield settlement requires its order owner");
+      }
+      remaining.push({ pubkey: address(options.accounts.owner as AddressLike), isSigner: true, isWritable: false });
+    }
+    if (remaining.length) {
+      builder = builder.remainingAccounts(remaining);
     }
     return builder;
   }

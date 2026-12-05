@@ -77,7 +77,6 @@ pub struct PreviewHlpOrderTriggerArgs {
 #[derive(Accounts)]
 pub struct PreviewMarket<'info> {
     #[account(
-        mut,
         constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion,
         seeds = [
             MARKET_V2_SEED_PREFIX,
@@ -93,7 +92,6 @@ pub struct PreviewMarket<'info> {
 #[derive(Accounts)]
 pub struct PreviewHlpOrderTrigger<'info> {
     #[account(
-        mut,
         constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion,
         seeds = [
             MARKET_V2_SEED_PREFIX,
@@ -109,7 +107,6 @@ pub struct PreviewHlpOrderTrigger<'info> {
 #[derive(Accounts)]
 pub struct PreviewAddLiquidity<'info> {
     #[account(
-        mut,
         constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion,
         seeds = [
             MARKET_V2_SEED_PREFIX,
@@ -152,7 +149,6 @@ pub struct PreviewSwap<'info> {
 #[derive(Accounts)]
 pub struct PreviewBorrowCapacity<'info> {
     #[account(
-        mut,
         constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion,
         seeds = [
             MARKET_V2_SEED_PREFIX,
@@ -164,6 +160,10 @@ pub struct PreviewBorrowCapacity<'info> {
     )]
     pub market: Box<Account<'info, Market>>,
 
+    /// Borrowing is disabled in global or market reduce-only mode.
+    #[account(seeds = [FUTARCHY_AUTHORITY_SEED_PREFIX], bump = futarchy_authority.bump)]
+    pub futarchy_authority: Box<Account<'info, FutarchyAuthority>>,
+
     pub collateral_asset_mint: Box<InterfaceAccount<'info, Mint>>,
     pub debt_asset_mint: Box<InterfaceAccount<'info, Mint>>,
 }
@@ -171,7 +171,6 @@ pub struct PreviewBorrowCapacity<'info> {
 #[derive(Accounts)]
 pub struct PreviewBorrowPosition<'info> {
     #[account(
-        mut,
         constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion,
         seeds = [
             MARKET_V2_SEED_PREFIX,
@@ -218,6 +217,9 @@ pub struct PreviewBorrowPositionCapacity<'info> {
         constraint = borrow_position.market == market.key() @ ErrorCode::InvalidPositionMarket
     )]
     pub borrow_position: Box<Account<'info, BorrowPosition>>,
+    /// Borrowing is disabled in global or market reduce-only mode.
+    #[account(seeds = [FUTARCHY_AUTHORITY_SEED_PREFIX], bump = futarchy_authority.bump)]
+    pub futarchy_authority: Box<Account<'info, FutarchyAuthority>>,
     pub collateral_asset_mint: Box<InterfaceAccount<'info, Mint>>,
     pub debt_asset_mint: Box<InterfaceAccount<'info, Mint>>,
 }
@@ -236,6 +238,7 @@ pub struct PreviewSide {
     pub conservative_depth_nad: u128,
     pub borrow_index_nad: u128,
     pub borrow_apr_nad: u128,
+    /// Indexed fixed and isolated debt divided by that debt plus reserve cash, in basis points.
     pub utilization_bps: u64,
     pub fixed_debt: u128,
     pub isolated_debt: u128,
@@ -268,6 +271,9 @@ pub struct PreviewAmm {
     pub executable_quote_reserve: u64,
     pub center_price_nad: u64,
     pub price_ema_nad: u64,
+    /// Historical last-trade print (the price EMA's input), not a current
+    /// mark; nontrade curve changes leave it unchanged. Use the sides'
+    /// `spot_price_nad` for the executable price.
     pub last_trade_price_nad: u64,
     pub last_observation_slot: u64,
     pub last_adjustment_slot: u64,
@@ -414,6 +420,9 @@ pub struct BorrowCapacityPreview {
     pub max_cf_bps: u16,
     pub liquidation_cf_bps: u16,
     pub liquidation_debt_per_collateral_price_nad: u64,
+    /// Global or market reduce-only mode: `max_debt` and `max_borrow_amount`
+    /// are zero because every borrow would revert.
+    pub reduce_only: bool,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -472,6 +481,9 @@ pub struct BorrowPositionCapacityPreview {
     pub liquidation_cf_bps: u16,
     pub liquidation_debt_per_collateral_price_nad: u64,
     pub borrow_allowed: bool,
+    /// Global or market reduce-only mode: borrowing is disabled, and
+    /// collateral can leave only once the position has no debt.
+    pub reduce_only: bool,
 }
 
 impl<'info> PreviewBorrowPositionCapacity<'info> {
@@ -495,6 +507,8 @@ impl<'info> PreviewBorrowPositionCapacity<'info> {
             ErrorCode::InvalidArgument
         );
         market.update()?;
+        let reduce_only = ctx.accounts.futarchy_authority.is_reduce_only(market.reduce_only);
+        let has_debt = position.fixed_base_debt(&market.debt)? > 0 || position.fixed_quote_debt(&market.debt)? > 0;
         let current_collateral_amount = position.collateral(collateral_asset);
         let epoch = Clock::get()?.epoch;
         let change = u64::try_from(args.collateral_change.unsigned_abs()).map_err(|_| ErrorCode::MarketMathOverflow)?;
@@ -506,6 +520,7 @@ impl<'info> PreviewBorrowPositionCapacity<'info> {
                 crate::instructions::leverage_collateral_fee(&ctx.accounts.collateral_asset_mint, epoch)?,
             )?;
         } else if args.collateral_change < 0 {
+            require!(!reduce_only || !has_debt, ErrorCode::ReduceOnlyHasDebt);
             market.withdraw_collateral_with_fee(
                 position,
                 collateral_asset,
@@ -533,11 +548,24 @@ impl<'info> PreviewBorrowPositionCapacity<'info> {
         let quote = market.position_capacity_quote_with_market_fees(
             position,
             collateral_asset,
-            args.projected_borrow_amount,
+            args.projected_borrow_amount.or(reduce_only.then_some(0)),
             borrow_capacity,
             Clock::get()?.slot,
             fees,
         )?;
+        // Execution rejects every borrow in reduce-only mode and lets
+        // collateral leave only a debt-free position.
+
+        let (max_borrow_amount, borrow_allowed) = if reduce_only {
+            (quote.max_borrow_amount.map(|_| 0), false)
+        } else {
+            (quote.max_borrow_amount, quote.borrow_allowed)
+        };
+        let max_withdraw_amount = if reduce_only && has_debt {
+            quote.max_withdraw_amount.map(|_| 0)
+        } else {
+            quote.max_withdraw_amount
+        };
         Ok(BorrowPositionCapacityPreview {
             owner: position.owner,
             market: market_key,
@@ -547,15 +575,16 @@ impl<'info> PreviewBorrowPositionCapacity<'info> {
             current_collateral_amount,
             collateral_amount: position.collateral(collateral_asset),
             existing_debt_amount: quote.existing_debt,
-            max_borrow_amount: quote.max_borrow_amount,
-            max_withdraw_amount: quote.max_withdraw_amount,
+            max_borrow_amount,
+            max_withdraw_amount,
             projected_borrow_amount: quote.projected_borrow_amount,
             projected_debt_amount: quote.projected_debt_amount,
             collateral_value_nad: quote.collateral_value_nad,
             max_cf_bps: quote.max_cf_bps,
             liquidation_cf_bps: quote.liquidation_cf_bps,
             liquidation_debt_per_collateral_price_nad: quote.liquidation_price_nad,
-            borrow_allowed: quote.borrow_allowed,
+            borrow_allowed,
+            reduce_only,
         })
     }
 }
@@ -731,6 +760,12 @@ impl<'info> PreviewSwap<'info> {
         // the in-memory simulation. Reusing its already-deserialized storage
         // avoids allocating a second full Market solely for preview.
         let quote_market: &mut Market = &mut ctx.accounts.market;
+        crate::instructions::bind_ramp_fee_haircuts(
+            quote_market,
+            &ctx.accounts.asset_in_mint,
+            &ctx.accounts.asset_out_mint,
+            clock.epoch,
+        )?;
         let asset_in = quote_market.asset_for_mint(ctx.accounts.asset_in_mint.key())?;
         let asset_out = quote_market.asset_for_mint(ctx.accounts.asset_out_mint.key())?;
         require!(asset_out == asset_in.opposite(), ErrorCode::InvalidMint);
@@ -870,13 +905,15 @@ impl<'info> PreviewBorrowCapacity<'info> {
                 Clock::get()?.epoch,
             )?,
         };
+        let reduce_only = ctx.accounts.futarchy_authority.is_reduce_only(market.reduce_only);
         let quote = market.borrow_capacity_quote_with_market_fees(
             collateral_asset,
             args.collateral_amount,
             fees,
-            args.projected_borrow_amount,
+            args.projected_borrow_amount.or(reduce_only.then_some(0)),
             slot,
         )?;
+        let max_debt = if reduce_only { 0 } else { quote.max_debt };
 
         Ok(BorrowCapacityPreview {
             collateral_asset,
@@ -886,8 +923,8 @@ impl<'info> PreviewBorrowCapacity<'info> {
             max_debt_by_health: quote.max_debt_by_health,
             max_debt_by_cash: quote.max_debt_by_cash,
             max_debt_by_daily_limit: quote.max_debt_by_daily_limit,
-            max_debt: quote.max_debt,
-            max_borrow_amount: quote.max_debt,
+            max_debt,
+            max_borrow_amount: max_debt,
             borrow_market_health_floor_bps: market.config.borrow_market_health_floor_bps,
             global_health_contribution_cap_bps: market.config.global_health_contribution_cap_bps,
             projected_borrow_amount: quote.projected_debt_amount,
@@ -899,6 +936,7 @@ impl<'info> PreviewBorrowCapacity<'info> {
             max_cf_bps: quote.projected_terms.max_cf_bps,
             liquidation_cf_bps: quote.projected_terms.liquidation_cf_bps,
             liquidation_debt_per_collateral_price_nad: quote.liquidation_debt_per_collateral_price_nad,
+            reduce_only,
         })
     }
 }
@@ -1527,6 +1565,7 @@ pub struct PreviewHlpFlash<'info> {
     #[account(constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion)]
     pub market: Box<Account<'info, Market>>,
     pub futarchy_authority: Box<Account<'info, FutarchyAuthority>>,
+    pub target_hlp_mint: Box<InterfaceAccount<'info, Mint>>,
     pub target_mint: Box<InterfaceAccount<'info, Mint>>,
     pub borrowed_mint: Box<InterfaceAccount<'info, Mint>>,
 }
@@ -1557,6 +1596,13 @@ impl PreviewHlpFlash<'_> {
         let clock = Clock::get()?;
         a.market.accrue_interest_to_slot(clock.slot)?;
         a.market.advance_amm_clock(clock.slot)?;
+        require_keys_eq!(
+            a.target_hlp_mint.key(),
+            a.market.side(target).hlp_mint,
+            ErrorCode::InvalidLpMintKey
+        );
+        require!(a.target_hlp_mint.supply > 0, ErrorCode::InsufficientLiquidity);
+        crate::instructions::reconcile_live_hlp_supply(&mut a.market, target, a.target_hlp_mint.supply, false)?;
         a.market.quote_hlp_flash_recovery(
             target,
             leverage_collateral_fee(&a.target_mint, clock.epoch)?,

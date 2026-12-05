@@ -26,7 +26,11 @@ be closed permissionlessly to their original rent payer.
 
 The immutable digest commits to program, market, operator epoch, nonce,
 policy version, exact targets, complete parameter revisions, metadata and
-execution dates. Nonces continue across transfers and closed accounts. An
+execution dates. Nonces continue across transfers and closed accounts. The
+owner and the manager announce from separate nonce domains: the owner uses
+`next_nonce`, the manager `MANAGER_NONCE_FLAG | next_manager_nonce`. A manager
+announcement therefore never consumes the nonce an owner bundle was prepared
+for (an owner announcement still replaces a manager's pending bundle). An
 execution checks these commitments and current protocol validity again. A
 bundle either executes completely or leaves the market unchanged.
 
@@ -54,7 +58,7 @@ explicit replacement is supplied.
 | Concentration | Amplification, core/fade widths, including CPMM transitions | Full notice, ramp of at least one nominal day, positive targets within 0.1×–10× starting values; zero-width transitions also require guarded ramps |
 | Interest model | Risk-signal and utilization target bands, adaptation half-life | Signal lower < upper; utilization 0–99.99% with lower < upper; half-life 12 hours–30 days; live base APR preserved on edit |
 | Price/depth signals | Four EMA half-lives | Existing positive protocol ranges; accrued history is retained |
-| Automatic centering | Minimum adaptive step | Always active for concentration; EMA-directed candidate and funded-profit check; adaptive step is max(minimum step, distance/5) |
+| Automatic centering | Minimum adaptive step | Always active for concentration; EMA-directed candidate, clamped between the center and executable spot, and funded-profit check; adaptive step is max(minimum step, distance/5) |
 | Public borrowing | Daily principal outflow limit | Protocol maximum 30%; previously consumed budget remains counted |
 | Tranches | Junior share of LP income | 10–90%; old income and existing exit-ticket dates retained |
 | Operator economics | Recipient and 0–50% of base interest | Full notice; increasing the fee requires market health and exit-utilization checks |
@@ -99,10 +103,20 @@ and amplification interpolate toward the target. If a linear intermediate
 amplification would violate the minimum tail share, it is capped at the
 maximum admitted by those widths; valid linear steps are unchanged. Rejected steps
 leave the current curve usable. A scheduled candidate is attempted at most once per slot, including rejected attempts; a later slot may retry against current inventory. Withdrawals and repayments do not depend on
-successfully advancing the ramp. Zero↔nonzero widths can be announced; CPMM is
-a valid target. The schedule survives the last external LP exit and subsequent
-AMM reinitialization. When admitted at or after the end slot, it installs the
-exact announced target and becomes inactive.
+successfully advancing the ramp. Each admitted step advances the applied shape
+by at most 1/200 of the shortest admitted ramp (about seven minutes of
+schedule), so progress missed while no swap attempted the ramp, or while a guard
+rejected it, is caught up in steps that arbitrage can follow rather than in one
+repricing jump. A ramp that falls behind therefore completes after its end slot.
+Zero↔nonzero widths can be announced; CPMM is a valid target. The schedule
+survives the last external LP exit and subsequent AMM reinitialization. When the
+applied shape reaches the end of the schedule, the ramp installs the exact
+announced target and becomes inactive.
+
+A swap and its preview read both mints and check the step against the higher
+of each mint’s current and announced transfer fees. A step without the mints
+uses the fee bounds recorded at approval. For a mint whose transfer-fee
+authority can still change the schedule, that bound is 100%.
 
 The timelock gives notice, not guaranteed immediate cash. Senior and hLP exits
 still need available liquidity; junior exits also require their normal notice
@@ -127,18 +141,6 @@ For $100 base interest, 30% operator share and 20% protocol markup:
 | ---: | ---: | ---: | ---: |
 | $120 | $70 | $30 | $20 |
 
-The amount allocated to fees is fixed when interest accrues. Recipient
-entitlement is fixed when borrower cash is collected. Alice's already collected
-cash stays claimable after Bob takes over; unpaid fees collected afterward go
-to Bob. Sub-atom rounding carry follows the current recipient. A recipient
-change seals the outgoing collected cash in an epoch-addressed account, so
-claiming never scans operator history. Public and hLP funding, base and quote,
-remain separate accounting sources.
+The market credits the operator when interest accrues. A recipient change seals the outgoing recipient's accrued entitlement in an epoch-addressed account. Interest accrued after the change belongs to the new recipient. Each asset has its own ledger.
 
-All claims use measured net custody credit, and fees on canceled unpaid
-interest do not create cash. Reserve-funded public-interest advances pay LP
-income only. Referral commissions come from the protocol allocation, never
-from operator income. Fees remain in the existing interest vault with explicit
-backed liabilities. Permissionless claims can pay only the recorded recipient's
-canonical token account. Swaps and revenue claims do not invoke peripheral
-governance.
+Operator and LP claims draw from available reserve cash. Unpaid claim balances survive a partial payout. Canceling unpaid interest can write off protocol receivables. Referral commissions draw on realized protocol interest cash, and preserve operator income. Claims pay only the recorded recipient's canonical token account. If a transfer would reduce the recipient's spendable credit, the recipient can sign to accept the fee. Alternatively, a sponsor can sign and cover the full shortfall from its own tokens, up to its specified maximum debit. The same rule applies to sealed epochs.

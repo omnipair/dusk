@@ -27,7 +27,7 @@ fn test_market(base_cash: u64, quote_cash: u64) -> Market {
             cash_reserve: base_cash,
             ..Reserves::default()
         },
-        shares: crate::state::ReserveShares { srlp_supply: crate::constants::MIN_LIQUIDITY },
+        shares: crate::state::ReserveShares { srlp_supply: crate::constants::MIN_LIQUIDITY, forfeited_srlp_supply: 0 },
         ..MarketSide::default()
     };
     let quote_side = MarketSide {
@@ -36,7 +36,7 @@ fn test_market(base_cash: u64, quote_cash: u64) -> Market {
             cash_reserve: quote_cash,
             ..Reserves::default()
         },
-        shares: crate::state::ReserveShares { srlp_supply: crate::constants::MIN_LIQUIDITY },
+        shares: crate::state::ReserveShares { srlp_supply: crate::constants::MIN_LIQUIDITY, forfeited_srlp_supply: 0 },
         ..MarketSide::default()
     };
     Market {
@@ -204,9 +204,7 @@ fn missing_junior_doubles_rate_over_one_half_life() {
 
 #[test]
 fn hlp_funding_interest_does_not_grow_virtual_reserve() {
-    // hLP funding debt counts toward utilization and accrues interest, but
-    // it is not same-side cash-backed reserve debt. Its interest reduces
-    // hLP NAV without growing virtual reserves.
+    // Indexed hLP interest reduces vault NAV without growing virtual reserves.
     let mut market = test_market(1_000_000, 150);
     market.quote_side.reserves.live_reserve = 1_000;
     market.base_hlp_vault.debt_shares = 850;
@@ -259,14 +257,12 @@ fn cash_backed_interest_increases_virtual_reserve_with_debt() {
 }
 
 #[test]
-fn margin_and_hlp_debt_both_count_toward_utilization() {
-    // Quote debt = 480 margin + 480 base-hLP = 960 borrowed, 40 cash -> 96%
-    // (> target), so the anchor must rise. If either leg were ignored, util
-    // would fall below target and the anchor would instead drop.
+fn margin_debt_uses_cash_while_hlp_funding_accrues_at_the_same_rate() {
     let mut market = test_market(1_000_000, 40);
     market.quote_side.reserves.live_reserve = 1_000;
     market.debt.fixed_quote_shares = 480;
     market.base_hlp_vault.debt_shares = 480;
+    assert_eq!(market.tranche_rate_inputs().unwrap()[1].utilization_bps, 9_230);
     market.base_hlp_vault.quote_hlp_live_reserve = 480;
     market.assert_virtual_reserve_invariant(MarketAsset::Quote).unwrap();
     market.accrue_interest_to_slot(slots_for_ms(MS_PER_YEAR)).unwrap();
@@ -421,7 +417,10 @@ fn long_idle_uncapped_interest_saturates_without_corrupting_shared_debt() {
     let curve = market.curve_reserve(MarketAsset::Base).unwrap();
     let slot = slots_for_ms(60 * crate::constants::MS_PER_DAY);
     market.accrue_interest_to_slot(slot).unwrap();
-    assert_eq!(market.debt.base_last_accrual_slot, slot);
+    // Only the time that fits the u64 debt domain is accrued; the clock
+    // stops there and the rest stays pending (DUSK-016).
+    let accrued_to = market.debt.base_last_accrual_slot;
+    assert!(accrued_to < slot);
     assert_eq!(market.curve_reserve(MarketAsset::Base).unwrap(), curve);
     market.assert_virtual_reserve_invariant(MarketAsset::Base).unwrap();
     assert!(market.base_side.reserves.live_reserve > u64::MAX as u128);
@@ -436,8 +435,8 @@ fn long_idle_uncapped_interest_saturates_without_corrupting_shared_debt() {
     let saturated = market.debt.base_borrow_index_nad;
     market.accrue_interest_to_slot(slot + 1).unwrap();
     assert_eq!(market.debt.base_borrow_index_nad, saturated);
-    assert_eq!(market.debt.base_borrow_index_remainder, 0);
-    assert_eq!(market.debt.base_last_accrual_slot, slot + 1);
+    // A saturated checkpoint consumes no time, so no interest is forgone.
+    assert_eq!(market.debt.base_last_accrual_slot, accrued_to);
 }
 
 fn numeric_limit_market() -> Market {
@@ -547,9 +546,8 @@ fn final_numeric_limit_handles_a_demand_beyond_the_u128_index_range() {
         + market.debt.fixed_base_debt().unwrap();
     let slot = slots_for_ms(1_000 * MS_PER_YEAR);
     accrue_side::<false>(&mut market, MarketAsset::Base, slot, rate_input(Some(0))).unwrap();
-    assert_eq!(market.debt.fixed_base_debt().unwrap(), u64::MAX as u128);
-    assert_eq!(market.debt.base_last_accrual_slot, slot);
-    assert_eq!(market.debt.base_borrow_index_remainder, 0);
+    assert!(market.debt.fixed_base_debt().unwrap() <= u64::MAX as u128);
+    assert!(market.debt.base_last_accrual_slot < slot);
     market.assert_virtual_reserve_invariant(MarketAsset::Base).unwrap();
 }
 
@@ -564,18 +562,49 @@ fn saturation_allows_partial_repayment_then_resumes_only_future_interest() {
     };
     let slot = slots_for_ms(60 * crate::constants::MS_PER_DAY);
     accrue_side::<false>(&mut market, MarketAsset::Base, slot, rate_input(Some(0))).unwrap();
+    let pending_from = market.debt.base_last_accrual_slot;
+    assert!(pending_from < slot);
+    let index = market.debt.base_borrow_index_nad;
+    // A second checkpoint with a positive APR neither accrues nor consumes time.
+    assert!(accrue_side::<true>(&mut market, MarketAsset::Base, slot, rate_input(Some(0))).unwrap().is_none());
+    assert_eq!((market.debt.base_borrow_index_nad, market.debt.base_last_accrual_slot), (index, pending_from));
     let prior_debt = market.debt.fixed_base_debt().unwrap();
-    let repay = market.fixed_repayment_for_max(&position, MarketAsset::Base, u64::MAX / 3).unwrap();
+    // The stressed test APR grows debt about 59-fold per slot by now, so
+    // leave well under 1/59 of the domain outstanding.
+    let leave = u64::try_from(prior_debt / 1_000).unwrap();
+    let debt = u64::try_from(prior_debt).unwrap();
+    let repay = market.fixed_repayment_for_max(&position, MarketAsset::Base, debt - leave).unwrap();
     market.repay(&mut position, MarketAsset::Base, repay.cash_repaid).unwrap();
     let reduced_debt = market.debt.fixed_base_debt().unwrap();
     assert!(reduced_debt < prior_debt);
-    assert!(accrue_side::<true>(&mut market, MarketAsset::Base, slot, rate_input(Some(0))).unwrap().is_none());
-    assert_eq!(market.debt.fixed_base_debt().unwrap(), reduced_debt);
-    let receipt = accrue_side::<true>(&mut market, MarketAsset::Base, slot + 1, rate_input(Some(0))).unwrap().unwrap();
-    assert_eq!(receipt.from_slot, slot);
+    // Once repayment makes room, the held-back interval accrues in full.
+    let receipt = accrue_side::<true>(&mut market, MarketAsset::Base, slot, rate_input(Some(0))).unwrap().unwrap();
+    assert_eq!(receipt.from_slot, pending_from);
     assert!(receipt.credit_interest > 0);
     assert!(market.debt.fixed_base_debt().unwrap() <= u64::MAX as u128);
     market.assert_virtual_reserve_invariant(MarketAsset::Base).unwrap();
+}
+
+#[test]
+fn new_debt_stops_at_a_quarter_of_the_bucket_domain() {
+    use crate::transitions::lending::accrual::DEBT_BUCKET_ADMISSION_LIMIT;
+    let mut market = numeric_limit_market();
+    let limit = DEBT_BUCKET_ADMISSION_LIMIT;
+    for (fixed, isolated, funding, ok) in [
+        (limit, 0, 0, true),
+        (0, limit, 0, true),
+        (0, 0, limit, true),
+        (limit + 1, 0, 0, false),
+        (0, limit + 1, 0, false),
+        (0, 0, limit + 1, false),
+    ] {
+        market.quote_hlp_vault.debt_shares = u128::from(funding);
+        let mut projected = market.debt;
+        projected.base_borrow_index_nad = NAD as u128;
+        projected.fixed_base_shares = u128::from(fixed);
+        projected.isolated_base_shares = u128::from(isolated);
+        assert_eq!(market.check_borrow_debt_domain(MarketAsset::Base, &projected).is_ok(), ok);
+    }
 }
 
 #[test]
@@ -639,7 +668,7 @@ proptest::proptest! {
         proptest::prop_assert!(public <= 2 * u64::MAX as u128 && funding <= u64::MAX as u128);
         proptest::prop_assert!(market.debt.fixed_base_debt().unwrap() <= u64::MAX as u128);
         proptest::prop_assert_eq!(market.curve_reserve(MarketAsset::Base).unwrap(), curve);
-        proptest::prop_assert_eq!(market.debt.base_last_accrual_slot, slot);
+        proptest::prop_assert!(market.debt.base_last_accrual_slot <= slot);
         market.assert_virtual_reserve_invariant(MarketAsset::Base).unwrap();
     }
 }
@@ -709,4 +738,41 @@ fn fee_token_repayment_pays_only_its_own_transfer_fee() {
         assert_eq!(market.base_side.fees.ledger.protocol_unpaid, 0);
         market.assert_market_invariants().unwrap();
     }
+}
+
+/// The withdrawal floor judges market health on fee-discounted collateral,
+/// as admission does: a withdrawal that crosses below the adjusted floor is
+/// refused even when gross health still clears it (DUSK-012).
+#[test]
+fn withdrawal_floor_uses_fee_discounted_collateral() {
+    let mut market = numeric_limit_market();
+    market.debt.fixed_base_shares = 100_000_000_000;
+    market.debt.fixed_base_principal = 100_000_000_000;
+    market.config.global_health_contribution_cap_bps = 30_000;
+    let contribution = 150_000_000_000;
+    market.debt.global_health_quote_contribution_for_base_debt = contribution;
+    let position = BorrowPosition {
+        global_health_quote_contribution_for_base_debt: contribution,
+        auction_debt_asset: u8::MAX,
+        ..BorrowPosition::default()
+    };
+    let fee = LeverageCollateralFee::new(Some(TransferFee {
+        epoch: 0.into(),
+        maximum_fee: u64::MAX.into(),
+        transfer_fee_basis_points: 1_000_u16.into(),
+    }));
+    let health = |fees: LendingCollateralFees| {
+        market.market_health_from_risk_with_fees(&market.risk, fees).unwrap().base_debt_health_bps
+    };
+    let discounted = health(LendingCollateralFees { base: Default::default(), quote: fee });
+    assert!(health(LendingCollateralFees::default()) > discounted);
+    market.config.borrow_market_health_floor_bps = u16::try_from(discounted).unwrap();
+    // Withdrawing 1% of the contribution keeps gross health above the floor
+    // but takes fee-adjusted health below it.
+    let target = contribution - contribution / 100;
+    let risk = market.risk;
+    assert!(market
+        .withdrawal_keeps_health_floor(&position, MarketAsset::Base, target, &risk, LeverageCollateralFee::default())
+        .unwrap());
+    assert!(!market.withdrawal_keeps_health_floor(&position, MarketAsset::Base, target, &risk, fee).unwrap());
 }

@@ -121,7 +121,8 @@ observation. Price-free exits therefore keep working: harvest and the
 operator, referral and protocol claims (first come, from remaining cash),
 repayment, collateral deposits, withdrawals by debt-free positions (repay
 first otherwise), srLP exits (the healthy asset's principal, zero of the
-wiped one's), flash liquidation at the last observation, and burning a
+wiped one's; exits are not gated on market health, so the wiped side's
+remaining debt does not hold them), flash liquidation at the last observation, and burning a
 terminally closed vault's hLP receipts. A position that still owes either
 asset cannot withdraw collateral against the frozen price, and an hLP exit,
 which needs a curve price, refuses with `InterestDeficit`; a vault the
@@ -356,9 +357,14 @@ Virtual reserves and intermediate indexed-debt arithmetic use u128. Physical
 SPL custody and individual debt settlement amounts remain u64; signed receipt
 deltas use i128 so the full unsigned token range can be reported.
 
-Accrual keeps one numeric clip: the shared borrow index stops where a debt
-bucket would leave the u64 domain, and the accrual slot still advances.
-Interest is never forgone for bookkeeping reasons. Under that clip
+Accrual keeps one numeric bound: the shared borrow index never takes a debt
+bucket out of the u64 domain. A checkpoint whose full interval would cross
+it checks a bounded number of candidate intervals and accrues only a prefix that fits. The accrual slot
+stops there; the remaining time stays pending until repayment makes room,
+so no interest is forgone. New borrowing may take a fixed or isolated
+bucket to at most a quarter of the u64 domain
+(`DEBT_BUCKET_ADMISSION_LIMIT`), so existing debt can grow fourfold through
+interest before any checkpoint holds time back. Under that bound
 `I < 2^66` and `Q < I + 2^64`, so the u128 ledger cannot overflow and a spot
 swap never fails in recognition, netting or funding settlement. Growth
 indexes overflow only above 2^64 atoms per share.

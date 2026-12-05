@@ -18,12 +18,12 @@ impl Market {
     pub fn fund_junior_seed(&mut self, asset: MarketAsset) -> Result<u64> {
         self.checkpoint_junior_seed()?;
         let side = self.side_mut(asset);
-        let credit = side.pay_interest(side.fees.junior.seed_interest_amount)?;
+        let credit = side.pay_interest(u64::try_from(side.fees.junior.seed_interest_amount).unwrap_or(u64::MAX))?;
         let fees = &mut side.fees;
         fees.junior.seed_interest_amount = fees
             .junior
             .seed_interest_amount
-            .checked_sub(credit)
+            .checked_sub(u128::from(credit))
             .ok_or(ErrorCode::UnbackedFeeLiability)?;
         fees.junior.seed_swap_amount = fees
             .junior
@@ -96,12 +96,7 @@ impl Market {
         }
         let funded = self.add_liquidity(receipt.base_reserve_credit, receipt.quote_reserve_credit)?;
         require_eq!(funded.srlp_amount, receipt.srlp_amount, ErrorCode::BrokenInvariant);
-        let issued = self.tranches.enter(funded.srlp_amount, funded.srlp_supply)?;
-        self.tranches.permanent_receipts = self
-            .tranches
-            .permanent_receipts
-            .checked_add(issued)
-            .ok_or(ErrorCode::MarketMathOverflow)?;
+        self.tranches.enter_permanent(funded.srlp_amount, funded.srlp_supply)?;
         self.synchronize_tranche_income();
         Ok(funded)
     }

@@ -1,7 +1,8 @@
 import type { Program } from "@coral-xyz/anchor";
-import { ComputeBudgetProgram, SystemProgram, Transaction, type AccountMeta, type PublicKey } from "@solana/web3.js";
+import { ComputeBudgetProgram, SYSVAR_CLOCK_PUBKEY, SystemProgram, Transaction, type AccountMeta, type PublicKey } from "@solana/web3.js";
 import { address, type AddressLike } from "./address.js";
-import { deriveOperatorProposalAddress, deriveOperatorRevenueAddress, MAX_OPERATOR_INTEREST_SHARE_BPS, OPERATOR_POLICY_VERSION } from "./constants.js";
+import { deriveOperatorProposalAddress, deriveOperatorRevenueAddress, MANAGER_NONCE_FLAG, MAX_OPERATOR_INTEREST_SHARE_BPS, OPERATOR_POLICY_VERSION } from "./constants.js";
+import { transferFeeNotice, transferFeeCredit, transferInverseFee } from "./transfer-fees.js";
 import { sha256 } from "./hash.js";
 import {
   anchorParameterUpdate, assertProposalMetadata, canonicalParameterUpdates, integerBN,
@@ -11,7 +12,7 @@ import { assertCurrentMarketLayout } from "./market-layout.js";
 import type { Market, OperatorProposal, OperatorRevenueAccount } from "./type-aliases.js";
 import type { Dusk } from "./types_v2.js";
 import { DuskWrite } from "./write.js";
-import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, getMint } from "@solana/spl-token";
+import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, getMint, getTransferFeeConfig } from "@solana/spl-token";
 import { tokenProgramForMint, resolveTransferHookAccountMetas } from "./referral.js";
 
 export interface AnnounceOperatorChangeParams {
@@ -63,7 +64,13 @@ export class DuskOperator {
     }
     const market = address(params.market);
     const state = await this.market(market);
-    const nonce = integerBN(params.nonce ?? state.operator.nextNonce, "nonce");
+    // The owner and the manager announce from disjoint nonce domains.
+    const operator = address(params.operator);
+    const managerAuthored = !operator.equals(state.operator.authority) && operator.equals(state.operator.manager);
+    const defaultNonce = managerAuthored
+      ? MANAGER_NONCE_FLAG | BigInt(state.operator.nextManagerNonce.toString())
+      : BigInt(state.operator.nextNonce.toString());
+    const nonce = integerBN(params.nonce ?? defaultNonce, "nonce");
     const [proposal] = deriveOperatorProposalAddress(market, nonce, this.program.programId);
     const instruction = await this.write.instruction("announceOperatorChange", {
       nonce, expectedEpoch: integerBN(params.expectedEpoch ?? state.operator.epoch, "expectedEpoch"),
@@ -92,7 +99,9 @@ export class DuskOperator {
     const builder = this.write.builder("executeOperatorChange", undefined, {
       oraclePolicy: state.oracle?.policy,
       accounts: {market: address(params.market), proposal: address(params.proposal), previousRevenue,
-        acceptingOperator: params.acceptingOperator === undefined ? null : address(params.acceptingOperator)},
+        acceptingOperator: params.acceptingOperator === undefined ? null : address(params.acceptingOperator),
+        // Market health after execution discounts collateral by both mints' transfer fees.
+        baseMint: state.baseSide.assetMint, quoteMint: state.quoteSide.assetMint},
       remainingAccounts: params.remainingAccounts,
     });
     const instruction = await builder.instruction();
@@ -115,7 +124,7 @@ export class DuskOperator {
     return this.program.account.operatorRevenueAccount.fetch(address(key));
   }
 
-  async claim(params:{market:AddressLike;revenueEpoch?:IntegerLike;assetMint:AddressLike;payer:AddressLike;maxDebit?:IntegerLike;minimumCredit?:IntegerLike;remainingAccounts?:AccountMeta[]}) {
+  async claim(params:{market:AddressLike;revenueEpoch?:IntegerLike;assetMint:AddressLike;payer:AddressLike;maxDebit?:IntegerLike;minimumCredit?:IntegerLike;feeSponsor?:AddressLike;remainingAccounts?:AccountMeta[]}) {
     const market=address(params.market),payer=address(params.payer),mint=address(params.assetMint);
     const state=await this.market(market);
     const epoch=integerBN(params.revenueEpoch??state.operator.revenueEpoch,"revenueEpoch");
@@ -136,15 +145,25 @@ export class DuskOperator {
     const tokenProgram=await tokenProgramForMint(this.program.provider.connection,mint);
     const mintState=await getMint(this.program.provider.connection,mint,undefined,tokenProgram);
     const ata=getAssociatedTokenAddressSync(mint,recipient,true,tokenProgram);
+    const sponsor=params.feeSponsor ? address(params.feeSponsor) : null;
+    const sponsorAccount=sponsor ? getAssociatedTokenAddressSync(mint,sponsor,true,tokenProgram) : null;
+    const config=getTransferFeeConfig(mintState);
+    const clock = config ? await this.program.provider.connection.getAccountInfo(SYSVAR_CLOCK_PUBKEY) : null;
+    if (config && clock?.data.length !== 40) throw new Error("Cannot read the transfer-fee epoch");
+    const notice = transferFeeNotice(config, clock?.data.readBigUInt64LE(16) ?? 0n);
+    const shortfall=debit-transferFeeCredit(debit,notice);
+    const sponsorDebit=sponsor && shortfall>0n ? shortfall+transferInverseFee(shortfall,notice) : 0n;
     const hook=await resolveTransferHookAccountMetas(this.program.provider.connection,[{
       mint,source:side.reserveVault,destination:ata,authority:market,amount:debit,decimals:mintState.decimals,tokenProgram,
-    }]);
+    },...(sponsor && sponsorAccount && sponsorDebit>0n ? [{mint,source:sponsorAccount,destination:ata,authority:sponsor,amount:sponsorDebit,decimals:mintState.decimals,tokenProgram}] : [])]);
     const instruction=await this.write.instruction("claimOperatorRevenue",{revenueEpoch:epoch,
-      maxDebit:integerBN(debit,"maxDebit"),minimumCredit:integerBN(params.minimumCredit??0,"minimumCredit")},
-      {accounts:{market,revenue,recipient,assetMint:mint,reserveVault:side.reserveVault,recipientAssetAccount:ata,
+      maxSponsorDebit:integerBN(sponsorDebit,"maxSponsorDebit"),maxDebit:integerBN(debit,"maxDebit"),minimumCredit:integerBN(params.minimumCredit??0,"minimumCredit")},
+      {accounts:{market,revenue,recipient,feeSponsor:sponsor,sponsorAssetAccount:sponsorAccount,assetMint:mint,reserveVault:side.reserveVault,recipientAssetAccount:ata,
         tokenProgram:TOKEN_PROGRAM_ID,token2022Program:TOKEN_2022_PROGRAM_ID},remainingAccounts:[...hook,...(params.remainingAccounts??[])]});
+    const recipientMustSign=!sponsor && shortfall>0n;
+    if(recipientMustSign)instruction.keys.find(key=>key.pubkey.equals(recipient))!.isSigner=true;
     const transaction=new Transaction().add(createAssociatedTokenAccountIdempotentInstruction(payer,ata,recipient,mint,tokenProgram),instruction);
-    return {instruction,transaction,recipient,revenue,recipientAssetAccount:ata};
+    return {instruction,transaction,recipient,revenue,recipientAssetAccount:ata,recipientMustSign};
   }
   async resolve(params: {market: AddressLike; proposal: AddressLike; operator?: AddressLike; cancel?: boolean}) {
     const proposal = await this.proposal(params.proposal);

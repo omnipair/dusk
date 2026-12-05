@@ -435,7 +435,7 @@ fn announced_ramp_survives_last_lp_exit_and_reinitialization() {
         .unwrap();
     market.ensure_amm_initialized(4).unwrap();
     assert_eq!(market.amm.concentration_ramp, ramp);
-    assert!(market.advance_concentration_ramp(ramp.end_slot).unwrap());
+    market.complete_concentration_ramp(ramp.end_slot);
     assert_eq!(market.config.amm.concentrated_curve_parameters().unwrap(), ramp.target);
     assert!(!market.amm.concentration_ramp.active);
 }
@@ -471,6 +471,7 @@ fn concentration_ramp_intermediate_shapes_retain_the_required_tail() {
             start_slot: 1,
             end_slot: 1 + MIN_CONCENTRATION_RAMP_SLOTS,
             last_attempt_slot: 0,
+            collateral_fee_haircut_bps: [0; 2],
         };
         assert_eq!(ramp.candidate(1).unwrap(), start);
         for step in 1..1_000 {
@@ -511,12 +512,13 @@ fn concentration_ramps_complete_off_center_with_both_hlp_vaults() {
             )
             .unwrap();
         let before = market.clone();
-        for step in 1..=40 {
+        // Attempts one full step apart apply exactly one bounded step each.
+        let mut slot = 3;
+        while market.amm.concentration_ramp.active {
+            slot += MAX_CONCENTRATION_RAMP_STEP_SLOTS;
             assert!(
-                market
-                    .advance_concentration_ramp(3 + MIN_CONCENTRATION_RAMP_SLOTS * step / 40)
-                    .unwrap(),
-                "asset={asset_in:?} step={step}"
+                market.advance_concentration_ramp(slot).unwrap(),
+                "asset={asset_in:?} slot={slot}"
             );
             assert_eq!(market.amm.center_price_nad, center);
             assert_eq!(

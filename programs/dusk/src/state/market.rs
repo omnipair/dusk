@@ -221,6 +221,24 @@ pub struct TrancheCapital {
     /// Escrow remains junior until a successful conversion or cancellation.
     pub queued_receipts: u64,
     pub generation: u64,
+    /// Value, in the shared market numeraire, by which earlier rounded-up
+    /// loss burns exceeded the losses they covered. It offsets later losses
+    /// so partitioning one loss into many events cannot over-burn junior.
+    pub overburned_loss_value: u128,
+    /// Fraction of one reserve share (Q64) that compounded swap fees owe
+    /// junior beyond `junior_reserve_shares`. Compounding floors junior's
+    /// whole shares and settles the carry once it crosses a share, so how a
+    /// fee stream is split across swaps cannot move senior principal.
+    pub junior_compound_carry_q64: u64,
+    /// Slots, summed over closed intervals, during which a pending hLP loss
+    /// restricted queued junior exits. Junior exit conversion is
+    /// blocked then, and a ticket's exercise window does not run.
+    pub restricted_slots: u64,
+    /// One plus the slot at which the current restriction began; zero when
+    /// no restriction is active.
+    pub restricted_since: u64,
+    /// Unfunded portion of the opening 1,000 receipts, used to normalize the archive threshold.
+    pub opening_receipt_padding: u16,
 }
 
 /// Carry sub-basis-point atoms across credits so splitting a payment into many
@@ -245,7 +263,7 @@ pub struct TrancheIncome {
     pub swap_remainder: u64,
     pub interest_remainder: u64,
     pub seed_swap_amount: u64,
-    pub seed_interest_amount: u64,
+    pub seed_interest_amount: u128,
     pub seed_swap_checkpoint: u128,
     pub seed_interest_checkpoint: u128,
     pub seed_swap_remainder: u64,
@@ -262,6 +280,9 @@ pub struct TrancheIncome {
 /// `C + D + I + Δ = curve_reserve + Q + Pu`.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
 pub struct InterestLedger {
+    /// Cumulative protocol interest per concurrently outstanding debt share.
+    pub protocol_borrow_index_q64: u128,
+    pub protocol_index_fraction_q64: u64,
     /// Public fixed and isolated interest outstanding (debt minus principal,
     /// clamped as in `public_unpaid_interest`) as last recognized.
     pub public_recognized: u128,
@@ -364,6 +385,13 @@ pub struct AmmState {
     pub hlp_funding_quote_pricing_offset_nad: i128,
     pub center_price_nad: u64,
     pub price_ema_nad: u64,
+    /// Signed e18 remainder relative to the rounded AMM price EMA.
+    pub price_ema_fraction_e18: i32,
+    /// Price printed by the last executed trade: the input to the AMM price EMA.
+    /// It is historical by design; controller commits, ramp steps, loss rebases
+    /// and bucket releases change the curve without a trade and leave it as is.
+    /// Readers that need the current executable mark use the curve spot
+    /// (`PreviewSide::spot_price_nad`), not this field.
     pub last_trade_price_nad: u64,
     pub last_observation_slot: u64,
     pub last_adjustment_slot: u64,
@@ -380,6 +408,8 @@ pub struct AmmState {
     /// Fresh protected-profit target that arms retained surcharge routing.
     /// This is a principal-budget target, never a cap on trader fees.
     pub retention_required_nad: u128,
+    /// A retained-reserve movement awaits an integrated curve rebuild.
+    pub bucket_price_anchor: bool,
     /// Hysteresis threshold below which retention remains armed.
     pub retention_stop_nad: u128,
     /// Maximum protected principal one controller target may request/spend.
@@ -413,6 +443,7 @@ pub struct AmmState {
 impl Default for AmmState {
     fn default() -> Self {
         Self {
+            bucket_price_anchor: false,
             initialized: false,
             concentration_ramp: Default::default(),
             concentrated_curve_cache: ConcentratedCurveCache::default(),
@@ -420,6 +451,7 @@ impl Default for AmmState {
             hlp_funding_quote_pricing_offset_nad: 0,
             center_price_nad: 0,
             price_ema_nad: 0,
+            price_ema_fraction_e18: 0,
             last_trade_price_nad: 0,
             last_observation_slot: 0,
             last_adjustment_slot: 0,
@@ -539,8 +571,19 @@ pub struct Debt {
     pub leverage_quote_collateral: u64,
 }
 
+/// Junior coverage vests linearly. Receipts during an active window queue for the next window.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
+pub struct JuniorCoverageStream {
+    pub start_slot: u64,
+    pub duration: u64,
+    pub amount: u64,
+    pub released: u64,
+    pub queued: u64,
+}
+
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]
 pub struct Fees {
+    pub coverage_stream: JuniorCoverageStream,
     pub junior: TrancheIncome,
     pub ledger: InterestLedger,
     pub swap_fee_growth_index_q64: u128,
@@ -564,6 +607,12 @@ pub struct Fees {
     /// Booked protocol interest revenue. Its atoms sit in the reserve vault
     /// outside `cash_reserve`.
     pub interest_protocol_fee_liability: u64,
+    pub interest_buyback_remainder_bps: u16,
+    pub swap_buyback_remainder_bps: u16,
+    pub liquidation_protocol_remainder_bps: u16,
+    /// Public senior interest first splits between vault-held and ordinary shares, then between vaults.
+    pub hlp_interest_fraction_q64: u64,
+    pub base_hlp_interest_fraction_q64: u64,
     pub interest_buyback_fee_liability: u64,
     pub referral_interest_liability: u64,
     pub fee_swap_auction: ProtocolAuctionState,
@@ -584,6 +633,9 @@ pub struct ProtocolAuctionState {
     pub last_update_slot: u64,
     /// Fractional streamed atoms, with a denominator of nominal slots per day.
     pub stream_remainder: u64,
+    /// Fractional staking-vault share of past payments, in basis points of one
+    /// accepted-token atom, paid with the next settlement (DUSK-110).
+    pub staking_remainder_bps: u16,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]
@@ -598,12 +650,16 @@ pub struct HlpVault {
     /// in `r_virtual = r_cash + r_cash_backed_debt + r_hlp_live`.
     pub base_hlp_live_reserve: u64,
     pub quote_hlp_live_reserve: u64,
-    /// Funding debt used by the hLP vault. It accrues interest and counts
-    /// toward utilization, but is not same-side cash-backed reserve debt.
+    /// Indexed hLP funding debt counts toward junior coverage. Only public
+    /// loans and isolated leverage enter cash utilization.
     pub debt_shares: u128,
     /// Raw borrowed token atoms; products and indexed shares stay `u128`.
     pub debt_principal: u64,
+    /// Reconciled Token-2022 receipt supply.
     pub hlp_supply: u64,
+    /// Principal units forfeited by direct burns. These units retain their
+    /// backing until the cohort closes. Only live receipts earn holder yield.
+    pub forfeited_hlp_supply: u64,
     pub residual_exposure: i128,
     pub base_swap_fee_growth_index_q64: u128,
     /// Holder index of interest credited to this vault at accrual.
@@ -642,6 +698,14 @@ pub struct HlpVault {
     /// recovery that unfreezes the vault publishes it to the holders.
     pub held_base_interest: u64,
     pub held_quote_interest: u64,
+    /// Funding gap, in borrowed atoms, opened by an external write-off that
+    /// did not rebuild this vault. It earns no swap recovery bonus; the next
+    /// swap that rebuilds the vault clears it.
+    pub write_off_recovery_exempt: u64,
+    /// Set only by a terminal settlement (native close or full flash). A vault
+    /// a swap merely rounded to zero shares is not settled, so its cohort
+    /// cannot be rotated away while its receipts are outstanding.
+    pub terminal_settled: bool,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]
@@ -860,18 +924,33 @@ pub struct Risk {
     pub quote_price_ema_nad: u64,
     pub directional_base_price_ema_nad: u64,
     pub directional_quote_price_ema_nad: u64,
+    /// Signed e18 remainders relative to the four rounded NAD price EMAs.
+    pub base_price_ema_fraction_e18: i32,
+    pub quote_price_ema_fraction_e18: i32,
+    pub directional_base_price_ema_fraction_e18: i32,
+    pub directional_quote_price_ema_fraction_e18: i32,
     pub cached_spot_base_price_nad: u64,
     pub cached_spot_quote_price_nad: u64,
     /// Last observed total active curve depth in market amount units (see Market).
     pub observed_curve_depth_nad: u128,
     /// EMA of total active curve depth in market amount units (see Market).
     pub curve_depth_ema_nad: u128,
+    /// One-way depth for admitting new debt: it falls at once to the lowest
+    /// observed depth and recovers with the longer of the depth EMA's half-life
+    /// and one hour, so depth added and removed around a borrow cannot
+    /// underwrite it. Zero before the first observation.
+    pub admission_curve_depth_nad: u128,
     pub last_snapshot_slot: u64,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]
 pub struct ReserveShares {
     pub srlp_supply: u64,
+    /// srLP units burned directly through Token-2022 instead of through
+    /// `remove_liquidity`. Their principal is forfeited and stays in
+    /// `srlp_supply`, like `MIN_LIQUIDITY`, but they are excluded from the
+    /// swap-fee and interest denominators so no new yield accrues to them.
+    pub forfeited_srlp_supply: u64,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]

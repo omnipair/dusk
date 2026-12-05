@@ -178,6 +178,9 @@ fn borrow_position_with_collateral(collateral_asset: MarketAsset, collateral_amo
         quote_referral_interest_share_bps: 0,
         fixed_base_shares: 0,
         fixed_quote_shares: 0,
+        principal_basis: Default::default(),
+        share_basis: Default::default(),
+        referral_debt_basis: Default::default(),
         fixed_base_principal: 0,
         fixed_quote_principal: 0,
         auction_debt_asset: u8::MAX,
@@ -847,7 +850,7 @@ fn balanced_srlp_wrappers_match_native_transition_order_exactly() {
     native
         .finalize_amm_transition_and_observe_risk(remove_clock.slot)
         .unwrap();
-    native.assert_market_health().unwrap();
+    native.assert_market_health_with_fees(Default::default()).unwrap();
 
     let remove = benchmark
         .execute_remove_srlp(BenchmarkRemoveSrlpRequest {
@@ -973,10 +976,10 @@ fn position_wrappers_match_native_deposit_borrow_and_repay() {
     let native_repay = native_market
         .repay(&mut native_position, MarketAsset::Base, repayment.cash_repaid)
         .unwrap();
-    let expected_referral =
-        ReferralInterestQuote::with_protocol_revenue(native_repay.interest_paid, native_repay.protocol_paid, Some(5_000))
-            .unwrap()
-            .referral_amount;
+    let earned = native_position.referral_debt_basis[MarketAsset::Base.code() as usize]
+        .realize(repayment.shares_to_burn, native_market.base_side.fees.ledger.protocol_borrow_index_q64)
+        .unwrap();
+    let expected_referral = (earned / 2 >> 64).min(u128::from(native_repay.protocol_paid)) as u64;
     assert!(expected_referral > 0);
     native_market
         .side_mut(MarketAsset::Base)

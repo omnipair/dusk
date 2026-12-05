@@ -112,6 +112,12 @@ impl<'info> SettleProtocolAuction<'info> {
         require_keys_eq!(self.accepted_mint.key(), curve.accepted_mint, ErrorCode::InvalidMint);
 
         // Validate the bidder and both revenue-recipient token accounts.
+        // A paid recipient cannot bid: its payment would partly or wholly go
+        // to itself, and a transfer into the same account moves nothing
+        // (DUSK-104). Distinct owners also mean distinct token accounts.
+        for owner in auction.recipients.paid_owners() {
+            require_keys_neq!(self.bidder.key(), owner, ErrorCode::InvalidRecipient);
+        }
         validate_owner_asset_account(self.bidder.key(), &self.accepted_mint, &self.bidder_payment_account)?;
         validate_owner_asset_account(self.bidder.key(), &self.sold_mint, &self.bidder_receive_account)?;
         validate_recipient_payment_account(

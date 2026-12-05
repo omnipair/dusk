@@ -100,9 +100,6 @@ fn ordinary_liquidity_can_seed_before_start_but_reduce_only_still_blocks_it() {
         Pubkey::new_unique(),
         Pubkey::new_unique(),
         Pubkey::new_unique(),
-        BPS_DENOMINATOR,
-        0,
-        0,
         1,
     )
     .unwrap();
@@ -193,6 +190,9 @@ fn invariant_market(base_cash: u64, quote_cash: u64) -> Market {
 
 fn borrow_position_for_debt(debt_asset: MarketAsset, collateral_amount: u64) -> BorrowPosition {
     let mut position = BorrowPosition {
+        principal_basis: [0; 2],
+        share_basis: [0; 2],
+        referral_debt_basis: Default::default(),
         active_liquidation_session: Pubkey::default(),
 
         owner: Pubkey::new_unique(),
@@ -257,6 +257,9 @@ fn add_accrued_cash_backed_interest_to_live_reserve(
 fn borrow_preserves_virtual_reserve_as_cash_plus_debt() {
     let mut market = invariant_market(1_000_000, 1_000_000);
     let mut borrow_position = BorrowPosition {
+        principal_basis: [0; 2],
+        share_basis: [0; 2],
+        referral_debt_basis: Default::default(),
         active_liquidation_session: Pubkey::default(),
 
         owner: Pubkey::new_unique(),
@@ -826,7 +829,9 @@ fn daily_borrow_bucket_track_post_swap_reserve_ratio() {
 fn daily_borrow_bucket_uses_live_depth_when_depth_ema_is_empty_or_above_spot() {
     let mut market = invariant_market(800_000, 1_200_000);
 
-    assert_eq!(market.daily_limit_for_side(MarketAsset::Base, 2_500).unwrap(), 200_000);
+    // Base borrowing is priced at its own (quote-collateral) point, whose
+    // reconstructed reserve can floor one atom below the live reserve.
+    assert!((199_999..=200_000).contains(&market.daily_limit_for_side(MarketAsset::Base, 2_500).unwrap()));
     assert!(
         market
             .daily_limit_for_side(MarketAsset::Quote, 2_500)
@@ -836,7 +841,7 @@ fn daily_borrow_bucket_uses_live_depth_when_depth_ema_is_empty_or_above_spot() {
     );
 
     market.risk.curve_depth_ema_nad = zero_decimal_nad(2_000_000);
-    assert_eq!(market.daily_limit_for_side(MarketAsset::Base, 2_500).unwrap(), 200_000);
+    assert!((199_999..=200_000).contains(&market.daily_limit_for_side(MarketAsset::Base, 2_500).unwrap()));
     assert!(
         market
             .daily_limit_for_side(MarketAsset::Quote, 2_500)
@@ -1284,6 +1289,9 @@ fn repay_keeps_interest_cash_in_reserve_without_breaking_virtual_reserve_invaria
     market.debt.fixed_base_principal = 100;
     market.recognize_accrued_interest(MarketAsset::Base).unwrap();
     let mut borrow_position = BorrowPosition {
+        principal_basis: [0; 2],
+        share_basis: [0; 2],
+        referral_debt_basis: Default::default(),
         active_liquidation_session: Pubkey::default(),
 
         owner: Pubkey::new_unique(),
@@ -1325,13 +1333,24 @@ fn repay_keeps_interest_cash_in_reserve_without_breaking_virtual_reserve_invaria
 }
 
 #[test]
-fn governance_utilization_counts_every_debt_ledger_and_is_strict_at_eighty_percent() {
+fn governance_and_preview_use_public_utilization_and_keep_the_eighty_percent_boundary() {
     let mut market = invariant_market(1_000, 1_000);
+    market.base_side.reserves.cash_reserve = 200;
+    market.quote_hlp_vault.debt_shares = 800;
+    assert_eq!(market.lending_utilization_bps(MarketAsset::Base).unwrap(), 0);
+    market.assert_parameter_execution_utilization().unwrap();
+    assert_eq!(market.hlp_funding_headroom(MarketAsset::Base).unwrap(), 0);
+
     market.debt.fixed_base_shares = 300;
     market.debt.isolated_base_shares = 200;
-    // Base funding debt is held by the opposite (quote) hLP aggregate vault.
-    market.quote_hlp_vault.debt_shares = 300;
-    market.base_side.reserves.cash_reserve = 200;
+    let preview = market.lending_side_preview(MarketAsset::Base, 0).unwrap();
+    assert_eq!((preview.fixed_debt, preview.isolated_debt, preview.hlp_funding_debt), (300, 200, 800));
+    assert_eq!(preview.total_debt, 1_300);
+    assert_eq!(preview.utilization_bps, 7_142);
+    assert_eq!(market.lending_utilization_bps(MarketAsset::Base).unwrap(), preview.utilization_bps);
+    market.assert_parameter_execution_utilization().unwrap();
+
+    market.debt.isolated_base_shares += 300;
 
     assert_eq!(market.lending_utilization_bps(MarketAsset::Base).unwrap(), 8_000);
     assert_eq!(
@@ -1474,10 +1493,12 @@ fn concentration_execution_schedules_guarded_intermediate_and_final_shapes() {
         .unwrap();
     assert_eq!(market.config.amm.peak_amplification_nad, NAD);
     assert_eq!(market.amm.concentration_ramp.target.peak_amplification_nad, 4 * NAD);
+    // Half the window has elapsed, but one attempt applies only one bounded
+    // step of the schedule.
     assert!(market
         .advance_concentration_ramp(2 + MIN_CONCENTRATION_RAMP_SLOTS / 2)
         .unwrap());
-    assert_eq!(market.config.amm.peak_amplification_nad, 5 * NAD / 2);
+    assert_eq!(market.config.amm.peak_amplification_nad, NAD + 3 * NAD / 200);
     assert!(market.amm.concentration_ramp.active);
     let intermediate = market.try_to_vec().unwrap();
     assert!(!market.advance_concentration_ramp(2 + MIN_CONCENTRATION_RAMP_SLOTS / 2).unwrap());
@@ -1492,12 +1513,98 @@ fn concentration_execution_schedules_guarded_intermediate_and_final_shapes() {
     );
     assert_eq!(market.funded_reserve_value().unwrap(), old_value);
     assert_eq!(market.amm.spendable_protected_profit_nad(), 0);
-    assert!(market
-        .advance_concentration_ramp(2 + MIN_CONCENTRATION_RAMP_SLOTS)
-        .unwrap());
+    market.complete_concentration_ramp(2 + MIN_CONCENTRATION_RAMP_SLOTS);
     assert_eq!(market.config.amm.peak_amplification_nad, 4 * NAD);
     assert!(!market.amm.concentration_ramp.active);
     assert_eq!(market.parameter_revisions, [0, 1, 0, 0, 0, 0, 0]);
+}
+
+/// NM-002: progress skipped while no attempt ran is applied in bounded
+/// steps, never in one jump to the clock's position.
+#[test]
+fn concentration_ramp_catches_up_skipped_progress_in_bounded_steps() {
+    let mut market = controller_market(1_000_000, 1_000_000);
+    market.finalize_amm_transition_and_observe_risk(1).unwrap();
+    market
+        .execute_parameter_updates(
+            &[MarketParameterUpdate::Concentration {
+                peak_amplification_nad: 4 * NAD,
+                core_half_width_bps: 100,
+                fade_width_bps: 400,
+                ramp_duration_slots: MIN_CONCENTRATION_RAMP_SLOTS,
+            }],
+            2,
+        )
+        .unwrap();
+    let end = market.amm.concentration_ramp.end_slot;
+    let max_step = 3 * NAD / 200;
+
+    // The whole window passed without an attempt. The first attempt after it
+    // applies one bounded step, not the target.
+    assert!(market.advance_concentration_ramp(end).unwrap());
+    assert_eq!(market.config.amm.peak_amplification_nad, NAD + max_step);
+    assert_eq!(
+        market.amm.concentration_ramp.start_slot,
+        2 + MAX_CONCENTRATION_RAMP_STEP_SLOTS
+    );
+    assert!(market.amm.concentration_ramp.active);
+
+    let mut slot = end;
+    let mut steps = 1;
+    while market.amm.concentration_ramp.active {
+        let before = market.config.amm.peak_amplification_nad;
+        slot += 1;
+        assert!(market.advance_concentration_ramp(slot).unwrap());
+        let applied = market.config.amm.peak_amplification_nad;
+        assert!(applied > before && applied - before <= max_step + 1, "{before} -> {applied}");
+        steps += 1;
+    }
+    assert_eq!(steps, MIN_CONCENTRATION_RAMP_SLOTS / MAX_CONCENTRATION_RAMP_STEP_SLOTS);
+    assert_eq!(market.config.amm.peak_amplification_nad, 4 * NAD);
+    assert_eq!(market.config.amm.core_half_width_bps, 100);
+    assert_eq!(market.config.amm.fade_width_bps, 400);
+    market.assert_market_invariants().unwrap();
+}
+
+/// NM-002: holding the utilization guard over the window and then releasing
+/// it does not let the next swap apply the whole held-back change at once.
+#[test]
+fn concentration_ramp_held_back_by_a_guard_resumes_in_bounded_steps() {
+    let mut market = controller_market(1_000_000, 1_000_000);
+    market.finalize_amm_transition_and_observe_risk(1).unwrap();
+    market
+        .execute_parameter_updates(
+            &[MarketParameterUpdate::Concentration {
+                peak_amplification_nad: 4 * NAD,
+                core_half_width_bps: 100,
+                fade_width_bps: 400,
+                ramp_duration_slots: MIN_CONCENTRATION_RAMP_SLOTS,
+            }],
+            2,
+        )
+        .unwrap();
+    let end = market.amm.concentration_ramp.end_slot;
+    let debt = market.debt.clone();
+    let cash = market.base_side.reserves.cash_reserve;
+    market.debt.fixed_base_shares = 900_000;
+    market.debt.fixed_base_principal = 900_000;
+    market.base_side.reserves.cash_reserve = 100_000;
+    assert!(market.assert_parameter_execution_utilization().is_err());
+    let mut slot = 2;
+    while slot < end {
+        slot += MAX_CONCENTRATION_RAMP_STEP_SLOTS;
+        assert!(!market.advance_concentration_ramp(slot).unwrap());
+        assert_eq!(market.config.amm.peak_amplification_nad, NAD);
+    }
+    assert_eq!(market.amm.concentration_ramp.start_slot, 2);
+
+    market.debt = debt;
+    market.base_side.reserves.cash_reserve = cash;
+    assert!(market.advance_concentration_ramp(slot + 1).unwrap());
+    assert_eq!(market.config.amm.peak_amplification_nad, NAD + 3 * NAD / 200);
+    assert!(market.amm.concentration_ramp.active);
+    market.complete_concentration_ramp(slot + 2);
+    assert_eq!(market.config.amm.peak_amplification_nad, 4 * NAD);
 }
 
 #[test]
@@ -1530,9 +1637,7 @@ fn concentration_requires_the_minimum_base_fee() {
     market
         .execute_parameter_updates(&[MarketParameterUpdate::Fee(minimum), concentration], 2)
         .unwrap();
-    assert!(market
-        .advance_concentration_ramp(2 + MIN_CONCENTRATION_RAMP_SLOTS)
-        .unwrap());
+    market.complete_concentration_ramp(2 + MIN_CONCENTRATION_RAMP_SLOTS);
     assert_eq!(market.config.amm.peak_amplification_nad, 4 * NAD);
 
     // Once concentrated, the fee cannot return below the minimum.
@@ -1559,8 +1664,7 @@ fn returning_to_cpmm_releases_retained_principal_only_at_a_guarded_step() {
     market
         .execute_parameter_updates(&[update(2 * NAD, 100, 400)], 2)
         .unwrap();
-    let end = 2 + MIN_CONCENTRATION_RAMP_SLOTS;
-    assert!(market.advance_concentration_ramp(end).unwrap());
+    let end = market.complete_concentration_ramp(2 + MIN_CONCENTRATION_RAMP_SLOTS);
     let before = market.try_to_vec().unwrap();
     assert!(market
         .execute_parameter_updates(
@@ -1577,9 +1681,7 @@ fn returning_to_cpmm_releases_retained_principal_only_at_a_guarded_step() {
     let quote = market.quote_side.reserves.live_reserve;
     market.execute_parameter_updates(&[update(NAD, 0, 0)], end + 1).unwrap();
     assert_eq!(market.base_side.reserves.protected_recenter_reserve, protected);
-    assert!(market
-        .advance_concentration_ramp(end + 1 + MIN_CONCENTRATION_RAMP_SLOTS)
-        .unwrap());
+    market.complete_concentration_ramp(end + 1 + MIN_CONCENTRATION_RAMP_SLOTS);
     assert_eq!(market.config.amm.peak_amplification_nad, NAD);
     assert_eq!(market.base_side.reserves.protected_recenter_reserve, 0);
     assert_eq!(market.quote_side.reserves.protected_recenter_reserve, 0);
@@ -1616,9 +1718,7 @@ fn active_or_residual_hlp_allows_scheduling_and_guarded_concentration_steps() {
             .execute_parameter_updates(core::slice::from_ref(&update), 1)
             .unwrap();
         assert_eq!(market.amm.concentrated_curve_cache.peak_amplification_nad, NAD);
-        assert!(market
-            .advance_concentration_ramp(1 + MIN_CONCENTRATION_RAMP_SLOTS)
-            .unwrap());
+        market.complete_concentration_ramp(1 + MIN_CONCENTRATION_RAMP_SLOTS);
         assert_eq!(market.amm.concentrated_curve_cache.peak_amplification_nad, 4 * NAD);
     }
 }
@@ -1840,9 +1940,7 @@ fn every_family_closes_its_windows_before_any_family_moves() {
         assert!(together.borrowed_bucket > 0 && together.last_decay_slot == half_day_slot);
     }
     assert_eq!(together.amm.concentrated_curve_cache.peak_amplification_nad, NAD);
-    assert!(together
-        .advance_concentration_ramp(half_day_slot + MIN_CONCENTRATION_RAMP_SLOTS)
-        .unwrap());
+    together.complete_concentration_ramp(half_day_slot + MIN_CONCENTRATION_RAMP_SLOTS);
     assert_eq!(together.amm.concentrated_curve_cache.peak_amplification_nad, 4 * NAD);
     assert_eq!(together.parameter_revisions, [0, 1, 0, 0, 1, 0, 0]);
 }
@@ -1869,16 +1967,14 @@ fn curve_and_center_controller_validate_together_and_cannot_disable_centering() 
         .unwrap();
     assert_eq!(market.config.amm.peak_amplification_nad, NAD);
     assert_eq!(market.config.amm.adjustment_step_nad, NAD / 500);
-    assert!(market
-        .advance_concentration_ramp(1 + MIN_CONCENTRATION_RAMP_SLOTS)
-        .unwrap());
+    let done = market.complete_concentration_ramp(1 + MIN_CONCENTRATION_RAMP_SLOTS);
     assert_eq!(market.config.amm.peak_amplification_nad, 2 * NAD);
     assert_eq!(market.parameter_revisions, [0, 1, 0, 0, 0, 1, 0]);
     let before = market.try_to_vec().unwrap();
     assert!(market
         .execute_parameter_updates(
             &[MarketParameterUpdate::CenterController { adjustment_step_nad: 0 }],
-            2 + MIN_CONCENTRATION_RAMP_SLOTS
+            done + 1
         )
         .is_err());
     assert_eq!(market.try_to_vec().unwrap(), before);
@@ -2012,7 +2108,7 @@ fn high_decimal_launch_fee_buckets_keep_nine_decimal_config_units() {
                     crate::transitions::amm::DynamicFeePreState::default(),
                 )
                 .unwrap();
-            let expected_fee = (u128::from(input) * u128::from(fee_bps) / u128::from(BPS_DENOMINATOR)) as u64;
+            let expected_fee = (u128::from(input) * u128::from(fee_bps)).div_ceil(u128::from(BPS_DENOMINATOR)) as u64;
             assert_eq!(
                 quote.amount_in_for_quote,
                 input - expected_fee,
@@ -2186,7 +2282,7 @@ fn queued_launch_change_cannot_cross_launch_boundary_at_execution() {
         ..Default::default()
     };
     let error = market
-        .execute_parameter_updates_authenticated(&updates, &clock, &[])
+        .execute_parameter_updates_authenticated(&updates, &clock, &[], Default::default())
         .unwrap_err();
     assert_eq!(error, error!(ErrorCode::LaunchSettingsImmutable));
     assert_eq!(market.config, before_config);
@@ -2288,4 +2384,56 @@ fn collateral_withdrawal_cannot_cross_the_market_health_floor() {
     assert!(withdraw_at(after).is_ok());
     // Already below the floor: surplus collateral is not trapped.
     assert!(withdraw_at(before + 1).is_ok());
+}
+
+/// Each side's daily limit is valued at its own borrow direction: base debt
+/// at the quote-collateral point, quote debt at the base-collateral point.
+#[test]
+fn daily_limit_prices_each_side_at_its_own_collateral_point() {
+    let plain = invariant_market(1_000_000, 1_000_000);
+    let mut stressed = plain.clone();
+    // A low quote EMA moves only the quote-collateral point. That point prices
+    // base debt, so base depth shrinks; quote debt, priced at the untouched
+    // base-collateral point, keeps its depth.
+    stressed.risk.quote_price_ema_nad = NAD / 2;
+    stressed.risk.directional_quote_price_ema_nad = NAD / 2;
+    let (plain_base, plain_quote) = plain.pessimistic_borrow_reserve_depths(&plain.risk).unwrap();
+    let (base, quote) = stressed.pessimistic_borrow_reserve_depths(&stressed.risk).unwrap();
+    assert!(base < plain_base, "{base} vs {plain_base}");
+    assert_eq!(quote, plain_quote);
+}
+
+/// Launch settings stay frozen while they can act, but once both launch
+/// windows have ended governance can clear them, lifting the limits they
+/// place on later fee parameters (here, a base fee above the old peak).
+#[test]
+fn an_expired_launch_schedule_can_be_cleared() {
+    let mut market = invariant_market(1_000_000, 1_000_000);
+    market.config.start_time = 100;
+    let mut launch = market.config.fee_profile();
+    launch.launch_fee_start_bps = launch.base_fee_bps + 50;
+    launch.launch_fee_duration_seconds = 1_000;
+    launch.launch_fee_decay_mode = LAUNCH_FEE_DECAY_LINEAR;
+    market.config.apply_fee_profile(launch).unwrap();
+    market.config.validate().unwrap();
+
+    let mut cleared = launch;
+    cleared.launch_fee_start_bps = 0;
+    cleared.launch_fee_duration_seconds = 0;
+    cleared.launch_fee_decay_mode = LAUNCH_FEE_DECAY_DISABLED;
+    cleared.base_fee_bps = launch.launch_fee_start_bps + 10;
+    let updates = [MarketParameterUpdate::Fee(cleared)];
+    assert_eq!(
+        market.assert_launch_settings_unchanged_after_start(&updates, 1_099).unwrap_err(),
+        error!(ErrorCode::LaunchSettingsImmutable)
+    );
+    market.assert_launch_settings_unchanged_after_start(&updates, 1_100).unwrap();
+    market.validate_parameter_updates(&updates).unwrap();
+
+    // Only a complete clear is allowed; editing an expired schedule is not.
+    let mut edited = launch;
+    edited.launch_fee_duration_seconds = 2_000;
+    assert!(market
+        .assert_launch_settings_unchanged_after_start(&[MarketParameterUpdate::Fee(edited)], 1_100)
+        .is_err());
 }

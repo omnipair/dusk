@@ -326,6 +326,7 @@ pub fn invoke_delegated_approval_callback<'info>(
     data: Vec<u8>,
     accounts: &[AccountInfo<'info>],
     protected_accounts: &[Pubkey],
+    shared_payout: bool,
     writable_protected_accounts: &[Pubkey],
     expected_action: u32,
     expected_market: Pubkey,
@@ -342,13 +343,23 @@ pub fn invoke_delegated_approval_callback<'info>(
     require!(delegated_program.executable, ErrorCode::InvalidLeverageDelegation);
     buffers.instruction.program_id = delegated_program.key();
     buffers.instruction.accounts.clear();
+    let mut duplicate_payout_available = shared_payout;
     for (index, account) in accounts.iter().enumerate() {
+        let is_shared_payout = shared_payout && account.key == &expected_recipient_token_account;
         for prior in accounts.iter().take(index) {
-            require_keys_neq!(account.key(), prior.key(), ErrorCode::InvalidLeverageDelegation);
+            if account.key == prior.key {
+                // A shared owner/treasury token account fills two callback roles.
+                // Both references are read-only and all other keys remain unique.
+                require!(
+                    is_shared_payout && duplicate_payout_available,
+                    ErrorCode::InvalidLeverageDelegation
+                );
+                duplicate_payout_available = false;
+            }
         }
         let is_protected = protected_accounts.contains(account.key);
         let is_writable_protected = writable_protected_accounts.contains(account.key);
-        let meta = if is_protected && !is_writable_protected {
+        let meta = if is_shared_payout || (is_protected && !is_writable_protected) {
             AccountMeta::new_readonly(account.key(), false)
         } else {
             AccountMeta {
@@ -515,6 +526,39 @@ pub fn lending_market_admission_fees(
     })
 }
 
+pub(crate) fn bind_ramp_fee_haircuts<'info>(
+    market: &mut Market,
+    first: &InterfaceAccount<'info, Mint>,
+    second: &InterfaceAccount<'info, Mint>,
+    epoch: u64,
+) -> Result<()> {
+    if market.amm.concentration_ramp.active {
+        let (base, quote) = if first.key() == market.base_side.asset_mint {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        let fees = lending_market_admission_fees(market, base, quote, epoch)?;
+        market.oracle.runtime.ramp_fee_haircuts = Some([fees.base.haircut_bps(), fees.quote.haircut_bps()]);
+    }
+    Ok(())
+}
+
+pub(crate) fn ramp_fallback_haircut(mint: &InterfaceAccount<Mint>, announced: u16) -> Result<u16> {
+    let info = mint.to_account_info();
+    if *info.owner == anchor_spl::token::ID {
+        return Ok(announced);
+    }
+    let data = info.try_borrow_data()?;
+    let state = StateWithExtensions::<spl_token_2022::state::Mint>::unpack(&data)?;
+    if let Ok(config) = state.get_extension::<TransferFeeConfig>() {
+        if Option::<Pubkey>::from(config.transfer_fee_config_authority).is_some() {
+            return Ok(10_000);
+        }
+    }
+    Ok(announced)
+}
+
 fn collateral_fee_schedule(
     mint_info: &AccountInfo,
     epoch: u64,
@@ -581,6 +625,7 @@ pub fn record_interest_paid<'info>(
     referral_accrual: Option<&mut Account<'info, ReferralAccrual>>,
     interest_paid: u64,
     protocol_paid: u64,
+    earned_protocol_q64: u128,
 ) -> Result<ReferralInterestAccrualReceipt> {
     let referral_receipt = crate::instructions::referral::accounting::accrue_referral_interest_with_protocol(
         expected_referral_partner,
@@ -592,6 +637,7 @@ pub fn record_interest_paid<'info>(
         debt_mint,
         interest_paid,
         protocol_paid,
+        earned_protocol_q64,
     )?;
     market.book_paid_protocol_interest(
         debt_asset,

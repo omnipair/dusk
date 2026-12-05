@@ -195,6 +195,65 @@ fn partial_direct_burn_checkpoints_old_supply_before_reconciling() {
 }
 
 #[test]
+fn direct_burn_preserves_entry_price_and_settles_forfeited_principal_on_final_exit() {
+    for target in [MarketAsset::Base, MarketAsset::Quote] {
+        let mut market = Market::current_layout();
+        market.debt.base_borrow_index_nad = NAD as u128;
+        market.debt.quote_borrow_index_nad = NAD as u128;
+        market.add_liquidity(1_000_000, 1_000_000).unwrap();
+        let first = market.deposit_single_sided(target, 10_000, 1).unwrap();
+        market.prepare_amm_for_swap(1).unwrap();
+        let mut control = market.clone();
+        let expected = control.deposit_single_sided(target, 19_000, 1).unwrap();
+
+        for live in [5_000, 1, 1] {
+            reconcile_live_hlp_supply(&mut market, target, live, false).unwrap();
+        }
+        let entry = market.deposit_single_sided(target, 19_000, 1).unwrap();
+        assert_eq!(entry.hlp_amount, expected.hlp_amount);
+        assert_eq!(entry.hlp_supply, entry.hlp_amount + 1);
+        assert_eq!(market.quote_hlp_withdrawal(target, entry.hlp_amount).unwrap(),
+                   control.quote_hlp_withdrawal(target, expected.hlp_amount).unwrap());
+        let mut small = market.clone();
+        assert_eq!(small.deposit_single_sided(target, 500, 1).unwrap().hlp_amount,
+                   control.clone().deposit_single_sided(target, 500, 1).unwrap().hlp_amount);
+
+        let regular_exit = control.withdraw_single_sided(target, expected.hlp_amount).unwrap();
+        let exit = market.withdraw_single_sided(target, entry.hlp_amount).unwrap();
+        assert_eq!(exit.target_amount_out, regular_exit.target_amount_out);
+        assert_eq!(exit.forfeited_principal, 0);
+
+        let remaining = control.withdraw_single_sided(target, first.hlp_amount).unwrap().target_amount_out;
+        let quote = market.quote_hlp_withdrawal(target, 1).unwrap();
+        let last = market.withdraw_single_sided(target, 1).unwrap();
+        assert_eq!(last.target_amount_out, quote);
+        assert_eq!(quote, remaining / first.hlp_amount);
+        assert_eq!(quote + last.forfeited_principal, remaining);
+        assert!(last.forfeited_principal > 0);
+        assert!(market.hlp_terminally_closed(target));
+        assert_eq!(market.deposit_single_sided(target, 7_000, 1).unwrap().hlp_amount, 7_000);
+    }
+}
+
+#[test]
+fn complete_direct_burn_after_a_partial_burn_settles_all_backing() {
+    let target = MarketAsset::Quote;
+    let mut market = Market::current_layout();
+    market.debt.base_borrow_index_nad = NAD as u128;
+    market.debt.quote_borrow_index_nad = NAD as u128;
+    market.add_liquidity(1_000_000, 1_000_000).unwrap();
+    market.deposit_single_sided(target, 10_000, 1).unwrap();
+    market.prepare_amm_for_swap(1).unwrap();
+    let gross = market.quote_hlp_withdrawal(target, 10_000).unwrap();
+    reconcile_live_hlp_supply(&mut market, target, 100, false).unwrap();
+    reconcile_live_hlp_supply(&mut market, target, 0, true).unwrap();
+    let orphan = market.withdraw_single_sided(target, 100).unwrap();
+    assert_eq!(orphan.target_amount_out + orphan.forfeited_principal, gross);
+    assert!(market.hlp_terminally_closed(target));
+    assert_eq!(market.quote_hlp_vault.forfeited_hlp_supply, 0);
+}
+
+#[test]
 fn direct_burn_reconciliation_rejects_external_minting_and_all_burn_zombie() {
     let mut market = Market::current_layout();
     market.quote_hlp_vault.hlp_supply = 1;
@@ -258,13 +317,25 @@ fn only_a_cohort_with_receipts_on_record_rotates() {
             error!(ErrorCode::HlpSettlementUnavailable)
         );
 
-        // Terminally closed with receipts outstanding, live or burned.
+        // A swap rounded a dust cohort to zero shares: no terminal settlement
+        // ran, so its outstanding receipts keep the cohort.
+        let mut dust = market.clone();
+        match target {
+            MarketAsset::Base => dust.base_hlp_vault.hlp_supply = 3,
+            MarketAsset::Quote => dust.quote_hlp_vault.hlp_supply = 3,
+        }
+        assert!(dust.hlp_terminally_closed(target));
+        assert_eq!(rotate(&mut dust, target, 3).unwrap_err(), error!(ErrorCode::HlpSettlementUnavailable));
+
+        // Terminally settled with receipts outstanding, live or burned.
         for live_supply in [3, 0] {
             let mut terminal = market.clone();
-            match target {
-                MarketAsset::Base => terminal.base_hlp_vault.hlp_supply = 3,
-                MarketAsset::Quote => terminal.quote_hlp_vault.hlp_supply = 3,
-            }
+            let vault = match target {
+                MarketAsset::Base => &mut terminal.base_hlp_vault,
+                MarketAsset::Quote => &mut terminal.quote_hlp_vault,
+            };
+            vault.hlp_supply = 3;
+            vault.terminal_settled = true;
             assert_eq!(rotate(&mut terminal, target, live_supply).unwrap(), live_supply);
             let fresh = match target {
                 MarketAsset::Base => terminal.base_hlp_vault,

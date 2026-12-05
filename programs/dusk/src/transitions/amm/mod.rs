@@ -73,33 +73,41 @@ impl Market {
     /// Locks retained toxicity surcharge outside executable/srLP inventory.
     /// The physical reserve vault already received these atoms from the
     /// trader; this ledger is the exclusive ownership claim until a funded
-    /// recenter deploys the bucket.
+    /// recenter deploys the bucket. At credit time, the cap is the side's live
+    /// LP reserve: any excess is credited to cash as ordinary LP principal.
     pub(crate) fn credit_protected_recenter_reserve(&mut self, asset: MarketAsset, amount: u64) -> Result<()> {
         if amount == 0 {
             return Ok(());
         }
-        let protected = &mut self.side_mut(asset).reserves.protected_recenter_reserve;
-        *protected = protected.checked_add(amount).ok_or(ErrorCode::ReserveOverflow)?;
+        let side = self.side_mut(asset);
+        let cap = u64::try_from(side.reserves.live_reserve).unwrap_or(u64::MAX);
+        let room = cap.saturating_sub(side.reserves.protected_recenter_reserve);
+        let locked = amount.min(room);
+        side.reserves.protected_recenter_reserve = side
+            .reserves
+            .protected_recenter_reserve
+            .checked_add(locked)
+            .ok_or(ErrorCode::ReserveOverflow)?;
+        side.credit_reserve(amount - locked, true)?;
+        self.amm.bucket_price_anchor |= locked > 0;
         self.amm.mark_retention_target_stale();
         Ok(())
     }
 
-    /// Release unused recenter custody as LP income when the operator removes
-    /// its controller. Native income follows the same 50/50 split as swap fees.
+    /// Release unused recenter custody when the operator removes its
+    /// controller. Entrants pay for the bucket as reserve principal held pro
+    /// rata by srLP share, so it is released the same way: into cash, owned
+    /// by every srLP share, not through the swap-fee lanes.
     pub(crate) fn release_protected_recenter_reserves(&mut self) -> Result<()> {
-        let supply = self.base_side.shares.srlp_supply;
         for asset in [MarketAsset::Base, MarketAsset::Quote] {
             let side = self.side_mut(asset);
             let amount = side.reserves.protected_recenter_reserve;
             if amount == 0 {
                 continue;
             }
-            if side.fees.junior.initialized {
-                side.record_swap_fee_allocation(amount, 0, 0, 0, 0, Default::default(), supply)?;
-            } else {
-                side.credit_reserve(amount, true)?;
-            }
             side.reserves.protected_recenter_reserve = 0;
+            side.credit_reserve(amount, true)?;
+            self.amm.bucket_price_anchor = true;
         }
         Ok(())
     }
@@ -403,8 +411,17 @@ impl Market {
                     && !self.has_active_hlp(),
                 ErrorCode::InsufficientLiquidity
             );
+            // No LP ownership survives the reset, so the retained bucket
+            // returns to cash and is owned with the minimum liquidity.
+            for asset in [MarketAsset::Base, MarketAsset::Quote] {
+                let side = self.side_mut(asset);
+                let bucket = side.reserves.protected_recenter_reserve;
+                side.reserves.protected_recenter_reserve = 0;
+                side.credit_reserve(bucket, true)?;
+            }
             self.amm.concentrated_curve_cache = Default::default();
             self.amm.initialized = false;
+            self.amm.bucket_price_anchor = false;
             self.amm.hlp_funding_base_pricing_offset_nad = 0;
             self.amm.hlp_funding_quote_pricing_offset_nad = 0;
             self.amm.curve_depth_per_share_nad = 0;
@@ -521,12 +538,12 @@ impl Market {
                 return Ok(false);
             }
             let center = self.amm.center_price_nad;
-            let ema = self.amm.price_ema_nad;
-            let distance = mul_div_u128(center.abs_diff(ema) as u128, NAD as u128, center as u128)?;
+            let target = self.concentrated_recenter_target_nad(ordinary)?;
+            let distance = mul_div_u128(center.abs_diff(target) as u128, NAD as u128, center as u128)?;
             let reachable = if pending.center_price_nad > center {
-                ema >= pending.center_price_nad
+                target >= pending.center_price_nad
             } else {
-                ema <= pending.center_price_nad
+                target <= pending.center_price_nad
             };
             if distance <= self.config.amm.adjustment_step_nad as u128 || !reachable {
                 self.amm.deferred_controller_target.clear();
@@ -545,7 +562,7 @@ impl Market {
 
         if candidate_center == 0 {
             let center = self.amm.center_price_nad;
-            let target = self.amm.price_ema_nad;
+            let target = self.concentrated_recenter_target_nad(ordinary)?;
             let distance = mul_div_u128(center.abs_diff(target) as u128, NAD as u128, center as u128)?;
             let step = (self.config.amm.adjustment_step_nad as u128).max(distance / 5);
             // No move is pending. Value the target now so the dynamic
@@ -595,7 +612,7 @@ impl Market {
         } else {
             ordinary
         };
-        let candidate_cache = prepare_concentrated_cache_at_point(
+        let mut candidate_cache = prepare_concentrated_cache_at_point(
             candidate_point.base_reserve,
             candidate_point.quote_reserve,
             candidate_center,
@@ -605,7 +622,35 @@ impl Market {
             .tail_liquidity
             .checked_add(candidate_cache.concentrated_liquidity)
             .ok_or(ErrorCode::InvariantOverflow)?;
-        let candidate_curve_depth_per_share = self.curve_depth_per_share_nad(candidate_curve_depth)?;
+        let mut candidate_curve_depth_per_share = self.curve_depth_per_share_nad(candidate_curve_depth)?;
+        // A protected bucket is sufficient only when deploying every locked
+        // atom leaves srLP curve principal no lower than before the center
+        // move. This avoids assigning a fungible token-value conversion to
+        // the curve-depth metric and makes the funding proof exact.
+        let mut protected_funds_move =
+            deploying_protected && candidate_curve_depth_per_share >= self.amm.curve_depth_per_share_nad;
+        if protected_funds_move {
+            // The bucket pays for impairment only. A move that keeps depth
+            // per share at the ordinary inventory commits there unfunded and
+            // leaves the bucket locked for a move that needs it.
+            let ordinary_cache = prepare_concentrated_cache_at_point(
+                ordinary.base_reserve,
+                ordinary.quote_reserve,
+                candidate_center,
+                parameters,
+            )?;
+            let ordinary_curve_depth_per_share = self.curve_depth_per_share_nad(
+                ordinary_cache
+                    .tail_liquidity
+                    .checked_add(ordinary_cache.concentrated_liquidity)
+                    .ok_or(ErrorCode::InvariantOverflow)?,
+            )?;
+            if ordinary_curve_depth_per_share >= self.amm.curve_depth_per_share_nad {
+                candidate_cache = ordinary_cache;
+                candidate_curve_depth_per_share = ordinary_curve_depth_per_share;
+                protected_funds_move = false;
+            }
+        }
         let impairment = self
             .amm
             .curve_depth_per_share_nad
@@ -620,12 +665,6 @@ impl Market {
                 )?)
                 .ok_or(ErrorCode::MarketMathOverflow)?
         };
-        // A protected bucket is sufficient only when deploying every locked
-        // atom leaves srLP curve principal no lower than before the center
-        // move. This avoids assigning a fungible token-value conversion to
-        // the curve-depth metric and makes the funding proof exact.
-        let protected_funds_move =
-            deploying_protected && candidate_curve_depth_per_share >= self.amm.curve_depth_per_share_nad;
         if protected_funds_move || self.amm.recenter_is_funded(covered) {
             // Validate the fallible commit domain before making the physical
             // bucket executable. On-chain rollback is still the outer atomic
@@ -662,6 +701,7 @@ impl Market {
                 self.base_side.reserves.cash_reserve = new_base_cash;
                 self.quote_side.reserves.live_reserve = new_quote_live;
                 self.quote_side.reserves.cash_reserve = new_quote_cash;
+                self.amm.bucket_price_anchor |= protected_base > 0 || protected_quote > 0;
                 self.base_side.reserves.protected_recenter_reserve = 0;
                 self.quote_side.reserves.protected_recenter_reserve = 0;
             }
@@ -696,6 +736,34 @@ impl Market {
             saturated: target.saturated,
         };
         Ok(false)
+    }
+
+    /// The center follows the price EMA only as far as executable spot: the
+    /// target is the EMA clamped to the interval between the center and spot.
+    /// A center moved past spot, or away from it, raises curve depth per
+    /// share, so the funding check would admit it at no cost while it
+    /// reprices unchanged inventory for arbitrage. Clamping only shortens a
+    /// move, so spot is not priced while the EMA is within one step.
+    fn concentrated_recenter_target_nad(&self, ordinary: ConcentratedCurvePoint) -> Result<u64> {
+        let center = self.amm.center_price_nad;
+        let ema = self.amm.price_ema_nad;
+        if mul_div_u128(center.abs_diff(ema) as u128, NAD as u128, center as u128)?
+            <= self.config.amm.adjustment_step_nad as u128
+        {
+            return Ok(ema);
+        }
+        // Same mark as `current_concentrated_spot_price_nad`, at the point the
+        // caller already reconstructed.
+        let spot = match self.bounded_curve()? {
+            Some(curve) => curve.spot_price_nad(ordinary)?,
+            None => u64::try_from(
+                self.current_concentrated_curve_geometry()?
+                    .ok_or(ErrorCode::BrokenInvariant)?
+                    .spot_price_nad_prevalidated(ordinary)?,
+            )
+            .map_err(|_| ErrorCode::MarketMathOverflow)?,
+        };
+        Ok(ema.clamp(center.min(spot), center.max(spot)))
     }
 
     /// Reconstruct an operator-selected shape at unchanged inventory. The
@@ -1473,7 +1541,17 @@ impl Market {
                         u128::from(self.quote_hlp_vault.debt_principal),
                         self.base_side.asset_decimals,
                     )?);
-        if has_funding || state.base_pricing_offset_nad != 0 || state.quote_pricing_offset_nad != 0 {
+        // An external write-off that did not rebuild the hLP vaults also
+        // separates the book point from the published one until the next
+        // rebuild; quote from the published point then too.
+        let write_off_pending =
+            self.base_hlp_vault.write_off_recovery_exempt > 0 || self.quote_hlp_vault.write_off_recovery_exempt > 0;
+        if has_funding
+            || write_off_pending
+            || self.amm.bucket_price_anchor
+            || state.base_pricing_offset_nad != 0
+            || state.quote_pricing_offset_nad != 0
+        {
             state.anchor_pricing_point()?;
         }
         Ok((state, mark))
@@ -2350,7 +2428,7 @@ fn output_denominated_dynamic_fee(
     config: DynamicFeeConfig,
 ) -> Result<DynamicFeeQuote> {
     let hard_total_budget = hard_total_fee_budget_floor(gross_amount_out);
-    let base_fee_amount = gross_fee_budget_floor(gross_amount_out, base_fee_bps)?;
+    let base_fee_amount = base_fee_amount_ceil(gross_amount_out, base_fee_bps)?;
     let after_base = gross_amount_out
         .checked_sub(base_fee_amount)
         .ok_or(ErrorCode::FeeMathOverflow)?;
@@ -2362,7 +2440,7 @@ fn output_denominated_dynamic_fee(
         u128::from(after_base)
             .checked_mul(u128::from(volatility_signal_rate_nad))
             .ok_or(ErrorCode::MarketMathOverflow)?
-            / u128::from(NAD),
+            .div_ceil(u128::from(NAD)),
     )
     .map_err(|_| ErrorCode::MarketMathOverflow)?;
     let volatility_surcharge_amount = uncapped_volatility
@@ -2653,7 +2731,7 @@ impl Market {
             config.volatility_half_life_ms,
         )?;
         let hard_total_budget = hard_total_fee_budget_floor(reserve_credit);
-        let base_fee_amount = gross_fee_budget_floor(reserve_credit, config.base_fee_bps)?;
+        let base_fee_amount = base_fee_amount_ceil(reserve_credit, config.base_fee_bps)?;
         let after_base = reserve_credit
             .checked_sub(base_fee_amount)
             .ok_or(ErrorCode::FeeMathOverflow)?;
@@ -2667,7 +2745,7 @@ impl Market {
             (after_base as u128)
                 .checked_mul(volatility_rate_nad as u128)
                 .ok_or(ErrorCode::MarketMathOverflow)?
-                / NAD as u128,
+                .div_ceil(NAD as u128),
         )
         .map_err(|_| ErrorCode::MarketMathOverflow)?;
         let volatility_component_budget = gross_fee_budget_floor(reserve_credit, config.volatility_fee_share_cap_bps)?;
@@ -2868,6 +2946,7 @@ impl AmmState {
         config.validate()?;
         require!(initial_price_nad > 0, ErrorCode::InvalidSettlementPrice);
         Ok(Self {
+            bucket_price_anchor: false,
             initialized: true,
             concentration_ramp: Default::default(),
             concentrated_curve_cache: ConcentratedCurveCache::default(),
@@ -2875,6 +2954,7 @@ impl AmmState {
             hlp_funding_quote_pricing_offset_nad: 0,
             center_price_nad: initial_price_nad,
             price_ema_nad: initial_price_nad,
+            price_ema_fraction_e18: 0,
             last_trade_price_nad: initial_price_nad,
             last_observation_slot: current_slot,
             last_adjustment_slot: current_slot,
@@ -2920,12 +3000,11 @@ impl AmmState {
             return Ok(());
         }
 
-        let price_ema_nad = ema_u64(
-            self.price_ema_nad,
+        let alpha = ema_decay_nad(self.last_observation_slot, current_slot, config.center_ema_half_life_ms);
+        let (price_ema_nad, price_ema_fraction_e18) = price_ema(
+            (self.price_ema_nad, self.price_ema_fraction_e18),
             self.last_trade_price_nad,
-            self.last_observation_slot,
-            current_slot,
-            config.center_ema_half_life_ms,
+            alpha,
         );
         let volatility_accumulator_nad = decay_volatility_nad(
             self.volatility_accumulator_nad,
@@ -2934,6 +3013,7 @@ impl AmmState {
             config.volatility_half_life_ms,
         )?;
         self.price_ema_nad = price_ema_nad;
+        self.price_ema_fraction_e18 = price_ema_fraction_e18;
         self.volatility_accumulator_nad = volatility_accumulator_nad;
         self.last_observation_slot = current_slot;
         Ok(())
@@ -3128,8 +3208,10 @@ pub fn retention_target(
 }
 
 impl Risk {
+    /// Depth that underwrites new debt: the lowest of the observed depth, its
+    /// EMA and the one-way admission depth, ignoring an unset (zero) value.
     pub const fn pessimistic_depth_nad(&self) -> u128 {
-        if self.curve_depth_ema_nad == 0 {
+        let depth = if self.curve_depth_ema_nad == 0 {
             self.observed_curve_depth_nad
         } else if self.observed_curve_depth_nad == 0 {
             self.curve_depth_ema_nad
@@ -3137,6 +3219,11 @@ impl Risk {
             self.observed_curve_depth_nad
         } else {
             self.curve_depth_ema_nad
+        };
+        if self.admission_curve_depth_nad != 0 && self.admission_curve_depth_nad < depth {
+            self.admission_curve_depth_nad
+        } else {
+            depth
         }
     }
 
@@ -3164,51 +3251,88 @@ impl Risk {
             self.observed_curve_depth_nad
         };
 
-        let base_price_ema_nad = ema_u64(
-            self.base_price_ema_nad,
-            cached_spot_base_price_nad,
-            self.last_snapshot_slot,
-            current_slot,
-            config.ema_half_life_ms,
-        );
-        let quote_price_ema_nad = ema_u64(
-            self.quote_price_ema_nad,
-            cached_spot_quote_price_nad,
-            self.last_snapshot_slot,
-            current_slot,
-            config.ema_half_life_ms,
-        );
-        let directional_base_price_ema_nad = directional_ema_u64(
-            self.directional_base_price_ema_nad,
-            cached_spot_base_price_nad,
+        let alpha = ema_decay_nad(self.last_snapshot_slot, current_slot, config.ema_half_life_ms);
+        let directional_alpha = ema_decay_nad(
             self.last_snapshot_slot,
             current_slot,
             config.directional_ema_half_life_ms,
         );
-        let directional_quote_price_ema_nad = directional_ema_u64(
-            self.directional_quote_price_ema_nad,
+        let (base_price_ema_nad, base_price_ema_fraction_e18) = price_ema(
+            (self.base_price_ema_nad, self.base_price_ema_fraction_e18),
+            cached_spot_base_price_nad,
+            alpha,
+        );
+        let (quote_price_ema_nad, quote_price_ema_fraction_e18) = price_ema(
+            (self.quote_price_ema_nad, self.quote_price_ema_fraction_e18),
             cached_spot_quote_price_nad,
-            self.last_snapshot_slot,
-            current_slot,
-            config.directional_ema_half_life_ms,
+            alpha,
         );
-        let curve_depth_ema_nad = ema_u128(
-            self.curve_depth_ema_nad,
-            observed_curve_depth_nad,
-            self.last_snapshot_slot,
-            current_slot,
-            config.curve_depth_ema_half_life_ms,
-        );
+        // Integrate the price observed during the elapsed interval. A fresh adverse
+        // observation caps admission immediately, including the fractional mark.
+        let (directional_base_price_ema_nad, directional_base_price_ema_fraction_e18) = price_ema(
+            (
+                self.directional_base_price_ema_nad,
+                self.directional_base_price_ema_fraction_e18,
+            ),
+            cached_spot_base_price_nad,
+            directional_alpha,
+        )
+        .min((current_base_price_nad, 0));
+        let (directional_quote_price_ema_nad, directional_quote_price_ema_fraction_e18) = price_ema(
+            (
+                self.directional_quote_price_ema_nad,
+                self.directional_quote_price_ema_fraction_e18,
+            ),
+            cached_spot_quote_price_nad,
+            directional_alpha,
+        )
+        .min((current_quote_price_nad, 0));
+        let curve_depth_ema_nad = if self.curve_depth_ema_nad == 0 {
+            observed_curve_depth_nad
+        } else {
+            ema_u128(
+                self.curve_depth_ema_nad,
+                observed_curve_depth_nad,
+                self.last_snapshot_slot,
+                current_slot,
+                config.curve_depth_ema_half_life_ms,
+            )
+        };
+        // Admission depth never exceeds the cached or the current observation
+        // and climbs back toward observations with the longer of the depth
+        // EMA's half-life and one hour: depth that has left stops underwriting
+        // debt at once, and depth added for a transaction, a slot or a few
+        // minutes does not underwrite it yet.
+        let admission_curve_depth_nad = if self.admission_curve_depth_nad == 0 {
+            observed_curve_depth_nad
+        } else {
+            ema_u128(
+                self.admission_curve_depth_nad,
+                observed_curve_depth_nad,
+                self.last_snapshot_slot,
+                current_slot,
+                config
+                    .curve_depth_ema_half_life_ms
+                    .max(ADMISSION_DEPTH_MIN_RECOVERY_HALF_LIFE_MS),
+            )
+        }
+        .min(observed_curve_depth_nad)
+        .min(current_curve_depth_nad);
 
         Ok(Self {
             base_price_ema_nad,
             quote_price_ema_nad,
             directional_base_price_ema_nad,
             directional_quote_price_ema_nad,
+            base_price_ema_fraction_e18,
+            quote_price_ema_fraction_e18,
+            directional_base_price_ema_fraction_e18,
+            directional_quote_price_ema_fraction_e18,
             cached_spot_base_price_nad: current_base_price_nad,
             cached_spot_quote_price_nad: current_quote_price_nad,
             observed_curve_depth_nad: current_curve_depth_nad,
             curve_depth_ema_nad,
+            admission_curve_depth_nad,
             last_snapshot_slot: current_slot,
         })
     }

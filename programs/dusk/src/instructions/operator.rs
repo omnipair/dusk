@@ -49,6 +49,20 @@ pub struct OperatorChangeResolved {
     pub proposal: Pubkey,
     pub executed: bool,
 }
+/// A proposal scheduled a concentration ramp. `start` is the shape applied
+/// when it was scheduled; the market's ramp record stops keeping it once a
+/// step applies. Steps move the applied shape toward `target` on the schedule
+/// from `start_slot` to `end_slot`, and a ramp held back by a guard catches up
+/// in bounded steps after `end_slot`.
+#[event]
+pub struct ConcentrationRampScheduled {
+    pub market: Pubkey,
+    pub proposal: Pubkey,
+    pub start: ConcentratedCurveParameters,
+    pub target: ConcentratedCurveParameters,
+    pub start_slot: u64,
+    pub end_slot: u64,
+}
 
 #[event_cpi]
 #[derive(Accounts)]
@@ -95,7 +109,13 @@ impl AnnounceOperatorChange<'_> {
             market.operator.epoch,
             ErrorCode::OperatorEpochMismatch
         );
-        require_eq!(args.nonce, market.operator.next_nonce, ErrorCode::OperatorNonceMismatch);
+        // Owner and manager announcements draw from disjoint nonce domains.
+        let expected_nonce = if owner {
+            market.operator.next_nonce
+        } else {
+            MANAGER_NONCE_FLAG | market.operator.next_manager_nonce
+        };
+        require_eq!(args.nonce, expected_nonce, ErrorCode::OperatorNonceMismatch);
         require!(
             !args.updates.is_empty()
                 || args.next_operator.is_some()
@@ -157,11 +177,16 @@ impl AnnounceOperatorChange<'_> {
         // Replacing a bundle invalidates the previous one and restarts all notice.
         market.operator.pending = proposal.key();
         market.operator.pending_author = author;
-        market.operator.next_nonce = market
-            .operator
-            .next_nonce
-            .checked_add(1)
-            .ok_or(ErrorCode::MarketMathOverflow)?;
+        let counter = if owner {
+            &mut market.operator.next_nonce
+        } else {
+            &mut market.operator.next_manager_nonce
+        };
+        *counter = counter.checked_add(1).ok_or(ErrorCode::MarketMathOverflow)?;
+        require!(
+            market.operator.next_nonce < MANAGER_NONCE_FLAG && market.operator.next_manager_nonce < MANAGER_NONCE_FLAG,
+            ErrorCode::MarketMathOverflow
+        );
         emit_cpi!(OperatorChangeAnnounced {
             market: market.key(),
             proposal: proposal.key(),
@@ -197,6 +222,12 @@ pub struct ExecuteOperatorChange<'info> {
     pub accepting_operator: Option<Signer<'info>>,
     #[account(mut)]
     pub previous_revenue: Option<Box<Account<'info, OperatorRevenueAccount>>>,
+    /// Both asset mints: parameter execution and an interest-share increase
+    /// check market health on collateral discounted by their transfer fees.
+    #[account(address = market.base_side.asset_mint @ ErrorCode::InvalidMint)]
+    pub base_mint: Box<InterfaceAccount<'info, anchor_spl::token_interface::Mint>>,
+    #[account(address = market.quote_side.asset_mint @ ErrorCode::InvalidMint)]
+    pub quote_mint: Box<InterfaceAccount<'info, anchor_spl::token_interface::Mint>>,
 }
 
 impl ExecuteOperatorChange<'_> {
@@ -238,8 +269,34 @@ impl ExecuteOperatorChange<'_> {
             ctx.accounts.event_authority.to_account_info(),
             &ctx.accounts.futarchy_authority,
         )?;
+        let collateral_fees = crate::instructions::lending_market_admission_fees(
+            market,
+            &ctx.accounts.base_mint,
+            &ctx.accounts.quote_mint,
+            clock.epoch,
+        )?;
         if !proposal.updates.is_empty() {
-            market.execute_parameter_updates_authenticated(&proposal.updates, &clock, ctx.remaining_accounts)?;
+            market.execute_parameter_updates_authenticated(
+                &proposal.updates,
+                &clock,
+                ctx.remaining_accounts,
+                collateral_fees,
+            )?;
+            if proposal
+                .updates
+                .iter()
+                .any(|update| matches!(update, MarketParameterUpdate::Concentration { .. }))
+            {
+                let ramp = market.amm.concentration_ramp;
+                emit_cpi!(ConcentrationRampScheduled {
+                    market: market.key(),
+                    proposal: proposal.key(),
+                    start: ramp.start,
+                    target: ramp.target,
+                    start_slot: ramp.start_slot,
+                    end_slot: ramp.end_slot,
+                });
+            }
         }
         if proposal
             .interest_share_bps
@@ -248,7 +305,23 @@ impl ExecuteOperatorChange<'_> {
             market.bind_oracle(ctx.remaining_accounts, &clock)?;
             market.refresh_risk_at_slot(clock.slot)?;
             market.assert_parameter_execution_utilization()?;
-            market.assert_market_health()?;
+            market.assert_market_health_with_fees(collateral_fees)?;
+        }
+        if proposal
+            .updates
+            .iter()
+            .any(|update| matches!(update, MarketParameterUpdate::Concentration { .. }))
+        {
+            market.amm.concentration_ramp.collateral_fee_haircut_bps = [
+                crate::instructions::ramp_fallback_haircut(
+                    &ctx.accounts.base_mint,
+                    collateral_fees.base.haircut_bps(),
+                )?,
+                crate::instructions::ramp_fallback_haircut(
+                    &ctx.accounts.quote_mint,
+                    collateral_fees.quote.haircut_bps(),
+                )?,
+            ];
         }
         if recipient != market.operator.revenue_recipient {
             let archive = ctx

@@ -2,7 +2,7 @@
 //! separate from the bounded market price; a provider report never values a
 //! loan independently of executable market pricing.
 use crate::{
-    constants::NAD,
+    constants::{NAD, ORACLE_FUTURE_TIMESTAMP_TOLERANCE_SECONDS},
     errors::ErrorCode,
     math::{mul_div_ceil_u128, mul_div_u128},
 };
@@ -231,12 +231,22 @@ impl OraclePolicy {
     }
 
     fn validate_age(self, time: i64, slot: u64, clock: &Clock) -> Result<()> {
+        // Publisher and cluster clocks drift by a few seconds; a publish time
+        // within the tolerance ahead of the cluster is skew, not an invalid
+        // observation, and counts as zero age. The posting slot can never be
+        // ahead of the cluster.
         require!(
-            time > 0 && time <= clock.unix_timestamp && slot <= clock.slot,
+            time > 0
+                && time
+                    <= clock
+                        .unix_timestamp
+                        .saturating_add(ORACLE_FUTURE_TIMESTAMP_TOLERANCE_SECONDS)
+                && slot <= clock.slot,
             ErrorCode::OracleInvalidObservation
         );
         require!(
-            clock.unix_timestamp - time <= i64::from(self.max_age_seconds) && clock.slot - slot <= self.max_age_slots,
+            clock.unix_timestamp.saturating_sub(time) <= i64::from(self.max_age_seconds)
+                && clock.slot - slot <= self.max_age_slots,
             ErrorCode::OracleStale
         );
         Ok(())
@@ -361,6 +371,7 @@ pub struct RuntimePricing {
     bound: Option<std::rc::Rc<RuntimeOracleContext>>,
     // An unbound runtime memoizes geometry only once its instruction asks.
     native_geometry: Option<GeometryMemo>,
+    pub(crate) ramp_fee_haircuts: Option<[u16; 2]>,
 }
 type GeometryMemo = std::rc::Rc<
     std::cell::RefCell<
@@ -463,6 +474,7 @@ impl RuntimePricing {
                 geometry: Default::default(),
             })),
             native_geometry: None,
+            ramp_fee_haircuts: None,
         }
     }
     pub(crate) fn observation(&self) -> Result<OracleObservation> {

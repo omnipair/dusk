@@ -363,7 +363,7 @@ pub struct BenchmarkYieldAccountCheckpoint {
     pub swap_fee_checkpoint_q64: u128,
     pub interest_checkpoint_q64: u128,
     pub accrued_swap_fee_amount: u64,
-    pub accrued_interest_amount: u64,
+    pub accrued_interest_amount: u128,
     pub swap_fee_remainder_q64: u64,
     pub interest_remainder_q64: u64,
     pub bump: u8,
@@ -1230,6 +1230,7 @@ impl BenchmarkReferralOwnedState {
             asset_mint: Pubkey::default(),
             amount: 0,
             bump: 0,
+            pending_commission: Default::default(),
         });
         accrual.initialize(partner_key, market_key, asset_mint, accrual_bump)?;
         let state = Self {
@@ -1399,6 +1400,9 @@ impl BenchmarkBorrowPosition {
             quote_referral_interest_share_bps: 0,
             fixed_base_shares: 0,
             fixed_quote_shares: 0,
+            principal_basis: Default::default(),
+            share_basis: Default::default(),
+            referral_debt_basis: Default::default(),
             fixed_base_principal: 0,
             fixed_quote_principal: 0,
             auction_debt_asset: u8::MAX,
@@ -1705,6 +1709,8 @@ impl BenchmarkMarket {
             }
         };
         let max_debt = max_debt_by_health.min(max_debt_by_cash).min(max_debt_by_daily_limit);
+        let reduce_only = preview.reduce_only;
+        let max_debt = if reduce_only { 0 } else { max_debt };
         let projected_borrow_amount = projected_borrow_amount.unwrap_or(max_debt);
         let (projected_terms, projected_global_health_contribution) = if collateral_exit_credit == 0 {
             (DynamicBorrowTerms::default(), 0)
@@ -1758,6 +1764,7 @@ impl BenchmarkMarket {
             max_cf_bps: projected_terms.max_cf_bps,
             liquidation_cf_bps: projected_terms.liquidation_cf_bps,
             liquidation_debt_per_collateral_price_nad,
+            reduce_only,
         })
     }
 
@@ -2451,31 +2458,20 @@ impl BenchmarkMarket {
         let expected_referral_partner = next_leverage.position.referral_partner;
         let frozen_share_bps = next_leverage.position.referral_interest_share_bps;
         let asset_mint = next_market.side(debt_asset).asset_mint;
-        let referral = next_leverage.referral.as_mut();
-        let referral_share = if expected_referral_partner == Pubkey::default() {
-            require_eq!(frozen_share_bps, 0, ErrorCode::BrokenInvariant);
-            require!(referral.is_none(), ErrorCode::InvalidReferralPartner);
-            None
-        } else {
-            let referral_state = referral.as_deref().ok_or(ErrorCode::InvalidReferralPartner)?;
-            validate_referral_owned_state(referral_state, self.require_market_key()?, asset_mint)?;
-            require_keys_eq!(
-                referral_state.partner_key,
-                expected_referral_partner,
-                ErrorCode::InvalidReferralPartner
-            );
-            Some(frozen_share_bps)
-        };
-        // Paid interest stays in reserve cash. The referral share comes from
-        // the protocol share the settlement moved to `protocol_pending`.
-        let referral_interest =
-            ReferralInterestQuote::with_protocol_revenue(native.interest_paid, native.protocol_paid, referral_share)?;
-        if referral_interest.referral_amount > 0 {
-            referral
-                .ok_or(ErrorCode::InvalidReferralAccrual)?
-                .accrual
-                .accrue(referral_interest.referral_amount)?;
-        }
+        let burned = leverage.position.debt_shares - next_leverage.position.debt_shares;
+        let earned = next_leverage.position.referral_debt_basis.realize(
+            burned,
+            next_market.side(debt_asset).fees.ledger.protocol_borrow_index_q64,
+        )?;
+        let referral_interest = accrue_benchmark_referral_interest(
+            (expected_referral_partner, frozen_share_bps),
+            next_leverage.referral.as_mut(),
+            self.require_market_key()?,
+            asset_mint,
+            native.interest_paid,
+            native.protocol_paid,
+            earned,
+        )?;
         next_market.side_mut(debt_asset).fees.book_protocol_interest(
             prepared.request.policy.protocol_auction_split,
             referral_interest.referral_amount,
@@ -2791,6 +2787,12 @@ impl BenchmarkMarket {
         // Funding the vault paid stays in reserve cash; the instruction books
         // its protocol share.
         next_market.book_protocol_interest(request.protocol_auction_split)?;
+        if native.forfeited_principal > 0 {
+            let supply = next_market.base_side.shares.srlp_supply;
+            next_market.side_mut(next_external.target_asset).record_swap_fee_allocation(
+                native.forfeited_principal, 0, 0, 0, BPS_DENOMINATOR, request.protocol_auction_split, supply,
+            )?;
+        }
         if native.hlp_supply == 0 {
             next_market.drain_hlp_unallocated_yield(
                 next_external.target_asset,
@@ -3119,6 +3121,10 @@ impl BenchmarkMarket {
         require_eq!(receipt.cash_repaid, repayment.cash_repaid, ErrorCode::BrokenInvariant);
         // Paid interest stays in reserve cash. The referral share comes from
         // the protocol share the settlement moved to `protocol_pending`.
+        let burned = position.position.debt_shares(request.debt_asset) - next_position.debt_shares(request.debt_asset);
+        let earned = next_position.referral_debt_basis[request.debt_asset.code() as usize].realize(
+            burned, next_market.side(request.debt_asset).fees.ledger.protocol_borrow_index_q64,
+        )?;
         let expected_referral = accrue_benchmark_referral_interest(
             referral_binding,
             next_referral.as_mut(),
@@ -3126,7 +3132,8 @@ impl BenchmarkMarket {
             next_market.side(request.debt_asset).asset_mint,
             receipt.interest_paid,
             receipt.protocol_paid,
-        )?;
+            earned,
+        )?.referral_amount;
         require_eq!(
             expected_referral,
             request.referral_interest_amount,
@@ -3426,7 +3433,19 @@ impl BenchmarkMarket {
         // `preview_liquidation_on_state` already applied the native settlement
         // to the staged account pair. Reconcile token-program outcomes and
         // revenue ownership exactly as the instruction does afterward.
-        let referral_binding = referral_binding(&position.position, preview.plan.debt_asset);
+        let referral_binding = referral_binding(&position.position, debt_asset);
+        let burned = position.position.debt_shares(debt_asset) - next_position.debt_shares(debt_asset);
+        let mut earned = next_position.referral_debt_basis[debt_asset.code() as usize].realize(
+            burned, next_market.side(debt_asset).fees.ledger.protocol_borrow_index_q64,
+        )?;
+        if preview.native.socialized_loss > 0 {
+            let debt_removed = u128::from(preview.native.repaid_amount) + u128::from(preview.native.socialized_loss);
+            let principal_removed = position.position.principal(debt_asset) - next_position.principal(debt_asset);
+            let interest = debt_removed.saturating_sub(u128::from(principal_removed));
+            earned = if interest == 0 { 0 } else {
+                crate::math::mul_div_u128(earned, u128::from(preview.native.interest_paid), interest)?
+            };
+        }
         let expected_referral = accrue_benchmark_referral_interest(
             referral_binding,
             next_referral.as_mut(),
@@ -3434,7 +3453,8 @@ impl BenchmarkMarket {
             next_market.side(preview.plan.debt_asset).asset_mint,
             preview.native.interest_paid,
             protocol_credit,
-        )?;
+            earned,
+        )?.referral_amount;
         require_eq!(
             expected_referral,
             request.referral_interest_amount,
@@ -4109,12 +4129,16 @@ fn empty_leverage_position() -> LeveragePosition {
         margin_terms: crate::state::LeverageMarginTerms::default(),
         margin_amount: 0,
         open_notional: 0,
+        margin_remainder_q64: 0,
+        notional_remainder_q64: 0,
         debt_principal: 0,
         debt_shares: 0,
         multiplier_bps: 0,
         opened_at: 0,
         opened_slot: 0,
         open_curve_revision: 0,
+        grant_generation: 0,
+        referral_debt_basis: Default::default(),
         bump: 0,
     }
 }
@@ -4477,7 +4501,7 @@ fn referral_binding(position: &BorrowPosition, debt_asset: MarketAsset) -> (Pubk
     )
 }
 
-/// Clear previously purchased coupons before counting a repayment as fresh LP income.
+/// Book the same position-earned commission and protocol cash as the instruction.
 fn accrue_benchmark_referral_interest(
     binding: (Pubkey, u16),
     referral: Option<&mut BenchmarkReferralOwnedState>,
@@ -4485,25 +4509,22 @@ fn accrue_benchmark_referral_interest(
     asset_mint: Pubkey,
     interest_paid: u64,
     protocol_credit: u64,
-) -> Result<u64> {
-    let interest_share_bps = if binding.0 == Pubkey::default() {
+    earned_protocol_q64: u128,
+) -> Result<ReferralInterestQuote> {
+    if binding.0 == Pubkey::default() {
         require_eq!(binding.1, 0, ErrorCode::BrokenInvariant);
         require!(referral.is_none(), ErrorCode::InvalidReferralPartner);
-        None
-    } else {
-        let referral = referral.as_ref().ok_or(ErrorCode::InvalidReferralPartner)?;
-        validate_referral_owned_state(referral, market_key, asset_mint)?;
-        require_keys_eq!(referral.partner_key, binding.0, ErrorCode::InvalidReferralPartner);
-        Some(binding.1)
-    };
-    let quote = ReferralInterestQuote::with_protocol_revenue(interest_paid, protocol_credit, interest_share_bps)?;
-    if quote.referral_amount > 0 {
-        referral
-            .ok_or(ErrorCode::InvalidReferralAccrual)?
-            .accrual
-            .accrue(quote.referral_amount)?;
+        return ReferralInterestQuote::with_protocol_revenue(interest_paid, protocol_credit, None);
     }
-    Ok(quote.referral_amount)
+    let referral = referral.ok_or(ErrorCode::InvalidReferralPartner)?;
+    validate_referral_owned_state(referral, market_key, asset_mint)?;
+    require_keys_eq!(referral.partner_key, binding.0, ErrorCode::InvalidReferralPartner);
+    let quote = ReferralInterestQuote::with_protocol_revenue_and_carry(
+        interest_paid, protocol_credit, binding.1, earned_protocol_q64,
+        &mut referral.accrual.pending_commission,
+    )?;
+    referral.accrual.accrue(quote.referral_amount)?;
+    Ok(quote)
 }
 
 fn revenue_side_checkpoint(side: &MarketSide) -> BenchmarkRevenueSideCheckpoint {

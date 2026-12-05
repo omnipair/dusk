@@ -139,6 +139,7 @@ export interface PreviewAddLiquidityParams extends SimulateOptions {
 
 export interface PreviewBorrowCapacityParams extends SimulateOptions {
   market: AddressLike;
+  futarchyAuthority?: AddressLike;
   collateralAssetMint: AddressLike;
   debtAssetMint: AddressLike;
   /** Net collateral amount credited to the vault after any deposit transfer fee. */
@@ -153,6 +154,7 @@ export interface PreviewBorrowCapacityParams extends SimulateOptions {
 export interface PreviewBorrowPositionCapacityParams extends SimulateOptions {
   capacityKind: "borrow" | "withdraw";
   market: AddressLike;
+  futarchyAuthority?: AddressLike;
   borrowPosition: AddressLike;
   collateralAssetMint: AddressLike;
   debtAssetMint: AddressLike;
@@ -364,6 +366,8 @@ export class DuskGet {
       }],
       { accounts: normalizeAccountKeys({
           market: params.market,
+          futarchyAuthority:
+            params.futarchyAuthority ?? deriveFutarchyAuthorityAddress(this.program.programId)[0],
           collateralAssetMint: params.collateralAssetMint,
           debtAssetMint: params.debtAssetMint,
       }) }
@@ -385,6 +389,8 @@ export class DuskGet {
       { accounts: normalizeAccountKeys({
           market: params.market,
           borrowPosition: params.borrowPosition,
+          futarchyAuthority:
+            params.futarchyAuthority ?? deriveFutarchyAuthorityAddress(this.program.programId)[0],
           collateralAssetMint: params.collateralAssetMint,
           debtAssetMint: params.debtAssetMint,
       }) }

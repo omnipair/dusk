@@ -38,3 +38,44 @@ impl HlpVault {
         self.publish_new_interest(MarketAsset::Quote, quote)
     }
 }
+
+impl Market {
+    // A terminal settlement returns remaining principal through the yield
+    // index. Only the live holders' fraction can be published there. As with
+    // terminal funding fees, any forfeiture in excess of cash stays in the
+    // pool, so an illiquid backstop can still close the cohort.
+    pub(super) fn credit_hlp_terminal_surplus(
+        &mut self,
+        target: MarketAsset,
+        asset: MarketAsset,
+        amount: u64,
+    ) -> Result<u64> {
+        if amount == 0 {
+            return Ok(0);
+        }
+        let vault = match target {
+            MarketAsset::Base => &mut self.base_hlp_vault,
+            MarketAsset::Quote => &mut self.quote_hlp_vault,
+        };
+        let holders = u64::try_from(mul_div_u128(
+            amount.into(),
+            vault.hlp_supply.into(),
+            vault.principal_supply()?.into(),
+        )?)
+        .map_err(|_| ErrorCode::MarketMathOverflow)?;
+        vault.publish_new_interest(asset, holders)?;
+        let side = self.side_mut(asset);
+        let forfeited_cash = (amount - holders).min(side.reserves.cash_reserve);
+        side.debit_reserve(forfeited_cash, true)?;
+        let ledger = &mut side.fees.ledger;
+        ledger.protocol_pending = ledger
+            .protocol_pending
+            .checked_add(forfeited_cash)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        ledger.credited = ledger
+            .credited
+            .checked_add(holders.into())
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        Ok(holders)
+    }
+}
