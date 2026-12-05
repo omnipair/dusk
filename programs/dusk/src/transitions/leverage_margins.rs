@@ -14,23 +14,48 @@ impl Market {
         }
     }
 
-    pub fn leverage_reference_depth(&self, collateral_asset: MarketAsset) -> Result<u64> {
-        let cash = self.side(collateral_asset).reserves.cash_reserve;
-        let collateral_value = self.linear_liquidation_collateral_value_nad(collateral_asset, cash, &self.risk)?;
-        require_gt!(collateral_value, 0, ErrorCode::InsufficientLiquidity);
-        let debt_side = self.side(collateral_asset.opposite());
-        let debt_cash = self.normalize_amount(u128::from(debt_side.reserves.cash_reserve), debt_side.asset_decimals)?;
-        let cash_depth = mul_div_u128(u128::from(cash), debt_cash.min(collateral_value), collateral_value)?;
+    /// Curve depth that may underwrite leverage risk, and the current depth
+    /// (re-audit H-1). Depth added within the admission depth's recovery
+    /// window is not admitted yet; zero admitted depth rejects new risk.
+    pub(crate) fn leverage_admitted_depth(&self) -> Result<(u128, u128)> {
         let cache = self.amm.concentrated_curve_cache;
         let current_depth = cache
             .tail_liquidity
             .checked_add(cache.concentrated_liquidity)
             .ok_or(ErrorCode::MarketMathOverflow)?;
         require_gt!(current_depth, 0, ErrorCode::InsufficientLiquidity);
-        let observed = self.risk.pessimistic_depth_nad().min(current_depth);
-        let reference = mul_div_u128(cash_depth, observed, current_depth)?;
+        Ok((self.risk.pessimistic_depth_nad().min(current_depth), current_depth))
+    }
+
+    pub fn leverage_reference_depth(&self, collateral_asset: MarketAsset) -> Result<u64> {
+        let (admitted_depth, current_depth) = self.leverage_admitted_depth()?;
+        let cash = self.admitted_cash(collateral_asset, admitted_depth, current_depth)?;
+        let collateral_value = self.linear_liquidation_collateral_value_nad(collateral_asset, cash, &self.risk)?;
+        require_gt!(collateral_value, 0, ErrorCode::InsufficientLiquidity);
+        let debt_asset = collateral_asset.opposite();
+        let debt_cash = self.normalize_amount(
+            u128::from(self.admitted_cash(debt_asset, admitted_depth, current_depth)?),
+            self.side(debt_asset).asset_decimals,
+        )?;
+        let reference = mul_div_u128(u128::from(cash), debt_cash.min(collateral_value), collateral_value)?;
         require_gt!(reference, 0, ErrorCode::InsufficientLiquidity);
         u64::try_from(reference).map_err(|_| ErrorCode::MarketMathOverflow.into())
+    }
+
+    /// Cash that the admitted depth stands behind (re-audit H-1). Cash
+    /// excludes outstanding debt, so it is not proportional to curve depth:
+    /// scaling it by admitted over current depth would let liquidity added in
+    /// the same slot count in full against existing debt. Instead the curve
+    /// reserves that are not admitted yet come off the cash, so an addition
+    /// contributes nothing until it is admitted.
+    fn admitted_cash(&self, asset: MarketAsset, admitted_depth: u128, current_depth: u128) -> Result<u64> {
+        let unadmitted_reserve = mul_div_ceil_u128(
+            u128::from(self.curve_reserve(asset)?),
+            current_depth - admitted_depth,
+            current_depth,
+        )?;
+        let cash = u128::from(self.side(asset).reserves.cash_reserve).saturating_sub(unadmitted_reserve);
+        u64::try_from(cash).map_err(|_| ErrorCode::MarketMathOverflow.into())
     }
 
     pub(crate) fn leverage_admission_potential(&self, asset: MarketAsset) -> Result<u128> {

@@ -1425,15 +1425,20 @@ impl Market {
         let pre_finalize_closeout_value = if debt_after == 0 {
             0
         } else {
-            self.post_swap_closeout_quote_with_quote(
-                collateral_asset,
-                swap,
-                collateral_asset,
-                collateral_fee.unwind_credit(collateral_after)?,
-                current_slot,
-                current_unix_timestamp,
-            )?
-            .amount_out
+            let quote = |unwind_credit: u64| -> Result<u64> {
+                Ok(self
+                    .post_swap_closeout_quote_with_quote(
+                        collateral_asset,
+                        swap,
+                        collateral_asset,
+                        unwind_credit,
+                        current_slot,
+                        current_unix_timestamp,
+                    )?
+                    .amount_out)
+            };
+            let unwind_credit = collateral_fee.unwind_credit(collateral_after)?;
+            self.at_admitted_depth(unwind_credit, quote(unwind_credit)?, quote)?
         };
         let maintenance_bps = position.margin_terms.maintenance_bps(collateral_after)?;
         if debt_after > 0 {
@@ -1471,18 +1476,13 @@ impl Market {
             self.remove_leverage_exposure(collateral_asset, position.collateral_amount)?;
             position.margin_terms.admission_equity_collateral_nad = 0;
         }
-        let closeout_value = if clearance.remaining_debt == 0 {
-            0
+        let (closeout_value, admitted_closeout) = if clearance.remaining_debt == 0 {
+            (0, 0)
         } else {
-            self.leverage_closeout_value_at_time_with_fee(
-                position,
-                current_slot,
-                current_unix_timestamp,
-                collateral_fee,
-            )?
+            self.leverage_closeout_values(position, current_slot, current_unix_timestamp, collateral_fee)?
         };
         if clearance.remaining_debt > 0 {
-            require_leverage_not_liquidatable(closeout_value, clearance.remaining_debt, maintenance_bps)?;
+            require_leverage_not_liquidatable(admitted_closeout, clearance.remaining_debt, maintenance_bps)?;
             self.require_ema_leverage_not_liquidatable(
                 collateral_asset,
                 position.collateral_amount,
@@ -1670,19 +1670,14 @@ impl Market {
                 // The collateral debit above already released the closed
                 // slice's share of the opening basis.
                 let remaining_debt = position.debt_amount(&self.debt)?;
-                let remaining_closeout = if !had_debt {
-                    0
+                let (remaining_closeout, admitted_closeout) = if !had_debt {
+                    (0, 0)
                 } else {
-                    self.leverage_closeout_value_at_time_with_fee(
-                        position,
-                        current_slot,
-                        current_unix_timestamp,
-                        collateral_fee,
-                    )?
+                    self.leverage_closeout_values(position, current_slot, current_unix_timestamp, collateral_fee)?
                 };
                 if had_debt {
                     let maintenance_bps = position.margin_terms.maintenance_bps(position.collateral_amount)?;
-                    require_leverage_not_liquidatable(remaining_closeout, remaining_debt, maintenance_bps)?;
+                    require_leverage_not_liquidatable(admitted_closeout, remaining_debt, maintenance_bps)?;
                     self.require_ema_leverage_not_liquidatable(
                         position.collateral_asset()?,
                         position.collateral_amount,
@@ -1892,6 +1887,48 @@ impl Market {
         Ok(amount_out)
     }
 
+    /// Live closeout quote and the closeout at the admitted depth (re-audit
+    /// H-1). Receipts report the live quote. Risk checks use the admitted
+    /// one, so liquidity that can leave before the position closes cannot
+    /// vouch for it.
+    pub(crate) fn leverage_closeout_values(
+        &self,
+        position: &LeveragePosition,
+        current_slot: u64,
+        current_unix_timestamp: i64,
+        collateral_fee: LeverageCollateralFee,
+    ) -> Result<(u64, u64)> {
+        let asset = position.collateral_asset()?;
+        let unwind_credit = collateral_fee.unwind_credit(position.collateral_amount)?;
+        let live = self.leverage_swap_output_at_time(asset, unwind_credit, current_slot, current_unix_timestamp)?;
+        let admitted = self.at_admitted_depth(unwind_credit, live, |credit| {
+            self.leverage_swap_output_at_time(asset, credit, current_slot, current_unix_timestamp)
+        })?;
+        Ok((live, admitted))
+    }
+
+    /// Re-quotes a sale of `unwind_credit` on the curve scaled down to the
+    /// admitted depth, k = admitted / current. Scaling every liquidity term
+    /// by k keeps every price and makes a sale of x return k * out(x / k), so
+    /// the live quote runs on x / k, rounded up, and its output is scaled
+    /// down. At full admission this is the live quote.
+    fn at_admitted_depth(
+        &self,
+        unwind_credit: u64,
+        live_output: u64,
+        quote: impl FnOnce(u64) -> Result<u64>,
+    ) -> Result<u64> {
+        let (admitted_depth, current_depth) = self.leverage_admitted_depth()?;
+        if admitted_depth == current_depth {
+            return Ok(live_output);
+        }
+        require_gt!(admitted_depth, 0, ErrorCode::InsufficientLiquidity);
+        let scaled_credit = mul_div_ceil_u128(u128::from(unwind_credit), current_depth, admitted_depth)?;
+        let scaled_credit = u64::try_from(scaled_credit).map_err(|_| ErrorCode::InsufficientLiquidity)?;
+        let scaled_output = mul_div_u128(u128::from(quote(scaled_credit)?), admitted_depth, current_depth)?;
+        u64::try_from(scaled_output).map_err(|_| ErrorCode::MarketMathOverflow.into())
+    }
+
     fn require_position_initial_leverage_health(
         &self,
         position: &LeveragePosition,
@@ -1901,17 +1938,13 @@ impl Market {
     ) -> Result<u64> {
         let collateral_asset = position.collateral_asset()?;
         let unwind_credit = collateral_fee.unwind_credit(position.collateral_amount)?;
-        let closeout_value = self.leverage_protection_closeout_value_with_fee(
-            position,
-            current_slot,
-            current_unix_timestamp,
-            collateral_fee,
-        )?;
+        let (closeout_value, admitted_closeout) =
+            self.leverage_closeout_values(position, current_slot, current_unix_timestamp, collateral_fee)?;
         let required_bps = position.margin_terms.initial_bps(position.collateral_amount)?;
         let debt_amount = position.debt_amount(&self.debt)?;
-        require_gt!(closeout_value, debt_amount, ErrorCode::LeverageInitialMarginTooLow);
+        require_gt!(admitted_closeout, debt_amount, ErrorCode::LeverageInitialMarginTooLow);
         require_gte!(
-            equity_bps(closeout_value, debt_amount)?,
+            equity_bps(admitted_closeout, debt_amount)?,
             u128::from(required_bps),
             ErrorCode::LeverageInitialMarginTooLow
         );

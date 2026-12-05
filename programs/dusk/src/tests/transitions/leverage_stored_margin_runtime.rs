@@ -206,3 +206,128 @@ fn unhealthy_symmetric_ema_allows_liquidation_even_with_a_better_execution_quote
     assert_eq!(position.debt_shares, 0);
     assert_eq!(market.leverage_collateral_exposure(MarketAsset::Quote), 0);
 }
+
+/// Opens `margin` at `multiplier_bps` the way the runtime instruction does.
+fn open_at_multiplier(
+    market: &mut Market,
+    debt_asset: MarketAsset,
+    margin: u64,
+    multiplier_bps: u64,
+    slot: u64,
+) -> Result<LeveragePosition> {
+    let borrowed = margin * (multiplier_bps - 10_000) / 10_000;
+    let prepared = SwapRequest {
+        current_slot: slot,
+        current_unix_timestamp: 0,
+        asset_in: debt_asset,
+        reserve_credit: margin + borrowed,
+        protocol_fee_bps: 0,
+    }
+    .prepare_with_cash_policy(market, SwapCashPolicy::Borrow {
+            asset: debt_asset,
+            amount: borrowed,
+        })?;
+    let quote = prepared.leverage_quote();
+    let mut position = empty_position();
+    market.open_leverage(
+        &mut position,
+        Pubkey::new_unique(),
+        Pubkey::new_unique(),
+        Pubkey::new_unique(),
+        Pubkey::new_unique(),
+        Pubkey::default(),
+        0,
+        debt_asset,
+        margin,
+        multiplier_bps,
+        quote.amount_out,
+        prepared,
+        full_fee_credit(&quote),
+        0,
+        slot,
+        255,
+        0,
+        ProtocolAuctionSplit::default(),
+        LeverageCollateralFee::default(),
+    )?;
+    Ok(position)
+}
+
+/// Adds `multiple` times the curve reserves within `slot`, as a flash-funded
+/// LP would before removing them again in the same transaction.
+fn add_flash_liquidity(market: &mut Market, multiple: u64, slot: u64) {
+    market.observe_current_risk(slot).unwrap();
+    let base = market.curve_reserve(MarketAsset::Base).unwrap() * multiple;
+    let quote = market.curve_reserve(MarketAsset::Quote).unwrap() * multiple;
+    market.add_liquidity(base, quote).unwrap();
+    market.finalize_amm_transition_and_observe_risk(slot).unwrap();
+}
+
+/// Re-audit H-1: liquidity added and removed around an open cannot admit a
+/// position that is insolvent once the liquidity leaves. Before the fix this
+/// 3x position was admitted against the flash depth with most of the pool's
+/// base as collateral; once the liquidity left, its closeout was 24.65M
+/// against 32M of debt.
+#[test]
+fn flash_liquidity_cannot_admit_leverage_that_is_insolvent_after_its_exit() {
+    let margin = 16_000 * CALIBRATION_UNIT;
+    let mut market = calibration_market(100_000, 1);
+    market.config.curve_depth_ema_half_life_ms = crate::constants::MIN_HALF_LIFE_MS;
+    let honest = open_at_multiplier(&mut market.clone(), MarketAsset::Quote, margin, 30_000, 2).map(|_| ()).unwrap_err();
+    assert_eq!(honest, error!(ErrorCode::LeverageInitialMarginTooLow));
+
+    let mut flashed = market.clone();
+    add_flash_liquidity(&mut flashed, 100, 2);
+    let flash = open_at_multiplier(&mut flashed.clone(), MarketAsset::Quote, margin, 30_000, 2).map(|_| ()).unwrap_err();
+    assert_eq!(flash, error!(ErrorCode::LeverageInitialMarginTooLow));
+
+    // Depth that stays underwrites the same position once it is admitted.
+    let later = 2 + crate::constants::MS_PER_DAY / crate::constants::TARGET_MS_PER_SLOT;
+    flashed.observe_current_risk(later).unwrap();
+    open_at_multiplier(&mut flashed, MarketAsset::Quote, margin, 30_000, later).unwrap();
+}
+
+/// Re-audit H-1: cash is reserves minus outstanding debt, so scaling it by
+/// admitted over current depth let liquidity added in the same slot count in
+/// full against existing debt. The reference stays where it was until the
+/// added depth is admitted.
+#[test]
+fn same_slot_liquidity_does_not_raise_the_leverage_reference() {
+    let mut market = calibration_market(100_000, 1);
+    market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
+    let mut borrower = crate::state::BorrowPosition::default();
+    borrower.clear_liquidation_auction();
+    market
+        .deposit_collateral(&mut borrower, MarketAsset::Base, 50_000 * CALIBRATION_UNIT)
+        .unwrap();
+    market
+        .borrow(&mut borrower, MarketAsset::Quote, 15_000 * CALIBRATION_UNIT, 0, 0)
+        .unwrap();
+    let before = market.leverage_reference_depth(MarketAsset::Base).unwrap();
+    let mut flashed = market.clone();
+    add_flash_liquidity(&mut flashed, 10, 2);
+    let after = flashed.leverage_reference_depth(MarketAsset::Base).unwrap();
+    assert!(after <= before && before - after <= before / 10_000, "{before} -> {after}");
+}
+
+/// Re-audit H-1: the admitted closeout re-quotes the live curve scaled down
+/// to the admitted depth. After a same-slot proportional addition it matches
+/// the closeout of the pool without the addition, on CPMM and concentrated
+/// curves alike, while the live quote still reads the added depth.
+#[test]
+fn admitted_closeout_after_a_flash_add_matches_the_pool_without_it() {
+    let fee = LeverageCollateralFee::default();
+    for amp in [1, 4, 10] {
+        let mut market = calibration_market(100_000, amp);
+        let position = runtime_open(&mut market, MarketAsset::Quote, 2_000 * CALIBRATION_UNIT, 2);
+        let (_, honest) = market.leverage_closeout_values(&position, 2, 0, fee).unwrap();
+        let mut flashed = market.clone();
+        add_flash_liquidity(&mut flashed, 100, 2);
+        let (live, admitted) = flashed.leverage_closeout_values(&position, 2, 0, fee).unwrap();
+        assert!(live > honest, "amp {amp}: {live} vs {honest}");
+        assert!(
+            admitted.abs_diff(honest) <= honest / 10_000,
+            "amp {amp}: {admitted} vs {honest}"
+        );
+    }
+}
