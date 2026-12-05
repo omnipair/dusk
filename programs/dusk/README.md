@@ -315,7 +315,14 @@ Users can increase or decrease exposure, add or remove margin, and close the pos
 
 A partial close pays its residual to the owner, so what it leaves open must clear maintenance under both the current collateral transfer fee and any announced change, as a collateral withdrawal does (DUSK-115). An announced fee never blocks paying down debt: a full close leaves no position to check, and a decrease that leaves debt open pays out at most debt-share rounding dust, so it keeps the current fee.
 
-**Accepted: maintenance is per position (DUSK-117).** The maintenance margin grows with a position's collateral relative to the depth it recorded at open. An owner who splits exposure across several position IDs pays each small position's lower margin, so the combined exposure stays open through price moves that would liquidate one equivalent position. Each position still passes admission on its own. The cost is a thinner liquidation buffer for the combined unwind, carried by lenders. Revisit it together with re-audit finding H-1 on leverage admission.
+**Leverage risk is checked at the admitted depth (re-audit H-1).** Opening or increasing a position values its closeout on the live curve scaled down to the admission depth (`Risk::pessimistic_depth_nad`), and its reference depth counts only the cash that depth stands behind. Before this, a flash-funded `add_liquidity` → `open_leverage` → `remove_liquidity` could admit a position about the size of the pool that was insolvent once the liquidity left, and LPs held the gap. Decreases and partial closes check the position they leave the same way. The costs:
+
+- After a real LP addition, leverage capacity grows as the admission depth recovers (half-life of at least one hour), not at once, as borrow capacity does.
+- In that window a position near maintenance cannot decrease or partially close. Repayment (`add_leverage_margin`) and a full close stay open.
+- Receipts and events still report the live executable closeout, which can be higher than the value the check used.
+- While admitted depth is below current depth, each check runs one extra closeout quote.
+
+**Accepted: maintenance is per position (DUSK-117).** The maintenance margin grows with a position's collateral relative to the depth it recorded at open. An owner who splits exposure across several position IDs pays each small position's lower margin, so the combined exposure stays open through price moves that would liquidate one equivalent position. Each position still passes admission on its own. The cost is a thinner liquidation buffer for the combined unwind, carried by lenders. The H-1 fix above leaves this unchanged.
 
 Owners can approve a position-scoped `LeverageDelegation` PDA for a delegate program. Delegated close uses a before-hook approval payload and an after-hook settlement payload, allowing keeper-style take-profit or stop-loss execution while binding the close to the expected market, owner, position, delegation, output mint, recipient, and residual amount.
 
