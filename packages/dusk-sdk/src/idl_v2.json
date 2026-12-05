@@ -10513,6 +10513,38 @@
               }
             ]
           }
+        },
+        {
+          "name": "event_authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  95,
+                  95,
+                  101,
+                  118,
+                  101,
+                  110,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "program"
         }
       ],
       "args": [
@@ -12625,7 +12657,7 @@
     {
       "code": 6079,
       "name": "UnsupportedAssetDecimals",
-      "msg": "Asset mint decimals exceed Dusk's 9-decimal AMM precision"
+      "msg": "Asset mint decimals are too far apart for one market amount scale"
     },
     {
       "code": 6080,
@@ -13763,21 +13795,22 @@
             "docs": [
               "Split of the interest recognized by this accrual: protocol share",
               "(paid only), operator and LP credits, and hLP vault public interest",
-              "netted against its funding debt."
+              "netted against its funding debt. Exact `u128` totals: one accrual can",
+              "recognize more than `u64::MAX` atoms."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "operator_credit",
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "lp_credit",
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "vault_netted",
-            "type": "u64"
+            "type": "u128"
           }
         ]
       }
@@ -15787,14 +15820,6 @@
             "type": "u16"
           },
           {
-            "name": "revenue_distribution",
-            "type": {
-              "defined": {
-                "name": "RevenueDistribution"
-              }
-            }
-          },
-          {
             "name": "protocol_auction_split",
             "type": {
               "defined": {
@@ -16562,8 +16587,9 @@
           {
             "name": "interest_paid",
             "docs": [
-              "Borrowed-asset funding interest credited to srLP after caller bounty and",
-              "transfer fees."
+              "Borrowed-asset funding interest the waterfall recovered, gross, as in",
+              "`BorrowInterestPaid.interest_paid`. The caller bounty is not deducted:",
+              "the waterfall pays it from pool cash and counts it in `socialized_loss`."
             ],
             "type": "u64"
           },
@@ -16862,27 +16888,21 @@
           },
           {
             "name": "futarchy_treasury",
+            "docs": [
+              "Also the fee auction lane's treasury."
+            ],
             "type": "pubkey"
-          },
-          {
-            "name": "futarchy_treasury_bps",
-            "type": "u16"
           },
           {
             "name": "buybacks_vault",
+            "docs": [
+              "Also the buyback auction lane's treasury."
+            ],
             "type": "pubkey"
-          },
-          {
-            "name": "buybacks_vault_bps",
-            "type": "u16"
           },
           {
             "name": "team_treasury",
             "type": "pubkey"
-          },
-          {
-            "name": "team_treasury_bps",
-            "type": "u16"
           },
           {
             "name": "staking_vault",
@@ -21192,6 +21212,14 @@
               "Fractional streamed atoms, with a denominator of nominal slots per day."
             ],
             "type": "u64"
+          },
+          {
+            "name": "staking_remainder_bps",
+            "docs": [
+              "Fractional staking-vault share of past payments, in basis points of one",
+              "accepted-token atom, paid with the next settlement (DUSK-110)."
+            ],
+            "type": "u16"
           }
         ]
       }
@@ -21713,44 +21741,34 @@
       }
     },
     {
-      "name": "RevenueDistribution",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "futarchy_treasury_bps",
-            "type": "u16"
-          },
-          {
-            "name": "buybacks_vault_bps",
-            "type": "u16"
-          },
-          {
-            "name": "team_treasury_bps",
-            "type": "u16"
-          }
-        ]
-      }
-    },
-    {
       "name": "RevenueRecipients",
       "docs": [
-        "Revenue recipient wallet addresses. Recipient token accounts are derived or",
-        "validated against these owners when protocol fees are claimed."
+        "Protocol revenue wallets, as in v1. Each auction lane pays its wallet as",
+        "the lane treasury (DUSK-101). Recipient token accounts are validated",
+        "against these owners."
       ],
       "type": {
         "kind": "struct",
         "fields": [
           {
             "name": "futarchy_treasury",
+            "docs": [
+              "Treasury of the fee auction lane; also receives delegated leverage-close fees."
+            ],
             "type": "pubkey"
           },
           {
             "name": "buybacks_vault",
+            "docs": [
+              "Treasury of the buyback auction lane."
+            ],
             "type": "pubkey"
           },
           {
             "name": "team_treasury",
+            "docs": [
+              "Receives the market creation fee."
+            ],
             "type": "pubkey"
           }
         ]
@@ -22933,6 +22951,10 @@
           },
           {
             "name": "treasury",
+            "docs": [
+              "Also sets the lane's revenue wallet: the futarchy treasury for the fee",
+              "lane, the buybacks vault for the buyback lane."
+            ],
             "type": {
               "option": "pubkey"
             }
@@ -22982,16 +23004,6 @@
             }
           },
           {
-            "name": "revenue_distribution",
-            "type": {
-              "option": {
-                "defined": {
-                  "name": "RevenueDistribution"
-                }
-              }
-            }
-          },
-          {
             "name": "protocol_auction_split",
             "type": {
               "option": {
@@ -23011,12 +23023,18 @@
         "fields": [
           {
             "name": "futarchy_treasury",
+            "docs": [
+              "Also the fee auction lane's treasury."
+            ],
             "type": {
               "option": "pubkey"
             }
           },
           {
             "name": "buybacks_vault",
+            "docs": [
+              "Also the buyback auction lane's treasury."
+            ],
             "type": {
               "option": "pubkey"
             }

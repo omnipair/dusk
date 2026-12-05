@@ -782,3 +782,15 @@ fn concentration_ramp_steps_keep_zero_fee_round_trips_bounded() {
     assert!(tally.overflow_errors.is_empty(), "{:?}", tally.overflow_errors);
     assert_eq!(tally.gains, 0, "{}", tally.worst);
 }
+
+/// DUSK-102: the widest decimal gap market creation accepts still seeds and
+/// trades both ways. With one whole quote token worth $1M, $100 a side is
+/// 1,000 base tokens against 10^15 quote atoms.
+#[test]
+fn a_market_at_the_widest_accepted_decimal_gap_seeds_and_swaps() {
+    let wide = pair("WHOLE/WIDE", 0, 19, 1e-7, 1e6);
+    Market::validate_amount_scale(wide.base_decimals, wide.quote_decimals).unwrap();
+    let mut market = seeded_market(wide, 200.0, Shape::Cpmm).unwrap();
+    assert!(swap(&mut market, MarketAsset::Quote, 10_u64.pow(13), 2).unwrap() > 0);
+    assert!(swap(&mut market, MarketAsset::Base, 10, 3).unwrap() > 0);
+}

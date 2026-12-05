@@ -124,3 +124,28 @@ proptest! {
         }
     }
 }
+
+/// DUSK-102: creation bounds the gap between the amount scale and the less
+/// precise mint, not either mint's decimals. Every accepted pair holds each
+/// mint's full u64 range; a rejected pair overflows on its largest amounts,
+/// and the reported 0/39-decimal pair cannot hold a single atom.
+#[test]
+fn market_creation_bounds_the_decimal_gap_not_the_decimals() {
+    for (base, quote) in [(0, 0), (0, 12), (0, 19), (19, 0), (9, 28), (6, 25), (40, 40), (236, 255), (255, 255)] {
+        Market::validate_amount_scale(base, quote).unwrap();
+        let market = market_with_decimals(base, quote);
+        for decimals in [base, quote] {
+            market.normalize_amount(u128::from(u64::MAX), decimals).unwrap();
+        }
+    }
+    for (base, quote) in [(0, 20), (20, 0), (8, 28), (6, 26), (0, 39), (235, 255)] {
+        assert_eq!(
+            Market::validate_amount_scale(base, quote).unwrap_err(),
+            error!(ErrorCode::UnsupportedAssetDecimals),
+            "base={base}, quote={quote}"
+        );
+        let market = market_with_decimals(base, quote);
+        assert!(market.normalize_amount(u128::from(u64::MAX), base.min(quote)).is_err());
+    }
+    assert!(market_with_decimals(0, 39).normalize_amount(1, 0).is_err());
+}

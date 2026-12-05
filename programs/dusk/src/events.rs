@@ -611,11 +611,12 @@ pub struct BorrowInterestAccrued {
     pub hlp_interest: u128,
     /// Split of the interest recognized by this accrual: protocol share
     /// (paid only), operator and LP credits, and hLP vault public interest
-    /// netted against its funding debt.
-    pub protocol_credit: u64,
-    pub operator_credit: u64,
-    pub lp_credit: u64,
-    pub vault_netted: u64,
+    /// netted against its funding debt. Exact `u128` totals: one accrual can
+    /// recognize more than `u64::MAX` atoms.
+    pub protocol_credit: u128,
+    pub operator_credit: u128,
+    pub lp_credit: u128,
+    pub vault_netted: u128,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -978,8 +979,9 @@ pub struct HlpTerminalLiquidated {
     pub target_asset: u8,
     pub debt_closed: u64,
     pub srlp_burned: u64,
-    /// Borrowed-asset funding interest credited to srLP after caller bounty and
-    /// transfer fees.
+    /// Borrowed-asset funding interest the waterfall recovered, gross, as in
+    /// `BorrowInterestPaid.interest_paid`. The caller bounty is not deducted:
+    /// the waterfall pays it from pool cash and counts it in `socialized_loss`.
     pub interest_paid: u64,
     /// Borrowed-asset amount credited to the caller after transfer fees.
     pub caller_bounty: u64,

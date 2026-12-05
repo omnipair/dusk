@@ -1,7 +1,7 @@
 use crate::{
     constants::{DEVNET_JUNIOR_NOTICE_SLOTS, JUNIOR_MAX_NOTICE_SLOTS, MS_PER_DAY, TARGET_MS_PER_SLOT},
     errors::ErrorCode,
-    math::mul_div_u128,
+    math::mul_div_ceil_u128,
     state::{JuniorExitConfig, JuniorExitTicket, TrancheCapital},
 };
 use anchor_lang::prelude::*;
@@ -48,12 +48,13 @@ impl JuniorExitTicket {
         require!(self.receipts == 0, ErrorCode::InvalidArgument);
         require!(capital.junior_reserve_shares > 0, ErrorCode::InvalidArgument);
         require!(receipts > 0, ErrorCode::AmountZero);
-        let fee = u64::try_from(mul_div_u128(
-            receipts as u128,
-            crate::constants::JUNIOR_EXIT_FEE_BPS as u128,
-            10_000,
-        )?)
-        .map_err(|_| ErrorCode::MarketMathOverflow)?;
+        // The fee rounds up, so splitting an exit across requests never
+        // lowers its total fee. The one exception keeps exits open: the last
+        // receipt is never taken, so a one-receipt request pays nothing
+        // (DUSK-106).
+        let fee = mul_div_ceil_u128(receipts as u128, crate::constants::JUNIOR_EXIT_FEE_BPS as u128, 10_000)?
+            .min(u128::from(receipts - 1));
+        let fee = u64::try_from(fee).map_err(|_| ErrorCode::MarketMathOverflow)?;
         let net = receipts.checked_sub(fee).ok_or(ErrorCode::InsufficientBalance)?;
         require!(net > 0, ErrorCode::AmountZero);
         let mut next = *capital;

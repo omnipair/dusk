@@ -2,7 +2,7 @@ use crate::{
     account::get_size_with_discriminator,
     errors::ErrorCode,
     instructions::market::{junior_lp_metadata, read_lp_metadata},
-    state::{JuniorCohort, Market, TrancheIncome},
+    state::{JuniorCohort, Market},
 };
 use anchor_lang::prelude::*;
 use anchor_spl::metadata::Metadata;
@@ -98,15 +98,7 @@ impl InitializeJunior<'_> {
             let income_share_bps = market.tranche_policy.junior_income_share_bps;
             for asset in [crate::state::MarketAsset::Base, crate::state::MarketAsset::Quote] {
                 let side = market.side_mut(asset);
-                let previous = side.fees.junior;
-                side.fees.junior = TrancheIncome {
-                    initialized: true,
-                    income_share_bps,
-                    seed_swap_amount: previous.seed_swap_amount,
-                    seed_interest_amount: previous.seed_interest_amount,
-                    carry: previous.carry,
-                    ..Default::default()
-                };
+                side.fees.junior = side.fees.junior.successor(income_share_bps);
             }
             market.synchronize_tranche_income();
         } else {

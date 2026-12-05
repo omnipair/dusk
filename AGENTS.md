@@ -14,6 +14,7 @@ These are product decisions, not oversights. Read them before reporting a findin
 - A borrow position's stored liquidation CF is re-issued for the collateral that remains by `borrow` and `withdraw_collateral`. Deposits, repayments and third parties never change it; a partial liquidation keeps it and a full liquidation clears it. See `programs/dusk/README.md`, "Borrowing Limits" (DUSK-026).
 - Public loans and isolated leverage determine cash utilization for governance, concentration ramps and borrow rates. Junior coverage includes indexed hLP funding. The borrowed-asset cash cap applies to funding increases on new hLP deposits. See `programs/dusk/README.md`, "hLP Vaults" (DUSK-005).
 - Junior exits use a fixed ten-protocol-day notice at every queue depth. Junior liquidation coverage vests over seven protocol days. See `programs/dusk/README.md`, "LP exits and market health" (DUSK-022).
+- Progressive maintenance is per leverage position, not per owner. Splitting exposure across position IDs lowers each position's maintenance margin; lenders carry the thinner buffer on the combined unwind. Revisit with re-audit H-1. See `programs/dusk/README.md`, "Isolated Leverage" (DUSK-117).
 - When a guard is relaxed instead of added, document the residual risk, who carries it, and why, in the README and the PR.
 
 # Required Pre-Commit Workflow

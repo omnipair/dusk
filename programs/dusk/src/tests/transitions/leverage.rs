@@ -1669,6 +1669,57 @@ fn fixed_transfer_fee_is_charged_again_for_leverage_health() {
     );
 }
 
+/// DUSK-115: a partial close pays its residual out, so the handler values what
+/// stays open with the announced fee as well. The same close that passes under
+/// the effective fee alone is refused once a 90% fee is announced; a full
+/// close stays available.
+#[test]
+fn partial_close_checks_the_remainder_against_an_announced_fee() {
+    let announced = LeverageCollateralFee::default().with_pending(Some(TransferFee {
+        epoch: 2_u64.into(),
+        maximum_fee: u64::MAX.into(),
+        transfer_fee_basis_points: 9_000_u16.into(),
+    }));
+    for (fee, passes) in [(LeverageCollateralFee::default(), true), (announced, false)] {
+        let mut market = test_market(1_000_000, 1_000_000);
+        let mut position = seeded_position(&mut market, MarketAsset::Base, 1_000, 10_000);
+        let slice = market.leverage_close_slice(&position, 5_000).unwrap();
+        let prepared = prepare_leverage_swap_with_policy(
+            &mut market,
+            MarketAsset::Quote,
+            slice.collateral_amount,
+            1,
+            SwapCashPolicy::Close {
+                debt_asset: MarketAsset::Base,
+                debt_shares: position.debt_shares,
+                debt_principal: position.debt_principal,
+                shares_to_burn: slice.debt_shares,
+            },
+        );
+        let quote = prepared.leverage_quote();
+        let result = market.partial_close_leverage(
+            &mut position,
+            5_000,
+            0,
+            prepared,
+            full_fee_credit(&quote),
+            0,
+            ProtocolAuctionSplit::default(),
+            1,
+            0,
+            fee,
+        );
+        if passes {
+            assert!(result.unwrap().residual > 0);
+        } else {
+            assert_eq!(
+                result.unwrap_err(),
+                error!(ErrorCode::LeveragePositionNotLiquidatable)
+            );
+        }
+    }
+}
+
 #[test]
 fn insolvent_liquidation_socializes_unrepaid_principal() {
     let mut market = test_market(1_000_000, 1_000_000);

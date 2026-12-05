@@ -27,6 +27,10 @@ pub(crate) fn quote_protocol_auction_settlement(
         .ok_or(ErrorCode::InvalidAuctionClock)?;
     let slots_per_day = MS_PER_DAY / TARGET_MS_PER_SLOT;
     require!(state.stream_remainder < slots_per_day, ErrorCode::InvalidAuctionConfig);
+    require!(
+        state.staking_remainder_bps < BPS_DENOMINATOR,
+        ErrorCode::InvalidAuctionConfig
+    );
     let streamed = (state.sold_rate_per_day as u128)
         .checked_mul(elapsed_slots as u128)
         .and_then(|value| value.checked_add(state.stream_remainder as u128))
@@ -44,7 +48,7 @@ pub(crate) fn quote_protocol_auction_settlement(
     require!(remaining_sold > 0, ErrorCode::InsufficientAmount);
     let payment_amount = u64::try_from(mul_div_ceil_u128(virtual_payment, sold_amount as u128, remaining_sold)?)
         .map_err(|_| ErrorCode::MarketMathOverflow)?;
-    let next_state = ProtocolAuctionState {
+    let mut next_state = ProtocolAuctionState {
         virtual_sold_reserve: remaining_sold,
         virtual_payment_reserve: virtual_payment
             .checked_add(payment_amount as u128)
@@ -55,13 +59,10 @@ pub(crate) fn quote_protocol_auction_settlement(
     };
 
     require_gte!(BPS_DENOMINATOR, staking_vault_bps, ErrorCode::InvalidDistribution);
-    let staking_vault_amount = u64::try_from(
-        (payment_amount as u128)
-            .checked_mul(staking_vault_bps as u128)
-            .and_then(|value| value.checked_div(BPS_DENOMINATOR as u128))
-            .ok_or(ErrorCode::MarketMathOverflow)?,
-    )
-    .map_err(|_| ErrorCode::MarketMathOverflow)?;
+    // The staking share's fraction carries to the next settlement, so
+    // splitting a purchase never moves staking proceeds to treasury (DUSK-110).
+    let staking_vault_amount =
+        carry_bps_share(payment_amount, staking_vault_bps, &mut next_state.staking_remainder_bps);
     let treasury_amount = payment_amount
         .checked_sub(staking_vault_amount)
         .ok_or(ErrorCode::MarketMathOverflow)?;
@@ -188,11 +189,18 @@ pub(crate) fn split_protocol_auction_fee(
     remainder_bps: &mut u16,
 ) -> Result<(u64, u64)> {
     require!(split.is_valid(), ErrorCode::InvalidDistribution);
-    let denominator = u128::from(BPS_DENOMINATOR);
-    let scaled = u128::from(protocol_fee) * u128::from(split.buyback_auction_bps) + u128::from(*remainder_bps);
-    let buyback = (scaled / denominator) as u64;
-    *remainder_bps = (scaled % denominator) as u16;
+    let buyback = carry_bps_share(protocol_fee, split.buyback_auction_bps, remainder_bps);
     Ok((protocol_fee - buyback, buyback))
+}
+
+/// `amount * bps / 10_000`, rounded down, with the fraction carried in
+/// `remainder_bps` and added to the next call. Callers keep `bps` at most
+/// 10_000 and `remainder_bps` under 10_000, so the share never exceeds `amount`.
+fn carry_bps_share(amount: u64, bps: u16, remainder_bps: &mut u16) -> u64 {
+    let denominator = u128::from(BPS_DENOMINATOR);
+    let scaled = u128::from(amount) * u128::from(bps) + u128::from(*remainder_bps);
+    *remainder_bps = (scaled % denominator) as u16;
+    (scaled / denominator) as u64
 }
 
 #[cfg(test)]

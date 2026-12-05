@@ -207,6 +207,21 @@ fn add_liquidity_accepts_ratio_quote_with_raw_rounding_dust() {
     market.assert_market_invariants().unwrap();
 }
 
+/// DUSK-111: one srLP above MIN_LIQUIDITY is all junior seed, so the first
+/// depositor would receive nothing redeemable. Two leave it one srLP.
+#[test]
+fn first_deposit_must_leave_the_creator_redeemable_srlp() {
+    let market = empty_market();
+    assert_eq!(
+        market.preview_add_liquidity(1_001, 1_001).err(),
+        Some(error!(ErrorCode::SlippageExceeded))
+    );
+    assert_eq!(market.preview_add_liquidity(1_002, 1_002).unwrap().srlp_amount, 1);
+    let mut market = empty_market();
+    assert!(market.add_liquidity(1_001, 1_001).is_err());
+    assert_eq!(market.add_liquidity(1_002, 1_002).unwrap().srlp_amount, 1);
+}
+
 #[test]
 fn add_liquidity_uses_limiting_side_without_donating_excess() {
     let mut market = empty_market();

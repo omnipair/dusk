@@ -66,6 +66,11 @@ the `fee` or `buyback` lane. Both `swap` and `interest` sources sell from
 reserve-vault custody. Settlement books pending protocol interest first and
 debits only the liability bucket selected by that lane/source pair.
 
+The fee lane pays the futarchy treasury and the buyback lane pays the buybacks
+vault, as v1's fee claim did. Both recipient instructions set the wallet and the
+lane treasury together and emit `ProtocolAuctionRecipientsUpdated` for each
+rerouted lane. There are no v1 revenue percentages (DUSK-101).
+
 Protocol-auction governance is intentionally retroactive for unsettled
 inventory. A lane keeps each market/source inventory epoch's original start
 slot, while settlement uses the lane's current accepted mint, price curve,
@@ -153,7 +158,9 @@ A governed share of the LP-owned base fee and non-retained dynamic surcharge may
 
 A direct Token-2022 burn bypasses the receipt transfer hook. On srLP add or remove, Dusk compares the live mint supply with its ledger and records forfeited units. Those units continue to back principal and leave the eligible yield supply when reconciled. On hLP reconciliation, the vault records forfeited units separately from live holders. The final exit pays the live holders their proportional principal and books the forfeited share as protocol revenue. If all hLP receipts were burned, anyone can use the orphan close to unwind the vault.
 
-**Open findings DUSK-035 and DUSK-054.** A swap or interest accrual can publish growth between a direct burn and the next supply reconciliation. That growth uses the old denominator and can leave income assigned to burned receipts. Integrations should redeem principal through Dusk's withdrawal instructions.
+**Accepted: a direct burn also forfeits unsettled income (DUSK-035, DUSK-054, DUSK-109, DUSK-116).** This applies to srLP, hLP and junior receipts, active or retired. Income the burned receipts earned since the holder's last checkpoint is never paid. Income published between the burn and the next supply reconciliation still uses the old denominator; for junior receipts that reconciliation is the next `convert_tranche` or `seed_junior`. Both amounts stay booked and backed in custody, but no one can claim them. Only the burner loses, and every transfer, harvest, deposit and withdrawal checkpoints the holder, so the amount is the burned share of recent income. Dusk does not recover it: reconciliation sees only an anonymous drop in mint supply, and attributing it would need a per-holder balance snapshot and a holder-level sync for every receipt class. Integrations should redeem principal through Dusk's withdrawal instructions. A wallet's burn button destroys both the principal and this income.
+
+**Accepted: sub-atom income left at cohort retirement (DUSK-108).** Each `YieldAccount` keeps the fraction of an atom that its checkpoints could not pay, so frequent checkpoints never round income away. The fraction stays with the account when its owner moves every receipt away. While a cohort's indexes still grow this is harmless. Once an hLP or junior cohort retires, its indexes freeze and no former holder's fraction can reach a whole atom. Those fractions stay booked and unclaimable: under one atom per former holder, per asset and per revenue lane (swap fees and interest). No one gains from it, and each extra holder strands under four atoms while costing at least a transaction fee.
 
 `harvest` may be called for srLP or either hLP mint by the LP owner, the `YieldAccount.recipient`, or the optional `YieldAccount.harvest_authority`. The caller must sign; the owner's signature is unnecessary when the recipient or harvest authority calls. Any unrelated signer is rejected with `InvalidSigner`. Payment always goes to the recipient's canonical associated token account for the underlying mint and its token program. Harvest pays income that has already accrued and prices nothing, so on oracle markets it reads the feed only when one is supplied and stays available through an outage. Burning receipts of a terminally closed hLP vault likewise needs no oracle.
 
@@ -299,6 +306,10 @@ user margin + isolated borrow
 ```
 
 Users can increase or decrease exposure, add or remove margin, and close the position. Liquidation is permissionless once closeout value falls below the maintenance threshold. Isolated leverage debt contributes to utilization and interest accrual, but it is kept separate from normal borrower debt and aggregate hLP vault debt.
+
+A partial close pays its residual to the owner, so what it leaves open must clear maintenance under both the current collateral transfer fee and any announced change, as a collateral withdrawal does (DUSK-115). An announced fee never blocks paying down debt: a full close leaves no position to check, and a decrease that leaves debt open pays out at most debt-share rounding dust, so it keeps the current fee.
+
+**Accepted: maintenance is per position (DUSK-117).** The maintenance margin grows with a position's collateral relative to the depth it recorded at open. An owner who splits exposure across several position IDs pays each small position's lower margin, so the combined exposure stays open through price moves that would liquidate one equivalent position. Each position still passes admission on its own. The cost is a thinner liquidation buffer for the combined unwind, carried by lenders. Revisit it together with re-audit finding H-1 on leverage admission.
 
 Owners can approve a position-scoped `LeverageDelegation` PDA for a delegate program. Delegated close uses a before-hook approval payload and an after-hook settlement payload, allowing keeper-style take-profit or stop-loss execution while binding the close to the expected market, owner, position, delegation, output mint, recipient, and residual amount.
 
@@ -499,10 +510,15 @@ with a `_nad` suffix also follow this rule; the SDK exposes
 `marketAmountDecimals(market)` for decoding them. Markets with both mints at
 twelve or fewer decimals therefore use twelve-decimal amounts.
 
-Checked integer bounds still apply: extreme decimal differences or quantities
-that exceed the math representation return an arithmetic error. There is no
-fixed mint-decimal cap. Equal-precision mints need no decimal multiplication,
-even above 18 decimals.
+Market creation bounds how far apart the two mints' decimals may be: the
+amount scale may exceed the less precise mint's decimals by at most 19
+(`MAX_AMOUNT_SCALE_GAP`), so every token amount of either mint is exact at
+that scale. A wider pair fails with `UnsupportedAssetDecimals`. Above 19 only
+a narrow band of deposit sizes works, and from 29 no first deposit can seed
+the market. Each mint's own decimals are not capped: equal-precision mints
+need no decimal multiplication, even above 18 decimals. Checked integer bounds
+still apply: quantities that exceed the math representation return an
+arithmetic error.
 
 ## Token-2022 asset extensions
 

@@ -14,9 +14,6 @@ use super::*;
                 Pubkey::new_unique(),
                 Pubkey::new_unique(),
                 Pubkey::new_unique(),
-                BPS_DENOMINATOR,
-                0,
-                0,
                 1,
             )
         };
@@ -86,9 +83,6 @@ use super::*;
             staking_vault,
             fee_accepted_mint,
             buyback_accepted_mint,
-            BPS_DENOMINATOR,
-            0,
-            0,
             42,
         )
         .unwrap();
@@ -109,6 +103,10 @@ use super::*;
             BPS_DENOMINATOR
         );
         assert_eq!(futarchy.fee_auction.recipients.staking_vault_bps, 0);
+        // DUSK-101: the buyback lane pays the buybacks vault, not the treasury.
+        assert_eq!(futarchy.buyback_auction.recipients.treasury, buybacks_vault);
+        assert_eq!(futarchy.buyback_auction.recipients.staking_vault, staking_vault);
+        assert_eq!(futarchy.recipients.team_treasury, team_treasury);
         futarchy.validate().unwrap();
 
         futarchy.max_referral_interest_share_bps = 0;
@@ -127,4 +125,98 @@ fn auction_lane_bootstrap_rejects_a_default_payment_mint() {
     let treasury = Pubkey::new_unique();
     assert!(ProtocolAuctionConfig::initialize(Pubkey::default(), treasury, Pubkey::default()).is_err());
     assert!(ProtocolAuctionConfig::initialize(Pubkey::new_unique(), treasury, Pubkey::default()).is_ok());
+}
+
+/// DUSK-101: each auction lane pays its v1 revenue wallet, and every path that
+/// changes one changes the other. A lane treasury that drifts from its wallet
+/// fails validation, so settlement cannot pay it.
+#[test]
+fn lane_treasuries_follow_their_revenue_wallets() {
+    let key = Pubkey::new_unique;
+    let (treasury, buybacks_vault) = (key(), key());
+    let mut futarchy =
+        FutarchyAuthority::initialize(key(), None, None, 0, treasury, buybacks_vault, key(), key(), key(), key(), 1)
+            .unwrap();
+    let lanes = |futarchy: &FutarchyAuthority| {
+        [
+            (futarchy.recipients.futarchy_treasury, futarchy.fee_auction.recipients.treasury),
+            (futarchy.recipients.buybacks_vault, futarchy.buyback_auction.recipients.treasury),
+        ]
+    };
+    assert_eq!(lanes(&futarchy), [(treasury, treasury), (buybacks_vault, buybacks_vault)]);
+
+    let new_treasury = key();
+    futarchy.set_lane_treasury(ProtocolAuctionLane::Fee, new_treasury);
+    assert_eq!(lanes(&futarchy), [(new_treasury, new_treasury), (buybacks_vault, buybacks_vault)]);
+    futarchy.validate().unwrap();
+
+    let new_vault = key();
+    futarchy.set_lane_treasury(ProtocolAuctionLane::Buyback, new_vault);
+    assert_eq!(lanes(&futarchy), [(new_treasury, new_treasury), (new_vault, new_vault)]);
+    futarchy.validate().unwrap();
+
+    for lane in [ProtocolAuctionLane::Fee, ProtocolAuctionLane::Buyback] {
+        let mut drifted = futarchy.clone();
+        drifted.auction_config_mut(lane).recipients.treasury = key();
+        assert_eq!(drifted.validate().unwrap_err(), error!(ErrorCode::InvalidRecipient));
+    }
+    let mut drifted = futarchy.clone();
+    drifted.recipients.buybacks_vault = key();
+    assert_eq!(drifted.validate().unwrap_err(), error!(ErrorCode::InvalidRecipient));
+}
+
+/// DUSK-104: settlement refuses a bidder among the paid owners; a recipient
+/// without a share is not paid and may bid.
+#[test]
+fn auction_paid_owners_skip_recipients_without_a_share() {
+    let (treasury, staking_vault) = (Pubkey::new_unique(), Pubkey::new_unique());
+    let mut recipients = ProtocolAuctionRecipients::treasury_only(treasury, staking_vault);
+    assert_eq!(recipients.paid_owners().collect::<Vec<_>>(), vec![treasury]);
+    recipients.treasury_bps = 7_000;
+    recipients.staking_vault_bps = 3_000;
+    assert_eq!(recipients.paid_owners().collect::<Vec<_>>(), vec![treasury, staking_vault]);
+}
+
+/// DUSK-113: fees sent to a token account the default key owns can never move
+/// again, so every paid revenue recipient must be a real key.
+#[test]
+fn revenue_recipients_reject_the_default_key() {
+    let key = Pubkey::new_unique;
+    let initialize = |treasury, buybacks_vault, team_treasury| {
+        FutarchyAuthority::initialize(
+            key(),
+            None,
+            None,
+            0,
+            treasury,
+            buybacks_vault,
+            team_treasury,
+            key(),
+            key(),
+            key(),
+            1,
+        )
+    };
+    for (treasury, buybacks_vault, team_treasury) in [
+        (Pubkey::default(), key(), key()),
+        (key(), Pubkey::default(), key()),
+        (key(), key(), Pubkey::default()),
+    ] {
+        assert_eq!(
+            initialize(treasury, buybacks_vault, team_treasury).unwrap_err(),
+            error!(ErrorCode::InvalidRecipient)
+        );
+    }
+    initialize(key(), key(), key()).unwrap();
+
+    // An auction recipient with a share must be a real key; an unpaid one may
+    // stay unset.
+    let mut auction = ProtocolAuctionConfig::initialize(key(), key(), Pubkey::default()).unwrap();
+    auction.recipients.treasury_bps = BPS_DENOMINATOR - 1;
+    auction.recipients.staking_vault_bps = 1;
+    assert_eq!(auction.validate().unwrap_err(), error!(ErrorCode::InvalidRecipient));
+    auction.recipients.staking_vault = key();
+    auction.validate().unwrap();
+    auction.recipients.treasury = Pubkey::default();
+    assert_eq!(auction.validate().unwrap_err(), error!(ErrorCode::InvalidRecipient));
 }

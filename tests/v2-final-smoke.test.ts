@@ -411,16 +411,17 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
   async function seedFutarchyAuthority(treasury = Keypair.generate().publicKey) {
     const [authority, bump] = deriveFutarchyAuthorityAddress();
     futarchyAuthority = authority;
-    const auctionRecipients = {
-      treasury: payer.publicKey,
-      staking_vault: payer.publicKey,
-      treasury_bps: 10_000,
-      staking_vault_bps: 0,
-    };
-    const auctionConfig = {
+    // Each lane's treasury is its revenue wallet (DUSK-101): the fee lane pays
+    // the futarchy treasury and the buyback lane pays the buybacks vault.
+    const auctionConfig = (laneTreasury: PublicKey) => ({
       accepted_mint: NATIVE_MINT,
-      recipients: auctionRecipients,
-    };
+      recipients: {
+        treasury: laneTreasury,
+        staking_vault: payer.publicKey,
+        treasury_bps: 10_000,
+        staking_vault_bps: 0,
+      },
+    });
     const data = await accountCoder.encode("FutarchyAuthority", {
       version: 1,
       authority: payer.publicKey,
@@ -434,17 +435,12 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         interest_bps: 0,
       },
       max_referral_interest_share_bps: 5_000,
-      revenue_distribution: {
-        futarchy_treasury_bps: 0,
-        buybacks_vault_bps: 0,
-        team_treasury_bps: 10_000,
-      },
       protocol_auction_split: {
         fee_auction_bps: 10_000,
         buyback_auction_bps: 0,
       },
-      fee_auction: auctionConfig,
-      buyback_auction: auctionConfig,
+      fee_auction: auctionConfig(treasury),
+      buyback_auction: auctionConfig(payer.publicKey),
       global_reduce_only: false,
       bump,
     });
@@ -1774,7 +1770,6 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         swapBps: null,
         interestBps,
         maxReferralInterestShareBps,
-        revenueDistribution: null,
         protocolAuctionSplit: null,
       })
       .accounts({
@@ -2241,18 +2236,17 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         rentEpoch: 0,
       });
 
+      const futarchyTreasury = Keypair.generate().publicKey;
+      const buybacksVault = Keypair.generate().publicKey;
       const tx = await isolatedProgram.methods
         .initFutarchyAuthority({
           authority: isolatedPayer.publicKey,
           swapBps,
           interestBps,
           maxReferralInterestShareBps: 2_500,
-          futarchyTreasury: isolatedPayer.publicKey,
-          futarchyTreasuryBps: 5_000,
-          buybacksVault: isolatedPayer.publicKey,
-          buybacksVaultBps: 2_000,
+          futarchyTreasury,
+          buybacksVault,
           teamTreasury: isolatedPayer.publicKey,
-          teamTreasuryBps: 3_000,
           stakingVault: isolatedPayer.publicKey,
           feeAuctionAcceptedMint: NATIVE_MINT,
           buybackAuctionAcceptedMint: NATIVE_MINT,
@@ -2276,16 +2270,17 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       expect(authority.authority.toString()).to.equal(isolatedPayer.publicKey.toString());
       expect(authority.revenue_share.swap_bps).to.equal(swapBps ?? DEFAULT_PROTOCOL_REVENUE_SHARE_BPS);
       expect(authority.revenue_share.interest_bps).to.equal(interestBps ?? DEFAULT_PROTOCOL_REVENUE_SHARE_BPS);
-      expect(authority.revenue_distribution.futarchy_treasury_bps).to.equal(5_000);
-      expect(authority.revenue_distribution.buybacks_vault_bps).to.equal(2_000);
-      expect(authority.revenue_distribution.team_treasury_bps).to.equal(3_000);
+      // DUSK-101: each auction lane pays its v1 revenue wallet in full.
+      expect(authority.fee_auction.recipients.treasury.toString()).to.equal(futarchyTreasury.toString());
+      expect(authority.buyback_auction.recipients.treasury.toString()).to.equal(buybacksVault.toString());
+      expect(authority.fee_auction.recipients.treasury_bps).to.equal(10_000);
+      expect(authority.buyback_auction.recipients.treasury_bps).to.equal(10_000);
 
       const update = await isolatedProgram.methods
         .updateProtocolRevenue({
           swapBps: 1_500,
           interestBps: 0,
           maxReferralInterestShareBps: null,
-          revenueDistribution: null,
           protocolAuctionSplit: null,
         })
         .accounts({
@@ -6683,11 +6678,6 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         swapBps: 10_000,
         interestBps: 250,
         maxReferralInterestShareBps: null,
-        revenueDistribution: {
-          futarchyTreasuryBps: 0,
-          buybacksVaultBps: 0,
-          teamTreasuryBps: 10_000,
-        },
         protocolAuctionSplit: null,
       })
       .accounts({
@@ -6711,10 +6701,20 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         authoritySigner: payer.publicKey,
         futarchyAuthority,
         systemProgram: SystemProgram.programId,
+        eventAuthority: eventAuthority(),
+        program: DUSK_PROGRAM_ID,
       })
       .transaction();
     await connection.sendTransaction(updateRecipientsTx, [payer]);
     trackV2Instruction("updateRevenueRecipients", this.test?.title);
+    // DUSK-101: both rerouted lanes report their new treasury.
+    const reroutes = cpiEvents(updateRecipientsTx)
+      .filter((event) => event.name === "protocolAuctionRecipientsUpdated")
+      .map((event) => [event.data.lane, event.data.treasury.toString()]);
+    expect(reroutes).to.deep.equal([
+      [0, futarchyTreasury.toString()],
+      [1, buybacksVault.toString()],
+    ]);
 
     const updateAuthorityTx = await program.methods
       .updateFutarchyAuthority({
@@ -6744,6 +6744,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(authority.recipients.team_treasury.toString()).to.equal(
       replacementTeamTreasury.toString()
     );
+    expect(authority.fee_auction.recipients.treasury.toString()).to.equal(futarchyTreasury.toString());
+    expect(authority.buyback_auction.recipients.treasury.toString()).to.equal(buybacksVault.toString());
 
     await resetFutarchyDefaults();
   });
@@ -6901,7 +6903,6 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         swapBps: 10_000,
         interestBps: 0,
         maxReferralInterestShareBps: null,
-        revenueDistribution: null,
         protocolAuctionSplit: null,
       })
       .accounts({
@@ -6929,6 +6930,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         soldRatePerDay: configured.sold_rate_per_day,
         lastUpdateSlot: configured.last_update_slot,
         streamRemainder: configured.stream_remainder,
+        stakingRemainderBps: configured.staking_remainder_bps,
       },
       soldNetAmount: 3n, currentSlot: svm.getClock().slot,
     });
@@ -6977,6 +6979,43 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(String(rejectedError)).to.include("InsufficientAuctionPayment");
     expect(Buffer.from(svm.getAccount(fixture.market)!.data)).to.deep.equal(failureSnapshot);
     expect((await getAccount(connection as any, treasuryAccounts.quoteAccount)).amount).to.equal(0n);
+    // A paid recipient cannot bid, even with one account in both roles, where
+    // the transfer would move nothing (DUSK-104).
+    const setFeeTreasury = (owner: PublicKey) => program.methods.updateProtocolAuctionRecipients({
+      lane: { fee: {} }, treasury: owner, stakingVault: null, treasuryBps: null, stakingVaultBps: null,
+    }).accounts({
+      authoritySigner: payer.publicKey, futarchyAuthority, systemProgram: SystemProgram.programId,
+      eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+    }).transaction();
+    await connection.sendTransaction(await setFeeTreasury(payer.publicKey), [payer]);
+    const selfPaid = await program.methods.settleProtocolAuction({
+      lane: { fee: {} }, source: { swap: {} },
+      soldAmount: new BN(3), maxPaymentAmount: new BN(1_000),
+    }).accounts({
+      bidder: payer.publicKey, market: fixture.market, futarchyAuthority,
+      soldMint: fixture.baseMint, acceptedMint: fixture.quoteMint,
+      soldVault: fixture.baseReserveVault, bidderPaymentAccount: fixture.ownerQuoteAccount,
+      bidderReceiveAccount: fixture.ownerBaseAccount,
+      treasuryPaymentAccount: fixture.ownerQuoteAccount,
+      stakingVaultPaymentAccount: stakingAccounts.quoteAccount,
+      tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
+      eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+    }).transaction();
+    let selfPaidError: unknown;
+    try { await connection.sendTransaction(selfPaid, [payer]); } catch (error) { selfPaidError = error; }
+    expect(String(selfPaidError)).to.include("InvalidRecipient");
+    expect(Buffer.from(svm.getAccount(fixture.market)!.data)).to.deep.equal(failureSnapshot);
+    // DUSK-101: the futarchy treasury is the fee lane's treasury, so setting
+    // it through the revenue-recipient path reroutes settlement too.
+    const restoreTreasury = await program.methods.updateRevenueRecipients({
+      futarchyTreasury: treasury, buybacksVault: null, teamTreasury: null,
+    }).accounts({
+      authoritySigner: payer.publicKey, futarchyAuthority, systemProgram: SystemProgram.programId,
+      eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+    }).transaction();
+    await connection.sendTransaction(restoreTreasury, [payer]);
+    const rerouted = accountCoder.decode("FutarchyAuthority", Buffer.from(svm.getAccount(futarchyAuthority)!.data)) as any;
+    expect(rerouted.fee_auction.recipients.treasury.toString()).to.equal(treasury.toString());
     await connection.sendTransaction(settleTx, [payer]);
     trackV2Instruction("settleProtocolAuction", this.test?.title);
 
@@ -7023,7 +7062,6 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         swapBps: 0,
         interestBps: 10_000,
         maxReferralInterestShareBps: null,
-        revenueDistribution: null,
         protocolAuctionSplit: null,
       })
       .accounts({
@@ -9207,7 +9245,6 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         swapBps: null,
         interestBps: null,
         maxReferralInterestShareBps: 10_001,
-        revenueDistribution: null,
         protocolAuctionSplit: null,
       })
       .accounts({

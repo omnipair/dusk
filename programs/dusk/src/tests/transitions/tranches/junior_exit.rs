@@ -185,9 +185,9 @@ fn verified_restriction_preserves_only_unused_exercise_time() {
 
 #[test]
 fn wiped_generation_keeps_queued_receipts_until_it_is_archived() {
-    // A later generation's first entry locks the permanent minimum, and
-    // requests below 200 receipts pay no seed fee, so one holder can queue
-    // every non-permanent receipt.
+    // A later generation's first entry locks the permanent minimum, and the
+    // request's one-receipt fee joins it, so one holder can queue every other
+    // receipt (DUSK-007, DUSK-106).
     let (_, config) = setup();
     let mut capital = TrancheCapital {
         generation: 1,
@@ -195,7 +195,8 @@ fn wiped_generation_keeps_queued_receipts_until_it_is_archived() {
     };
     assert_eq!(capital.enter(1_100, 500_000).unwrap(), 100);
     let mut ticket = JuniorExitTicket::default();
-    assert_eq!(ticket.request(&mut capital, &config, 100, 0).unwrap(), 0);
+    assert_eq!(ticket.request(&mut capital, &config, 100, 0).unwrap(), 1);
+    assert_eq!(capital.permanent_receipts, 1_001);
     assert_eq!(capital.queued_receipts, capital.junior_receipt_supply - capital.permanent_receipts);
     let mut total = 500_000;
     assert!(capital.absorb_loss(500_000, 50_000, &mut total).unwrap().junior_wiped);
@@ -207,4 +208,23 @@ fn wiped_generation_keeps_queued_receipts_until_it_is_archived() {
     assert_eq!(capital, before);
     assert_eq!(capital.retire_wiped_generation().unwrap().junior_receipt_supply, 1_100);
     assert_eq!(capital.generation, 2);
+}
+
+/// DUSK-106: the fee rounds up per request, so splitting an exit into
+/// smaller requests never lowers its total fee. Only a one-receipt request
+/// is free: its last receipt is never taken, so every holder can still exit.
+#[test]
+fn splitting_an_exit_never_lowers_its_total_fee() {
+    let fee = |receipts: u64| {
+        let (mut capital, config) = setup();
+        JuniorExitTicket::default().request(&mut capital, &config, receipts, 0).unwrap()
+    };
+    // The reported split: a 199-receipt request used to pay nothing.
+    assert_eq!([fee(199), fee(200), fee(201), fee(10_000)], [1, 1, 2, 50]);
+    for a in (2..=1_000).step_by(7) {
+        for b in (2..=1_000).step_by(11) {
+            assert!(fee(a) + fee(b) >= fee(a + b), "a={a}, b={b}");
+        }
+    }
+    assert_eq!([fee(1), fee(2)], [0, 1]);
 }

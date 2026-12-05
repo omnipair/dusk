@@ -3999,14 +3999,6 @@
             "type": "u16"
           },
           {
-            "name": "revenue_distribution",
-            "type": {
-              "defined": {
-                "name": "RevenueDistribution"
-              }
-            }
-          },
-          {
             "name": "protocol_auction_split",
             "type": {
               "defined": {
@@ -5847,6 +5839,14 @@
               "Fractional streamed atoms, with a denominator of nominal slots per day."
             ],
             "type": "u64"
+          },
+          {
+            "name": "staking_remainder_bps",
+            "docs": [
+              "Fractional staking-vault share of past payments, in basis points of one",
+              "accepted-token atom, paid with the next settlement (DUSK-110)."
+            ],
+            "type": "u16"
           }
         ]
       }
@@ -6038,44 +6038,34 @@
       }
     },
     {
-      "name": "RevenueDistribution",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "futarchy_treasury_bps",
-            "type": "u16"
-          },
-          {
-            "name": "buybacks_vault_bps",
-            "type": "u16"
-          },
-          {
-            "name": "team_treasury_bps",
-            "type": "u16"
-          }
-        ]
-      }
-    },
-    {
       "name": "RevenueRecipients",
       "docs": [
-        "Revenue recipient wallet addresses. Recipient token accounts are derived or",
-        "validated against these owners when protocol fees are claimed."
+        "Protocol revenue wallets, as in v1. Each auction lane pays its wallet as",
+        "the lane treasury (DUSK-101). Recipient token accounts are validated",
+        "against these owners."
       ],
       "type": {
         "kind": "struct",
         "fields": [
           {
             "name": "futarchy_treasury",
+            "docs": [
+              "Treasury of the fee auction lane; also receives delegated leverage-close fees."
+            ],
             "type": "pubkey"
           },
           {
             "name": "buybacks_vault",
+            "docs": [
+              "Treasury of the buyback auction lane."
+            ],
             "type": "pubkey"
           },
           {
             "name": "team_treasury",
+            "docs": [
+              "Receives the market creation fee."
+            ],
             "type": "pubkey"
           }
         ]

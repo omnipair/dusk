@@ -4005,14 +4005,6 @@ export type LeverageDelegate = {
             "type": "u16"
           },
           {
-            "name": "revenueDistribution",
-            "type": {
-              "defined": {
-                "name": "revenueDistribution"
-              }
-            }
-          },
-          {
             "name": "protocolAuctionSplit",
             "type": {
               "defined": {
@@ -5853,6 +5845,14 @@ export type LeverageDelegate = {
               "Fractional streamed atoms, with a denominator of nominal slots per day."
             ],
             "type": "u64"
+          },
+          {
+            "name": "stakingRemainderBps",
+            "docs": [
+              "Fractional staking-vault share of past payments, in basis points of one",
+              "accepted-token atom, paid with the next settlement (DUSK-110)."
+            ],
+            "type": "u16"
           }
         ]
       }
@@ -6044,44 +6044,34 @@ export type LeverageDelegate = {
       }
     },
     {
-      "name": "revenueDistribution",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "futarchyTreasuryBps",
-            "type": "u16"
-          },
-          {
-            "name": "buybacksVaultBps",
-            "type": "u16"
-          },
-          {
-            "name": "teamTreasuryBps",
-            "type": "u16"
-          }
-        ]
-      }
-    },
-    {
       "name": "revenueRecipients",
       "docs": [
-        "Revenue recipient wallet addresses. Recipient token accounts are derived or",
-        "validated against these owners when protocol fees are claimed."
+        "Protocol revenue wallets, as in v1. Each auction lane pays its wallet as",
+        "the lane treasury (DUSK-101). Recipient token accounts are validated",
+        "against these owners."
       ],
       "type": {
         "kind": "struct",
         "fields": [
           {
             "name": "futarchyTreasury",
+            "docs": [
+              "Treasury of the fee auction lane; also receives delegated leverage-close fees."
+            ],
             "type": "pubkey"
           },
           {
             "name": "buybacksVault",
+            "docs": [
+              "Treasury of the buyback auction lane."
+            ],
             "type": "pubkey"
           },
           {
             "name": "teamTreasury",
+            "docs": [
+              "Receives the market creation fee."
+            ],
             "type": "pubkey"
           }
         ]

@@ -341,6 +341,29 @@ and custody are debited gross. Accepted payment mints must be fee-free. The SDK
 exports `quoteProtocolAuction` for exact integer payment quotes; callers still
 need to check actual inventory and supply a `maxPaymentAmount` limit.
 
+Each lane pays a v1 revenue wallet as its treasury: the fee lane pays the
+futarchy treasury and the buyback lane pays the buybacks vault.
+`update_revenue_recipients` and `update_protocol_auction_recipients` set the
+wallet and its lane's treasury together, and every lane reroute emits
+`ProtocolAuctionRecipientsUpdated`. A lane's `treasury_bps` and
+`staking_vault_bps` split each payment between that wallet and the staking
+vault. There is no percentage split across the three wallets: v1's revenue
+distribution is removed (DUSK-101), and the team treasury receives the market
+creation fee.
+
+The staking share of each payment rounds down, and the curve carries the
+fraction (`staking_remainder_bps`) into the next settlement, so splitting a
+purchase never moves staking proceeds to the treasury (DUSK-110). The carry is
+worth under one atom: a change to `staking_vault_bps` keeps it, and
+reconfiguring the curve clears it. Pass the curve's `stakingRemainderBps` to
+`quoteProtocolAuction` for the exact split; the payment amount does not depend
+on it.
+
+A recipient with a nonzero share of the payment cannot bid on its lane, since
+part or all of its payment would go to itself. Revenue recipients cannot be the
+default key: it can never sign a token transfer, so fees sent there would be
+locked. A staking vault with a zero share may stay unset.
+
 ## Integrator Notes
 
 Dusk is a standalone program and should be integrated through its own IDL, program ID, and market account model:

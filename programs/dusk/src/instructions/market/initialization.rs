@@ -239,6 +239,7 @@ impl<'info> InitializeMarket<'info> {
         )?;
         require_supported_asset_mint(&self.base_mint)?;
         require_supported_asset_mint(&self.quote_mint)?;
+        Market::validate_amount_scale(self.base_mint.decimals, self.quote_mint.decimals)?;
         require!(
             args.params_hash == args.params_hash_for(&self.payer.key())?,
             ErrorCode::InvalidParamsHash

@@ -10519,6 +10519,38 @@ export type Dusk = {
               }
             ]
           }
+        },
+        {
+          "name": "eventAuthority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  95,
+                  95,
+                  101,
+                  118,
+                  101,
+                  110,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "program"
         }
       ],
       "args": [
@@ -12631,7 +12663,7 @@ export type Dusk = {
     {
       "code": 6079,
       "name": "unsupportedAssetDecimals",
-      "msg": "Asset mint decimals exceed Dusk's 9-decimal AMM precision"
+      "msg": "Asset mint decimals are too far apart for one market amount scale"
     },
     {
       "code": 6080,
@@ -13769,21 +13801,22 @@ export type Dusk = {
             "docs": [
               "Split of the interest recognized by this accrual: protocol share",
               "(paid only), operator and LP credits, and hLP vault public interest",
-              "netted against its funding debt."
+              "netted against its funding debt. Exact `u128` totals: one accrual can",
+              "recognize more than `u64::MAX` atoms."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "operatorCredit",
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "lpCredit",
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "vaultNetted",
-            "type": "u64"
+            "type": "u128"
           }
         ]
       }
@@ -15793,14 +15826,6 @@ export type Dusk = {
             "type": "u16"
           },
           {
-            "name": "revenueDistribution",
-            "type": {
-              "defined": {
-                "name": "revenueDistribution"
-              }
-            }
-          },
-          {
             "name": "protocolAuctionSplit",
             "type": {
               "defined": {
@@ -16568,8 +16593,9 @@ export type Dusk = {
           {
             "name": "interestPaid",
             "docs": [
-              "Borrowed-asset funding interest credited to srLP after caller bounty and",
-              "transfer fees."
+              "Borrowed-asset funding interest the waterfall recovered, gross, as in",
+              "`BorrowInterestPaid.interest_paid`. The caller bounty is not deducted:",
+              "the waterfall pays it from pool cash and counts it in `socialized_loss`."
             ],
             "type": "u64"
           },
@@ -16868,27 +16894,21 @@ export type Dusk = {
           },
           {
             "name": "futarchyTreasury",
+            "docs": [
+              "Also the fee auction lane's treasury."
+            ],
             "type": "pubkey"
-          },
-          {
-            "name": "futarchyTreasuryBps",
-            "type": "u16"
           },
           {
             "name": "buybacksVault",
+            "docs": [
+              "Also the buyback auction lane's treasury."
+            ],
             "type": "pubkey"
-          },
-          {
-            "name": "buybacksVaultBps",
-            "type": "u16"
           },
           {
             "name": "teamTreasury",
             "type": "pubkey"
-          },
-          {
-            "name": "teamTreasuryBps",
-            "type": "u16"
           },
           {
             "name": "stakingVault",
@@ -21198,6 +21218,14 @@ export type Dusk = {
               "Fractional streamed atoms, with a denominator of nominal slots per day."
             ],
             "type": "u64"
+          },
+          {
+            "name": "stakingRemainderBps",
+            "docs": [
+              "Fractional staking-vault share of past payments, in basis points of one",
+              "accepted-token atom, paid with the next settlement (DUSK-110)."
+            ],
+            "type": "u16"
           }
         ]
       }
@@ -21719,44 +21747,34 @@ export type Dusk = {
       }
     },
     {
-      "name": "revenueDistribution",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "futarchyTreasuryBps",
-            "type": "u16"
-          },
-          {
-            "name": "buybacksVaultBps",
-            "type": "u16"
-          },
-          {
-            "name": "teamTreasuryBps",
-            "type": "u16"
-          }
-        ]
-      }
-    },
-    {
       "name": "revenueRecipients",
       "docs": [
-        "Revenue recipient wallet addresses. Recipient token accounts are derived or",
-        "validated against these owners when protocol fees are claimed."
+        "Protocol revenue wallets, as in v1. Each auction lane pays its wallet as",
+        "the lane treasury (DUSK-101). Recipient token accounts are validated",
+        "against these owners."
       ],
       "type": {
         "kind": "struct",
         "fields": [
           {
             "name": "futarchyTreasury",
+            "docs": [
+              "Treasury of the fee auction lane; also receives delegated leverage-close fees."
+            ],
             "type": "pubkey"
           },
           {
             "name": "buybacksVault",
+            "docs": [
+              "Treasury of the buyback auction lane."
+            ],
             "type": "pubkey"
           },
           {
             "name": "teamTreasury",
+            "docs": [
+              "Receives the market creation fee."
+            ],
             "type": "pubkey"
           }
         ]
@@ -22939,6 +22957,10 @@ export type Dusk = {
           },
           {
             "name": "treasury",
+            "docs": [
+              "Also sets the lane's revenue wallet: the futarchy treasury for the fee",
+              "lane, the buybacks vault for the buyback lane."
+            ],
             "type": {
               "option": "pubkey"
             }
@@ -22988,16 +23010,6 @@ export type Dusk = {
             }
           },
           {
-            "name": "revenueDistribution",
-            "type": {
-              "option": {
-                "defined": {
-                  "name": "revenueDistribution"
-                }
-              }
-            }
-          },
-          {
             "name": "protocolAuctionSplit",
             "type": {
               "option": {
@@ -23017,12 +23029,18 @@ export type Dusk = {
         "fields": [
           {
             "name": "futarchyTreasury",
+            "docs": [
+              "Also the fee auction lane's treasury."
+            ],
             "type": {
               "option": "pubkey"
             }
           },
           {
             "name": "buybacksVault",
+            "docs": [
+              "Also the buyback auction lane's treasury."
+            ],
             "type": {
               "option": "pubkey"
             }

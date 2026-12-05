@@ -376,7 +376,7 @@ if (successorBinaryFile) {
     { pubkey: authority, isWritable: true, isSigner: true }, { pubkey: key(fRow.address), isWritable: true, isSigner: false },
     { pubkey: eventAuthority, isWritable: false, isSigner: false }, { pubkey: program, isWritable: false, isSigner: false },
   ], data: successorCoder.instruction.encode('update_protocol_revenue', { args: { swap_bps: null, interest_bps: null,
-    max_referral_interest_share_bps: null, revenue_distribution: null, protocol_auction_split: null } }) })], 'successor preserves existing futarchy configuration and authority');
+    max_referral_interest_share_bps: null, protocol_auction_split: null } }) })], 'successor preserves existing futarchy configuration and authority');
   assert.deepEqual(Buffer.from(svm.getAccount(key(fRow.address)).data), before);
   const delegateBinary = readFileSync(delegateBinaryFile), delegateIdl = JSON.parse(readFileSync(delegateIdlFile));
   const delegateCoder = new BorshCoder(delegateIdl), orderKey = key(scope.preservedOwnerOrderRentClaim.address);

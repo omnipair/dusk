@@ -15,6 +15,16 @@ pub const NAD_DECIMALS: u8 = 9;
 #[constant]
 pub const MIN_AMOUNT_DECIMALS: u8 = 12;
 const _: () = assert!(MIN_AMOUNT_DECIMALS >= NAD_DECIMALS);
+/// Most decimals a market's amount scale may exceed its lower-precision mint
+/// by. `u64::MAX * 10^19` fits a u128, so every token amount of either mint
+/// is exact at that scale. Wider gaps leave only a narrow band of usable
+/// deposit sizes, and from 29 no first deposit can seed the market
+/// (DUSK-102). Each mint's own decimals are not capped.
+pub const MAX_AMOUNT_SCALE_GAP: u8 = 19;
+const _: () = assert!(MIN_AMOUNT_DECIMALS <= MAX_AMOUNT_SCALE_GAP);
+const _: () = assert!((u64::MAX as u128)
+    .checked_mul(10_u128.pow(MAX_AMOUNT_SCALE_GAP as u32))
+    .is_some());
 /// Fee/yield growth indexes use a full unsigned share-width fractional scale.
 /// Because LP supply is `u64`, every distributor remainder is strictly below
 /// one raw token atom: `remainder < supply < 2^64`.
