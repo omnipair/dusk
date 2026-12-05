@@ -188,10 +188,7 @@ impl Market {
             collateral_fee,
             risk: &risk,
             existing_total_debt_nad: self.total_fixed_debt_nad(debt_asset)?,
-            current_aggregate_contribution: match debt_asset {
-                MarketAsset::Base => self.debt.global_health_quote_contribution_for_base_debt,
-                MarketAsset::Quote => self.debt.global_health_base_contribution_for_quote_debt,
-            },
+            current_aggregate_contribution: self.debt.global_health_contribution(debt_asset),
         };
         let max_debt_by_health = {
             let current_health = self.market_health_from_risk_with_fees(&risk, fees)?;
@@ -220,8 +217,7 @@ impl Market {
         };
         let max_debt = max_debt_by_health.min(max_debt_by_cash).min(max_debt_by_daily_limit);
         let projected_debt_amount = projected_borrow_amount.unwrap_or(max_debt);
-        let (projected_terms, projected_global_health_contribution, projected_debt) =
-            context.terms(projected_debt_amount)?;
+        let (projected_terms, projected_contribution, projected_debt) = context.terms(projected_debt_amount)?;
         let projected_debt_nad = self.normalize_amount(projected_debt, debt_side.asset_decimals)?;
         let projected_health_bps = if projected_debt_nad == 0 {
             u64::MAX
@@ -254,7 +250,7 @@ impl Market {
             projected_debt_amount,
             projected_health_bps,
             projected_terms,
-            projected_global_health_contribution,
+            projected_global_health_contribution: projected_contribution.collateral,
             liquidation_debt_per_collateral_price_nad,
         })
     }
@@ -274,7 +270,7 @@ impl Market {
         // Liquidation executes against the collateral a transfer can deliver
         // under the mint's current fee, so the preview values the same amount.
         let collateral_exit_credit = collateral_fee.unwind_credit(collateral_amount)?;
-        let global_health_contribution = borrow_position.global_health_contribution(debt_asset);
+        let global_health_contribution = borrow_position.global_health_contribution(debt_asset).collateral;
         let liquidation_cf_bps = borrow_position.liquidation_cf_bps(debt_asset);
         let risk = self.current_risk()?;
         let collateral_value_nad = self.collateral_value_nad(collateral_asset, collateral_exit_credit, &risk)?;
@@ -349,11 +345,11 @@ pub(crate) struct NewPositionPreviewContext<'a> {
     pub(crate) collateral_fee: LeverageCollateralFee,
     pub(crate) risk: &'a Risk,
     pub(crate) existing_total_debt_nad: u128,
-    pub(crate) current_aggregate_contribution: u64,
+    pub(crate) current_aggregate_contribution: HealthContribution,
 }
 
 impl NewPositionPreviewContext<'_> {
-    pub(crate) fn terms(&self, projected_debt_amount: u64) -> Result<(DynamicBorrowTerms, u64, u128)> {
+    pub(crate) fn terms(&self, projected_debt_amount: u64) -> Result<(DynamicBorrowTerms, HealthContribution, u128)> {
         let debt_decimals = self.market.side(self.debt_asset).asset_decimals;
         let debt_index = self.market.debt.borrow_index(self.debt_asset);
         let debt_shares = if projected_debt_amount == 0 {
@@ -381,10 +377,9 @@ impl NewPositionPreviewContext<'_> {
         )?;
         let projected_aggregate = fee_discounted_contribution(
             self.current_aggregate_contribution
-                .checked_add(contribution)
-                .ok_or(ErrorCode::MarketMathOverflow)?,
+                .replacing(HealthContribution::default(), contribution)?,
             self.collateral_fee.haircut_bps(),
-        );
+        )?;
         let terms = self.market.dynamic_borrow_terms(
             self.debt_asset,
             self.collateral_fee.unwind_credit(self.collateral_amount)?,
@@ -454,7 +449,7 @@ impl ExistingPositionCapacityContext<'_> {
                 target_contribution,
             )?,
             self.aggregate_haircut_bps,
-        );
+        )?;
         let projected_total_debt_nad = self
             .market
             .normalize_amount(projected_total_debt, self.market.side(self.debt_asset).asset_decimals)?;

@@ -750,9 +750,10 @@ fn withdrawal_floor_uses_fee_discounted_collateral() {
     market.debt.fixed_base_principal = 100_000_000_000;
     market.config.global_health_contribution_cap_bps = 30_000;
     let contribution = 150_000_000_000;
-    market.debt.global_health_quote_contribution_for_base_debt = contribution;
+    market.set_global_health_contribution_at_current_price(MarketAsset::Base, contribution);
     let position = BorrowPosition {
         global_health_quote_contribution_for_base_debt: contribution,
+        global_health_quote_value_for_base_debt_nad: market.debt.global_health_quote_value_for_base_debt_nad,
         auction_debt_asset: u8::MAX,
         ..BorrowPosition::default()
     };
@@ -769,7 +770,15 @@ fn withdrawal_floor_uses_fee_discounted_collateral() {
     market.config.borrow_market_health_floor_bps = u16::try_from(discounted).unwrap();
     // Withdrawing 1% of the contribution keeps gross health above the floor
     // but takes fee-adjusted health below it.
-    let target = contribution - contribution / 100;
+    let target = market
+        .debt_capped_global_health_contribution(
+            MarketAsset::Base,
+            market.debt.fixed_base_debt().unwrap(),
+            contribution - contribution / 100,
+            &market.risk,
+        )
+        .unwrap();
+    assert_eq!(target.collateral, contribution - contribution / 100);
     let risk = market.risk;
     assert!(market
         .withdrawal_keeps_health_floor(&position, MarketAsset::Base, target, &risk, LeverageCollateralFee::default())

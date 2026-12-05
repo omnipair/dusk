@@ -14,7 +14,9 @@ use crate::{
     constants::*,
     errors::ErrorCode,
     math::*,
-    state::{BorrowPosition, CollateralReceipt, DailyBorrowBucket, Debt, Market, MarketAsset, Risk},
+    state::{
+        BorrowPosition, CollateralReceipt, DailyBorrowBucket, Debt, HealthContribution, Market, MarketAsset, Risk,
+    },
     transitions::{
         amm::{ConcentratedCurveDirection, ConcentratedCurveGeometry, ConcentratedCurvePoint},
         LeverageCollateralFee,
@@ -38,10 +40,18 @@ fn saturating_raw_atoms(market: &Market, amount: u128, asset_decimals: u8) -> Re
 
 /// Stored health contributions are gross collateral units. A mint fee turns
 /// them into less exit value, so every read that underwrites debt discounts
-/// the aggregate by the current (and any scheduled) fee rate.
-pub(crate) fn fee_discounted_contribution(contribution: u64, haircut_bps: u16) -> u64 {
-    let retained_bps = BPS_DENOMINATOR.saturating_sub(haircut_bps.min(BPS_DENOMINATOR));
-    ((contribution as u128) * (retained_bps as u128) / (BPS_DENOMINATOR as u128)) as u64
+/// the aggregate, and its recorded value, by the current (and any scheduled)
+/// fee rate.
+pub(crate) fn fee_discounted_contribution(
+    contribution: HealthContribution,
+    haircut_bps: u16,
+) -> Result<HealthContribution> {
+    let retained_bps = BPS_DENOMINATOR.saturating_sub(haircut_bps.min(BPS_DENOMINATOR)) as u128;
+    Ok(HealthContribution {
+        collateral: ((contribution.collateral as u128) * retained_bps / (BPS_DENOMINATOR as u128)) as u64,
+        // Full width, since the value may exceed u128 / BPS.
+        value_nad: mul_div_u128(contribution.value_nad, retained_bps, BPS_DENOMINATOR as u128)?,
+    })
 }
 
 /// Mint fees are external to Market state and can change without a Dusk
@@ -76,14 +86,14 @@ pub(crate) struct PositionBorrowProjection {
     pub debt_shares: u128,
     pub aggregate_debt_increase: u64,
     pub projected_position_debt: u128,
-    pub target_contribution: u64,
+    pub target_contribution: HealthContribution,
     pub terms: DynamicBorrowTerms,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PositionWithdrawalProjection {
     pub position_debt: u128,
-    pub target_contribution: u64,
+    pub target_contribution: HealthContribution,
     pub liquidation_cf_bps: u16,
     pub max_debt: u64,
 }
@@ -111,7 +121,7 @@ impl Market {
             let projected_aggregate = fee_discounted_contribution(
                 self.projected_aggregate_global_health_contribution(borrow_position, debt_asset, target_contribution)?,
                 collateral_fee.haircut_bps(),
-            );
+            )?;
             let terms = self.dynamic_borrow_terms(
                 debt_asset,
                 collateral_exit_credit,
@@ -216,7 +226,7 @@ impl Market {
         let projected_aggregate = fee_discounted_contribution(
             self.projected_aggregate_global_health_contribution(borrow_position, borrow_asset, target_contribution)?,
             collateral_fee.haircut_bps(),
-        );
+        )?;
         let projected_total_debt_nad =
             self.normalize_amount(projected_total_debt, self.side(borrow_asset).asset_decimals)?;
         let terms = self.dynamic_borrow_terms(
@@ -248,13 +258,13 @@ impl Market {
         let total_base_debt_nad = self.total_fixed_debt_nad(MarketAsset::Base)?;
         let total_quote_debt_nad = self.total_fixed_debt_nad(MarketAsset::Quote)?;
         let quote_contribution = fee_discounted_contribution(
-            self.debt.global_health_quote_contribution_for_base_debt,
+            self.debt.global_health_contribution(MarketAsset::Base),
             fees.quote.haircut_bps(),
-        );
+        )?;
         let base_contribution = fee_discounted_contribution(
-            self.debt.global_health_base_contribution_for_quote_debt,
+            self.debt.global_health_contribution(MarketAsset::Quote),
             fees.base.haircut_bps(),
-        );
+        )?;
         let (effective_base_debt_nad, base_debt_health_bps) = self.global_side_health(
             MarketAsset::Base,
             total_base_debt_nad,
@@ -271,8 +281,8 @@ impl Market {
         )?;
 
         Ok(MarketHealth {
-            global_health_base_contribution_for_quote_debt: base_contribution,
-            global_health_quote_contribution_for_base_debt: quote_contribution,
+            global_health_base_contribution_for_quote_debt: base_contribution.collateral,
+            global_health_quote_contribution_for_base_debt: quote_contribution.collateral,
             effective_base_debt_nad,
             effective_quote_debt_nad,
             base_debt_health_bps,
@@ -507,24 +517,13 @@ impl Market {
         &self,
         position: &BorrowPosition,
         debt_asset: MarketAsset,
-        target_contribution: u64,
+        target_contribution: HealthContribution,
         risk: &Risk,
         collateral_fee: LeverageCollateralFee,
     ) -> Result<bool> {
-        let (aggregate, current) = match debt_asset {
-            MarketAsset::Base => (
-                self.debt.global_health_quote_contribution_for_base_debt,
-                position.global_health_quote_contribution_for_base_debt,
-            ),
-            MarketAsset::Quote => (
-                self.debt.global_health_base_contribution_for_quote_debt,
-                position.global_health_base_contribution_for_quote_debt,
-            ),
-        };
-        let projected = aggregate
-            .checked_sub(current)
-            .and_then(|value| value.checked_add(target_contribution))
-            .ok_or(ErrorCode::MarketMathOverflow)?;
+        let aggregate = self.debt.global_health_contribution(debt_asset);
+        let projected =
+            self.projected_aggregate_global_health_contribution(position, debt_asset, target_contribution)?;
         // Contributions are stored in gross collateral units. Judge the floor
         // on the fee-discounted value position admission uses, so a transfer
         // fee cannot hide a crossing below the adjusted floor.
@@ -534,14 +533,14 @@ impl Market {
             debt_asset,
             total_debt,
             total_debt,
-            fee_discounted_contribution(aggregate, haircut),
+            fee_discounted_contribution(aggregate, haircut)?,
             risk,
         )?;
         let (_, after) = self.global_side_health(
             debt_asset,
             total_debt,
             total_debt,
-            fee_discounted_contribution(projected, haircut),
+            fee_discounted_contribution(projected, haircut)?,
             risk,
         )?;
         let floor = u64::from(self.config.borrow_market_health_floor_bps);
@@ -587,7 +586,7 @@ impl Market {
         collateral_amount: u64,
         existing_total_debt_nad: u128,
         projected_total_debt_nad: u128,
-        projected_aggregate_contribution: u64,
+        projected_aggregate_contribution: HealthContribution,
         risk: &Risk,
     ) -> Result<DynamicBorrowTerms> {
         let collateral_asset = debt_asset.opposite();
@@ -654,16 +653,18 @@ impl Market {
 
     /// Global health is an underwriting input, not collateral ownership. Each
     /// position contributes at most a linear collateral value equal to the
-    /// configured multiple of its own debt.
+    /// configured multiple of its own debt. The contribution records that
+    /// value with its collateral amount, so later reads can cap it again at
+    /// the price of the day (DUSK-027).
     pub(crate) fn debt_capped_global_health_contribution(
         &self,
         debt_asset: MarketAsset,
         projected_debt: u128,
         total_collateral: u64,
         risk: &Risk,
-    ) -> Result<u64> {
+    ) -> Result<HealthContribution> {
         if projected_debt == 0 || total_collateral == 0 {
-            return Ok(0);
+            return Ok(HealthContribution::default());
         }
         let collateral_asset = debt_asset.opposite();
         let debt_nad = self.normalize_amount(projected_debt, self.side(debt_asset).asset_decimals)?;
@@ -673,15 +674,24 @@ impl Market {
             .ok_or(ErrorCode::MarketMathOverflow)?;
         let price_nad = self.pessimistic_collateral_price_nad(collateral_asset, risk, true) as u128;
         if price_nad == 0 {
-            return Ok(0);
+            return Ok(HealthContribution::default());
         }
+        let collateral_decimals = self.side(collateral_asset).asset_decimals;
         // A cap beyond u128 or beyond a token account cannot bind the
         // position's own collateral, so it saturates instead of reverting the
         // deposit, repayment or withdrawal that recomputes it.
         let collateral_cap_nad = mul_div_u128(value_cap_nad, NAD as u128, price_nad).unwrap_or(u128::MAX);
-        let collateral_cap =
-            saturating_raw_atoms(self, collateral_cap_nad, self.side(collateral_asset).asset_decimals)?;
-        Ok(total_collateral.min(collateral_cap))
+        let collateral = total_collateral.min(saturating_raw_atoms(self, collateral_cap_nad, collateral_decimals)?);
+        // The floored value of floored collateral never exceeds the cap; the
+        // bound also stands in for a product too wide for u128.
+        let value_nad = mul_div_u128(
+            self.normalize_amount(collateral as u128, collateral_decimals)?,
+            price_nad,
+            NAD as u128,
+        )
+        .unwrap_or(value_cap_nad)
+        .min(value_cap_nad);
+        Ok(HealthContribution { collateral, value_nad })
     }
 
     pub(crate) fn is_position_liquidatable_with_risk_and_credit(
@@ -856,7 +866,7 @@ impl Market {
         debt_asset: MarketAsset,
         existing_total_debt_nad: u128,
         projected_total_debt_nad: u128,
-        aggregate_contribution: u64,
+        aggregate_contribution: HealthContribution,
         risk: &Risk,
     ) -> Result<(u128, u64)> {
         if projected_total_debt_nad == 0 {
@@ -882,7 +892,7 @@ impl Market {
         debt_asset: MarketAsset,
         existing_total_debt_nad: u128,
         projected_total_debt_nad: u128,
-        aggregate_contribution: u64,
+        aggregate_contribution: HealthContribution,
         risk: &Risk,
         collateral_reserve_nad: u128,
         debt_reserve_nad: u128,
@@ -924,22 +934,30 @@ impl Market {
             Err(error) => return Err(error),
         };
         let stored_contribution_nad = self.normalize_amount(
-            aggregate_contribution as u128,
+            aggregate_contribution.collateral as u128,
             self.side(collateral_asset).asset_decimals,
         )?;
         let contribution_value_cap_nad = projected_total_debt_nad
             .checked_mul(self.config.global_health_contribution_cap_bps as u128)
             .and_then(|value| value.checked_div(BPS_DENOMINATOR as u128))
             .ok_or(ErrorCode::MarketMathOverflow)?;
+        // A contribution is capped both when it is recorded and when it is
+        // consumed, so collateral appreciation cannot stale the 150% bound.
+        // At consumption the side counts no more collateral than its recorded
+        // value buys at today's price. A position capped at a lower price is
+        // then worth its cap, not its stored amount, and the unused room
+        // under other positions' caps cannot absorb the excess (DUSK-027).
+        // This undercounts a position recorded under its cap whose
+        // collateral has since gained value, until the position is next
+        // written.
+        let counted_value_nad = aggregate_contribution.value_nad.min(contribution_value_cap_nad);
         let collateral_price_nad = self.pessimistic_collateral_price_nad(collateral_asset, risk, true) as u128;
         let current_contribution_cap_nad = if collateral_price_nad == 0 {
             0
         } else {
             // A cap beyond u128 cannot bind the stored contribution below.
-            mul_div_u128(contribution_value_cap_nad, NAD as u128, collateral_price_nad).unwrap_or(u128::MAX)
+            mul_div_u128(counted_value_nad, NAD as u128, collateral_price_nad).unwrap_or(u128::MAX)
         };
-        // A contribution is capped both when it is recorded and when it is
-        // consumed, so collateral appreciation cannot stale the 150% bound.
         let contribution_nad = stored_contribution_nad.min(current_contribution_cap_nad);
         if contribution_nad == 0 {
             return Ok((existing_total_debt_nad, 0));
@@ -1333,35 +1351,6 @@ pub(crate) fn total_cash_backed_borrowed(market: &Market, asset: MarketAsset, in
     margin_fixed_debt
         .checked_add(isolated_debt)
         .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
-}
-
-pub(crate) fn reconcile_global_health_contribution(
-    position_contribution: &mut u64,
-    aggregate_contribution: &mut u64,
-    target_contribution: u64,
-) -> Result<()> {
-    match target_contribution.cmp(position_contribution) {
-        std::cmp::Ordering::Greater => {
-            let delta = target_contribution
-                .checked_sub(*position_contribution)
-                .ok_or(ErrorCode::MarketMathOverflow)?;
-            *aggregate_contribution = aggregate_contribution
-                .checked_add(delta)
-                .ok_or(ErrorCode::MarketMathOverflow)?;
-        }
-        std::cmp::Ordering::Less => {
-            let delta = position_contribution
-                .checked_sub(target_contribution)
-                .ok_or(ErrorCode::MarketMathOverflow)?;
-            *aggregate_contribution = aggregate_contribution
-                .checked_sub(delta)
-                .ok_or(ErrorCode::MarketMathOverflow)?;
-        }
-        std::cmp::Ordering::Equal => {}
-    }
-
-    *position_contribution = target_contribution;
-    Ok(())
 }
 
 impl Market {
@@ -1821,42 +1810,41 @@ impl Market {
         &self,
         borrow_position: &BorrowPosition,
         debt_asset: MarketAsset,
-        target_contribution: u64,
-    ) -> Result<u64> {
-        let (position_contribution, aggregate_contribution) = match debt_asset {
-            MarketAsset::Base => (
-                borrow_position.global_health_quote_contribution_for_base_debt,
-                self.debt.global_health_quote_contribution_for_base_debt,
-            ),
-            MarketAsset::Quote => (
-                borrow_position.global_health_base_contribution_for_quote_debt,
-                self.debt.global_health_base_contribution_for_quote_debt,
-            ),
-        };
-        aggregate_contribution
-            .checked_sub(position_contribution)
-            .and_then(|value| value.checked_add(target_contribution))
-            .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
+        target_contribution: HealthContribution,
+    ) -> Result<HealthContribution> {
+        self.debt.global_health_contribution(debt_asset).replacing(
+            borrow_position.global_health_contribution(debt_asset),
+            target_contribution,
+        )
     }
 
     pub(crate) fn reconcile_global_health_contribution(
         &mut self,
         borrow_position: &mut BorrowPosition,
         debt_asset: MarketAsset,
-        target_contribution: u64,
+        target_contribution: HealthContribution,
     ) -> Result<()> {
-        match debt_asset {
-            MarketAsset::Base => reconcile_global_health_contribution(
+        let aggregate =
+            self.projected_aggregate_global_health_contribution(borrow_position, debt_asset, target_contribution)?;
+        let (position_collateral, position_value, aggregate_collateral, aggregate_value) = match debt_asset {
+            MarketAsset::Base => (
                 &mut borrow_position.global_health_quote_contribution_for_base_debt,
+                &mut borrow_position.global_health_quote_value_for_base_debt_nad,
                 &mut self.debt.global_health_quote_contribution_for_base_debt,
-                target_contribution,
+                &mut self.debt.global_health_quote_value_for_base_debt_nad,
             ),
-            MarketAsset::Quote => reconcile_global_health_contribution(
+            MarketAsset::Quote => (
                 &mut borrow_position.global_health_base_contribution_for_quote_debt,
+                &mut borrow_position.global_health_base_value_for_quote_debt_nad,
                 &mut self.debt.global_health_base_contribution_for_quote_debt,
-                target_contribution,
+                &mut self.debt.global_health_base_value_for_quote_debt_nad,
             ),
-        }
+        };
+        *position_collateral = target_contribution.collateral;
+        *position_value = target_contribution.value_nad;
+        *aggregate_collateral = aggregate.collateral;
+        *aggregate_value = aggregate.value_nad;
+        Ok(())
     }
 
     /// Native repayment finalizes the curve once, before calculating its final

@@ -13926,6 +13926,21 @@ export type Dusk = {
             "type": "u64"
           },
           {
+            "name": "globalHealthBaseValueForQuoteDebtNad",
+            "docs": [
+              "Debt-token value, in debt nad at the pessimistic collateral price when",
+              "it was recorded, of the contribution beside it. Global health counts",
+              "a side's contributions at no more than their value at today's price,",
+              "so a contribution capped at a lower price cannot grow past its cap",
+              "when the collateral appreciates (DUSK-027)."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "globalHealthQuoteValueForBaseDebtNad",
+            "type": "u128"
+          },
+          {
             "name": "baseLiquidationCfBps",
             "type": "u16"
           },
@@ -14826,6 +14841,17 @@ export type Dusk = {
           {
             "name": "globalHealthQuoteContributionForBaseDebt",
             "type": "u64"
+          },
+          {
+            "name": "globalHealthBaseValueForQuoteDebtNad",
+            "docs": [
+              "Sum of the positions' contribution values, in debt nad (DUSK-027)."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "globalHealthQuoteValueForBaseDebtNad",
+            "type": "u128"
           },
           {
             "name": "baseLastAccrualSlot",

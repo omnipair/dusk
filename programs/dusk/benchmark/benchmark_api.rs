@@ -1392,6 +1392,8 @@ impl BenchmarkBorrowPosition {
             quote_collateral: 0,
             global_health_base_contribution_for_quote_debt: 0,
             global_health_quote_contribution_for_base_debt: 0,
+            global_health_base_value_for_quote_debt_nad: 0,
+            global_health_quote_value_for_base_debt_nad: 0,
             base_liquidation_cf_bps: 0,
             quote_liquidation_cf_bps: 0,
             base_referral_partner: Pubkey::default(),

@@ -320,7 +320,7 @@ impl Market {
         self.settle_public_debt(debt_asset, cash_repaid, interest_paid, full_repayment.cash_repaid)?;
         borrow_position.set_liquidation_cf_bps(debt_asset, 0);
         borrow_position.clear_referral_binding(debt_asset);
-        self.reconcile_global_health_contribution(borrow_position, debt_asset, 0)?;
+        self.reconcile_global_health_contribution(borrow_position, debt_asset, HealthContribution::default())?;
         borrow_position.clear_liquidation_auction();
 
         Ok(InternalLiquidationReceipt {

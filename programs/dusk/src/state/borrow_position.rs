@@ -197,6 +197,34 @@ pub struct CollateralReceipt {
     pub quote_liquidation_cf_bps: u16,
 }
 
+/// One position's, or one debt side's aggregate, contribution to global
+/// health: gross collateral atoms, and that collateral's debt-token value at
+/// the pessimistic collateral price when it was recorded.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HealthContribution {
+    pub collateral: u64,
+    pub value_nad: u128,
+}
+
+impl HealthContribution {
+    /// The aggregate with one position's `current` contribution replaced by
+    /// `target`.
+    pub fn replacing(self, current: Self, target: Self) -> Result<Self> {
+        Ok(Self {
+            collateral: self
+                .collateral
+                .checked_sub(current.collateral)
+                .and_then(|value| value.checked_add(target.collateral))
+                .ok_or(ErrorCode::MarketMathOverflow)?,
+            value_nad: self
+                .value_nad
+                .checked_sub(current.value_nad)
+                .and_then(|value| value.checked_add(target.value_nad))
+                .ok_or(ErrorCode::MarketMathOverflow)?,
+        })
+    }
+}
+
 #[account]
 #[derive(InitSpace, Default)]
 pub struct BorrowPosition {
@@ -207,6 +235,13 @@ pub struct BorrowPosition {
     pub quote_collateral: u64,
     pub global_health_base_contribution_for_quote_debt: u64,
     pub global_health_quote_contribution_for_base_debt: u64,
+    /// Debt-token value, in debt nad at the pessimistic collateral price when
+    /// it was recorded, of the contribution beside it. Global health counts
+    /// a side's contributions at no more than their value at today's price,
+    /// so a contribution capped at a lower price cannot grow past its cap
+    /// when the collateral appreciates (DUSK-027).
+    pub global_health_base_value_for_quote_debt_nad: u128,
+    pub global_health_quote_value_for_base_debt_nad: u128,
     pub base_liquidation_cf_bps: u16,
     pub quote_liquidation_cf_bps: u16,
     pub base_referral_partner: Pubkey,
@@ -262,6 +297,8 @@ impl BorrowPosition {
             && self.quote_collateral == 0
             && self.global_health_base_contribution_for_quote_debt == 0
             && self.global_health_quote_contribution_for_base_debt == 0
+            && self.global_health_base_value_for_quote_debt_nad == 0
+            && self.global_health_quote_value_for_base_debt_nad == 0
             && self.base_liquidation_cf_bps == 0
             && self.quote_liquidation_cf_bps == 0
             && self.base_referral_partner == Pubkey::default()
@@ -400,10 +437,16 @@ impl BorrowPosition {
         self.set_referral_binding(debt_asset, Pubkey::default(), 0);
     }
 
-    pub fn global_health_contribution(&self, debt_asset: MarketAsset) -> u64 {
+    pub fn global_health_contribution(&self, debt_asset: MarketAsset) -> HealthContribution {
         match debt_asset {
-            MarketAsset::Base => self.global_health_quote_contribution_for_base_debt,
-            MarketAsset::Quote => self.global_health_base_contribution_for_quote_debt,
+            MarketAsset::Base => HealthContribution {
+                collateral: self.global_health_quote_contribution_for_base_debt,
+                value_nad: self.global_health_quote_value_for_base_debt_nad,
+            },
+            MarketAsset::Quote => HealthContribution {
+                collateral: self.global_health_base_contribution_for_quote_debt,
+                value_nad: self.global_health_base_value_for_quote_debt_nad,
+            },
         }
     }
 

@@ -1,7 +1,7 @@
 use super::*;
 use crate::state::{FeeProfile, IrmConfig, DEFAULT_DAILY_BORROW_BPS};
 use crate::transitions::lending::total_cash_backed_borrowed;
-use crate::transitions::{LendingCollateralFees, LeverageCollateralFee};
+use crate::transitions::{LendingCollateralFees, LeverageCollateralFee, MarketHealth};
 use proptest::prelude::*;
 
 fn valid_config() -> MarketConfig {
@@ -202,6 +202,8 @@ fn borrow_position_for_debt(debt_asset: MarketAsset, collateral_amount: u64) -> 
         quote_collateral: 0,
         global_health_base_contribution_for_quote_debt: 0,
         global_health_quote_contribution_for_base_debt: 0,
+        global_health_base_value_for_quote_debt_nad: 0,
+        global_health_quote_value_for_base_debt_nad: 0,
         base_liquidation_cf_bps: 0,
         quote_liquidation_cf_bps: 0,
         base_referral_partner: Pubkey::default(),
@@ -269,6 +271,8 @@ fn borrow_preserves_virtual_reserve_as_cash_plus_debt() {
         quote_collateral: 250_000,
         global_health_base_contribution_for_quote_debt: 0,
         global_health_quote_contribution_for_base_debt: 0,
+        global_health_base_value_for_quote_debt_nad: 0,
+        global_health_quote_value_for_base_debt_nad: 0,
         base_liquidation_cf_bps: 0,
         quote_liquidation_cf_bps: 0,
         base_referral_partner: Pubkey::default(),
@@ -900,19 +904,22 @@ fn global_health_contribution_is_debt_capped_and_rounded_down() {
     assert_eq!(
         market
             .debt_capped_global_health_contribution(MarketAsset::Base, 100_000, 1_000_000, &market.risk,)
-            .unwrap(),
+            .unwrap()
+            .collateral,
         150_000
     );
     assert_eq!(
         market
             .debt_capped_global_health_contribution(MarketAsset::Base, 100_000, 120_000, &market.risk,)
-            .unwrap(),
+            .unwrap()
+            .collateral,
         120_000
     );
     assert_eq!(
         market
             .debt_capped_global_health_contribution(MarketAsset::Base, 1, 10, &market.risk)
-            .unwrap(),
+            .unwrap()
+            .collateral,
         1
     );
 }
@@ -946,7 +953,8 @@ fn global_health_contribution_keeps_collateral_when_its_cap_exceeds_raw_atoms() 
     assert_eq!(
         market
             .debt_capped_global_health_contribution(MarketAsset::Quote, 1_000_000_000_000, collateral, &risk)
-            .unwrap(),
+            .unwrap()
+            .collateral,
         collateral
     );
 }
@@ -992,7 +1000,9 @@ fn global_health_cap_remains_bounded_after_collateral_appreciates() {
     let mut market = invariant_market(1_000_000, 1_000_000);
     market.debt.fixed_base_shares = 100_000;
     market.debt.fixed_base_principal = 100_000;
+    // Recorded at one quote per base, before quote doubled.
     market.debt.global_health_quote_contribution_for_base_debt = 150_000;
+    market.debt.global_health_quote_value_for_base_debt_nad = zero_decimal_nad(150_000);
     market.risk = Risk {
         base_price_ema_nad: NAD / 2,
         quote_price_ema_nad: NAD * 2,
@@ -1008,6 +1018,95 @@ fn global_health_cap_remains_bounded_after_collateral_appreciates() {
     assert!(health.effective_base_debt_nad > 0);
 }
 
+/// Base-debt health after the quote collateral's price moves by
+/// `numerator / denominator`: as stored, as the read before DUSK-027 counted
+/// it (no recorded value), and after every position is written again at the
+/// new price.
+fn base_debt_health_after_quote_price_move(
+    market: &mut Market,
+    positions: &mut [BorrowPosition],
+    numerator: u64,
+    denominator: u64,
+) -> (MarketHealth, MarketHealth, MarketHealth) {
+    let risk = &mut market.risk;
+    risk.quote_price_ema_nad = risk.quote_price_ema_nad * numerator / denominator;
+    risk.directional_quote_price_ema_nad = risk.directional_quote_price_ema_nad * numerator / denominator;
+    risk.base_price_ema_nad = risk.base_price_ema_nad * denominator / numerator;
+    risk.directional_base_price_ema_nad = risk.directional_base_price_ema_nad * denominator / numerator;
+    let stored = market.market_health().unwrap();
+    let value_nad = market.debt.global_health_quote_value_for_base_debt_nad;
+    market.debt.global_health_quote_value_for_base_debt_nad = u128::MAX;
+    let unvalued = market.market_health().unwrap();
+    market.debt.global_health_quote_value_for_base_debt_nad = value_nad;
+    for position in positions.iter_mut() {
+        let target = market
+            .debt_capped_global_health_contribution(
+                MarketAsset::Base,
+                position.fixed_base_debt(&market.debt).unwrap(),
+                position.quote_collateral,
+                &market.risk,
+            )
+            .unwrap();
+        market
+            .reconcile_global_health_contribution(position, MarketAsset::Base, target)
+            .unwrap();
+    }
+    (stored, unvalued, market.market_health().unwrap())
+}
+
+/// DUSK-027: once the collateral appreciates, a contribution capped at the
+/// old price holds more collateral than its new cap. The room left under
+/// another position's cap must not absorb that excess.
+#[test]
+fn appreciated_capped_contribution_cannot_fill_another_positions_room() {
+    let mut market = invariant_market(10_000_000, 10_000_000);
+    // Capped at 150% of its debt, and under its cap even after a 10% rise.
+    let mut capped = borrow_position_for_debt(MarketAsset::Base, 1_000_000);
+    market.borrow(&mut capped, MarketAsset::Base, 100_000, 0, 0).unwrap();
+    let mut under_cap = borrow_position_for_debt(MarketAsset::Base, 115_000);
+    market.borrow(&mut under_cap, MarketAsset::Base, 85_000, 0, 0).unwrap();
+    assert!(capped.global_health_quote_contribution_for_base_debt < capped.quote_collateral);
+    assert_eq!(under_cap.global_health_quote_contribution_for_base_debt, 115_000);
+
+    let mut positions = [capped, under_cap];
+    let (stored, unvalued, rewritten) = base_debt_health_after_quote_price_move(&mut market, &mut positions, 11, 10);
+
+    // Without the recorded value, the market-wide cap let the side read high.
+    assert!(unvalued.base_debt_health_bps > rewritten.base_debt_health_bps);
+    assert!(stored.base_debt_health_bps <= rewritten.base_debt_health_bps);
+    assert!(stored.effective_base_debt_nad >= rewritten.effective_base_debt_nad);
+    // The under-cap position's gain is not counted until it is written.
+    assert!(stored.base_debt_health_bps < rewritten.base_debt_health_bps);
+}
+
+proptest! {
+    /// Positions written at one price never read above their rewritten
+    /// contributions after the collateral price moves either way. A rewritten
+    /// cap floors to whole collateral atoms and the recorded value does not,
+    /// so the side may count up to one atom per position more.
+    #[test]
+    fn global_health_never_exceeds_rewritten_positions_after_a_price_move(
+        first_collateral in 100_000_u64..2_000_000,
+        second_collateral in 100_000_u64..2_000_000,
+        first_debt in 1_000_u64..150_000,
+        second_debt in 1_000_u64..150_000,
+        numerator in 5_u64..=20,
+    ) {
+        let mut market = invariant_market(10_000_000, 10_000_000);
+        let mut first = borrow_position_for_debt(MarketAsset::Base, first_collateral);
+        let mut second = borrow_position_for_debt(MarketAsset::Base, second_collateral);
+        prop_assume!(market.borrow(&mut first, MarketAsset::Base, first_debt, 0, 0).is_ok());
+        prop_assume!(market.borrow(&mut second, MarketAsset::Base, second_debt, 0, 0).is_ok());
+        let mut positions = [first, second];
+        let (stored, unvalued, _) =
+            base_debt_health_after_quote_price_move(&mut market, &mut positions, numerator, 10);
+        let rewritten = market.debt.global_health_quote_contribution_for_base_debt;
+        market.set_global_health_contribution_at_current_price(MarketAsset::Base, rewritten + positions.len() as u64);
+        prop_assert!(stored.base_debt_health_bps <= market.market_health().unwrap().base_debt_health_bps);
+        prop_assert!(stored.base_debt_health_bps <= unvalued.base_debt_health_bps);
+    }
+}
+
 #[test]
 fn recognized_aggregate_collateral_reduces_effective_existing_debt_on_shadow_cpmm() {
     let market = invariant_market(1_000_000, 1_000_000);
@@ -1021,7 +1120,7 @@ fn recognized_aggregate_collateral_reduces_effective_existing_debt_on_shadow_cpm
             MarketAsset::Base,
             existing_debt_nad,
             projected_debt_nad,
-            0,
+            HealthContribution::default(),
             &market.risk,
             reserve_nad,
             reserve_nad,
@@ -1032,7 +1131,10 @@ fn recognized_aggregate_collateral_reduces_effective_existing_debt_on_shadow_cpm
             MarketAsset::Base,
             existing_debt_nad,
             projected_debt_nad,
-            150_000,
+            HealthContribution {
+                collateral: 150_000,
+                value_nad: zero_decimal_nad(150_000),
+            },
             &market.risk,
             reserve_nad,
             reserve_nad,
@@ -1202,7 +1304,7 @@ fn dynamic_terms_are_decimal_invariant() {
     market.refresh_risk().unwrap();
 
     let terms = market
-        .dynamic_borrow_terms(MarketAsset::Base, 500_000_000_000, 0, 0, 0, &market.risk)
+        .dynamic_borrow_terms(MarketAsset::Base, 500_000_000_000, 0, 0, HealthContribution::default(), &market.risk)
         .unwrap();
 
     assert!(terms.max_debt > 0 && terms.max_debt <= 500_000_000);
@@ -1245,7 +1347,8 @@ proptest! {
             )
             .unwrap();
 
-        prop_assert!(first + second <= combined);
+        prop_assert!(first.collateral + second.collateral <= combined.collateral);
+        prop_assert!(first.value_nad + second.value_nad <= combined.value_nad);
     }
 
     #[test]
@@ -1301,6 +1404,8 @@ fn repay_keeps_interest_cash_in_reserve_without_breaking_virtual_reserve_invaria
         quote_collateral: 0,
         global_health_base_contribution_for_quote_debt: 0,
         global_health_quote_contribution_for_base_debt: 0,
+        global_health_base_value_for_quote_debt_nad: 0,
+        global_health_quote_value_for_base_debt_nad: 0,
         base_liquidation_cf_bps: 0,
         quote_liquidation_cf_bps: 0,
         base_referral_partner: Pubkey::new_unique(),
