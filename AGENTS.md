@@ -17,6 +17,7 @@ These are product decisions, not oversights. Read them before reporting a findin
 - Public loans and isolated leverage determine cash utilization for governance, concentration ramps and borrow rates. Junior coverage includes indexed hLP funding. The borrowed-asset cash cap applies to funding increases on new hLP deposits. See `programs/dusk/README.md`, "hLP Vaults" (DUSK-005).
 - Junior exits use a fixed ten-protocol-day notice at every queue depth. Junior liquidation coverage vests over seven protocol days. See `programs/dusk/README.md`, "LP exits and market health" (DUSK-022).
 - Progressive maintenance is per leverage position, not per owner. Splitting exposure across position IDs lowers each position's maintenance margin; lenders carry the thinner buffer on the combined unwind. The H-1 fix leaves it unchanged. See `programs/dusk/README.md`, "Isolated Leverage" (DUSK-117).
+- hLP stop orders trigger on principal NAV at the live curve, not a price EMA. The per-swap re-hedge keeps that NAV price-neutral, so a same-slot price push moves it by under a basis point, and a frozen vault, which the re-hedge skips, cannot be exited. `a_same_slot_swap_cannot_push_the_hlp_stop_nav` and `a_frozen_hlp_vault_cannot_be_exited_by_a_stop_order` pin both. See `docs/protection-orders.md`, "hLP stop orders" (audit F2).
 - When a guard is relaxed instead of added, document the residual risk, who carries it, and why, in the README and the PR.
 
 # Required Pre-Commit Workflow

@@ -892,3 +892,87 @@ fn zero_debt_hlp_vault_exits_and_orphan_closes() {
 }
 
 
+/// Audit F2: an hLP stop order fires on `hlp_principal_nav_per_token_nad`,
+/// which converts the vault's borrowed claim net of its funding debt at the
+/// current curve price. Every active-hLP swap re-hedges both vaults around its
+/// endpoint, so that net stays near zero and a same-slot price push of up to
+/// about 9x moves the stop NAV by less than a basis point. Accrued funding
+/// opens a small shortfall that is converted at the price; it does not change
+/// the result. If a change ever leaves an active vault exposed to a swap, this
+/// test fails and the finding returns.
+#[test]
+fn a_same_slot_swap_cannot_push_the_hlp_stop_nav() {
+    use crate::state::{AmmConfig, AmmState};
+    use crate::transitions::amm::SwapRequest;
+    use crate::transitions::liquidity::SwapCashPolicy;
+    use crate::transitions::LeverageSwapFeeCredit;
+
+    let mut fresh = Market::current_layout();
+    // Large enough that one atom of NAV per token is far below a basis point.
+    let scale = 1_000;
+    fresh.add_liquidity(1_000_000 * scale, 1_000_000 * scale).unwrap();
+    fresh.debt.base_borrow_index_nad = NAD as u128;
+    fresh.debt.quote_borrow_index_nad = NAD as u128;
+    fresh.deposit_single_sided(MarketAsset::Base, 20_000 * scale, 1).unwrap();
+    fresh.deposit_single_sided(MarketAsset::Quote, 20_000 * scale, 1).unwrap();
+    fresh.config.amm = AmmConfig {
+        peak_amplification_nad: 4 * NAD,
+        core_half_width_bps: 100,
+        fade_width_bps: 400,
+        center_ema_half_life_ms: crate::constants::MIN_HALF_LIFE_MS,
+        ..AmmConfig::default()
+    };
+    *fresh.amm = AmmState::default();
+    fresh.prepare_amm_for_swap(1).unwrap();
+    // The same market after about 46 days of funding.
+    let funded_slot = 10_000_000;
+    let mut funded = fresh.clone();
+    funded.accrue_interest_to_slot(funded_slot).unwrap();
+    funded.advance_amm_clock(funded_slot).unwrap();
+    funded.checkpoint_hlp_vaults().unwrap();
+    assert!(funded.debt.base_borrow_index_nad > NAD as u128 && funded.debt.quote_borrow_index_nad > NAD as u128);
+
+    let spot = |market: &Market| market.current_concentrated_spot_price_nad().unwrap().unwrap();
+    for (initial, slot) in [(fresh, 1), (funded, funded_slot)] {
+        let start_price = spot(&initial);
+        for target in [MarketAsset::Base, MarketAsset::Quote] {
+            let slice = match target {
+                MarketAsset::Base => initial.base_hlp_vault.hlp_supply,
+                MarketAsset::Quote => initial.quote_hlp_vault.hlp_supply,
+            } / 2;
+            let nav_before = initial.hlp_principal_nav_per_token_nad(target, slice).unwrap();
+            for asset_in in [MarketAsset::Base, MarketAsset::Quote] {
+                for amount_in in [200_000 * scale, 500_000 * scale, 2_000_000 * scale] {
+                    let mut market = initial.clone();
+                    let mut swap = SwapRequest {
+                        current_slot: slot,
+                        current_unix_timestamp: 0,
+                        asset_in,
+                        reserve_credit: amount_in,
+                        protocol_fee_bps: 0,
+                    }
+                    .prepare(&mut market)
+                    .unwrap();
+                    let quote = swap.leverage_quote();
+                    let fee_credit =
+                        LeverageSwapFeeCredit::from_total_actual_credit(&quote, swap.quote.fee.claimable_fee_debit)
+                            .unwrap();
+                    swap.apply(&mut market, SwapCashPolicy::Spot, fee_credit, slot, 0, ProtocolAuctionSplit::default(), None)
+                        .unwrap();
+
+                    let price = spot(&market);
+                    let nav = market.hlp_principal_nav_per_token_nad(target, slice).unwrap();
+                    let case = format!(
+                        "slot={slot}, target={target:?}, input={asset_in:?}, amount={amount_in}, \
+                         price {start_price}->{price}, nav {nav_before}->{nav}"
+                    );
+                    // The push is real: the price moves by at least a quarter.
+                    assert!(price.abs_diff(start_price) * 4 >= start_price.min(price), "{case}");
+                    // The stop NAV moves by at most one basis point (measured:
+                    // at most 0.11 bp, at the 9x push).
+                    assert!(u128::from(nav.abs_diff(nav_before)) * 10_000 <= u128::from(nav_before), "{case}");
+                }
+            }
+        }
+    }
+}
