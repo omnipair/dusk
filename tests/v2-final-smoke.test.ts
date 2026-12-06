@@ -2729,75 +2729,115 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect((await getMint(connection as any, compounded.juniorMint, undefined, TOKEN_2022_PROGRAM_ID)).supply).to.equal(0n);
   });
 
-  it("burns retired junior receipts and preserves historical income after a new generation", async function () {
-    const f = await addBalancedLiquidity(247);
-    const sdkProgram = createDuskProgram({ provider: program.provider });
-    const tranches = new DuskTranches(sdkProgram);
-    const first = await tranches.initialize({ market: f.market, payer: payer.publicKey });
-    await connection.sendTransaction(first.transaction, [payer]);
-    await connection.sendTransaction((await tranches.convert({ market: f.market, owner: payer.publicKey,
-      action: { kind: "enter", seniorAmount: 20_000, minimumJunior: 20_000 } })).transaction, [payer]);
-    const owner = payer.publicKey;
-    await swapBaseForQuote(f, [], 10_000, 1);
-    const request = await tranches.convert({ market: f.market, owner: payer.publicKey,
-      action: { kind: "requestExit", juniorAmount: 8_000 } });
-    await connection.sendTransaction(request.transaction, [payer]);
-    // Start this instruction test from the state after a funded credit loss.
-    // The shared first-loss arithmetic is independently exercised in Rust;
-    // both reserve custody and the market ledger reflect the missing tokens.
-    const account = svm.getAccount(f.market)!;
-    const wiped = accountCoder.decode("Market", Buffer.from(account.data)) as any;
-    const junior = BigInt(wiped.tranches.junior_reserve_shares.toString());
-    const supply = BigInt(wiped.base_side.shares.srlp_supply.toString());
-    const baseLoss = (200_000n * junior + supply - 1n) / supply;
-    wiped.base_side.reserves.cash_reserve = wiped.base_side.reserves.cash_reserve.sub(new BN(baseLoss.toString()));
-    wiped.base_side.reserves.live_reserve = wiped.base_side.reserves.live_reserve.sub(new BN(baseLoss.toString()));
-    for (const side of [wiped.base_side, wiped.quote_side]) {
-      side.shares.srlp_supply = side.shares.srlp_supply.sub(new BN(junior.toString()));
-      side.fees.junior.reserve_shares = new BN(0);
-    }
-    wiped.tranches.junior_reserve_shares = new BN(0);
-    const body = Buffer.alloc(account.data.length - 8);
-    const size = (accountCoder as any).accountLayouts.get("Market").layout.encode(wiped, body);
-    const encoded = Buffer.concat([(accountCoder as any).accountDiscriminator("Market"), body.subarray(0, size)]);
-    svm.setAccount(f.market, { ...account, data: new Uint8Array(encoded) });
-    const reserve = svm.getAccount(f.baseReserveVault)!;
-    const data = Buffer.from(reserve.data);
-    data.writeBigUInt64LE(data.readBigUInt64LE(64) - baseLoss, 64);
-    svm.setAccount(f.baseReserveVault, { ...reserve, data: new Uint8Array(data) });
-    const second = await tranches.initialize({ market: f.market, payer: payer.publicKey });
-    expect(second.generation).to.equal(1n);
-    expect(second.juniorMint.equals(first.juniorMint)).to.equal(false);
-    await connection.sendTransaction(second.transaction, [payer]);
-    const after = await sdkProgram.account.market.fetch(f.market);
-    expect(after.tranches.juniorReceiptSupply.isZero()).to.equal(true);
-    await connection.sendTransaction((await tranches.convert({ market: f.market, owner,
-      action: { kind: "enter", seniorAmount: 1_500, minimumJunior: 500 } })).transaction, [payer]);
-    const oldHolder = getAssociatedTokenAddressSync(first.juniorMint, owner, true, TOKEN_2022_PROGRAM_ID);
-    const oldBalance = (await getAccount(connection as any, oldHolder, undefined, TOKEN_2022_PROGRAM_ID)).amount;
-    const burn = await tranches.burnRetired({ market: f.market, owner: payer.publicKey, retiredMint: first.juniorMint, amount: oldBalance });
-    await connection.sendTransaction(burn.transaction, [payer]);
-    trackV2Instruction("burnRetiredJunior", this.test?.title);
-    const oldYield = deriveYieldAccountAddress(f.market, owner, first.juniorMint, f.baseMint, "junior")[0];
-    expect((await new DuskGet(sdkProgram).yieldAccount(oldYield)).accruedSwapFeeAmount.gtn(0)).to.equal(true);
-    expect((await getMint(connection as any, first.juniorMint, undefined, TOKEN_2022_PROGRAM_ID)).supply).to.equal(0n);
-    expect((await sdkProgram.account.juniorExitAccount.fetch(request.exit)).ticket.receipts.isZero()).to.equal(true);
-    expect((await sdkProgram.account.market.fetch(f.market)).tranches.juniorReceiptSupply.toString()).to.equal("1500");
-    expect((await getMint(connection as any, second.juniorMint, undefined, TOKEN_2022_PROGRAM_ID)).supply).to.equal(500n);
-    const earnedAfter = await new DuskGet(sdkProgram).yieldAccount(oldYield);
-    const creditBefore = (await getAccount(connection as any, f.ownerBaseAccount)).amount;
-    const harvest = await program.methods.harvest({ tokenKind: { junior: {} } }).accounts({
-      market: f.market, owner, caller: owner, assetMint: f.baseMint, lpMint: first.juniorMint,
-      ownerLpAccount: getAssociatedTokenAddressSync(first.juniorMint, owner, true, TOKEN_2022_PROGRAM_ID),
-      yieldAccount: oldYield, reserveVault: f.baseReserveVault,
-      recipientAssetAccount: f.ownerBaseAccount, tokenProgram: TOKEN_PROGRAM_ID,
-      token2022Program: TOKEN_2022_PROGRAM_ID, eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
-    }).remainingAccounts([{ pubkey: first.cohort, isSigner: false, isWritable: false }]).transaction();
-    await connection.sendTransaction(harvest, [payer]);
-    const expectedCredit = BigInt(earnedAfter.accruedSwapFeeAmount.add(earnedAfter.accruedInterestAmount).toString());
-    expect((await getAccount(connection as any, f.ownerBaseAccount)).amount - creditBefore).to.equal(expectedCredit);
-    expect((await new DuskGet(sdkProgram).yieldAccount(oldYield)).accruedSwapFeeAmount.toString()).to.equal("0");
-  });
+  for (const [pricing, dust] of [["native", 0], ["oracle", 0], ["oracle", 10]] as const) {
+    it(`pays the retiring junior cohort when archiving ${dust} reserve shares with ${pricing} pricing`, async function () {
+      const oracle = pricing === "oracle" ? normalizedTestOracle() : undefined;
+      const f = oracle
+        ? await addBalancedLiquidity(247, marketConfig(), undefined, 6, TOKEN_PROGRAM_ID, undefined,
+          async fixture => oracle.publish(fixture), oracle.policy)
+        : await addBalancedLiquidity(247);
+      const sdkProgram = createDuskProgram({ provider: program.provider });
+      const tranches = new DuskTranches(sdkProgram);
+      const first = await tranches.initialize({ market: f.market, payer: payer.publicKey });
+      await connection.sendTransaction(first.transaction, [payer]);
+      await connection.sendTransaction((await tranches.convert({ market: f.market, owner: payer.publicKey,
+        action: { kind: "enter", seniorAmount: 20_000, minimumJunior: 20_000 } })).transaction, [payer]);
+      const owner = payer.publicKey;
+      // With dust, the holder's only income is the redemption. The wiped fixture earns a swap fee first.
+      if (dust === 0) await swapBaseForQuote(f, [...hlpSwapAccounts(f), ...(oracle?.metas ?? [])], 10_000, 1);
+      const request = await tranches.convert({ market: f.market, owner: payer.publicKey,
+        action: { kind: "requestExit", juniorAmount: 8_000 } });
+      await connection.sendTransaction(request.transaction, [payer]);
+      // Start this instruction test from the state after a funded credit loss.
+      // The shared first-loss arithmetic is independently exercised in Rust;
+      // both reserve custody and the market ledger reflect the missing tokens.
+      const account = svm.getAccount(f.market)!;
+      const wiped = accountCoder.decode("Market", Buffer.from(account.data)) as any;
+      const burned = BigInt(wiped.tranches.junior_reserve_shares.toString()) - BigInt(dust);
+      const supply = BigInt(wiped.base_side.shares.srlp_supply.toString());
+      const baseLoss = (200_000n * burned + supply - 1n) / supply;
+      wiped.base_side.reserves.cash_reserve = wiped.base_side.reserves.cash_reserve.sub(new BN(baseLoss.toString()));
+      wiped.base_side.reserves.live_reserve = wiped.base_side.reserves.live_reserve.sub(new BN(baseLoss.toString()));
+      for (const side of [wiped.base_side, wiped.quote_side]) {
+        side.shares.srlp_supply = side.shares.srlp_supply.sub(new BN(burned.toString()));
+        side.fees.junior.reserve_shares = new BN(dust);
+      }
+      wiped.tranches.junior_reserve_shares = new BN(dust);
+      const body = Buffer.alloc(account.data.length - 8);
+      const size = (accountCoder as any).accountLayouts.get("Market").layout.encode(wiped, body);
+      const encoded = Buffer.concat([(accountCoder as any).accountDiscriminator("Market"), body.subarray(0, size)]);
+      svm.setAccount(f.market, { ...account, data: new Uint8Array(encoded) });
+      const reserve = svm.getAccount(f.baseReserveVault)!;
+      const data = Buffer.from(reserve.data);
+      data.writeBigUInt64LE(data.readBigUInt64LE(64) - baseLoss, 64);
+      svm.setAccount(f.baseReserveVault, { ...reserve, data: new Uint8Array(data) });
+      svm.warpToSlot(svm.getClock().slot + 101n);
+      svm.expireBlockhash();
+      const before = await sdkProgram.account.market.fetch(f.market);
+      const second = await tranches.initialize({ market: f.market, payer: payer.publicKey });
+      expect(second.generation).to.equal(1n);
+      expect(second.juniorMint.equals(first.juniorMint)).to.equal(false);
+      const withoutFeed = !oracle ? second.transaction : new Transaction().add(...second.instructions.map(ix => new TransactionInstruction({
+        ...ix, keys: ix.keys.filter(meta => !meta.pubkey.equals(oracle.key)),
+      })));
+      if (dust === 0 || !oracle) {
+        await connection.sendTransaction(withoutFeed, [payer]);
+      } else {
+        for (const [tx, expected] of [[withoutFeed, "OracleAccountMissing"], [second.transaction, "OracleStale"]] as const) {
+          const error = await connection.sendTransaction(tx, [payer]).then(() => undefined, String);
+          expect(error).to.include(expected);
+          expect((await sdkProgram.account.juniorCohort.fetch(first.cohort)).retired).to.equal(false);
+          expect(await connection.getAccountInfo(second.juniorMint)).to.equal(null);
+        }
+        oracle.publish(f, 2n);
+        svm.expireBlockhash();
+        await connection.sendTransaction(new Transaction().add(...second.instructions), [payer]);
+      }
+      const after = await sdkProgram.account.market.fetch(f.market);
+      expect(after.juniorMint.equals(second.juniorMint)).to.equal(true);
+      expect(after.tranches.juniorReceiptSupply.isZero()).to.equal(true);
+      const retired = await sdkProgram.account.juniorCohort.fetch(first.cohort);
+      expect(retired.retired).to.equal(true);
+      for (const [i, side] of [before.baseSide, before.quoteSide].entries()) {
+        const next = [after.baseSide, after.quoteSide][i];
+        const redeemed = side.reserves.cashReserve.sub(next.reserves.cashReserve);
+        expect(side.shares.srlpSupply.sub(next.shares.srlpSupply).toNumber()).to.equal(dust);
+        expect(redeemed.gtn(0)).to.equal(dust > 0);
+        if (dust > 0) {
+          const growth = retired.finalIncome[i].swapGrowthQ64.sub(side.fees.junior.swapGrowthQ64);
+          const remainder = retired.finalIncome[i].swapRemainder.sub(side.fees.junior.swapRemainder);
+          expect(growth.mul(before.tranches.juniorReceiptSupply).add(remainder).eq(redeemed.shln(64))).to.equal(true);
+          expect(next.fees.junior.swapGrowthQ64.isZero()).to.equal(true);
+        }
+      }
+      await connection.sendTransaction((await tranches.convert({ market: f.market, owner,
+        action: { kind: "enter", seniorAmount: 1_500, minimumJunior: 500 } })).transaction, [payer]);
+      const oldHolder = getAssociatedTokenAddressSync(first.juniorMint, owner, true, TOKEN_2022_PROGRAM_ID);
+      const oldBalance = (await getAccount(connection as any, oldHolder, undefined, TOKEN_2022_PROGRAM_ID)).amount;
+      const burn = await tranches.burnRetired({ market: f.market, owner: payer.publicKey, retiredMint: first.juniorMint, amount: oldBalance });
+      await connection.sendTransaction(burn.transaction, [payer]);
+      trackV2Instruction("burnRetiredJunior", this.test?.title);
+      const oldYield = deriveYieldAccountAddress(f.market, owner, first.juniorMint, f.baseMint, "junior")[0];
+      expect((await new DuskGet(sdkProgram).yieldAccount(oldYield)).accruedSwapFeeAmount.gtn(0)).to.equal(true);
+      expect((await getMint(connection as any, first.juniorMint, undefined, TOKEN_2022_PROGRAM_ID)).supply).to.equal(0n);
+      expect((await sdkProgram.account.juniorExitAccount.fetch(request.exit)).ticket.receipts.isZero()).to.equal(true);
+      expect((await sdkProgram.account.market.fetch(f.market)).tranches.juniorReceiptSupply.toString()).to.equal("1500");
+      expect((await getMint(connection as any, second.juniorMint, undefined, TOKEN_2022_PROGRAM_ID)).supply).to.equal(500n);
+      const earnedAfter = await new DuskGet(sdkProgram).yieldAccount(oldYield);
+      const creditBefore = (await getAccount(connection as any, f.ownerBaseAccount)).amount;
+      const harvest = await program.methods.harvest({ tokenKind: { junior: {} } }).accounts({
+        market: f.market, owner, caller: owner, assetMint: f.baseMint, lpMint: first.juniorMint,
+        ownerLpAccount: getAssociatedTokenAddressSync(first.juniorMint, owner, true, TOKEN_2022_PROGRAM_ID),
+        yieldAccount: oldYield, reserveVault: f.baseReserveVault,
+        recipientAssetAccount: f.ownerBaseAccount, tokenProgram: TOKEN_PROGRAM_ID,
+        token2022Program: TOKEN_2022_PROGRAM_ID, eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+      }).remainingAccounts([{ pubkey: first.cohort, isSigner: false, isWritable: false }]).transaction();
+      await connection.sendTransaction(harvest, [payer]);
+      const expectedCredit = BigInt(earnedAfter.accruedSwapFeeAmount.add(earnedAfter.accruedInterestAmount).toString());
+      expect((await getAccount(connection as any, f.ownerBaseAccount)).amount - creditBefore).to.equal(expectedCredit);
+      expect((await new DuskGet(sdkProgram).yieldAccount(oldYield)).accruedSwapFeeAmount.toString()).to.equal("0");
+    });
+  }
 
   it("opens liquidity gates through the one-shot launch seeding path", async function () {
     const fixture = await initializeFinalMarket(120);

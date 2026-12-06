@@ -249,6 +249,19 @@ test("transaction helpers and generic builds over oracle-reading instructions ca
   }
 });
 
+test("generic junior initialization includes the market oracle when replacing a cohort", async () => {
+  const client = new anchor.Program(IDL, provider);
+  client.account.market.fetch = async () => ({ version: MARKET_LAYOUT_VERSION, oracle: { policy: policy() } });
+  const writer = new DuskWrite(client);
+  for (const previousCohort of [null, key(30)]) {
+    const accounts = { market, payer: owner, juniorMint: key(26), cohort: key(27), tokenMetadata: key(28),
+      srlpTokenMetadata: key(29), previousCohort };
+    const tx = await writer.transaction("initializeJunior", { generation: previousCohort ? 1n : 0n }, { accounts });
+    assert.equal(tx.instructions.at(-1).keys.some(meta => meta.pubkey.equals(key(21))), previousCohort !== null);
+    assert.deepEqual(tx.instructions.slice(0, -1).map(ix => ix.data[0]), previousCohort ? [1, 2] : []);
+  }
+});
+
 test("liquidity transactions on concentrated markets budget for a recenter", async () => {
   const state = await program.account.market.fetch();
   const client = new anchor.Program(IDL, provider);

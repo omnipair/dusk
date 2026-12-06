@@ -83,6 +83,7 @@ export class DuskTranches {
     const generation = BigInt(state.tranches.generation.toString()) + (first ? 0n : 1n);
     const juniorMint = deriveJuniorMintAddress(market, generation, this.program.programId)[0];
     const cohort = deriveJuniorCohortAddress(market, juniorMint, this.program.programId)[0];
+    const policy = first ? undefined : state.oracle.policy;
     const initialize = await this.write.instruction("initializeJunior", {
       generation: integerBN(generation, "generation"),
     }, { accounts: {
@@ -91,9 +92,10 @@ export class DuskTranches {
       srlpTokenMetadata: deriveTokenMetadataAddress(state.srlpMint)[0], sysvarInstructions: SYSVAR_INSTRUCTIONS_PUBKEY, tokenMetadataProgram: TOKEN_METADATA_PROGRAM_ID,
       previousCohort: first ? null : deriveJuniorCohortAddress(market, state.juniorMint, this.program.programId)[0],
       token2022Program: TOKEN_2022_PROGRAM_ID, systemProgram: SystemProgram.programId,
-    } });
+    }, oraclePolicy: policy });
     const hook = await this.write.initializeLpTransferHookInstruction({ payer, market, lpMint: juniorMint, tokenKind: "junior" });
-    return { juniorMint, cohort, generation, instructions: [initialize, hook], transaction: new Transaction().add(initialize, hook) };
+    const instructions = [...oracleComputeBudgetInstructions(policy), initialize, hook];
+    return { juniorMint, cohort, generation, instructions, transaction: new Transaction().add(...instructions) };
   }
 
   async convert(params: { market: AddressLike; owner: AddressLike; action: TrancheAction }) {

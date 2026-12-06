@@ -69,6 +69,10 @@ impl InitializeJunior<'_> {
             for asset in [crate::state::MarketAsset::Base, crate::state::MarketAsset::Quote] {
                 market.release_junior_coverage(asset, u64::MAX)?;
             }
+            // Authenticate the pre-redemption curve before changing its reserves and supply.
+            if market.tranches.junior_reserve_shares > 0 && !market.curve_wiped() {
+                market.bind_current_oracle(ctx.remaining_accounts)?;
+            }
             if market.settle_junior_archive_dust()? > 0 {
                 market.finalize_amm_transition_and_observe_risk(slot)?;
             }

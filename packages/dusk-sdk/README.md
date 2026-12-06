@@ -1297,7 +1297,10 @@ transaction exists. Interest credited to a junior generation before a wipe stays
 claimable from its retired cohort's frozen index; harvest it with
 `retiredJuniorMint`. Wiped receipts have no principal but may still own
 earnings. `burnRetired` removes those receipts without giving them
-new-generation capital.
+new-generation capital. When a replacement redeems residual reserve shares,
+the outgoing cohort receives the proceeds through its final income indexes.
+On oracle-priced markets the replacement transaction includes the configured
+feeds and compute budget. A fully wiped cohort can retire during a feed outage.
 
 The permanent junior seed receives income even without external jrLP holders.
 `fundSeed` moves its credited interest, as reserve cash allows, into seed-owned

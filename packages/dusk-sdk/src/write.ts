@@ -387,7 +387,9 @@ export class DuskWrite {
   ): Promise<UncheckedBuildOptions> {
     const action = Array.isArray(args) ? args[0] : args;
     const convertsJuniorExit = name === "convertTranche" && typeof action === "object" && action !== null && "convertExit" in action;
-    if (options.oraclePolicy || !(ORACLE_READ_INSTRUCTIONS.has(name) || convertsJuniorExit)) return options;
+    const replacesJuniorCohort = name === "initializeJunior" && options.accounts?.previousCohort != null;
+    const readsOracle = ORACLE_READ_INSTRUCTIONS.has(name) || convertsJuniorExit || replacesJuniorCohort;
+    if (!readsOracle || options.oraclePolicy) return options;
     const nested = options.accounts?.accounts as DuskAccounts | undefined;
     const preview = options.accounts?.preview as DuskAccounts | undefined;
     const market = options.accounts?.market ?? nested?.market ?? preview?.market;
