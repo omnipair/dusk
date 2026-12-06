@@ -1,6 +1,6 @@
 use super::*;
 use crate::state::{FeeProfile, IrmConfig, DEFAULT_DAILY_BORROW_BPS};
-use crate::transitions::lending::total_cash_backed_borrowed;
+use crate::transitions::lending::{total_cash_backed_borrowed, GlobalSideHealth};
 use crate::transitions::{LendingCollateralFees, LeverageCollateralFee, MarketHealth};
 use proptest::prelude::*;
 
@@ -1115,7 +1115,11 @@ fn recognized_aggregate_collateral_reduces_effective_existing_debt_on_shadow_cpm
     let projected_debt_nad = 100_000 * nad;
     let reserve_nad = 1_000_000 * nad;
 
-    let (without_recognition, health_without) = market
+    let GlobalSideHealth {
+        effective_existing_debt_nad: without_recognition,
+        health_bps: health_without,
+        ..
+    } = market
         .global_side_health_with_virtual_reserves(
             MarketAsset::Base,
             existing_debt_nad,
@@ -1126,7 +1130,11 @@ fn recognized_aggregate_collateral_reduces_effective_existing_debt_on_shadow_cpm
             reserve_nad,
         )
         .unwrap();
-    let (with_recognition, health_with) = market
+    let GlobalSideHealth {
+        effective_existing_debt_nad: with_recognition,
+        health_bps: health_with,
+        ..
+    } = market
         .global_side_health_with_virtual_reserves(
             MarketAsset::Base,
             existing_debt_nad,

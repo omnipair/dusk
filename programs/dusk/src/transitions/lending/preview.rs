@@ -453,16 +453,19 @@ impl ExistingPositionCapacityContext<'_> {
         let projected_total_debt_nad = self
             .market
             .normalize_amount(projected_total_debt, self.market.side(self.debt_asset).asset_decimals)?;
-        let (effective_existing_debt_nad, projected_market_health_bps) =
-            self.market.global_side_health_with_virtual_reserves(
-                self.debt_asset,
-                self.external_debt_nad,
-                projected_total_debt_nad,
-                projected_aggregate,
-                self.risk,
-                self.collateral_reserve_nad,
-                self.debt_reserve_nad,
-            )?;
+        let GlobalSideHealth {
+            effective_existing_debt_nad,
+            health_bps: projected_market_health_bps,
+            ..
+        } = self.market.global_side_health_with_virtual_reserves(
+            self.debt_asset,
+            self.external_debt_nad,
+            projected_total_debt_nad,
+            projected_aggregate,
+            self.risk,
+            self.collateral_reserve_nad,
+            self.debt_reserve_nad,
+        )?;
         let utilized = if effective_existing_debt_nad == 0 {
             0
         } else {

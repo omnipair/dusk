@@ -1990,3 +1990,112 @@ fn preview_quotes_a_first_deposit_that_borrows() {
         }
     }
 }
+
+#[test]
+fn market_health_reports_the_collateral_its_health_compares() {
+    let market = preview_test_market(100_000, 150_000);
+    let health = market.market_health().unwrap();
+    let required = health.required_quote_collateral_for_base_debt_nad;
+    let counted = health.counted_quote_collateral_for_base_debt_nad;
+    assert!(required > 0 && required < u128::MAX);
+    assert!(counted > 0);
+    assert!(counted <= market.normalize_amount(150_000, 0).unwrap());
+    assert_eq!(
+        u128::from(health.base_debt_health_bps),
+        counted * u128::from(BPS_DENOMINATOR) / required
+    );
+    // No quote borrow debt: nothing is required or counted.
+    assert_eq!(health.quote_debt_health_bps, u64::MAX);
+    assert_eq!(health.required_base_collateral_for_quote_debt_nad, 0);
+    assert_eq!(health.counted_base_collateral_for_quote_debt_nad, 0);
+}
+
+#[test]
+fn market_health_marks_debt_no_collateral_covers() {
+    // Base debt beyond the pessimistic copy's base reserve.
+    let market = preview_test_market(2_000_000, 150_000);
+    let health = market.market_health().unwrap();
+    assert_eq!(health.base_debt_health_bps, 0);
+    assert_eq!(health.required_quote_collateral_for_base_debt_nad, u128::MAX);
+    assert_eq!(health.counted_quote_collateral_for_base_debt_nad, 0);
+}
+
+#[test]
+fn side_health_is_counted_over_required_collateral() {
+    let market = preview_test_market(100_000, 150_000);
+    let nad = NAD as u128;
+    let reserve_nad = 1_000_000 * nad;
+    for (debt_nad, contribution) in [
+        (0, 150_000),
+        (100_000 * nad, 0),
+        (100_000 * nad, 150_000),
+        (400_000 * nad, 150_000),
+        (reserve_nad, 150_000),
+    ] {
+        let contribution = HealthContribution {
+            collateral: contribution,
+            value_nad: contribution as u128 * nad,
+        };
+        let side = market
+            .global_side_health_with_virtual_reserves(
+                MarketAsset::Base,
+                debt_nad,
+                debt_nad,
+                contribution,
+                &market.risk,
+                reserve_nad,
+                reserve_nad,
+            )
+            .unwrap();
+        match side.required_collateral_nad {
+            0 => assert_eq!((side.health_bps, side.counted_collateral_nad), (u64::MAX, 0)),
+            u128::MAX => assert_eq!((side.health_bps, side.counted_collateral_nad), (0, 0)),
+            required => assert_eq!(
+                u128::from(side.health_bps),
+                side.counted_collateral_nad * u128::from(BPS_DENOMINATOR) / required
+            ),
+        }
+    }
+}
+
+#[test]
+fn market_preview_reports_the_leverage_admission_inputs() {
+    let mut market = preview_test_market(0, 0);
+    market.debt.leverage_quote_collateral = 400_000;
+    let preview = preview_leverage_collateral(&market, MarketAsset::Quote).unwrap();
+    assert!(preview.reference_depth > 0);
+    assert_eq!(preview.reference_depth, market.leverage_reference_depth(MarketAsset::Quote).unwrap());
+    assert_eq!(
+        preview.equity_potential_nad,
+        market.leverage_admission_potential(MarketAsset::Quote).unwrap()
+    );
+    assert!(preview.crowding_rate_nad >= u128::from(NAD) / 10);
+
+    // No exposure: the base rate of 10%.
+    let idle = preview_leverage_collateral(&market, MarketAsset::Base).unwrap();
+    assert_eq!(idle.crowding_rate_nad, u128::from(NAD) / 10);
+
+    // No collateral cash: admission fails, so the preview reads zeros.
+    market.quote_side.reserves.cash_reserve = 0;
+    assert!(market.leverage_reference_depth(MarketAsset::Quote).is_err());
+    assert_eq!(
+        preview_leverage_collateral(&market, MarketAsset::Quote).unwrap(),
+        PreviewLeverageCollateral::default()
+    );
+}
+
+#[test]
+fn leverage_crowding_rate_rises_a_tenth_as_fast_as_exposure_past_a_fifth() {
+    let nad = u128::from(NAD);
+    assert_eq!(leverage_crowding_rate_nad(0, 1_000).unwrap(), nad / 10);
+    assert_eq!(leverage_crowding_rate_nad(200, 1_000).unwrap(), nad / 10);
+    // 50% of the reference: 30 points past a fifth adds 3 points.
+    assert_eq!(leverage_crowding_rate_nad(500, 1_000).unwrap(), nad / 10 + 3 * nad / 100);
+}
+
+#[test]
+fn market_preview_fits_in_return_data() {
+    // Solana caps an instruction's return data at 1,024 bytes.
+    let size = MarketPreview::default().try_to_vec().unwrap().len();
+    assert!(size <= 1_024, "MarketPreview serializes to {size} bytes");
+}
