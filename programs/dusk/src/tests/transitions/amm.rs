@@ -1360,3 +1360,64 @@ fn ema_liquidation_preparation_runs_the_recenter_controller() {
     assert_eq!(market.amm.center_price_nad, ordinary.amm.center_price_nad);
     assert_eq!(market.amm.concentrated_curve_cache, ordinary.amm.concentrated_curve_cache);
 }
+
+/// Audit F2: a frozen hLP vault is left out of the per-swap re-hedge, so its
+/// value follows the price. An hLP stop order cannot use that: it executes
+/// through `withdraw_single_sided`, which refuses a frozen vault before and
+/// after a swap in either direction.
+#[test]
+fn a_frozen_hlp_vault_cannot_be_exited_by_a_stop_order() {
+    use crate::transitions::{amm::SwapRequest, liquidity::SwapCashPolicy, LeverageSwapFeeCredit};
+
+    let mut config = AmmConfig {
+        adjustment_step_nad: NAD / 100,
+        ..AmmConfig::default()
+    };
+    config
+        .set_concentrated_curve_parameters(ConcentratedCurveParameters {
+            peak_amplification_nad: 4 * NAD,
+            core_half_width_bps: 100,
+            fade_width_bps: 400,
+        })
+        .unwrap();
+    let mut market = market_with_liquidity(config);
+    market.ensure_amm_initialized(10).unwrap();
+    market.deposit_single_sided(MarketAsset::Base, 20_000 * NAD, 1).unwrap();
+    let slice = market.base_hlp_vault.hlp_supply / 10;
+    market.debt.quote_borrow_index_nad = 3 * NAD as u128;
+    market.freeze_negative_hlp_vaults().unwrap();
+    assert_eq!(market.amm.frozen_hlp_mask, 1);
+    let assert_exit_refused = |market: &Market| {
+        assert!(market.hlp_frozen(MarketAsset::Base));
+        assert_eq!(
+            market.clone().withdraw_single_sided(MarketAsset::Base, slice).unwrap_err(),
+            error!(ErrorCode::HlpSettlementUnavailable)
+        );
+    };
+    assert_exit_refused(&market);
+
+    market.risk.base_price_ema_nad = NAD;
+    market.risk.quote_price_ema_nad = NAD;
+    let start_price = market.current_concentrated_spot_price_nad().unwrap().unwrap();
+    for (slot, asset_in, amount) in [(10, MarketAsset::Quote, 50_000 * NAD), (11, MarketAsset::Base, 120_000 * NAD)] {
+        let mut prepared = SwapRequest {
+            current_slot: slot,
+            current_unix_timestamp: 0,
+            asset_in,
+            reserve_credit: amount,
+            protocol_fee_bps: 0,
+        }
+        .prepare(&mut market)
+        .unwrap();
+        let credit =
+            LeverageSwapFeeCredit::from_total_actual_credit(&prepared.leverage_quote(), prepared.quote.fee.claimable_fee_debit)
+                .unwrap();
+        prepared
+            .apply(&mut market, SwapCashPolicy::Spot, credit, slot, 0, ProtocolAuctionSplit::default(), None)
+            .unwrap();
+        let price = market.current_concentrated_spot_price_nad().unwrap().unwrap();
+        // Each swap leaves the price on the other side of where it started.
+        assert_eq!(asset_in == MarketAsset::Quote, price > start_price);
+        assert_exit_refused(&market);
+    }
+}

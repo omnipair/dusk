@@ -58,6 +58,10 @@ Standing orders created before this change require an owner-signed update to cho
 
 ## hLP stop orders
 
+A stop order triggers when the principal NAV per hLP token is at or below the owner's threshold. That NAV is the target asset an exit of the order's tokens would return now, without claimable swap-fee and interest yield. It reads the live curve, not a price EMA. A swap in the same transaction still cannot move it: every active-hLP swap re-hedges both vaults around its endpoint, so a vault's borrowed claim keeps matching its funding debt, and only that difference is valued at the curve price. In the regression test, a same-slot push of the price to 9x or 1/9 moved the NAV by at most 0.11 bp, with and without 46 days of accrued funding. A frozen vault is left out of the re-hedge, but its exit is refused, so its stop cannot execute.
+
+The NAV falls mainly with funding interest, about 0.12% over 46 days in that test, so the order works as a funding-loss stop. A threshold within about a basis point of the current NAV can be reached by a price push. The owner then exits at about the fair NAV and pays the same 5% executor incentive and order fee the stop would have paid when funding reached it.
+
 Execution measures the hLP withdrawal as the increase in the order's target-asset custody balance. A balance the account held before, such as a donation, neither blocks execution nor counts as proceeds; the owner receives it when the account closes. Once `rotate_hlp_cohort` retires the order's hLP mint, execution fails with `HlpCohortRetired` before any funds move; the owner can still cancel.
 
 ## Protocol order fee
