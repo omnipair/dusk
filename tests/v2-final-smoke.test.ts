@@ -1354,13 +1354,13 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       adjustmentCapNad:new BN(2_000_000_000),maxAgeSeconds:60,maxAgeSlots:new BN(100),
       maxConfidenceBps:100,maxPublishSkewSeconds:0};
     const metas=lambda===0?[]:[{pubkey:key,isSigner:false,isWritable:false}];
-    const publish=(fixture: Awaited<ReturnType<typeof initializeFinalMarket>>) => {
+    const publish=(fixture: Awaited<ReturnType<typeof initializeFinalMarket>>, sequence = 1n) => {
       const now=svm.getClock();
       if (now.unixTimestamp<=0n) {now.unixTimestamp=1000n;svm.setClock(now);}
       const data=Buffer.alloc(145);data.set(Buffer.from("DOPRV001"));data.fill(7,8,40);
       data.set(fixture.baseMint.toBytes(),40);data.set(fixture.quoteMint.toBytes(),72);
       data.writeBigUInt64LE(3_000_000_000n,104);data.writeBigInt64LE(now.unixTimestamp,120);
-      data.writeBigUInt64LE(now.slot,128);data.writeBigUInt64LE(1n,136);data[144]=1;
+      data.writeBigUInt64LE(now.slot,128);data.writeBigUInt64LE(sequence,136);data[144]=1;
       svm.setAccount(key,{lamports:10_000_000,data,owner,executable:false});
       return metas;
     };
@@ -1986,6 +1986,50 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(quoteCredit).to.equal(199_998n);
     expect((await getAccount(connection as any,accounts.ownerBaseAccount)).amount).to.equal(1_000_000n-baseCredit);
     expect((await getAccount(connection as any,accounts.ownerQuoteAccount)).amount).to.equal(2_000_000n-quoteCredit);
+  });
+
+  it("authenticates the live hLP marks when a junior exit converts", async function () {
+    const oracle = normalizedTestOracle();
+    const f = await addBalancedLiquidity(249, marketConfig(), {
+      baseDeposit: 1_000_000_000, quoteDeposit: 3_000_000_000, minSrlp: 1,
+      baseMint: 2_000_000_000, quoteMint: 4_000_000_000,
+    }, 6, TOKEN_PROGRAM_ID, undefined, async fixture => oracle.publish(fixture), oracle.policy);
+    await openBaseHedge(f, 2_000_000, undefined, oracle.metas);
+    const sdk = createDuskProgram({ provider: program.provider });
+    const tranches = new DuskTranches(sdk);
+    const market = f.market, owner = payer.publicKey;
+    expect((await sdk.account.market.fetch(market)).baseHlpVault.debtShares.gtn(0)).to.equal(true);
+    svm.warpToSlot(svm.getClock().slot + 101n); // The report is stale throughout notice and cancellation.
+    await connection.sendTransaction((await tranches.initialize({ market, payer: owner })).transaction, [payer]);
+    await connection.sendTransaction((await tranches.convert({ market, owner,
+      action: { kind: "enter", seniorAmount: 20_000, minimumJunior: 1 } })).transaction, [payer]);
+    const request = await tranches.convert({ market, owner, action: { kind: "requestExit", juniorAmount: 10_000 } });
+    await connection.sendTransaction(request.transaction, [payer]);
+    await connection.sendTransaction((await tranches.convert({ market, owner, action: { kind: "cancelExit" } })).transaction, [payer]);
+    svm.expireBlockhash();
+    await connection.sendTransaction(new Transaction().add(...request.instructions), [payer]);
+    const queued = (await sdk.account.juniorExitAccount.fetch(request.exit)).ticket;
+    svm.warpToSlot(BigInt(queued.readyAt.toString()));
+    const conversion = await tranches.convert({ market, owner, action: { kind: "convertExit", minimumSenior: 1 } });
+    const ix = conversion.instructions[conversion.instructions.length - 1];
+    const missing = new TransactionInstruction({ ...ix, keys: ix.keys.filter(meta => !meta.pubkey.equals(oracle.key)) });
+    for (const [tx, expected] of [
+      [new Transaction().add(...conversion.instructions.slice(0, -1), missing), "OracleAccountMissing"],
+      [conversion.transaction, "OracleStale"],
+    ] as const) {
+      const error = await connection.sendTransaction(tx, [payer]).then(() => undefined, String);
+      expect(error).to.include(expected);
+      expect((await sdk.account.juniorExitAccount.fetch(request.exit)).ticket).to.deep.equal(queued);
+    }
+    oracle.publish(f, 2n);
+    svm.expireBlockhash();
+    const capital = (await sdk.account.market.fetch(market)).tranches;
+    const redemption = queued.receipts.mul(capital.juniorReserveShares).div(capital.juniorReceiptSupply);
+    const seniorBefore = (await getAccount(connection as any, f.ownerSrlpAccount, undefined, TOKEN_2022_PROGRAM_ID)).amount;
+    await connection.sendTransaction(new Transaction().add(...conversion.instructions), [payer]);
+    const seniorAfter = (await getAccount(connection as any, f.ownerSrlpAccount, undefined, TOKEN_2022_PROGRAM_ID)).amount;
+    expect(seniorAfter - seniorBefore).to.equal(BigInt(redemption.toString()));
+    expect((await sdk.account.juniorExitAccount.fetch(request.exit)).ticket.receipts.isZero()).to.equal(true);
   });
 
   it("authenticates permanent-seed compounding on oracle-selected markets", async function () {

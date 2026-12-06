@@ -111,6 +111,7 @@ export class DuskTranches {
         : params.action.kind === "convertExit"
           ? { convertExit: { minimumSenior: integerBN(params.action.minimumSenior, "minimumSenior") } }
           : { cancelExit: {} };
+    const policy = params.action.kind === "convertExit" ? state.oracle.policy : undefined;
     const ix = await this.write.instruction("convertTranche", action, { accounts: {
       owner, market, seniorMint, juniorMint, ownerSenior, ownerJunior, exit,
       seniorBaseYield: deriveYieldAccountAddress(market, owner, seniorMint, state.baseSide.assetMint, "srlp", this.program.programId)[0],
@@ -118,8 +119,9 @@ export class DuskTranches {
       juniorBaseYield: deriveYieldAccountAddress(market, owner, juniorMint, state.baseSide.assetMint, "junior", this.program.programId)[0],
       juniorQuoteYield: deriveYieldAccountAddress(market, owner, juniorMint, state.quoteSide.assetMint, "junior", this.program.programId)[0],
       token2022Program: TOKEN_2022_PROGRAM_ID, systemProgram: SystemProgram.programId,
-    } });
+    }, oraclePolicy: policy });
     const instructions = [
+      ...oracleComputeBudgetInstructions(policy),
       createAssociatedTokenAccountIdempotentInstruction(owner, ownerSenior, owner, seniorMint, TOKEN_2022_PROGRAM_ID),
       createAssociatedTokenAccountIdempotentInstruction(owner, ownerJunior, owner, juniorMint, TOKEN_2022_PROGRAM_ID), ix,
     ];

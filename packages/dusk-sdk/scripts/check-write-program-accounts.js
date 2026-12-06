@@ -216,7 +216,14 @@ test("transaction helpers and generic builds over oracle-reading instructions ca
     const lending = { market, owner, positionId, assetMint: baseMint, ownerAssetAccount: key(6) };
     const srlp = { market, owner, baseMint, quoteMint, srlpMint: key(7),
       ownerBaseAccount: key(8), ownerQuoteAccount: key(9), ownerSrlpAccount: key(10) };
+    const trancheAccounts = { market, owner, seniorMint: key(7), juniorMint: key(26), ownerSenior: key(10),
+      ownerJunior: key(27), exit: key(28), seniorBaseYield: key(29), seniorQuoteYield: key(30),
+      juniorBaseYield: key(31), juniorQuoteYield: key(32), token2022Program: TOKEN_2022_PROGRAM_ID };
+    const cancel = await writer.transaction("convertTranche", { cancelExit: {} }, { accounts: trancheAccounts });
+    assert.equal(cancel.instructions.length, 1);
+    assert.ok(!cancel.instructions[0].keys.some(meta => meta.pubkey.equals(key(21))));
     const transactions = await Promise.all([
+      writer.transaction("convertTranche", [{ convertExit: { minimumSenior: 1n } }], { accounts: trancheAccounts }),
       writer.depositCollateralTransaction({ ...lending, depositAmount: 100n }),
       writer.withdrawCollateralTransaction({ ...lending, withdrawAmount: 1n, minAssetAmountOut: 0n, minLiquidationCfBps: 0 }),
       writer.repayTransaction({ market, owner, positionId, debtAssetMint: baseMint, collateralAssetMint: quoteMint,

@@ -1284,7 +1284,11 @@ and request a nonzero `juniorAmount` with a fresh full notice and request fee.
 An existing request cannot be increased or renewed in place. Cancellation and
 the new request can be instructions in one atomic transaction. Conversion can
 also be blocked by an unsettled insolvent
-liquidation. A failed transaction does not silently extend a window.
+liquidation. On oracle-priced markets, the `convertExit` builder includes the
+configured feeds and compute budget so the program can check funded hLP vaults
+at the current slot. Entering junior, requesting an exit and cancelling a
+ticket work during a feed outage. A failed transaction does not silently
+extend a window.
 
 Interest credited before an ordinary LP transfers or converts remains with that
 holder: the transfer hook, deposits, withdrawals, conversions and harvest
