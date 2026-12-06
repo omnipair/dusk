@@ -28,6 +28,8 @@ type DuskPreviewIdl = {
     PreviewTypeNamed<"marketPreview">,
     PreviewTypeNamed<"positionDebtSidePreview">,
     PreviewTypeNamed<"previewAmm">,
+    PreviewTypeNamed<"previewLeverage">,
+    PreviewTypeNamed<"previewLeverageCollateral">,
     PreviewTypeNamed<"previewSide">,
     PreviewTypeNamed<"swapPreview">,
   ];
