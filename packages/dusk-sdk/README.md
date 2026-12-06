@@ -699,10 +699,30 @@ const claimTx = await dusk.write.claimReferralInterestTransaction({
 ```
 
 `referralBindingInterestShareBps(...)` computes the admission-time capped share.
-Pass that stored share and the payment's protocol share
-(`quoteProtocolInterestShare(...)`) to `quoteReferralInterestShare(...)` to
-mirror the on-chain floor rounding for realized interest. Referral claims are
-paid from the asset's reserve vault.
+For a bound partner, `quoteReferralInterestShareWithCarry` quotes the commission
+credited by a payment. Use the position's stored share and the
+`pendingCommission` from the partner's accrual account for this market and debt
+mint. For an ordinary repayment, the historical protocol earnings in Q64 are
+the number of shares burned times the difference between the debt side's
+`protocolBorrowIndexQ64` and the position's referral basis `indexQ64`, plus
+the smaller of the basis's `extra` and the number of shares burned. Use the
+basis immediately before repayment and the market index after interest accrual.
+For a liquidation that cancels interest, scale those earnings by
+`interestPaid / (interestPaid + interestCanceled)`, rounding down after multiplication.
+
+```typescript
+const { referralAmount, nextPendingCommission } = quoteReferralInterestShareWithCarry({
+  interestPaid, protocolInterestRevenue, interestShareBps, earnedProtocolQ64,
+  pendingCommission: referralAccrual.pendingCommission,
+});
+```
+
+`protocolInterestRevenue` is the protocol revenue collected on this payment.
+It caps how much the partner can receive now. For consecutive simulated payments
+on the same accrual account, pass `nextPendingCommission` to the next quote to
+carry both unpaid whole atoms and fractional commission. The legacy
+`quoteReferralInterestShare` estimates commission from one payment's protocol revenue alone.
+Referral claims are paid from the asset's reserve vault.
 
 ## Get On-Chain State
 
@@ -1092,8 +1112,9 @@ holder, seed and operator interest), `protocolUnpaid`, `operatorClaimable`,
 `interestGrowthIndexQ64({ market, kind, asset })` returns the index a holder
 checkpoints against (pass the decoded cohort for a retired junior generation
 or hLP cohort). `claimableInterest({ yieldAccount, lpBalance, growthIndexQ64 })`
-mirrors `YieldAccount::accrue`, including junior escrow receipts, and
-`harvestableInterest` caps it by reserve cash. The index covers interest up to
+returns the full `u128` entitlement, including junior escrow receipts.
+`harvestableInterest` caps a single payout by the asset's `u64` reserve cash.
+Any excess stays claimable after that harvest. The index covers interest up to
 the market's last accrual; harvest accrues first, so the paid amount can be
 slightly higher. `accrueGrowthQ64` is the underlying fixed-point step.
 

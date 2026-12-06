@@ -139,7 +139,7 @@ export function interestGrowthIndexQ64(input: {
   return hlpIndex(kind === "baseHlp" ? market.baseHlpVault : market.quoteHlpVault);
 }
 
-/** Mirror of `accrue_fee_liability_with_remainder`: whole atoms a balance
+/** Mirror of `accrue_fee_liability_with_remainder_wide`: whole interest atoms a balance
  * earns as a Q64 growth index moves past its checkpoint, carrying the
  * sub-atom remainder. */
 export function accrueGrowthQ64(input: {
@@ -157,7 +157,7 @@ export function accrueGrowthQ64(input: {
   const delta = index - checkpoint;
   const fractional = balance * (delta & U64_MAX) + remainder;
   const accrued = balance * (delta >> 64n) + (fractional >> 64n);
-  amount(accrued);
+  amount(accrued, U128_MAX);
   return { amount: accrued, remainderQ64: fractional & U64_MAX };
 }
 
@@ -186,7 +186,7 @@ export function claimableInterest(input: {
     remainderQ64: BigInt(holder.interestRemainderQ64.toString()),
   }).amount;
   const claimable = BigInt(holder.accruedInterestAmount.toString()) + accrued;
-  amount(claimable);
+  amount(claimable, U128_MAX);
   return claimable;
 }
 

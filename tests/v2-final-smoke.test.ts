@@ -1,4 +1,5 @@
 import { quoteProtocolAuction } from "../packages/dusk-sdk/src/protocol-auctions.js";
+import { quoteReferralInterestShareWithCarry } from "../packages/dusk-sdk/src/referral.js";
 import { claimableInterest, interestGrowthIndexQ64, marketInterestLedger, quoteProtocolInterestShare } from "../packages/dusk-sdk/src/interest-accounting.js";
 import { oracleComputeBudgetInstructions, type OraclePolicyInput } from "../packages/dusk-sdk/src/oracle.js";
 import assert from "node:assert/strict";
@@ -9421,7 +9422,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     ) as any;
     // Measure the retired shares' lifetime markup independently of the pooled
     // fee cash collected in this payment. Any unfunded commission carries.
-    const expectedCommission = (before: any, payment: any, pending: bigint) => {
+    const expectedCommission = (before: any, payment: any, pendingCommission: { wholeAtoms: bigint; fractionalUnits: bigint }) => {
       const after = accountCoder.decode("BorrowPosition", Buffer.from(svm.getAccount(borrowPosition)!.data)) as any;
       const market = accountCoder.decode("Market", Buffer.from(svm.getAccount(fixture.market)!.data)) as any;
       const burned = BigInt(before.fixed_quote_shares.toString()) - BigInt(after.fixed_quote_shares.toString());
@@ -9429,16 +9430,19 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       const extra = BigInt(basis.extra.toString());
       const index = BigInt(market.quote_side.fees.ledger.protocol_borrow_index_q64.toString());
       const earned = (index - BigInt(basis.index_q64.toString())) * burned + (extra < burned ? extra : burned);
-      const units = pending + earned * 2_500n;
-      const scale = 10_000n << 64n;
-      const available = BigInt(payment.protocolInterestRevenue.toString());
-      const funded = units / scale < available ? units / scale : available;
-      return { funded, pending: units - funded * scale };
+      return quoteReferralInterestShareWithCarry({
+        interestPaid: payment.interestPaid,
+        protocolInterestRevenue: payment.protocolInterestRevenue,
+        interestShareBps: before.quote_referral_interest_share_bps,
+        earnedProtocolQ64: earned,
+        pendingCommission,
+      });
     };
-    const first = expectedCommission(position, interestPayment, 0n);
+    const first = expectedCommission(position, interestPayment, { wholeAtoms: 0n, fractionalUnits: 0n });
     const accruedBeforeDeactivation = BigInt(accrual.amount.toString());
-    expect(accruedBeforeDeactivation).to.equal(first.funded);
-    expect((BigInt(accrual.pending_commission.whole_atoms.toString()) * (10_000n << 64n) + BigInt(accrual.pending_commission.fractional_units.toString()))).to.equal(first.pending);
+    expect(accruedBeforeDeactivation).to.equal(first.referralAmount);
+    expect(BigInt(accrual.pending_commission.whole_atoms.toString())).to.equal(first.nextPendingCommission.wholeAtoms);
+    expect(BigInt(accrual.pending_commission.fractional_units.toString())).to.equal(first.nextPendingCommission.fractionalUnits);
     expect(accruedBeforeDeactivation > 0n).to.equal(true);
 
     await configureReferralPartner(payer.publicKey, 7_500, false);
@@ -9576,9 +9580,10 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       "ReferralAccrual",
       Buffer.from(svm.getAccount(referralAccrual)!.data)
     ) as any;
-    const second = expectedCommission(position, cpiEvent(postDeactivationRepayTx, "borrowInterestPaid"), first.pending);
-    const accruedAfterDeactivation = accruedBeforeDeactivation + second.funded;
-    expect((BigInt(accrual.pending_commission.whole_atoms.toString()) * (10_000n << 64n) + BigInt(accrual.pending_commission.fractional_units.toString()))).to.equal(second.pending);
+    const second = expectedCommission(position, cpiEvent(postDeactivationRepayTx, "borrowInterestPaid"), first.nextPendingCommission);
+    const accruedAfterDeactivation = accruedBeforeDeactivation + second.referralAmount;
+    expect(BigInt(accrual.pending_commission.whole_atoms.toString())).to.equal(second.nextPendingCommission.wholeAtoms);
+    expect(BigInt(accrual.pending_commission.fractional_units.toString())).to.equal(second.nextPendingCommission.fractionalUnits);
     expect(BigInt(accrual.amount.toString())).to.equal(accruedAfterDeactivation);
 
     const rotatedRecipient = Keypair.generate().publicKey;
