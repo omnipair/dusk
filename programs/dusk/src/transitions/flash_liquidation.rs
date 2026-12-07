@@ -11,6 +11,25 @@ use crate::{
     },
 };
 
+/// One burn quoted at the ramp discount, kept for the intervals that share it.
+#[derive(Clone, Copy)]
+struct RecoveryProofPoint {
+    repayment: DebtRepaymentQuote,
+    fee: u64,
+    health: LiquidationHealth,
+    debit: u64,
+}
+
+/// Integer burns `lo..=hi` awaiting the first-recovery proof. `at_ramp`
+/// records that every burn in it is quoted at the ramp discount.
+struct RecoveryProofInterval {
+    lo: u128,
+    hi: u128,
+    low: Option<RecoveryProofPoint>,
+    high: Option<RecoveryProofPoint>,
+    at_ramp: bool,
+}
+
 pub(crate) enum LiquidationPositionRef<'a> {
     Borrow(&'a BorrowPosition),
     Leverage(&'a LeveragePosition),
@@ -434,6 +453,18 @@ impl Market {
     /// would select, which can be lower than the requested burn's: a lower
     /// discount sells less collateral, so a smaller burn may already recover
     /// where the requested burn's discount says it does not.
+    ///
+    /// Most intervals are bounded at the ramp. `partial_flash_discount` tries
+    /// the ramp first, so a burn whose ramp debit fits the collateral and
+    /// improves health is quoted at exactly the ramp. When the interval's
+    /// least favourable ramp state still improves health, every burn in it
+    /// is quoted at the ramp, and only the ramp can recover it. That state
+    /// combines the largest burn's collateral value with the smallest
+    /// burn's debt and maintenance; `improves` rises with value and falls
+    /// with debt and maintenance. Other intervals keep the bound that holds
+    /// at every admissible discount, which leaves the most collateral at the
+    /// 0.5% minimum. Each endpoint's ramp quote is computed once and passed
+    /// to the halves that share it.
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     fn require_first_flash_recovery(
@@ -446,9 +477,10 @@ impl Market {
         collateral_fee: LeverageCollateralFee,
         eligibility_fee: LeverageCollateralFee,
     ) -> Result<()> {
+        let available = position.collateral(asset);
         let risk = self.current_risk()?;
         let price = self.pessimistic_collateral_price_nad(asset.opposite(), &risk, false);
-        let health_at = |repayment: &DebtRepaymentQuote, fee: u64, discount| -> Result<LiquidationHealth> {
+        let health_at = |repayment: &DebtRepaymentQuote, fee: u64, discount| -> Result<(LiquidationHealth, u64)> {
             let debit = self.flash_collateral_debit_at_price(
                 asset,
                 repayment.cash_repaid,
@@ -457,8 +489,8 @@ impl Market {
                 collateral_fee,
                 price,
             )?;
-            let remaining = position.collateral(asset).saturating_sub(debit);
-            Ok(LiquidationHealth {
+            let remaining = available.saturating_sub(debit);
+            let health = LiquidationHealth {
                 collateral_value: self.denormalize_amount_floor(
                     self.linear_liquidation_collateral_value_nad(
                         asset.opposite(),
@@ -469,40 +501,82 @@ impl Market {
                 )?,
                 debt: repayment.remaining_position_debt,
                 maintenance_bps: position.maintenance(asset, remaining.max(1))?,
+            };
+            Ok((health, debit))
+        };
+        // A burn's repayment and fee, with its health and collateral debit
+        // at the ramp.
+        let at_ramp = |burn| -> Result<RecoveryProofPoint> {
+            let repayment = position.bounded_share_repayment(self, asset, burn)?;
+            let fee = liquidation_fee(repayment.cash_repaid, u64::MAX);
+            let (health, debit) = health_at(&repayment, fee, ramp_discount)?;
+            Ok(RecoveryProofPoint {
+                repayment,
+                fee,
+                health,
+                debit,
             })
         };
-        let quote = |burn| -> Result<(DebtRepaymentQuote, u64)> {
-            let repayment = position.bounded_share_repayment(self, asset, burn)?;
-            Ok((repayment, liquidation_fee(repayment.cash_repaid, u64::MAX)))
-        };
-        let mut pending = vec![(1, shares - 1)];
+        let mut pending = vec![RecoveryProofInterval {
+            lo: 1,
+            hi: shares - 1,
+            low: None,
+            high: None,
+            at_ramp: false,
+        }];
         for _ in 0..2048 {
-            let Some((lo, hi)) = pending.pop() else {
+            let Some(interval) = pending.pop() else {
                 return Ok(());
             };
-            // Optimistic over the interval and every admissible discount:
-            // the most collateral left (smallest burn, lowest discount) and
-            // the least debt and maintenance (largest burn, highest discount).
-            let (low_repay, low_fee) = quote(lo)?;
-            let (high_repay, high_fee) = if lo == hi { (low_repay, low_fee) } else { quote(hi)? };
-            let left = health_at(&low_repay, low_fee, LIQUIDATION_MINIMUM_DISCOUNT_BPS)?;
-            let right = health_at(&high_repay, high_fee, ramp_discount)?;
+            let (lo, hi) = (interval.lo, interval.hi);
+            let low = match interval.low {
+                Some(point) => point,
+                None => at_ramp(lo)?,
+            };
+            let high = match interval.high {
+                Some(point) => point,
+                None if lo == hi => low,
+                None => at_ramp(hi)?,
+            };
+            // Debit grows with the burn, so the largest burn's ramp debit
+            // bounds every burn's in the interval.
+            let quoted_at_ramp = interval.at_ramp
+                || (high.debit < available
+                    && health_before.improves(LiquidationHealth {
+                        collateral_value: high.health.collateral_value,
+                        debt: low.health.debt,
+                        maintenance_bps: low.health.maintenance_bps,
+                    })?);
+            // Optimistic over the interval: the most collateral value (the
+            // smallest burn at the lowest discount any burn here can be
+            // quoted at) and the least debt and maintenance (the largest burn
+            // at the ramp, which sells the most collateral).
+            let collateral_value = if quoted_at_ramp {
+                low.health.collateral_value
+            } else {
+                health_at(&low.repayment, low.fee, LIQUIDATION_MINIMUM_DISCOUNT_BPS)?
+                    .0
+                    .collateral_value
+            };
             let optimistic = LiquidationHealth {
-                collateral_value: left.collateral_value,
-                debt: right.debt,
-                maintenance_bps: right.maintenance_bps,
+                collateral_value,
+                debt: high.health.debt,
+                maintenance_bps: high.health.maintenance_bps,
             };
             if !optimistic.recovered()? {
                 continue;
             }
             if lo == hi {
+                // Quoted at the ramp, the optimistic state is this burn's
+                // own quote, and it recovers.
+                require!(!quoted_at_ramp, ErrorCode::LiquidationRepayTooLarge);
                 // The burn's own quote: no improving discount means it is not
                 // executable and cannot be an earlier recovery.
                 let selected = self.partial_flash_discount(
                     position,
                     asset,
-                    &low_repay,
-                    low_fee,
+                    &low.repayment,
+                    low.fee,
                     ramp_discount,
                     health_before,
                     collateral_fee,
@@ -510,15 +584,27 @@ impl Market {
                 )?;
                 if let Some((_, discount)) = selected {
                     require!(
-                        !health_at(&low_repay, low_fee, discount)?.recovered()?,
+                        !health_at(&low.repayment, low.fee, discount)?.0.recovered()?,
                         ErrorCode::LiquidationRepayTooLarge
                     );
                 }
                 continue;
             }
             let mid = lo + (hi - lo) / 2;
-            pending.push((mid + 1, hi));
-            pending.push((lo, mid));
+            pending.push(RecoveryProofInterval {
+                lo: mid + 1,
+                hi,
+                low: None,
+                high: Some(high),
+                at_ramp: quoted_at_ramp,
+            });
+            pending.push(RecoveryProofInterval {
+                lo,
+                hi: mid,
+                low: Some(low),
+                high: None,
+                at_ramp: quoted_at_ramp,
+            });
         }
         err!(ErrorCode::LiquidationRepayTooLarge)
     }

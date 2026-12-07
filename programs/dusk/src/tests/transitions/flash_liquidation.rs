@@ -339,6 +339,65 @@ fn first_recovery_proof_uses_each_smaller_burns_own_discount() {
     assert!(searched > 0);
 }
 
+/// The same exhaustive check across progressive maintenance bands. A burn
+/// that leaves less collateral can drop to a lower band, so the ramp can fail
+/// to improve health for a smaller burn and succeed for a larger one; the
+/// proof bounds an interval at the ramp only when every burn in it improves.
+#[test]
+fn first_recovery_proof_holds_across_maintenance_bands() {
+    let fee = LeverageCollateralFee::default();
+    let (mut checked, mut recovered) = (0, 0);
+    for reference in [500_u64, 1_000, 2_000] {
+        for collateral in (60_u64..=120).step_by(3) {
+            for debt in (collateral * 8 / 10)..(collateral * 11 / 10) {
+                let mut market = test_market(50_000, 50_000);
+                let mut position = seeded_position(&mut market, MarketAsset::Quote, debt, collateral);
+                position.margin_terms.reference_collateral = reference;
+                position.margin_terms.maintenance_rates_bps = [700, 1_200, 1_700];
+                let reference_position = LiquidationPositionRef::Leverage(&position);
+                let mut first_recovery = None;
+                for size in 1..debt {
+                    let Ok(q) = market.quote_flash_liquidation(&reference_position, MarketAsset::Quote, size,
+                        false, fee, fee, fee, 0, 0) else { continue };
+                    checked += 1;
+                    assert!(first_recovery.is_none(),
+                        "reference {reference}, collateral {collateral}, debt {debt}: burn {} accepted after {first_recovery:?} recovered",
+                        q.debt_shares_to_burn);
+                    if q.health_after.recovered().unwrap() {
+                        first_recovery = Some(q.debt_shares_to_burn);
+                        recovered += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(checked > 0 && recovered > 0);
+}
+
+/// Nemesis LEV-01. 1M collateral against 950k debt at 7% maintenance has a
+/// 1.78% ramp. The proof used to bound every smaller burn at the 0.5% minimum,
+/// which says any burn from about 690,800 shares on might recover, so it
+/// checked them one by one and rejected every fill from 691,000 up to the
+/// first recovery at 875,027. Those burns are all quoted at the ramp, which
+/// recovers none of them, and the first recovery is now accepted.
+#[test]
+fn first_recovery_proof_reaches_a_large_positions_first_recovery() {
+    let fee = LeverageCollateralFee::default();
+    let mut market = test_market(50_000_000, 50_000_000);
+    let position = seeded_position(&mut market, MarketAsset::Quote, 950_000, 1_000_000);
+    let reference = LiquidationPositionRef::Leverage(&position);
+    let quote = |size| market.quote_flash_liquidation(&reference, MarketAsset::Quote, size, false, fee, fee, fee, 0, 0);
+    for size in [691_000, 700_000, 800_000, 875_026] {
+        let accepted = quote(size).unwrap_or_else(|error| panic!("size {size}: {error:?}"));
+        assert_eq!(accepted.rates.buyer_discount_bps, 178);
+        assert!(!accepted.health_after.recovered().unwrap(), "size {size} recovered early");
+    }
+    let first = quote(875_027).unwrap();
+    assert_eq!(first.debt_shares_to_burn, 875_027);
+    assert!(first.health_after.recovered().unwrap());
+    assert_eq!(quote(875_028).unwrap_err(), error!(ErrorCode::LiquidationRepayTooLarge));
+}
+
 #[test]
 fn useful_partials_have_no_economic_remaining_debt_floor() {
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
@@ -709,3 +768,4 @@ fn same_slot_hlp_quote_uses_published_price_after_bucket_release() {
     let without_anchor = market.quote_leverage_swap(MarketAsset::Base, 1_000, 1).unwrap();
     assert_ne!(without_anchor.start_price_nad, published);
 }
+

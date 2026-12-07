@@ -12373,6 +12373,98 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     }}
   });
 
+  // Nemesis LEV-01: the first-recovery proof ran out of steps on a
+  // million-atom debt well before the first recovering fill.
+  it("settles a million-atom leverage partial flash up to its first recovery in one transaction", async function () {
+    const f = await addBalancedLiquidity(252, marketConfig(), {
+      baseDeposit: 50_000_000, quoteDeposit: 100_000_000, minSrlp: 1,
+      baseMint: 2_000_000_000, quoteMint: 4_000_000_000,
+    });
+    const { leveragePosition, leverageCollateralVault } = await openQuoteDebtLeverage(f, 200_000, [], 60_000);
+    const accounts = await liquidationAccounts(f, leveragePosition, true, leverageCollateralVault);
+    const readAccounts = { market: f.market, borrowPosition: null, leveragePosition,
+      collateralMint: f.baseMint, debtMint: f.quoteMint };
+    const readHealth = async () => program.coder.types.decode("liquidationHealth", await simulateReturnData(
+      await program.methods.previewLiquidationHealth(1).accounts(readAccounts).transaction())) as any;
+    const equityBps = (h: any) => {
+      const value = BigInt(h.collateralValue.toString());
+      const debt = BigInt(h.debt.toString());
+      return debt >= value ? 0n : (value - debt) * 10_000n / value;
+    };
+    const recovered = (h: any) => {
+      const value = BigInt(h.collateralValue.toString());
+      const debt = BigInt(h.debt.toString());
+      return debt === 0n || (debt < value && (value - debt) * 10_000n >= value * BigInt(h.maintenanceBps + 200));
+    };
+    // Lower the price in steps of about 0.4% until equity is about 80% of
+    // maintenance: ordinary distress, with a ramp well above 0.5%.
+    let health = await readHealth();
+    for (let step = 0; step < 80 && equityBps(health) * 10n > BigInt(health.maintenanceBps) * 8n; step++) {
+      await swapBaseForQuote(f, [], 100_000, 1);
+      const clock = svm.getClock();
+      clock.slot += 1_500n;
+      clock.unixTimestamp += 600n;
+      svm.setClock(clock);
+      svm.expireBlockhash();
+      health = await readHealth();
+    }
+    expect(equityBps(health) * 10n <= BigInt(health.maintenanceBps) * 8n).to.equal(true);
+    expect(equityBps(health) * 10n > BigInt(health.maintenanceBps) * 7n).to.equal(true);
+    const preview = async (repayment: bigint) => {
+      const tx = await program.methods.previewFlashLiquidation({ debtAsset: 1, maxRepayment: new BN(repayment.toString()),
+        full: false }).accounts(readAccounts).transaction();
+      tx.instructions.unshift(ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }),
+        ComputeBudgetProgram.requestHeapFrame({ bytes: 256 * 1024 }));
+      tx.recentBlockhash = (await connection.getLatestBlockhash()).blockhash;
+      tx.feePayer = payer.publicKey;
+      tx.sign(payer);
+      const result = svm.simulateTransaction(tx as any) as any;
+      const meta = result.meta();
+      const units = BigInt(meta.computeUnitsConsumed());
+      if (typeof result.err === "function") return { quote: null as any, units, logs: String(meta.prettyLogs?.() ?? "") };
+      return { quote: program.coder.types.decode("flashLiquidationQuote", Buffer.from(meta.returnData().data())) as any,
+        units, logs: "" };
+    };
+    // Acceptance is monotone in the burn: every fill up to the first
+    // recovery improves health without recovering earlier.
+    const debt = BigInt(health.debt.toString());
+    expect(debt > 1_000_000n).to.equal(true);
+    let accepted = 0n;
+    let refused = debt;
+    while (refused - accepted > 1n) {
+      const middle = (accepted + refused) / 2n;
+      if ((await preview(middle)).quote) accepted = middle; else refused = middle;
+    }
+    const first = await preview(accepted);
+    const beyond = await preview(refused);
+    const half = await preview(accepted / 2n);
+    console.log(`    Largest partial flash: ${accepted.toLocaleString()} of ${debt.toLocaleString()} debt at ${first.quote.rates.buyerDiscountBps} bps (equity ${equityBps(health)} bps, maintenance ${health.maintenanceBps} bps)`);
+    console.log(`    Partial flash preview: ${first.units.toLocaleString()} CU at the first recovery, ${half.units.toLocaleString()} CU at half of it`);
+    expect(recovered(first.quote.healthAfter)).to.equal(true);
+    expect(beyond.logs).to.include("LiquidationRepayTooLarge");
+    const quote = first.quote;
+    const session = PublicKey.findProgramAddressSync([Buffer.from("liquidation-session"), leveragePosition.toBuffer()], DUSK_PROGRAM_ID)[0];
+    const repaymentVault = PublicKey.findProgramAddressSync([Buffer.from("liquidation-payment"), leveragePosition.toBuffer(),
+      f.quoteMint.toBuffer()], DUSK_PROGRAM_ID)[0];
+    const common = { accounts, session, repaymentVault, instructions: SYSVAR_INSTRUCTIONS_PUBKEY,
+      eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID };
+    const begin = await program.methods.beginFlashLiquidation({ position: leveragePosition, debtAsset: 1,
+      maxRepayment: new BN(accepted.toString()), maxPayment: quote.payment, minCollateralCredit: quote.collateralCredit,
+      minBuyerCredit: new BN(0), full: false, settleIndex: 4 }).accounts({ ...common, systemProgram: SystemProgram.programId }).instruction();
+    const payment = createTransferCheckedInstruction(f.ownerQuoteAccount, f.quoteMint, repaymentVault, payer.publicKey,
+      BigInt(quote.payment.toString()), 6);
+    const settle = await program.methods.settleFlashLiquidation().accounts({ ...common, collateralReserveVault: null }).instruction();
+    const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }),
+      ComputeBudgetProgram.requestHeapFrame({ bytes: 256 * 1024 }), begin, payment, settle);
+    const { computeUnits } = await connection.sendTransactionMeasured(tx, [payer]);
+    console.log(`    First-recovery partial flash liquidation: ${computeUnits.toLocaleString()} CU`);
+    const settled = cpiEvent(tx, "flashLiquidationSettled");
+    expect(settled.debtRepaid.eq(quote.repayment)).to.equal(true);
+    expect(settled.remainingDebt.gt(new BN(0))).to.equal(true);
+    expect(recovered(await readHealth())).to.equal(true);
+    expect(computeUnits <= 1_250_000n).to.equal(true);
+  });
+
   it("concentrated flash fees reach junior without changing hLP income and emergency partials preserve the live position", async function () {
     const config = marketConfig();
     config.amm.peakAmplificationNad = new BN(4_000_000_000);
