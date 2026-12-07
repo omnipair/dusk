@@ -67,7 +67,7 @@ pub(super) fn settle_with_amm<'info>(
     asset: MarketAsset,
     allocation: LiquidationDebtAllocation,
     repayment: u64,
-    fee: LiquidationFeeAllocation,
+    fee: u64,
     owner_surplus: u64,
     obligation: u64,
     loss: LiquidationLossAllocation,
@@ -100,14 +100,13 @@ pub(super) fn settle_with_amm<'info>(
     let collateral_credit = collateral_fee.unwind_credit(q.collateral_credit)?;
     require_gt!(collateral_credit, 0, ErrorCode::InsufficientAmount);
     let debt_fee = leverage_collateral_fee(&a.debt_mint, clock.epoch)?;
-    // Junior and protocol fees stay in the reserve vault: no transfer, no
+    // The liquidation fee stays in the reserve vault: no transfer, no
     // transfer fee.
     let owner_debit = debt_fee.effective_gross_for_credit(owner_surplus)?;
     require_eq!(
         obligation,
         repayment
-            .checked_add(fee.junior)
-            .and_then(|v| v.checked_add(fee.protocol))
+            .checked_add(fee)
             .and_then(|v| v.checked_add(owner_debit))
             .ok_or(ErrorCode::MarketMathOverflow)?,
         ErrorCode::BrokenInvariant
@@ -216,9 +215,8 @@ pub(super) fn settle_with_amm<'info>(
             ErrorCode::BrokenInvariant
         );
     }
-    // The swap kernel debited cash for the whole output; the junior fee
-    // returns to cash as credited junior interest, and the protocol fee is
-    // booked as liabilities held outside cash.
+    // The swap kernel debited cash for the whole output; the liquidation fee
+    // is booked as protocol liabilities held outside cash.
     a.market
         .record_liquidation_fee(asset, fee, a.futarchy_authority.protocol_auction_split)?;
     let earned_protocol_q64 = a.realized_referral_protocol(asset, allocation.shares, loss)?;

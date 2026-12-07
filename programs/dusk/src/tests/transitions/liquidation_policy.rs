@@ -129,27 +129,18 @@ fn useful_partial_need_not_reach_recovery_target() {
 }
 
 #[test]
-fn fixed_liquidation_fee_funds_junior_and_conserves_recovered_surplus() {
+fn fixed_liquidation_fee_conserves_recovered_surplus() {
     for repayment in [0, 99, 100, 499, 500, u64::MAX] {
         for surplus in [0, 1, 55, u64::MAX] {
-            let fee = LiquidationFeeAllocation::quote(repayment, surplus);
-            assert!(fee.total <= surplus);
+            let fee = liquidation_fee(repayment, surplus);
+            assert!(fee <= surplus);
             assert_eq!(
-                fee.total,
+                fee,
                 ((u128::from(repayment) * 300).div_ceil(10_000).min(u128::from(surplus))) as u64
             );
-            assert_eq!(fee.protocol, fee.total / 5);
-            assert_eq!(fee.protocol + fee.junior, fee.total);
         }
     }
-    assert_eq!(
-        LiquidationFeeAllocation::quote(100_000, u64::MAX),
-        LiquidationFeeAllocation {
-            total: 3_000,
-            protocol: 600,
-            junior: 2_400
-        }
-    );
+    assert_eq!(liquidation_fee(100_000, u64::MAX), 3_000);
 }
 
 #[test]
@@ -172,10 +163,10 @@ fn recovery_pays_principal_and_does_not_socialize_unpaid_interest() {
 
 #[test]
 fn splitting_a_liquidation_cannot_avoid_the_fixed_fee() {
-    let whole = LiquidationFeeAllocation::quote(3_300, u64::MAX).total;
+    let whole = liquidation_fee(3_300, u64::MAX);
     assert_eq!(whole, 99);
     // 100 fills of 33 atoms used to floor to a zero fee each.
-    let split: u64 = (0..100).map(|_| LiquidationFeeAllocation::quote(33, u64::MAX).total).sum();
+    let split: u64 = (0..100).map(|_| liquidation_fee(33, u64::MAX)).sum();
     assert!(split >= whole);
 }
 
@@ -197,9 +188,8 @@ mod emergency_partial_share_bound {
         ) {
             let next = mul_div_u128(u128::from(budget), u128::from(NAD), index).unwrap() + 1;
             let debt = Debt::aggregate_debt_reduction_for_shares(next + other_shares, next, index).unwrap();
-            let fee = LiquidationFeeAllocation::quote(debt, u64::MAX);
             prop_assert!(debt >= budget);
-            prop_assert!(fee.total >= 1);
+            prop_assert!(liquidation_fee(debt, u64::MAX) >= 1);
         }
     }
 }

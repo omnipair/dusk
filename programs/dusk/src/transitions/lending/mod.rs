@@ -1115,7 +1115,6 @@ pub(crate) fn accrue_side<const REPORT: bool>(
     current_slot: u64,
     rate_input: crate::math::borrow_controller::RiskRateInput,
 ) -> Result<Option<InterestAccrualReceipt>> {
-    market.release_junior_coverage(asset, current_slot)?;
     let (index, borrow_apr, last_accrual_slot, fixed_shares, isolated_shares) = match asset {
         MarketAsset::Base => (
             market.debt.base_borrow_index_nad,

@@ -63,16 +63,16 @@ unchanged. These are test-data conversions, not deployed-account migrations.
 
 | Derived fixture | SHA-256 |
 |---|---|
-| `vob-authority-layout18.bin` | `8352c0d9a885030d976a7384fbded2d6ebf63ef92839c54d667b8f8e45a96a2a` |
+| `vob-authority-layout18.bin` | `97a0e7fe8b29e9648edaaa69c14c7edaf2a8d4e406aaf108fe67e0a375ef1f6a` |
 | `hlp-entry-layout18.bin` | `eb0a5abbf7a4cd4fb97923bb9b1587302793f8f0c7e2504c3995b56fdfa49db1` |
 | `vob-market-layout18.bin` | `a34a83f434faeb198e08bce86e401eea7530b8932c279ceb0899f61805286150` |
 | `hlp-entry-funding-layout18.bin` | `4b8f2d79d57dc8c0e2c2aa204077d3f56bee2b4d60344b67531082dd10c8aede` |
 | `hlp-entry-layout19.bin` | `e59093281c392ff5466ef0e02173b4b266f4201f9175c38e8ba11cb1b7011b1c` |
 | `vob-market-layout19.bin` | `654868b6d03cb7463a9f2e16d68800ed29718aa95745e69918f80008a95f04a7` |
 | `hlp-entry-funding-layout19.bin` | `4c82944234e92dbc8b7e5eb9b1a49791543d49b90c3f7bbffb46db04d07907df` |
-| `hlp-entry-funding-layout23.bin` | `be42982b48c714c554443ef37eca87079a897f3b3cfc05d26c71e02ef96f7bfa` |
-| `hlp-entry-layout23.bin` | `134b7466a937dd76a30c171a620534120007c0b6c41e53b1e3a4e8e70463cc9a` |
-| `vob-market-layout23.bin` | `c658187895b255d3bddb7a240096ebf0055be96f8911ea2a2b6f720307273b09` |
+| `hlp-entry-funding-layout23.bin` | `6f33a119edd6178206b9105b3128e14c5f89275d3a4946201db25dea8aeaa59a` |
+| `hlp-entry-layout23.bin` | `dabd3e4b774d1a9d07281b68f42273fc9cb7a3a476cb7da268005a9420403aae` |
+| `vob-market-layout23.bin` | `1fc8d30af0f363141b57a6f8f226dec33ed6559416363cea50b953339277e1bc` |
 
 ## Indexed-funding hLP entry snapshot
 

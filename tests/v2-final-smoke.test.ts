@@ -10136,7 +10136,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const { quote, event } = await executeFlash(fixture, borrowPosition, false, fixture.baseCollateralVault, 1_000);
     expect(event.debtRepaid.toNumber()).to.be.within(999, 1000);
     expect(event.remainingDebt.gt(new BN(0))).to.equal(true);
-    expect(event.fee.total.toNumber()).to.equal(Math.ceil(event.debtRepaid.toNumber() * 3 / 100));
+    expect(event.fee.toNumber()).to.equal(Math.ceil(event.debtRepaid.toNumber() * 3 / 100));
     const after = (await getAccount(connection as any, fixture.ownerBaseAccount)).amount;
     expect(after - before).to.equal(BigInt(quote.collateralCredit.toString()));
   });
@@ -12301,7 +12301,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const quote = program.coder.types.decode("emergencyLiquidationQuote", await simulateReturnData(previewTx)) as any;
     trackV2Instruction("previewEmergencyLiquidation", this.test?.title);
     expect(quote.rates.emergencyRewardBps).to.equal(100);
-    expect(quote.fee.total.toString()).to.equal("0");
+    expect(quote.fee.toString()).to.equal("0");
     const callerAccount = await createAccount(connection as any, payer, f.quoteMint, payer.publicKey, Keypair.generate());
     const accounts = { ...readAccounts, buyer: payer.publicKey, collateralVault: leverageCollateralVault,
       reserveVault: f.quoteReserveVault, 
@@ -12401,8 +12401,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     };
     const before = await seedValue(1_064_000n);
     const { event } = await executeFlash(f, leveragePosition, true, leverageCollateralVault, 100_000);
-    expect(event.fee.junior.gt(new BN(0))).to.equal(true);
-    expect(event.fee.junior.toString()).to.equal((BigInt(event.fee.total.toString()) - BigInt(event.fee.protocol.toString())).toString());
+    expect(event.fee.gt(new BN(0))).to.equal(true);
     const after = accountCoder.decode("Market", Buffer.from(svm.getAccount(f.market)!.data)) as any;
     for (const vault of ["base_hlp_vault", "quote_hlp_vault"]) {
       expect(after[vault].quote_interest_growth_index_q64.eq(before[vault].quote_interest_growth_index_q64)).to.equal(true);
@@ -12470,12 +12469,11 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     svm.expireBlockhash();
     const reserveBefore = (await getAccount(connection as any, f.quoteReserveVault, undefined, TOKEN_2022_PROGRAM_ID)).amount;
     const first = await executeFlash(f, leveragePosition, true, leverageCollateralVault, 10_000);
-    expect(first.quote.payment.gt(first.quote.repayment.add(first.quote.fee.total))).to.equal(true);
-    // The repayment and the junior and protocol fee shares all land in the
-    // reserve vault at their net credit.
+    expect(first.quote.payment.gt(first.quote.repayment.add(first.quote.fee))).to.equal(true);
+    // The repayment and the liquidation fee both land in the reserve vault at
+    // their net credit.
     expect((await getAccount(connection as any, f.quoteReserveVault, undefined, TOKEN_2022_PROGRAM_ID)).amount - reserveBefore)
-      .to.equal(BigInt(first.event.debtRepaid.toString()) + BigInt(first.event.fee.junior.toString())
-        + BigInt(first.event.fee.protocol.toString()));
+      .to.equal(BigInt(first.event.debtRepaid.toString()) + BigInt(first.event.fee.toString()));
     const repaymentVault = PublicKey.findProgramAddressSync([Buffer.from("liquidation-payment"), leveragePosition.toBuffer(), f.quoteMint.toBuffer()], DUSK_PROGRAM_ID)[0];
     await connection.sendTransaction(new Transaction().add(createTransferCheckedInstruction(
       f.ownerQuoteAccount, f.quoteMint, repaymentVault, payer.publicKey, 123n, 6, [], TOKEN_2022_PROGRAM_ID)), [payer]);

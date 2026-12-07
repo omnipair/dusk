@@ -227,9 +227,8 @@ impl<'info> EmergencyLiquidation<'info> {
                 ErrorCode::BrokenInvariant
             );
         }
-        // The sale output left cash whole; the junior fee returns to cash as
-        // credited junior interest and the protocol fee is booked as
-        // liabilities held in the reserve vault outside cash.
+        // The sale output left cash whole; the liquidation fee is booked as
+        // protocol liabilities held in the reserve vault outside cash.
         a.market
             .record_liquidation_fee(asset, q.fee, a.futarchy_authority.protocol_auction_split)?;
         let earned_protocol_q64 = a.realized_referral_protocol(asset, prepared.allocation.shares, q.loss)?;

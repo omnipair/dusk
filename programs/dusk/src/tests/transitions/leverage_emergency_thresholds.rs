@@ -302,7 +302,7 @@ fn settle_netted(
         ..Paid::default()
     };
     if paid.contribution > 0 {
-        trial.record_junior_liquidation_credit(debt_asset, paid.contribution)?;
+        trial.record_liquidation_fee(debt_asset, paid.contribution, ProtocolAuctionSplit::default())?;
     }
     if fill.kind > 0 && next.debt_shares > 0 {
         let receipt = trial.liquidate_leverage_position(&mut next, None, 0, LeverageSwapFeeCredit::default(), 0, ProtocolAuctionSplit::default(), slot)?;

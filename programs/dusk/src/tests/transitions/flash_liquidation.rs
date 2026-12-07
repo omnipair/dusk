@@ -70,7 +70,7 @@ fn emergency_sale_uses_principal_first_waterfall_and_clears_both_directions() {
             0, 0, 0).unwrap();
         let q = prepared.quote;
         assert_eq!(q.rates.emergency_reward_bps, 100);
-        assert_eq!(q.fee.total, 0);
+        assert_eq!(q.fee, 0);
         assert_eq!(q.loss.interest_paid, 0);
         assert_eq!(q.loss.interest_canceled, 450_000);
         assert!(q.loss.principal_written_off > 0);
@@ -118,9 +118,9 @@ fn emergency_partial_improves_health_after_reward_and_charge() {
             0, 0, 0).unwrap();
         let q = prepared.quote;
         assert!(q.health_before.improves(q.health_after).unwrap());
-        assert_eq!(q.fee.total, (q.repayment * 3).div_ceil(100));
+        assert_eq!(q.fee, (q.repayment * 3).div_ceil(100));
         assert_eq!(q.loss.principal_written_off, 0);
-        assert_eq!(q.swap_output, q.repayment + q.reward_debit + q.fee.total + q.owner_debit);
+        assert_eq!(q.swap_output, q.repayment + q.reward_debit + q.fee + q.owner_debit);
         market.apply_emergency_liquidation(&mut LiquidationPositionMut::Leverage(&mut position), asset, &mut prepared, 0, 0, ProtocolAuctionSplit::default()).unwrap();
         assert_eq!(position.collateral_amount, 900_000);
         assert_eq!(position.debt_amount(&market.debt).unwrap(), q.health_after.debt);
@@ -172,8 +172,7 @@ fn flash_partial_quote_recovers_health_and_leaves_unrelated_position_untouched()
             &LiquidationPositionRef::Leverage(&position), asset, 100_000, false,
             LeverageCollateralFee::default(), LeverageCollateralFee::default(), LeverageCollateralFee::default(), 0, 0,
         ).unwrap();
-        assert_eq!(q.fee.total, 3_000);
-        assert_eq!(q.fee.protocol, 600);
+        assert_eq!(q.fee, 3_000);
         assert!(q.health_before.improves(q.health_after).unwrap());
         assert!(!q.health_after.recovered().unwrap());
         let allocation = market.liquidation_debt_allocation(&LiquidationPositionRef::Leverage(&position), asset, q.debt_shares_to_burn).unwrap();
@@ -411,7 +410,7 @@ fn health_only_partials_are_timestamp_independent_for_both_ledgers() {
                 assert_eq!(quote.payment, early.payment);
             }
             assert_eq!(late.repayment, 100_000_000);
-            assert_eq!(late.fee.total, 3_000_000);
+            assert_eq!(late.fee, 3_000_000);
             assert_eq!(late.health_after.debt, 845_000_000);
             assert!(health.improves(late.health_after).unwrap());
             assert!(market.quote_flash_liquidation(&position, asset, 0, true, fee, fee, fee, 120, 0).is_err());

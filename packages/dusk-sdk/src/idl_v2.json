@@ -15222,18 +15222,6 @@
           },
           {
             "name": "fee",
-            "type": {
-              "defined": {
-                "name": "LiquidationFeeAllocation"
-              }
-            }
-          },
-          {
-            "name": "junior_fee_debit",
-            "type": "u64"
-          },
-          {
-            "name": "revenue_fee_debit",
             "type": "u64"
           },
           {
@@ -15441,14 +15429,6 @@
         "kind": "struct",
         "fields": [
           {
-            "name": "coverage_stream",
-            "type": {
-              "defined": {
-                "name": "JuniorCoverageStream"
-              }
-            }
-          },
-          {
             "name": "junior",
             "type": {
               "defined": {
@@ -15520,8 +15500,9 @@
           {
             "name": "interest_protocol_fee_liability",
             "docs": [
-              "Booked protocol interest revenue. Its atoms sit in the reserve vault",
-              "outside `cash_reserve`."
+              "Booked protocol interest and liquidation-fee revenue, both sold through",
+              "the interest auction lanes. Its atoms sit in the reserve vault outside",
+              "`cash_reserve`."
             ],
             "type": "u64"
           },
@@ -15531,10 +15512,6 @@
           },
           {
             "name": "swap_buyback_remainder_bps",
-            "type": "u16"
-          },
-          {
-            "name": "liquidation_protocol_remainder_bps",
             "type": "u16"
           },
           {
@@ -15700,11 +15677,7 @@
           },
           {
             "name": "fee",
-            "type": {
-              "defined": {
-                "name": "LiquidationFeeAllocation"
-              }
-            }
+            "type": "u64"
           },
           {
             "name": "debt_shares_to_burn",
@@ -15776,11 +15749,7 @@
           },
           {
             "name": "fee",
-            "type": {
-              "defined": {
-                "name": "LiquidationFeeAllocation"
-              }
-            }
+            "type": "u64"
           },
           {
             "name": "loss",
@@ -17252,37 +17221,6 @@
       }
     },
     {
-      "name": "JuniorCoverageStream",
-      "docs": [
-        "Junior coverage vests linearly. Receipts during an active window queue for the next window."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "start_slot",
-            "type": "u64"
-          },
-          {
-            "name": "duration",
-            "type": "u64"
-          },
-          {
-            "name": "amount",
-            "type": "u64"
-          },
-          {
-            "name": "released",
-            "type": "u64"
-          },
-          {
-            "name": "queued",
-            "type": "u64"
-          }
-        ]
-      }
-    },
-    {
       "name": "JuniorExitAccount",
       "docs": [
         "Burned receipt units in this account remain junior claims. They earn income",
@@ -18185,30 +18123,6 @@
           },
           {
             "name": "auction_floor_price_nad",
-            "type": "u64"
-          }
-        ]
-      }
-    },
-    {
-      "name": "LiquidationFeeAllocation",
-      "docs": [
-        "Whole spendable atoms. Transfer-fee gross-ups are separate from the net fee",
-        "obligation. The collected fee is never counted again as debt repayment."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "total",
-            "type": "u64"
-          },
-          {
-            "name": "protocol",
-            "type": "u64"
-          },
-          {
-            "name": "junior",
             "type": "u64"
           }
         ]
