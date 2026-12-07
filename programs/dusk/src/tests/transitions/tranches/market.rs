@@ -400,8 +400,8 @@ fn seed_interest_above_one_token_transfer_remains_fundable() {
 
 #[test]
 fn a_liquidation_fee_is_protocol_revenue_and_pays_junior_nothing() {
-    // Junior earns no liquidation revenue, so entering junior just before a
-    // liquidation captures nothing (DUSK-055; Nemesis REV-01, 02, 03 and 06).
+    // None of the liquidation fee goes to junior, so entering junior just before
+    // a liquidation captures none of it (DUSK-055; Nemesis REV-01, 02, 03 and 06).
     let mut market = market();
     let fee = crate::state::liquidation_fee(100_000, u64::MAX);
     assert_eq!(fee, 3_000);

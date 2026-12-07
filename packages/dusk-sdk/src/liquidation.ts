@@ -63,7 +63,7 @@ export function liquidationIncentives(input: LiquidationHealthInput) {
 }
 
 /** The liquidation fee: 3% of net debt repaid, capped by recovered surplus.
- * All of it is protocol revenue; junior earns no liquidation revenue.
+ * All of it is protocol revenue; none of it goes to junior.
  * Transfer-fee gross-ups are additional. */
 export function liquidationFee(netDebtRepaid: bigint, surplusCap = U64_MAX): bigint {
   for (const [name, value] of Object.entries({ netDebtRepaid, surplusCap })) amount(value, name);

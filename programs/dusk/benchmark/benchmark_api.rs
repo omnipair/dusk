@@ -3829,6 +3829,7 @@ fn preview_liquidation_on_state(
         },
         fee_schedule.exit(),
         fee_schedule.liquidation_eligibility(),
+        request.plan.protocol_auction_split,
     )?;
     Ok(BenchmarkLiquidationPreview {
         plan,

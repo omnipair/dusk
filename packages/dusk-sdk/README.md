@@ -124,7 +124,7 @@ Its initial value is 2,000 bps (20%). It initializes the protocol share of base
 swap fees and the separate additive borrower interest markup. Dynamic swap
 surcharges remain excluded. Liquidation's charge is fixed at 3% of net debt
 repaid, subject to available surplus, and all of it is protocol revenue
-(`liquidationFee`); junior earns no liquidation revenue.
+(`liquidationFee`); none of it goes to junior.
 
 `initFutarchyAuthority` now accepts nullable `swapBps` and `interestBps`. Pass
 `null` for the program default, or a number for an explicit override, including

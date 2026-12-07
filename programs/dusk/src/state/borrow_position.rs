@@ -116,11 +116,10 @@ pub struct LiquidationRates {
 }
 
 /// The liquidation fee in whole spendable debt atoms: a fixed 3% of net debt
-/// repaid, bounded by recovered surplus. All of it is protocol revenue; junior
-/// capital earns no liquidation revenue, so entering junior just before a
-/// liquidation captures nothing. Transfer-fee gross-ups are separate from this
-/// net obligation, and the collected fee is never counted again as debt
-/// repayment.
+/// repaid, bounded by recovered surplus. All of it is protocol revenue and none
+/// goes to junior, so entering junior just before a liquidation captures none
+/// of it. Transfer-fee gross-ups are separate from this net obligation, and the
+/// collected fee is never counted again as debt repayment.
 ///
 /// The charge rounds up. Partial liquidations accept caller-sized fills, so a
 /// floored fee could be split away entirely: every fill under 34 atoms would

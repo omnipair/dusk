@@ -7,6 +7,7 @@ pub struct Liquidation {
     pub collateral_fee: Option<LeverageCollateralFee>,
     pub auction_eligibility_fee: Option<LeverageCollateralFee>,
     pub exact_net_auction_pricing: bool,
+    pub protocol_auction_split: crate::state::ProtocolAuctionSplit,
 }
 
 fn position_debt(market: &Market, borrow_position: &BorrowPosition, debt_asset: MarketAsset) -> Result<u128> {
@@ -93,6 +94,7 @@ impl Liquidation {
             collateral_fee: None,
             auction_eligibility_fee: None,
             exact_net_auction_pricing: false,
+            protocol_auction_split: crate::state::ProtocolAuctionSplit::default(),
         }
     }
 
@@ -265,7 +267,7 @@ impl Liquidation {
                 self.collateral_fee
                     .unwrap_or_default()
                     .unwind_credit(liquidation_fee_funded)?,
-                crate::state::ProtocolAuctionSplit::default(),
+                self.protocol_auction_split,
             )?;
         }
 

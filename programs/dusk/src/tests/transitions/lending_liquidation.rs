@@ -868,7 +868,7 @@ fn auction_fill_delivers_the_quoted_net_collateral_with_capped_or_uncapped_fees(
         assert!(repay > 0);
         let receipt = market
             .settle_auction_liquidation_with_fees(
-                &mut borrow_position, MarketAsset::Quote, repay, terms, pricing, fee, fee,
+                &mut borrow_position, MarketAsset::Quote, repay, terms, pricing, fee, fee, Default::default(),
             )
             .unwrap();
         let quoted_net = crate::math::ceil_div(
@@ -1034,7 +1034,7 @@ fn internal_floor_writes_off_unrecovered_debt_and_closes_every_obligation() {
 }
 
 #[test]
-fn junior_liquidation_fee_preserves_room_to_restore_health() {
+fn liquidation_fee_preserves_room_to_restore_health() {
     assert_eq!(expected_liquidation_fee_bps(100, 11_000), 300);
     assert_eq!(expected_liquidation_fee_bps(500, 11_000), 300);
     assert_eq!(expected_liquidation_fee_bps(200, 10_250), 49);

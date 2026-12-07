@@ -13,11 +13,14 @@ creation and liquidation builders do not derive or accept insurance accounts.
 The market account uses layout 23; the parameter ABI has seven families and no
 insurance update variant.
 
-Junior entry mints receipts at the current exchange rate. Junior earns its share
-of borrow interest and swap fees, which accrue continuously, and no liquidation
-revenue: the whole liquidation fee is protocol revenue. No lump sum reaches
-junior holders at a liquidation, so entering junior just before one captures
-nothing (DUSK-055; Nemesis REV-01, 02, 03 and 06).
+Junior entry mints receipts at the current exchange rate. None of the
+liquidation fee goes to junior: it is all protocol revenue. Junior earns its
+share of borrow interest, which accrues continuously, and of swap fees, which go
+to the receipts outstanding at each swap. Entering junior just before a
+liquidation therefore captures none of its fee (DUSK-055; Nemesis REV-01, 02, 03
+and 06). A liquidation that sells collateral through the Dusk AMM still pays
+junior its ordinary swap-fee share of that sale, which a just-in-time entrant can
+only reach through the exit notice and fee (audit FEE-01).
 
 Each fresh junior exit request charges a fixed **50 bps** in receipt units,
 rounded up, so splitting an exit across requests or owners never lowers its
