@@ -408,7 +408,13 @@ impl Market {
                     && self.debt.isolated_quote_principal == 0
                     && self.base_side.reserves.live_reserve == u128::from(self.base_side.reserves.cash_reserve)
                     && self.quote_side.reserves.live_reserve == u128::from(self.quote_side.reserves.cash_reserve)
-                    && !self.has_active_hlp(),
+                    // Only an hLP position blocks the reset. Unlike
+                    // `has_active_hlp`, which also chooses the swap account
+                    // layout, dust receipts of a vault that holds nothing do
+                    // not, or they would block the last LP's exit (audit AMM-01).
+                    && self.base_hlp_vault.holds_nothing()
+                    && self.quote_hlp_vault.holds_nothing()
+                    && self.amm.frozen_hlp_mask == 0,
                 ErrorCode::InsufficientLiquidity
             );
             // No LP ownership survives the reset, so the retained bucket
