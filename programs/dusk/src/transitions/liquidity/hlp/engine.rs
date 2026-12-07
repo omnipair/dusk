@@ -10,6 +10,11 @@ mod exit_tests {
     include!("../../../tests/transitions/liquidity_hlp_exit.rs");
 }
 
+/// A deposit restarts a vault that holds nothing only when it is at least
+/// this many times the dust receipts left in it, so those receipts can take
+/// at most about one basis point of the new cohort (audit AMM-01).
+const HLP_DUST_RESTART_DEPOSIT_MULTIPLE: u128 = 10_000;
+
 impl HlpVault {
     // The last live receipt closes the entire hedge, including backing that
     // must be settled to the protocol. Earlier exits settle only their units.
@@ -1667,6 +1672,38 @@ impl Market {
             MarketAsset::Base => market.base_hlp_vault.principal_supply()?,
             MarketAsset::Quote => market.quote_hlp_vault.principal_supply()?,
         };
+        // Swaps can round a dust cohort down to nothing while its receipts
+        // stay outstanding, and only an explicit settlement rotates a cohort
+        // (DUSK-074). Priced against a NAV of zero, every entry would revert
+        // and the side would stay blocked (audit AMM-01). The deposit
+        // restarts such a vault as a first deposit instead; the dust receipts
+        // keep a claim of about their own count in atoms. A terminally settled
+        // cohort still rotates, and the dust may be at most one
+        // ten-thousandth of the deposit.
+        let restart = {
+            let vault = match target_asset {
+                MarketAsset::Base => &market.base_hlp_vault,
+                MarketAsset::Quote => &market.quote_hlp_vault,
+            };
+            supply_before > 0 && !vault.terminal_settled && vault.holds_nothing()
+        };
+        require!(
+            !restart || u128::from(supply_before) * HLP_DUST_RESTART_DEPOSIT_MULTIPLE <= u128::from(deposit_amount),
+            ErrorCode::HlpFirstDepositTooSmall
+        );
+        if restart {
+            let vault = match target_asset {
+                MarketAsset::Base => &mut market.base_hlp_vault,
+                MarketAsset::Quote => &mut market.quote_hlp_vault,
+            };
+            // As when the last receipt burns: nothing stale gates the new cohort.
+            vault.forfeited_hlp_supply = 0;
+            vault.funding_apr_ema_nad = 0;
+            vault.funding_apr_ema_last_slot = 0;
+            if let Some(entry) = before[target_asset.code() as usize].as_mut() {
+                entry.0 = 0;
+            }
+        }
         let nav_before = hlp_share_nav_nad_with_prices(market, target_asset, pre_prices)?;
         checkpoint_hlp_yield_from_srlp(market, MarketAsset::Base)?;
         checkpoint_hlp_yield_from_srlp(market, MarketAsset::Quote)?;
@@ -1722,14 +1759,14 @@ impl Market {
         }
         // The first mint establishes token units. Later mints use actual
         // economic NAV at the frozen pre-entry mark.
-        if supply_before == 0 {
+        if supply_before == 0 || restart {
             match target_asset {
                 MarketAsset::Base => market.base_hlp_vault.mint_hlp(deposit_amount)?,
                 MarketAsset::Quote => market.quote_hlp_vault.mint_hlp(deposit_amount)?,
             }
         }
         let nav_after = hlp_share_nav_nad_with_prices(market, target_asset, pre_prices)?;
-        let hlp_amount = if supply_before == 0 {
+        let hlp_amount = if supply_before == 0 || restart {
             // The first cohort must borrow. One whose borrowed claim rounds
             // below a debt atom owns srLP without a hedge, and a dust cohort
             // costs its depositor most of the deposit. Receipts backed by

@@ -259,6 +259,18 @@ admission bound. If passive funding growth exhausts an hLP vault anyway,
 socialized-loss limits, recovered funding interest pays a bounded
 caller bounty first, and the transaction reverts if those limits are exceeded.
 
+**Rounded dust cohorts (audit AMM-01).** Every swap rounds each vault's
+rebuilt srLP and debt down, so a cohort of a few receipts can be rounded to
+nothing while its receipts stay outstanding. Only an explicit terminal
+settlement rotates a cohort (DUSK-074), so such a vault keeps its receipt
+mint. The next deposit restarts it as a first deposit, one receipt per atom,
+and the leftover receipts keep a claim of about their own count in atoms. A
+restart needs the leftover receipts to be at most one ten-thousandth of the
+deposit, so they take at most about one basis point of the new cohort; a
+terminally settled cohort rotates instead. A vault that holds no position
+also does not keep the market from resetting at `MIN_LIQUIDITY`, so the last
+LP can exit in full. The swap account layout still counts its receipts.
+
 ## Borrowing Limits
 
 Public borrowing on each side draws on a 24-hour leaky bucket sized by `max_daily_borrow_bps`. Principal repaid through the public repay path frees capacity again, so borrowing and repaying in the same slot cannot exhaust the limit for other borrowers. Internal hLP funding and isolated leverage do not use the bucket.
