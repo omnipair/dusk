@@ -455,9 +455,6 @@ const acceptedOneUseHelpers = new Map([
       "recognize_accrued_interest",
       "book_paid_protocol_interest",
       "protocol_share_bound",
-      // The stream is funded by settlement and independently exercised in
-      // the native liquidation waterfall and tranche ownership tests.
-      "record_junior_liquidation_credit",
     ]),
   ],
   // Flash session boundaries are pure accounting kernels, separately exercised

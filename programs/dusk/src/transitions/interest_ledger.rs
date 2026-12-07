@@ -15,7 +15,7 @@
 //! waterfall absorbs; the protocol part leaves `protocol_unpaid`. The part
 //! of a loss beyond LP capital is recorded in `deficit`.
 use crate::{
-    constants::{BPS_DENOMINATOR, JUNIOR_COVERAGE_VESTING_SLOTS, NAD},
+    constants::{BPS_DENOMINATOR, NAD},
     errors::ErrorCode,
     math::{distribute_growth_q64, mul_div_ceil_u128, mul_div_u128},
     state::{Debt, Fees, HlpVault, InterestLedger, Market, MarketAsset, MarketSide, ProtocolAuctionSplit},
@@ -677,65 +677,6 @@ impl Market {
             .ok_or(ErrorCode::BrokenInvariant)?;
         self.absorb_funded_credit_loss(asset, loss)?;
         Ok((settlement.protocol_paid, loss))
-    }
-
-    pub(crate) fn release_junior_coverage(&mut self, asset: MarketAsset, slot: u64) -> Result<()> {
-        let fees = &mut self.side_mut(asset).fees;
-        let stream = &mut fees.coverage_stream;
-        while stream.amount > 0 {
-            let elapsed = slot.saturating_sub(stream.start_slot).min(stream.duration);
-            let vested = (u128::from(stream.amount) * u128::from(elapsed) / u128::from(stream.duration)) as u64;
-            if vested > stream.released {
-                fees.junior
-                    .allocate(vested - stream.released, TrancheRevenueSource::LiquidationCoverage)?;
-                stream.released = vested;
-            }
-            if vested < stream.amount {
-                break;
-            }
-            stream.start_slot = stream
-                .start_slot
-                .checked_add(stream.duration)
-                .ok_or(ErrorCode::MarketMathOverflow)?;
-            stream.released = 0;
-            stream.amount = std::mem::take(&mut stream.queued);
-        }
-        Ok(())
-    }
-
-    /// A credit is fully cash-backed immediately. Junior holders earn it over the
-    /// coverage vesting period and all ownership changes checkpoint first.
-    pub(crate) fn record_junior_liquidation_credit(&mut self, asset: MarketAsset, credit: u64) -> Result<()> {
-        if credit == 0 {
-            return Ok(());
-        }
-        let slot = match asset {
-            MarketAsset::Base => self.debt.base_last_accrual_slot,
-            MarketAsset::Quote => self.debt.quote_last_accrual_slot,
-        };
-        self.release_junior_coverage(asset, slot)?;
-        let side = self.side_mut(asset);
-        require!(side.fees.junior.initialized, ErrorCode::BrokenInvariant);
-        let stream = &mut side.fees.coverage_stream;
-        if side.fees.junior.reserve_shares == 0 {
-            side.fees
-                .junior
-                .allocate(credit, TrancheRevenueSource::LiquidationCoverage)?;
-        } else if stream.amount == 0 {
-            stream.start_slot = slot;
-            stream.duration = JUNIOR_COVERAGE_VESTING_SLOTS;
-            stream.amount = credit;
-        } else {
-            stream.queued = stream.queued.checked_add(credit).ok_or(ErrorCode::MarketMathOverflow)?;
-        }
-        side.credit_reserve(credit, true)?;
-        side.fees.ledger.credited = side
-            .fees
-            .ledger
-            .credited
-            .checked_add(u128::from(credit))
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-        Ok(())
     }
 
     /// `assert_interest_ledger` for both assets. Every instruction that

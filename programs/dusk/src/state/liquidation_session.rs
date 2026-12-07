@@ -1,6 +1,6 @@
 use anchor_lang::prelude::*;
 
-use super::{LiquidationFeeAllocation, LiquidationHealth, LiquidationRates};
+use super::{LiquidationHealth, LiquidationRates};
 use crate::errors::ErrorCode;
 
 pub const LIQUIDATION_SESSION_SEED: &[u8] = b"liquidation-session";
@@ -21,7 +21,7 @@ pub struct FlashLiquidationQuote {
     pub payment: u64,
     pub repayment: u64,
     pub owner_surplus: u64,
-    pub fee: LiquidationFeeAllocation,
+    pub fee: u64,
     pub debt_shares_to_burn: u128,
     pub health_before: LiquidationHealth,
     pub health_after: LiquidationHealth,

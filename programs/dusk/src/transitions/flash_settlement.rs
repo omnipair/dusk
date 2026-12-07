@@ -33,35 +33,23 @@ pub(crate) struct LiquidationDebtAllocation {
 pub(crate) struct FlashAmmSettlementTerms {
     pub allocation: LiquidationDebtAllocation,
     pub repayment: u64,
-    pub fee: LiquidationFeeAllocation,
+    pub fee: u64,
     pub owner_surplus: u64,
     pub obligation: u64,
 }
 
 impl Market {
-    pub(crate) fn quote_liquidation_fee(
-        &self,
-        asset: MarketAsset,
-        repayment: u64,
-        cap: u64,
-    ) -> LiquidationFeeAllocation {
-        let mut remainder = self.side(asset).fees.liquidation_protocol_remainder_bps;
-        LiquidationFeeAllocation::quote_with_remainder(repayment, cap, &mut remainder)
-    }
-
+    /// The whole liquidation fee is protocol revenue. Its atoms stay in the
+    /// reserve vault outside `cash_reserve`, like protocol interest.
     pub(crate) fn record_liquidation_fee(
         &mut self,
         asset: MarketAsset,
-        fee: LiquidationFeeAllocation,
+        fee: u64,
         split: crate::state::ProtocolAuctionSplit,
     ) -> Result<()> {
-        let side = self.side_mut(asset);
-        let scaled = u128::from(fee.total) * u128::from(crate::state::LIQUIDATION_PROTOCOL_SHARE_BPS)
-            + u128::from(side.fees.liquidation_protocol_remainder_bps);
-        require_eq!(fee.protocol, (scaled / 10_000) as u64, ErrorCode::BrokenInvariant);
-        side.fees.liquidation_protocol_remainder_bps = (scaled % 10_000) as u16;
-        side.fees.credit_protocol_interest_revenue(fee.protocol, split, 0)?;
-        self.record_junior_liquidation_credit(asset, fee.junior)
+        self.side_mut(asset)
+            .fees
+            .credit_protocol_interest_revenue(fee, split, 0)
     }
 
     /// Compute the exact debt-side obligation used by paired Dusk-AMM flash
@@ -78,7 +66,7 @@ impl Market {
         let allocation = self.liquidation_debt_allocation(position, asset, quote.debt_shares_to_burn)?;
         let budget = quote
             .repayment
-            .checked_add(quote.fee.total)
+            .checked_add(quote.fee)
             .and_then(|v| v.checked_add(quote.owner_surplus))
             .ok_or(ErrorCode::MarketMathOverflow)?;
         let repayment = if quote.full {
@@ -87,17 +75,16 @@ impl Market {
             require_gte!(quote.repayment, allocation.debt, ErrorCode::InvalidLiquidationSession);
             allocation.debt
         };
-        let fee = self.quote_liquidation_fee(asset, repayment, (budget - repayment).min(quote.fee.total));
+        let fee = liquidation_fee(repayment, (budget - repayment).min(quote.fee));
         let owner_surplus = budget
             .checked_sub(repayment)
-            .and_then(|v| v.checked_sub(fee.total))
+            .and_then(|v| v.checked_sub(fee))
             .ok_or(ErrorCode::BrokenInvariant)?;
-        // Junior and protocol fees stay in the reserve vault; only the owner
+        // The liquidation fee stays in the reserve vault; only the owner
         // surplus is transferred out and carries a transfer fee.
         let owner_debit = debt_fee.effective_gross_for_credit(owner_surplus)?;
         let obligation = repayment
-            .checked_add(fee.junior)
-            .and_then(|v| v.checked_add(fee.protocol))
+            .checked_add(fee)
             .and_then(|v| v.checked_add(owner_debit))
             .ok_or(ErrorCode::MarketMathOverflow)?;
         Ok(FlashAmmSettlementTerms {

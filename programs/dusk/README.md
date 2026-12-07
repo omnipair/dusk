@@ -272,7 +272,16 @@ Each borrow position stores a liquidation CF per debt asset. It is size-aware: i
 Every junior-to-senior exit ticket has a fixed ten-protocol-day notice and a
 two-day exercise window. Splitting an exit across wallets gives every same-slot
 ticket the same maturity. Queued receipts earn junior income and absorb junior
-losses until conversion. Liquidation coverage vests over seven protocol days.
+losses until conversion.
+
+Junior earns no liquidation revenue. The whole 300 bps liquidation fee is
+protocol revenue; junior earns only its share of borrow interest and swap fees,
+which accrue continuously. No lump sum reaches junior holders at a liquidation,
+so a holder who enters junior just before one, a liquidator included, captures
+nothing that earlier holders carried the risk for (DUSK-055; Nemesis REV-01, 02,
+03 and 06). The cost: junior's pay for taking first loss comes from its interest
+and swap-fee share alone, and does not rise when liquidations happen, while the
+protocol's revenue does.
 
 Market health is, per debt side, the pessimistic liquidation value of all borrower collateral divided by that side's debt. Borrowing and hLP deposits, which add debt, need health at or above `borrow_market_health_floor_bps`; a collateral withdrawal against debt cannot take it from at or above the floor to below it.
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import IDL from "../src/idl_v2.json" with { type: "json" };
-import { liquidationFeeAllocation, liquidationLossAllocation } from "../dist/liquidation.js";
+import { liquidationFee, liquidationLossAllocation } from "../dist/liquidation.js";
 import { JUNIOR_EXIT_REQUEST_FEE_BPS, LIQUIDATION_FEE_BPS, trancheParameterUpdate } from "../dist/parameters.js";
 
 test("market creation and settlement expose no retired coverage vaults or donation instruction", () => {
@@ -22,10 +22,9 @@ test("a principal shortfall reaches the tranche ledger in full while unpaid inte
     principalRepaid: 40n, interestPaid: 0n, principalWrittenOff: 60n,
     interestCanceled: 10n, surplus: 0n,
   });
-  assert.deepEqual(liquidationFeeAllocation(100_000n), { total: 3_000n, protocol: 600n, junior: 2_400n });
-  assert.deepEqual(liquidationFeeAllocation(33n), { total: 1n, protocol: 0n, junior: 1n });
-  assert.deepEqual(liquidationFeeAllocation(33n, 1n, 8_000), { total: 1n, protocol: 1n, junior: 0n });
-  assert.throws(() => liquidationFeeAllocation(33n, 1n, 10_000), /protocolRemainderBps/);
+  assert.equal(liquidationFee(100_000n), 3_000n);
+  assert.equal(liquidationFee(33n), 1n);
+  assert.equal(liquidationFee(33n, 0n), 0n);
 });
 
 test("exit and liquidation fees are fixed and cannot be encoded as tranche updates", () => {

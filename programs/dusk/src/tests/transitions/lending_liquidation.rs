@@ -282,7 +282,7 @@ fn market_with_cash_backed_debt(
 fn liquidation_terms_for_debt(debt: u128) -> LiquidationTerms {
     LiquidationTerms {
         liquidation_incentive_bps: 0,
-        junior_fee_bps: 0,
+        liquidation_fee_bps: 0,
         total_penalty_bps: 0,
         max_repay_amount: u64::try_from(debt).unwrap(),
     }
@@ -300,7 +300,7 @@ fn reserve_pair(market: &Market, asset: MarketAsset) -> (u128, u64) {
     (side.reserves.live_reserve, side.reserves.cash_reserve)
 }
 
-fn expected_junior_fee_bps(liquidation_incentive_bps: u16, liquidation_health_floor_bps: u64) -> u16 {
+fn expected_liquidation_fee_bps(liquidation_incentive_bps: u16, liquidation_health_floor_bps: u64) -> u16 {
     let max_total_penalty = liquidation_health_floor_bps.saturating_sub(BPS_DENOMINATOR as u64 + 1);
     let remaining_penalty_room = max_total_penalty.saturating_sub(liquidation_incentive_bps as u64);
     LIQUIDATION_FEE_BPS.min(u16::try_from(remaining_penalty_room).unwrap_or(u16::MAX))
@@ -886,12 +886,12 @@ fn max_repay_caps_liquidation_to_restore_target_health() {
     let (market, borrow_position) = liquidatable_quote_debt_position();
     let target_health_bps = liquidation_health_floor_bps(borrow_position.quote_liquidation_cf_bps);
     let incentive_bps = liquidation_max_incentive_bps(10_900, target_health_bps);
-    let junior_fee_bps = expected_junior_fee_bps(incentive_bps, target_health_bps);
+    let liquidation_fee_bps = expected_liquidation_fee_bps(incentive_bps, target_health_bps);
     let cap = max_repay_to_restore_health_with_pricing(
         &market,
         &borrow_position,
         MarketAsset::Quote,
-        incentive_bps + junior_fee_bps,
+        incentive_bps + liquidation_fee_bps,
         LiquidationPricing::PessimisticReserves,
     )
     .unwrap();
@@ -967,12 +967,12 @@ fn liquidation_rejects_repay_above_restore_cap() {
     let (mut market, mut borrow_position) = liquidatable_quote_debt_position();
     let target_health_bps = liquidation_health_floor_bps(borrow_position.quote_liquidation_cf_bps);
     let incentive_bps = liquidation_max_incentive_bps(10_900, target_health_bps);
-    let junior_fee_bps = expected_junior_fee_bps(incentive_bps, target_health_bps);
+    let liquidation_fee_bps = expected_liquidation_fee_bps(incentive_bps, target_health_bps);
     let cap = max_repay_to_restore_health_with_pricing(
         &market,
         &borrow_position,
         MarketAsset::Quote,
-        incentive_bps + junior_fee_bps,
+        incentive_bps + liquidation_fee_bps,
         LiquidationPricing::PessimisticReserves,
     )
     .unwrap();
@@ -1035,9 +1035,9 @@ fn internal_floor_writes_off_unrecovered_debt_and_closes_every_obligation() {
 
 #[test]
 fn junior_liquidation_fee_preserves_room_to_restore_health() {
-    assert_eq!(expected_junior_fee_bps(100, 11_000), 300);
-    assert_eq!(expected_junior_fee_bps(500, 11_000), 300);
-    assert_eq!(expected_junior_fee_bps(200, 10_250), 49);
+    assert_eq!(expected_liquidation_fee_bps(100, 11_000), 300);
+    assert_eq!(expected_liquidation_fee_bps(500, 11_000), 300);
+    assert_eq!(expected_liquidation_fee_bps(200, 10_250), 49);
 }
 
 /// Interest credited at accrual can exceed all LP principal. The write-off

@@ -28,9 +28,7 @@ pub struct EmergencyLiquidationQuote {
     pub shares_to_burn: u128,
     pub reward_credit: u64,
     pub reward_debit: u64,
-    pub fee: LiquidationFeeAllocation,
-    pub junior_fee_debit: u64,
-    pub revenue_fee_debit: u64,
+    pub fee: u64,
     pub owner_debit: u64,
     pub owner_credit: u64,
     pub loss: LiquidationLossAllocation,
@@ -44,12 +42,6 @@ pub(crate) struct PreparedEmergencyLiquidation {
     pub swap: Option<Box<PreparedSwap>>,
     pub allocation: LiquidationDebtAllocation,
     pub policy: SwapCashPolicy,
-}
-
-/// Junior and protocol liquidation fees stay in the reserve vault, so their
-/// debit from the sale output equals their credit.
-fn fee_debits(fee: LiquidationFeeAllocation) -> (u64, u64) {
-    (fee.junior, fee.protocol)
 }
 
 impl Market {
@@ -197,19 +189,9 @@ impl Market {
         let (allocation, repayment, fee) = if full {
             let allocation = self.liquidation_debt_allocation(position, asset, position.shares(asset))?;
             let repayment = allocation.debt.min(budget);
-            let surplus = budget - repayment;
-            let (mut low, mut high) = (0, self.quote_liquidation_fee(asset, repayment, surplus).total);
-            while low < high {
-                let cap = low + (high - low).div_ceil(2);
-                let fee = self.quote_liquidation_fee(asset, repayment, cap);
-                let (junior, revenue) = fee_debits(fee);
-                if u128::from(junior) + u128::from(revenue) <= u128::from(surplus) {
-                    low = cap;
-                } else {
-                    high = cap - 1;
-                }
-            }
-            (allocation, repayment, self.quote_liquidation_fee(asset, repayment, low))
+            // The fee stays in the reserve vault, so its debit from the sale
+            // output equals its credit and the surplus caps it directly.
+            (allocation, repayment, liquidation_fee(repayment, budget - repayment))
         } else {
             let (allocation, fee) = self.quote_emergency_partial_repayment(position, asset, budget)?;
             (allocation, allocation.debt, fee)
@@ -232,11 +214,9 @@ impl Market {
         }
         let loss =
             LiquidationLossAllocation::quote(allocation.principal.min(allocation.debt), allocation.debt, repayment)?;
-        let (junior_fee_debit, revenue_fee_debit) = fee_debits(fee);
         let owner_debit = budget
             .checked_sub(repayment)
-            .and_then(|v| v.checked_sub(junior_fee_debit))
-            .and_then(|v| v.checked_sub(revenue_fee_debit))
+            .and_then(|v| v.checked_sub(fee))
             .ok_or(ErrorCode::BrokenInvariant)?;
         let policy = SwapCashPolicy::SettleLiquidation {
             debt_asset: asset,
@@ -263,8 +243,6 @@ impl Market {
             reward_credit,
             reward_debit,
             fee,
-            junior_fee_debit,
-            revenue_fee_debit,
             owner_debit,
             owner_credit: debt_fee.unwind_credit(owner_debit)?,
             loss,
@@ -288,7 +266,7 @@ impl Market {
         position: &LiquidationPositionRef<'_>,
         asset: MarketAsset,
         budget: u64,
-    ) -> Result<(LiquidationDebtAllocation, LiquidationFeeAllocation)> {
+    ) -> Result<(LiquidationDebtAllocation, u64)> {
         let maximum = position
             .shares(asset)
             .checked_sub(1)
@@ -308,9 +286,8 @@ impl Market {
         while low < high {
             let shares = low + (high - low).div_ceil(2);
             let allocation = self.liquidation_debt_allocation(position, asset, shares)?;
-            let fee = self.quote_liquidation_fee(asset, allocation.debt, u64::MAX);
-            let (junior, revenue) = fee_debits(fee);
-            if u128::from(allocation.debt) + u128::from(junior) + u128::from(revenue) <= u128::from(budget) {
+            let fee = liquidation_fee(allocation.debt, u64::MAX);
+            if u128::from(allocation.debt) + u128::from(fee) <= u128::from(budget) {
                 low = shares;
             } else {
                 high = shares - 1;
@@ -318,8 +295,7 @@ impl Market {
         }
         require_gt!(low, 0, ErrorCode::InsufficientAmount);
         let allocation = self.liquidation_debt_allocation(position, asset, low)?;
-        let fee = self.quote_liquidation_fee(asset, allocation.debt, u64::MAX);
-        Ok((allocation, fee))
+        Ok((allocation, liquidation_fee(allocation.debt, u64::MAX)))
     }
 
     pub(crate) fn apply_emergency_liquidation(

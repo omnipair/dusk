@@ -89,7 +89,7 @@ fn ema_emergency_concentration_hlp_fees_and_real_cash_settle_without_virtual_res
             finalized.base_rebalance.protocol_paid
         };
         let expected_debt_cash = cash[asset.code() as usize]
-            - q.reward_debit - q.owner_debit - q.junior_fee_debit - q.revenue_fee_debit
+            - q.reward_debit - q.owner_debit - q.fee
             - finalized.lifecycle.protocol_paid - funding_protocol - debt_output_fee;
         assert_eq!(m.side(asset).reserves.cash_reserve, expected_debt_cash);
         let collateral_fee = if fee_on_input { fee.claimable_fee_debit + fee.retained_surcharge } else { 0 };
@@ -200,7 +200,7 @@ fn ema_emergency_pays_accrued_hlp_funding_from_real_cash_and_cancels_unpaid_loan
         assert!(receipt.protocol_paid <= receipt.interest_paid);
         let output_fee = if f.fee_asset == asset.code() { f.claimable_fee_debit + f.retained_surcharge } else {0};
         assert_eq!(m.side(asset).reserves.cash_reserve,
-            before - q.reward_debit - q.owner_debit - q.junior_fee_debit - q.revenue_fee_debit - output_fee - receipt.protocol_paid);
+            before - q.reward_debit - q.owner_debit - q.fee - output_fee - receipt.protocol_paid);
         assert_eq!(p.debt_shares, 0);
         assert!(m.side(asset).fees.ledger.protocol_unpaid <= pu_before);
         m.assert_market_invariants().unwrap();

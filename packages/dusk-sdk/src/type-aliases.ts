@@ -11,7 +11,6 @@ type TypeNamed<N extends Dusk["types"][number]["name"]> = Extract<
 type DuskAccountTypes = [
   TypeNamed<"operatorRevenueAccount">,
   TypeNamed<"interestLedger">,
-  TypeNamed<"juniorCoverageStream">,
   TypeNamed<"referralCommissionCarry">,
   TypeNamed<"referralDebtBasis">,
   TypeNamed<"operatorProposal">,
@@ -28,7 +27,6 @@ type DuskAccountTypes = [
   TypeNamed<"liquidationSession">,
   TypeNamed<"liquidationHealth">,
   TypeNamed<"liquidationRates">,
-  TypeNamed<"liquidationFeeAllocation">,
   TypeNamed<"flashLiquidationQuote">,
   TypeNamed<"ammConfig">,
   TypeNamed<"ammState">,
@@ -90,7 +88,6 @@ type DuskEventTypes = [
   TypeNamed<"oraclePolicy">,
   TypeNamed<"liquidationHealth">,
   TypeNamed<"liquidationRates">,
-  TypeNamed<"liquidationFeeAllocation">,
   TypeNamed<"liquidationLossAllocation">,
   TypeNamed<"flashLiquidationQuote">,
   TypeNamed<"liquidationPositionState">,
@@ -182,7 +179,6 @@ type DuskFlashAmmIdl = {
   types: [
   TypeNamed<"flashAmmLiquidationQuote">,
     TypeNamed<"flashLiquidationQuote">,
-    TypeNamed<"liquidationFeeAllocation">,
     TypeNamed<"liquidationHealth">,
     TypeNamed<"liquidationRates">,
   ];

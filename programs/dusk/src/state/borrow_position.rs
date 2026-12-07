@@ -1,15 +1,11 @@
 use anchor_lang::prelude::*;
 
 use crate::state::market::{Debt, MarketAsset};
-use crate::{
-    constants::{BPS_DENOMINATOR, DEFAULT_PROTOCOL_REVENUE_SHARE_BPS},
-    errors::ErrorCode,
-};
+use crate::{constants::BPS_DENOMINATOR, errors::ErrorCode};
 
 pub const LIQUIDATION_MINIMUM_DISCOUNT_BPS: u16 = 50;
 pub const LIQUIDATION_RECOVERY_BUFFER_BPS: u16 = 200;
 pub use crate::constants::LIQUIDATION_FEE_BPS;
-pub const LIQUIDATION_PROTOCOL_SHARE_BPS: u16 = DEFAULT_PROTOCOL_REVENUE_SHARE_BPS;
 
 /// Linear symmetric-EMA collateral value and actual indexed debt, both in debt
 /// token atoms. Execution prices never determine reference eligibility.
@@ -119,40 +115,21 @@ pub struct LiquidationRates {
     pub emergency_reward_bps: u16,
 }
 
-/// Whole spendable atoms. Transfer-fee gross-ups are separate from the net fee
-/// obligation. The collected fee is never counted again as debt repayment.
-#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
-pub struct LiquidationFeeAllocation {
-    pub total: u64,
-    pub protocol: u64,
-    pub junior: u64,
-}
-
-impl LiquidationFeeAllocation {
-    /// A fixed 3% charge, bounded by recovered surplus. The protocol share is
-    /// allocated first; all underwriting revenue belongs to junior capital.
-    ///
-    /// The charge rounds up. Partial liquidations accept caller-sized fills,
-    /// so a floored fee could be split away entirely: every fill under 34
-    /// atoms would pay nothing. Rounding up makes splitting cost the
-    /// liquidator at least as much as one fill.
-    pub fn quote(net_repayment: u64, surplus_cap: u64) -> Self {
-        Self::quote_with_remainder(net_repayment, surplus_cap, &mut 0)
-    }
-
-    pub(crate) fn quote_with_remainder(net_repayment: u64, surplus_cap: u64, remainder: &mut u16) -> Self {
-        let total = (u128::from(net_repayment) * u128::from(LIQUIDATION_FEE_BPS))
-            .div_ceil(u128::from(BPS_DENOMINATOR))
-            .min(u128::from(surplus_cap)) as u64;
-        let scaled = u128::from(total) * u128::from(LIQUIDATION_PROTOCOL_SHARE_BPS) + u128::from(*remainder);
-        let protocol = (scaled / u128::from(BPS_DENOMINATOR)) as u64;
-        *remainder = (scaled % u128::from(BPS_DENOMINATOR)) as u16;
-        Self {
-            total,
-            protocol,
-            junior: total - protocol,
-        }
-    }
+/// The liquidation fee in whole spendable debt atoms: a fixed 3% of net debt
+/// repaid, bounded by recovered surplus. All of it is protocol revenue; junior
+/// capital earns no liquidation revenue, so entering junior just before a
+/// liquidation captures nothing. Transfer-fee gross-ups are separate from this
+/// net obligation, and the collected fee is never counted again as debt
+/// repayment.
+///
+/// The charge rounds up. Partial liquidations accept caller-sized fills, so a
+/// floored fee could be split away entirely: every fill under 34 atoms would
+/// pay nothing. Rounding up makes splitting cost the liquidator at least as
+/// much as one fill.
+pub fn liquidation_fee(net_repayment: u64, surplus_cap: u64) -> u64 {
+    (u128::from(net_repayment) * u128::from(LIQUIDATION_FEE_BPS))
+        .div_ceil(u128::from(BPS_DENOMINATOR))
+        .min(u128::from(surplus_cap)) as u64
 }
 
 /// A completed debt leg. `sale_recovery` is net of the caller reward and actual

@@ -256,13 +256,13 @@ impl Market {
                 .map_err(|_| ErrorCode::MarketMathOverflow)?;
                 let repayment = purchase.min(full_debt.cash_repaid);
                 let surplus = purchase.saturating_sub(repayment);
-                let fee = self.quote_liquidation_fee(asset, repayment, surplus);
+                let fee = liquidation_fee(repayment, surplus);
                 (
                     available,
                     credit,
                     repayment,
                     fee,
-                    surplus - fee.total,
+                    surplus - fee,
                     position.shares(asset),
                     0,
                 )
@@ -277,12 +277,12 @@ impl Market {
                     .ok_or(ErrorCode::InsufficientDebt)?;
                 let repay =
                     position.bounded_share_repayment(self, asset, requested.shares_to_burn.min(maximum_burn))?;
-                let fee = self.quote_liquidation_fee(asset, repay.cash_repaid, u64::MAX);
+                let fee = liquidation_fee(repay.cash_repaid, u64::MAX);
                 let affordable = self.partial_flash_discount(
                     position,
                     asset,
                     &repay,
-                    fee.total,
+                    fee,
                     ramp_discount,
                     health_before,
                     collateral_fee,
@@ -328,13 +328,10 @@ impl Market {
         // Unused custody is refunded to the buyer. Grossing this reserve up
         // matters for capped transfer fees: splitting one transfer into two
         // may cost more than the reduction in the original transfer. The
-        // repayment and both liquidation fees reach the reserve vault in one
+        // repayment and the liquidation fee reach the reserve vault in one
         // transfer.
         let owner_bound = owner_surplus.checked_add(2).ok_or(ErrorCode::MarketMathOverflow)?;
-        let reserve_credit = repayment
-            .checked_add(fee.junior)
-            .and_then(|value| value.checked_add(fee.protocol))
-            .ok_or(ErrorCode::MarketMathOverflow)?;
+        let reserve_credit = repayment.checked_add(fee).ok_or(ErrorCode::MarketMathOverflow)?;
         for net in [reserve_credit, owner_bound] {
             if net > 0 {
                 payment = payment
@@ -476,8 +473,7 @@ impl Market {
         };
         let quote = |burn| -> Result<(DebtRepaymentQuote, u64)> {
             let repayment = position.bounded_share_repayment(self, asset, burn)?;
-            let fee = self.quote_liquidation_fee(asset, repayment.cash_repaid, u64::MAX).total;
-            Ok((repayment, fee))
+            Ok((repayment, liquidation_fee(repayment.cash_repaid, u64::MAX)))
         };
         let mut pending = vec![(1, shares - 1)];
         for _ in 0..2048 {

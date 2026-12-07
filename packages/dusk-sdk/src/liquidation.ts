@@ -1,5 +1,5 @@
 import { PublicKey, TransactionMessage, VersionedTransaction, type AddressLookupTableAccount, type TransactionInstruction } from "@solana/web3.js";
-import { DEFAULT_PROTOCOL_REVENUE_SHARE_BPS, DUSK_PROGRAM_ID } from "./constants.js";
+import { DUSK_PROGRAM_ID } from "./constants.js";
 
 const BPS = 10_000n;
 const U64_MAX = (1n << 64n) - 1n;
@@ -14,7 +14,6 @@ export const LIQUIDATION_POLICY = Object.freeze({
   emergencyMaintenanceFractionBps: 7_000,
   recoveryBufferBps: 200,
   solventFeeBps: 300,
-  protocolFeeShareBps: DEFAULT_PROTOCOL_REVENUE_SHARE_BPS,
 });
 
 export interface LiquidationHealthInput {
@@ -63,17 +62,13 @@ export function liquidationIncentives(input: LiquidationHealthInput) {
   };
 }
 
-/** Use the debt side's liquidationProtocolRemainderBps when quoting an existing
- * market. The default starts a fresh ledger. Transfer-fee gross-ups are additional. */
-export function liquidationFeeAllocation(netDebtRepaid: bigint, surplusCap = U64_MAX, protocolRemainderBps = 0) {
-  if (!Number.isInteger(protocolRemainderBps) || protocolRemainderBps < 0 || protocolRemainderBps >= Number(BPS)) {
-    throw new RangeError("protocolRemainderBps must be an integer from 0 to 9,999");
-  }
+/** The liquidation fee: 3% of net debt repaid, capped by recovered surplus.
+ * All of it is protocol revenue; junior earns no liquidation revenue.
+ * Transfer-fee gross-ups are additional. */
+export function liquidationFee(netDebtRepaid: bigint, surplusCap = U64_MAX): bigint {
   for (const [name, value] of Object.entries({ netDebtRepaid, surplusCap })) amount(value, name);
   // Rounds up like the program, so split fills cannot avoid the fee.
-  const total = min((netDebtRepaid * 300n + BPS - 1n) / BPS, surplusCap);
-  const protocol = (total * BigInt(LIQUIDATION_POLICY.protocolFeeShareBps) + BigInt(protocolRemainderBps)) / BPS;
-  return { total, protocol, junior: total - protocol };
+  return min((netDebtRepaid * BigInt(LIQUIDATION_POLICY.solventFeeBps) + BPS - 1n) / BPS, surplusCap);
 }
 
 export function liquidationLossAllocation(principal: bigint, debt: bigint, recovery: bigint) {

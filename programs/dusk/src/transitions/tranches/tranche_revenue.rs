@@ -10,8 +10,6 @@ pub enum TrancheRevenueSource {
     BorrowInterest,
     /// LP-directed swap revenue after protocol cuts and measured transfer fees.
     SwapFee,
-    /// The junior underwriting portion of a liquidation allocation.
-    LiquidationCoverage,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -35,22 +33,17 @@ impl TrancheRevenueCarry {
             capital.junior_reserve_shares == 0 || capital.junior_receipt_supply > 0,
             ErrorCode::BrokenInvariant
         );
-        let junior = match source {
-            TrancheRevenueSource::LiquidationCoverage => net_lp_credit,
-            TrancheRevenueSource::BorrowInterest | TrancheRevenueSource::SwapFee => {
-                let carry = match source {
-                    TrancheRevenueSource::BorrowInterest => &mut self.interest_remainder_bps,
-                    _ => &mut self.swap_remainder_bps,
-                };
-                require!(junior_income_share_bps <= 10_000, ErrorCode::InvalidParameterUpdate);
-                let numerator = (net_lp_credit as u128)
-                    .checked_mul(u128::from(junior_income_share_bps))
-                    .and_then(|value| value.checked_add(u128::from(*carry)))
-                    .ok_or(ErrorCode::MarketMathOverflow)?;
-                *carry = u16::try_from(numerator % 10_000).map_err(|_| ErrorCode::MarketMathOverflow)?;
-                u64::try_from(numerator / 10_000).map_err(|_| ErrorCode::MarketMathOverflow)?
-            }
+        let carry = match source {
+            TrancheRevenueSource::BorrowInterest => &mut self.interest_remainder_bps,
+            TrancheRevenueSource::SwapFee => &mut self.swap_remainder_bps,
         };
+        require!(junior_income_share_bps <= 10_000, ErrorCode::InvalidParameterUpdate);
+        let numerator = (net_lp_credit as u128)
+            .checked_mul(u128::from(junior_income_share_bps))
+            .and_then(|value| value.checked_add(u128::from(*carry)))
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        *carry = u16::try_from(numerator % 10_000).map_err(|_| ErrorCode::MarketMathOverflow)?;
+        let junior = u64::try_from(numerator / 10_000).map_err(|_| ErrorCode::MarketMathOverflow)?;
         let mut allocation = TrancheRevenueAllocation {
             senior: net_lp_credit - junior,
             ..Default::default()

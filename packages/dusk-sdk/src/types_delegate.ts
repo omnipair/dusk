@@ -3835,14 +3835,6 @@ export type LeverageDelegate = {
         "kind": "struct",
         "fields": [
           {
-            "name": "coverageStream",
-            "type": {
-              "defined": {
-                "name": "juniorCoverageStream"
-              }
-            }
-          },
-          {
             "name": "junior",
             "type": {
               "defined": {
@@ -3925,10 +3917,6 @@ export type LeverageDelegate = {
           },
           {
             "name": "swapBuybackRemainderBps",
-            "type": "u16"
-          },
-          {
-            "name": "liquidationProtocolRemainderBps",
             "type": "u16"
           },
           {
@@ -4426,37 +4414,6 @@ export type LeverageDelegate = {
               "it allows. It never decreases."
             ],
             "type": "u128"
-          }
-        ]
-      }
-    },
-    {
-      "name": "juniorCoverageStream",
-      "docs": [
-        "Junior coverage vests linearly. Receipts during an active window queue for the next window."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "startSlot",
-            "type": "u64"
-          },
-          {
-            "name": "duration",
-            "type": "u64"
-          },
-          {
-            "name": "amount",
-            "type": "u64"
-          },
-          {
-            "name": "released",
-            "type": "u64"
-          },
-          {
-            "name": "queued",
-            "type": "u64"
           }
         ]
       }

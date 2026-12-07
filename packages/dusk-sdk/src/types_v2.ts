@@ -15228,18 +15228,6 @@ export type Dusk = {
           },
           {
             "name": "fee",
-            "type": {
-              "defined": {
-                "name": "liquidationFeeAllocation"
-              }
-            }
-          },
-          {
-            "name": "juniorFeeDebit",
-            "type": "u64"
-          },
-          {
-            "name": "revenueFeeDebit",
             "type": "u64"
           },
           {
@@ -15447,14 +15435,6 @@ export type Dusk = {
         "kind": "struct",
         "fields": [
           {
-            "name": "coverageStream",
-            "type": {
-              "defined": {
-                "name": "juniorCoverageStream"
-              }
-            }
-          },
-          {
             "name": "junior",
             "type": {
               "defined": {
@@ -15537,10 +15517,6 @@ export type Dusk = {
           },
           {
             "name": "swapBuybackRemainderBps",
-            "type": "u16"
-          },
-          {
-            "name": "liquidationProtocolRemainderBps",
             "type": "u16"
           },
           {
@@ -15706,11 +15682,7 @@ export type Dusk = {
           },
           {
             "name": "fee",
-            "type": {
-              "defined": {
-                "name": "liquidationFeeAllocation"
-              }
-            }
+            "type": "u64"
           },
           {
             "name": "debtSharesToBurn",
@@ -15782,11 +15754,7 @@ export type Dusk = {
           },
           {
             "name": "fee",
-            "type": {
-              "defined": {
-                "name": "liquidationFeeAllocation"
-              }
-            }
+            "type": "u64"
           },
           {
             "name": "loss",
@@ -17258,37 +17226,6 @@ export type Dusk = {
       }
     },
     {
-      "name": "juniorCoverageStream",
-      "docs": [
-        "Junior coverage vests linearly. Receipts during an active window queue for the next window."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "startSlot",
-            "type": "u64"
-          },
-          {
-            "name": "duration",
-            "type": "u64"
-          },
-          {
-            "name": "amount",
-            "type": "u64"
-          },
-          {
-            "name": "released",
-            "type": "u64"
-          },
-          {
-            "name": "queued",
-            "type": "u64"
-          }
-        ]
-      }
-    },
-    {
       "name": "juniorExitAccount",
       "docs": [
         "Burned receipt units in this account remain junior claims. They earn income",
@@ -18191,30 +18128,6 @@ export type Dusk = {
           },
           {
             "name": "auctionFloorPriceNad",
-            "type": "u64"
-          }
-        ]
-      }
-    },
-    {
-      "name": "liquidationFeeAllocation",
-      "docs": [
-        "Whole spendable atoms. Transfer-fee gross-ups are separate from the net fee",
-        "obligation. The collected fee is never counted again as debt repayment."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "total",
-            "type": "u64"
-          },
-          {
-            "name": "protocol",
-            "type": "u64"
-          },
-          {
-            "name": "junior",
             "type": "u64"
           }
         ]

@@ -3829,14 +3829,6 @@
         "kind": "struct",
         "fields": [
           {
-            "name": "coverage_stream",
-            "type": {
-              "defined": {
-                "name": "JuniorCoverageStream"
-              }
-            }
-          },
-          {
             "name": "junior",
             "type": {
               "defined": {
@@ -3919,10 +3911,6 @@
           },
           {
             "name": "swap_buyback_remainder_bps",
-            "type": "u16"
-          },
-          {
-            "name": "liquidation_protocol_remainder_bps",
             "type": "u16"
           },
           {
@@ -4420,37 +4408,6 @@
               "it allows. It never decreases."
             ],
             "type": "u128"
-          }
-        ]
-      }
-    },
-    {
-      "name": "JuniorCoverageStream",
-      "docs": [
-        "Junior coverage vests linearly. Receipts during an active window queue for the next window."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "start_slot",
-            "type": "u64"
-          },
-          {
-            "name": "duration",
-            "type": "u64"
-          },
-          {
-            "name": "amount",
-            "type": "u64"
-          },
-          {
-            "name": "released",
-            "type": "u64"
-          },
-          {
-            "name": "queued",
-            "type": "u64"
           }
         ]
       }

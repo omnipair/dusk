@@ -523,7 +523,7 @@ pub struct FlashLiquidationSettled {
     pub collateral_debit: u64,
     pub debt_repaid: u64,
     pub owner_surplus: u64,
-    pub fee: LiquidationFeeAllocation,
+    pub fee: u64,
     pub loss: LiquidationLossAllocation,
     pub remaining_collateral: u64,
     pub remaining_debt: u64,
@@ -661,12 +661,9 @@ impl<'info> SettleFlashLiquidation<'info> {
         let payment_seeds: &[&[u8]] = &[LIQUIDATION_SESSION_SEED, session.position.as_ref(), &[session.bump]];
         // Repayment custody is unique to this position/debt mint. Only its
         // spendable increase is accepted; unrelated reserve transfers never
-        // satisfy the buyer's obligation. The repayment and both liquidation
-        // fees reach the reserve vault in one transfer.
-        let reserve_credit = repaid
-            .checked_add(fee.junior)
-            .and_then(|value| value.checked_add(fee.protocol))
-            .ok_or(ErrorCode::MarketMathOverflow)?;
+        // satisfy the buyer's obligation. The repayment and the liquidation
+        // fee reach the reserve vault in one transfer.
+        let reserve_credit = repaid.checked_add(fee).ok_or(ErrorCode::MarketMathOverflow)?;
         for (destination, net) in [
             (a.reserve_vault.to_account_info(), reserve_credit),
             (a.owner_debt_account.to_account_info(), owner_surplus),
@@ -720,8 +717,8 @@ impl<'info> SettleFlashLiquidation<'info> {
                 clock.slot,
             )?
         };
-        // New underwriting income follows loss settlement; it cannot fund
-        // this liquidation's preexisting coverage budget.
+        // The protocol fee is booked after loss settlement, so it never
+        // offsets this liquidation's loss.
         a.market
             .record_liquidation_fee(asset, fee, a.futarchy_authority.protocol_auction_split)?;
         let earned_protocol_q64 = a.realized_referral_protocol(asset, allocation.shares, loss)?;

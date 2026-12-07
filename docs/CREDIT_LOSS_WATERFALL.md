@@ -13,10 +13,11 @@ creation and liquidation builders do not derive or accept insurance accounts.
 The market account uses layout 23; the parameter ABI has seven families and no
 insurance update variant.
 
-Junior entry mints receipts at the current exchange rate. Liquidation coverage
-is backed when received and vests to junior holders over seven protocol days. Payments received during a running window vest in the next window.
-Archival settles remaining coverage to the outgoing generation. When the generation
-has no backing, new coverage accrues to the rebuild seed.
+Junior entry mints receipts at the current exchange rate. Junior earns its share
+of borrow interest and swap fees, which accrue continuously, and no liquidation
+revenue: the whole liquidation fee is protocol revenue. No lump sum reaches
+junior holders at a liquidation, so entering junior just before one captures
+nothing (DUSK-055; Nemesis REV-01, 02, 03 and 06).
 
 Each fresh junior exit request charges a fixed **50 bps** in receipt units,
 rounded up, so splitting an exit across requests or owners never lowers its
@@ -24,8 +25,7 @@ total fee. The fee never takes the last receipt: a one-receipt request pays
 nothing, so every holder can still exit. Every request matures after **ten
 protocol days** (4,320,000 slots), regardless of request size or queue depth.
 Tickets requested in the same slot share a maturity and a two-day exercise
-window. The short-notice devnet build uses 2,500 slots for notice and coverage
-vesting.
+window. The short-notice devnet build uses 2,500 slots for notice.
 Cancellation is allowed during notice and returns the remaining receipts to
 junior without refunding the fee. To change the amount or restart an expired
 request, cancel and submit a new nonzero request; every new request starts a
@@ -60,8 +60,9 @@ first mover therefore cannot own a generation's whole income lane or leave
 later entrants pricing against a dust receipt supply.
 
 Borrower and leverage liquidations charge a fixed **300 bps** of net debt repaid, capped by recovered
-surplus so the charge cannot create additional bad debt. The existing protocol
-share is deducted once; all remaining underwriting revenue goes to junior.
+surplus so the charge cannot create additional bad debt. All of it is protocol
+revenue, booked like protocol interest and held in the reserve vault outside
+cash; junior receives none of it.
 Neither fee is a creation setting or a governed/operator parameter. Collateral,
 price/health, transfer-fee, cash-backing, and minimum-payment checks still apply.
 

@@ -121,11 +121,10 @@ market reference but do not execute an hLP hedge by themselves.
 
 `DEFAULT_PROTOCOL_REVENUE_SHARE_BPS` is exported from the generated program IDL.
 Its initial value is 2,000 bps (20%). It initializes the protocol share of base
-swap fees and the separate additive borrower interest markup, and sets the
-protocol share of liquidation fees. Dynamic swap
-surcharges remain excluded. Liquidation's total charge is fixed at 3% of net debt
-repaid, subject to available surplus; the shared constant sets the protocol's
-share of that charge.
+swap fees and the separate additive borrower interest markup. Dynamic swap
+surcharges remain excluded. Liquidation's charge is fixed at 3% of net debt
+repaid, subject to available surplus, and all of it is protocol revenue
+(`liquidationFee`); junior earns no liquidation revenue.
 
 `initFutarchyAuthority` now accepts nullable `swapBps` and `interestBps`. Pass
 `null` for the program default, or a number for an explicit override, including
@@ -286,7 +285,7 @@ can still refuse a target crossing when it cannot certify the result;
 useful below-target slices remain permitted. Preview acceptance does not reserve
 liquidity or guarantee keeper profitability. Simulate the complete transaction.
 
-`liquidationHealth`, `liquidationIncentives`, `liquidationFeeAllocation`,
+`liquidationHealth`, `liquidationIncentives`, `liquidationFee`,
 and `liquidationLossAllocation` use integer atoms
 and mirror the policy arithmetic. They do not replace the on-chain execution
 preview. Incentives depend only on current health; there is no time ramp or
