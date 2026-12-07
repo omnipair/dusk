@@ -374,6 +374,45 @@ fn first_recovery_proof_holds_across_maintenance_bands() {
     assert!(checked > 0 && recovered > 0);
 }
 
+/// The same exhaustive check where rounding is uneven: collateral priced off
+/// par in both directions and a borrow index above one, so a share repays a
+/// fractional amount and the equity bound's slack is exercised.
+#[test]
+fn first_recovery_proof_holds_at_uneven_prices_and_indexes() {
+    let fee = LeverageCollateralFee::default();
+    let (mut checked, mut recovered) = (0, 0);
+    for (base_cash, quote_cash) in [(50_000_u64, 137_000_u64), (91_000, 50_000)] {
+        for index in [u128::from(NAD), u128::from(NAD) * 137 / 100] {
+            for collateral in (60_u64..=120).step_by(4) {
+                let mut market = test_market(base_cash, quote_cash);
+                market.debt.quote_borrow_index_nad = index;
+                let value = market.liquidation_value(MarketAsset::Quote, collateral).unwrap();
+                for debt in (value * 8 / 10)..(value * 11 / 10) {
+                    let mut market = market.clone();
+                    let position = seeded_position(&mut market, MarketAsset::Quote, debt, collateral);
+                    let reference = LiquidationPositionRef::Leverage(&position);
+                    let mut first_recovery = None;
+                    for size in 1..debt {
+                        let Ok(q) = market.quote_flash_liquidation(&reference, MarketAsset::Quote, size, false,
+                            fee, fee, fee, 0, 0) else { continue };
+                        checked += 1;
+                        // Above par, several repayment caps round to one burn.
+                        if first_recovery == Some(q.debt_shares_to_burn) { continue; }
+                        assert!(first_recovery.is_none(),
+                            "cash {base_cash}/{quote_cash}, index {index}, collateral {collateral}, debt {debt}: burn {} accepted after {first_recovery:?} recovered",
+                            q.debt_shares_to_burn);
+                        if q.health_after.recovered().unwrap() {
+                            first_recovery = Some(q.debt_shares_to_burn);
+                            recovered += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(checked > 0 && recovered > 0, "{checked} quotes, {recovered} recoveries");
+}
+
 /// Nemesis LEV-01. 1M collateral against 950k debt at 7% maintenance has a
 /// 1.78% ramp. The proof used to bound every smaller burn at the 0.5% minimum,
 /// which says any burn from about 690,800 shares on might recover, so it
@@ -769,3 +808,70 @@ fn same_slot_hlp_quote_uses_published_price_after_bucket_release() {
     assert_ne!(without_anchor.start_price_nad, published);
 }
 
+
+/// The equity slack in `require_first_flash_recovery`. Without collateral
+/// transfer fees, at one discount and price, equity after a larger burn is
+/// below equity after a smaller burn plus three debt atoms and the value of
+/// two collateral atoms. Sampled across mint decimals, prices from one atom to
+/// far above par, borrow indexes up to 5x, discounts and burn gaps down to
+/// one share, through the same debit and valuation the proof calls.
+#[test]
+fn ramp_equity_rises_with_the_burn_only_by_the_proof_slack() {
+    use crate::{math::mul_div_ceil_u128, state::liquidation_fee};
+    let fee = LeverageCollateralFee::default();
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let (mut checked, mut largest_rise) = (0_u64, i128::MIN);
+    for case in 0..50_000_u64 {
+        let mut market = test_market(50_000, 50_000);
+        market.base_side.asset_decimals = (next() % 13) as u8;
+        market.quote_side.asset_decimals = (next() % 13) as u8;
+        let price = match case % 3 {
+            0 => 1 + next() % 1_000,
+            1 => 1 + next() % (10 * NAD),
+            _ => 1 + next() % 1_000_000_000_000_000_000,
+        };
+        let index = u128::from(NAD) + u128::from(next() % (4 * NAD)) * u128::from(case % 2);
+        let discount = 50 + (next() % 451) as u16;
+        let shares = 2 + u128::from(if case % 2 == 0 { next() % 2_000 } else { next() % 1_000_000_000_000 });
+        let collateral = 1 + next() % (u64::MAX / 4);
+        let risk = Risk { base_price_ema_nad: price, ..Risk::default() };
+        let equity = |burn: u128| -> Option<i128> {
+            let cash = u64::try_from(mul_div_ceil_u128(burn, index, u128::from(NAD)).ok()?).ok()?;
+            let debit = market
+                .flash_collateral_debit_at_price(MarketAsset::Quote, cash, liquidation_fee(cash, u64::MAX), discount, fee, price)
+                .ok()?;
+            let remaining = collateral.checked_sub(debit).filter(|remaining| *remaining > 0)?;
+            let value_nad = market.linear_liquidation_collateral_value_nad(MarketAsset::Base, remaining, &risk).ok()?;
+            let value = market.denormalize_amount_floor(value_nad, market.quote_side.asset_decimals).ok()?;
+            let debt = u64::try_from(Debt::shares_to_debt(shares - burn, index).ok()?).ok()?;
+            Some(i128::from(value) - i128::from(debt))
+        };
+        let Ok(slack) = market
+            .normalize_amount(2, market.base_side.asset_decimals)
+            .and_then(|two| mul_div_ceil_u128(two, u128::from(price), u128::from(NAD)))
+            .and_then(|value| market.denormalize_amount_ceil(value, market.quote_side.asset_decimals))
+        else {
+            continue;
+        };
+        let slack = i128::from(slack) + 3;
+        let smaller = 1 + u128::from(next()) % (shares - 1);
+        let gap = if case % 4 < 2 { u128::from(next() % 4) } else { u128::from(next()) };
+        let larger = (smaller + gap % (shares - smaller)).min(shares - 1);
+        let (Some(before), Some(after)) = (equity(smaller), equity(larger)) else { continue };
+        let rise = after - before;
+        assert!(rise < slack,
+            "rise {rise} >= slack {slack}: decimals {}/{}, price {price}, index {index}, discount {discount}, shares {shares}, burns {smaller}..{larger}",
+            market.base_side.asset_decimals, market.quote_side.asset_decimals);
+        checked += 1;
+        largest_rise = largest_rise.max(rise);
+    }
+    // Most samples compute; some rise by rounding, so the bound is exercised.
+    assert!(checked > 10_000, "{checked} samples");
+    assert!(largest_rise > 0, "largest rise {largest_rise}");
+}

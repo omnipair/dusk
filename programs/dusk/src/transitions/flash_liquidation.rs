@@ -463,8 +463,10 @@ impl Market {
     /// burn's debt and maintenance; `improves` rises with value and falls
     /// with debt and maintenance. Other intervals keep the bound that holds
     /// at every admissible discount, which leaves the most collateral at the
-    /// 0.5% minimum. Each endpoint's ramp quote is computed once and passed
-    /// to the halves that share it.
+    /// 0.5% minimum. Without collateral transfer fees, equity at the ramp
+    /// rises with the burn only by a few atoms of rounding, which bounds both
+    /// tests far more tightly over wide intervals. Each endpoint's ramp quote
+    /// is computed once and passed to the halves that share it.
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     fn require_first_flash_recovery(
@@ -504,6 +506,27 @@ impl Market {
             };
             Ok((health, debit))
         };
+        // Without collateral transfer fees, equity at the ramp rises with the
+        // burn only by rounding: each extra share takes at least its debt in
+        // collateral value, since the repayment, the fee and the discount are
+        // all paid in collateral. For burns b <= b', equity after b' is below
+        // equity after b plus this slack: three debt atoms (debt and
+        // repayment rounding and the value floor) and the value of two
+        // collateral atoms (the debit ceiling).
+        let equity_slack = if collateral_fee.haircut_bps() == 0 && eligibility_fee.haircut_bps() == 0 {
+            let two_atoms = self.denormalize_amount_ceil(
+                mul_div_ceil_u128(
+                    self.normalize_amount(2, self.side(asset.opposite()).asset_decimals)?,
+                    u128::from(price),
+                    u128::from(NAD),
+                )?,
+                self.side(asset).asset_decimals,
+            )?;
+            Some(i128::from(two_atoms) + 3)
+        } else {
+            None
+        };
+        let equity = |health: &LiquidationHealth| i128::from(health.collateral_value) - i128::from(health.debt);
         // A burn's repayment and fee, with its health and collateral debit
         // at the ramp.
         let at_ramp = |burn| -> Result<RecoveryProofPoint> {
@@ -539,14 +562,27 @@ impl Market {
                 None => at_ramp(hi)?,
             };
             // Debit grows with the burn, so the largest burn's ramp debit
-            // bounds every burn's in the interval.
+            // bounds every burn's in the interval. Without transfer fees,
+            // every burn here also keeps more than the largest burn's equity
+            // less the slack, against at most the smallest burn's collateral
+            // value and maintenance.
+            let least_equity = equity_slack
+                .map(|slack| equity(&high.health) - slack)
+                .filter(|least| *least >= 0 && high.health.collateral_value > 0);
             let quoted_at_ramp = interval.at_ramp
                 || (high.debit < available
-                    && health_before.improves(LiquidationHealth {
+                    && (health_before.improves(LiquidationHealth {
                         collateral_value: high.health.collateral_value,
                         debt: low.health.debt,
                         maintenance_bps: low.health.maintenance_bps,
-                    })?);
+                    })? || match least_equity {
+                        Some(least) => health_before.improves(LiquidationHealth {
+                            collateral_value: low.health.collateral_value,
+                            debt: low.health.collateral_value - least as u64,
+                            maintenance_bps: low.health.maintenance_bps,
+                        })?,
+                        None => false,
+                    }));
             // Optimistic over the interval: the most collateral value (the
             // smallest burn at the lowest discount any burn here can be
             // quoted at) and the least debt and maintenance (the largest burn
@@ -563,7 +599,17 @@ impl Market {
                 debt: high.health.debt,
                 maintenance_bps: high.health.maintenance_bps,
             };
-            if !optimistic.recovered()? {
+            // Without transfer fees, a ramp-quoted burn here keeps less than
+            // the smallest burn's equity plus the slack, against at least the
+            // largest burn's collateral value and maintenance.
+            let below_target = quoted_at_ramp
+                && high.health.debt > 0
+                && equity_slack.is_some_and(|slack| {
+                    (equity(&low.health) + slack) * i128::from(BPS_DENOMINATOR)
+                        < i128::from(high.health.collateral_value)
+                            * i128::from(high.health.maintenance_bps + LIQUIDATION_RECOVERY_BUFFER_BPS)
+                });
+            if below_target || !optimistic.recovered()? {
                 continue;
             }
             if lo == hi {
