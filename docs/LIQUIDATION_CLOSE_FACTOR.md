@@ -24,6 +24,14 @@ needs equity at or below 70% of maintenance.
   it. A one-share position has no partial; its full close is allowed.
 - The ramp discount is unchanged: `50 + floor(450 × p)` bps with
   `p = clamp(1 − e/m, 0, 1)`. Partials no longer search lower discounts.
+- "Improves health" means debt per unit of collateral value falls, judged with
+  maintenance held at the position's starting rate. A leverage position's
+  tiered rate (7%, 12%, 17% bands) falls as its collateral shrinks, but that
+  drop does not count: otherwise a half fill that raises debt per collateral
+  could pass, refuse the full close, and end in bad debt that an immediate full
+  close avoids (Nemesis CF-01). The quote's `health_after` still reports the
+  real, lower rate. Borrow positions keep their stored rate, so nothing changes
+  for them.
 - Errors: a partial that does not improve health rejects with
   `LiquidationDoesNotImproveHealth`. A full close refused because the partial
   still helps, an emergency partial above the cap, and a flash partial on a
@@ -43,7 +51,7 @@ A flash fill that repays `R` takes collateral worth `R × 1.03 / (1 − d)`.
 It raises the collateral-to-debt ratio only while that ratio exceeds
 `k = 1.03 / (1 − d)`, which is the same as equity above `(3% + d) / 1.03` of
 collateral value. The size of the fill does not change the answer, apart from
-rounding and progressive maintenance. With the ramp discount, the line sits at
+rounding. With the ramp discount, the line sits at
 `e* = 0.08 / (1.03 + 0.045 / m)`:
 
 | Maintenance | Partials help above | Below that |
@@ -152,11 +160,14 @@ Native (`programs/dusk/src/tests/transitions`):
 
 - `full_close_is_allowed_exactly_when_the_close_factor_partial_cannot_help`:
   flash and emergency, across scales, swap fees, fee modes, a token transfer fee
-  and maintenance bands.
+  and maintenance bands; every accepted partial lowers debt per collateral.
 - `partials_stay_within_the_close_factor_at_the_ramp_discount`: exhaustive over
   60–120-atom positions.
 - `concentrated_emergency_full_sale_follows_the_half_sale`: amplified curves,
   fee modes, taxed collateral and a fractional borrow index.
+- `tiered_maintenance_drop_does_not_count_as_improvement`: the CF-01 case, a
+  1M-collateral position at 4% equity and 13.67% tiered maintenance, closes in
+  full at once on both paths.
 - `emergency_partials_are_capped_at_half_the_collateral`,
   `fee_heavy_market_never_blocks_every_liquidation`,
   `positive_equity_full_close_works_at_raw_token_scale`,

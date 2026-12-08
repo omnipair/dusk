@@ -272,6 +272,10 @@ Keeper loop for one position:
 3. Execute, then read health again: one partial may leave the position still
    liquidatable but healthier, so repeat until `previewHealth` is no longer eligible.
 
+"Improves health" means debt per unit of collateral value falls, with
+maintenance held at the starting rate: a leverage position's lower tier after
+a fill does not count. `health_after` in a quote still shows the real rate.
+
 A partial executes at exactly the ramp discount
 (`liquidationIncentives(...).maximumBuyerDiscountBps`). It improves health only
 while equity exceeds about (3% + discount) / 1.03 of collateral value: about

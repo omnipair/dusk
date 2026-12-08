@@ -31,6 +31,9 @@ fn full_close_is_allowed_exactly_when_the_close_factor_partial_cannot_help() {
                 let partial = market.quote_flash_liquidation(&p, asset, u64::MAX, false, fee, fee, fee);
                 if let Ok(q) = &partial {
                     assert!(health.improves(q.health_after).unwrap(), "{case}");
+                    // Debt per collateral falls, whatever the maintenance tier.
+                    assert!(u128::from(q.health_after.debt) * u128::from(health.collateral_value)
+                        < u128::from(health.debt) * u128::from(q.health_after.collateral_value), "{case}");
                     assert_eq!(q.debt_shares_to_burn, liquidation_close_factor_cap(position.debt_shares), "{case}");
                     assert_eq!(q.rates, health.rates().unwrap(), "{case}");
                     flash_partials += 1;
@@ -43,7 +46,10 @@ fn full_close_is_allowed_exactly_when_the_close_factor_partial_cannot_help() {
                 let sale = |debit, full| market.clone().prepare_emergency_liquidation(&p, asset, debit, full, fee, fee, fee, 120, 0, 0);
                 let partial = sale(half.max(1), false);
                 if let Ok(prepared) = &partial {
-                    assert!(health.improves(prepared.quote.health_after).unwrap(), "{case}");
+                    let after = prepared.quote.health_after;
+                    assert!(health.improves(after).unwrap(), "{case}");
+                    assert!(u128::from(after.debt) * u128::from(health.collateral_value)
+                        < u128::from(health.debt) * u128::from(after.collateral_value), "{case}");
                     emergency_partials += 1;
                 }
                 assert!(sale(half + 1, false).is_err(), "emergency above the cap: {case}");
@@ -59,6 +65,39 @@ fn full_close_is_allowed_exactly_when_the_close_factor_partial_cannot_help() {
     assert!(solvent_flash_fulls > 0);
     assert!(emergency_partials > 0);
     assert!(solvent_emergency_fulls > 0);
+}
+
+/// Nemesis CF-01. At 30% of its reference depth this position's tiered
+/// maintenance is 13.67%; halving the collateral would lower it to 10.29%
+/// while raising debt per collateral (4.00% equity to 1.38%). The liquidation
+/// check holds maintenance at the starting rate, so that half is refused and
+/// the full close repays every atom at once instead of a forced partial
+/// followed by a full close that writes off principal.
+#[test]
+fn tiered_maintenance_drop_does_not_count_as_improvement() {
+    let fee = LeverageCollateralFee::default();
+    let refused = |result: Result<_>, code: ErrorCode| {
+        matches!(result, Err(anchor_lang::error::Error::AnchorError(e)) if e.error_code_number == u32::from(code))
+    };
+    for asset in [MarketAsset::Base, MarketAsset::Quote] {
+        let mut market = test_market(50_000_000, 50_000_000);
+        let mut position = seeded_position(&mut market, asset, 960_000, 1_000_000);
+        position.margin_terms = LeverageMarginTerms::at_entry(3_333_333).unwrap();
+        let p = LiquidationPositionRef::Leverage(&position);
+        let health = market.flash_liquidation_health(&p, asset, fee).unwrap();
+        assert_eq!((health.collateral_value, health.debt, health.maintenance_bps), (1_000_000, 960_000, 1_367));
+        assert!(refused(
+            market.quote_flash_liquidation(&p, asset, u64::MAX, false, fee, fee, fee).map(|_| ()),
+            ErrorCode::LiquidationDoesNotImproveHealth
+        ));
+        let full = market.quote_flash_liquidation(&p, asset, 0, true, fee, fee, fee).unwrap();
+        assert_eq!(full.repayment, health.debt, "{asset:?}: the full close repays all debt");
+        // The emergency half sale also raises debt per collateral, so the full
+        // sale opens.
+        let sale = |debit, full| market.clone().prepare_emergency_liquidation(&p, asset, debit, full, fee, fee, fee, 120, 0, 0);
+        assert!(sale(500_000, false).is_err());
+        assert!(sale(1_000_000, true).is_ok());
+    }
 }
 
 #[test]

@@ -75,9 +75,14 @@ impl LiquidationHealth {
         })
     }
 
-    /// Compare equity minus the surviving position's maintenance requirement.
-    /// Euclidean quotient/remainder comparison preserves fractional improvement
-    /// without a potentially overflowing signed 128-bit triple product.
+    /// Whether `after` is healthier, judged with maintenance held at this
+    /// health's rate: debt per unit of collateral value must fall. A leverage
+    /// position's tiered rate falls as its collateral shrinks, but liquidation
+    /// does not count that drop. A fill that raises debt per collateral leaves
+    /// lenders more exposed whatever the smaller position's rate, and could
+    /// force partials ending in bad debt that a full close avoids (Nemesis
+    /// CF-01). Borrow positions keep their stored rate, so for them nothing
+    /// changes.
     pub fn improves(&self, after: Self) -> Result<bool> {
         self.validate()?;
         after.validate()?;
@@ -87,22 +92,8 @@ impl LiquidationHealth {
         if self.collateral_value == 0 || after.collateral_value == 0 {
             return Ok(false);
         }
-        if self.maintenance_bps == after.maintenance_bps {
-            return Ok(u128::from(self.debt) * u128::from(after.collateral_value)
-                > u128::from(after.debt) * u128::from(self.collateral_value));
-        }
-        let score = |health: Self| {
-            let value = i128::from(health.collateral_value);
-            let numerator = value * i128::from(BPS_DENOMINATOR - health.maintenance_bps)
-                - i128::from(health.debt) * i128::from(BPS_DENOMINATOR);
-            (numerator.div_euclid(value), numerator.rem_euclid(value) as u128)
-        };
-        let before_score = score(*self);
-        let after_score = score(after);
-        Ok(after_score.0 > before_score.0
-            || (after_score.0 == before_score.0
-                && after_score.1 * u128::from(self.collateral_value)
-                    > before_score.1 * u128::from(after.collateral_value)))
+        Ok(u128::from(self.debt) * u128::from(after.collateral_value)
+            > u128::from(after.debt) * u128::from(self.collateral_value))
     }
 }
 
