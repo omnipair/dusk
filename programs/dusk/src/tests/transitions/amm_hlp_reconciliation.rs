@@ -53,7 +53,9 @@ fn fund_recenter(market: &mut Market) {
         .credit_protected_recenter_reserve(MarketAsset::Quote, 2_000 * CALIBRATION_UNIT)
         .unwrap();
     market.amm.price_ema_nad = NAD * 9 / 10;
-    assert!(market.advance_one_amm_controller_target(2).unwrap());
+    // The sale's slot already made its one controller decision (AMM-02), so
+    // the funded move lands in the next slot.
+    assert!(market.advance_one_amm_controller_target(3).unwrap());
     assert_eq!(market.base_side.reserves.protected_recenter_reserve, 0);
     assert_eq!(market.quote_side.reserves.protected_recenter_reserve, 0);
 }
