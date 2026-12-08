@@ -797,6 +797,16 @@ impl Market {
     /// the same ratio, rounding toward less spendable profit.
     pub(crate) fn apply_concentrated_curve_parameter_update(&mut self, current_slot: u64) -> Result<()> {
         let parameters = self.config.amm.concentrated_curve_parameters()?;
+        let prior_cache = self.amm.concentrated_curve_cache;
+        let prior_depth_nad = prior_cache
+            .tail_liquidity
+            .checked_add(prior_cache.concentrated_liquidity)
+            .ok_or(ErrorCode::InvariantOverflow)?;
+        let prior_recognized_depth = if prior_depth_nad == 0 {
+            0
+        } else {
+            self.recognized_oracle_depth(prior_depth_nad)?
+        };
         let ordinary = self.ordinary_curve_point_nad()?;
         let cache = prepare_concentrated_cache_at_point(
             ordinary.base_reserve,
@@ -825,6 +835,21 @@ impl Market {
             .ok_or(ErrorCode::MarketMathOverflow)?;
         self.amm.concentrated_curve_cache = cache;
         self.checkpoint_oracle_risk_depth()?;
+        // The shape changed at unchanged reserves, so no money arrived. Rescale
+        // the recorded risk depths by the same ratio, rounding down, so the
+        // lagging depth EMA and admission depth do not read the new shape's
+        // extra depth as unadmitted liquidity (Nemesis LEV-02). A shallower
+        // shape lowers them at once. Zero (unset) values stay zero.
+        if prior_recognized_depth > 0 {
+            let recognized_depth = self.recognized_oracle_depth(curve_depth_nad)?;
+            for depth in [
+                &mut self.risk.observed_curve_depth_nad,
+                &mut self.risk.curve_depth_ema_nad,
+                &mut self.risk.admission_curve_depth_nad,
+            ] {
+                *depth = mul_div_u128(*depth, recognized_depth, prior_recognized_depth)?;
+            }
+        }
         self.amm.curve_depth_per_share_nad = curve_depth_per_share_nad;
         self.amm.protected_floor_per_share_nad = floor;
         self.amm.mark_retention_target_stale();
