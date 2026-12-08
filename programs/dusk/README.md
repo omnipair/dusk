@@ -377,6 +377,8 @@ Borrowing and leverage positions are liquidated in partials of at most half, and
 
 "Improves health" means debt per unit of collateral value falls, with maintenance held at the starting rate: the drop in a leverage position's tiered rate as its collateral shrinks does not count (Nemesis CF-01). A flash fill improves health only while equity exceeds about (3% + discount) / 1.03 of collateral value: 4.78% at 7% maintenance. Below that line every partial would lower health, so the full close opens; liquidation is never blocked.
 
+`preview_borrow_position` reports, per debt side, `max_repay_amount`: the repayment of the flash liquidation the position allows now, the full close's when one is allowed and the close-factor partial's otherwise, and zero when it cannot be liquidated. It used to report the legacy lending rule, which the program no longer executes (Nemesis CF-05).
+
 **Accepted: over-liquidation for bounded compute (Nemesis LEV-01).** The recovery-target proofs this replaces cost up to 1.37M CU on a $1M position and refused valid fills at their step cap (LEV-01). The owner carries the cost of the simpler rule: a fill just under maintenance takes half the debt where less would do, a run of partials just above the 4.78% line takes most of the position, and on positions of a few dozen atoms rounding can open a full close while a slightly smaller partial would still help. The emergency full sale is judged by the half sale, so on a thin reference curve a smaller, lower-impact sale could have helped where the full sale is allowed.
 
 ## Referral Interest Sharing

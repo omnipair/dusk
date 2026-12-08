@@ -845,7 +845,6 @@ fn position_preview_matches_fee_aware_liquidation_eligibility() {
         .position_debt_side_quote(&borrow_position, MarketAsset::Quote, confiscatory_fee)
         .unwrap();
     assert!(net.is_liquidatable);
-    assert!(net.max_repay_amount > 0);
     assert_eq!(net.collateral_value_nad, 0);
 }
 

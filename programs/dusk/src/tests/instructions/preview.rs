@@ -1472,15 +1472,55 @@ fn existing_position_capacity_fixture(debt_asset: MarketAsset) -> (Market, Borro
     (market, position)
 }
 
+/// Nemesis CF-05: `max_repay_amount` is the repayment the flash liquidation
+/// executes now, not the legacy restore-to-floor rule. Debt grows from
+/// healthy through partial-only to full-close states; at every step the
+/// preview reports the full close's repayment when one is allowed, the
+/// close-factor partial's otherwise, and zero only when the position cannot
+/// be liquidated.
 #[test]
-fn position_preview_exposes_the_authoritative_liquidation_repayment_cap() {
-    let (market, position) = existing_position_capacity_fixture(MarketAsset::Base);
-    let expected = market
-        .position_debt_side_quote(&position, MarketAsset::Base, Default::default())
-        .unwrap();
-    let preview = preview_position_debt_side(&market, &position, MarketAsset::Base, Default::default())
-    .unwrap();
-    assert_eq!(preview.max_repay_amount, expected.max_repay_amount);
+fn position_preview_repayment_cap_is_the_executable_flash_liquidation() {
+    use crate::transitions::flash_liquidation::LiquidationPositionRef;
+    let fee = LeverageCollateralFee::default();
+    let (mut healthy, mut partials, mut fulls) = (0, 0, 0);
+    for debt_asset in [MarketAsset::Base, MarketAsset::Quote] {
+        let (mut market, position) = existing_position_capacity_fixture(debt_asset);
+        let index = market.debt.borrow_index(debt_asset);
+        for growth_pct in (100..=600_u128).step_by(2) {
+            let grown = index * growth_pct / 100;
+            match debt_asset {
+                MarketAsset::Base => market.debt.base_borrow_index_nad = grown,
+                MarketAsset::Quote => market.debt.quote_borrow_index_nad = grown,
+            }
+            let p = LiquidationPositionRef::Borrow(&position);
+            let quote = |full| market.quote_flash_liquidation(&p, debt_asset, u64::MAX, full, fee, fee, fee);
+            let expected = match (quote(true), quote(false)) {
+                (Ok(full), _) => {
+                    fulls += 1;
+                    full.repayment
+                }
+                (Err(_), Ok(partial)) => {
+                    // The close factor caps the partial at half the shares.
+                    assert_eq!(
+                        partial.debt_shares_to_burn,
+                        crate::state::liquidation_close_factor_cap(p.shares(debt_asset))
+                    );
+                    partials += 1;
+                    partial.repayment
+                }
+                (Err(_), Err(_)) => {
+                    healthy += 1;
+                    0
+                }
+            };
+            let preview = preview_position_debt_side(&market, &position, debt_asset, fee, fee).unwrap();
+            let case = format!("{debt_asset:?} at {growth_pct}% of the index");
+            assert_eq!(preview.max_repay_amount, expected, "{case}");
+            // A liquidatable position always has an executable repayment.
+            assert_eq!(preview.is_liquidatable, expected > 0, "{case}");
+        }
+    }
+    assert!(healthy > 0 && partials > 0 && fulls > 0, "{healthy} {partials} {fulls}");
 }
 
 #[test]

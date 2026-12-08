@@ -67,7 +67,6 @@ pub(crate) struct PositionDebtSideQuote {
     pub liquidation_incentive_bps: u16,
     pub liquidation_fee_bps: u16,
     pub total_penalty_bps: u16,
-    pub max_repay_amount: u64,
 }
 
 impl Market {
@@ -333,7 +332,6 @@ impl Market {
             liquidation_incentive_bps: terms.liquidation_incentive_bps,
             liquidation_fee_bps: terms.liquidation_fee_bps,
             total_penalty_bps: terms.total_penalty_bps,
-            max_repay_amount: terms.max_repay_amount,
         })
     }
 }
