@@ -531,6 +531,14 @@ impl Market {
             return Ok(false);
         }
 
+        // One move decision per slot (Nemesis AMM-02). The slot's first
+        // operation decides before its own swap moves the price, and records
+        // the slot whether or not it moves; a committed move records it in
+        // `commit_concentrated_recenter`. A later operation in the same slot
+        // may still value the retention target, but cannot commit or defer a
+        // move against a spot pushed within the slot, so a push cannot buy a
+        // recenter from the bucket and trade back against the deeper curve.
+        let repeated_slot = current_slot <= self.amm.last_adjustment_slot;
         let ordinary = self.ordinary_curve_point_nad()?;
         let mut candidate_center = 0_u64;
         let mut pending = self.amm.deferred_controller_target;
@@ -541,6 +549,7 @@ impl Market {
                 ErrorCode::BrokenInvariant
             );
             if pending.created_slot >= current_slot {
+                self.amm.last_adjustment_slot = current_slot;
                 return Ok(false);
             }
             let center = self.amm.center_price_nad;
@@ -560,6 +569,9 @@ impl Market {
                 && self.base_side.reserves.protected_recenter_reserve == 0
                 && self.quote_side.reserves.protected_recenter_reserve == 0
             {
+                self.amm.last_adjustment_slot = current_slot;
+                return Ok(false);
+            } else if repeated_slot {
                 return Ok(false);
             } else {
                 candidate_center = pending.center_price_nad;
@@ -577,11 +589,12 @@ impl Market {
             if distance <= step {
                 self.amm
                     .refresh_retention_target(self.amm.curve_depth_per_share_nad, 0)?;
+                self.amm.last_adjustment_slot = current_slot;
                 return Ok(false);
             }
-            // A move is wanted but one was already applied this slot; leave
-            // the target stale so retention continues until it is valued.
-            if current_slot <= self.amm.last_adjustment_slot {
+            // A move is wanted but this slot has already decided; leave the
+            // target stale so retention continues until the next slot values it.
+            if repeated_slot {
                 return Ok(false);
             }
             // Curve-style adaptive step toward the EMA. Existing funded-profit
@@ -595,6 +608,7 @@ impl Market {
             if candidate_center == center {
                 self.amm
                     .refresh_retention_target(self.amm.curve_depth_per_share_nad, 0)?;
+                self.amm.last_adjustment_slot = current_slot;
                 return Ok(false);
             }
         }
@@ -741,6 +755,7 @@ impl Market {
             created_slot: current_slot,
             saturated: target.saturated,
         };
+        self.amm.last_adjustment_slot = current_slot;
         Ok(false)
     }
 
