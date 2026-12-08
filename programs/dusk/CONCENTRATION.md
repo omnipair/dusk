@@ -121,7 +121,10 @@ budget has less than one whole atom of room, that component collects zero.
 A one-atom gross trade therefore collects no fee.
 
 When a surcharge is credited, the side admits only what fits between the current
-bucket and live reserve. The excess enters cash as ordinary LP principal. A later
+bucket and live reserve. The excess enters cash as ordinary LP principal. That
+credit lands after the operation priced its hLP transition, so a swap rebuilds
+its transition and curve from the settled reserves, and an hLP deposit credits
+its bucket premium before reading its end state (Nemesis AMM-03). A later
 reserve decrease can leave a previously funded bucket above the new reserve.
 Further retention waits until capacity returns. When the last user withdraws and srLP supply
 returns to the minimum liquidity, the reset moves both buckets back into cash,

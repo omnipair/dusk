@@ -1728,6 +1728,9 @@ impl Market {
             .checked_sub(bucket_premium)
             .ok_or(ErrorCode::MarketMathOverflow)?;
         require!(backing_amount > 0, ErrorCode::AmountZero);
+        // Credit the bucket first: a premium past a full bucket enters LP
+        // principal, and the end state below must include it (Nemesis AMM-03).
+        market.credit_protected_recenter_reserve(target_asset, bucket_premium)?;
         let mut end = market.integrated_curve_state_nad()?;
         let value = market.normalize_amount(backing_amount as u128, market.side(target_asset).asset_decimals)?;
         let equity = match target_asset {
@@ -1736,7 +1739,6 @@ impl Market {
         };
         *equity = equity.checked_add(value).ok_or(ErrorCode::MarketMathOverflow)?;
         market.side_mut(target_asset).credit_reserve(backing_amount, true)?;
-        market.credit_protected_recenter_reserve(target_asset, bucket_premium)?;
         let transition = prepare_concentrated_hlp_transition_from_end(market, end, false, true, 0, 0)?;
         let principal_before = [
             market.quote_hlp_vault.debt_principal,
