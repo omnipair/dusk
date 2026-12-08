@@ -17,12 +17,19 @@ impl Market {
     /// Curve depth that may underwrite leverage risk, and the current depth
     /// (re-audit H-1). Depth added within the admission depth's recovery
     /// window is not admitted yet; zero admitted depth rejects new risk.
+    ///
+    /// Current depth is measured on the basis the risk depths are recorded
+    /// on, the oracle's recognized depth included, so the two compare like
+    /// for like. A native current depth against a recognized risk depth read
+    /// the gap on oracle markets as unadmitted money for good (Nemesis LEV-02).
     pub(crate) fn leverage_admitted_depth(&self) -> Result<(u128, u128)> {
         let cache = self.amm.concentrated_curve_cache;
-        let current_depth = cache
-            .tail_liquidity
-            .checked_add(cache.concentrated_liquidity)
-            .ok_or(ErrorCode::MarketMathOverflow)?;
+        let current_depth = self.recognized_oracle_depth(
+            cache
+                .tail_liquidity
+                .checked_add(cache.concentrated_liquidity)
+                .ok_or(ErrorCode::MarketMathOverflow)?,
+        )?;
         require_gt!(current_depth, 0, ErrorCode::InsufficientLiquidity);
         Ok((self.risk.pessimistic_depth_nad().min(current_depth), current_depth))
     }

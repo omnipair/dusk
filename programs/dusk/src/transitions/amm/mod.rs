@@ -75,9 +75,12 @@ impl Market {
     /// trader; this ledger is the exclusive ownership claim until a funded
     /// recenter deploys the bucket. At credit time, the cap is the side's live
     /// LP reserve: any excess is credited to cash as ordinary LP principal.
-    pub(crate) fn credit_protected_recenter_reserve(&mut self, asset: MarketAsset, amount: u64) -> Result<()> {
+    /// Returns that excess. It changes curve reserves after a caller may have
+    /// prepared its hLP transition, so a caller that gets a nonzero excess
+    /// must rebuild from the settled reserves (Nemesis AMM-03).
+    pub(crate) fn credit_protected_recenter_reserve(&mut self, asset: MarketAsset, amount: u64) -> Result<u64> {
         if amount == 0 {
-            return Ok(());
+            return Ok(0);
         }
         let side = self.side_mut(asset);
         let cap = u64::try_from(side.reserves.live_reserve).unwrap_or(u64::MAX);
@@ -91,7 +94,7 @@ impl Market {
         side.credit_reserve(amount - locked, true)?;
         self.amm.bucket_price_anchor |= locked > 0;
         self.amm.mark_retention_target_stale();
-        Ok(())
+        Ok(amount - locked)
     }
 
     /// Release unused recenter custody when the operator removes its
@@ -531,6 +534,14 @@ impl Market {
             return Ok(false);
         }
 
+        // One move decision per slot (Nemesis AMM-02). The slot's first
+        // operation decides before its own swap moves the price, and records
+        // the slot whether or not it moves; a committed move records it in
+        // `commit_concentrated_recenter`. A later operation in the same slot
+        // may still value the retention target, but cannot commit or defer a
+        // move against a spot pushed within the slot, so a push cannot buy a
+        // recenter from the bucket and trade back against the deeper curve.
+        let repeated_slot = current_slot <= self.amm.last_adjustment_slot;
         let ordinary = self.ordinary_curve_point_nad()?;
         let mut candidate_center = 0_u64;
         let mut pending = self.amm.deferred_controller_target;
@@ -541,6 +552,7 @@ impl Market {
                 ErrorCode::BrokenInvariant
             );
             if pending.created_slot >= current_slot {
+                self.amm.last_adjustment_slot = current_slot;
                 return Ok(false);
             }
             let center = self.amm.center_price_nad;
@@ -560,6 +572,9 @@ impl Market {
                 && self.base_side.reserves.protected_recenter_reserve == 0
                 && self.quote_side.reserves.protected_recenter_reserve == 0
             {
+                self.amm.last_adjustment_slot = current_slot;
+                return Ok(false);
+            } else if repeated_slot {
                 return Ok(false);
             } else {
                 candidate_center = pending.center_price_nad;
@@ -577,11 +592,12 @@ impl Market {
             if distance <= step {
                 self.amm
                     .refresh_retention_target(self.amm.curve_depth_per_share_nad, 0)?;
+                self.amm.last_adjustment_slot = current_slot;
                 return Ok(false);
             }
-            // A move is wanted but one was already applied this slot; leave
-            // the target stale so retention continues until it is valued.
-            if current_slot <= self.amm.last_adjustment_slot {
+            // A move is wanted but this slot has already decided; leave the
+            // target stale so retention continues until the next slot values it.
+            if repeated_slot {
                 return Ok(false);
             }
             // Curve-style adaptive step toward the EMA. Existing funded-profit
@@ -595,6 +611,7 @@ impl Market {
             if candidate_center == center {
                 self.amm
                     .refresh_retention_target(self.amm.curve_depth_per_share_nad, 0)?;
+                self.amm.last_adjustment_slot = current_slot;
                 return Ok(false);
             }
         }
@@ -741,6 +758,7 @@ impl Market {
             created_slot: current_slot,
             saturated: target.saturated,
         };
+        self.amm.last_adjustment_slot = current_slot;
         Ok(false)
     }
 
@@ -779,6 +797,16 @@ impl Market {
     /// the same ratio, rounding toward less spendable profit.
     pub(crate) fn apply_concentrated_curve_parameter_update(&mut self, current_slot: u64) -> Result<()> {
         let parameters = self.config.amm.concentrated_curve_parameters()?;
+        let prior_cache = self.amm.concentrated_curve_cache;
+        let prior_depth_nad = prior_cache
+            .tail_liquidity
+            .checked_add(prior_cache.concentrated_liquidity)
+            .ok_or(ErrorCode::InvariantOverflow)?;
+        let prior_recognized_depth = if prior_depth_nad == 0 {
+            0
+        } else {
+            self.recognized_oracle_depth(prior_depth_nad)?
+        };
         let ordinary = self.ordinary_curve_point_nad()?;
         let cache = prepare_concentrated_cache_at_point(
             ordinary.base_reserve,
@@ -807,6 +835,21 @@ impl Market {
             .ok_or(ErrorCode::MarketMathOverflow)?;
         self.amm.concentrated_curve_cache = cache;
         self.checkpoint_oracle_risk_depth()?;
+        // The shape changed at unchanged reserves, so no money arrived. Rescale
+        // the recorded risk depths by the same ratio, rounding down, so the
+        // lagging depth EMA and admission depth do not read the new shape's
+        // extra depth as unadmitted liquidity (Nemesis LEV-02). A shallower
+        // shape lowers them at once. Zero (unset) values stay zero.
+        if prior_recognized_depth > 0 {
+            let recognized_depth = self.recognized_oracle_depth(curve_depth_nad)?;
+            for depth in [
+                &mut self.risk.observed_curve_depth_nad,
+                &mut self.risk.curve_depth_ema_nad,
+                &mut self.risk.admission_curve_depth_nad,
+            ] {
+                *depth = mul_div_u128(*depth, recognized_depth, prior_recognized_depth)?;
+            }
+        }
         self.amm.curve_depth_per_share_nad = curve_depth_per_share_nad;
         self.amm.protected_floor_per_share_nad = floor;
         self.amm.mark_retention_target_stale();

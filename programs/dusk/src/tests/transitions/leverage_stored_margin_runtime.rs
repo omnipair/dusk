@@ -310,6 +310,76 @@ fn same_slot_liquidity_does_not_raise_the_leverage_reference() {
     assert!(after <= before && before - after <= before / 10_000, "{before} -> {after}");
 }
 
+fn borrowed_calibration_market(amp: u64) -> Market {
+    let mut market = calibration_market(100_000, amp);
+    market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
+    let mut borrower = crate::state::BorrowPosition::default();
+    borrower.clear_liquidation_auction();
+    market
+        .deposit_collateral(&mut borrower, MarketAsset::Base, 50_000 * CALIBRATION_UNIT)
+        .unwrap();
+    market
+        .borrow(&mut borrower, MarketAsset::Quote, 10_000 * CALIBRATION_UNIT, 0, 0)
+        .unwrap();
+    market
+}
+
+/// Nemesis LEV-02: a curve shape change at unchanged reserves (a ramp step
+/// or a parameter update) adds depth but no money. The recorded risk depths
+/// rescale with it, so the leverage reference does not read the new depth as
+/// unadmitted cash while the depth EMA catches up.
+#[test]
+fn a_deeper_curve_shape_does_not_shrink_the_leverage_reference() {
+    let mut market = borrowed_calibration_market(2);
+    let before = market.leverage_reference_depth(MarketAsset::Base).unwrap();
+    let depth = |market: &Market| {
+        let cache = market.amm.concentrated_curve_cache;
+        cache.tail_liquidity + cache.concentrated_liquidity
+    };
+    let depth_before = depth(&market);
+    let mut parameters = market.config.amm.concentrated_curve_parameters().unwrap();
+    parameters.peak_amplification_nad *= 2;
+    market.config.amm.set_concentrated_curve_parameters(parameters).unwrap();
+    market.apply_concentrated_curve_parameter_update(2).unwrap();
+    assert!(depth(&market) > depth_before + depth_before / 4, "the new shape must be deeper");
+    let after = market.leverage_reference_depth(MarketAsset::Base).unwrap();
+    assert!(after.abs_diff(before) <= before / 10_000, "{before} -> {after}");
+    // The admission depth moved with the shape, not with new money.
+    let ratio = |a: u128, b: u128| a * 1_000 / b;
+    assert_eq!(
+        ratio(market.risk.admission_curve_depth_nad, market.risk.curve_depth_ema_nad),
+        1_000
+    );
+}
+
+/// Nemesis LEV-02 on oracle markets: risk depths are recorded on the
+/// oracle's recognized basis, so the current depth is measured on it too.
+/// A recognized tail below the native one is not unadmitted money: the
+/// reference matches the same market without an oracle.
+#[test]
+fn oracle_recognized_depth_is_not_unadmitted_cash() {
+    let plain = borrowed_calibration_market(4);
+    let expected = plain.leverage_reference_depth(MarketAsset::Base).unwrap();
+    let mut market = plain.clone();
+    market.oracle.policy = crate::state::OraclePolicy {
+        lambda_bps: 2_500,
+        adjustment_cap_nad: 2 * NAD,
+        ..crate::state::OraclePolicy::default()
+    };
+    market.checkpoint_oracle_risk_depth().unwrap();
+    // The recognized tail lags the native one, as after a native reshaping.
+    market.oracle.recognized_tail_liquidity = market.amm.concentrated_curve_cache.tail_liquidity / 2;
+    let cache = market.amm.concentrated_curve_cache;
+    let recognized = market
+        .recognized_oracle_depth(cache.tail_liquidity + cache.concentrated_liquidity)
+        .unwrap();
+    market.risk.observed_curve_depth_nad = recognized;
+    market.risk.curve_depth_ema_nad = recognized;
+    market.risk.admission_curve_depth_nad = recognized;
+    let reference = market.leverage_reference_depth(MarketAsset::Base).unwrap();
+    assert_eq!(reference, expected);
+}
+
 /// Re-audit H-1: the admitted closeout re-quotes the live curve scaled down
 /// to the admitted depth. After a same-slot proportional addition it matches
 /// the closeout of the pool without the addition, on CPMM and concentrated

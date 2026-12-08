@@ -442,8 +442,6 @@ fn cmp_current_candidate(
                     f,
                     f,
                     f,
-                    now,
-                    slot,
                 ) {
                     Ok(q) => q,
                     Err(_) => continue,

@@ -748,6 +748,43 @@ fn recenter_without_impairment_leaves_the_bucket_locked() {
     market.assert_market_invariants().unwrap();
 }
 
+/// Nemesis AMM-02: one controller decision per slot. The slot's first
+/// operation finds no move while spot sits at the center. A push toward the
+/// lagging EMA later in the same slot must not let a second operation
+/// recenter on the bucket and hand the pusher a deeper curve to trade back
+/// against. The wanted move waits for the next slot, so the pusher carries a
+/// slot of price exposure.
+#[test]
+fn a_same_slot_push_cannot_buy_a_recenter_from_the_bucket() {
+    let mut market = market_with_liquidity(controller_config(NAD / 100));
+    market.ensure_amm_initialized(10).unwrap();
+    let center = market.amm.center_price_nad;
+    market.amm.price_ema_nad = 2 * NAD;
+    let protected = 100_000 * NAD;
+    for asset in [MarketAsset::Base, MarketAsset::Quote] {
+        market.credit_protected_recenter_reserve(asset, protected).unwrap();
+    }
+    let bucket = |market: &Market| {
+        (
+            market.base_side.reserves.protected_recenter_reserve,
+            market.quote_side.reserves.protected_recenter_reserve,
+        )
+    };
+
+    assert!(!market.advance_one_amm_controller_target(11).unwrap());
+    assert_eq!(market.amm.last_adjustment_slot, 11);
+    lift_spot_above_center(&mut market, 11);
+    assert!(!market.advance_one_amm_controller_target(11).unwrap());
+    assert_eq!(market.amm.center_price_nad, center);
+    assert_eq!(bucket(&market), (protected, protected));
+
+    assert!(market.advance_one_amm_controller_target(12).unwrap());
+    assert!(market.amm.center_price_nad > center);
+    assert_eq!(market.amm.last_adjustment_slot, 12);
+    assert!(!market.advance_one_amm_controller_target(12).unwrap());
+    market.assert_market_invariants().unwrap();
+}
+
 #[test]
 fn concentrated_center_move_deploys_locked_bucket_only_when_it_preserves_srlp_principal() {
     let mut market = market_with_liquidity(controller_config(NAD / 100));

@@ -12,9 +12,23 @@ export const LIQUIDATION_POLICY = Object.freeze({
   maximumDiscountBps: 500,
   maximumEmergencyRewardBps: 100,
   emergencyMaintenanceFractionBps: 7_000,
-  recoveryBufferBps: 200,
+  /** Most of a position one partial may take: debt shares for a flash
+   * partial, collateral for an emergency partial. */
+  closeFactorBps: 5_000,
   solventFeeBps: 300,
 });
+
+/** The program's close-factor cap: `closeFactorBps` of `amount`, rounded
+ * down, and never all of it. Pass a position's debt shares for the largest
+ * flash partial burn, or its collateral for the largest emergency partial
+ * sale. A larger flash `maxRepayment` is clamped to the cap; a larger
+ * emergency `collateralDebit` is rejected with `LiquidationRepayTooLarge`.
+ */
+export function liquidationCloseFactorCap(amount: bigint): bigint {
+  if (typeof amount !== "bigint" || amount < 0n) throw new RangeError("amount must be a non-negative bigint");
+  const cap = amount * BigInt(LIQUIDATION_POLICY.closeFactorBps) / BPS;
+  return min(cap, max(0n, amount - 1n));
+}
 
 export interface LiquidationHealthInput {
   /** Linear symmetric-EMA value, in debt token atoms, after eligibility fees. */
@@ -43,12 +57,13 @@ export function liquidationHealth(input: LiquidationHealthInput) {
   const eligible = input.debt > 0n && (equity <= 0n || equity * BPS <= required);
   const emergencyAllowed = input.debt > 0n && (equity <= 0n || equity * BPS * 100n <= required * 70n);
   const distressProgressBps = input.debt === 0n ? 0n : equity <= 0n ? BPS : max(0n, required - equity * BPS) * BPS / required;
-  const recoveryTargetReached = input.debt === 0n || (equity > 0n && equity * BPS >= value * BigInt(input.maintenanceBps + 200));
-  return { eligible, emergencyAllowed, referenceInsolvent: input.debt > 0n && equity <= 0n, recoveryTargetReached, distressProgressBps: Number(distressProgressBps), equityAtoms: equity, equityBps: value === 0n ? null : Number(equity * BPS / value) };
+  return { eligible, emergencyAllowed, referenceInsolvent: input.debt > 0n && equity <= 0n, distressProgressBps: Number(distressProgressBps), equityAtoms: equity, equityBps: value === 0n ? null : Number(equity * BPS / value) };
 }
 
-/** Current health determines incentives; emergency and full-close gates remain separate. A partial quote may select a smaller affordable discount (at least
- * 50 bps). Use preview.rates.buyerDiscountBps for the actual payment terms.
+/** Current health determines incentives. Flash partials and full closes both
+ * execute at `maximumBuyerDiscountBps` (the ramp); no lower discount is
+ * searched. Whether a partial improves health, and so whether a full close is
+ * allowed, is decided on-chain: use the previews for executable terms.
  */
 export function liquidationIncentives(input: LiquidationHealthInput) {
   const health = liquidationHealth(input);

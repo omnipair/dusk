@@ -5,6 +5,12 @@
 > results below retain their original assumptions and are not validation of
 > the current policy. See the [current junior-first waterfall](CREDIT_LOSS_WATERFALL.md).
 
+**2026-12-08 superseding policy:** partial liquidations take at most half (a
+close factor) and a full close opens only when the position is insolvent or the
+half cannot improve health. The MM + 2 recovery target, discount search and
+full-close proofs below are historical. See
+[liquidation close factor](LIQUIDATION_CLOSE_FACTOR.md).
+
 **2026-10-30 superseding policy:** incentives now depend only on current health.
 The distress clock and observation transaction are removed. Older timing clauses
 below are historical. See [health-only liquidation](HEALTH_ONLY_LIQUIDATION.md).

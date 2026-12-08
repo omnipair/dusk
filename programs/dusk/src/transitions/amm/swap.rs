@@ -257,11 +257,17 @@ impl PreparedSwap {
             rebase_hlp_tracking_for_socialized_loss(&mut self.base_pre_rebalance, 0, rebase.base_nav_delta_nad)?;
             rebase_hlp_tracking_for_socialized_loss(&mut self.quote_pre_rebalance, 0, rebase.quote_nav_delta_nad)?;
         }
-        if quote.fee.retained_surcharge > 0 {
-            market.credit_protected_recenter_reserve(fee_asset, quote.fee.retained_surcharge)?;
-        }
+        let bucket_overflow = if quote.fee.retained_surcharge > 0 {
+            market.credit_protected_recenter_reserve(fee_asset, quote.fee.retained_surcharge)?
+        } else {
+            0
+        };
+        // Surcharge past a full bucket entered LP principal after the quote
+        // prepared its transition and curve, so rebuild both from the settled
+        // reserves, as after a loss (Nemesis AMM-03).
+        let reserves_moved = socialized_loss || bucket_overflow > 0;
         let fresh_transition;
-        let transition = if socialized_loss || inventory.is_some() {
+        let transition = if reserves_moved || inventory.is_some() {
             fresh_transition = if quote.fee.compounded_fee_debit > 0 {
                 market.prepare_post_settlement_compounding(fee_asset, quote.fee.compounded_fee_debit)?
             } else {
@@ -305,7 +311,7 @@ impl PreparedSwap {
                 inventory_before.ok_or(ErrorCode::BrokenInvariant)?,
             )?;
         } else if prepared_cache.is_some() {
-            let cache = if socialized_loss {
+            let cache = if reserves_moved {
                 None
             } else {
                 Some(*prepared_cache.ok_or(ErrorCode::BrokenInvariant)?)
@@ -313,7 +319,7 @@ impl PreparedSwap {
             market.checkpoint_amm_neutral_inventory_raw(current_slot, cache)?;
         } else {
             require_eq!(quote.fee.compounded_fee_debit, 0, ErrorCode::BrokenInvariant);
-            if rebuild_for_funding {
+            if rebuild_for_funding || bucket_overflow > 0 {
                 market.checkpoint_amm_neutral_inventory_raw(current_slot, None)?;
             }
         }
@@ -340,7 +346,7 @@ impl PreparedSwap {
                     .current_concentrated_spot_price_nad()?
                     .ok_or(ErrorCode::BrokenInvariant)?
             }
-        } else if socialized_loss || inventory.is_some() || rebuild_for_funding {
+        } else if reserves_moved || inventory.is_some() || rebuild_for_funding {
             market
                 .current_concentrated_spot_price_nad()?
                 .ok_or(ErrorCode::BrokenInvariant)?

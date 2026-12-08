@@ -140,8 +140,13 @@ export class DuskLiquidations {
     return this.program.coder.types.decode("liquidationHealth", previewReturnDataBytes(returned)) as LiquidationHealth;
   }
 
-  /** Returns the executable discount after partial-health affordability checks.
-   * The health-based ceiling alone must not be used to construct a payment or route.
+  /** Quote a flash liquidation. A partial burns at most half the position's
+   * debt shares (a larger `maxRepayment` is clamped; pass the u64 maximum for
+   * the largest partial), executes at the ramp discount and must improve
+   * health, else it rejects with `LiquidationDoesNotImproveHealth`. `full: true`
+   * is allowed only when the position is EMA-insolvent or that largest partial
+   * cannot improve health; otherwise it rejects with `LiquidationRepayTooLarge`.
+   * Build payments and routes from this quote, not from the incentive helper.
    */
   async preview(params: LiquidationPositionParams & { maxRepayment: IntegerLike; full?: boolean }): Promise<FlashLiquidationQuote> {
     const resolved = await this.resolve(params);
@@ -170,10 +175,10 @@ export class DuskLiquidations {
    * referencePriceNad is debt per collateral (1e9); referenceDepthNad is curve depth,
    * not token atoms or TVL. swapOutput is credited settlement value, not a
    * live-spot trade quote. Eligibility remains linear symmetric-EMA health.
-   * Full settlement requires either EMA insolvency or proof that no smaller
-   * reference-priced settlement can restore MM + 2 points.
-   * A useful below-target partial or external flash quote does not block it.
-   * Proof failure remains a rejection; a failed requested slice is not evidence.
+   * A partial sells at most half the position's collateral (more rejects with
+   * `LiquidationRepayTooLarge`) and must improve health. Full settlement needs
+   * EMA insolvency, or that the half sale, priced exactly as it would execute,
+   * cannot improve health. A useful flash partial does not block it.
    */
   async previewEmergency(params: LiquidationPositionParams & { collateralDebit: IntegerLike; full?: boolean }): Promise<EmergencyLiquidationQuote> {
     const r = await this.resolve(params);
@@ -184,7 +189,7 @@ export class DuskLiquidations {
     return this.program.coder.types.decode("emergencyLiquidationQuote", previewReturnDataBytes(returned)) as EmergencyLiquidationQuote;
   }
 
-  /** EMA inventory liquidation with partial recovery or the approved full fallback.
+  /** EMA inventory liquidation: a close-factor partial or the full fallback.
    * Uses the on-chain preview for sizing, full fees and loss allocation.
    * The program nets principal, pays only funded cash amounts, reconciles real
    * hLP balances and verifies the gates again during execution. The reference

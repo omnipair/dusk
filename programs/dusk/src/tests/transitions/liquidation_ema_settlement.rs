@@ -269,15 +269,10 @@ fn kept_emergency_reference_matches_a_fresh_copy() {
 #[test]
 fn repeated_liquidation_reads_match_fresh_reads() {
     use crate::transitions::flash_liquidation::LiquidationReads;
-    let fee = LeverageCollateralFee::default();
     for amp in [1, 4, 10] { for hlp in [false, true] { for asset in [MarketAsset::Base, MarketAsset::Quote] {
         let mut m = market(amp, hlp);
-        let p = seeded_position(&mut m, asset, 1_100_000, 1_000_000);
-        let position = Ref::Leverage(&p);
         let mut reads = LiquidationReads::default();
         for _ in 0..2 {
-            assert_eq!(reads.health(&m, &position, asset, fee).unwrap(),
-                m.flash_liquidation_health(&position, asset, fee).unwrap());
             assert_eq!(reads.current_risk(&m).unwrap(), m.current_risk().unwrap());
             assert_eq!(reads.risk_at_slot(&m, 1).unwrap(), m.current_risk_at_slot(1).unwrap());
         }

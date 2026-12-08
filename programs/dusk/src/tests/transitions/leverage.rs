@@ -2416,13 +2416,15 @@ fn leverage_operation_advances_the_controller_before_freezing_its_quote() {
     market.amm.price_ema_nad = 2 * NAD;
     market.amm.protected_floor_per_share_nad = 0;
 
-    market.prepare_amm_for_swap(2).unwrap();
-    assert!(market.advance_one_amm_controller_target(2).unwrap());
+    // The buy's slot already made its one controller decision (AMM-02), so
+    // the next operation, one slot later, moves the center.
+    market.prepare_amm_for_swap(3).unwrap();
+    assert!(market.advance_one_amm_controller_target(3).unwrap());
     assert!(market.amm.center_price_nad > center_before);
 
     let admitted_center = market.amm.center_price_nad;
     let probe_price = market.current_concentrated_spot_price_nad().unwrap().unwrap();
-    market.finalize_amm_trade(probe_price, probe_price, 2).unwrap();
+    market.finalize_amm_trade(probe_price, probe_price, 3).unwrap();
 
     // The lazy controller runs before the leverage quote. Finalization cannot
     // move the curve again inside the same operation.
