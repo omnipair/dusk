@@ -26,8 +26,13 @@ needs equity at or below 70% of maintenance.
   `p = clamp(1 − e/m, 0, 1)`. Partials no longer search lower discounts.
 - Errors: a partial that does not improve health rejects with
   `LiquidationDoesNotImproveHealth`. A full close refused because the partial
-  still helps, an emergency partial above the cap, and a partial on a one-share
-  position reject with `LiquidationRepayTooLarge`.
+  still helps, an emergency partial above the cap, and a flash partial on a
+  one-share position reject with `LiquidationRepayTooLarge`. An emergency
+  partial too small to burn a share (a one-share position included) rejects
+  with `InsufficientAmount` or `InsufficientOutputAmount`. Keepers should try
+  the full close after any refused partial, whatever the error.
+- An insolvent position closes in full without quoting the partial, so no
+  error in that quote can block it.
 - The flash full close no longer requires the 70%-of-maintenance gate. Keeping
   it would leave positions with low maintenance (below about 6.7%) stuck between
   a partial that cannot help and a full close that is not allowed.
@@ -112,14 +117,13 @@ The position owner carries these; lenders are de-risked sooner.
 1. Read `preview_liquidation_health`; stop if the position is not eligible.
 2. Quote the largest flash partial: `preview_flash_liquidation` with
    `max_repayment = u64::MAX` and `full = false`.
-3. If it rejects with `LiquidationDoesNotImproveHealth`, quote
-   `full = true` instead.
+3. If it rejects, for any reason, quote `full = true` instead.
 4. Execute begin, route payment and settle with the quote's `payment`.
 5. Repeat from step 1: one partial can leave the position liquidatable but
    healthier.
 
 For the emergency path, sell `liquidation_close_factor_cap(collateral)` with
-`full = false`, or `full = true` when that partial is refused. The SDK mirrors
+`full = false`, or `full = true` when that partial is refused for any reason. The SDK mirrors
 the cap as `liquidationCloseFactorCap` and the constant as
 `LIQUIDATION_POLICY.closeFactorBps`; `recoveryBufferBps` and
 `liquidationHealth(...).recoveryTargetReached` were removed. Always build from

@@ -265,7 +265,10 @@ half cannot help. There is no recovery target and no proof over fill sizes.
 Keeper loop for one position:
 
 1. `preview({ maxRepayment: U64_MAX, full: false })` quotes the largest flash partial.
-2. If it rejects with `LiquidationDoesNotImproveHealth`, `preview({ full: true })` quotes the full close.
+2. If it rejects for any reason (`LiquidationDoesNotImproveHealth`, or
+   `LiquidationRepayTooLarge` on a one-share position), `preview({ full: true })`
+   quotes the full close. On the emergency path, fall back to `full: true` after
+   any refused partial too.
 3. Execute, then read health again: one partial may leave the position still
    liquidatable but healthier, so repeat until `previewHealth` is no longer eligible.
 

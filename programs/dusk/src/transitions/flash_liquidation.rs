@@ -218,8 +218,11 @@ impl Market {
             if full {
                 // The largest partial the close factor allows, at the ramp
                 // discount a partial executes at. While it improves health,
-                // liquidation proceeds in partials.
-                let partial_improves = close_factor_shares > 0 && {
+                // liquidation proceeds in partials. An insolvent position
+                // closes without quoting it, so no error in that quote can
+                // block the close.
+                let insolvent = health_before.debt >= health_before.collateral_value;
+                let partial_improves = !insolvent && close_factor_shares > 0 && {
                     let repay = position.bounded_share_repayment(self, asset, close_factor_shares)?;
                     let fee = liquidation_fee(repay.cash_repaid, u64::MAX);
                     match self.partial_flash_fill(
@@ -235,10 +238,7 @@ impl Market {
                         None => false,
                     }
                 };
-                require!(
-                    health_before.debt >= health_before.collateral_value || !partial_improves,
-                    ErrorCode::LiquidationRepayTooLarge
-                );
+                require!(insolvent || !partial_improves, ErrorCode::LiquidationRepayTooLarge);
                 let full_debt = position.bounded_repayment(self, asset, u64::MAX)?;
                 let credit = collateral_fee.unwind_credit(available)?;
                 let value = self.liquidation_value(asset, credit)?;

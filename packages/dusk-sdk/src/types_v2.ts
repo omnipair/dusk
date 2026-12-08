@@ -13551,6 +13551,11 @@ export type Dusk = {
           },
           {
             "name": "maxRepayment",
+            "docs": [
+              "Most debt a partial repays. The program clamps it to half the",
+              "position's debt shares (`LIQUIDATION_CLOSE_FACTOR_BPS`); a full close",
+              "ignores it."
+            ],
             "type": "u64"
           },
           {
@@ -15155,8 +15160,9 @@ export type Dusk = {
             "name": "collateralDebit",
             "docs": [
               "Collateral the caller priced. A partial sale debits exactly this",
-              "amount; a full sale debits all live collateral, which must be at least",
-              "this amount."
+              "amount, which may be at most half the live collateral",
+              "(`LIQUIDATION_CLOSE_FACTOR_BPS`); a full sale debits all live collateral,",
+              "which must be at least this amount."
             ],
             "type": "u64"
           },
