@@ -75,9 +75,12 @@ impl Market {
     /// trader; this ledger is the exclusive ownership claim until a funded
     /// recenter deploys the bucket. At credit time, the cap is the side's live
     /// LP reserve: any excess is credited to cash as ordinary LP principal.
-    pub(crate) fn credit_protected_recenter_reserve(&mut self, asset: MarketAsset, amount: u64) -> Result<()> {
+    /// Returns that excess. It changes curve reserves after a caller may have
+    /// prepared its hLP transition, so a caller that gets a nonzero excess
+    /// must rebuild from the settled reserves (Nemesis AMM-03).
+    pub(crate) fn credit_protected_recenter_reserve(&mut self, asset: MarketAsset, amount: u64) -> Result<u64> {
         if amount == 0 {
-            return Ok(());
+            return Ok(0);
         }
         let side = self.side_mut(asset);
         let cap = u64::try_from(side.reserves.live_reserve).unwrap_or(u64::MAX);
@@ -91,7 +94,7 @@ impl Market {
         side.credit_reserve(amount - locked, true)?;
         self.amm.bucket_price_anchor |= locked > 0;
         self.amm.mark_retention_target_stale();
-        Ok(())
+        Ok(amount - locked)
     }
 
     /// Release unused recenter custody when the operator removes its
