@@ -72,11 +72,13 @@ lane treasury together and emit `ProtocolAuctionRecipientsUpdated` for each
 rerouted lane. There are no v1 revenue percentages (DUSK-101).
 
 Protocol-auction governance is intentionally retroactive for unsettled
-inventory. A lane keeps each market/source inventory epoch's original start
-slot, while settlement uses the lane's current accepted mint, price curve,
-reference-age limit, and recipients. Changing the accepted mint can pause an
-affected market until governance installs a matching route; existing inventory
-is not repriced under a snapshotted historical configuration.
+inventory. Each market/source curve stores the payment mint and price curve set
+by its last `configure_protocol_auction`. Settlement prices with that curve
+and pays the lane's current recipients. A lane's accepted mint is only the
+default for curves configured later: changing it leaves existing curves, and
+their mints, as they are. Reconfiguring a curve restarts its stream at the
+current slot and applies to inventory already in its bucket. There is no
+reference-age limit (Nemesis REV-05).
 
 Each curve's sold-side stream runs on wall-clock slots from its last
 settlement or configuration, whether or not the selected liability bucket holds
@@ -275,7 +277,7 @@ LP can exit in full. The swap account layout still counts its receipts.
 
 Public borrowing on each side draws on a 24-hour leaky bucket sized by `max_daily_borrow_bps`. Principal repaid through the public repay path frees capacity again, so borrowing and repaying in the same slot cannot exhaust the limit for other borrowers. Internal hLP funding and isolated leverage do not use the bucket.
 
-Withdrawing collateral from a position with debt may lower market health, but it cannot take market health from at or above `borrow_market_health_floor_bps` to below it. A withdrawal while the market is already below the floor is not blocked by this rule; the position's own health checks still apply. Positions without debt withdraw freely.
+Withdrawing collateral from a position with debt may lower market health, but it cannot take market health from at or above `borrow_market_health_floor_bps` to below it. A withdrawal while the market is already below the floor is not blocked by this rule; the position's own health checks still apply. Positions without debt withdraw freely. In a wiped market, risk is frozen at its last observation, so a position that owes either asset cannot withdraw any collateral, even collateral that backs none of its debt; it repays first, which a wiped market still allows (Nemesis LEND-03).
 
 Each borrow position stores a liquidation CF per debt asset. It is size-aware: it grows with the position's own collateral and shrinks as other borrowers' debt crowds the pessimistic curve. `borrow` and `withdraw_collateral` re-issue it for the collateral that remains; `deposit_collateral`, `repay` and every third-party action leave it unchanged. A withdrawal, even of one atom, can therefore lower the stored CF when other borrowers have added debt since it was issued, and the owner bounds that with `min_liquidation_cf_bps`. Collateral deposited and withdrawn again therefore cannot leave a higher CF behind (DUSK-026). A partial liquidation keeps the stored CF, since the position is already past its liquidation line and pays the liquidation fee; a full liquidation clears it.
 
@@ -305,6 +307,13 @@ The cost: junior's pay for taking first loss comes from its interest and
 swap-fee share alone and does not rise with liquidation fees, while the
 protocol's revenue does.
 
+**Accepted: junior trusts governance over its fee share (Nemesis REV-04).** The
+futarchy authority can raise the protocol's swap and interest shares, up to
+100%, and change the protocol-auction split in one transaction, effective at
+once. Junior holders are locked by the ten-day exit notice, so a cut to their
+share lands while they cannot leave. No notice period applies to these changes;
+junior holders rely on governance not to cut their share without warning.
+
 Market health is, per debt side, the pessimistic liquidation value of all borrower collateral divided by that side's debt. Borrowing and hLP deposits, which add debt, need health at or above `borrow_market_health_floor_bps`; a collateral withdrawal against debt cannot take it from at or above the floor to below it.
 
 Each position counts collateral worth at most `global_health_contribution_cap_bps` (150% by default) of its debt, priced at the pessimistic collateral price when the position was last written. The position records the collateral it counts and that collateral's value in the debt token. A side counts the least of three amounts: the collateral its positions recorded; the collateral their recorded value buys at today's price; and the cap applied to today's total debt. After the collateral appreciates, a position capped at a lower price is worth only its cap. Other positions' unused room under their caps cannot absorb the excess (DUSK-027). The costs:
@@ -326,6 +335,8 @@ The risk is priced and carried, not removed:
 - Under the floor no new debt enters: `borrow` and hLP deposits refuse until health recovers. Liquidation is unaffected.
 - New debt is underwritten on a one-way admission depth (`Risk::admission_curve_depth_nad`). It falls at once when depth leaves and recovers toward observed depth with the longer of the depth EMA's half-life and one hour (`ADMISSION_DEPTH_MIN_RECOVERY_HALF_LIFE_MS`). Liquidity added and removed around a borrow or collateral withdrawal in one transaction does not raise the depth that operation sees. Liquidity held for a few minutes buys back only a few percent of the gap (about 4.5% after four minutes). Depth that stays for hours is real liquidity, and its later exit is the LP-exit risk this section describes. Without it, removing the exit gate would let a borrower restore an exiting LP's depth for one transaction and borrow against it (audit F1); recovering at the one-minute depth EMA instead would let liquidity held for one minute restore most of that capacity (re-audit M-1). The cost: a large LP's remove-and-re-add lowers borrowing capacity for about an hour, and new LP depth takes about an hour to count toward borrowing. Both only make new debt stricter.
 - `remove_liquidity` emits `MarketHealthUpdated`, so monitors see the health an exit leaves behind.
+
+After the `MIN_LIQUIDITY` reset, risk restarts with no observation, so the first deposit's depth is admitted at once, without the admission depth's one-hour recovery (Nemesis LEND-04). Accepted: no earlier depth exists to protect, and the pool then holds only that deposit and the minimum liquidity.
 
 In a wiped market the wiped side's remaining debt reads zero health under any admitted floor; srLP exits still pay the healthy asset's principal and zero of the wiped one's (`docs/LP_INTEREST_ACCOUNTING.md`). On an oracle market `remove_liquidity` still binds a live oracle; that dependency is tracked with the wiped-market terminal close (DUSK-024).
 
