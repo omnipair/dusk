@@ -4,8 +4,18 @@ use crate::state::market::{Debt, MarketAsset};
 use crate::{constants::BPS_DENOMINATOR, errors::ErrorCode};
 
 pub const LIQUIDATION_MINIMUM_DISCOUNT_BPS: u16 = 50;
-pub const LIQUIDATION_RECOVERY_BUFFER_BPS: u16 = 200;
-pub use crate::constants::LIQUIDATION_FEE_BPS;
+pub use crate::constants::{LIQUIDATION_CLOSE_FACTOR_BPS, LIQUIDATION_FEE_BPS};
+
+/// The most of `amount` one partial liquidation may take: a flash partial
+/// caps the debt shares it burns, an emergency partial the collateral it
+/// sells. `LIQUIDATION_CLOSE_FACTOR_BPS` of it, rounded down, and never all
+/// of it, so a partial always leaves something behind.
+pub fn liquidation_close_factor_cap(amount: u128) -> u128 {
+    let bps = u128::from(BPS_DENOMINATOR);
+    let factor = u128::from(LIQUIDATION_CLOSE_FACTOR_BPS);
+    // Exact floor(amount * factor / bps) without overflowing the product.
+    (amount / bps * factor + amount % bps * factor / bps).min(amount.saturating_sub(1))
+}
 
 /// Linear symmetric-EMA collateral value and actual indexed debt, both in debt
 /// token atoms. Execution prices never determine reference eligibility.
@@ -94,19 +104,6 @@ impl LiquidationHealth {
                 && after_score.1 * u128::from(self.collateral_value)
                     > before_score.1 * u128::from(after.collateral_value)))
     }
-
-    pub fn recovered(&self) -> Result<bool> {
-        self.validate()?;
-        if self.debt == 0 {
-            return Ok(true);
-        }
-        if self.debt >= self.collateral_value {
-            return Ok(false);
-        }
-        let target = u32::from(self.maintenance_bps) + u32::from(LIQUIDATION_RECOVERY_BUFFER_BPS);
-        Ok(u128::from(self.collateral_value - self.debt) * 10_000
-            >= u128::from(self.collateral_value) * u128::from(target))
-    }
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
@@ -121,9 +118,9 @@ pub struct LiquidationRates {
 /// of it. Transfer-fee gross-ups are separate from this net obligation, and the
 /// collected fee is never counted again as debt repayment.
 ///
-/// The charge rounds up. Partial liquidations accept caller-sized fills, so a
-/// floored fee could be split away entirely: every fill under 34 atoms would
-/// pay nothing. Rounding up makes splitting cost the liquidator at least as
+/// The charge rounds up. Partial liquidations accept caller-sized fills up to
+/// the close factor, so a floored fee could be split away entirely: every fill
+/// under 34 atoms would pay nothing. Rounding up makes splitting cost the liquidator at least as
 /// much as one fill.
 pub fn liquidation_fee(net_repayment: u64, surplus_cap: u64) -> u64 {
     (u128::from(net_repayment) * u128::from(LIQUIDATION_FEE_BPS))

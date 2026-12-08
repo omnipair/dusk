@@ -1453,8 +1453,6 @@ impl PreviewEmergencyLiquidation<'_> {
             collateral_fee,
             leverage_collateral_liquidation_fee(&a.collateral_mint, clock.epoch)?,
             debt_fee,
-            clock.unix_timestamp,
-            clock.slot,
         )?;
         a.market.quote_flash_amm_liquidation(
             &position,
@@ -1552,8 +1550,6 @@ impl PreviewFlashLiquidation<'_> {
             leverage_collateral_fee(&a.collateral_mint, clock.epoch)?,
             leverage_collateral_liquidation_fee(&a.collateral_mint, clock.epoch)?,
             leverage_collateral_fee(&a.debt_mint, clock.epoch)?,
-            clock.unix_timestamp,
-            clock.slot,
         )
     }
 }

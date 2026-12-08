@@ -357,6 +357,17 @@ A partial close pays its residual to the owner, so what it leaves open must clea
 
 Owners can approve a position-scoped `LeverageDelegation` PDA for a delegate program. Delegated close uses a before-hook approval payload and an after-hook settlement payload, allowing keeper-style take-profit or stop-loss execution while binding the close to the expected market, owner, position, delegation, output mint, recipient, and residual amount.
 
+## Liquidation close factor
+
+Borrowing and leverage positions are liquidated in partials of at most half, and closed in full only when half cannot help. There is no recovery target and no proof over fill sizes ([details](../../docs/LIQUIDATION_CLOSE_FACTOR.md)).
+
+- **Flash.** A partial burns at most `LIQUIDATION_CLOSE_FACTOR_BPS` (50%) of the position's debt shares; a larger `max_repayment` is clamped. It executes at the ramp discount and must improve health. A full close needs EMA insolvency, or that this half-debt partial cannot improve health.
+- **Emergency** (EMA equity at or below 70% of maintenance). A partial sells at most half the collateral; more is rejected. A full sale needs EMA insolvency, or that the half sale, quoted on the EMA reference curve as it would execute, cannot improve health.
+
+A flash fill improves health only while equity exceeds about (3% + discount) / 1.03 of collateral value: 4.78% at 7% maintenance. Below that line every partial would lower health, so the full close opens; liquidation is never blocked.
+
+**Accepted: over-liquidation for bounded compute (Nemesis LEV-01).** The recovery-target proofs this replaces cost up to 1.37M CU on a $1M position and refused valid fills at their step cap (LEV-01). The owner carries the cost of the simpler rule: a fill just under maintenance takes half the debt where less would do, a run of partials just above the 4.78% line takes most of the position, and on positions of a few dozen atoms rounding can open a full close while a slightly smaller partial would still help. The emergency full sale is judged by the half sale, so on a thin reference curve a smaller, lower-impact sale could have helped where the full sale is allowed.
+
 ## Referral Interest Sharing
 
 Referrals are permissioned. `configure_referral_partner` lets the Futarchy authority create or update a protocol-wide `ReferralPartner` for any referrer, including its interest-share rate and active status. The referrer may use `set_referral_recipient` to rotate only the wallet that receives claims.
@@ -509,7 +520,7 @@ different.
 - Referral binding never changes requested principal, debt, interest, health, or liquidation terms; accruals are carved only from realized protocol interest revenue.
 - Referral-interest claims are bounded by realized protocol revenue and pay only the partner's current designated recipient.
 - Risk books update EMA values from cached pre-transition observations and store current observations for the next refresh.
-- Atomic flash liquidation has no auction wait. A fixed net payment releases collateral for a caller-chosen route, with useful partial fills and a bounded incentive. At critical EMA health, the internal emergency path first seeks a restorative partial settlement and can close the position under the documented fallback rule. Full closures use junior-first principal-loss allocation and charge senior for the remainder; unpaid interest is canceled.
+- Atomic flash liquidation has no auction wait. A fixed net payment releases collateral for a caller-chosen route, with partial fills capped by the close factor and a bounded incentive. At critical EMA health, the internal emergency path sells at most half the collateral per call and closes the position only under the close-factor rule (see "Liquidation close factor"). Full closures use junior-first principal-loss allocation and charge senior for the remainder; unpaid interest is canceled.
 
 ## Verification
 

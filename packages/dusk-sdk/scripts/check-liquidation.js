@@ -6,7 +6,7 @@ import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, TransferFeeConfigLayout, creat
 import IDL from "../dist/idl_v2.js";
 import { MARKET_LAYOUT_VERSION } from "../dist/constants.js";
 import { DuskLiquidations } from "../dist/liquidation-client.js";
-import { LIQUIDATION_POLICY, liquidationHealth, liquidationIncentives, liquidationFee, liquidationLossAllocation, grossLiquidationPayment, deriveLiquidationSessionAddress, deriveLiquidationPaymentAddress } from "../dist/liquidation.js";
+import { LIQUIDATION_POLICY, liquidationCloseFactorCap, liquidationHealth, liquidationIncentives, liquidationFee, liquidationLossAllocation, grossLiquidationPayment, deriveLiquidationSessionAddress, deriveLiquidationPaymentAddress } from "../dist/liquidation.js";
 
 test("health alone determines bounded incentives and exact eligibility", () => {
   for (const maintenanceBps of [1, 700, 1200, 1700, 9999]) {
@@ -30,6 +30,18 @@ test("health alone determines bounded incentives and exact eligibility", () => {
   for (const maintenanceBps of [0, 10_000, -1, 1.5]) assert.throws(() => liquidationIncentives({ collateralValue: 100n, debt: 100n, maintenanceBps }));
   assert.equal(liquidationIncentives({ collateralValue: 0n, debt: 1n, maintenanceBps: 700 }).maximumBuyerDiscountBps, 500);
   assert.throws(() => liquidationIncentives({ collateralValue: 0n, debt: 0n, maintenanceBps: 700 }));
+});
+
+test("close-factor cap mirrors the program: half, rounded down, never everything", () => {
+  assert.equal(LIQUIDATION_POLICY.closeFactorBps, Number(IDL.constants.find(c => c.name === "LIQUIDATION_CLOSE_FACTOR_BPS").value));
+  assert.equal("recoveryBufferBps" in LIQUIDATION_POLICY, false);
+  for (const [amount, cap] of [[0n, 0n], [1n, 0n], [2n, 1n], [3n, 1n], [4n, 2n], [1_000_001n, 500_000n]]) {
+    assert.equal(liquidationCloseFactorCap(amount), cap);
+  }
+  const u128Max = (1n << 128n) - 1n;
+  assert.equal(liquidationCloseFactorCap(u128Max), u128Max / 2n);
+  assert.throws(() => liquidationCloseFactorCap(-1n));
+  assert.equal("recoveryTargetReached" in liquidationHealth({ collateralValue: 1_000n, debt: 950n, maintenanceBps: 700 }), false);
 });
 
 test("fixed three percent liquidation fee rounds up and is capped by surplus", () => {

@@ -239,24 +239,50 @@ their venue's executable quotes.
 The full fee schedule remains: launch price and divergence use the reference
 curve; volatility uses the existing accumulator and decay. Thus changed fee
 history can change net proceeds even when price/depth EMAs are unchanged. Live
-spot/depth are not substituted into reference sizing or its full-close proof.
+spot/depth are not substituted into reference sizing or the full-sale check.
 Use a fresh preview and simulate the complete transaction. The returned reference
 is not a lock; the builder's minimum-output/reward arguments still apply.
 
 They enforce the emergency EMA-health gate (equity at or below 70% of MM).
-A full reference-priced settlement needs nonpositive EMA equity or the program's conservative proof
-that no smaller reference-priced settlement can restore MM +2 percentage points after all costs.
-A useful below-target partial or an external flash opportunity does not veto
-this fallback. Full normal swap fees, rewards and loss accounting still apply.
-Failure to certify, including proof-budget exhaustion, rejects full closure.
-Smaller improving fills remain available. Preview and simulate the intended
-operation: a failed slice is not full-close permission. There is no configurable
-minimum remaining debt.
+An emergency partial sells at most half the position's collateral
+(`liquidationCloseFactorCap(collateral)`; more rejects with
+`LiquidationRepayTooLarge`) and must improve health after the swap fees, the
+caller reward and the 3% charge. A full reference-priced settlement needs
+nonpositive EMA equity, or that selling half the collateral, priced exactly as
+that partial would execute, cannot improve health. A useful flash partial does
+not veto this fallback. There is no configurable minimum remaining debt.
 
-Ordinary `preview({ full: true })` / `buildFlash({ full: true })` retain the
-stricter no-improving-partial certificate. An accepted full `previewEmergency`
-quote does not authorize a full ordinary flash fill. Both builders use their
-respective on-chain previews; do not infer permission from the incentive helper.
+### Close factor (keepers)
+
+Liquidation runs in partials of at most half, and closes in full only when a
+half cannot help. There is no recovery target and no proof over fill sizes.
+
+| Path | Partial | Full close allowed when |
+|---|---|---|
+| Flash | burns at most half the debt shares; a larger `maxRepayment` is clamped | EMA-insolvent, or the half-debt partial at the ramp discount cannot improve health |
+| Emergency (EMA ≤ 70% of MM) | sells at most half the collateral; more is rejected | EMA-insolvent, or the half-collateral sale cannot improve health |
+
+Keeper loop for one position:
+
+1. `preview({ maxRepayment: U64_MAX, full: false })` quotes the largest flash partial.
+2. If it rejects with `LiquidationDoesNotImproveHealth`, `preview({ full: true })` quotes the full close.
+3. Execute, then read health again: one partial may leave the position still
+   liquidatable but healthier, so repeat until `previewHealth` is no longer eligible.
+
+A partial executes at exactly the ramp discount
+(`liquidationIncentives(...).maximumBuyerDiscountBps`). It improves health only
+while equity exceeds about (3% + discount) / 1.03 of collateral value: about
+4.8% at 7% maintenance. Below that, a partial would lower health, so the full
+close opens. Near that line a sequence of partials can take most of the
+position; that is the price of a fixed cap at thin margins. The full close is
+judged at the half fill alone: on positions of a few dozen atoms, rounding can
+refuse the half while a slightly smaller fill would still improve health, and
+the full close is then allowed. See `docs/LIQUIDATION_CLOSE_FACTOR.md` in the
+program repository for the rationale and the audit history.
+
+Both builders use their respective on-chain previews; do not infer permission
+from the incentive helper. An accepted full `previewEmergency` quote does not
+authorize a full ordinary flash fill, or the reverse.
 
 Builders return unsigned instructions and owner-owned payout accounts. Prefix
 instructions belong in the builder request: inserting instructions afterwards
@@ -267,26 +293,23 @@ The session closes at settle. Its payment token account persists for reuse,
 including withheld Token-2022 fees. Preexisting token donations do not count as
 payment; settlement refunds the account's whole balance to the buyer.
 
-The 0.5%–5% ramp sets a maximum buyer discount. Partial quotes choose the highest
-whole-basis-point discount within that range that improves health after the
-3% repayment charge and collateral transfer costs. If none works, the partial
-rejects. Read the actual rate from `quote.rates.buyerDiscountBps`; use
-`liquidationIncentives(...).maximumBuyerDiscountBps` only for the ceiling. The
-legacy helper field `buyerDiscountBps` remains a deprecated alias for that ceiling.
-Position-health previews also report the ceiling, not an executable purchase.
+The 0.5%–5% ramp sets the buyer discount from current health. Flash partials
+and full closes both execute at exactly that discount; read it from
+`quote.rates.buyerDiscountBps`. The legacy helper field `buyerDiscountBps`
+remains a deprecated alias for `maximumBuyerDiscountBps`.
 
 Market creation has no minimum remaining-debt setting. Partial `maxRepayment`
-requests retain at least one debt share; small remainders are allowed when the
-fill improves health. A request beyond the first MM+2 recovery crossing rejects;
-request a smaller amount. Emergency collateral slices also respect health
-improvement and a conservative recovery cap. The bound includes base swap fees and
-checks surviving AMM amounts against actual execution costs. A bounded search
-can still refuse a target crossing when it cannot certify the result;
-useful below-target slices remain permitted. Preview acceptance does not reserve
-liquidity or guarantee keeper profitability. Simulate the complete transaction.
+requests retain at least one debt share and are clamped to the close factor;
+small remainders are allowed when the fill improves health. Preview acceptance
+does not reserve liquidity or guarantee keeper profitability. Simulate the
+complete transaction.
+
+`LIQUIDATION_POLICY.recoveryBufferBps` and `liquidationHealth(...).recoveryTargetReached`
+were removed with the recovery target; use `closeFactorBps` and
+`liquidationCloseFactorCap`.
 
 `liquidationHealth`, `liquidationIncentives`, `liquidationFee`,
-and `liquidationLossAllocation` use integer atoms
+`liquidationCloseFactorCap` and `liquidationLossAllocation` use integer atoms
 and mirror the policy arithmetic. They do not replace the on-chain execution
 preview. Incentives depend only on current health; there is no time ramp or
 stored distress episode. `liquidationIncentives` takes only the health input.

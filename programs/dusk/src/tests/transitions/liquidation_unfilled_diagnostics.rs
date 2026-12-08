@@ -82,8 +82,6 @@ fn diagnose_unfilled(
                 fee,
                 fee,
                 fee,
-                start_time,
-                start_slot,
             )
             .map(|_| ()),
     );
@@ -117,8 +115,6 @@ fn diagnose_unfilled(
                 fee,
                 fee,
                 fee,
-                start_time,
-                start_slot,
             )
             .is_ok()
         {

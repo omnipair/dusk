@@ -112,7 +112,7 @@ fn rates_are_bounded_and_monotone_with_health() {
 }
 
 #[test]
-fn useful_partial_need_not_reach_recovery_target() {
+fn useful_partial_need_not_restore_maintenance() {
     let before = LiquidationHealth {
         collateral_value: 1_000,
         debt: 950,
@@ -124,8 +124,20 @@ fn useful_partial_need_not_reach_recovery_target() {
         ..before
     };
     assert!(before.improves(after).unwrap());
-    assert!(!after.recovered().unwrap());
+    assert!(after.eligible().unwrap());
     assert!(!before.improves(LiquidationHealth { debt: 855, ..after }).unwrap());
+}
+
+#[test]
+fn close_factor_cap_is_half_rounded_down_and_never_everything() {
+    for (amount, cap) in [(0, 0), (1, 0), (2, 1), (3, 1), (4, 2), (1_000_001, 500_000)] {
+        assert_eq!(liquidation_close_factor_cap(amount), cap, "{amount}");
+    }
+    assert_eq!(liquidation_close_factor_cap(u128::MAX), u128::MAX / 2);
+    for amount in 0..20_000_u128 {
+        let exact = amount * u128::from(LIQUIDATION_CLOSE_FACTOR_BPS) / 10_000;
+        assert_eq!(liquidation_close_factor_cap(amount), exact.min(amount.saturating_sub(1)));
+    }
 }
 
 #[test]

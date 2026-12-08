@@ -30,6 +30,9 @@ use crate::{
 pub struct BeginFlashLiquidationArgs {
     pub position: Pubkey,
     pub debt_asset: u8,
+    /// Most debt a partial repays. The program clamps it to half the
+    /// position's debt shares (`LIQUIDATION_CLOSE_FACTOR_BPS`); a full close
+    /// ignores it.
     pub max_repayment: u64,
     pub max_payment: u64,
     pub min_collateral_credit: u64,
@@ -409,8 +412,6 @@ impl<'info> BeginFlashLiquidation<'info> {
             leverage_collateral_fee(&a.collateral_mint, clock.epoch)?,
             eligibility_fee,
             leverage_collateral_fee(&a.debt_mint, clock.epoch)?,
-            clock.unix_timestamp,
-            clock.slot,
         )?;
         require_gte!(args.max_payment, quote.payment, ErrorCode::SlippageExceeded);
         require_gte!(
