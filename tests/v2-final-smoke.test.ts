@@ -12345,6 +12345,33 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(cpiEvents(tx).filter(event => event.name === "swapExecuted")).to.have.length(1);
   });
 
+  it("pays a liquidated owner only through the canonical debt-token account (LEV-03)", async function () {
+    const f = await addBalancedLiquidity(251);
+    const { leveragePosition, leverageCollateralVault } = await openQuoteDebtLeverage(f);
+    await swapBaseForQuote(f, [], 80_000, 1);
+    const clock = svm.getClock();
+    clock.slot += 600n; clock.unixTimestamp += 300n;
+    svm.setClock(clock); svm.expireBlockhash();
+    const p = accountCoder.decode("LeveragePosition", Buffer.from(svm.getAccount(leveragePosition)!.data)) as any;
+    // Another account the owner holds, not its associated token account.
+    const other = await createAccount(connection as any, payer, f.quoteMint, payer.publicKey, Keypair.generate());
+    const accounts = { ...(await liquidationAccounts(f, leveragePosition, true, leverageCollateralVault)),
+      ownerDebtAccount: other };
+    const tx = await program.methods.emergencyLiquidation({ debtAsset: 1, collateralDebit: p.collateral_amount, full: true,
+      minRewardCredit: new BN(0), minSwapOutput: new BN(0) }).accounts({ accounts,
+        collateralReserveVault: f.baseReserveVault, instructions: SYSVAR_INSTRUCTIONS_PUBKEY,
+        eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID }).remainingAccounts(hlpSwapAccounts(f)).transaction();
+    tx.instructions.unshift(ComputeBudgetProgram.requestHeapFrame({ bytes: 256 * 1024 }),
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }));
+    let rejected = "";
+    try { await connection.sendTransaction(tx, [payer]); } catch (error) { rejected = String(error); }
+    expect(rejected, rejected).to.contain("InvalidTokenAccount");
+    svm.expireBlockhash();
+    // The owner's associated token account settles the same liquidation.
+    const { quote } = await executeEmergency(f, leveragePosition, true, leverageCollateralVault);
+    expect(quote.full).to.equal(true);
+  });
+
   it("bounds positive-equity concentrated emergency full sales within one transaction", async function () {
     for (const feeBps of [25, 300]) { for (const withHlp of [false, true]) {
       const config = marketConfig();

@@ -251,6 +251,18 @@ impl FlashLiquidationAccounts<'_> {
             require_keys_eq!(account.owner, owner, ErrorCode::InvalidTokenAccount);
             require_keys_eq!(account.mint, mint, ErrorCode::InvalidMint);
         }
+        // The owner's surplus and refunds go to the owner's canonical debt-token
+        // account, not one the liquidator picks among the owner's accounts, as
+        // the leverage delegate already requires (Nemesis LEV-03).
+        require_keys_eq!(
+            self.owner_debt_account.key(),
+            anchor_spl::associated_token::get_associated_token_address_with_program_id(
+                &self.owner()?,
+                &self.debt_mint.key(),
+                &self.debt_token_program.key(),
+            ),
+            ErrorCode::InvalidTokenAccount
+        );
         let (partner, share) = self.referral(asset)?;
         crate::instructions::referral::accounting::validate_referral_binding(
             None,
