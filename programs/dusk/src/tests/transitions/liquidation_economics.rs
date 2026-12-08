@@ -62,7 +62,7 @@ fn audit_fill_sizes(m: &mut Market, p: &mut LeveragePosition, side: MarketAsset,
         for &bps in sizes {
             if full && bps != 5_000 { continue; }
             let q = match m.quote_flash_liquidation(&Ref::Leverage(p), side, debt * bps / 10_000,
-                full, f, f, f, now, slot) { Ok(q) => q, Err(_) => continue };
+                full, f, f, f) { Ok(q) => q, Err(_) => continue };
             let revenue = external_receipt(q.collateral_credit, mark, f)?;
             let required = f.effective_gross_for_credit(q.payment)?;
             let external_profitable=external && revenue >= required.saturating_add(50);

@@ -24,8 +24,9 @@ use crate::{
 pub struct EmergencyLiquidationArgs {
     pub debt_asset: u8,
     /// Collateral the caller priced. A partial sale debits exactly this
-    /// amount; a full sale debits all live collateral, which must be at least
-    /// this amount.
+    /// amount, which may be at most half the live collateral
+    /// (`LIQUIDATION_CLOSE_FACTOR_BPS`); a full sale debits all live collateral,
+    /// which must be at least this amount.
     pub collateral_debit: u64,
     pub full: bool,
     pub min_reward_credit: u64,

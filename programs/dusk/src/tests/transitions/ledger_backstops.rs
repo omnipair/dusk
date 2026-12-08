@@ -204,8 +204,6 @@ fn deficit_keeps_price_free_exits_open() {
             fee,
             fee,
             fee,
-            0,
-            slot,
         )
         .expect("flash liquidation quote");
     let allocation = liquidation

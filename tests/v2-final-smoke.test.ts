@@ -12084,7 +12084,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
   }
 
   for (const referenceValue of [1_000_000n, 985_000n]) {
-    it(`settles a health-only affordable flash discount at reference value ${referenceValue}`, async function () {
+    it(`settles a health-only ramp-discount flash at reference value ${referenceValue}`, async function () {
       const f = await addBalancedLiquidity(271, marketConfig(), {
         baseDeposit: 100_000_000, quoteDeposit: 200_000_000, minSrlp: 1,
         baseMint: 500_000_000, quoteMint: 500_000_000,
@@ -12110,8 +12110,29 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       seedReference();
       const accounts = { market: f.market, borrowPosition: null, leveragePosition,
         collateralMint: f.baseMint, debtMint: f.quoteMint };
-      const preview = async () => program.coder.types.decode("flashLiquidationQuote", await simulateReturnData(
-        await program.methods.previewFlashLiquidation({ debtAsset: 1, maxRepayment: new BN(100_000), full: false }).accounts(accounts).transaction())) as any;
+      const preview = async (maxRepayment = new BN(100_000), full = false) => program.coder.types.decode("flashLiquidationQuote", await simulateReturnData(
+        await program.methods.previewFlashLiquidation({ debtAsset: 1, maxRepayment, full }).accounts(accounts).transaction())) as any;
+      if (referenceValue === 985_000n) {
+        // 4.06% equity: a partial at the ramp discount would lower health, so
+        // the close factor opens the full close instead.
+        let refused = "";
+        try { await preview(); } catch (error) { refused = String(error); }
+        expect(refused, refused).to.contain("LiquidationDoesNotImproveHealth");
+        const full = await preview(new BN(0), true);
+        expect(full.full).to.equal(true);
+        const { event } = await executeFlash(f, leveragePosition, true, leverageCollateralVault, 0, true);
+        expect(event.remainingDebt.toString()).to.equal("0");
+        return;
+      }
+      // A request above the close factor is clamped to half the debt shares.
+      const position = accountCoder.decode("LeveragePosition", Buffer.from(svm.getAccount(leveragePosition)!.data)) as any;
+      const largest = await preview(new BN("18446744073709551615"));
+      expect(largest.debtSharesToBurn.toString()).to.equal(position.debt_shares.divn(2).toString());
+      expect(largest.healthAfter.debt.mul(largest.healthBefore.collateralValue)
+        .lt(largest.healthBefore.debt.mul(largest.healthAfter.collateralValue))).to.equal(true);
+      let fullRefused = "";
+      try { await preview(new BN(0), true); } catch (error) { fullRefused = String(error); }
+      expect(fullRefused, fullRefused).to.contain("LiquidationRepayTooLarge");
       const marketBefore = Buffer.from(svm.getAccount(f.market)!.data);
       const positionBefore = Buffer.from(svm.getAccount(leveragePosition)!.data);
       const early = await preview();
@@ -12324,7 +12345,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(cpiEvents(tx).filter(event => event.name === "swapExecuted")).to.have.length(1);
   });
 
-  it("bounds positive-equity concentrated emergency recovery proofs within one transaction", async function () {
+  it("bounds positive-equity concentrated emergency full sales within one transaction", async function () {
     for (const feeBps of [25, 300]) { for (const withHlp of [false, true]) {
       const config = marketConfig();
       config.swapFeeBps = feeBps;
@@ -12524,11 +12545,15 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     let rejected: unknown;
     try { await executeEmergency(f, leveragePosition, true, leverageCollateralVault); } catch (error) { rejected = error; }
     expect(String(rejected)).to.include("PositionNotLiquidatable");
-    // At 4.76% equity a depressed live spot quote is no longer enough to
-    // authorize full closure: the reference curve can still support partials.
+    // At 4.76% equity a flash partial at the ramp discount would lower health,
+    // so the flash path may close in full. A depressed live spot quote is not
+    // enough to authorize the emergency full sale: the half sale on the
+    // reference curve still improves health.
     await setEmaValue(1_050n);
-    const partial = await sdk.preview({ ...request, maxRepayment: 200n, full: false });
-    expect(partial.repayment.gt(new BN(0))).to.equal(true);
+    let flashPartialError = "";
+    try { await sdk.preview({ ...request, maxRepayment: 200n, full: false }); } catch (error) { flashPartialError = String(error); }
+    expect(flashPartialError, flashPartialError).to.contain("LiquidationDoesNotImproveHealth");
+    expect((await sdk.preview({ ...request, maxRepayment: 0n, full: true })).full).to.equal(true);
     let referenceFullError: any;
     try { await sdk.previewEmergency(request); } catch (error) { referenceFullError = error; }
     expect(referenceFullError?.simulation?.value?.logs?.join("\n")).to.include("LiquidationRepayTooLarge");
@@ -12538,8 +12563,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(smallPartialError?.simulation?.value?.logs?.join("\n")).to.include("LiquidationDoesNotImproveHealth");
     const referencePartial = await sdk.previewEmergency({ ...request, collateralDebit: 200n, full: false });
     expect(referencePartial.repayment.gt(new BN(0))).to.equal(true);
-    // A genuinely shallower depth EMA can make recovery impossible. Keep the
-    // EMA price/health unchanged and verify the approved full fallback then.
+    // A genuinely shallower depth EMA makes the half sale too costly to help.
+    // Keep the EMA price/health unchanged and verify the full fallback then.
     await setEmaValue(1_050n, 100n);
     const plan = await sdk.buildEmergency({ ...request, caller: payer.publicKey });
     const transaction = new Transaction().add(...plan.instructions);
@@ -12559,8 +12584,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
   });
 
   // An oracle-market leverage position with both hLP vaults and a day of
-  // interest, at about 4% EMA equity: emergency-eligible, with a recovery
-  // proof. The fresh report sits at that EMA price.
+  // interest, at about 4% EMA equity: emergency-eligible. The fresh report
+  // sits at that EMA price.
   async function oracleEmergencyRequest(seed: number, mode: "full" | "partial", tiered = false) {
     if (tiered) await updateInterestRevenue(10_000, 5_000);
     const config = marketConfig();
@@ -12648,7 +12673,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     }
   });
 
-  it("settles a full tiered oracle liquidation with a recovery proof on the default heap", async function () {
+  it("settles a full tiered oracle liquidation on the default heap", async function () {
     const sdk = new DuskLiquidations(createDuskProgram({ provider: program.provider as any }), payer.publicKey);
     const { leveragePosition, request, referral } = await oracleEmergencyRequest(259, "full", true);
     const preview = await sdk.previewEmergency(request);
@@ -12660,8 +12685,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const { computeUnits } = await connection.sendTransactionMeasured(transaction, [payer]);
     trackV2Instruction("emergencyLiquidation", this.test?.title);
     const quote = cpiEvent(transaction, "emergencyLiquidationSettled").quote;
-    // Positive equity requires the recovery proof. A 950 bps maintenance
-    // rate confirms both the 700 and 1,200 bps bands contributed.
+    // Positive equity: the full sale is allowed because the half sale cannot
+    // improve health. A 950 bps maintenance rate confirms both the 700 and
+    // 1,200 bps bands contributed.
     expect(quote.healthBefore.collateralValue.gt(quote.healthBefore.debt)).to.equal(true);
     expect(Number(quote.healthBefore.maintenanceBps)).to.equal(950);
     expect(quote.swapOutput.eq(preview.swapOutput)).to.equal(true);

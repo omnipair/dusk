@@ -34,6 +34,12 @@ its dated proposals are not a statement of current completion. Use the
 implemented behavior, evidence and limitations. This complements the historical
 [margin and liquidation plan](LEVERAGE_MARGIN_AND_LIQUIDATION_PLAN.md).
 
+**2026-12-08 superseding policy:** partial liquidations take at most half (a
+close factor) and a full close opens only when the position is insolvent or the
+half cannot improve health. The MM + 2 recovery target, discount search and
+full-close proofs below are historical. See
+[liquidation close factor](LIQUIDATION_CLOSE_FACTOR.md).
+
 **2026-10-11 feasibility update:** the user approved the progressive ordinary
 discount as a maximum. Partial quotes reduce it when necessary to improve health,
 keeping the 0.5% lower bound and 1% repayment charge. The returned quote's rate is
