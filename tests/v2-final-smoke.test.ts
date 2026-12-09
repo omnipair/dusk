@@ -12462,8 +12462,16 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     await swapBaseForQuote(f, hlpSwapAccounts(f), 100_000_000, 1);
     const afterSpotMove = await sdk.previewEmergency(request);
     expect(afterSpotMove.referencePriceNad.eq(beforeSpotMove.referencePriceNad)).to.equal(true);
-    expect(afterSpotMove.referenceDepthNad.eq(beforeSpotMove.referenceDepthNad)).to.equal(true);
-    expect(afterSpotMove.swapOutput.eq(beforeSpotMove.swapOutput)).to.equal(true);
+    // Nemesis LEND-01: the reference depth is the depth EMA capped at the live
+    // depth. A swap keeps its fee in the pool, so it can raise the live depth
+    // toward the EMA, never past it and never lower: the settlement can only
+    // move toward what the EMA alone would pay.
+    const emaDepth = new BN((accountCoder.decode("Market", Buffer.from(svm.getAccount(f.market)!.data)) as any)
+      .risk.curve_depth_ema_nad.toString());
+    const depths = `${beforeSpotMove.referenceDepthNad} -> ${afterSpotMove.referenceDepthNad} (EMA ${emaDepth})`;
+    expect(afterSpotMove.referenceDepthNad.gte(beforeSpotMove.referenceDepthNad), depths).to.equal(true);
+    expect(afterSpotMove.referenceDepthNad.lte(emaDepth), depths).to.equal(true);
+    expect(afterSpotMove.swapOutput.gte(beforeSpotMove.swapOutput), depths).to.equal(true);
     expect(afterSpotMove.healthBefore.collateralValue.eq(beforeSpotMove.healthBefore.collateralValue)).to.equal(true);
     const plan = await sdk.buildEmergency({ ...request, caller: payer.publicKey });
     const transaction = new Transaction().add(...plan.instructions);
