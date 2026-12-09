@@ -2221,6 +2221,39 @@ fn preview_preserves_native_identity_supply_and_market_restrictions() {
     );
 }
 
+/// Nemesis R2-LEND-04: a market under the health floor quotes no deposit
+/// capacity, since the deposit's own health check would refuse every entry.
+#[test]
+fn preview_quotes_no_capacity_under_the_market_health_floor() {
+    let (mut market, clock) = snapshot();
+    let mut borrower = BorrowPosition::default();
+    borrower.clear_liquidation_auction();
+    let collateral = market.base_side.reserves.cash_reserve / 5;
+    market.deposit_collateral(&mut borrower, MarketAsset::Base, collateral).unwrap();
+    let capacity = market
+        .position_capacity_quote(&borrower, MarketAsset::Base, None, true, clock.slot, LeverageCollateralFee::default())
+        .unwrap()
+        .max_borrow_amount
+        .unwrap();
+    market.borrow(&mut borrower, MarketAsset::Quote, capacity / 2, 0, clock.slot).unwrap();
+    let mut ready = market.clone();
+    assert_eq!(
+        preview_hlp_funding_limit(&mut ready, MarketAsset::Quote, 0, false, &clock)
+            .unwrap()
+            .0,
+        HlpDepositStatus::Ready
+    );
+    let health = ready.market_health().unwrap();
+    let lowest = health.base_debt_health_bps.min(health.quote_debt_health_bps);
+    assert!(lowest < u64::from(u16::MAX), "the borrower carries debt");
+    market.config.borrow_market_health_floor_bps = u16::try_from(lowest + 1).unwrap();
+    assert_eq!(
+        preview_hlp_funding_limit(&mut market.clone(), MarketAsset::Quote, 0, false, &clock).unwrap(),
+        (HlpDepositStatus::NoFundingCapacity, 0, 0)
+    );
+    assert!(market.deposit_single_sided(MarketAsset::Quote, 1_000_000, 1).is_err());
+}
+
 /// NM-204: an empty side's capacity preview quotes a first deposit that
 /// borrows the debt atom the deposit requires; a side with receipts quotes
 /// none.
