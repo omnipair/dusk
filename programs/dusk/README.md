@@ -385,6 +385,11 @@ A partial close pays its residual to the owner, so what it leaves open must clea
 - Receipts and events still report the live executable closeout, which can be higher than the value the check used.
 - While admitted depth is below current depth, each check runs one extra closeout quote.
 
+**The reference reads cash as of the slot's start (Nemesis R3-LEV-02).** Each side's cash counts at no more than it held at the slot's first interest accrual (`Debt::slot_base_cash`, `slot_quote_cash`). A borrower repaying public debt, opening a position and re-borrowing the debt in one transaction therefore stores the reference the pool had before the repayment, not the raised one. Residual costs:
+
+- Cash leaving within a slot (a borrow or a swap) lowers the reference at once, so an in-slot borrow ahead of someone else's opening still gives that position a smaller reference and higher maintenance tiers.
+- Cash raised in one slot counts from the next. Holding the debt repaid across the slot boundary costs the borrower that slot's capital and interest, and is the only way to count it.
+
 **Accepted: maintenance is per position (DUSK-117).** The maintenance margin grows with a position's collateral relative to the depth it recorded at open. An owner who splits exposure across several position IDs pays each small position's lower margin, so the combined exposure stays open through price moves that would liquidate one equivalent position. Each position still passes admission on its own. The cost is a thinner liquidation buffer for the combined unwind, carried by lenders. The H-1 fix above leaves this unchanged.
 
 Owners can approve a position-scoped `LeverageDelegation` PDA for a delegate program. Delegated close uses a before-hook approval payload and an after-hook settlement payload, allowing keeper-style take-profit or stop-loss execution while binding the close to the expected market, owner, position, delegation, output mint, recipient, and residual amount.

@@ -178,6 +178,7 @@ pub(crate) fn accrue_market_interest_data<'info>(
     if market.debt.base_last_accrual_slot == current_slot && market.debt.quote_last_accrual_slot == current_slot {
         return market.accrue_interest_to_slot(current_slot);
     }
+    market.record_slot_cash(current_slot);
     market.sync_junior_restriction(current_slot)?;
     let inputs = market.tranche_rate_inputs()?;
     let mut instruction = Instruction {
