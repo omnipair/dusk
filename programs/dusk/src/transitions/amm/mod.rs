@@ -624,29 +624,46 @@ impl Market {
 
         let protected_base = self.base_side.reserves.protected_recenter_reserve;
         let protected_quote = self.quote_side.reserves.protected_recenter_reserve;
-        let deploying_protected = protected_base > 0 || protected_quote > 0;
-        let candidate_point = if deploying_protected {
-            let mut reserves = self.curve_reserves_nad()?;
-            reserves.base = reserves
-                .base
-                .checked_add(self.normalize_amount(protected_base as u128, self.base_side.asset_decimals)?)
-                .ok_or(ErrorCode::ReserveOverflow)?;
-            reserves.quote = reserves
-                .quote
-                .checked_add(self.normalize_amount(protected_quote as u128, self.quote_side.asset_decimals)?)
-                .ok_or(ErrorCode::ReserveOverflow)?;
-            // Quotes evaluate the frozen-adjusted point; admit and cache the
-            // deployed inventory at that same point.
-            self.frozen_adjusted_ordinary(&self.hlp_curve_basis_from_reserves_nad(reserves)?)?
+        // A bucket the hLP split cannot place cannot fund this move: when the
+        // ordinary inventory is too thin to carry the vaults' pro-rata share
+        // of it, the re-split fails. The controller then values the move
+        // without the bucket instead of reverting every operation that runs
+        // it (Nemesis R3-AMM-01).
+        let bucket_cache = if protected_base > 0 || protected_quote > 0 {
+            (|| -> Result<_> {
+                let mut reserves = self.curve_reserves_nad()?;
+                reserves.base = reserves
+                    .base
+                    .checked_add(self.normalize_amount(protected_base as u128, self.base_side.asset_decimals)?)
+                    .ok_or(ErrorCode::ReserveOverflow)?;
+                reserves.quote = reserves
+                    .quote
+                    .checked_add(self.normalize_amount(protected_quote as u128, self.quote_side.asset_decimals)?)
+                    .ok_or(ErrorCode::ReserveOverflow)?;
+                // Quotes evaluate the frozen-adjusted point; admit and cache
+                // the deployed inventory at that same point.
+                let point = self.frozen_adjusted_ordinary(&self.hlp_curve_basis_from_reserves_nad(reserves)?)?;
+                prepare_concentrated_cache_at_point(
+                    point.base_reserve,
+                    point.quote_reserve,
+                    candidate_center,
+                    parameters,
+                )
+            })()
+            .ok()
         } else {
-            ordinary
+            None
         };
-        let mut candidate_cache = prepare_concentrated_cache_at_point(
-            candidate_point.base_reserve,
-            candidate_point.quote_reserve,
-            candidate_center,
-            parameters,
-        )?;
+        let deploying_protected = bucket_cache.is_some();
+        let mut candidate_cache = match bucket_cache {
+            Some(cache) => cache,
+            None => prepare_concentrated_cache_at_point(
+                ordinary.base_reserve,
+                ordinary.quote_reserve,
+                candidate_center,
+                parameters,
+            )?,
+        };
         let candidate_curve_depth = candidate_cache
             .tail_liquidity
             .checked_add(candidate_cache.concentrated_liquidity)
