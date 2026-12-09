@@ -434,3 +434,38 @@ fn one_atom_liquidation_fees_all_reach_the_protocol() {
     let fees = &market.base_side.fees;
     assert_eq!(fees.interest_protocol_fee_liability + fees.interest_buyback_fee_liability, 5);
 }
+
+/// Nemesis R3-REV-01: a credit loss and the pool it is absorbed from are
+/// valued at the symmetric risk EMA, not the lagging AMM center EMA. With the
+/// center EMA 25% above (quote loss) or 20% below (base loss) a 1:1 market
+/// whose risk EMA sits at spot, junior still burns its fair 500 shares of a
+/// 1,000 loss and senior stays whole.
+#[test]
+fn credit_losses_are_valued_at_the_risk_ema_not_the_center_ema() {
+    let senior_value = |market: &Market| {
+        let supply = market.base_side.shares.srlp_supply;
+        let senior = market.tranches.senior_reserve_shares(supply).unwrap();
+        let base = market.curve_reserve(MarketAsset::Base).unwrap();
+        let quote = market.curve_reserve(MarketAsset::Quote).unwrap();
+        (u128::from(base) + u128::from(quote)) * u128::from(senior) / u128::from(supply)
+    };
+    for (asset, center) in [(MarketAsset::Quote, NAD * 5 / 4), (MarketAsset::Base, NAD * 4 / 5)] {
+        let mut market = market();
+        market.risk.base_price_ema_nad = NAD;
+        market.amm.price_ema_nad = center;
+        let (junior_before, senior_before) = (market.tranches.junior_reserve_shares, senior_value(&market));
+        match asset {
+            MarketAsset::Base => {
+                market.debt.fixed_base_shares -= 1_000;
+                market.debt.fixed_base_principal -= 1_000;
+            }
+            MarketAsset::Quote => {
+                market.debt.fixed_quote_shares -= 1_000;
+                market.debt.fixed_quote_principal -= 1_000;
+            }
+        }
+        market.settle_public_debt(asset, 0, 0, 1_000).unwrap();
+        assert_eq!(junior_before - market.tranches.junior_reserve_shares, 500, "{asset:?}");
+        assert_eq!(senior_value(&market), senior_before, "{asset:?}");
+    }
+}

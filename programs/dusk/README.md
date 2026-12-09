@@ -209,6 +209,15 @@ curve's spot and arbitrage takes the difference from the ordinary inventory
 that remains (Nemesis R3-AMM-05). Accepted: the effect is limited to
 hLP-dominated pools.
 
+In such a pool, unpaid hLP funding interest can grow past the borrowed
+asset's cash, which is roughly the ordinary LPs' whole stake. Swaps and full
+hLP exits then stop: the curve has no ordinary inventory left to price
+against, and spending what backs the interest owed to ordinary LPs would move
+value from them. Partial hLP exits and ordinary srLP exits keep working, and
+swaps resume once anyone adds enough liquidity or the vault becomes insolvent
+at the EMA price and is frozen. No funds are lost. Accepted (Nemesis
+R3-AMM-02); a design change would settle hLP funding outside the curve.
+
 Each market has two aggregate hLP vault records embedded in the `Market` account:
 
 - `hLP_base`: user deposits base, the vault borrows quote, and the vault owns srLP.
