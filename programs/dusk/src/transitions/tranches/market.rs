@@ -191,7 +191,19 @@ impl Market {
         }
         self.checkpoint_junior_seed()?;
         let normalized = self.normalize_amount(loss as u128, self.side(asset).asset_decimals)?;
-        let mark = self.credit_loss_mark_nad();
+        // The loss and the funded pool it is absorbed from are valued at the
+        // symmetric risk EMA, which also prices eligibility and the emergency
+        // junior cap, then the center EMA, then the launch price. The center
+        // EMA follows the operator's controller half-life (up to 12 hours),
+        // so valuing a loss at it during a sharp move let senior carry part of
+        // a loss junior could cover (Nemesis R3-REV-01).
+        let mark = if self.risk.base_price_ema_nad > 0 {
+            self.risk.base_price_ema_nad
+        } else if self.amm.price_ema_nad > 0 {
+            self.amm.price_ema_nad
+        } else {
+            self.amm.launch_reference_price_nad
+        };
         let value = if asset == MarketAsset::Base {
             mul_div_u128(normalized, mark as u128, NAD as u128)?
         } else {
@@ -219,22 +231,6 @@ impl Market {
         total_cash_backed_borrowed(self, asset, self.debt.borrow_index(asset))?
             .checked_add(self.hlp_funding_debt(asset)?)
             .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
-    }
-
-    /// The base price that values a credit loss and the funded pool it is
-    /// absorbed from: the symmetric risk EMA, which also prices eligibility
-    /// and the emergency junior cap, then the center EMA, then the launch
-    /// price. The center EMA follows the operator's controller half-life (up
-    /// to 12 hours), so valuing a loss at it during a sharp move let senior
-    /// carry part of a loss junior could cover (Nemesis R3-REV-01).
-    fn credit_loss_mark_nad(&self) -> u64 {
-        if self.risk.base_price_ema_nad > 0 {
-            self.risk.base_price_ema_nad
-        } else if self.amm.price_ema_nad > 0 {
-            self.amm.price_ema_nad
-        } else {
-            self.amm.launch_reference_price_nad
-        }
     }
 
     /// Quote-denominated LP principal backing (`curve_reserve` of both assets)
