@@ -715,7 +715,7 @@ impl HlpTerminalWaterfallPlan {
 impl Market {
     /// Canonical terminal hLP health mark in raw borrowed-asset atoms.
     /// This linear symmetric-EMA value controls eligibility only. Native
-    /// execution separately applies the EMA curve, smoothed depth and fees.
+    /// execution separately applies the EMA curve, settlement depth and fees.
     pub(crate) fn hlp_ema_collateral_value_in_borrowed(
         &self,
         target_asset: MarketAsset,
@@ -846,7 +846,7 @@ impl Market {
             wind_down || debt >= eligibility_value_in_borrowed,
             ErrorCode::HlpNotLiquidatable
         );
-        // The native close uses the same EMA-price, smoothed-depth and full-fee
+        // The native close uses the same EMA-price, settlement-depth and full-fee
         // curve as other internal emergency liquidations. Live spot determines
         // neither this recovery amount nor the resulting loss allocation.
         let reference_swap_output = if target_claim == 0 {

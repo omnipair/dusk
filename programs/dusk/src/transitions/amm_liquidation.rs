@@ -18,7 +18,8 @@ use crate::{
 pub struct EmergencyLiquidationQuote {
     /// Symmetric collateral-price EMA (debt per collateral, NAD), not live spot.
     pub reference_price_nad: u64,
-    /// Smoothed total active curve depth used only for settlement sizing.
+    /// Total active curve depth used only for settlement sizing: the depth
+    /// EMA, but never more than the live depth.
     pub reference_depth_nad: u128,
     pub full: bool,
     pub collateral_debit: u64,
@@ -219,7 +220,7 @@ impl Market {
         let reference = reads.current_risk(self)?;
         let quote = EmergencyLiquidationQuote {
             reference_price_nad: self.pessimistic_collateral_price_nad(asset.opposite(), &reference, false),
-            reference_depth_nad: reference.curve_depth_ema_nad,
+            reference_depth_nad: reference.settlement_depth_nad(),
             full,
             collateral_debit,
             collateral_credit,

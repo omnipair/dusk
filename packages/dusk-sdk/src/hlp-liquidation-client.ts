@@ -140,7 +140,7 @@ export class DuskHlpLiquidations {
 
   /** One signed transaction: permissionless native junior/senior loss close,
    * then the holder burns receipts. Eligibility uses current-slot symmetric
-   * EMA health; native recovery uses EMA price, smoothed depth, concentration,
+   * EMA health; native recovery uses EMA price, the depth EMA capped at live depth, concentration,
    * and the configured fee schedule. The receipt burn pays zero principal.
    * `maxSocializedLoss` is required. */
   async buildNativeCloseAndExit(params: HlpNativeCloseAndExitParams) {

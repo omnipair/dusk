@@ -123,7 +123,9 @@ fn ema_admitted_settlement_preserves_reference_and_resource_delta() {
                         "non-insolvent: {amp} {hlp} {side:?} {tbps}"
                     );
                     let price = m.pessimistic_collateral_price_nad(side.opposite(), &m.current_risk().unwrap(), false);
-                    let depth = m.current_risk().unwrap().curve_depth_ema_nad;
+                    // Nemesis LEND-01: the depth EMA, never above the live depth.
+                    let depth = m.current_risk().unwrap().settlement_depth_nad();
+                    let ema_depth = m.current_risk().unwrap().curve_depth_ema_nad;
                     let mut baseline_quote = None;
                     let mut baseline_delta = None;
                     for front in [0, 1000, 5000] {
@@ -157,14 +159,20 @@ fn ema_admitted_settlement_preserves_reference_and_resource_delta() {
                                     )
                                     .unwrap();
                                 let q = prep.quote;
+                                // A front-running swap keeps its fee in the pool, so it can
+                                // raise the live depth toward the depth EMA, never past it
+                                // and never by enough to change what settlement pays.
+                                assert!(q.reference_depth_nad >= depth && q.reference_depth_nad <= ema_depth);
+                                assert_eq!(q.reference_depth_nad, fm.current_risk().unwrap().settlement_depth_nad());
                                 if let Some(expected) = baseline_quote {
-                                    assert_eq!(q, expected);
+                                    let mut same_depth = q;
+                                    same_depth.reference_depth_nad = depth;
+                                    assert_eq!(same_depth, expected);
                                 } else {
                                     baseline_quote = Some(q);
                                 }
                                 let resources_before = custody_resources(&t);
                                 assert_eq!(q.reference_price_nad, price);
-                                assert_eq!(q.reference_depth_nad, depth);
                                 let ownership = prep.swap.as_ref().unwrap().interest_eligibility;
                                 t.apply_emergency_liquidation(&mut Mut::Leverage(&mut next), side, &mut prep, 1000, 2000, ProtocolAuctionSplit::default())
                                 .unwrap();
