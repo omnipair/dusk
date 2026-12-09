@@ -2525,3 +2525,19 @@ fn borrow_preview_reports_the_share_rounded_debt() {
     }
     assert!(rounded > 0, "the fractional index must round some draws up");
 }
+
+/// Nemesis R3-LEND-04. When other borrowers' effective debt is beyond what
+/// the pessimistic tail curve can supply, the terms report no capacity
+/// instead of a curve error, so withdrawals fail with market health and
+/// capacity previews quote zero.
+#[test]
+fn debt_beyond_the_shadow_curve_quotes_no_capacity() {
+    let market = preview_test_market(0, 0);
+    let risk = market.current_risk().unwrap();
+    let reserve = market.normalize_amount(u128::from(market.quote_side.reserves.cash_reserve), market.quote_side.asset_decimals).unwrap();
+    let debt = reserve * 1_000;
+    let terms = market
+        .dynamic_borrow_terms(MarketAsset::Quote, 1_000, debt, debt, HealthContribution::default(), &risk)
+        .unwrap();
+    assert_eq!((terms.max_debt, terms.max_cf_bps, terms.liquidation_cf_bps), (0, 0, 0));
+}

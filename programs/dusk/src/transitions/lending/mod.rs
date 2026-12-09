@@ -643,9 +643,21 @@ impl Market {
         let utilized = if effective_existing_debt_nad == 0 {
             0
         } else {
-            geometry
-                .quote_exact_out(point, effective_existing_debt_nad, direction)?
-                .amount_in
+            match geometry.quote_exact_out(point, effective_existing_debt_nad, direction) {
+                Ok(quote) => quote.amount_in,
+                // The shadow curve cannot supply the external debt at all, so
+                // no capacity is left for any collateral: report none rather
+                // than a curve error (Nemesis R3-LEND-04).
+                Err(_) => {
+                    return Ok(DynamicBorrowTerms {
+                        max_debt: 0,
+                        max_cf_bps: 0,
+                        liquidation_cf_bps: 0,
+                        effective_existing_debt_nad,
+                        projected_market_health_bps,
+                    })
+                }
+            }
         };
         let total_value = geometry
             .quote_exact_in(
