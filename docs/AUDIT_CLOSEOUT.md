@@ -119,6 +119,26 @@ Critical or High finding. Resolved:
 
 Every round-2 finding is now fixed or accepted with the user.
 
+## Nemesis round 3 on #120 (2026-12-09)
+
+A third blind Nemesis audit of the consolidated branch at `a8afc538` found
+one High and one Medium. Resolved:
+
+| ID | Severity | Resolution |
+| --- | --- | --- |
+| R3-AMM-01 | High | When the hLP split cannot place a retained recenter bucket (ordinary srLP too thin to carry the vaults' pro-rata share), the controller values the move without the bucket instead of reverting every operation. |
+| R3-LEV-01 | Medium | The emergency junior cap is net of the protocol's written-off interest share, which the protocol absorbs itself. |
+| R3-LEND-01 | Low | The withdrawal floor test sizes its shadow curve at the depth EMA, so an srLP exit in the same transaction cannot switch the rule off. |
+| R3-REV-02 | Low | `ConvertExit` without a usable oracle report judges the block at the committed marks instead of reverting. |
+| R3-LEV-03 | Info | The R2-LEV-02 bound is corrected to below 5%. |
+| R3-LEND-03 | Info | The hLP deposit-capacity preview judges health after the mints' transfer-fee haircuts. |
+| R3-LEND-04 | Info | Effective external debt beyond the pessimistic tail curve quotes no capacity instead of a curve error. |
+| R3-LEND-05 | Info | The new-position borrow preview reports the share-rounded debt the borrow records. |
+| R3-REV-04 | Info | Stale referral, protocol-share and backstop-constant docs corrected. |
+
+R3-LEND-02, R3-LEV-02, R3-REV-01, R3-AMM-02, R3-REV-03, R3-AMM-03, R3-AMM-04 and
+R3-AMM-05 need product decisions and are tracked with them.
+
 ## Validation
 
 The 2026-10-16 closeout passed the complete mandatory local CI sequence:

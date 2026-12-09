@@ -32,8 +32,8 @@ pub const YIELD_GROWTH_SCALE_Q64: u128 = 1_u128 << 64;
 pub const YIELD_GROWTH_FRACTION_MASK_Q64: u128 = YIELD_GROWTH_SCALE_Q64 - 1;
 #[constant]
 pub const BPS_DENOMINATOR: u16 = 10_000;
-/// Initial DAO share of base swap fees and paid interest, and the protocol
-/// share of liquidation fees. Governance can override swap and interest shares.
+/// Initial DAO share of base swap fees and paid interest. Governance can
+/// override both. The liquidation fee is wholly protocol revenue.
 #[constant]
 pub const DEFAULT_PROTOCOL_REVENUE_SHARE_BPS: u16 = 2_000;
 const _: () = assert!(DEFAULT_PROTOCOL_REVENUE_SHARE_BPS <= BPS_DENOMINATOR);
@@ -57,9 +57,8 @@ pub const LIQUIDATION_CLOSE_FACTOR_BPS: u16 = 5_000;
 pub const LIQUIDATION_INCENTIVE_BPS: u16 = 100;
 #[constant]
 pub const LIQUIDATION_MAX_INCENTIVE_BPS: u16 = 500;
-/// V1-style keeper reward paid from collateral consumed by the permissionless
-/// lending-auction floor. This is deliberately independent from the dynamic
-/// incentive used by externally funded auction bids.
+/// Keeper reward of the removed permissionless lending-auction floor, kept
+/// only for the benchmark and historical analyses; no instruction pays it.
 #[constant]
 pub const LIQUIDATION_BACKSTOP_CALLER_BPS: u16 = 50;
 /// Caller reward for closing a terminal hLP vault, paid from recovered funding

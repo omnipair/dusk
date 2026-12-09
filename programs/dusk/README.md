@@ -392,7 +392,7 @@ Solvent borrowing and leverage positions are liquidated through flash routes in 
 
 **Accepted: over-liquidation for bounded compute (Nemesis LEV-01).** The recovery-target proofs this replaces cost up to 1.37M CU on a $1M position and refused valid fills at their step cap (LEV-01). The owner carries the cost of the simpler rule: a fill just under maintenance takes half the debt where less would do, a run of partials just above the 4.78% line takes most of the position, and on positions of a few dozen atoms rounding can open a full close while a slightly smaller partial would still help.
 
-**Accepted: keeper discount on thin equity (Nemesis R2-LEV-02).** A flash full close pays the EMA value less the ramp discount. Below about 3% equity at 7% maintenance the discount exceeds the equity, so junior pays the gap on a still-solvent position, at most 4.5% of its value. This is a deliberate trade-off for fast liquidation, not a vulnerability: the discount keeps keepers acting quickly in volatile markets.
+**Accepted: keeper discount on thin equity (Nemesis R2-LEV-02).** A flash full close pays the EMA value less the ramp discount. Below about 3% equity at 7% maintenance the discount exceeds the equity, so junior pays the gap on a still-solvent position, always below 5% of its value (Nemesis R3-LEV-03). This is a deliberate trade-off for fast liquidation, not a vulnerability: the discount keeps keepers acting quickly in volatile markets.
 
 ### Emergency settlement depth
 
@@ -406,13 +406,16 @@ Referrals are permissioned. `configure_referral_partner` lets the Futarchy autho
 
 An active partner may be bound when a borrow debt side is first opened or when `open_leverage` creates a position. Dusk snapshots `min(partner.interest_share_bps, max_referral_interest_share_bps)` into the position at binding. The partner and share are immutable while that debt exists: later borrowing and leverage increases retain them, full repayment or closure clears them, and existing unbound debt cannot be retroactively referred. Deactivation blocks new bindings only and does not change existing referral terms, debt, liquidation terms, or claimable revenue.
 
-Referral adds no fee or debt to the user. On each interest payment, Dusk takes a share only from the protocol's paid share of that payment:
+Referral adds no fee or debt to the user. Each referred position's debt shares record the protocol interest they earn (`ReferralDebtBasis`, a Q64 index of protocol interest per debt share). When shares are repaid or liquidated, the protocol interest those shares earned is realized, and the partner's commission is paid only from the protocol's share of the interest that payment actually pays:
 
 ```text
-protocol_interest_revenue = floor(interest_paid * protocol_unpaid / recognized_interest)
-bound_referral_share      = min(partner.interest_share_bps, max_referral_interest_share_bps) at binding
-referral_accrual          = floor(protocol_interest_revenue * bound_referral_share / 10_000)
+earned_protocol      = protocol interest earned by the retired debt shares (ReferralDebtBasis)
+bound_referral_share = min(partner.interest_share_bps, max_referral_interest_share_bps) at binding
+commission           = earned_protocol * bound_referral_share / 10_000 + carried commission
+referral_accrual     = min(commission, protocol share of the interest paid in this payment)
 ```
+
+Commission the payment's protocol share cannot fund, and its sub-atom fraction, is carried (`ReferralCommissionCarry`) to the partner's later payments on the same market and debt mint. A liquidation scales the earned amount by the share of the retired interest it actually pays.
 
 The runtime cap is governed through `update_protocol_revenue` and applies when a new binding is admitted; later cap or partner changes do not reprice existing debt. `ReferralAccrual` records the claimable liability for one partner, market, and debt mint while the backing tokens remain in the market reserve vault outside cash. `claim_referral_interest` pays the partner's current recipient. Realization and claims support legacy SPL Token and admitted Token-2022 assets, including transfer fees.
 

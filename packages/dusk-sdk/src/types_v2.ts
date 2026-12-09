@@ -23409,8 +23409,8 @@ export type Dusk = {
     {
       "name": "defaultProtocolRevenueShareBps",
       "docs": [
-        "Initial DAO share of base swap fees and paid interest, and the protocol",
-        "share of liquidation fees. Governance can override swap and interest shares."
+        "Initial DAO share of base swap fees and paid interest. Governance can",
+        "override both. The liquidation fee is wholly protocol revenue."
       ],
       "type": "u16",
       "value": "2000"
@@ -23498,9 +23498,8 @@ export type Dusk = {
     {
       "name": "liquidationBackstopCallerBps",
       "docs": [
-        "V1-style keeper reward paid from collateral consumed by the permissionless",
-        "lending-auction floor. This is deliberately independent from the dynamic",
-        "incentive used by externally funded auction bids."
+        "Keeper reward of the removed permissionless lending-auction floor, kept",
+        "only for the benchmark and historical analyses; no instruction pays it."
       ],
       "type": "u16",
       "value": "50"
