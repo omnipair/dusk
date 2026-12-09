@@ -555,6 +555,12 @@ impl Market {
                 self.amm.last_adjustment_slot = current_slot;
                 return Ok(false);
             }
+            // The slot has decided. Clearing the target here would decide
+            // "no move" against a spot pushed within the slot and switch
+            // retention off (Nemesis R2-AMM-05); the next slot reads it.
+            if repeated_slot {
+                return Ok(false);
+            }
             let center = self.amm.center_price_nad;
             let target = self.concentrated_recenter_target_nad(ordinary)?;
             let distance = mul_div_u128(center.abs_diff(target) as u128, NAD as u128, center as u128)?;
@@ -573,8 +579,6 @@ impl Market {
                 && self.quote_side.reserves.protected_recenter_reserve == 0
             {
                 self.amm.last_adjustment_slot = current_slot;
-                return Ok(false);
-            } else if repeated_slot {
                 return Ok(false);
             } else {
                 candidate_center = pending.center_price_nad;
