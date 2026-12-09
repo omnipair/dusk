@@ -974,7 +974,7 @@ impl<'info> PreviewBorrowCapacity<'info> {
             borrow_market_health_floor_bps: market.config.borrow_market_health_floor_bps,
             global_health_contribution_cap_bps: market.config.global_health_contribution_cap_bps,
             projected_borrow_amount: quote.projected_debt_amount,
-            projected_debt_amount: quote.projected_debt_amount,
+            projected_debt_amount: quote.projected_debt,
             projected_health_bps: quote.projected_health_bps,
             projected_global_market_health_bps: quote.projected_terms.projected_market_health_bps,
             projected_global_health_contribution: quote.projected_global_health_contribution,

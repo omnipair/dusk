@@ -2503,3 +2503,25 @@ fn a_same_transaction_lp_exit_does_not_switch_off_the_withdrawal_floor() {
         .withdraw_collateral(&mut position.clone(), MarketAsset::Base, own_limit, 0)
         .is_err());
 }
+
+/// Nemesis R3-LEND-05. The new-position borrow preview reports the debt the
+/// borrow records after share rounding, not only the amount drawn.
+#[test]
+fn borrow_preview_reports_the_share_rounded_debt() {
+    let (market, _) = existing_position_capacity_fixture(MarketAsset::Quote);
+    let fee = LeverageCollateralFee::default();
+    let mut rounded = 0;
+    for amount in 1_000..1_100_u64 {
+        let quote = market.borrow_capacity_quote(MarketAsset::Base, 50_000, fee, Some(amount), 0).unwrap();
+        let mut actual = market.clone();
+        let mut position = BorrowPosition::default();
+        position.clear_liquidation_auction();
+        actual.deposit_collateral(&mut position, MarketAsset::Base, 50_000).unwrap();
+        actual.borrow(&mut position, MarketAsset::Quote, amount, 0, 0).unwrap();
+        let recorded = position.fixed_quote_debt(&actual.debt).unwrap();
+        assert_eq!(u128::from(quote.projected_debt), recorded, "amount {amount}");
+        assert_eq!(quote.projected_debt_amount, amount);
+        rounded += usize::from(recorded > u128::from(amount));
+    }
+    assert!(rounded > 0, "the fractional index must round some draws up");
+}
