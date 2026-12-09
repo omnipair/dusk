@@ -161,6 +161,7 @@ fn collateral_withdrawal_replay_preserves_state_on_rejection_and_commits_measure
 
 fn borrow_position_with_collateral(collateral_asset: MarketAsset, collateral_amount: u64) -> BorrowPosition {
     let mut position = BorrowPosition {
+        liquidation_crowding_nad: [0; 2],
         active_liquidation_session: Pubkey::default(),
 
         owner: Pubkey::new_unique(),

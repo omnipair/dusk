@@ -1605,6 +1605,7 @@ proptest! {
                 existing_debt_nad + projected_debt_nad,
                 projected_aggregate,
                 &market.risk,
+                None,
             )
             .unwrap();
 
@@ -1798,8 +1799,9 @@ fn crowded_quote_debt_market() -> Market {
 }
 
 /// DUSK-026: an existing loan cannot keep a CF issued for transient
-/// collateral. Deposit, withdraw one atom, withdraw the rest: the stored CF
-/// ends at the CF of the collateral that remains.
+/// collateral. A withdrawal never raises the stored CF (Nemesis R3-LEND-02);
+/// a borrow against a large transient deposit does, and withdrawing that
+/// deposit re-issues the CF of the collateral that remains.
 #[test]
 fn withdrawal_stores_the_cf_of_the_remaining_collateral() {
     let mut market = crowded_quote_debt_market();
@@ -1812,6 +1814,8 @@ fn withdrawal_stores_the_cf_of_the_remaining_collateral() {
 
     market.deposit_collateral(&mut position, MarketAsset::Base, 10_000_000).unwrap();
     market.withdraw_collateral(&mut position, MarketAsset::Base, 1, 0).unwrap();
+    assert_eq!(position.liquidation_cf_bps(MarketAsset::Quote), issued);
+    market.borrow(&mut position, MarketAsset::Quote, 1, 0, 0).unwrap();
     let transient = position.liquidation_cf_bps(MarketAsset::Quote);
     assert!(transient > issued, "{transient} vs {issued}");
 
@@ -1819,7 +1823,8 @@ fn withdrawal_stores_the_cf_of_the_remaining_collateral() {
         .withdraw_collateral(&mut position, MarketAsset::Base, 10_000_000 - 1, 0)
         .unwrap();
     assert_eq!(position.base_collateral, 100_000);
-    assert_eq!(position.liquidation_cf_bps(MarketAsset::Quote), issued);
+    let reissued = position.liquidation_cf_bps(MarketAsset::Quote);
+    assert!(reissued.abs_diff(issued) <= 1, "{reissued} vs {issued}");
 }
 
 /// An LP exits half the pool and the same depth returns in the same slot, as
@@ -2537,7 +2542,50 @@ fn debt_beyond_the_shadow_curve_quotes_no_capacity() {
     let reserve = market.normalize_amount(u128::from(market.quote_side.reserves.cash_reserve), market.quote_side.asset_decimals).unwrap();
     let debt = reserve * 1_000;
     let terms = market
-        .dynamic_borrow_terms(MarketAsset::Quote, 1_000, debt, debt, HealthContribution::default(), &risk)
+        .dynamic_borrow_terms(MarketAsset::Quote, 1_000, debt, debt, HealthContribution::default(), &risk, None)
         .unwrap();
     assert_eq!((terms.max_debt, terms.max_cf_bps, terms.liquidation_cf_bps), (0, 0, 0));
+}
+
+/// Nemesis R3-LEND-02: a 5x-collateralized borrower whose CF was issued
+/// before other borrowers crowded the curve keeps it through their later debt
+/// and an exit of half the srLP. The withdrawal re-issue judges crowding no
+/// worse than at issue and never raises the stored CF, so the position can
+/// still withdraw; before the fix it could not withdraw one atom.
+#[test]
+fn later_crowding_cannot_freeze_a_withdrawal() {
+    let mut market = r2_contribution_market();
+    market.config.borrow_market_health_floor_bps = 10_000;
+    let mut position = BorrowPosition::default();
+    position.clear_liquidation_auction();
+    market.deposit_collateral(&mut position, MarketAsset::Base, 200_000 * R2_UNIT).unwrap();
+    market.borrow(&mut position, MarketAsset::Quote, 40_000 * R2_UNIT, 0, 1).unwrap();
+    let stored_cf = position.liquidation_cf_bps(MarketAsset::Quote);
+    let mut crowding = BorrowPosition::default();
+    crowding.clear_liquidation_auction();
+    market.deposit_collateral(&mut crowding, MarketAsset::Base, 800_000 * R2_UNIT).unwrap();
+    market.side_mut(MarketAsset::Quote).daily_borrow_bucket = Default::default();
+    market.borrow(&mut crowding, MarketAsset::Quote, 260_000 * R2_UNIT, 0, 1).unwrap();
+    market.update_at_slot(100_000).unwrap();
+    let slot = 100_001;
+    market.update_at_slot(slot).unwrap();
+    let burn = market.base_side.shares.srlp_supply / 2;
+    market.remove_liquidity(burn).unwrap();
+    market.finalize_amm_transition_and_observe_risk(slot).unwrap();
+
+    let reissued = market
+        .position_withdrawal_projection(
+            &position,
+            MarketAsset::Base,
+            position.collateral(MarketAsset::Base) - 1,
+            LeverageCollateralFee::default(),
+        )
+        .unwrap();
+    assert!(reissued.liquidation_cf_bps <= stored_cf);
+    assert!(reissued.max_debt as u128 >= reissued.position_debt);
+    assert!(r2_max_withdraw(&market, &position) > 0);
+    market
+        .clone()
+        .withdraw_collateral(&mut position.clone(), MarketAsset::Base, 1, 0)
+        .unwrap();
 }

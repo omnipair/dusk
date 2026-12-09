@@ -79,6 +79,21 @@ pub(crate) struct DynamicBorrowTerms {
     pub liquidation_cf_bps: u16,
     pub effective_existing_debt_nad: u128,
     pub projected_market_health_bps: u64,
+    /// Effective external debt per unit of the pessimistic curve's debt
+    /// reserve, in nad, saturating: the crowding these terms were issued at.
+    pub crowding_nad: u64,
+}
+
+/// Effective external debt per unit of the shadow curve's debt reserve, in
+/// nad, saturating at `u64::MAX` (an empty reserve is fully crowded).
+pub(crate) fn liquidation_crowding_nad(external_debt_nad: u128, debt_reserve_nad: u128) -> Result<u64> {
+    if external_debt_nad == 0 {
+        return Ok(0);
+    }
+    if debt_reserve_nad == 0 {
+        return Ok(u64::MAX);
+    }
+    Ok(u64::try_from(mul_div_u128(external_debt_nad, NAD as u128, debt_reserve_nad)?).unwrap_or(u64::MAX))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -129,17 +144,19 @@ impl Market {
                 total_debt_nad,
                 projected_aggregate,
                 &self.risk,
+                Some(borrow_position.liquidation_crowding_nad[debt_asset.code() as usize]),
             )?;
             // A withdrawal re-issues the position's terms for the collateral
-            // that remains, as a borrow does. The CF grows with the position's
-            // own collateral, so keeping one issued for larger, transient
-            // collateral would let debt stay against collateral that never
-            // qualified for it (DUSK-026). The fresh CF may be lower than the
-            // stored one when other borrowers have since added debt; the
-            // owner bounds that with `min_liquidation_cf_bps`. Third parties
-            // still cannot lower the stored CF: only the owner's borrow and
-            // withdrawal write it.
-            let liquidation_cf_bps = terms.liquidation_cf_bps;
+            // that remains. The CF grows with the position's own collateral,
+            // so keeping one issued for larger, transient collateral would let
+            // debt stay against collateral that never qualified for it
+            // (DUSK-026). The re-issue judges crowding no worse than when the
+            // CF was issued and never raises the stored CF, so other
+            // borrowers' debt and LP exits cannot freeze the collateral; only
+            // the position's own withdrawal lowers it (Nemesis R3-LEND-02).
+            let liquidation_cf_bps = terms
+                .liquidation_cf_bps
+                .min(borrow_position.liquidation_cf_bps(debt_asset));
             let collateral_value_nad = self.collateral_value_nad(market_asset, collateral_exit_credit, &self.risk)?;
             let max_debt_nad = collateral_value_nad
                 .checked_mul(max_cf_bps_from_liquidation_cf(liquidation_cf_bps) as u128)
@@ -236,6 +253,7 @@ impl Market {
             projected_total_debt_nad,
             projected_aggregate,
             risk,
+            None,
         )?;
 
         Ok(PositionBorrowProjection {
@@ -619,6 +637,7 @@ impl Market {
         projected_total_debt_nad: u128,
         projected_aggregate_contribution: HealthContribution,
         risk: &Risk,
+        crowding_cap_nad: Option<u64>,
     ) -> Result<DynamicBorrowTerms> {
         let collateral_asset = debt_asset.opposite();
         let GlobalSideHealth {
@@ -640,6 +659,17 @@ impl Market {
         let impact_value = geometry
             .quote_exact_in(point, collateral_amount_nad, direction)?
             .amount_out;
+        let debt_reserve_nad = match debt_asset {
+            MarketAsset::Base => point.base_reserve,
+            MarketAsset::Quote => point.quote_reserve,
+        };
+        let crowding_nad = liquidation_crowding_nad(effective_existing_debt_nad, debt_reserve_nad)?;
+        // A re-issue may judge crowding no worse than it was at issue (Nemesis
+        // R3-LEND-02); a borrow judges it as it is.
+        let effective_existing_debt_nad = match crowding_cap_nad {
+            Some(cap) => effective_existing_debt_nad.min(mul_div_u128(cap as u128, debt_reserve_nad, NAD as u128)?),
+            None => effective_existing_debt_nad,
+        };
         let utilized = if effective_existing_debt_nad == 0 {
             0
         } else {
@@ -655,6 +685,7 @@ impl Market {
                         liquidation_cf_bps: 0,
                         effective_existing_debt_nad,
                         projected_market_health_bps,
+                        crowding_nad,
                     })
                 }
             }
@@ -695,6 +726,7 @@ impl Market {
             liquidation_cf_bps: terms.liquidation_cf_bps,
             effective_existing_debt_nad,
             projected_market_health_bps,
+            crowding_nad,
         })
     }
 
@@ -1863,6 +1895,7 @@ impl Market {
         self.recognize_interest(borrow_asset)?;
         self.reconcile_global_health_contribution(borrow_position, borrow_asset, target_contribution)?;
         borrow_position.set_liquidation_cf_bps(borrow_asset, terms.liquidation_cf_bps);
+        borrow_position.liquidation_crowding_nad[borrow_asset.code() as usize] = terms.crowding_nad;
         let market_health = self.market_health()?;
         DebtReceipt::from_market(self, borrow_position, debt_delta, 0, 0, &market_health)
     }

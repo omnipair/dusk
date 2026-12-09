@@ -398,6 +398,7 @@ impl NewPositionPreviewContext<'_> {
             projected_total_debt_nad,
             projected_aggregate,
             self.risk,
+            None,
         )?;
         Ok((terms, contribution, projected_debt))
     }
@@ -518,6 +519,13 @@ impl ExistingPositionCapacityContext<'_> {
             liquidation_cf_bps,
             effective_existing_debt_nad,
             projected_market_health_bps,
+            crowding_nad: crate::transitions::lending::liquidation_crowding_nad(
+                effective_existing_debt_nad,
+                match self.debt_asset {
+                    MarketAsset::Base => self.point.base_reserve,
+                    MarketAsset::Quote => self.point.quote_reserve,
+                },
+            )?,
         };
         Ok(PositionBorrowProjection {
             debt_shares,
