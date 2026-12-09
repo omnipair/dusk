@@ -20363,7 +20363,10 @@ export type Dusk = {
           {
             "name": "maxRepayAmount",
             "docs": [
-              "Maximum debt-token credit that the current liquidation policy permits."
+              "Debt-token repayment of the flash liquidation this position allows",
+              "now: a full close's when one is allowed (below the debt when the",
+              "collateral cannot cover it), otherwise the close-factor partial's.",
+              "Zero when the position cannot be liquidated."
             ],
             "type": "u64"
           },

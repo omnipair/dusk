@@ -137,16 +137,24 @@ the cap as `liquidationCloseFactorCap` and the constant as
 `liquidationHealth(...).recoveryTargetReached` were removed. Always build from
 the on-chain previews.
 
+`preview_borrow_position` reports, per debt side, `max_repay_amount`: the
+repayment of the flash liquidation the position allows now. That is the full
+close's repayment when a full close is allowed (below the debt when the
+collateral cannot cover it), otherwise the close-factor partial's, and zero when
+the position cannot be liquidated. Before Nemesis CF-05 it reported the legacy
+lending rule (restore to the floor, half the debt rounded up, whole debt near
+dust), which the program no longer executes.
+
 ## Interface and layout
 
 No account layout, event, instruction or argument type changed, so no migration
 is needed. `LiquidationSession` still lives only from begin to settle in one
 transaction, and positions keep `active_liquidation_session`. The
 `max_repayment` and `collateral_debit` argument docs (IDL docs only) now state
-the cap. A recovery-target sizing could return later as code only. The proof
-code is in the history of `combine-ema-and-hlp-fixes` at `e1c86cf2`, and the
-LEV-01 bounds are on the closed PR #137's branch
-`fix/lev-01-ramp-recovery-bound`.
+the cap, and so does the `max_repay_amount` preview field (CF-05). A
+recovery-target sizing could return later as code only. The proof code is in
+the history of `combine-ema-and-hlp-fixes` at `e1c86cf2`, and the LEV-01 bounds
+are on the closed PR #137's branch `fix/lev-01-ramp-recovery-bound`.
 
 Removed from the program: `proves_partial_bound`, `require_first_flash_recovery`,
 `partial_flash_discount`, `ConcentratedQuotePath`,
@@ -172,5 +180,10 @@ Native (`programs/dusk/src/tests/transitions`):
   `fee_heavy_market_never_blocks_every_liquidation`,
   `positive_equity_full_close_works_at_raw_token_scale`,
   `close_factor_cap_is_half_rounded_down_and_never_everything`.
+- `position_preview_repayment_cap_is_the_executable_flash_liquidation`
+  (`programs/dusk/src/tests/instructions/preview.rs`, CF-05): from healthy
+  through partial-only to full-close states, the borrow preview reports the
+  repayment the flash quote executes. The legacy rule disagreed in 172 of the
+  176 liquidatable cases.
 
 SDK: `close-factor cap mirrors the program` in `scripts/check-liquidation.js`.
