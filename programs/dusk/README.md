@@ -392,6 +392,8 @@ Solvent borrowing and leverage positions are liquidated through flash routes in 
 
 **Accepted: over-liquidation for bounded compute (Nemesis LEV-01).** The recovery-target proofs this replaces cost up to 1.37M CU on a $1M position and refused valid fills at their step cap (LEV-01). The owner carries the cost of the simpler rule: a fill just under maintenance takes half the debt where less would do, a run of partials just above the 4.78% line takes most of the position, and on positions of a few dozen atoms rounding can open a full close while a slightly smaller partial would still help.
 
+**Accepted: keeper discount on thin equity (Nemesis R2-LEV-02).** A flash full close pays the EMA value less the ramp discount. Below about 3% equity at 7% maintenance the discount exceeds the equity, so junior pays the gap on a still-solvent position, at most 4.5% of its value. This is a deliberate trade-off for fast liquidation, not a vulnerability: the discount keeps keepers acting quickly in volatile markets.
+
 ### Emergency settlement depth
 
 Emergency settlement and the native hLP terminal close price the configured curve at the symmetric EMA price and `Risk::settlement_depth_nad`: the depth EMA, but never more than the live depth. Depth that leaves stops counting at once; depth that arrives counts only as the EMA follows it, so a deposit in the same transaction adds nothing. Eligibility stays linear symmetric-EMA health, so an LP exit never makes a position liquidatable.

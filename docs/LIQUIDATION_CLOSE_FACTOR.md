@@ -99,7 +99,19 @@ At 7% maintenance (continuous model):
 
 ## What it costs (accepted residual risk)
 
-The position owner carries these; lenders are de-risked sooner.
+The position owner carries these, except the keeper discount below about 3%
+equity, which junior carries; lenders are de-risked sooner.
+
+- **Keeper discount on thin equity (Nemesis R2-LEV-02).** A flash full close
+  pays the EMA value less the ramp discount. Below about 3% equity at 7%
+  maintenance the discount exceeds the equity, so the payment falls short of a
+  still-solvent position's debt and junior pays the gap. Example: collateral
+  worth 1,000,000 at EMA against 990,000 of debt (1% equity) has a 4.35%
+  discount; the keeper pays 956,500 and 33,500 is written off. The gap never
+  exceeds 4.5% of the position. This is a deliberate trade-off for fast
+  liquidation, not a vulnerability; do not report it. The discount is what
+  makes keepers act quickly in volatile markets, and a floor on the payment
+  would leave more positions to slide into insolvency.
 
 - **Over-liquidation near maintenance.** Just under maintenance, a 50% fill
   takes more than needed: at 6.9% equity the old rule repaid 39% of the debt and

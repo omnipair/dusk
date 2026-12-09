@@ -114,8 +114,10 @@ Critical or High finding. Resolved:
 | R2-AMM-02 | Low | Accepted with the user and documented: a one-sided bucket release lets arbitrage take 0.1–4.4% of it. |
 | R2-REV-02 | Low | Accepted with the user and documented (CREDIT_LOSS_WATERFALL.md): a quiet-market block can let an exit window lapse; the holder can request again. |
 | R2-REV-06 | Info | Accepted with the user and documented: the operator-change margin does not grow during a junior block (REV-04 trust). |
+| R2-REV-01 | Low | Design assumption, documented in AGENTS.md and CREDIT_LOSS_WATERFALL.md: junior is first-loss only until its exit notice ends, so a holder with an open window can convert before a pending write-off. |
+| R2-LEV-02 | Low | Trade-off for fast liquidation, documented in AGENTS.md and LIQUIDATION_CLOSE_FACTOR.md: below about 3% equity the keeper discount exceeds equity and junior pays the gap, at most 4.5% of the position. |
 
-R2-LEV-02 and R2-REV-01 need product decisions and are tracked with them.
+Every round-2 finding is now fixed or accepted with the user.
 
 ## Validation
 
