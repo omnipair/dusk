@@ -102,7 +102,7 @@ center movement remains under the separate funded center controller. Widths
 and amplification interpolate toward the target. If a linear intermediate
 amplification would violate the minimum tail share, it is capped at the
 maximum admitted by those widths; valid linear steps are unchanged. Rejected steps
-leave the current curve usable. A scheduled candidate is attempted at most once per slot, including rejected attempts; a later slot may retry against current inventory. The exception is a market-health refusal by an instruction that checked it at the stored fallback transfer-fee haircut: a swap later in that slot, which binds the live mint fees, may still attempt the step (Nemesis R2-AMM-04). Withdrawals and repayments do not depend on
+leave the current curve usable. A scheduled candidate is attempted at most once per slot, including rejected attempts; a later slot may retry against current inventory. When a mint has a mutable transfer fee, only instructions that bind the live mint fees (swaps) attempt the step; others neither try it nor spend the slot (Nemesis R2-AMM-04). Withdrawals and repayments do not depend on
 successfully advancing the ramp. Each admitted step advances the applied shape
 by at most 1/200 of the shortest admitted ramp (about seven minutes of
 schedule), so progress missed while no swap attempted the ramp, or while a guard

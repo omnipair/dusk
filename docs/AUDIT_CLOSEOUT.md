@@ -103,7 +103,7 @@ Critical or High finding. Resolved:
 | R2-LEND-04 | Low | The hLP deposit-capacity preview reports `NoFundingCapacity` while market health is under the floor. |
 | R2-LEND-05 | Info | Documented: preview and event health amounts exclude the transfer-fee haircut admission applies. |
 | R2-AMM-03 | Info | Documented: against a leader holding consecutive slots, the AMM-02 rule relies on dynamic fees. |
-| R2-AMM-04 | Info | A ramp health refusal at the fallback transfer-fee haircut no longer spends the slot's attempt. |
+| R2-AMM-04 | Info | With a mutable-fee mint, only instructions that bind the live mint fees attempt a ramp step; others skip without spending the slot. |
 | R2-AMM-05 | Info | A decided slot no longer clears an older pending controller target. |
 | R2-REV-03 | Info | REV-04 text corrected: the interest setting is an additive borrow-rate markup, not a cut to junior interest. |
 | R2-REV-04 | Info | At a zero staking share, settlement accepts any accepted-mint account as the staking payment account. |

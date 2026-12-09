@@ -20,6 +20,13 @@ impl Market {
         if !ramp.active || !self.amm.initialized || slot <= ramp.last_attempt_slot {
             return Ok(false);
         }
+        // A mutable transfer fee is stored as a full haircut, under which any
+        // debt fails the health check. Only operations that bind the live
+        // mint fees attempt such a ramp; others neither try nor spend the
+        // slot's attempt (Nemesis R2-AMM-04).
+        if self.oracle.runtime.ramp_fee_haircuts.is_none() && ramp.collateral_fee_haircut_bps.contains(&10_000) {
+            return Ok(false);
+        }
         // `last_attempt_slot >= start_slot`, so every step makes progress.
         let step_slot = slot.min(ramp.start_slot.saturating_add(MAX_CONCENTRATION_RAMP_STEP_SLOTS));
         let config = self.config;
@@ -34,9 +41,11 @@ impl Market {
         let last_update_slot = self.last_update_slot;
         // A live mint pair supplies current admission fees. Other instructions
         // use a bound that remains valid even if a mutable fee changes.
-        let bound_haircuts = self.oracle.runtime.ramp_fee_haircuts;
-        let [base_bps, quote_bps] = bound_haircuts.unwrap_or(ramp.collateral_fee_haircut_bps);
-        let mut refused_at_fallback_haircut = false;
+        let [base_bps, quote_bps] = self
+            .oracle
+            .runtime
+            .ramp_fee_haircuts
+            .unwrap_or(ramp.collateral_fee_haircut_bps);
         let attempt: Result<ConcentratedCurveParameters> = (|| {
             self.assert_parameter_execution_utilization()?;
             let funded_before = self.funded_reserve_value()?;
@@ -51,12 +60,10 @@ impl Market {
                 self.funded_reserve_value()? >= funded_before,
                 ErrorCode::OperatorPolicyExceeded
             );
-            let health = self.assert_market_health_with_fees(crate::transitions::LendingCollateralFees {
+            self.assert_market_health_with_fees(crate::transitions::LendingCollateralFees {
                 base: crate::transitions::LeverageCollateralFee::from_haircut_bps(base_bps),
                 quote: crate::transitions::LeverageCollateralFee::from_haircut_bps(quote_bps),
-            });
-            refused_at_fallback_haircut = health.is_err() && bound_haircuts.is_none();
-            health?;
+            })?;
             Ok(candidate)
         })();
         let Ok(candidate) = attempt else {
@@ -72,12 +79,7 @@ impl Market {
             self.last_update_slot = last_update_slot;
             // A later quote in this slot sees the same scheduled candidate.
             // Do not repeat its full guard work inside a composed operation.
-            // A health refusal at the fallback haircut leaves the slot to an
-            // operation with the live mint fees, or ramps would advance only
-            // in slots a swap opens (Nemesis R2-AMM-04).
-            if !refused_at_fallback_haircut {
-                self.amm.concentration_ramp.last_attempt_slot = slot;
-            }
+            self.amm.concentration_ramp.last_attempt_slot = slot;
             return Ok(false);
         };
         let applied = &mut self.amm.concentration_ramp;
