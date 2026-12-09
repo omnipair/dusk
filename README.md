@@ -362,7 +362,9 @@ on it.
 A recipient with a nonzero share of the payment cannot bid on its lane, since
 part or all of its payment would go to itself. Revenue recipients cannot be the
 default key: it can never sign a token transfer, so fees sent there would be
-locked. A staking vault with a zero share may stay unset.
+locked. A staking vault with a zero share may stay unset; settlement then
+accepts any token account of the accepted mint, such as the treasury's, as
+`staking_vault_payment_account`, since it receives nothing (Nemesis R2-REV-04).
 
 ## Integrator Notes
 

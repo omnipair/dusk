@@ -23,10 +23,9 @@ use crate::{
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
 pub struct EmergencyLiquidationArgs {
     pub debt_asset: u8,
-    /// Collateral the caller priced. A partial sale debits exactly this
-    /// amount, which may be at most half the live collateral
-    /// (`LIQUIDATION_CLOSE_FACTOR_BPS`); a full sale debits all live collateral,
-    /// which must be at least this amount.
+    /// Collateral the caller priced: a floor on the live collateral, all of
+    /// which the write-off debits. Emergency settlement writes off an
+    /// EMA-insolvent position whole, so `full` must be true.
     pub collateral_debit: u64,
     pub full: bool,
     pub min_reward_credit: u64,

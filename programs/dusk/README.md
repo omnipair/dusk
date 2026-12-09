@@ -98,7 +98,10 @@ token, or futarchy policy.
 
 Operator changes use `announce_operator_change`,
 `execute_operator_change`, and `resolve_operator_change`. Every bundle waits
-the maximum junior-exit notice plus one protocol day. Only one bundle is
+the maximum junior-exit notice plus one protocol day. That margin does not grow
+while a junior conversion restriction blocks exits, so a bundle can execute
+while a holder who requested to leave in time still cannot convert; junior
+trusts governance here as under REV-04 (accepted, Nemesis R2-REV-06). Only one bundle is
 current; replacement restarts the complete notice, and permissionless execution
 checks the immutable intent, operator epoch, parameter-family revisions,
 execution window, market health, and public borrowing utilization below 80% on both sides.
@@ -277,7 +280,7 @@ LP can exit in full. The swap account layout still counts its receipts.
 
 Public borrowing on each side draws on a 24-hour leaky bucket sized by `max_daily_borrow_bps`. Principal repaid through the public repay path frees capacity again, so borrowing and repaying in the same slot cannot exhaust the limit for other borrowers. Internal hLP funding and isolated leverage do not use the bucket.
 
-Withdrawing collateral from a position with debt may lower market health, but it cannot take market health from at or above `borrow_market_health_floor_bps` to below it. A withdrawal while the market is already below the floor is not blocked by this rule; the position's own health checks still apply. Positions without debt withdraw freely. The crossing test prices collateral at the symmetric EMA, not the directional EMA that the current price caps, so a same-slot sale cannot read the market below the floor and switch the rule off (Nemesis LEND-02). The symmetric EMA lags a real drop; until it catches up, the rule judges the crossing at the higher price. In a wiped market, risk is frozen at its last observation, so a position that owes either asset cannot withdraw any collateral, even collateral that backs none of its debt; it repays first, which a wiped market still allows (Nemesis LEND-03).
+Withdrawing collateral from a position with debt may lower market health, but it cannot take market health from at or above `borrow_market_health_floor_bps` to below it. A withdrawal while the market is already below the floor is not blocked by this rule; the position's own health checks still apply. Positions without debt withdraw freely. The crossing test prices collateral at the symmetric EMA, not the directional EMA that the current price caps, so a same-slot sale cannot read the market below the floor and switch the rule off (Nemesis LEND-02). The contribution cap reads the same symmetric EMA, so the push cannot raise the counted collateral either (Nemesis R2-LEND-02). The symmetric EMA lags a real drop; until it catches up, the rule judges the crossing at the higher price. In a wiped market, risk is frozen at its last observation, so a position that owes either asset cannot withdraw any collateral, even collateral that backs none of its debt; it repays first, which a wiped market still allows (Nemesis LEND-03).
 
 Each borrow position stores a liquidation CF per debt asset. It is size-aware: it grows with the position's own collateral and shrinks as other borrowers' debt crowds the pessimistic curve. `borrow` and `withdraw_collateral` re-issue it for the collateral that remains; `deposit_collateral`, `repay` and every third-party action leave it unchanged. A withdrawal, even of one atom, can therefore lower the stored CF when other borrowers have added debt since it was issued, and the owner bounds that with `min_liquidation_cf_bps`. Collateral deposited and withdrawn again therefore cannot leave a higher CF behind (DUSK-026). A partial liquidation keeps the stored CF, since the position is already past its liquidation line and pays the liquidation fee; a full liquidation clears it.
 
@@ -308,15 +311,22 @@ swap-fee share alone and does not rise with liquidation fees, while the
 protocol's revenue does.
 
 **Accepted: junior trusts governance over its fee share (Nemesis REV-04).** The
-futarchy authority can raise the protocol's swap and interest shares, up to
-100%, and change the protocol-auction split in one transaction, effective at
-once. Junior holders are locked by the ten-day exit notice, so a cut to their
-share lands while they cannot leave. No notice period applies to these changes;
-junior holders rely on governance not to cut their share without warning.
+futarchy authority can raise the protocol's swap share, up to 100%, and change
+the protocol-auction split in one transaction, effective at once. Junior holders
+are locked by the ten-day exit notice, so a cut to their swap-fee share lands
+while they cannot leave. No notice period applies to these changes; junior
+holders rely on governance not to cut their share without warning.
+
+The protocol's interest setting is not a share of LP interest. It is an
+additive markup on the borrow rate: at its 100% maximum it doubles what every
+borrower and every hLP funding debt pays, at once and without notice, while LP
+and junior interest are unchanged. Each market adopts a new markup the next time
+its interest accrues and closes the interval before it at the old markup
+(Nemesis R2-REV-03).
 
 Market health is, per debt side, the pessimistic liquidation value of all borrower collateral divided by that side's debt. Borrowing and hLP deposits, which add debt, need health at or above `borrow_market_health_floor_bps`; a collateral withdrawal against debt cannot take it from at or above the floor to below it, judged at the symmetric EMA (see "Borrowing Limits").
 
-Each position counts collateral worth at most `global_health_contribution_cap_bps` (150% by default) of its debt, priced at the pessimistic collateral price when the position was last written. The position records the collateral it counts and that collateral's value in the debt token. A side counts the least of three amounts: the collateral its positions recorded; the collateral their recorded value buys at today's price; and the cap applied to today's total debt. After the collateral appreciates, a position capped at a lower price is worth only its cap. Other positions' unused room under their caps cannot absorb the excess (DUSK-027). The costs:
+Each position counts collateral worth at most `global_health_contribution_cap_bps` (150% by default) of its debt, priced at the symmetric EMA when the position was last written. The position records the collateral it counts and that collateral's value in the debt token. A side counts the least of three amounts: the collateral its positions recorded; the collateral their recorded value buys at today's symmetric EMA; and the cap applied to today's total debt. After the collateral appreciates, a position capped at a lower price is worth only its cap. Other positions' unused room under their caps cannot absorb the excess (DUSK-027). The costs:
 
 - After a rise, a position recorded under its cap counts at its old value until it is next written: borrow, repay, collateral deposit or withdrawal, or liquidation. This only makes new debt stricter.
 - If positions were written at prices both above and below today's, the side can count up to the cap on today's total debt, as it did before the recorded value existed, but never more.
@@ -335,6 +345,7 @@ The risk is priced and carried, not removed:
 - Under the floor no new debt enters: `borrow` and hLP deposits refuse until health recovers. Liquidation is unaffected.
 - New debt is underwritten on a one-way admission depth (`Risk::admission_curve_depth_nad`). It falls at once when depth leaves and recovers toward observed depth with the longer of the depth EMA's half-life and one hour (`ADMISSION_DEPTH_MIN_RECOVERY_HALF_LIFE_MS`). Liquidity added and removed around a borrow or collateral withdrawal in one transaction does not raise the depth that operation sees. Liquidity held for a few minutes buys back only a few percent of the gap (about 4.5% after four minutes). Depth that stays for hours is real liquidity, and its later exit is the LP-exit risk this section describes. Without it, removing the exit gate would let a borrower restore an exiting LP's depth for one transaction and borrow against it (audit F1); recovering at the one-minute depth EMA instead would let liquidity held for one minute restore most of that capacity (re-audit M-1). The cost: a large LP's remove-and-re-add lowers borrowing capacity for about an hour, and new LP depth takes about an hour to count toward borrowing. Both only make new debt stricter.
 - `remove_liquidity` emits `MarketHealthUpdated`, so monitors see the health an exit leaves behind.
+- `MarketHealthUpdated`, `preview_market`'s `health` and its `required_*` and `counted_*` amounts value collateral before any Token-2022 transfer-fee haircut. Borrow admission and hLP deposits apply that haircut, so for a fee-bearing mint they read health lower than these fields show (Nemesis R2-LEND-05).
 
 After the `MIN_LIQUIDITY` reset, risk restarts with no observation, so the first deposit's depth is admitted at once, without the admission depth's one-hour recovery (Nemesis LEND-04). Accepted: no earlier depth exists to protect, and the pool then holds only that deposit and the minimum liquidity.
 
@@ -370,16 +381,18 @@ Owners can approve a position-scoped `LeverageDelegation` PDA for a delegate pro
 
 ## Liquidation close factor
 
-Borrowing and leverage positions are liquidated in partials of at most half, and closed in full only when half cannot help. There is no recovery target and no proof over fill sizes ([details](../../docs/LIQUIDATION_CLOSE_FACTOR.md)).
+Solvent borrowing and leverage positions are liquidated through flash routes in partials of at most half, and closed in full only when half cannot help. A position insolvent at the EMA price can also be written off through emergency settlement. There is no recovery target and no proof over fill sizes ([details](../../docs/LIQUIDATION_CLOSE_FACTOR.md)).
 
 - **Flash.** A partial burns at most `LIQUIDATION_CLOSE_FACTOR_BPS` (50%) of the position's debt shares; a larger `max_repayment` is clamped. It executes at the ramp discount and must improve health. A full close needs EMA insolvency, or that this half-debt partial cannot improve health.
-- **Emergency** (EMA equity at or below 70% of maintenance). A partial sells at most half the collateral; more is rejected. A full sale needs EMA insolvency, or that the half sale, quoted on the EMA reference curve as it would execute, cannot improve health.
+- **Emergency write-off** (EMA-insolvent positions only). It settles the whole position by selling its collateral into the pool on the EMA reference curve; a partial is rejected. It needs no outside liquidity, so bad debt always has a path, and anyone can call it for the caller reward. Junior absorbs first only what the collateral leaves unpaid at the EMA price, plus that reward; the rest of the write-off, the reference curve's impact, is matched by the collateral the pool takes in and is shared by every LP (Nemesis R2-LEV-01).
 
 "Improves health" means debt per unit of collateral value falls, with maintenance held at the starting rate: the drop in a leverage position's tiered rate as its collateral shrinks does not count (Nemesis CF-01). A flash fill improves health only while equity exceeds about (3% + discount) / 1.03 of collateral value: 4.78% at 7% maintenance. Below that line every partial would lower health, so the full close opens; liquidation is never blocked.
 
 `preview_borrow_position` reports, per debt side, `max_repay_amount`: the repayment of the flash liquidation the position allows now, the full close's when one is allowed and the close-factor partial's otherwise, and zero when it cannot be liquidated. It used to report the legacy lending rule, which the program no longer executes (Nemesis CF-05).
 
-**Accepted: over-liquidation for bounded compute (Nemesis LEV-01).** The recovery-target proofs this replaces cost up to 1.37M CU on a $1M position and refused valid fills at their step cap (LEV-01). The owner carries the cost of the simpler rule: a fill just under maintenance takes half the debt where less would do, a run of partials just above the 4.78% line takes most of the position, and on positions of a few dozen atoms rounding can open a full close while a slightly smaller partial would still help. The emergency full sale is judged by the half sale, so on a thin reference curve a smaller, lower-impact sale could have helped where the full sale is allowed.
+**Accepted: over-liquidation for bounded compute (Nemesis LEV-01).** The recovery-target proofs this replaces cost up to 1.37M CU on a $1M position and refused valid fills at their step cap (LEV-01). The owner carries the cost of the simpler rule: a fill just under maintenance takes half the debt where less would do, a run of partials just above the 4.78% line takes most of the position, and on positions of a few dozen atoms rounding can open a full close while a slightly smaller partial would still help.
+
+**Accepted: keeper discount on thin equity (Nemesis R2-LEV-02).** A flash full close pays the EMA value less the ramp discount. Below about 3% equity at 7% maintenance the discount exceeds the equity, so junior pays the gap on a still-solvent position, at most 4.5% of its value. This is a deliberate trade-off for fast liquidation, not a vulnerability: the discount keeps keepers acting quickly in volatile markets.
 
 ### Emergency settlement depth
 
@@ -539,7 +552,7 @@ different.
 - Referral binding never changes requested principal, debt, interest, health, or liquidation terms; accruals are carved only from realized protocol interest revenue.
 - Referral-interest claims are bounded by realized protocol revenue and pay only the partner's current designated recipient.
 - Risk books update EMA values from cached pre-transition observations and store current observations for the next refresh.
-- Atomic flash liquidation has no auction wait. A fixed net payment releases collateral for a caller-chosen route, with partial fills capped by the close factor and a bounded incentive. At critical EMA health, the internal emergency path sells at most half the collateral per call and closes the position only under the close-factor rule (see "Liquidation close factor"). Full closures use junior-first principal-loss allocation and charge senior for the remainder; unpaid interest is canceled.
+- Atomic flash liquidation has no auction wait. A fixed net payment releases collateral for a caller-chosen route, with partial fills capped by the close factor and a bounded incentive. At EMA insolvency, the internal emergency path writes the position off whole without outside liquidity, and junior absorbs first only its shortfall at the EMA price (Nemesis R2-LEV-01). Other full closures use junior-first principal-loss allocation and charge senior for the remainder; unpaid interest is canceled.
 
 ## Verification
 

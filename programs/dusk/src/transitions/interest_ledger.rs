@@ -374,7 +374,12 @@ impl Market {
             if combined == 0 {
                 [0, 0]
             } else {
-                // A junior loss can leave nominal vault shares above the eligible senior denominator.
+                // Vault shares never exceed the senior supply: a junior loss
+                // burns junior and total supply alike, and the supply identity
+                // keeps vault shares under senior supply less MIN_LIQUIDITY.
+                // The min is a defensive bound only; were it ever to bind,
+                // the ordinary-supply subtraction below would revert with
+                // BrokenInvariant (Nemesis R2-REV-05).
                 let vault_amount = split_with_fraction(
                     senior,
                     combined.min(senior_supply),

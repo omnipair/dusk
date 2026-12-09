@@ -591,3 +591,48 @@ fn frozen_hlp_cohort_keeps_earning_swap_fees() {
     market.checkpoint_hlp_yield_from_srlp(MarketAsset::Base).unwrap();
     assert!(market.base_hlp_vault.base_swap_fee_growth_index_q64 > before);
 }
+
+/// Nemesis R2-LEND-03: a wiped market's capacity previews quote what
+/// execution allows: no new credit, and no withdrawal while the position owes
+/// either asset. A debt-free position still withdraws everything.
+#[test]
+fn wiped_market_capacity_previews_match_execution() {
+    let (mut market, b, _) = wiped_market();
+    let slot = 3;
+    market.update_at_slot(slot).unwrap();
+    let fee = LeverageCollateralFee::default();
+    let withdraw = market
+        .position_capacity_quote(&b, MarketAsset::Base, Some(0), false, slot, fee)
+        .unwrap();
+    assert_eq!(withdraw.max_withdraw_amount, Some(0));
+    assert!(market
+        .clone()
+        .withdraw_collateral(&mut b.clone(), MarketAsset::Base, 1, 0)
+        .is_err());
+
+    let new_position = market
+        .borrow_capacity_quote(MarketAsset::Quote, 1_000 * UNIT, fee, None, slot)
+        .unwrap();
+    assert_eq!(new_position.max_debt, 0);
+    let mut fresh = BorrowPosition::default();
+    fresh.clear_liquidation_auction();
+    market
+        .deposit_collateral(&mut fresh, MarketAsset::Quote, 1_000 * UNIT)
+        .unwrap();
+    let borrow = market
+        .position_capacity_quote(&fresh, MarketAsset::Quote, None, true, slot, fee)
+        .unwrap();
+    assert_eq!(borrow.max_borrow_amount, Some(0));
+    assert!(!market
+        .position_capacity_quote(&fresh, MarketAsset::Quote, Some(1), true, slot, fee)
+        .unwrap()
+        .borrow_allowed);
+    assert!(market
+        .clone()
+        .borrow(&mut fresh.clone(), MarketAsset::Base, 1, 0, slot)
+        .is_err());
+    let debt_free = market
+        .position_capacity_quote(&fresh, MarketAsset::Quote, Some(0), false, slot, fee)
+        .unwrap();
+    assert_eq!(debt_free.max_withdraw_amount, Some(1_000 * UNIT));
+}

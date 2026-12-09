@@ -13933,7 +13933,7 @@ export type Dusk = {
           {
             "name": "globalHealthBaseValueForQuoteDebtNad",
             "docs": [
-              "Debt-token value, in debt nad at the pessimistic collateral price when",
+              "Debt-token value, in debt nad at the symmetric EMA price when",
               "it was recorded, of the contribution beside it. Global health counts",
               "a side's contributions at no more than their value at today's price,",
               "so a contribution capped at a lower price cannot grow past its cap",
@@ -15159,10 +15159,9 @@ export type Dusk = {
           {
             "name": "collateralDebit",
             "docs": [
-              "Collateral the caller priced. A partial sale debits exactly this",
-              "amount, which may be at most half the live collateral",
-              "(`LIQUIDATION_CLOSE_FACTOR_BPS`); a full sale debits all live collateral,",
-              "which must be at least this amount."
+              "Collateral the caller priced: a floor on the live collateral, all of",
+              "which the write-off debits. Emergency settlement writes off an",
+              "EMA-insolvent position whole, so `full` must be true."
             ],
             "type": "u64"
           },
@@ -19302,7 +19301,7 @@ export type Dusk = {
               "Quote collateral, at the market amount scale, that health counts for",
               "base borrow debt: the recorded contribution after the read-time caps",
               "(DUSK-027), the numerator of `base_debt_health_bps`. 0 with no base",
-              "borrow debt, and not measured (0) where required is `u128::MAX`."
+              "borrow debt, and not measured (0) where required is `u128::MAX`. Before transfer-fee haircuts."
             ],
             "type": "u128"
           },

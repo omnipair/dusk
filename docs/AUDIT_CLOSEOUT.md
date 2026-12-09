@@ -45,8 +45,8 @@ Later decisions supersede earlier proposals in the conversation.
 | Predictable entry terms | Stored bands/requirements do not passively change with unrelated activity; new risk rechecks them. Price, interest and the position's own size still affect health. |
 | Position actions | Debt-asset opening/add-to funding; increase size, decrease size, repay debt as increase margin, proportional remove-from-position; lower leverage/1x; no standalone margin withdrawal. SDK sizing, builders and previews exist. UI zaps remain separate work. |
 | Borrowing/leverage liquidation | Symmetric linear EMA eligibility; atomic begin/payment/settle; owner account safety; position locks and fresh shared accounting. Arbitrary external route or buyer funds; internal Dusk payment adapter. [Contract](FLASH_LIQUIDATION_CONTRACT.md). |
-| Partial/full permission | Superseded 2026-12-08 by the [close factor](LIQUIDATION_CLOSE_FACTOR.md): partials take at most half at the ramp discount and must improve health; full close at EMA insolvency or when the half cannot improve health. No minimum remaining debt or launch-time dust setting. Emergency at 70% MM. |
-| Incentives | Ordinary ceiling 0.5%→5% over 2 minutes; health can accelerate it. Emergency 0.3%→1%; bounded even when insolvent. No mandatory time unlock or fixed insurance cleanup bonus. |
+| Partial/full permission | Superseded 2026-12-08 by the [close factor](LIQUIDATION_CLOSE_FACTOR.md): partials take at most half at the ramp discount and must improve health; full close at EMA insolvency or when the half cannot improve health. No minimum remaining debt or launch-time dust setting. Emergency settlement writes off EMA-insolvent positions only, whole (Nemesis R2-LEV-01, 2026-12-09). |
+| Incentives | Ordinary ceiling 0.5%→5% over 2 minutes; health can accelerate it. Emergency write-off reward 1% (it opens only at insolvency). No mandatory time unlock or fixed insurance cleanup bonus. |
 | Fees/insurance/losses | 1% solvent charge on net debt repaid: 0.2% protocol and 0.8% insurance/LP, with target taper. Principal-first recovery; 75% principal-loss coverage bounded by a 50%-per-nominal-day fund budget; unpaid interest canceled; uncovered principal socialized. hLP target allowance retained. |
 | Internal emergency settlement | EMA price and the depth EMA capped at live depth (Nemesis LEND-01, 2026-12-09) with configured concentration/full fees; real collateral and hLP accounting; cash-funded payouts. Depth withdrawal alone does not change healthy EMA eligibility. [Current economic evidence](calibration/EMA_SETTLEMENT_CLOSEOUT.md). |
 | LP governance delegation | Reusable market balance, one delegate, creation/support rights, partial support withdrawal before queue for direct/delegated support, owner principal/yield control and revocation. Queued support remains locked. Governance Nemesis review and CI correction completed. |
@@ -89,6 +89,35 @@ The surviving economic concern is documented under #287652, closed after the
 2026-10-17 risk acceptance; the scoped review's evidence is unchanged. The [tracked review report](audit/EMA_NEMESIS_CLOSEOUT.md) includes the dependency
 map, rejected hypotheses and convergence result. Local logs remain in
 `.audit/findings/pr45-closeout-20261016/`.
+
+## Nemesis round 2 on #120 (2026-12-09)
+
+A second blind Nemesis audit of the consolidated branch at `56e9db6e` found no
+Critical or High finding. Resolved:
+
+| ID | Severity | Resolution |
+| --- | --- | --- |
+| R2-LEND-01 | Medium | Health contributions record their value at the symmetric EMA, so a third-party write at a same-slot pushed price cannot depress a record. |
+| R2-LEND-02 | Low | The read-time contribution cap uses the same symmetric EMA, so a same-slot push cannot move the withdrawal floor. |
+| R2-LEND-03 | Low | Capacity previews in a wiped market quote no new credit and no withdrawal for a position that owes either asset, as execution enforces. |
+| R2-LEND-04 | Low | The hLP deposit-capacity preview reports `NoFundingCapacity` while market health is under the floor. |
+| R2-LEND-05 | Info | Documented: preview and event health amounts exclude the transfer-fee haircut admission applies. |
+| R2-AMM-03 | Info | Documented: against a leader holding consecutive slots, the AMM-02 rule relies on dynamic fees. |
+| R2-AMM-04 | Info | With a mutable-fee mint, only instructions that bind the live mint fees attempt a ramp step; others skip without spending the slot. |
+| R2-AMM-05 | Info | A decided slot no longer clears an older pending controller target. |
+| R2-REV-03 | Info | REV-04 text corrected: the interest setting is an additive borrow-rate markup, not a cut to junior interest. |
+| R2-REV-04 | Info | At a zero staking share, settlement accepts any accepted-mint account as the staking payment account. |
+| R2-REV-05 | Info | Misleading vault-share bound comment corrected; no behaviour change. |
+| R2-LEV-01 | Medium | Decided with the user: emergency settlement writes off EMA-insolvent positions only, whole, and junior absorbs first only the shortfall at the EMA price; the impact part is shared pro rata ([decision](LIQUIDATION_DECISIONS.md#2026-12-09-emergency-settlement-writes-off-insolvent-positions-only-nemesis-r2-lev-01)). |
+| R2-LEV-03 | Low | Closed by R2-LEV-01: emergency settlement has no partials, so same-slot partials cannot reset the reference impact. |
+| R2-AMM-01 | Low | Accepted with the user and documented (CONCENTRATION.md): after the last LP exits, the first swap can take the bucket; no holder loses it. |
+| R2-AMM-02 | Low | Accepted with the user and documented: a one-sided bucket release lets arbitrage take 0.1–4.4% of it. |
+| R2-REV-02 | Low | Accepted with the user and documented (CREDIT_LOSS_WATERFALL.md): a quiet-market block can let an exit window lapse; the holder can request again. |
+| R2-REV-06 | Info | Accepted with the user and documented: the operator-change margin does not grow during a junior block (REV-04 trust). |
+| R2-REV-01 | Low | Design assumption, documented in AGENTS.md and CREDIT_LOSS_WATERFALL.md: junior is first-loss only until its exit notice ends, so a holder with an open window can convert before a pending write-off. |
+| R2-LEV-02 | Low | Trade-off for fast liquidation, documented in AGENTS.md and LIQUIDATION_CLOSE_FACTOR.md: below about 3% equity the keeper discount exceeds equity and junior pays the gap, at most 4.5% of the position. |
+
+Every round-2 finding is now fixed or accepted with the user.
 
 ## Validation
 

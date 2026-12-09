@@ -1338,6 +1338,12 @@ fn preview_hlp_funding_limit(
         return Ok((status, 0, 0));
     }
     market.observe_current_risk(clock.slot)?;
+    // Entry must leave market health at the floor. A same-slot deposit
+    // cannot raise the admission depth, so a market already under the floor
+    // admits no deposit (Nemesis R2-LEND-04).
+    if market.assert_market_health_snapshot(&market.market_health()?).is_err() {
+        return Ok((HlpDepositStatus::NoFundingCapacity, 0, 0));
+    }
     // Entry borrows against LP principal. Paid funding and credited
     // interest sit in the live reserve outside it.
     let target_reserve = u128::from(market.curve_reserve(target)?);

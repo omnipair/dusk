@@ -40,6 +40,23 @@ A queued request also cannot convert while an hLP loss is pending: during
 an open flash recovery, while an hLP vault is frozen with outstanding
 funding debt, or while a vault's EMA collateral no longer covers its debt
 (the terminal close would accept it). The market records restricted time using the committed symmetric prices and vault balances at accounting checkpoints and at the end of settlement. The ticket cannot open before its wall-clock notice ends. Recorded restrictions extend its expiry, including restrictions observed during notice.
+`ConvertExit` itself checks the block at the current slot's EMA and oracle, so
+in a quiet market it can refuse while nothing has recorded a restriction, and
+the window keeps running. Any instruction that commits the current prices (a
+swap, for example) records it. Accepted (Nemesis R2-REV-02): the holder can cancel
+and request again.
+
+**Design assumption, not a vulnerability (Nemesis R2-REV-01).** Pending
+borrower or leverage bad debt does not block conversion. A holder whose exit
+window is open can convert to senior before an insolvent position is written
+off, and its share of that loss falls on the remaining junior holders. Example:
+junior holds 1,000 across ten holders of 100 and 200 of bad debt awaits its
+write-off; a holder who converts first keeps 100, and the other nine lose about
+22.2 each instead of 20. This is intended: junior capital is first-loss only
+until its exit notice ends, and after conversion it is senior. The emergency
+write-off needs no outside liquidity and opens as soon as a position is
+insolvent at the EMA price, so the gap is short, and only holders whose two-day
+window is open can use it. Do not report it as a finding.
 
 Queued requests of a fully wiped generation are not converted. Their receipts
 stay in supply until `initialize_junior` archives the generation, and

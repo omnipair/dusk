@@ -212,7 +212,7 @@ fn cmp_v1_inventory(
         principal_removed: a.principal,
         debt_reduced: a.debt,
         repayment: a.debt,
-
+        junior_loss_cap: None,
     };
     // Hypothetical inventory exchange: cancel receivable, receive collateral.
     // Native ledger kernel ensures no fictional debt-token cash is introduced.
@@ -503,7 +503,7 @@ fn cmp_current_candidate(
                         principal_removed: allocation.principal,
                         debt_reduced: allocation.debt,
                         repayment: repaid,
-
+                        junior_loss_cap: None,
                     };
                     if swap.bind_liquidation(&trial, policy).is_err() {
                         continue;

@@ -11,18 +11,16 @@ export const LIQUIDATION_POLICY = Object.freeze({
   minimumDiscountBps: 50,
   maximumDiscountBps: 500,
   maximumEmergencyRewardBps: 100,
-  emergencyMaintenanceFractionBps: 7_000,
-  /** Most of a position one partial may take: debt shares for a flash
-   * partial, collateral for an emergency partial. */
+  /** Most of a position one flash partial may take, in debt shares. */
   closeFactorBps: 5_000,
   solventFeeBps: 300,
 });
 
 /** The program's close-factor cap: `closeFactorBps` of `amount`, rounded
  * down, and never all of it. Pass a position's debt shares for the largest
- * flash partial burn, or its collateral for the largest emergency partial
- * sale. A larger flash `maxRepayment` is clamped to the cap; a larger
- * emergency `collateralDebit` is rejected with `LiquidationRepayTooLarge`.
+ * flash partial burn; a larger flash `maxRepayment` is clamped to the cap.
+ * Emergency settlement has no partials: it writes off an EMA-insolvent
+ * position whole.
  */
 export function liquidationCloseFactorCap(amount: bigint): bigint {
   if (typeof amount !== "bigint" || amount < 0n) throw new RangeError("amount must be a non-negative bigint");
@@ -55,7 +53,8 @@ export function liquidationHealth(input: LiquidationHealthInput) {
   const equity = value - input.debt;
   const required = value * BigInt(input.maintenanceBps);
   const eligible = input.debt > 0n && (equity <= 0n || equity * BPS <= required);
-  const emergencyAllowed = input.debt > 0n && (equity <= 0n || equity * BPS * 100n <= required * 70n);
+  // Emergency settlement writes off EMA-insolvent positions only (3.1.4).
+  const emergencyAllowed = input.debt > 0n && equity <= 0n;
   const distressProgressBps = input.debt === 0n ? 0n : equity <= 0n ? BPS : max(0n, required - equity * BPS) * BPS / required;
   return { eligible, emergencyAllowed, referenceInsolvent: input.debt > 0n && equity <= 0n, distressProgressBps: Number(distressProgressBps), equityAtoms: equity, equityBps: value === 0n ? null : Number(equity * BPS / value) };
 }

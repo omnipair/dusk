@@ -224,7 +224,8 @@ instruction defaults to the current market's hLP accounts (none while no hLP is
 active). If the route changes active hLP accounts, pass the complete final-state
 account list through `settleRemainingAccounts`.
 
-`previewEmergency()` and `buildEmergency()` accept `collateralDebit` and `full`.
+`previewEmergency()` and `buildEmergency()` accept `collateralDebit` and `full`
+(default `true`).
 
 Emergency internal settlement uses **symmetric EMA price and the depth EMA capped
 at the live depth** (since 3.1.2, Nemesis LEND-01), with the market's
@@ -246,32 +247,34 @@ depth only caps the depth EMA.
 Use a fresh preview and simulate the complete transaction. The returned reference
 is not a lock; the builder's minimum-output/reward arguments still apply.
 
-They enforce the emergency EMA-health gate (equity at or below 70% of MM).
-An emergency partial sells at most half the position's collateral
-(`liquidationCloseFactorCap(collateral)`; more rejects with
-`LiquidationRepayTooLarge`) and must improve health after the swap fees, the
-caller reward and the 3% charge. A full reference-priced settlement needs
-nonpositive EMA equity, or that selling half the collateral, priced exactly as
-that partial would execute, cannot improve health. A useful flash partial does
-not veto this fallback. There is no configurable minimum remaining debt.
+Since 3.1.4 (Nemesis R2-LEV-01) emergency settlement is the write-off path for
+bad debt: it opens only when the position is insolvent at the EMA price
+(collateral value at most the debt) and settles the whole position; a partial
+(`full: false`) is rejected with `InvalidArgument`, a solvent position with
+`PositionNotLiquidatable`. It needs no outside liquidity, and anyone can call it
+for the caller reward. Junior absorbs first only what the collateral leaves
+unpaid at the EMA price, with that reward; the rest of the write-off, the
+reference curve's impact, is matched by the collateral the pool takes in and is
+shared by every LP. Solvent positions liquidate through flash routes only.
 
 ### Close factor (keepers)
 
-Liquidation runs in partials of at most half, and closes in full only when a
-half cannot help. There is no recovery target and no proof over fill sizes.
+Flash liquidation runs in partials of at most half, and closes in full only
+when a half cannot help. There is no recovery target and no proof over fill
+sizes.
 
 | Path | Partial | Full close allowed when |
 |---|---|---|
 | Flash | burns at most half the debt shares; a larger `maxRepayment` is clamped | EMA-insolvent, or the half-debt partial at the ramp discount cannot improve health |
-| Emergency (EMA ≤ 70% of MM) | sells at most half the collateral; more is rejected | EMA-insolvent, or the half-collateral sale cannot improve health |
+| Emergency write-off (EMA-insolvent) | none | always, whole position |
 
 Keeper loop for one position:
 
 1. `preview({ maxRepayment: U64_MAX, full: false })` quotes the largest flash partial.
 2. If it rejects for any reason (`LiquidationDoesNotImproveHealth`, or
    `LiquidationRepayTooLarge` on a one-share position), `preview({ full: true })`
-   quotes the full close. On the emergency path, fall back to `full: true` after
-   any refused partial too.
+   quotes the full close. If no flash route can pay for an EMA-insolvent
+   position, `buildEmergency()` writes it off.
 3. Execute, then read health again: one partial may leave the position still
    liquidatable but healthier, so repeat until `previewHealth` is no longer eligible.
 

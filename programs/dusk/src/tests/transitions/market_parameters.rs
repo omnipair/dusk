@@ -1720,6 +1720,42 @@ fn concentration_ramp_held_back_by_a_guard_resumes_in_bounded_steps() {
     assert_eq!(market.config.amm.peak_amplification_nad, 4 * NAD);
 }
 
+/// Nemesis R2-AMM-04: an instruction without the live mint fees checks the
+/// ramp's market health at the stored fallback haircut. A refusal there no
+/// longer spends the slot's attempt, so a swap later in the same slot, which
+/// binds the live fees, still advances the ramp.
+#[test]
+fn a_fallback_haircut_refusal_leaves_the_ramp_slot_open() {
+    let mut market = controller_market(1_000_000, 1_000_000);
+    market.finalize_amm_transition_and_observe_risk(1).unwrap();
+    market
+        .execute_parameter_updates(
+            &[MarketParameterUpdate::Concentration {
+                peak_amplification_nad: 4 * NAD,
+                core_half_width_bps: 100,
+                fade_width_bps: 400,
+                ramp_duration_slots: MIN_CONCENTRATION_RAMP_SLOTS,
+            }],
+            2,
+        )
+        .unwrap();
+    market.amm.concentration_ramp.collateral_fee_haircut_bps = [10_000; 2];
+    // Quote debt amply backed by base collateral at no haircut.
+    market.debt.fixed_quote_shares = 100_000;
+    market.debt.fixed_quote_principal = 100_000;
+    market.quote_side.reserves.cash_reserve -= 100_000;
+    market.set_global_health_contribution_at_current_price(MarketAsset::Quote, 150_000);
+    market.config.borrow_market_health_floor_bps = 10_000;
+    let slot = 2 + MAX_CONCENTRATION_RAMP_STEP_SLOTS;
+
+    market.oracle.runtime.ramp_fee_haircuts = None;
+    assert!(!market.advance_concentration_ramp(slot).unwrap());
+    assert!(market.amm.concentration_ramp.last_attempt_slot < slot);
+    market.oracle.runtime.ramp_fee_haircuts = Some([0, 0]);
+    assert!(market.advance_concentration_ramp(slot).unwrap());
+    assert_eq!(market.amm.concentration_ramp.last_attempt_slot, slot);
+}
+
 #[test]
 fn concentration_requires_the_minimum_base_fee() {
     let mut market = invariant_market(1_000_000, 1_000_000);

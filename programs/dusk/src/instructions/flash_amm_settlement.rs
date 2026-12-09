@@ -131,6 +131,7 @@ pub(super) fn settle_with_amm<'info>(
         principal_removed: allocation.principal,
         debt_reduced: allocation.debt,
         repayment,
+        junior_loss_cap: None,
     };
     swap.bind_liquidation(&a.market, policy)?;
     let swap_quote = swap.leverage_quote();

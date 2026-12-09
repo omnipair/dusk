@@ -20,6 +20,13 @@ impl Market {
         if !ramp.active || !self.amm.initialized || slot <= ramp.last_attempt_slot {
             return Ok(false);
         }
+        // A mutable transfer fee is stored as a full haircut, under which any
+        // debt fails the health check. Only operations that bind the live
+        // mint fees attempt such a ramp; others neither try nor spend the
+        // slot's attempt (Nemesis R2-AMM-04).
+        if self.oracle.runtime.ramp_fee_haircuts.is_none() && ramp.collateral_fee_haircut_bps.contains(&10_000) {
+            return Ok(false);
+        }
         // `last_attempt_slot >= start_slot`, so every step makes progress.
         let step_slot = slot.min(ramp.start_slot.saturating_add(MAX_CONCENTRATION_RAMP_STEP_SLOTS));
         let config = self.config;

@@ -5,6 +5,12 @@
 > results below retain their original assumptions and are not validation of
 > the current policy. See the [current junior-first waterfall](CREDIT_LOSS_WATERFALL.md).
 
+**2026-12-09 superseding policy (R2-LEV-01):** emergency settlement writes off
+positions insolvent at the EMA price only, whole, and junior absorbs first only
+the shortfall at the EMA price. The 70%-of-maintenance emergency band, emergency
+partials and the half-sale full-sale permission below are historical. See
+[the entry](#2026-12-09-emergency-settlement-writes-off-insolvent-positions-only-nemesis-r2-lev-01).
+
 **2026-12-09 superseding policy:** emergency settlement prices its reference
 curve at the depth EMA but never above the live depth, so depth that leaves
 stops counting at once (Nemesis LEND-01). The 2026-10-16 depth rule below,
@@ -813,3 +819,49 @@ Tests: `lp_withdrawal_keeps_eligibility_and_shrinks_the_settlement_reference_at_
 `liquidity_held_and_withdrawn_before_settlement_does_not_deepen_it` (the audit's
 trigger; on the old rule it paid 11,106,313 against a fair 9,648,131) and
 `a_deposit_in_the_settlement_slot_does_not_deepen_it`.
+
+## 2026-12-09: Emergency settlement writes off insolvent positions only (Nemesis R2-LEV-01)
+
+**Decided with the user on 2026-12-09.** Supersedes the 2026-10-12 emergency AMM
+recovery fallback, the 70%-of-maintenance emergency band and the 2026-12-08
+emergency partials.
+
+**Finding.** The emergency full sale opened whenever selling half the
+collateral could not improve health. On a reference curve thin relative to the
+position, the half sale's own impact refused it while smaller sales still
+helped. The full sale then booked its impact as a principal write-off that
+junior absorbs first, although the pool took in the collateral at its EMA value:
+in the audit's 3M/3M example the pool gained 76,925 at EMA marks while junior
+lost 123,075 and senior gained 200,000. A same-slot senior LP captured most of
+that transfer.
+
+**Why v1 did not have it.** v1 had one LP class. Its liquidation cancelled the
+debt and moved the seized collateral into the reserves, so every LP shared both
+pro rata; impact only sized the seizure.
+
+**Decision.**
+
+- Solvent positions liquidate through flash routes only: the keeper pays the
+  EMA value less the ramp discount and sells the collateral anywhere.
+- Emergency settlement opens only when the position is insolvent at the EMA
+  price (linear symmetric-EMA collateral value at most the debt) and settles it
+  whole. It needs no outside liquidity, so bad debt always has a path; anyone
+  can call it for the caller reward, which is 1% of the sale output at
+  insolvency. A partial is rejected.
+- Junior absorbs first only `debt + caller reward - EMA value of the credited
+  collateral` (saturating at zero). The rest of the write-off, the reference
+  curve's impact, is matched by the collateral the pool takes in and stays a pro
+  rata reserve loss shared by every LP, as in v1.
+
+**Residual risk (accepted).** A solvent position with thin equity and no
+profitable flash route waits until it is insolvent at the EMA price; the owner
+loses the remaining equity, and LPs bear only the shortfall at the EMA price
+plus the pool's later cost of selling the collateral, pro rata. A caller can
+write off a position and buy the collateral back from the pool in the same
+transaction; that profit is the shared selling cost. Keepers using emergency
+partials or the 70% band must switch to this rule when the program deploys.
+
+Tests: `emergency_write_off_books_junior_only_the_ema_shortfall` (junior loses
+27,500 with the cap, 227,500 without), `emergency_writes_off_insolvent_positions_whole_only`,
+`emergency_write_off_needs_ema_insolvency_on_both_ledgers`,
+`concentrated_emergency_write_off_opens_at_ema_insolvency`.

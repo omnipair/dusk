@@ -175,21 +175,20 @@ export class DuskLiquidations {
    * referencePriceNad is debt per collateral (1e9); referenceDepthNad is curve depth,
    * not token atoms or TVL. swapOutput is credited settlement value, not a
    * live-spot trade quote. Eligibility remains linear symmetric-EMA health.
-   * A partial sells at most half the position's collateral (more rejects with
-   * `LiquidationRepayTooLarge`) and must improve health. Full settlement needs
-   * EMA insolvency, or that the half sale, priced exactly as it would execute,
-   * cannot improve health. A useful flash partial does not block it.
+   * It writes off an EMA-insolvent position whole (`full` defaults to true;
+   * a partial is rejected). Junior absorbs first only the shortfall at the
+   * EMA price; the rest of the write-off is shared by every LP.
    */
   async previewEmergency(params: LiquidationPositionParams & { collateralDebit: IntegerLike; full?: boolean }): Promise<EmergencyLiquidationQuote> {
     const r = await this.resolve(params);
     const instruction = await this.write.instruction("previewEmergencyLiquidation", {
-      debtAsset: r.debtAsset, collateralDebit: integerBN(params.collateralDebit, "collateralDebit"), full: params.full ?? false,
+      debtAsset: r.debtAsset, collateralDebit: integerBN(params.collateralDebit, "collateralDebit"), full: params.full ?? true,
     }, { accounts: { preview: r.readAccounts, futarchyAuthority: deriveFutarchyAuthorityAddress(this.program.programId)[0] } });
     const returned = await this.get.simulateReturnData(instruction);
     return this.program.coder.types.decode("emergencyLiquidationQuote", previewReturnDataBytes(returned)) as EmergencyLiquidationQuote;
   }
 
-  /** EMA inventory liquidation: a close-factor partial or the full fallback.
+  /** EMA inventory write-off of an insolvent position, whole.
    * Uses the on-chain preview for sizing, full fees and loss allocation.
    * The program nets principal, pays only funded cash amounts, reconciles real
    * hLP balances and verifies the gates again during execution. The reference
@@ -227,7 +226,7 @@ export class DuskLiquidations {
       referralAccrual: referralPartner ? deriveReferralAccrualAddress(referralPartner, r.market, r.debtSide.assetMint, this.program.programId)[0] : null,
       tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID, debtTokenProgram };
     const instruction = await this.write.instruction("emergencyLiquidation", {
-      debtAsset: r.debtAsset, collateralDebit: integerBN(params.collateralDebit, "collateralDebit"), full: params.full ?? false,
+      debtAsset: r.debtAsset, collateralDebit: integerBN(params.collateralDebit, "collateralDebit"), full: params.full ?? true,
       minRewardCredit: integerBN(params.minRewardCredit ?? BigInt(quote.rewardCredit.toString()), "minRewardCredit"),
       minSwapOutput: integerBN(params.minSwapOutput ?? BigInt(quote.swapOutput.toString()), "minSwapOutput"),
     }, { accounts: { accounts, collateralReserveVault: r.collateralSide.reserveVault, instructions: SYSVAR_INSTRUCTIONS_PUBKEY }, remainingAccounts });

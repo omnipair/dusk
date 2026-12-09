@@ -1285,6 +1285,169 @@ fn a_same_slot_price_push_does_not_switch_off_the_withdrawal_floor() {
     }
 }
 
+
+const R2_UNIT: u64 = 1_000_000;
+
+/// A 1M/1M CPMM market at 6 decimals with one-minute EMAs and the default
+/// 150% contribution cap.
+fn r2_contribution_market() -> Market {
+    let mut market = Market::current_layout();
+    market.base_side.asset_decimals = 6;
+    market.quote_side.asset_decimals = 6;
+    market.debt.base_borrow_index_nad = NAD as u128;
+    market.debt.quote_borrow_index_nad = NAD as u128;
+    market.add_liquidity(1_000_000 * R2_UNIT, 1_000_000 * R2_UNIT).unwrap();
+    market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
+    market.config.global_health_contribution_cap_bps = 15_000;
+    market.config.ema_half_life_ms = 60_000;
+    market.config.directional_ema_half_life_ms = 60_000;
+    market.config.curve_depth_ema_half_life_ms = 60_000;
+    *market.amm = crate::state::AmmState::default();
+    market.prepare_amm_for_swap(1).unwrap();
+    market.risk.base_price_ema_nad = NAD;
+    market.risk.quote_price_ema_nad = NAD;
+    market.observe_current_risk(1).unwrap();
+    market
+}
+
+fn r2_swap(market: &mut Market, asset_in: MarketAsset, reserve_credit: u64, slot: u64) {
+    let mut prepared = SwapRequest {
+        current_slot: slot,
+        current_unix_timestamp: 0,
+        asset_in,
+        reserve_credit,
+        protocol_fee_bps: 0,
+    }
+    .prepare(market)
+    .unwrap();
+    prepared
+        .finalize_state(market, slot, 0, crate::state::ProtocolAuctionSplit::default())
+        .unwrap();
+}
+
+/// Largest base withdrawal `withdraw_collateral` accepts.
+fn r2_max_withdraw(market: &Market, position: &BorrowPosition) -> u64 {
+    let (mut low, mut high) = (0_u64, position.collateral(MarketAsset::Base));
+    while low < high {
+        let mid = low + (high - low) / 2 + 1;
+        if market
+            .clone()
+            .withdraw_collateral(&mut position.clone(), MarketAsset::Base, mid, 0)
+            .is_ok()
+        {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    low
+}
+
+/// Nemesis R2-LEND-02. After the collateral appreciated, the read-time
+/// contribution cap priced at the directional EMA, so a same-slot sale raised
+/// the counted collateral and opened a withdrawal across the floor (78,067
+/// against an honest 76,988). The cap now reads the symmetric EMA, which a
+/// same-slot sale cannot move.
+#[test]
+fn a_same_slot_push_does_not_move_the_contribution_cap() {
+    let mut market = r2_contribution_market();
+    market.config.borrow_market_health_floor_bps = 0;
+    let mut passive = BorrowPosition::default();
+    passive.clear_liquidation_auction();
+    market.deposit_collateral(&mut passive, MarketAsset::Base, 400_000 * R2_UNIT).unwrap();
+    market.borrow(&mut passive, MarketAsset::Quote, 40_000 * R2_UNIT, 0, 1).unwrap();
+    let mut position = BorrowPosition::default();
+    position.clear_liquidation_auction();
+    market.deposit_collateral(&mut position, MarketAsset::Base, 100_000 * R2_UNIT).unwrap();
+    market.side_mut(MarketAsset::Quote).daily_borrow_bucket = Default::default();
+    market.borrow(&mut position, MarketAsset::Quote, 20_000 * R2_UNIT, 0, 1).unwrap();
+    // Base appreciates about 25% and the EMAs follow over an hour.
+    r2_swap(&mut market, MarketAsset::Quote, 118_000 * R2_UNIT, 2);
+    market.update_at_slot(2).unwrap();
+    let slot = 2 + 60 * (60_000 / crate::constants::TARGET_MS_PER_SLOT);
+    market.update_at_slot(slot).unwrap();
+    let own_limit = r2_max_withdraw(&market, &position);
+    market.config.borrow_market_health_floor_bps = 14_000;
+    let honest = r2_max_withdraw(&market, &position);
+    assert!(own_limit > honest, "the floor must bind");
+    for push in [10_000, 20_000, 40_000] {
+        let mut pushed = market.clone();
+        r2_swap(&mut pushed, MarketAsset::Base, push * R2_UNIT, slot);
+        pushed.update_at_slot(slot).unwrap();
+        assert!(r2_max_withdraw(&pushed, &position) <= honest, "push {push}");
+    }
+}
+
+/// Nemesis R2-LEND-01. A third party's one-atom donation in a slot where it
+/// had pushed the price down re-recorded an under-cap position at the
+/// directional price. After the push was reversed the recorded value stayed
+/// low, so market health stayed under the floor (116.88% against 128.86%) and
+/// honest borrowing was refused. The value is now recorded at the symmetric
+/// EMA, which a same-slot sale cannot move.
+#[test]
+fn a_donation_at_a_pushed_price_does_not_lower_market_health() {
+    let mut market = r2_contribution_market();
+    market.config.borrow_market_health_floor_bps = 0;
+    // Under its cap: 75k collateral against 1.5 x 55k debt.
+    let mut victim = BorrowPosition::default();
+    victim.clear_liquidation_auction();
+    market.deposit_collateral(&mut victim, MarketAsset::Base, 75_000 * R2_UNIT).unwrap();
+    market.borrow(&mut victim, MarketAsset::Quote, 55_000 * R2_UNIT, 0, 1).unwrap();
+    let mut borrower = BorrowPosition::default();
+    borrower.clear_liquidation_auction();
+    market.deposit_collateral(&mut borrower, MarketAsset::Base, 200_000 * R2_UNIT).unwrap();
+    market.side_mut(MarketAsset::Quote).daily_borrow_bucket = Default::default();
+    market.borrow(&mut borrower, MarketAsset::Quote, 40_000 * R2_UNIT, 0, 1).unwrap();
+    market.update_at_slot(1_000).unwrap();
+    market.config.borrow_market_health_floor_bps = 12_500;
+    let floor = u64::from(market.config.borrow_market_health_floor_bps);
+    let recorded = market.debt.global_health_base_value_for_quote_debt_nad;
+
+    // One slot: sell base, donate one atom to the victim, buy the base back.
+    let slot = 1_001;
+    let mut attacked = market.clone();
+    attacked.update_at_slot(slot).unwrap();
+    let base_before = attacked.curve_reserve(MarketAsset::Base).unwrap();
+    r2_swap(&mut attacked, MarketAsset::Base, 50_000 * R2_UNIT, slot);
+    attacked.update_at_slot(slot).unwrap();
+    assert!(attacked.risk.directional_base_price_ema_nad < attacked.risk.base_price_ema_nad);
+    attacked.deposit_collateral(&mut victim, MarketAsset::Base, 1).unwrap();
+    assert!(attacked.debt.global_health_base_value_for_quote_debt_nad >= recorded);
+    let (mut low, mut high) = (0_u64, 200_000 * R2_UNIT);
+    while low < high {
+        let mid = low + (high - low) / 2 + 1;
+        let mut trial = attacked.clone();
+        r2_swap(&mut trial, MarketAsset::Quote, mid, slot);
+        if trial.curve_reserve(MarketAsset::Base).unwrap() >= base_before {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    r2_swap(&mut attacked, MarketAsset::Quote, low, slot);
+
+    // Later, with the prices back, the market reads as if nothing happened.
+    let later = slot + 3_000;
+    attacked.update_at_slot(later).unwrap();
+    let mut control = market.clone();
+    control.update_at_slot(later).unwrap();
+    let attacked_health = attacked.market_health().unwrap().quote_debt_health_bps;
+    let control_health = control.market_health().unwrap().quote_debt_health_bps;
+    assert!(control_health >= floor);
+    // The buy-back restores the reserves to the atom, not the last basis point.
+    assert!(attacked_health + 1 >= control_health, "{attacked_health} < {control_health}");
+    // Before the fix the floor switched off and the borrower could withdraw
+    // 147,877.86 against an honest 143,784.49; now only rounding differs.
+    let withdrawable = r2_max_withdraw(&attacked, &borrower);
+    assert!(withdrawable <= r2_max_withdraw(&control, &borrower) + 1, "{withdrawable}");
+    let mut newcomer = BorrowPosition::default();
+    newcomer.clear_liquidation_auction();
+    attacked.deposit_collateral(&mut newcomer, MarketAsset::Base, 10_000 * R2_UNIT).unwrap();
+    attacked
+        .borrow(&mut newcomer, MarketAsset::Quote, 1_000 * R2_UNIT, 0, later)
+        .unwrap();
+}
+
 /// The dynamic surcharge funds the recenter bucket only while the controller
 /// has a center move pending. With no move pending it is LP fee income.
 #[test]
@@ -2056,6 +2219,39 @@ fn preview_preserves_native_identity_supply_and_market_restrictions() {
             .0,
         HlpDepositStatus::NoFundingCapacity
     );
+}
+
+/// Nemesis R2-LEND-04: a market under the health floor quotes no deposit
+/// capacity, since the deposit's own health check would refuse every entry.
+#[test]
+fn preview_quotes_no_capacity_under_the_market_health_floor() {
+    let (mut market, clock) = snapshot();
+    let mut borrower = BorrowPosition::default();
+    borrower.clear_liquidation_auction();
+    let collateral = market.base_side.reserves.cash_reserve / 5;
+    market.deposit_collateral(&mut borrower, MarketAsset::Base, collateral).unwrap();
+    let capacity = market
+        .position_capacity_quote(&borrower, MarketAsset::Base, None, true, clock.slot, LeverageCollateralFee::default())
+        .unwrap()
+        .max_borrow_amount
+        .unwrap();
+    market.borrow(&mut borrower, MarketAsset::Quote, capacity / 2, 0, clock.slot).unwrap();
+    let mut ready = market.clone();
+    assert_eq!(
+        preview_hlp_funding_limit(&mut ready, MarketAsset::Quote, 0, false, &clock)
+            .unwrap()
+            .0,
+        HlpDepositStatus::Ready
+    );
+    let health = ready.market_health().unwrap();
+    let lowest = health.base_debt_health_bps.min(health.quote_debt_health_bps);
+    assert!(lowest < u64::from(u16::MAX), "the borrower carries debt");
+    market.config.borrow_market_health_floor_bps = u16::try_from(lowest + 1).unwrap();
+    assert_eq!(
+        preview_hlp_funding_limit(&mut market.clone(), MarketAsset::Quote, 0, false, &clock).unwrap(),
+        (HlpDepositStatus::NoFundingCapacity, 0, 0)
+    );
+    assert!(market.deposit_single_sided(MarketAsset::Quote, 1_000_000, 1).is_err());
 }
 
 /// NM-204: an empty side's capacity preview quotes a first deposit that

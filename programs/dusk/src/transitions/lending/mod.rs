@@ -681,7 +681,11 @@ impl Market {
     /// position contributes at most a linear collateral value equal to the
     /// configured multiple of its own debt. The contribution records that
     /// value with its collateral amount, so later reads can cap it again at
-    /// the price of the day (DUSK-027).
+    /// the price of the day (DUSK-027). Both the record and the read use the
+    /// symmetric EMA: the directional EMA follows a same-slot sale down, so a
+    /// third-party write (a one-atom donation, a repayment) at a pushed price
+    /// would record a value that undercounts the position after the price
+    /// returns (Nemesis R2-LEND-01).
     pub(crate) fn debt_capped_global_health_contribution(
         &self,
         debt_asset: MarketAsset,
@@ -698,7 +702,7 @@ impl Market {
             .checked_mul(self.config.global_health_contribution_cap_bps as u128)
             .and_then(|value| value.checked_div(BPS_DENOMINATOR as u128))
             .ok_or(ErrorCode::MarketMathOverflow)?;
-        let price_nad = self.pessimistic_collateral_price_nad(collateral_asset, risk, true) as u128;
+        let price_nad = self.pessimistic_collateral_price_nad(collateral_asset, risk, false) as u128;
         if price_nad == 0 {
             return Ok(HealthContribution::default());
         }
@@ -975,9 +979,10 @@ impl Market {
         // under other positions' caps cannot absorb the excess (DUSK-027).
         // This undercounts a position recorded under its cap whose
         // collateral has since gained value, until the position is next
-        // written.
+        // written. Today's price is the symmetric EMA, as at recording, so a
+        // same-slot sale cannot move the cap (Nemesis R2-LEND-02).
         let counted_value_nad = aggregate_contribution.value_nad.min(contribution_value_cap_nad);
-        let collateral_price_nad = self.pessimistic_collateral_price_nad(collateral_asset, risk, true) as u128;
+        let collateral_price_nad = self.pessimistic_collateral_price_nad(collateral_asset, risk, false) as u128;
         let current_contribution_cap_nad = if collateral_price_nad == 0 {
             0
         } else {
@@ -2048,7 +2053,7 @@ pub struct MarketHealth {
     /// Quote collateral, at the market amount scale, that health counts for
     /// base borrow debt: the recorded contribution after the read-time caps
     /// (DUSK-027), the numerator of `base_debt_health_bps`. 0 with no base
-    /// borrow debt, and not measured (0) where required is `u128::MAX`.
+    /// borrow debt, and not measured (0) where required is `u128::MAX`. Before transfer-fee haircuts.
     pub counted_quote_collateral_for_base_debt_nad: u128,
     /// The same for quote borrow debt, in base collateral.
     pub counted_base_collateral_for_quote_debt_nad: u128,

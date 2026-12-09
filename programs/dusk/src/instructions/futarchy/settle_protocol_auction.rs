@@ -125,11 +125,16 @@ impl<'info> SettleProtocolAuction<'info> {
             auction.recipients.treasury,
             self.accepted_mint.key(),
         )?;
-        validate_recipient_payment_account(
-            &self.staking_vault_payment_account,
-            auction.recipients.staking_vault,
-            self.accepted_mint.key(),
-        )?;
+        // An unpaid staking vault may be the default key (DUSK-113), which
+        // owns no usable token account. Its zero share then lands in any
+        // account of the accepted mint (Nemesis R2-REV-04).
+        if auction.recipients.staking_vault_bps > 0 {
+            validate_recipient_payment_account(
+                &self.staking_vault_payment_account,
+                auction.recipients.staking_vault,
+                self.accepted_mint.key(),
+            )?;
+        }
         require_supported_asset_mint(&self.sold_mint)?;
         require_supported_asset_mint(&self.accepted_mint)?;
         Ok(())

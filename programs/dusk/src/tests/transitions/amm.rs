@@ -785,6 +785,32 @@ fn a_same_slot_push_cannot_buy_a_recenter_from_the_bucket() {
     market.assert_market_invariants().unwrap();
 }
 
+/// Nemesis R2-AMM-05: once a slot has decided, a later operation in it no
+/// longer clears an older pending target that a same-slot push made
+/// unreachable. Clearing it decided "no move" against the pushed spot and
+/// switched retention off; the next slot drops it instead.
+#[test]
+fn a_decided_slot_keeps_an_older_pending_target() {
+    let mut market = market_with_liquidity(controller_config(NAD / 100));
+    market.ensure_amm_initialized(10).unwrap();
+    let bought = swap_in(&mut market, MarketAsset::Quote, 50_000 * NAD, 10);
+    market.amm.price_ema_nad = 2 * NAD;
+    assert!(!market.advance_one_amm_controller_target(11).unwrap());
+    assert!(market.amm.deferred_controller_target.is_active());
+    market.amm.deferred_controller_target.saturated = true;
+
+    // Slot 12 decides: the saturated target waits for a bucket.
+    assert!(!market.advance_one_amm_controller_target(12).unwrap());
+    assert_eq!(market.amm.last_adjustment_slot, 12);
+    // A push in the same slot makes the target unreachable.
+    swap_in(&mut market, MarketAsset::Base, bought, 12);
+    assert!(!market.advance_one_amm_controller_target(12).unwrap());
+    assert!(market.amm.deferred_controller_target.is_active());
+
+    assert!(!market.advance_one_amm_controller_target(13).unwrap());
+    assert!(!market.amm.deferred_controller_target.is_active());
+}
+
 #[test]
 fn concentrated_center_move_deploys_locked_bucket_only_when_it_preserves_srlp_principal() {
     let mut market = market_with_liquidity(controller_config(NAD / 100));

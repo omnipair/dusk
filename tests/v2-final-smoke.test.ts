@@ -7037,7 +7037,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         bidderPaymentAccount: fixture.ownerQuoteAccount,
         bidderReceiveAccount: fixture.ownerBaseAccount,
         treasuryPaymentAccount: treasuryAccounts.quoteAccount,
-        stakingVaultPaymentAccount: stakingAccounts.quoteAccount,
+        // The staking vault is unpaid here, so any account of the accepted
+        // mint takes its zero share (Nemesis R2-REV-04).
+        stakingVaultPaymentAccount: treasuryAccounts.quoteAccount,
         tokenProgram: TOKEN_PROGRAM_ID,
         token2022Program: TOKEN_2022_PROGRAM_ID,
         eventAuthority: eventAuthority(),
@@ -12372,7 +12374,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(quote.full).to.equal(true);
   });
 
-  it("bounds positive-equity concentrated emergency full sales within one transaction", async function () {
+  it("bounds concentrated emergency write-offs within one transaction", async function () {
     for (const feeBps of [25, 300]) { for (const withHlp of [false, true]) {
       const config = marketConfig();
       config.swapFeeBps = feeBps;
@@ -12389,8 +12391,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       const positionAccount = svm.getAccount(leveragePosition)!;
       const position = accountCoder.decode("LeveragePosition",Buffer.from(positionAccount.data)) as any;
       const debt = BigInt(position.debt_shares.toString()) * BigInt(market.debt.quote_borrow_index_nad.toString()) / 1_000_000_000n;
-      const value = (debt * 10_000n + 9_599n) / 9_600n; // 4% positive EMA equity with the fixed 3% charge.
-      const price = (value * 1_000_000_000n + BigInt(position.collateral_amount.toString()) - 1n) / BigInt(position.collateral_amount.toString());
+      const value = debt * 999n / 1_000n; // Insolvent at the EMA price: emergency settlement opens.
+      const price = value * 1_000_000_000n / BigInt(position.collateral_amount.toString());
       market.risk.base_price_ema_nad = new BN(price.toString());
       market.risk.quote_price_ema_nad = new BN((1_000_000_000_000_000_000n/price).toString());
       market.risk.last_snapshot_slot = new BN(svm.getClock().slot.toString());
@@ -12403,25 +12405,19 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       const preview=await program.methods.previewEmergencyLiquidation({debtAsset:1,collateralDebit:position.collateral_amount,full:true})
         .accounts({preview:{market:f.market,borrowPosition:null,leveragePosition,collateralMint:f.baseMint,debtMint:f.quoteMint},futarchyAuthority}).transaction();
       preview.instructions.unshift(ComputeBudgetProgram.requestHeapFrame({bytes:256*1024}),ComputeBudgetProgram.setComputeUnitLimit({units:1_400_000}));
-      if(feeBps===25){
-        let failure="";try{await simulateReturnData(preview);}catch(e){failure=String(e);}
-        expect(failure,failure).to.contain("LiquidationRepayTooLarge");
-        expect(failure).not.to.contain("exceeded CUs");
-      }else{
-        const quote=program.coder.types.decode("emergencyLiquidationQuote",await simulateReturnData(preview)) as any;
-        expect(quote.full).to.equal(true);
-        expect(quote.healthBefore.collateralValue.gt(quote.healthBefore.debt)).to.equal(true);
-        const executed=await executeEmergency(f,leveragePosition,true,leverageCollateralVault);
-        expect(executed.computeUnits<1_400_000n).to.equal(true);
-        expect(executed.quote.swapOutput.eq(quote.swapOutput)).to.equal(true);
-        const after=accountCoder.decode("LeveragePosition",Buffer.from(svm.getAccount(leveragePosition)!.data)) as any;
-        expect(after.debt_shares.isZero()&&after.collateral_amount.isZero()).to.equal(true);
-        console.info(`concentrated emergency full: hLP=${withHlp}, CU=${executed.computeUnits}`);
-      }
+      const quote=program.coder.types.decode("emergencyLiquidationQuote",await simulateReturnData(preview)) as any;
+      expect(quote.full).to.equal(true);
+      expect(quote.healthBefore.collateralValue.lte(quote.healthBefore.debt)).to.equal(true);
+      const executed=await executeEmergency(f,leveragePosition,true,leverageCollateralVault);
+      expect(executed.computeUnits<1_400_000n).to.equal(true);
+      expect(executed.quote.swapOutput.eq(quote.swapOutput)).to.equal(true);
+      const after=accountCoder.decode("LeveragePosition",Buffer.from(svm.getAccount(leveragePosition)!.data)) as any;
+      expect(after.debt_shares.isZero()&&after.collateral_amount.isZero()).to.equal(true);
+      console.info(`concentrated emergency write-off: fee=${feeBps}, hLP=${withHlp}, CU=${executed.computeUnits}`);
     }}
   });
 
-  it("concentrated flash fees reach junior without changing hLP income and emergency partials preserve the live position", async function () {
+  it("concentrated flash fees reach junior without changing hLP income and emergency write-offs price at the EMA reference", async function () {
     const config = marketConfig();
     config.amm.peakAmplificationNad = new BN(4_000_000_000);
     config.amm.coreHalfWidthBps = 100; config.amm.fadeWidthBps = 400;
@@ -12454,10 +12450,11 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     for (const vault of ["base_hlp_vault", "quote_hlp_vault"]) {
       expect(after[vault].quote_interest_growth_index_q64.eq(before[vault].quote_interest_growth_index_q64)).to.equal(true);
     }
-    await seedValue(938_000n); // approximately 4% equity on the remaining 900k debt
+    await seedValue(890_000n); // insolvent at the EMA price on the remaining ~900k debt
     const sdk = new DuskLiquidations(createDuskProgram({ provider: program.provider as any }), payer.publicKey);
+    const live = accountCoder.decode("LeveragePosition", Buffer.from(svm.getAccount(leveragePosition)!.data)) as any;
     const request = { market: f.market, position: leveragePosition, kind: "leverage" as const,
-      debtAsset: "quote" as const, collateralDebit: 10_000n, full: false };
+      debtAsset: "quote" as const, collateralDebit: BigInt(live.collateral_amount.toString()), full: true };
     const beforeSpotMove = await sdk.previewEmergency(request);
     await swapBaseForQuote(f, hlpSwapAccounts(f), 100_000_000, 1);
     const afterSpotMove = await sdk.previewEmergency(request);
@@ -12484,11 +12481,10 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(quote.swapOutput.eq(plan.quote.swapOutput)).to.equal(true);
     expect(BigInt(quote.referencePriceNad.toString())).to.equal(plan.reference.priceNad);
     expect(BigInt(quote.referenceDepthNad.toString())).to.equal(plan.reference.depthNad);
-    expect(quote.full).to.equal(false);
-    expect(quote.loss.principalWrittenOff.toString()).to.equal("0");
+    expect(quote.full).to.equal(true);
+    expect(quote.healthBefore.collateralValue.lte(quote.healthBefore.debt)).to.equal(true);
     const remaining = accountCoder.decode("LeveragePosition", Buffer.from(svm.getAccount(leveragePosition)!.data)) as any;
-    expect(remaining.debt_shares.gt(new BN(0))).to.equal(true);
-    expect(remaining.collateral_amount.gt(new BN(0))).to.equal(true);
+    expect(remaining.debt_shares.isZero() && remaining.collateral_amount.isZero()).to.equal(true);
   });
 
   it("flash settlement clears a base-debt short position after an adverse price rise", async function () {
@@ -12554,7 +12550,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(svm.getAccount(session)).to.equal(null);
   });
 
-  it("full emergency fallback preserves the health gate and permits a non-restoring partial", async function () {
+  it("emergency write-off waits for EMA insolvency while flash handles the solvent band", async function () {
     const f = await addBalancedLiquidity(244);
     const { leveragePosition, leverageCollateralVault } = await openQuoteDebtLeverage(f);
     await swapBaseForQuote(f, [], 80_000, 1);
@@ -12579,32 +12575,29 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const sdk = new DuskLiquidations(createDuskProgram({ provider: program.provider as any }), payer.publicKey);
     const request = { market: f.market, position: leveragePosition, kind: "leverage" as const,
       debtAsset: "quote" as const, collateralDebit: p.collateral_amount, full: true };
-    // 5.66% equity is liquidatable but above the 4.9% emergency gate.
+    // 5.66% equity is liquidatable through flash; emergency waits for insolvency.
     await setEmaValue(1_060n);
     let rejected: unknown;
     try { await executeEmergency(f, leveragePosition, true, leverageCollateralVault); } catch (error) { rejected = error; }
     expect(String(rejected)).to.include("PositionNotLiquidatable");
     // At 4.76% equity a flash partial at the ramp discount would lower health,
-    // so the flash path may close in full. A depressed live spot quote is not
-    // enough to authorize the emergency full sale: the half sale on the
-    // reference curve still improves health.
+    // so the flash path may close in full. Emergency settlement stays closed
+    // to a solvent position, partial or whole.
     await setEmaValue(1_050n);
     let flashPartialError = "";
     try { await sdk.preview({ ...request, maxRepayment: 200n, full: false }); } catch (error) { flashPartialError = String(error); }
     expect(flashPartialError, flashPartialError).to.contain("LiquidationDoesNotImproveHealth");
     expect((await sdk.preview({ ...request, maxRepayment: 0n, full: true })).full).to.equal(true);
-    let referenceFullError: any;
-    try { await sdk.previewEmergency(request); } catch (error) { referenceFullError = error; }
-    expect(referenceFullError?.simulation?.value?.logs?.join("\n")).to.include("LiquidationRepayTooLarge");
-    let smallPartialError: any;
+    let solventFullError: any;
+    try { await sdk.previewEmergency(request); } catch (error) { solventFullError = error; }
+    expect(solventFullError?.simulation?.value?.logs?.join("\n")).to.include("PositionNotLiquidatable");
+    let solventPartialError: any;
     try { await sdk.previewEmergency({ ...request, collateralDebit: 100n, full: false }); }
-    catch (error) { smallPartialError = error; }
-    expect(smallPartialError?.simulation?.value?.logs?.join("\n")).to.include("LiquidationDoesNotImproveHealth");
-    const referencePartial = await sdk.previewEmergency({ ...request, collateralDebit: 200n, full: false });
-    expect(referencePartial.repayment.gt(new BN(0))).to.equal(true);
-    // A genuinely shallower depth EMA makes the half sale too costly to help.
-    // Keep the EMA price/health unchanged and verify the full fallback then.
-    await setEmaValue(1_050n, 100n);
+    catch (error) { solventPartialError = error; }
+    expect(solventPartialError?.simulation?.value?.logs?.join("\n")).to.include("PositionNotLiquidatable");
+    // Insolvent at the EMA price, on a shallow depth EMA: the write-off opens
+    // and clears the position whole.
+    await setEmaValue(990n, 100n);
     const plan = await sdk.buildEmergency({ ...request, caller: payer.publicKey });
     const transaction = new Transaction().add(...plan.instructions);
     const { computeUnits } = await connection.sendTransactionMeasured(transaction, [payer]);
@@ -12615,28 +12608,23 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const after = accountCoder.decode("LeveragePosition", Buffer.from(svm.getAccount(leveragePosition)!.data)) as any;
     expect(after.debt_shares.toString()).to.equal("0");
     expect(after.collateral_amount.toString()).to.equal("0");
-    console.log(`    Positive-equity full emergency liquidation: ${computeUnits.toLocaleString()} CU`);
+    console.log(`    Insolvent emergency write-off: ${computeUnits.toLocaleString()} CU`);
     // Keep headroom for PDA/address-dependent account-validation work.
     expect(computeUnits <= 1_250_000n).to.equal(true);
-    expect(quote.healthBefore.collateralValue.gt(quote.healthBefore.debt)).to.equal(true);
+    expect(quote.healthBefore.collateralValue.lte(quote.healthBefore.debt)).to.equal(true);
     expect(quote.loss.principalWrittenOff.gt(new BN(0))).to.equal(true);
   });
 
   // An oracle-market leverage position with both hLP vaults and a day of
-  // interest, at about 4% EMA equity: emergency-eligible. The fresh report
-  // sits at that EMA price.
-  async function oracleEmergencyRequest(seed: number, mode: "full" | "partial", tiered = false) {
+  // interest, just insolvent at the EMA price: emergency settlement opens. The
+  // fresh report sits at that EMA price.
+  async function oracleEmergencyRequest(seed: number, tiered = false) {
     if (tiered) await updateInterestRevenue(10_000, 5_000);
     const config = marketConfig();
-    if (mode === "full") {
-      config.swapFeeBps = 300;
-      config.divergenceFeeShareCapBps = 0; config.volatilityFeeShareCapBps = 0;
-      config.amm.peakAmplificationNad = new BN(3_000_000_000);
-      config.amm.coreHalfWidthBps = 250; config.amm.fadeWidthBps = 500;
-    } else {
-      config.amm.peakAmplificationNad = new BN(4_000_000_000);
-      config.amm.coreHalfWidthBps = 100; config.amm.fadeWidthBps = 400;
-    }
+    config.swapFeeBps = 300;
+    config.divergenceFeeShareCapBps = 0; config.volatilityFeeShareCapBps = 0;
+    config.amm.peakAmplificationNad = new BN(3_000_000_000);
+    config.amm.coreHalfWidthBps = 250; config.amm.fadeWidthBps = 500;
     const oracle = normalizedTestOracle(2_500);
     const f = await addBalancedLiquidity(seed, config, { baseDeposit: 1_000_000_000, quoteDeposit: 2_000_000_000,
       minSrlp: 1, baseMint: 5_000_000_000, quoteMint: 5_000_000_000 }, 6, TOKEN_PROGRAM_ID, undefined,
@@ -12665,7 +12653,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       });
     }
     const debt = BigInt(p.debt_shares.toString()) * BigInt(market.debt.quote_borrow_index_nad.toString()) / 1_000_000_000n;
-    const price = ((debt * 10_000n + 9_599n) / 9_600n * 1_000_000_000n + collateral - 1n) / collateral;
+    const price = debt * 999n / 1_000n * 1_000_000_000n / collateral;
     market.risk.base_price_ema_nad = new BN(price.toString());
     market.risk.quote_price_ema_nad = new BN((1_000_000_000_000_000_000n / price).toString());
     market.risk.last_snapshot_slot = new BN(now.slot.toString());
@@ -12681,14 +12669,14 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     svm.setAccount(oracle.key, { ...feed, data: report });
     svm.expireBlockhash();
     const request = { market: f.market, position: leveragePosition, kind: "leverage" as const,
-      debtAsset: "quote" as const, collateralDebit: mode === "full" ? collateral : 10_000n, full: mode === "full" };
+      debtAsset: "quote" as const, collateralDebit: collateral, full: true };
     return { oracle, leveragePosition, collateral, request, referral };
   }
 
   it("emergency AMM liquidation executes on oracle markets against the native EMA reference", async function () {
     const sdk = new DuskLiquidations(createDuskProgram({ provider: program.provider as any }), payer.publicKey);
-    for (const [seed, mode] of [[256, "full"], [257, "partial"]] as const) {
-      const { oracle, leveragePosition, collateral, request } = await oracleEmergencyRequest(seed, mode);
+    {
+      const { oracle, leveragePosition, request } = await oracleEmergencyRequest(256);
       const preview = await sdk.previewEmergency(request);
       trackV2Instruction("previewEmergencyLiquidation", this.test?.title);
       const plan = await sdk.buildEmergency({ ...request, caller: payer.publicKey });
@@ -12698,15 +12686,11 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       trackV2Instruction("emergencyLiquidation", this.test?.title);
       const quote = cpiEvent(transaction, "emergencyLiquidationSettled").quote;
       expect(quote.swapOutput.eq(preview.swapOutput)).to.equal(true);
-      expect(quote.loss.interestPaid.gt(new BN(0))).to.equal(true);
+      expect(quote.healthBefore.collateralValue.lte(quote.healthBefore.debt)).to.equal(true);
       const after = accountCoder.decode("LeveragePosition", Buffer.from(svm.getAccount(leveragePosition)!.data)) as any;
-      if (mode === "full") {
-        expect(after.debt_shares.toString()).to.equal("0");
-        expect(after.collateral_amount.toString()).to.equal("0");
-      } else {
-        expect(BigInt(after.collateral_amount.toString())).to.equal(collateral - 10_000n);
-      }
-      console.log(`    Oracle-market ${mode} emergency liquidation: ${computeUnits.toLocaleString()} CU`);
+      expect(after.debt_shares.toString()).to.equal("0");
+      expect(after.collateral_amount.toString()).to.equal("0");
+      console.log(`    Oracle-market emergency write-off: ${computeUnits.toLocaleString()} CU`);
       // Keep headroom for PDA/address-dependent account-validation work.
       expect(computeUnits <= 1_250_000n).to.equal(true);
     }
@@ -12714,7 +12698,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
 
   it("settles a full tiered oracle liquidation on the default heap", async function () {
     const sdk = new DuskLiquidations(createDuskProgram({ provider: program.provider as any }), payer.publicKey);
-    const { leveragePosition, request, referral } = await oracleEmergencyRequest(259, "full", true);
+    const { leveragePosition, request, referral } = await oracleEmergencyRequest(259, true);
     const preview = await sdk.previewEmergency(request);
     const plan = await sdk.buildEmergency({ ...request, caller: payer.publicKey });
     const instructions = plan.instructions.filter(ix =>
@@ -12724,14 +12708,12 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const { computeUnits } = await connection.sendTransactionMeasured(transaction, [payer]);
     trackV2Instruction("emergencyLiquidation", this.test?.title);
     const quote = cpiEvent(transaction, "emergencyLiquidationSettled").quote;
-    // Positive equity: the full sale is allowed because the half sale cannot
-    // improve health. A 950 bps maintenance rate confirms both the 700 and
-    // 1,200 bps bands contributed.
-    expect(quote.healthBefore.collateralValue.gt(quote.healthBefore.debt)).to.equal(true);
+    // Insolvent at the EMA price. A 950 bps maintenance rate confirms both
+    // the 700 and 1,200 bps bands contributed.
+    expect(quote.healthBefore.collateralValue.lte(quote.healthBefore.debt)).to.equal(true);
     expect(Number(quote.healthBefore.maintenanceBps)).to.equal(950);
     expect(quote.swapOutput.eq(preview.swapOutput)).to.equal(true);
     expect(quote.repayment.eq(preview.repayment)).to.equal(true);
-    expect(quote.loss.interestPaid.gt(new BN(0))).to.equal(true);
     const after = accountCoder.decode("LeveragePosition", Buffer.from(svm.getAccount(leveragePosition)!.data)) as any;
     expect(after.debt_shares.toString()).to.equal("0");
     expect(after.collateral_amount.toString()).to.equal("0");
@@ -12741,7 +12723,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
 
   it("emergency AMM liquidation beyond the default 32 KiB heap runs on its requested heap frame", async function () {
     const sdk = new DuskLiquidations(createDuskProgram({ provider: program.provider as any }), payer.publicKey);
-    const { oracle, leveragePosition, request } = await oracleEmergencyRequest(258, "full");
+    const { oracle, leveragePosition, request } = await oracleEmergencyRequest(258);
     const preview = await sdk.previewEmergency(request);
     const plan = await sdk.buildEmergency({ ...request, caller: payer.publicKey });
     // Every account entry costs the entrypoint 48 heap bytes. Another 200
