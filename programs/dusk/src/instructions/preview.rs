@@ -439,7 +439,10 @@ pub struct PositionDebtSidePreview {
     pub liquidation_reference_price_nad: u64,
     pub liquidation_health_bps: u64,
     pub is_liquidatable: bool,
-    /// Maximum debt-token credit that the current liquidation policy permits.
+    /// Debt-token repayment of the flash liquidation this position allows
+    /// now: a full close's when one is allowed (below the debt when the
+    /// collateral cannot cover it), otherwise the close-factor partial's.
+    /// Zero when the position cannot be liquidated.
     pub max_repay_amount: u64,
     pub liquidation_health: crate::state::LiquidationHealth,
     pub liquidation_rates: Option<crate::state::LiquidationRates>,
@@ -968,12 +971,14 @@ impl<'info> PreviewBorrowPosition<'info> {
                 borrow_position,
                 MarketAsset::Base,
                 crate::instructions::leverage_collateral_liquidation_fee(&ctx.accounts.quote_mint, epoch)?,
+                crate::instructions::leverage_collateral_fee(&ctx.accounts.quote_mint, epoch)?,
             )?,
             quote_debt: preview_position_debt_side(
                 market,
                 borrow_position,
                 MarketAsset::Quote,
                 crate::instructions::leverage_collateral_liquidation_fee(&ctx.accounts.base_mint, epoch)?,
+                crate::instructions::leverage_collateral_fee(&ctx.accounts.base_mint, epoch)?,
             )?,
         })
     }
@@ -1038,21 +1043,41 @@ fn preview_side(market: &Market, asset: MarketAsset, slot: u64) -> Result<Previe
     })
 }
 
+/// `collateral_fee` values the collateral for eligibility, as a liquidation
+/// does; `transfer_fee` is the fee the collateral transfer itself pays.
 fn preview_position_debt_side(
     market: &Market,
     borrow_position: &BorrowPosition,
     debt_asset: MarketAsset,
     collateral_fee: crate::transitions::LeverageCollateralFee,
+    transfer_fee: crate::transitions::LeverageCollateralFee,
 ) -> Result<PositionDebtSidePreview> {
     let quote = market.position_debt_side_quote(borrow_position, debt_asset, collateral_fee)?;
 
-    let health = market.flash_liquidation_health(
-        &crate::transitions::flash_liquidation::LiquidationPositionRef::Borrow(borrow_position),
-        debt_asset,
-        collateral_fee,
-    )?;
+    let position = crate::transitions::flash_liquidation::LiquidationPositionRef::Borrow(borrow_position);
+    let health = market.flash_liquidation_health(&position, debt_asset, collateral_fee)?;
 
     let eligible = health.eligible()?;
+    // The repayment the flash liquidation would execute now, quoted as
+    // `begin_flash_liquidation` quotes it: the full close's when one is
+    // allowed, otherwise the close-factor partial's (Nemesis CF-05). The
+    // debt fee changes only the payment, not the repayment.
+    let max_repay_amount = if eligible {
+        let quote = |full| {
+            market.quote_flash_liquidation(
+                &position,
+                debt_asset,
+                u64::MAX,
+                full,
+                transfer_fee,
+                collateral_fee,
+                crate::transitions::LeverageCollateralFee::default(),
+            )
+        };
+        quote(true).or_else(|_| quote(false)).map_or(0, |quote| quote.repayment)
+    } else {
+        0
+    };
     Ok(PositionDebtSidePreview {
         debt_asset: quote.debt_asset,
         collateral_asset: quote.collateral_asset,
@@ -1066,7 +1091,7 @@ fn preview_position_debt_side(
         liquidation_reference_price_nad: quote.liquidation_reference_price_nad,
         liquidation_health_bps: quote.liquidation_health_bps,
         is_liquidatable: eligible,
-        max_repay_amount: quote.max_repay_amount,
+        max_repay_amount,
         liquidation_health: health,
         liquidation_rates: if eligible { Some(health.rates()?) } else { None },
     })

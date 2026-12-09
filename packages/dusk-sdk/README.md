@@ -291,6 +291,13 @@ Both builders use their respective on-chain previews; do not infer permission
 from the incentive helper. An accepted full `previewEmergency` quote does not
 authorize a full ordinary flash fill, or the reverse.
 
+`previewBorrowPosition` reports `maxRepayAmount` per debt side: the repayment
+of the flash liquidation the position allows now. It is the full close's
+repayment when a full close is allowed, otherwise the close-factor partial's,
+and zero when the position cannot be liquidated. Since 3.1.1 (program fix for
+Nemesis CF-05); before, it reported the legacy lending rule, which the program
+no longer executes.
+
 Builders return unsigned instructions and owner-owned payout accounts. Prefix
 instructions belong in the builder request: inserting instructions afterwards
 invalidates the bound settle index. Helpers include ATA setup, a 256 KiB heap,
