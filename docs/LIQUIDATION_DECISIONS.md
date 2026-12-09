@@ -5,6 +5,18 @@
 > results below retain their original assumptions and are not validation of
 > the current policy. See the [current junior-first waterfall](CREDIT_LOSS_WATERFALL.md).
 
+**2026-12-09 superseding policy:** emergency settlement prices its reference
+curve at the depth EMA but never above the live depth, so depth that leaves
+stops counting at once (Nemesis LEND-01). The 2026-10-16 depth rule below,
+including its ban on `min(observed_depth, ema_depth)`, is historical. See
+[the 2026-12-09 entry](#2026-12-09-settlement-depth-never-exceeds-live-depth-nemesis-lend-01).
+
+**2026-12-08 superseding policy:** partial liquidations take at most half (a
+close factor) and a full close opens only when the position is insolvent or the
+half cannot improve health. The MM + 2 recovery target, discount search and
+full-close proofs below are historical. See
+[liquidation close factor](LIQUIDATION_CLOSE_FACTOR.md).
+
 **2026-10-30 superseding policy:** incentives now depend only on current health.
 The distress clock and observation transaction are removed. Older timing clauses
 below are historical. See [health-only liquidation](HEALTH_ONLY_LIQUIDATION.md).
@@ -728,6 +740,10 @@ not an approved or implemented remedy.
 
 ## 2026-10-16: EMA-priced internal emergency settlement
 
+> The depth part of this entry was superseded on 2026-12-09 (Nemesis LEND-01):
+> settlement now uses the depth EMA capped at the live depth. The price and
+> eligibility rules are unchanged.
+
 Approved: keep V2 linear symmetric-EMA eligibility and stored maintenance terms.
 A current liquidity withdrawal must not by itself move that health threshold.
 Replace emergency live-curve pricing with the configured concentrated curve
@@ -755,3 +771,45 @@ Implementation and verification: [EMA internal settlement](calibration/EMA_INTER
 The SDK quote/event interface now carries reference price/depth. All required
 local checks passed, including 501 native tests in each profile, 64 SDK tests
 and 135 strict LiteSVM tests; no account migration is introduced.
+
+## 2026-12-09: Settlement depth never exceeds live depth (Nemesis LEND-01)
+
+Approved by the user. Emergency settlement, and the native hLP terminal close
+that shares its reference, price the reference curve at
+`Risk::settlement_depth_nad`: the depth EMA, but never more than the observed
+(live) depth. This replaces the 2026-10-16 depth rule and its ban on
+`min(observed_depth, ema_depth)`. The price stays the symmetric EMA, and
+eligibility stays linear symmetric-EMA health, so an LP exit still cannot make a
+position liquidatable.
+
+**Why.** The 2026-10-16 rule kept depth that had left in the reference for
+minutes. Liquidity added, held four minutes and withdrawn made the pool look
+1.94x deeper and paid the settled position about 12.6% more on a sale of 30% of
+the pool; a large honest exit does the same without an attacker. The LPs who
+stayed paid the difference. The rule was set while LP exits were gated on market
+health, before DUSK-006 ungated them and before re-audit M-1. Omnipair v1 also
+priced liquidation on the live reserves, so a depth drop counted there at once.
+
+**How.** Depth that leaves stops counting at once. Depth that arrives counts
+only as the depth EMA (one-minute half-life by default) follows it, so a deposit
+in the settlement's own transaction adds nothing; v1 counted it at once. The
+quote's `reference_depth_nad` reports the depth used.
+
+**Accepted residual risk (the settled position).**
+
+- It absorbs every depth drop at once, including an LP exit just before its
+  sale. Settlement never pays more than the live pool would.
+- For about a minute after liquidity arrives, it can be paid less than the
+  deeper live pool would pay, until the EMA catches up.
+- An LP can lower a settlement by withdrawing first. The difference goes to the
+  LPs who stay, not to the one who leaves.
+
+**Rejected.** A cap at a multiple of live depth (1.10x, 1.25x or 1.50x) would
+have kept part of the 2026-10-16 protection and left the LPs who stay paying up
+to the cap. Settling at `min(depth EMA, admission depth)` would also underpay
+for up to an hour after a deposit.
+
+Tests: `lp_withdrawal_keeps_eligibility_and_shrinks_the_settlement_reference_at_once`,
+`liquidity_held_and_withdrawn_before_settlement_does_not_deepen_it` (the audit's
+trigger; on the old rule it paid 11,106,313 against a fair 9,648,131) and
+`a_deposit_in_the_settlement_slot_does_not_deepen_it`.

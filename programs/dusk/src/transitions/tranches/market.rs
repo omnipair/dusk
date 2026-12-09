@@ -43,7 +43,7 @@ impl Market {
     /// loss: an open flash recovery, a frozen vault with funding debt, or a
     /// vault the terminal close would accept (EMA collateral no longer
     /// covering its debt).
-    pub(crate) fn junior_conversion_blocked(&self, slot: Option<u64>) -> Result<bool> {
+    pub(crate) fn junior_conversion_blocked(&mut self, observation: Option<(u64, &[AccountInfo])>) -> Result<bool> {
         if self.base_side.reserves.flash_receivable > 0
             || self.quote_side.reserves.flash_receivable > 0
             || self.base_hlp_vault.flash_collateral_debit > 0
@@ -52,12 +52,20 @@ impl Market {
         {
             return Ok(true);
         }
+        let slot = observation.map(|(slot, _)| slot);
+        let mut oracle_accounts = observation.map(|(_, accounts)| accounts);
         for target in [MarketAsset::Base, MarketAsset::Quote] {
             let vault = match target {
                 MarketAsset::Base => self.base_hlp_vault,
                 MarketAsset::Quote => self.quote_hlp_vault,
             };
             if vault.hlp_supply > 0 && vault.srlp_shares > 0 && vault.debt_shares > 0 {
+                // Both vaults use the same report. A wiped curve uses its last risk marks.
+                if let Some(accounts) = oracle_accounts.take() {
+                    if !self.curve_wiped() {
+                        self.bind_current_oracle(accounts)?;
+                    }
+                }
                 let (_, _, value, debt) = self.hlp_terminal_marks(target, slot)?;
                 if debt >= value {
                     return Ok(true);

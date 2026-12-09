@@ -7,6 +7,7 @@ pub struct Liquidation {
     pub collateral_fee: Option<LeverageCollateralFee>,
     pub auction_eligibility_fee: Option<LeverageCollateralFee>,
     pub exact_net_auction_pricing: bool,
+    pub protocol_auction_split: crate::state::ProtocolAuctionSplit,
 }
 
 fn position_debt(market: &Market, borrow_position: &BorrowPosition, debt_asset: MarketAsset) -> Result<u128> {
@@ -93,6 +94,7 @@ impl Liquidation {
             collateral_fee: None,
             auction_eligibility_fee: None,
             exact_net_auction_pricing: false,
+            protocol_auction_split: crate::state::ProtocolAuctionSplit::default(),
         }
     }
 
@@ -124,10 +126,10 @@ impl Liquidation {
             let fee = self.collateral_fee.ok_or(ErrorCode::BrokenInvariant)?;
             let liquidator_gross = fee.effective_gross_for_credit(liquidator_collateral_quote)?;
             require_gte!(collateral_before, liquidator_gross, ErrorCode::LiquidationRepayTooLarge);
-            let junior_net = total_collateral_quote.saturating_sub(liquidator_collateral_quote);
-            let junior_gross = fee.effective_gross_for_credit(junior_net)?;
+            let fee_net = total_collateral_quote.saturating_sub(liquidator_collateral_quote);
+            let fee_gross = fee.effective_gross_for_credit(fee_net)?;
             let seized = liquidator_gross
-                .checked_add(junior_gross)
+                .checked_add(fee_gross)
                 .ok_or(ErrorCode::MarketMathOverflow)?
                 .min(collateral_before);
             (seized, liquidator_gross)
@@ -135,7 +137,7 @@ impl Liquidation {
             let seized = total_collateral_quote.min(collateral_before);
             (seized, liquidator_collateral_quote.min(seized))
         };
-        let junior_fee_funded = collateral_seized
+        let liquidation_fee_funded = collateral_seized
             .checked_sub(collateral_to_liquidator)
             .ok_or(ErrorCode::MarketMathOverflow)?;
         let collateral_exhausted = collateral_seized == collateral_before;
@@ -259,12 +261,13 @@ impl Liquidation {
             interest_paid,
             debt_clearance.aggregate_debt_reduction,
         )?;
-        if junior_fee_funded > 0 {
-            market.record_junior_liquidation_credit(
+        if liquidation_fee_funded > 0 {
+            market.record_liquidation_fee(
                 self.debt_asset.opposite(),
                 self.collateral_fee
                     .unwrap_or_default()
-                    .unwind_credit(junior_fee_funded)?,
+                    .unwind_credit(liquidation_fee_funded)?,
+                self.protocol_auction_split,
             )?;
         }
 
@@ -330,13 +333,13 @@ impl Liquidation {
             interest_paid,
             collateral_seized,
             collateral_to_liquidator,
-            junior_fee_funded,
+            liquidation_fee_funded,
             socialized_loss,
             remaining_debt: position_debt(market, borrow_position, self.debt_asset)?,
             remaining_global_health_contribution: borrow_position.global_health_contribution(self.debt_asset).collateral,
             remaining_liquidation_cf_bps: borrow_position.liquidation_cf_bps(self.debt_asset),
             liquidation_incentive_bps: self.terms.liquidation_incentive_bps,
-            junior_fee_bps: self.terms.junior_fee_bps,
+            liquidation_fee_bps: self.terms.liquidation_fee_bps,
             max_repay_amount: self.terms.max_repay_amount,
         })
     }

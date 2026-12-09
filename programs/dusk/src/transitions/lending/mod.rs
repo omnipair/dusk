@@ -517,6 +517,14 @@ impl Market {
     /// at-or-above the floor to below it is refused, so surplus collateral is
     /// never trapped in a market that is already below the floor. Execution
     /// and the capacity preview share this check.
+    ///
+    /// Both sides of the crossing test price collateral at the symmetric EMA
+    /// alone. The directional EMA is capped at the current price, so a small
+    /// same-slot sale could read the market below the floor, turn the rule
+    /// off, and let a withdrawal take it under for two swap fees (Nemesis
+    /// LEND-02). The symmetric EMA lags a real drop: until it catches up, the
+    /// rule judges the crossing at the higher, lagging price. The position's
+    /// own admission still uses the pessimistic price.
     pub(crate) fn withdrawal_keeps_health_floor(
         &self,
         position: &BorrowPosition,
@@ -533,22 +541,28 @@ impl Market {
         // fee cannot hide a crossing below the adjusted floor.
         let haircut = collateral_fee.haircut_bps();
         let total_debt = self.total_fixed_debt_nad(debt_asset)?;
+        let (collateral_reserve_nad, debt_reserve_nad) =
+            self.pessimistic_virtual_reserves_nad(debt_asset.opposite(), risk, false)?;
         let before = self
-            .global_side_health(
+            .global_side_health_with_virtual_reserves(
                 debt_asset,
                 total_debt,
                 total_debt,
                 fee_discounted_contribution(aggregate, haircut)?,
                 risk,
+                collateral_reserve_nad,
+                debt_reserve_nad,
             )?
             .health_bps;
         let after = self
-            .global_side_health(
+            .global_side_health_with_virtual_reserves(
                 debt_asset,
                 total_debt,
                 total_debt,
                 fee_discounted_contribution(projected, haircut)?,
                 risk,
+                collateral_reserve_nad,
+                debt_reserve_nad,
             )?
             .health_bps;
         let floor = u64::from(self.config.borrow_market_health_floor_bps);
@@ -1137,7 +1151,6 @@ pub(crate) fn accrue_side<const REPORT: bool>(
     current_slot: u64,
     rate_input: crate::math::borrow_controller::RiskRateInput,
 ) -> Result<Option<InterestAccrualReceipt>> {
-    market.release_junior_coverage(asset, current_slot)?;
     let (index, borrow_apr, last_accrual_slot, fixed_shares, isolated_shares) = match asset {
         MarketAsset::Base => (
             market.debt.base_borrow_index_nad,

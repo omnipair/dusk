@@ -13,8 +13,9 @@ use crate::{
 use anchor_lang::prelude::*;
 
 impl Market {
-    // Only the EMA price/depth and configured shape define these coordinates,
-    // on the native curve: the EMA already observes any oracle adjustment of
+    // Only the EMA price, the settlement depth (`Risk::settlement_depth_nad`:
+    // the depth EMA, never above the live depth) and the configured shape
+    // define these coordinates, on the native curve: the EMA already observes any oracle adjustment of
     // the live market, so the reference never applies the oracle again. hLP
     // cash, claims and debt belong to real settlement, never this quote.
     // `scratch` holds the reference; a previous reference is refreshed in place.
@@ -39,7 +40,7 @@ impl Market {
             .map_err(|_| ErrorCode::MarketMathOverflow)?;
         let curve = reads.ema_curve(
             price,
-            risk.curve_depth_ema_nad,
+            risk.settlement_depth_nad(),
             self.config.amm.concentrated_curve_parameters()?,
         )?;
         let (cache, point, geometry) = (curve.cache, curve.center, curve.geometry);
@@ -67,7 +68,7 @@ impl Market {
 }
 
 impl SwapRequest {
-    /// Quote only the synthetic EMA-price, smoothed-depth liquidation curve.
+    /// Quote only the synthetic EMA-price, settlement-depth liquidation curve.
     /// This deliberately avoids constructing the real hLP transition, so an
     /// insolvent hLP vault cannot block pricing its own terminal close.
     pub(crate) fn quote_ema_liquidation(

@@ -455,9 +455,6 @@ const acceptedOneUseHelpers = new Map([
       "recognize_accrued_interest",
       "book_paid_protocol_interest",
       "protocol_share_bound",
-      // The stream is funded by settlement and independently exercised in
-      // the native liquidation waterfall and tranche ownership tests.
-      "record_junior_liquidation_credit",
     ]),
   ],
   // Flash session boundaries are pure accounting kernels, separately exercised
@@ -466,7 +463,9 @@ const acceptedOneUseHelpers = new Map([
   ["programs/dusk/src/transitions/liquidity/hlp/flash_terminal.rs", new Set(["settle_terminal_hlp_flash"])],
   // Emergency inventory preparation must remain separate from executable
   // swaps: a virtual pricing endpoint must never become an hLP/reserve plan.
-  ["programs/dusk/src/transitions/amm/liquidation.rs", new Set(["prepare_ema_liquidation"])],
+  // The EMA reference curve keeps its own SBF frame and is tested directly
+  // against freshly built and refreshed reference copies.
+  ["programs/dusk/src/transitions/amm/liquidation.rs", new Set(["prepare_ema_liquidation", "ema_liquidation_curve"])],
   // Keep the pure, clock-bound hLP admission and fee-boundary calculations
   // independently testable from Anchor account deserialization and sysvars.
   ["programs/dusk/src/instructions/preview.rs", new Set(["preview_hlp_funding_limit", "gross_funding_limit"])],
@@ -475,9 +474,6 @@ const acceptedOneUseHelpers = new Map([
     // Oracle geometry construction has independent price/depth inputs, unlike
     // live-reserve reconstruction, and is exercised across concentration tiers.
     new Set(["concentrated_total_liquidity_root", "prepare_concentrated_cache_and_geometry_at_depth",
-      // One constructor and one hot-loop lookup share exact boundary dust;
-      // inlining them would mix geometry construction with the SBF proof frame.
-      "prepare_quote_path", "amount_out",
       // A nested branch's wide quadratic needs its own SBF frame: inlined into
       // the reconstruction loop it overflows the 4 KiB frame by 320 bytes.
       // The confirmed root estimate and the exact Newton square root behind it
@@ -640,18 +636,24 @@ acceptedOneUseHelpers.set(
 );
 // Keep the complete emergency market/position mutation directly testable
 // without Anchor custody accounts, using the same transition as execution.
-// Candidate construction is a separate SBF frame from the recovery proof.
-acceptedOneUseHelpers.set("programs/dusk/src/transitions/amm_liquidation.rs", new Set(["apply_emergency_liquidation", "prepare_emergency_candidate"]));
-// Market cloning and curve preparation must not share the interval proof's
-// SBF frame. The combined version exceeded the 4 KiB stack limit.
+// Candidate construction is a separate SBF frame from the instruction, and the
+// close-factor sale quote that gates a full sale is a separate SBF frame from
+// the candidate, which holds the prepared swap.
+acceptedOneUseHelpers.set("programs/dusk/src/transitions/amm_liquidation.rs", new Set([
+  "apply_emergency_liquidation", "prepare_emergency_candidate", "emergency_close_factor_sale_improves",
+]));
+// Market cloning and curve preparation keep their own SBF frame. Sharing the
+// caller's frame exceeded the 4 KiB stack limit.
 acceptedOneUseHelpers.set("programs/dusk/src/transitions/liquidation_sizing.rs", new Set(["liquidation_scratch"]));
-// Separate SBF frame for the all-smaller-share recovery certificate.
-acceptedOneUseHelpers.set("programs/dusk/src/transitions/flash_liquidation.rs", new Set(["require_first_flash_recovery"]));
 // A liquidation's read cache keeps its keys private: the EMA curve is rebuilt
 // unless every input that builds it repeats, and the one market mutation
-// between proof and quote states which reads it invalidates.
-acceptedOneUseHelpers.get("programs/dusk/src/transitions/flash_liquidation.rs").add("ema_curve");
-acceptedOneUseHelpers.get("programs/dusk/src/transitions/flash_liquidation.rs").add("market_changed");
+// between the full-sale permission quote and the execution quote states which
+// reads it invalidates.
+// The flash collateral debit owns a rounding contract (at most one atom over
+// the fractional quote) that tests pin directly at low prices.
+acceptedOneUseHelpers.set("programs/dusk/src/transitions/flash_liquidation.rs", new Set([
+  "ema_curve", "market_changed", "flash_collateral_debit_at_price",
+]));
 // The retired-cohort decoder needs its own SBF frame. Inlining it into the
 // generic transfer-hook account mutation exceeded the 4 KiB stack limit.
 acceptedOneUseHelpers.set("programs/dusk/src/instructions/transfer_hook.rs", new Set(["retired_hlp_yield_contexts"]));

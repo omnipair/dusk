@@ -326,7 +326,7 @@ export class DuskWrite {
     args: unknown,
     options?: UncheckedBuildOptions
   ): Promise<TransactionInstruction> {
-    return this.uncheckedBuilder(name, args, await this.withOraclePolicy(name, options)).instruction();
+    return this.uncheckedBuilder(name, args, await this.withOraclePolicy(name, options, args)).instruction();
   }
 
   async transaction<N extends DuskInstructionName>(
@@ -334,12 +334,12 @@ export class DuskWrite {
     ...call: DuskBuildCall<N>
   ): Promise<Transaction> {
     const [args, options] = call as [unknown, UncheckedBuildOptions?];
-    return this.uncheckedBuilder(name, args, await this.withOraclePolicy(name, options)).transaction();
+    return this.uncheckedBuilder(name, args, await this.withOraclePolicy(name, options, args)).transaction();
   }
 
   async rpc<N extends DuskInstructionName>(name: N, ...call: DuskBuildCall<N>): Promise<string> {
     const [args, options] = call as [unknown, UncheckedBuildOptions?];
-    return this.uncheckedBuilder(name, args, await this.withOraclePolicy(name, options)).rpc();
+    return this.uncheckedBuilder(name, args, await this.withOraclePolicy(name, options, args)).rpc();
   }
 
   /**
@@ -382,9 +382,14 @@ export class DuskWrite {
 
   private async withOraclePolicy(
     name: DuskInstructionName,
-    options: UncheckedBuildOptions = {}
+    options: UncheckedBuildOptions = {},
+    args?: unknown,
   ): Promise<UncheckedBuildOptions> {
-    if (!ORACLE_READ_INSTRUCTIONS.has(name) || options.oraclePolicy) return options;
+    const action = Array.isArray(args) ? args[0] : args;
+    const convertsJuniorExit = name === "convertTranche" && typeof action === "object" && action !== null && "convertExit" in action;
+    const replacesJuniorCohort = name === "initializeJunior" && options.accounts?.previousCohort != null;
+    const readsOracle = ORACLE_READ_INSTRUCTIONS.has(name) || convertsJuniorExit || replacesJuniorCohort;
+    if (!readsOracle || options.oraclePolicy) return options;
     const nested = options.accounts?.accounts as DuskAccounts | undefined;
     const preview = options.accounts?.preview as DuskAccounts | undefined;
     const market = options.accounts?.market ?? nested?.market ?? preview?.market;

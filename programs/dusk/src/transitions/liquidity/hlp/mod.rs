@@ -69,6 +69,21 @@ impl HlpVault {
         Ok(())
     }
 
+    /// The vault holds no position: no srLP, funding debt, live reserve,
+    /// residual exposure or open flash debit. Receipts can still be
+    /// outstanding: swaps round a dust cohort down to nothing without
+    /// burning them (audit AMM-01), and its cached NAV keeps the value it
+    /// had before.
+    pub(crate) fn holds_nothing(&self) -> bool {
+        self.srlp_shares == 0
+            && self.debt_shares == 0
+            && self.debt_principal == 0
+            && self.base_hlp_live_reserve == 0
+            && self.quote_hlp_live_reserve == 0
+            && self.residual_exposure == 0
+            && self.flash_collateral_debit == 0
+    }
+
     pub fn debit_srlp(&mut self, shares: u64) -> Result<()> {
         self.srlp_shares = self.srlp_shares.checked_sub(shares).ok_or(ErrorCode::SupplyUnderflow)?;
         Ok(())

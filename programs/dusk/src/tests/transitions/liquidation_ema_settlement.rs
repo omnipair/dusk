@@ -89,7 +89,7 @@ fn ema_emergency_concentration_hlp_fees_and_real_cash_settle_without_virtual_res
             finalized.base_rebalance.protocol_paid
         };
         let expected_debt_cash = cash[asset.code() as usize]
-            - q.reward_debit - q.owner_debit - q.junior_fee_debit - q.revenue_fee_debit
+            - q.reward_debit - q.owner_debit - q.fee
             - finalized.lifecycle.protocol_paid - funding_protocol - debt_output_fee;
         assert_eq!(m.side(asset).reserves.cash_reserve, expected_debt_cash);
         let collateral_fee = if fee_on_input { fee.claimable_fee_debit + fee.retained_surcharge } else { 0 };
@@ -107,32 +107,88 @@ fn ema_emergency_concentration_hlp_fees_and_real_cash_settle_without_virtual_res
     assert_eq!(count, 144);
 }
 
+/// Emergency settlement output for selling `amount` base at `slot`.
+fn settlement_output(m: &Market, amount: u64, slot: u64) -> u64 {
+    SwapRequest { current_slot: slot, current_unix_timestamp: 0, asset_in: MarketAsset::Base,
+        reserve_credit: amount, protocol_fee_bps: 0 }
+        .quote_ema_liquidation(m, &mut None, &mut Default::default()).unwrap().amount_out
+}
+
+/// Nemesis LEND-01, replacing the 2026-10-16 rule that an LP exit leaves the
+/// settlement reference unchanged. Eligibility still ignores the withdrawal,
+/// since health is linear in the symmetric EMA price. The settlement depth
+/// loses the withdrawn depth at once, while the depth EMA still remembers it.
 #[test]
-fn ema_health_and_reference_survive_proportional_lp_withdrawal() {
+fn lp_withdrawal_keeps_eligibility_and_shrinks_the_settlement_reference_at_once() {
     for amp in [1, 4, 10] {
         let mut m = market(amp, false);
         let p = seeded_position(&mut m, MarketAsset::Quote, 800_000, 1_000_000);
         let before = m.flash_liquidation_health(&Ref::Leverage(&p), MarketAsset::Quote, LeverageCollateralFee::default()).unwrap();
-        let mut first = None;
-        let (reference, state, _) = m.ema_liquidation_curve(MarketAsset::Base, 1, &mut first, &mut Default::default()).unwrap();
+        let sale = m.base_side.reserves.cash_reserve / 4;
+        let output_before = settlement_output(&m, sale, 1);
+        let depth_before = m.current_risk().unwrap().settlement_depth_nad();
         let shares = m.base_side.shares.srlp_supply / 4;
         m.remove_liquidity(shares).unwrap();
         m.finalize_amm_transition_and_observe_risk(1).unwrap();
         let after = m.flash_liquidation_health(&Ref::Leverage(&p), MarketAsset::Quote, LeverageCollateralFee::default()).unwrap();
         assert_eq!(before, after);
         assert!(!after.eligible().unwrap());
-        let mut second = None;
-        let (next, next_state, _) = m.ema_liquidation_curve(MarketAsset::Base, 1, &mut second, &mut Default::default()).unwrap();
-        assert_eq!(state, next_state);
-        assert_eq!(reference.amm.concentrated_curve_cache, next.amm.concentrated_curve_cache);
-        // Time incorporates the withdrawn depth without changing price/health.
-        m.last_update_slot = 151;
         let risk = m.current_risk().unwrap();
-        assert!(risk.curve_depth_ema_nad < m.risk.curve_depth_ema_nad);
-        assert!(risk.curve_depth_ema_nad > m.risk.observed_curve_depth_nad);
+        assert!(risk.curve_depth_ema_nad > risk.observed_curve_depth_nad, "amp={amp}");
+        assert_eq!(risk.settlement_depth_nad(), risk.observed_curve_depth_nad, "amp={amp}");
+        assert!(risk.settlement_depth_nad() < depth_before, "amp={amp}");
+        assert!(settlement_output(&m, sale, 1) < output_before, "amp={amp}");
+        // Time does not change eligibility either.
+        m.last_update_slot = 151;
         assert_eq!(after, m.flash_liquidation_health(&Ref::Leverage(&p), MarketAsset::Quote,
             LeverageCollateralFee::default()).unwrap());
     }
+}
+
+/// Nemesis LEND-01, the audit's trigger: liquidity added, held four minutes
+/// and withdrawn just before settlement made the pool look 1.94x deeper and
+/// paid the settled position about 12.6% more on a sale of 30% of the pool.
+/// The depth EMA still remembers that liquidity, but settlement prices at the
+/// depth that is really there, as if the liquidity had never come.
+#[test]
+fn liquidity_held_and_withdrawn_before_settlement_does_not_deepen_it() {
+    let hold = 4 * 60 * 1_000 / crate::constants::TARGET_MS_PER_SLOT;
+    for amp in [1, 4, 10] { for hlp in [false, true] {
+        let base = market(amp, hlp);
+        let (start, end) = (1, 1 + hold);
+        let sale = base.base_side.reserves.cash_reserve * 3 / 10;
+        let mut honest = base.clone();
+        honest.observe_current_risk(end).unwrap();
+        let mut pumped = base.clone();
+        let added = pumped.add_liquidity(base.base_side.reserves.cash_reserve, base.quote_side.reserves.cash_reserve).unwrap();
+        pumped.finalize_amm_transition_and_observe_risk(start).unwrap();
+        pumped.observe_current_risk(end).unwrap();
+        pumped.remove_liquidity(added.srlp_amount).unwrap();
+        pumped.finalize_amm_transition_and_observe_risk(end).unwrap();
+        let case = format!("amp={amp} hlp={hlp}");
+        // The EMA still remembers the deposit; the old rule priced at it.
+        assert!(pumped.risk.curve_depth_ema_nad > honest.risk.curve_depth_ema_nad * 3 / 2, "{case}");
+        let (paid, fair) = (settlement_output(&pumped, sale, end), settlement_output(&honest, sale, end));
+        assert!(paid <= fair, "{case}: {paid} > {fair}");
+        assert!(fair - paid <= fair / 10_000, "{case}: {paid} vs {fair}");
+    } }
+}
+
+/// Nemesis LEND-01: depth that arrives counts only as the depth EMA follows
+/// it, so a deposit in the settlement's own slot leaves the price unchanged.
+#[test]
+fn a_deposit_in_the_settlement_slot_does_not_deepen_it() {
+    for amp in [1, 4, 10] { for hlp in [false, true] {
+        let mut m = market(amp, hlp);
+        let sale = m.base_side.reserves.cash_reserve * 3 / 10;
+        let before = settlement_output(&m, sale, 1);
+        m.add_liquidity(m.base_side.reserves.cash_reserve, m.quote_side.reserves.cash_reserve).unwrap();
+        m.finalize_amm_transition_and_observe_risk(1).unwrap();
+        let risk = m.current_risk().unwrap();
+        assert!(risk.observed_curve_depth_nad > risk.curve_depth_ema_nad, "amp={amp} hlp={hlp}");
+        assert_eq!(risk.settlement_depth_nad(), risk.curve_depth_ema_nad, "amp={amp} hlp={hlp}");
+        assert_eq!(settlement_output(&m, sale, 1), before, "amp={amp} hlp={hlp}");
+    } }
 }
 
 #[test]
@@ -200,7 +256,7 @@ fn ema_emergency_pays_accrued_hlp_funding_from_real_cash_and_cancels_unpaid_loan
         assert!(receipt.protocol_paid <= receipt.interest_paid);
         let output_fee = if f.fee_asset == asset.code() { f.claimable_fee_debit + f.retained_surcharge } else {0};
         assert_eq!(m.side(asset).reserves.cash_reserve,
-            before - q.reward_debit - q.owner_debit - q.junior_fee_debit - q.revenue_fee_debit - output_fee - receipt.protocol_paid);
+            before - q.reward_debit - q.owner_debit - q.fee - output_fee - receipt.protocol_paid);
         assert_eq!(p.debt_shares, 0);
         assert!(m.side(asset).fees.ledger.protocol_unpaid <= pu_before);
         m.assert_market_invariants().unwrap();
@@ -269,15 +325,10 @@ fn kept_emergency_reference_matches_a_fresh_copy() {
 #[test]
 fn repeated_liquidation_reads_match_fresh_reads() {
     use crate::transitions::flash_liquidation::LiquidationReads;
-    let fee = LeverageCollateralFee::default();
     for amp in [1, 4, 10] { for hlp in [false, true] { for asset in [MarketAsset::Base, MarketAsset::Quote] {
         let mut m = market(amp, hlp);
-        let p = seeded_position(&mut m, asset, 1_100_000, 1_000_000);
-        let position = Ref::Leverage(&p);
         let mut reads = LiquidationReads::default();
         for _ in 0..2 {
-            assert_eq!(reads.health(&m, &position, asset, fee).unwrap(),
-                m.flash_liquidation_health(&position, asset, fee).unwrap());
             assert_eq!(reads.current_risk(&m).unwrap(), m.current_risk().unwrap());
             assert_eq!(reads.risk_at_slot(&m, 1).unwrap(), m.current_risk_at_slot(1).unwrap());
         }

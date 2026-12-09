@@ -1,5 +1,5 @@
 import { PublicKey, TransactionMessage, VersionedTransaction, type AddressLookupTableAccount, type TransactionInstruction } from "@solana/web3.js";
-import { DEFAULT_PROTOCOL_REVENUE_SHARE_BPS, DUSK_PROGRAM_ID } from "./constants.js";
+import { DUSK_PROGRAM_ID } from "./constants.js";
 
 const BPS = 10_000n;
 const U64_MAX = (1n << 64n) - 1n;
@@ -12,10 +12,23 @@ export const LIQUIDATION_POLICY = Object.freeze({
   maximumDiscountBps: 500,
   maximumEmergencyRewardBps: 100,
   emergencyMaintenanceFractionBps: 7_000,
-  recoveryBufferBps: 200,
+  /** Most of a position one partial may take: debt shares for a flash
+   * partial, collateral for an emergency partial. */
+  closeFactorBps: 5_000,
   solventFeeBps: 300,
-  protocolFeeShareBps: DEFAULT_PROTOCOL_REVENUE_SHARE_BPS,
 });
+
+/** The program's close-factor cap: `closeFactorBps` of `amount`, rounded
+ * down, and never all of it. Pass a position's debt shares for the largest
+ * flash partial burn, or its collateral for the largest emergency partial
+ * sale. A larger flash `maxRepayment` is clamped to the cap; a larger
+ * emergency `collateralDebit` is rejected with `LiquidationRepayTooLarge`.
+ */
+export function liquidationCloseFactorCap(amount: bigint): bigint {
+  if (typeof amount !== "bigint" || amount < 0n) throw new RangeError("amount must be a non-negative bigint");
+  const cap = amount * BigInt(LIQUIDATION_POLICY.closeFactorBps) / BPS;
+  return min(cap, max(0n, amount - 1n));
+}
 
 export interface LiquidationHealthInput {
   /** Linear symmetric-EMA value, in debt token atoms, after eligibility fees. */
@@ -44,12 +57,13 @@ export function liquidationHealth(input: LiquidationHealthInput) {
   const eligible = input.debt > 0n && (equity <= 0n || equity * BPS <= required);
   const emergencyAllowed = input.debt > 0n && (equity <= 0n || equity * BPS * 100n <= required * 70n);
   const distressProgressBps = input.debt === 0n ? 0n : equity <= 0n ? BPS : max(0n, required - equity * BPS) * BPS / required;
-  const recoveryTargetReached = input.debt === 0n || (equity > 0n && equity * BPS >= value * BigInt(input.maintenanceBps + 200));
-  return { eligible, emergencyAllowed, referenceInsolvent: input.debt > 0n && equity <= 0n, recoveryTargetReached, distressProgressBps: Number(distressProgressBps), equityAtoms: equity, equityBps: value === 0n ? null : Number(equity * BPS / value) };
+  return { eligible, emergencyAllowed, referenceInsolvent: input.debt > 0n && equity <= 0n, distressProgressBps: Number(distressProgressBps), equityAtoms: equity, equityBps: value === 0n ? null : Number(equity * BPS / value) };
 }
 
-/** Current health determines incentives; emergency and full-close gates remain separate. A partial quote may select a smaller affordable discount (at least
- * 50 bps). Use preview.rates.buyerDiscountBps for the actual payment terms.
+/** Current health determines incentives. Flash partials and full closes both
+ * execute at `maximumBuyerDiscountBps` (the ramp); no lower discount is
+ * searched. Whether a partial improves health, and so whether a full close is
+ * allowed, is decided on-chain: use the previews for executable terms.
  */
 export function liquidationIncentives(input: LiquidationHealthInput) {
   const health = liquidationHealth(input);
@@ -63,17 +77,13 @@ export function liquidationIncentives(input: LiquidationHealthInput) {
   };
 }
 
-/** Use the debt side's liquidationProtocolRemainderBps when quoting an existing
- * market. The default starts a fresh ledger. Transfer-fee gross-ups are additional. */
-export function liquidationFeeAllocation(netDebtRepaid: bigint, surplusCap = U64_MAX, protocolRemainderBps = 0) {
-  if (!Number.isInteger(protocolRemainderBps) || protocolRemainderBps < 0 || protocolRemainderBps >= Number(BPS)) {
-    throw new RangeError("protocolRemainderBps must be an integer from 0 to 9,999");
-  }
+/** The liquidation fee: 3% of net debt repaid, capped by recovered surplus.
+ * All of it is protocol revenue; none of it goes to junior.
+ * Transfer-fee gross-ups are additional. */
+export function liquidationFee(netDebtRepaid: bigint, surplusCap = U64_MAX): bigint {
   for (const [name, value] of Object.entries({ netDebtRepaid, surplusCap })) amount(value, name);
   // Rounds up like the program, so split fills cannot avoid the fee.
-  const total = min((netDebtRepaid * 300n + BPS - 1n) / BPS, surplusCap);
-  const protocol = (total * BigInt(LIQUIDATION_POLICY.protocolFeeShareBps) + BigInt(protocolRemainderBps)) / BPS;
-  return { total, protocol, junior: total - protocol };
+  return min((netDebtRepaid * BigInt(LIQUIDATION_POLICY.solventFeeBps) + BPS - 1n) / BPS, surplusCap);
 }
 
 export function liquidationLossAllocation(principal: bigint, debt: bigint, recovery: bigint) {

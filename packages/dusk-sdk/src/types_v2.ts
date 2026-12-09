@@ -13551,6 +13551,11 @@ export type Dusk = {
           },
           {
             "name": "maxRepayment",
+            "docs": [
+              "Most debt a partial repays. The program clamps it to half the",
+              "position's debt shares (`LIQUIDATION_CLOSE_FACTOR_BPS`); a full close",
+              "ignores it."
+            ],
             "type": "u64"
           },
           {
@@ -15155,8 +15160,9 @@ export type Dusk = {
             "name": "collateralDebit",
             "docs": [
               "Collateral the caller priced. A partial sale debits exactly this",
-              "amount; a full sale debits all live collateral, which must be at least",
-              "this amount."
+              "amount, which may be at most half the live collateral",
+              "(`LIQUIDATION_CLOSE_FACTOR_BPS`); a full sale debits all live collateral,",
+              "which must be at least this amount."
             ],
             "type": "u64"
           },
@@ -15190,7 +15196,8 @@ export type Dusk = {
           {
             "name": "referenceDepthNad",
             "docs": [
-              "Smoothed total active curve depth used only for settlement sizing."
+              "Total active curve depth used only for settlement sizing: the depth",
+              "EMA, but never more than the live depth."
             ],
             "type": "u128"
           },
@@ -15228,18 +15235,6 @@ export type Dusk = {
           },
           {
             "name": "fee",
-            "type": {
-              "defined": {
-                "name": "liquidationFeeAllocation"
-              }
-            }
-          },
-          {
-            "name": "juniorFeeDebit",
-            "type": "u64"
-          },
-          {
-            "name": "revenueFeeDebit",
             "type": "u64"
           },
           {
@@ -15447,14 +15442,6 @@ export type Dusk = {
         "kind": "struct",
         "fields": [
           {
-            "name": "coverageStream",
-            "type": {
-              "defined": {
-                "name": "juniorCoverageStream"
-              }
-            }
-          },
-          {
             "name": "junior",
             "type": {
               "defined": {
@@ -15526,8 +15513,9 @@ export type Dusk = {
           {
             "name": "interestProtocolFeeLiability",
             "docs": [
-              "Booked protocol interest revenue. Its atoms sit in the reserve vault",
-              "outside `cash_reserve`."
+              "Booked protocol interest and liquidation-fee revenue, both sold through",
+              "the interest auction lanes. Its atoms sit in the reserve vault outside",
+              "`cash_reserve`."
             ],
             "type": "u64"
           },
@@ -15537,10 +15525,6 @@ export type Dusk = {
           },
           {
             "name": "swapBuybackRemainderBps",
-            "type": "u16"
-          },
-          {
-            "name": "liquidationProtocolRemainderBps",
             "type": "u16"
           },
           {
@@ -15706,11 +15690,7 @@ export type Dusk = {
           },
           {
             "name": "fee",
-            "type": {
-              "defined": {
-                "name": "liquidationFeeAllocation"
-              }
-            }
+            "type": "u64"
           },
           {
             "name": "debtSharesToBurn",
@@ -15782,11 +15762,7 @@ export type Dusk = {
           },
           {
             "name": "fee",
-            "type": {
-              "defined": {
-                "name": "liquidationFeeAllocation"
-              }
-            }
+            "type": "u64"
           },
           {
             "name": "loss",
@@ -17258,37 +17234,6 @@ export type Dusk = {
       }
     },
     {
-      "name": "juniorCoverageStream",
-      "docs": [
-        "Junior coverage vests linearly. Receipts during an active window queue for the next window."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "startSlot",
-            "type": "u64"
-          },
-          {
-            "name": "duration",
-            "type": "u64"
-          },
-          {
-            "name": "amount",
-            "type": "u64"
-          },
-          {
-            "name": "released",
-            "type": "u64"
-          },
-          {
-            "name": "queued",
-            "type": "u64"
-          }
-        ]
-      }
-    },
-    {
       "name": "juniorExitAccount",
       "docs": [
         "Burned receipt units in this account remain junior claims. They earn income",
@@ -18191,30 +18136,6 @@ export type Dusk = {
           },
           {
             "name": "auctionFloorPriceNad",
-            "type": "u64"
-          }
-        ]
-      }
-    },
-    {
-      "name": "liquidationFeeAllocation",
-      "docs": [
-        "Whole spendable atoms. Transfer-fee gross-ups are separate from the net fee",
-        "obligation. The collected fee is never counted again as debt repayment."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "total",
-            "type": "u64"
-          },
-          {
-            "name": "protocol",
-            "type": "u64"
-          },
-          {
-            "name": "junior",
             "type": "u64"
           }
         ]
@@ -20485,7 +20406,10 @@ export type Dusk = {
           {
             "name": "maxRepayAmount",
             "docs": [
-              "Maximum debt-token credit that the current liquidation policy permits."
+              "Debt-token repayment of the flash liquidation this position allows",
+              "now: a full close's when one is allowed (below the debt when the",
+              "collateral cannot cover it), otherwise the close-factor partial's.",
+              "Zero when the position cannot be liquidated."
             ],
             "type": "u64"
           },

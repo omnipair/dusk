@@ -1203,6 +1203,88 @@ fn preview_and_spot_share_the_exact_post_quote_state_lifecycle() {
     assert!(withdrawal.base_amount_out < protected_after.saturating_add(withdrawal.base_amount_out));
 }
 
+/// Nemesis LEND-02. A small same-slot sale reads the market under the health
+/// floor through the directional EMA, which is capped at the current price.
+/// The floor-crossing rule used that read, so the push switched the rule off
+/// and a withdrawal could take the market under the floor for two swap fees.
+/// The rule now prices at the symmetric EMA, so the push changes nothing.
+#[test]
+fn a_same_slot_price_push_does_not_switch_off_the_withdrawal_floor() {
+    fn swap(market: &mut Market, asset_in: MarketAsset, reserve_credit: u64, slot: u64) {
+        let mut prepared = SwapRequest {
+            current_slot: slot,
+            current_unix_timestamp: 0,
+            asset_in,
+            reserve_credit,
+            protocol_fee_bps: 0,
+        }
+        .prepare(market)
+        .unwrap();
+        prepared
+            .finalize_state(market, slot, 0, crate::state::ProtocolAuctionSplit::default())
+            .unwrap();
+    }
+    /// Largest withdrawal the position's own health admits, ignoring the floor.
+    fn max_withdraw_ignoring_floor(market: &Market, position: &BorrowPosition) -> u64 {
+        let collateral = position.collateral(MarketAsset::Base);
+        let (mut low, mut high) = (0_u64, collateral);
+        while low < high {
+            let mid = low + (high - low) / 2 + 1;
+            let projection = market
+                .position_withdrawal_projection(
+                    position,
+                    MarketAsset::Base,
+                    collateral - mid,
+                    LeverageCollateralFee::default(),
+                )
+                .unwrap();
+            if projection.max_debt as u128 >= projection.position_debt {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        low
+    }
+
+    let mut market = preview_test_market(0, 0);
+    market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
+    market.config.borrow_market_health_floor_bps = 14_000;
+    let mut position = BorrowPosition::default();
+    position.clear_liquidation_auction();
+    market.deposit_collateral(&mut position, MarketAsset::Base, 300_000).unwrap();
+    market.borrow(&mut position, MarketAsset::Quote, 60_000, 0, 0).unwrap();
+    let slot = 1;
+    market.refresh_risk_at_slot(slot).unwrap();
+    let floor = u64::from(market.config.borrow_market_health_floor_bps);
+    let honest = market
+        .position_capacity_quote(&position, MarketAsset::Base, Some(0), false, slot, LeverageCollateralFee::default())
+        .unwrap()
+        .max_withdraw_amount
+        .unwrap();
+    assert!(max_withdraw_ignoring_floor(&market, &position) > honest, "the floor must bind");
+
+    // Sell base in the same slot until the directional read is under the floor.
+    let mut push = 1_000_u64;
+    let pushed = loop {
+        let mut trial = market.clone();
+        swap(&mut trial, MarketAsset::Base, push, slot);
+        trial.refresh_risk_at_slot(slot).unwrap();
+        if trial.market_health().unwrap().quote_debt_health_bps < floor {
+            break trial;
+        }
+        push *= 2;
+    };
+    let attack = max_withdraw_ignoring_floor(&pushed, &position);
+    assert!(attack > honest, "the push must open more than the honest maximum");
+    for amount in [honest + 1, attack] {
+        assert!(pushed
+            .clone()
+            .withdraw_collateral(&mut position.clone(), MarketAsset::Base, amount, 0)
+            .is_err());
+    }
+}
+
 /// The dynamic surcharge funds the recenter bucket only while the controller
 /// has a center move pending. With no move pending it is LP fee income.
 #[test]
@@ -1390,15 +1472,55 @@ fn existing_position_capacity_fixture(debt_asset: MarketAsset) -> (Market, Borro
     (market, position)
 }
 
+/// Nemesis CF-05: `max_repay_amount` is the repayment the flash liquidation
+/// executes now, not the legacy restore-to-floor rule. Debt grows from
+/// healthy through partial-only to full-close states; at every step the
+/// preview reports the full close's repayment when one is allowed, the
+/// close-factor partial's otherwise, and zero only when the position cannot
+/// be liquidated.
 #[test]
-fn position_preview_exposes_the_authoritative_liquidation_repayment_cap() {
-    let (market, position) = existing_position_capacity_fixture(MarketAsset::Base);
-    let expected = market
-        .position_debt_side_quote(&position, MarketAsset::Base, Default::default())
-        .unwrap();
-    let preview = preview_position_debt_side(&market, &position, MarketAsset::Base, Default::default())
-    .unwrap();
-    assert_eq!(preview.max_repay_amount, expected.max_repay_amount);
+fn position_preview_repayment_cap_is_the_executable_flash_liquidation() {
+    use crate::transitions::flash_liquidation::LiquidationPositionRef;
+    let fee = LeverageCollateralFee::default();
+    let (mut healthy, mut partials, mut fulls) = (0, 0, 0);
+    for debt_asset in [MarketAsset::Base, MarketAsset::Quote] {
+        let (mut market, position) = existing_position_capacity_fixture(debt_asset);
+        let index = market.debt.borrow_index(debt_asset);
+        for growth_pct in (100..=600_u128).step_by(2) {
+            let grown = index * growth_pct / 100;
+            match debt_asset {
+                MarketAsset::Base => market.debt.base_borrow_index_nad = grown,
+                MarketAsset::Quote => market.debt.quote_borrow_index_nad = grown,
+            }
+            let p = LiquidationPositionRef::Borrow(&position);
+            let quote = |full| market.quote_flash_liquidation(&p, debt_asset, u64::MAX, full, fee, fee, fee);
+            let expected = match (quote(true), quote(false)) {
+                (Ok(full), _) => {
+                    fulls += 1;
+                    full.repayment
+                }
+                (Err(_), Ok(partial)) => {
+                    // The close factor caps the partial at half the shares.
+                    assert_eq!(
+                        partial.debt_shares_to_burn,
+                        crate::state::liquidation_close_factor_cap(p.shares(debt_asset))
+                    );
+                    partials += 1;
+                    partial.repayment
+                }
+                (Err(_), Err(_)) => {
+                    healthy += 1;
+                    0
+                }
+            };
+            let preview = preview_position_debt_side(&market, &position, debt_asset, fee, fee).unwrap();
+            let case = format!("{debt_asset:?} at {growth_pct}% of the index");
+            assert_eq!(preview.max_repay_amount, expected, "{case}");
+            // A liquidatable position always has an executable repayment.
+            assert_eq!(preview.is_liquidatable, expected > 0, "{case}");
+        }
+    }
+    assert!(healthy > 0 && partials > 0 && fulls > 0, "{healthy} {partials} {fulls}");
 }
 
 #[test]

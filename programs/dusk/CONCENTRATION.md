@@ -105,6 +105,16 @@ independent timelocked governance family. A governance update invalidates any
 deferred center target so the next real operation evaluates the new policy
 against current reserves. No manager/operator or maintenance crank is used.
 
+The controller makes one move decision per slot (Nemesis AMM-02). The slot's
+first operation decides before its own swap moves the price and records the
+slot whether or not it moves. Later operations in that slot may still value
+the retention target, but cannot commit or defer a move. Otherwise a trader
+could push spot toward a lagging EMA, let a second same-slot operation recenter
+on the bucket, and trade back against the deeper curve. A wanted move waits for
+the next slot, so such a push carries a slot of price exposure; dynamic fees
+already cut the same-slot profit sharply. `last_adjustment_slot` holds that
+decision slot.
+
 The current swap never moves the center used to price itself. Retained
 surcharge is credited after the endpoint into a custody-backed, non-quoteable
 Base/Quote recenter bucket. It is excluded from srLP NAV and withdrawals. A
@@ -121,7 +131,10 @@ budget has less than one whole atom of room, that component collects zero.
 A one-atom gross trade therefore collects no fee.
 
 When a surcharge is credited, the side admits only what fits between the current
-bucket and live reserve. The excess enters cash as ordinary LP principal. A later
+bucket and live reserve. The excess enters cash as ordinary LP principal. That
+credit lands after the operation priced its hLP transition, so a swap rebuilds
+its transition and curve from the settled reserves, and an hLP deposit credits
+its bucket premium before reading its end state (Nemesis AMM-03). A later
 reserve decrease can leave a previously funded bucket above the new reserve.
 Further retention waits until capacity returns. When the last user withdraws and srLP supply
 returns to the minimum liquidity, the reset moves both buckets back into cash,

@@ -24,8 +24,9 @@ use crate::{
 pub struct EmergencyLiquidationArgs {
     pub debt_asset: u8,
     /// Collateral the caller priced. A partial sale debits exactly this
-    /// amount; a full sale debits all live collateral, which must be at least
-    /// this amount.
+    /// amount, which may be at most half the live collateral
+    /// (`LIQUIDATION_CLOSE_FACTOR_BPS`); a full sale debits all live collateral,
+    /// which must be at least this amount.
     pub collateral_debit: u64,
     pub full: bool,
     pub min_reward_credit: u64,
@@ -227,9 +228,8 @@ impl<'info> EmergencyLiquidation<'info> {
                 ErrorCode::BrokenInvariant
             );
         }
-        // The sale output left cash whole; the junior fee returns to cash as
-        // credited junior interest and the protocol fee is booked as
-        // liabilities held in the reserve vault outside cash.
+        // The sale output left cash whole; the liquidation fee is booked as
+        // protocol liabilities held in the reserve vault outside cash.
         a.market
             .record_liquidation_fee(asset, q.fee, a.futarchy_authority.protocol_auction_split)?;
         let earned_protocol_q64 = a.realized_referral_protocol(asset, prepared.allocation.shares, q.loss)?;

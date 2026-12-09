@@ -133,13 +133,14 @@ fn amm_flash_settlement_leaves_the_payment_share_for_its_referral() {
     let fee = LeverageCollateralFee::default();
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
         let mut market = calibration_market(100_000, 4);
-        let position = referred_position(&mut market, asset, 900_000, 1_000_000, 10_600);
+        // About 5.7% equity: a ramp-discount partial improves health.
+        let position = referred_position(&mut market, asset, 890_000, 1_000_000, 10_600);
         let debt = position.debt_amount(&market.debt).unwrap();
         let settled = [500_u64, 1_000, 2_000, 3_000, 5_000].into_iter().find_map(|bps| {
             let mut trial = market.clone();
             let mut next = position.clone();
             let q = trial
-                .quote_flash_liquidation(&Ref::Leverage(&next), asset, debt * bps / 10_000, false, fee, fee, fee, 120, 1)
+                .quote_flash_liquidation(&Ref::Leverage(&next), asset, debt * bps / 10_000, false, fee, fee, fee)
                 .ok()?;
             let allocation = trial.liquidation_debt_allocation(&Ref::Leverage(&next), asset, q.debt_shares_to_burn).ok()?;
             let loss = LiquidationLossAllocation::quote(allocation.principal.min(allocation.debt), allocation.debt,

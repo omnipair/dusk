@@ -216,7 +216,14 @@ test("transaction helpers and generic builds over oracle-reading instructions ca
     const lending = { market, owner, positionId, assetMint: baseMint, ownerAssetAccount: key(6) };
     const srlp = { market, owner, baseMint, quoteMint, srlpMint: key(7),
       ownerBaseAccount: key(8), ownerQuoteAccount: key(9), ownerSrlpAccount: key(10) };
+    const trancheAccounts = { market, owner, seniorMint: key(7), juniorMint: key(26), ownerSenior: key(10),
+      ownerJunior: key(27), exit: key(28), seniorBaseYield: key(29), seniorQuoteYield: key(30),
+      juniorBaseYield: key(31), juniorQuoteYield: key(32), token2022Program: TOKEN_2022_PROGRAM_ID };
+    const cancel = await writer.transaction("convertTranche", { cancelExit: {} }, { accounts: trancheAccounts });
+    assert.equal(cancel.instructions.length, 1);
+    assert.ok(!cancel.instructions[0].keys.some(meta => meta.pubkey.equals(key(21))));
     const transactions = await Promise.all([
+      writer.transaction("convertTranche", [{ convertExit: { minimumSenior: 1n } }], { accounts: trancheAccounts }),
       writer.depositCollateralTransaction({ ...lending, depositAmount: 100n }),
       writer.withdrawCollateralTransaction({ ...lending, withdrawAmount: 1n, minAssetAmountOut: 0n, minLiquidationCfBps: 0 }),
       writer.repayTransaction({ market, owner, positionId, debtAssetMint: baseMint, collateralAssetMint: quoteMint,
@@ -239,6 +246,19 @@ test("transaction helpers and generic builds over oracle-reading instructions ca
     // must append its feed like every other oracle-reading instruction.
     const seed = await writer.instruction("compoundJuniorSeed", undefined, { accounts: { market, juniorMint: key(26) } });
     assert.equal(seed.keys.some(meta => meta.pubkey.equals(key(21))), lambdaBps > 0);
+  }
+});
+
+test("generic junior initialization includes the market oracle when replacing a cohort", async () => {
+  const client = new anchor.Program(IDL, provider);
+  client.account.market.fetch = async () => ({ version: MARKET_LAYOUT_VERSION, oracle: { policy: policy() } });
+  const writer = new DuskWrite(client);
+  for (const previousCohort of [null, key(30)]) {
+    const accounts = { market, payer: owner, juniorMint: key(26), cohort: key(27), tokenMetadata: key(28),
+      srlpTokenMetadata: key(29), previousCohort };
+    const tx = await writer.transaction("initializeJunior", { generation: previousCohort ? 1n : 0n }, { accounts });
+    assert.equal(tx.instructions.at(-1).keys.some(meta => meta.pubkey.equals(key(21))), previousCohort !== null);
+    assert.deepEqual(tx.instructions.slice(0, -1).map(ix => ix.data[0]), previousCohort ? [1, 2] : []);
   }
 });
 

@@ -688,7 +688,7 @@ pub struct BenchmarkLiquidationExecuteRequest {
     pub collateral_transfer: BenchmarkTokenTransferOutcome,
     pub collateral_swap_transfer: BenchmarkTokenTransferOutcome,
     pub owner_residual_transfer: BenchmarkTokenTransferOutcome,
-    pub junior_fee_transfer: BenchmarkTokenTransferOutcome,
+    pub liquidation_fee_transfer: BenchmarkTokenTransferOutcome,
     pub min_collateral_recipient_credit: u64,
     pub protocol_auction_split: ProtocolAuctionSplit,
     pub referral_interest_amount: u64,
@@ -702,7 +702,7 @@ pub struct BenchmarkLiquidationExecutionReceipt {
     pub collateral_transfer: BenchmarkTokenTransferOutcome,
     pub collateral_swap_transfer: BenchmarkTokenTransferOutcome,
     pub owner_residual_transfer: BenchmarkTokenTransferOutcome,
-    pub junior_fee_transfer: BenchmarkTokenTransferOutcome,
+    pub liquidation_fee_transfer: BenchmarkTokenTransferOutcome,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3389,7 +3389,7 @@ impl BenchmarkMarket {
                     ErrorCode::BrokenInvariant
                 );
                 require!(
-                    request.junior_fee_transfer == BenchmarkTokenTransferOutcome::default(),
+                    request.liquidation_fee_transfer == BenchmarkTokenTransferOutcome::default(),
                     ErrorCode::BrokenInvariant
                 );
             }
@@ -3482,23 +3482,23 @@ impl BenchmarkMarket {
         )?;
         debit_balance(
             liquidation_collateral_balance_mut(&mut next_balances, collateral_asset),
-            request.junior_fee_transfer.source_debit,
+            request.liquidation_fee_transfer.source_debit,
         )?;
-        // Junior liquidation coverage lands in the reserve vault.
+        // The liquidation fee lands in the reserve vault as protocol revenue.
         credit_balance(
             liquidation_reserve_balance_mut(&mut next_balances, collateral_asset),
-            request.junior_fee_transfer.destination_credit,
+            request.liquidation_fee_transfer.destination_credit,
         )?;
         require_eq!(
-            request.junior_fee_transfer.source_debit,
-            preview.native.junior_fee_funded,
+            request.liquidation_fee_transfer.source_debit,
+            preview.native.liquidation_fee_funded,
             ErrorCode::BrokenInvariant
         );
         require_eq!(
-            request.junior_fee_transfer.destination_credit,
+            request.liquidation_fee_transfer.destination_credit,
             self.transfer_fees[transfer_fee_index(collateral_asset)]
                 .exit()
-                .unwind_credit(preview.native.junior_fee_funded)?,
+                .unwind_credit(preview.native.liquidation_fee_funded)?,
             ErrorCode::BrokenInvariant
         );
 
@@ -3536,7 +3536,7 @@ impl BenchmarkMarket {
         collateral_cash.reserve_vault_credit = request
             .collateral_swap_transfer
             .destination_credit
-            .checked_add(request.junior_fee_transfer.destination_credit)
+            .checked_add(request.liquidation_fee_transfer.destination_credit)
             .ok_or(ErrorCode::MarketMathOverflow)?;
         collateral_cash.collateral_vault_debit = preview.native.collateral_seized;
         collateral_cash.recipient_credit = request.collateral_transfer.destination_credit;
@@ -3549,7 +3549,7 @@ impl BenchmarkMarket {
             collateral_transfer: request.collateral_transfer,
             collateral_swap_transfer: request.collateral_swap_transfer,
             owner_residual_transfer: request.owner_residual_transfer,
-            junior_fee_transfer: request.junior_fee_transfer,
+            liquidation_fee_transfer: request.liquidation_fee_transfer,
         };
         let market = self.commit_market_execution(next_market, clock, revenue_before, cash, receipt)?;
         *position.position = next_position;
@@ -3766,7 +3766,7 @@ fn prepare_floor_liquidation_plan(
         )?,
         terms: LiquidationTerms {
             liquidation_incentive_bps: LIQUIDATION_BACKSTOP_CALLER_BPS,
-            junior_fee_bps: 0,
+            liquidation_fee_bps: 0,
             total_penalty_bps: LIQUIDATION_BACKSTOP_CALLER_BPS,
             max_repay_amount: full_repayment,
         },
@@ -3829,6 +3829,7 @@ fn preview_liquidation_on_state(
         },
         fee_schedule.exit(),
         fee_schedule.liquidation_eligibility(),
+        request.plan.protocol_auction_split,
     )?;
     Ok(BenchmarkLiquidationPreview {
         plan,

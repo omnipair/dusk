@@ -892,3 +892,246 @@ fn zero_debt_hlp_vault_exits_and_orphan_closes() {
 }
 
 
+/// Audit F2: an hLP stop order fires on `hlp_principal_nav_per_token_nad`,
+/// which converts the vault's borrowed claim net of its funding debt at the
+/// current curve price. Every active-hLP swap re-hedges both vaults around its
+/// endpoint, so that net stays near zero and a same-slot price push of up to
+/// about 9x moves the stop NAV by less than a basis point. Accrued funding
+/// opens a small shortfall that is converted at the price; it does not change
+/// the result. If a change ever leaves an active vault exposed to a swap, this
+/// test fails and the finding returns.
+#[test]
+fn a_same_slot_swap_cannot_push_the_hlp_stop_nav() {
+    use crate::state::{AmmConfig, AmmState};
+    use crate::transitions::amm::SwapRequest;
+    use crate::transitions::liquidity::SwapCashPolicy;
+    use crate::transitions::LeverageSwapFeeCredit;
+
+    let mut fresh = Market::current_layout();
+    // Large enough that one atom of NAV per token is far below a basis point.
+    let scale = 1_000;
+    fresh.add_liquidity(1_000_000 * scale, 1_000_000 * scale).unwrap();
+    fresh.debt.base_borrow_index_nad = NAD as u128;
+    fresh.debt.quote_borrow_index_nad = NAD as u128;
+    fresh.deposit_single_sided(MarketAsset::Base, 20_000 * scale, 1).unwrap();
+    fresh.deposit_single_sided(MarketAsset::Quote, 20_000 * scale, 1).unwrap();
+    fresh.config.amm = AmmConfig {
+        peak_amplification_nad: 4 * NAD,
+        core_half_width_bps: 100,
+        fade_width_bps: 400,
+        center_ema_half_life_ms: crate::constants::MIN_HALF_LIFE_MS,
+        ..AmmConfig::default()
+    };
+    *fresh.amm = AmmState::default();
+    fresh.prepare_amm_for_swap(1).unwrap();
+    // The same market after about 46 days of funding.
+    let funded_slot = 10_000_000;
+    let mut funded = fresh.clone();
+    funded.accrue_interest_to_slot(funded_slot).unwrap();
+    funded.advance_amm_clock(funded_slot).unwrap();
+    funded.checkpoint_hlp_vaults().unwrap();
+    assert!(funded.debt.base_borrow_index_nad > NAD as u128 && funded.debt.quote_borrow_index_nad > NAD as u128);
+
+    let spot = |market: &Market| market.current_concentrated_spot_price_nad().unwrap().unwrap();
+    for (initial, slot) in [(fresh, 1), (funded, funded_slot)] {
+        let start_price = spot(&initial);
+        for target in [MarketAsset::Base, MarketAsset::Quote] {
+            let slice = match target {
+                MarketAsset::Base => initial.base_hlp_vault.hlp_supply,
+                MarketAsset::Quote => initial.quote_hlp_vault.hlp_supply,
+            } / 2;
+            let nav_before = initial.hlp_principal_nav_per_token_nad(target, slice).unwrap();
+            for asset_in in [MarketAsset::Base, MarketAsset::Quote] {
+                for amount_in in [200_000 * scale, 500_000 * scale, 2_000_000 * scale] {
+                    let mut market = initial.clone();
+                    let mut swap = SwapRequest {
+                        current_slot: slot,
+                        current_unix_timestamp: 0,
+                        asset_in,
+                        reserve_credit: amount_in,
+                        protocol_fee_bps: 0,
+                    }
+                    .prepare(&mut market)
+                    .unwrap();
+                    let quote = swap.leverage_quote();
+                    let fee_credit =
+                        LeverageSwapFeeCredit::from_total_actual_credit(&quote, swap.quote.fee.claimable_fee_debit)
+                            .unwrap();
+                    swap.apply(&mut market, SwapCashPolicy::Spot, fee_credit, slot, 0, ProtocolAuctionSplit::default(), None)
+                        .unwrap();
+
+                    let price = spot(&market);
+                    let nav = market.hlp_principal_nav_per_token_nad(target, slice).unwrap();
+                    let case = format!(
+                        "slot={slot}, target={target:?}, input={asset_in:?}, amount={amount_in}, \
+                         price {start_price}->{price}, nav {nav_before}->{nav}"
+                    );
+                    // The push is real: the price moves by at least a quarter.
+                    assert!(price.abs_diff(start_price) * 4 >= start_price.min(price), "{case}");
+                    // The stop NAV moves by at most one basis point (measured:
+                    // at most 0.11 bp, at the 9x push).
+                    assert!(u128::from(nav.abs_diff(nav_before)) * 10_000 <= u128::from(nav_before), "{case}");
+                }
+            }
+        }
+    }
+}
+
+/// Audit AMM-01: the audit's market, where a one-atom first hLP deposit is
+/// accepted.
+fn amm01_market() -> Market {
+    use crate::constants::{DEFAULT_BORROW_APR_NAD, MARKET_LAYOUT_VERSION};
+    use crate::state::{AmmConfig, Debt, MarketConfig, MarketSide, ReserveShares, Reserves};
+    let reserve = 1_000_000 * NAD;
+    let side = || {
+        Box::new(MarketSide {
+            asset_decimals: 9,
+            reserves: Reserves {
+                live_reserve: u128::from(reserve),
+                cash_reserve: reserve,
+                ..Reserves::default()
+            },
+            shares: ReserveShares {
+                srlp_supply: reserve,
+                forfeited_srlp_supply: 0,
+            },
+            ..MarketSide::default()
+        })
+    };
+    let mut market = Market {
+        version: MARKET_LAYOUT_VERSION,
+        base_side: side(),
+        quote_side: side(),
+        config: MarketConfig {
+            divergence_fee_share_cap_bps: 2_000,
+            volatility_fee_share_cap_bps: 2_000,
+            amm: AmmConfig::default(),
+            ..MarketConfig::default()
+        },
+        debt: Debt {
+            base_borrow_index_nad: NAD as u128,
+            quote_borrow_index_nad: NAD as u128,
+            base_borrow_apr_nad: DEFAULT_BORROW_APR_NAD,
+            quote_borrow_apr_nad: DEFAULT_BORROW_APR_NAD,
+            ..Debt::default()
+        },
+        ..Market::current_layout()
+    };
+    market.ensure_amm_initialized(1).unwrap();
+    market
+}
+
+/// Audit AMM-01: a one-atom first deposit, then funding and swaps, round the
+/// base cohort down to nothing while its receipt stays outstanding.
+fn amm01_dust_cohort() -> (Market, u64) {
+    use crate::transitions::amm::SwapRequest;
+    let mut market = amm01_market();
+    assert_eq!(market.deposit_single_sided(MarketAsset::Base, 1, 1).unwrap().hlp_amount, 1);
+    let mut slot = 1;
+    for step in 0..8 {
+        slot += 2_000_000;
+        market.accrue_interest_to_slot(slot).unwrap();
+        let asset_in = if step % 2 == 0 { MarketAsset::Quote } else { MarketAsset::Base };
+        let mut swap = SwapRequest {
+            current_slot: slot,
+            current_unix_timestamp: 0,
+            asset_in,
+            reserve_credit: 1_000 * NAD,
+            protocol_fee_bps: 0,
+        }
+        .prepare(&mut market)
+        .unwrap();
+        swap.finalize_state(&mut market, slot, 0, ProtocolAuctionSplit::default())
+            .unwrap();
+        if market.base_hlp_vault.holds_nothing() {
+            return (market, slot);
+        }
+    }
+    panic!("the one-atom cohort never rounded down to nothing");
+}
+
+/// Audit AMM-01: before the fix, every deposit into the rounded cohort
+/// priced against a NAV of zero and reverted, and DUSK-074 keeps a stranger
+/// from rotating it, so one atom blocked the side for good. The next deposit
+/// now restarts the vault as a first deposit and the dust receipt keeps a
+/// claim of about one atom.
+#[test]
+fn a_rounded_dust_hlp_cohort_restarts_on_the_next_deposit() {
+    let (dust, slot) = amm01_dust_cohort();
+    let vault = dust.base_hlp_vault;
+    assert_eq!(vault.hlp_supply, 1);
+    assert!(!vault.terminal_settled && !dust.hlp_frozen(MarketAsset::Base));
+    // DUSK-074 still holds: no one can rotate the cohort away.
+    assert!(dust
+        .clone()
+        .retire_hlp_cohort(MarketAsset::Base, 1, Pubkey::new_unique())
+        .is_err());
+
+    // The same deposit into a vault with no receipts at all, for comparison.
+    let deposit = 10_000 * NAD;
+    let mut control = dust.clone();
+    control.base_hlp_vault.hlp_supply = 0;
+    control.deposit_single_sided(MarketAsset::Base, deposit, 1).unwrap();
+    let control_claim = control.quote_hlp_withdrawal(MarketAsset::Base, deposit).unwrap();
+
+    let mut market = dust.clone();
+    let receipt = market.deposit_single_sided(MarketAsset::Base, deposit, 1).unwrap();
+    assert_eq!(receipt.hlp_amount, deposit);
+    let vault = market.base_hlp_vault;
+    assert_eq!(vault.hlp_supply, deposit + 1);
+    assert!(vault.srlp_shares > 0 && vault.debt_shares > 0);
+    market.assert_market_invariants().unwrap();
+    // The dust receipt takes about one atom of the new cohort: the depositor
+    // can withdraw as much as from a vault that never had it, less that atom
+    // and quote rounding (measured: 3 atoms of 10^13).
+    let depositor_claim = market.quote_hlp_withdrawal(MarketAsset::Base, deposit).unwrap();
+    assert!(depositor_claim + 4 >= control_claim, "{depositor_claim} < {control_claim}");
+
+    // The side works again: swaps re-hedge it and the depositor can exit.
+    let mut swap = crate::transitions::amm::SwapRequest {
+        current_slot: slot + 1,
+        current_unix_timestamp: 0,
+        asset_in: MarketAsset::Quote,
+        reserve_credit: 1_000 * NAD,
+        protocol_fee_bps: 0,
+    }
+    .prepare(&mut market)
+    .unwrap();
+    swap.finalize_state(&mut market, slot + 1, 0, ProtocolAuctionSplit::default())
+        .unwrap();
+    assert!(market.base_hlp_vault.srlp_shares > 0);
+    market.withdraw_single_sided(MarketAsset::Base, deposit).unwrap();
+    assert_eq!(market.base_hlp_vault.hlp_supply, 1);
+    market.assert_market_invariants().unwrap();
+}
+
+/// Audit AMM-01: only rounded dust that is small next to the deposit
+/// restarts a vault. A terminally settled cohort keeps the rotation path
+/// DUSK-074 reserves for it.
+#[test]
+fn only_rounded_dust_small_next_to_the_deposit_restarts_a_vault() {
+    let (dust, _) = amm01_dust_cohort();
+    let error = dust.clone().deposit_single_sided(MarketAsset::Base, 9_999, 1).unwrap_err();
+    assert_eq!(error, error!(ErrorCode::HlpFirstDepositTooSmall));
+    let receipt = dust.clone().deposit_single_sided(MarketAsset::Base, 10_000, 1).unwrap();
+    assert_eq!(receipt.hlp_amount, 10_000);
+
+    let mut settled = dust.clone();
+    settled.base_hlp_vault.terminal_settled = true;
+    assert!(settled.deposit_single_sided(MarketAsset::Base, 10_000 * NAD, 1).is_err());
+}
+
+/// Audit AMM-01: a vault that holds nothing does not keep the market from
+/// resetting at `MIN_LIQUIDITY`, so the last LP can exit in full. The swap
+/// account layout still counts its receipts.
+#[test]
+fn dust_hlp_receipts_do_not_block_the_last_lp_exit() {
+    let (mut market, slot) = amm01_dust_cohort();
+    assert!(market.has_active_hlp());
+    assert!(market.base_hlp_vault.holds_nothing() && market.quote_hlp_vault.holds_nothing());
+    let user = market.base_side.shares.srlp_supply - crate::constants::MIN_LIQUIDITY;
+    market.remove_liquidity(user).unwrap();
+    market.finalize_amm_transition_and_observe_risk(slot).unwrap();
+    assert_eq!(market.base_side.shares.srlp_supply, crate::constants::MIN_LIQUIDITY);
+    assert!(!market.amm.initialized);
+}

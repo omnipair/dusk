@@ -3835,14 +3835,6 @@ export type LeverageDelegate = {
         "kind": "struct",
         "fields": [
           {
-            "name": "coverageStream",
-            "type": {
-              "defined": {
-                "name": "juniorCoverageStream"
-              }
-            }
-          },
-          {
             "name": "junior",
             "type": {
               "defined": {
@@ -3914,8 +3906,9 @@ export type LeverageDelegate = {
           {
             "name": "interestProtocolFeeLiability",
             "docs": [
-              "Booked protocol interest revenue. Its atoms sit in the reserve vault",
-              "outside `cash_reserve`."
+              "Booked protocol interest and liquidation-fee revenue, both sold through",
+              "the interest auction lanes. Its atoms sit in the reserve vault outside",
+              "`cash_reserve`."
             ],
             "type": "u64"
           },
@@ -3925,10 +3918,6 @@ export type LeverageDelegate = {
           },
           {
             "name": "swapBuybackRemainderBps",
-            "type": "u16"
-          },
-          {
-            "name": "liquidationProtocolRemainderBps",
             "type": "u16"
           },
           {
@@ -4426,37 +4415,6 @@ export type LeverageDelegate = {
               "it allows. It never decreases."
             ],
             "type": "u128"
-          }
-        ]
-      }
-    },
-    {
-      "name": "juniorCoverageStream",
-      "docs": [
-        "Junior coverage vests linearly. Receipts during an active window queue for the next window."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "startSlot",
-            "type": "u64"
-          },
-          {
-            "name": "duration",
-            "type": "u64"
-          },
-          {
-            "name": "amount",
-            "type": "u64"
-          },
-          {
-            "name": "released",
-            "type": "u64"
-          },
-          {
-            "name": "queued",
-            "type": "u64"
           }
         ]
       }

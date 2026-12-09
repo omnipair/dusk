@@ -1,4 +1,5 @@
 import { quoteProtocolAuction } from "../packages/dusk-sdk/src/protocol-auctions.js";
+import { quoteReferralInterestShareWithCarry } from "../packages/dusk-sdk/src/referral.js";
 import { claimableInterest, interestGrowthIndexQ64, marketInterestLedger, quoteProtocolInterestShare } from "../packages/dusk-sdk/src/interest-accounting.js";
 import { oracleComputeBudgetInstructions, type OraclePolicyInput } from "../packages/dusk-sdk/src/oracle.js";
 import assert from "node:assert/strict";
@@ -1353,13 +1354,13 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       adjustmentCapNad:new BN(2_000_000_000),maxAgeSeconds:60,maxAgeSlots:new BN(100),
       maxConfidenceBps:100,maxPublishSkewSeconds:0};
     const metas=lambda===0?[]:[{pubkey:key,isSigner:false,isWritable:false}];
-    const publish=(fixture: Awaited<ReturnType<typeof initializeFinalMarket>>) => {
+    const publish=(fixture: Awaited<ReturnType<typeof initializeFinalMarket>>, sequence = 1n) => {
       const now=svm.getClock();
       if (now.unixTimestamp<=0n) {now.unixTimestamp=1000n;svm.setClock(now);}
       const data=Buffer.alloc(145);data.set(Buffer.from("DOPRV001"));data.fill(7,8,40);
       data.set(fixture.baseMint.toBytes(),40);data.set(fixture.quoteMint.toBytes(),72);
       data.writeBigUInt64LE(3_000_000_000n,104);data.writeBigInt64LE(now.unixTimestamp,120);
-      data.writeBigUInt64LE(now.slot,128);data.writeBigUInt64LE(1n,136);data[144]=1;
+      data.writeBigUInt64LE(now.slot,128);data.writeBigUInt64LE(sequence,136);data[144]=1;
       svm.setAccount(key,{lamports:10_000_000,data,owner,executable:false});
       return metas;
     };
@@ -1985,6 +1986,50 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(quoteCredit).to.equal(199_998n);
     expect((await getAccount(connection as any,accounts.ownerBaseAccount)).amount).to.equal(1_000_000n-baseCredit);
     expect((await getAccount(connection as any,accounts.ownerQuoteAccount)).amount).to.equal(2_000_000n-quoteCredit);
+  });
+
+  it("authenticates the live hLP marks when a junior exit converts", async function () {
+    const oracle = normalizedTestOracle();
+    const f = await addBalancedLiquidity(249, marketConfig(), {
+      baseDeposit: 1_000_000_000, quoteDeposit: 3_000_000_000, minSrlp: 1,
+      baseMint: 2_000_000_000, quoteMint: 4_000_000_000,
+    }, 6, TOKEN_PROGRAM_ID, undefined, async fixture => oracle.publish(fixture), oracle.policy);
+    await openBaseHedge(f, 2_000_000, undefined, oracle.metas);
+    const sdk = createDuskProgram({ provider: program.provider });
+    const tranches = new DuskTranches(sdk);
+    const market = f.market, owner = payer.publicKey;
+    expect((await sdk.account.market.fetch(market)).baseHlpVault.debtShares.gtn(0)).to.equal(true);
+    svm.warpToSlot(svm.getClock().slot + 101n); // The report is stale throughout notice and cancellation.
+    await connection.sendTransaction((await tranches.initialize({ market, payer: owner })).transaction, [payer]);
+    await connection.sendTransaction((await tranches.convert({ market, owner,
+      action: { kind: "enter", seniorAmount: 20_000, minimumJunior: 1 } })).transaction, [payer]);
+    const request = await tranches.convert({ market, owner, action: { kind: "requestExit", juniorAmount: 10_000 } });
+    await connection.sendTransaction(request.transaction, [payer]);
+    await connection.sendTransaction((await tranches.convert({ market, owner, action: { kind: "cancelExit" } })).transaction, [payer]);
+    svm.expireBlockhash();
+    await connection.sendTransaction(new Transaction().add(...request.instructions), [payer]);
+    const queued = (await sdk.account.juniorExitAccount.fetch(request.exit)).ticket;
+    svm.warpToSlot(BigInt(queued.readyAt.toString()));
+    const conversion = await tranches.convert({ market, owner, action: { kind: "convertExit", minimumSenior: 1 } });
+    const ix = conversion.instructions[conversion.instructions.length - 1];
+    const missing = new TransactionInstruction({ ...ix, keys: ix.keys.filter(meta => !meta.pubkey.equals(oracle.key)) });
+    for (const [tx, expected] of [
+      [new Transaction().add(...conversion.instructions.slice(0, -1), missing), "OracleAccountMissing"],
+      [conversion.transaction, "OracleStale"],
+    ] as const) {
+      const error = await connection.sendTransaction(tx, [payer]).then(() => undefined, String);
+      expect(error).to.include(expected);
+      expect((await sdk.account.juniorExitAccount.fetch(request.exit)).ticket).to.deep.equal(queued);
+    }
+    oracle.publish(f, 2n);
+    svm.expireBlockhash();
+    const capital = (await sdk.account.market.fetch(market)).tranches;
+    const redemption = queued.receipts.mul(capital.juniorReserveShares).div(capital.juniorReceiptSupply);
+    const seniorBefore = (await getAccount(connection as any, f.ownerSrlpAccount, undefined, TOKEN_2022_PROGRAM_ID)).amount;
+    await connection.sendTransaction(new Transaction().add(...conversion.instructions), [payer]);
+    const seniorAfter = (await getAccount(connection as any, f.ownerSrlpAccount, undefined, TOKEN_2022_PROGRAM_ID)).amount;
+    expect(seniorAfter - seniorBefore).to.equal(BigInt(redemption.toString()));
+    expect((await sdk.account.juniorExitAccount.fetch(request.exit)).ticket.receipts.isZero()).to.equal(true);
   });
 
   it("authenticates permanent-seed compounding on oracle-selected markets", async function () {
@@ -2684,75 +2729,115 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect((await getMint(connection as any, compounded.juniorMint, undefined, TOKEN_2022_PROGRAM_ID)).supply).to.equal(0n);
   });
 
-  it("burns retired junior receipts and preserves historical income after a new generation", async function () {
-    const f = await addBalancedLiquidity(247);
-    const sdkProgram = createDuskProgram({ provider: program.provider });
-    const tranches = new DuskTranches(sdkProgram);
-    const first = await tranches.initialize({ market: f.market, payer: payer.publicKey });
-    await connection.sendTransaction(first.transaction, [payer]);
-    await connection.sendTransaction((await tranches.convert({ market: f.market, owner: payer.publicKey,
-      action: { kind: "enter", seniorAmount: 20_000, minimumJunior: 20_000 } })).transaction, [payer]);
-    const owner = payer.publicKey;
-    await swapBaseForQuote(f, [], 10_000, 1);
-    const request = await tranches.convert({ market: f.market, owner: payer.publicKey,
-      action: { kind: "requestExit", juniorAmount: 8_000 } });
-    await connection.sendTransaction(request.transaction, [payer]);
-    // Start this instruction test from the state after a funded credit loss.
-    // The shared first-loss arithmetic is independently exercised in Rust;
-    // both reserve custody and the market ledger reflect the missing tokens.
-    const account = svm.getAccount(f.market)!;
-    const wiped = accountCoder.decode("Market", Buffer.from(account.data)) as any;
-    const junior = BigInt(wiped.tranches.junior_reserve_shares.toString());
-    const supply = BigInt(wiped.base_side.shares.srlp_supply.toString());
-    const baseLoss = (200_000n * junior + supply - 1n) / supply;
-    wiped.base_side.reserves.cash_reserve = wiped.base_side.reserves.cash_reserve.sub(new BN(baseLoss.toString()));
-    wiped.base_side.reserves.live_reserve = wiped.base_side.reserves.live_reserve.sub(new BN(baseLoss.toString()));
-    for (const side of [wiped.base_side, wiped.quote_side]) {
-      side.shares.srlp_supply = side.shares.srlp_supply.sub(new BN(junior.toString()));
-      side.fees.junior.reserve_shares = new BN(0);
-    }
-    wiped.tranches.junior_reserve_shares = new BN(0);
-    const body = Buffer.alloc(account.data.length - 8);
-    const size = (accountCoder as any).accountLayouts.get("Market").layout.encode(wiped, body);
-    const encoded = Buffer.concat([(accountCoder as any).accountDiscriminator("Market"), body.subarray(0, size)]);
-    svm.setAccount(f.market, { ...account, data: new Uint8Array(encoded) });
-    const reserve = svm.getAccount(f.baseReserveVault)!;
-    const data = Buffer.from(reserve.data);
-    data.writeBigUInt64LE(data.readBigUInt64LE(64) - baseLoss, 64);
-    svm.setAccount(f.baseReserveVault, { ...reserve, data: new Uint8Array(data) });
-    const second = await tranches.initialize({ market: f.market, payer: payer.publicKey });
-    expect(second.generation).to.equal(1n);
-    expect(second.juniorMint.equals(first.juniorMint)).to.equal(false);
-    await connection.sendTransaction(second.transaction, [payer]);
-    const after = await sdkProgram.account.market.fetch(f.market);
-    expect(after.tranches.juniorReceiptSupply.isZero()).to.equal(true);
-    await connection.sendTransaction((await tranches.convert({ market: f.market, owner,
-      action: { kind: "enter", seniorAmount: 1_500, minimumJunior: 500 } })).transaction, [payer]);
-    const oldHolder = getAssociatedTokenAddressSync(first.juniorMint, owner, true, TOKEN_2022_PROGRAM_ID);
-    const oldBalance = (await getAccount(connection as any, oldHolder, undefined, TOKEN_2022_PROGRAM_ID)).amount;
-    const burn = await tranches.burnRetired({ market: f.market, owner: payer.publicKey, retiredMint: first.juniorMint, amount: oldBalance });
-    await connection.sendTransaction(burn.transaction, [payer]);
-    trackV2Instruction("burnRetiredJunior", this.test?.title);
-    const oldYield = deriveYieldAccountAddress(f.market, owner, first.juniorMint, f.baseMint, "junior")[0];
-    expect((await new DuskGet(sdkProgram).yieldAccount(oldYield)).accruedSwapFeeAmount.gtn(0)).to.equal(true);
-    expect((await getMint(connection as any, first.juniorMint, undefined, TOKEN_2022_PROGRAM_ID)).supply).to.equal(0n);
-    expect((await sdkProgram.account.juniorExitAccount.fetch(request.exit)).ticket.receipts.isZero()).to.equal(true);
-    expect((await sdkProgram.account.market.fetch(f.market)).tranches.juniorReceiptSupply.toString()).to.equal("1500");
-    expect((await getMint(connection as any, second.juniorMint, undefined, TOKEN_2022_PROGRAM_ID)).supply).to.equal(500n);
-    const earnedAfter = await new DuskGet(sdkProgram).yieldAccount(oldYield);
-    const creditBefore = (await getAccount(connection as any, f.ownerBaseAccount)).amount;
-    const harvest = await program.methods.harvest({ tokenKind: { junior: {} } }).accounts({
-      market: f.market, owner, caller: owner, assetMint: f.baseMint, lpMint: first.juniorMint,
-      ownerLpAccount: getAssociatedTokenAddressSync(first.juniorMint, owner, true, TOKEN_2022_PROGRAM_ID),
-      yieldAccount: oldYield, reserveVault: f.baseReserveVault,
-      recipientAssetAccount: f.ownerBaseAccount, tokenProgram: TOKEN_PROGRAM_ID,
-      token2022Program: TOKEN_2022_PROGRAM_ID, eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
-    }).remainingAccounts([{ pubkey: first.cohort, isSigner: false, isWritable: false }]).transaction();
-    await connection.sendTransaction(harvest, [payer]);
-    const expectedCredit = BigInt(earnedAfter.accruedSwapFeeAmount.add(earnedAfter.accruedInterestAmount).toString());
-    expect((await getAccount(connection as any, f.ownerBaseAccount)).amount - creditBefore).to.equal(expectedCredit);
-    expect((await new DuskGet(sdkProgram).yieldAccount(oldYield)).accruedSwapFeeAmount.toString()).to.equal("0");
-  });
+  for (const [pricing, dust] of [["native", 0], ["oracle", 0], ["oracle", 10]] as const) {
+    it(`pays the retiring junior cohort when archiving ${dust} reserve shares with ${pricing} pricing`, async function () {
+      const oracle = pricing === "oracle" ? normalizedTestOracle() : undefined;
+      const f = oracle
+        ? await addBalancedLiquidity(247, marketConfig(), undefined, 6, TOKEN_PROGRAM_ID, undefined,
+          async fixture => oracle.publish(fixture), oracle.policy)
+        : await addBalancedLiquidity(247);
+      const sdkProgram = createDuskProgram({ provider: program.provider });
+      const tranches = new DuskTranches(sdkProgram);
+      const first = await tranches.initialize({ market: f.market, payer: payer.publicKey });
+      await connection.sendTransaction(first.transaction, [payer]);
+      await connection.sendTransaction((await tranches.convert({ market: f.market, owner: payer.publicKey,
+        action: { kind: "enter", seniorAmount: 20_000, minimumJunior: 20_000 } })).transaction, [payer]);
+      const owner = payer.publicKey;
+      // With dust, the holder's only income is the redemption. The wiped fixture earns a swap fee first.
+      if (dust === 0) await swapBaseForQuote(f, [...hlpSwapAccounts(f), ...(oracle?.metas ?? [])], 10_000, 1);
+      const request = await tranches.convert({ market: f.market, owner: payer.publicKey,
+        action: { kind: "requestExit", juniorAmount: 8_000 } });
+      await connection.sendTransaction(request.transaction, [payer]);
+      // Start this instruction test from the state after a funded credit loss.
+      // The shared first-loss arithmetic is independently exercised in Rust;
+      // both reserve custody and the market ledger reflect the missing tokens.
+      const account = svm.getAccount(f.market)!;
+      const wiped = accountCoder.decode("Market", Buffer.from(account.data)) as any;
+      const burned = BigInt(wiped.tranches.junior_reserve_shares.toString()) - BigInt(dust);
+      const supply = BigInt(wiped.base_side.shares.srlp_supply.toString());
+      const baseLoss = (200_000n * burned + supply - 1n) / supply;
+      wiped.base_side.reserves.cash_reserve = wiped.base_side.reserves.cash_reserve.sub(new BN(baseLoss.toString()));
+      wiped.base_side.reserves.live_reserve = wiped.base_side.reserves.live_reserve.sub(new BN(baseLoss.toString()));
+      for (const side of [wiped.base_side, wiped.quote_side]) {
+        side.shares.srlp_supply = side.shares.srlp_supply.sub(new BN(burned.toString()));
+        side.fees.junior.reserve_shares = new BN(dust);
+      }
+      wiped.tranches.junior_reserve_shares = new BN(dust);
+      const body = Buffer.alloc(account.data.length - 8);
+      const size = (accountCoder as any).accountLayouts.get("Market").layout.encode(wiped, body);
+      const encoded = Buffer.concat([(accountCoder as any).accountDiscriminator("Market"), body.subarray(0, size)]);
+      svm.setAccount(f.market, { ...account, data: new Uint8Array(encoded) });
+      const reserve = svm.getAccount(f.baseReserveVault)!;
+      const data = Buffer.from(reserve.data);
+      data.writeBigUInt64LE(data.readBigUInt64LE(64) - baseLoss, 64);
+      svm.setAccount(f.baseReserveVault, { ...reserve, data: new Uint8Array(data) });
+      svm.warpToSlot(svm.getClock().slot + 101n);
+      svm.expireBlockhash();
+      const before = await sdkProgram.account.market.fetch(f.market);
+      const second = await tranches.initialize({ market: f.market, payer: payer.publicKey });
+      expect(second.generation).to.equal(1n);
+      expect(second.juniorMint.equals(first.juniorMint)).to.equal(false);
+      const withoutFeed = !oracle ? second.transaction : new Transaction().add(...second.instructions.map(ix => new TransactionInstruction({
+        ...ix, keys: ix.keys.filter(meta => !meta.pubkey.equals(oracle.key)),
+      })));
+      if (dust === 0 || !oracle) {
+        await connection.sendTransaction(withoutFeed, [payer]);
+      } else {
+        for (const [tx, expected] of [[withoutFeed, "OracleAccountMissing"], [second.transaction, "OracleStale"]] as const) {
+          const error = await connection.sendTransaction(tx, [payer]).then(() => undefined, String);
+          expect(error).to.include(expected);
+          expect((await sdkProgram.account.juniorCohort.fetch(first.cohort)).retired).to.equal(false);
+          expect(await connection.getAccountInfo(second.juniorMint)).to.equal(null);
+        }
+        oracle.publish(f, 2n);
+        svm.expireBlockhash();
+        await connection.sendTransaction(new Transaction().add(...second.instructions), [payer]);
+      }
+      const after = await sdkProgram.account.market.fetch(f.market);
+      expect(after.juniorMint.equals(second.juniorMint)).to.equal(true);
+      expect(after.tranches.juniorReceiptSupply.isZero()).to.equal(true);
+      const retired = await sdkProgram.account.juniorCohort.fetch(first.cohort);
+      expect(retired.retired).to.equal(true);
+      for (const [i, side] of [before.baseSide, before.quoteSide].entries()) {
+        const next = [after.baseSide, after.quoteSide][i];
+        const redeemed = side.reserves.cashReserve.sub(next.reserves.cashReserve);
+        expect(side.shares.srlpSupply.sub(next.shares.srlpSupply).toNumber()).to.equal(dust);
+        expect(redeemed.gtn(0)).to.equal(dust > 0);
+        if (dust > 0) {
+          const growth = retired.finalIncome[i].swapGrowthQ64.sub(side.fees.junior.swapGrowthQ64);
+          const remainder = retired.finalIncome[i].swapRemainder.sub(side.fees.junior.swapRemainder);
+          expect(growth.mul(before.tranches.juniorReceiptSupply).add(remainder).eq(redeemed.shln(64))).to.equal(true);
+          expect(next.fees.junior.swapGrowthQ64.isZero()).to.equal(true);
+        }
+      }
+      await connection.sendTransaction((await tranches.convert({ market: f.market, owner,
+        action: { kind: "enter", seniorAmount: 1_500, minimumJunior: 500 } })).transaction, [payer]);
+      const oldHolder = getAssociatedTokenAddressSync(first.juniorMint, owner, true, TOKEN_2022_PROGRAM_ID);
+      const oldBalance = (await getAccount(connection as any, oldHolder, undefined, TOKEN_2022_PROGRAM_ID)).amount;
+      const burn = await tranches.burnRetired({ market: f.market, owner: payer.publicKey, retiredMint: first.juniorMint, amount: oldBalance });
+      await connection.sendTransaction(burn.transaction, [payer]);
+      trackV2Instruction("burnRetiredJunior", this.test?.title);
+      const oldYield = deriveYieldAccountAddress(f.market, owner, first.juniorMint, f.baseMint, "junior")[0];
+      expect((await new DuskGet(sdkProgram).yieldAccount(oldYield)).accruedSwapFeeAmount.gtn(0)).to.equal(true);
+      expect((await getMint(connection as any, first.juniorMint, undefined, TOKEN_2022_PROGRAM_ID)).supply).to.equal(0n);
+      expect((await sdkProgram.account.juniorExitAccount.fetch(request.exit)).ticket.receipts.isZero()).to.equal(true);
+      expect((await sdkProgram.account.market.fetch(f.market)).tranches.juniorReceiptSupply.toString()).to.equal("1500");
+      expect((await getMint(connection as any, second.juniorMint, undefined, TOKEN_2022_PROGRAM_ID)).supply).to.equal(500n);
+      const earnedAfter = await new DuskGet(sdkProgram).yieldAccount(oldYield);
+      const creditBefore = (await getAccount(connection as any, f.ownerBaseAccount)).amount;
+      const harvest = await program.methods.harvest({ tokenKind: { junior: {} } }).accounts({
+        market: f.market, owner, caller: owner, assetMint: f.baseMint, lpMint: first.juniorMint,
+        ownerLpAccount: getAssociatedTokenAddressSync(first.juniorMint, owner, true, TOKEN_2022_PROGRAM_ID),
+        yieldAccount: oldYield, reserveVault: f.baseReserveVault,
+        recipientAssetAccount: f.ownerBaseAccount, tokenProgram: TOKEN_PROGRAM_ID,
+        token2022Program: TOKEN_2022_PROGRAM_ID, eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+      }).remainingAccounts([{ pubkey: first.cohort, isSigner: false, isWritable: false }]).transaction();
+      await connection.sendTransaction(harvest, [payer]);
+      const expectedCredit = BigInt(earnedAfter.accruedSwapFeeAmount.add(earnedAfter.accruedInterestAmount).toString());
+      expect((await getAccount(connection as any, f.ownerBaseAccount)).amount - creditBefore).to.equal(expectedCredit);
+      expect((await new DuskGet(sdkProgram).yieldAccount(oldYield)).accruedSwapFeeAmount.toString()).to.equal("0");
+    });
+  }
 
   it("opens liquidity gates through the one-shot launch seeding path", async function () {
     const fixture = await initializeFinalMarket(120);
@@ -9421,7 +9506,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     ) as any;
     // Measure the retired shares' lifetime markup independently of the pooled
     // fee cash collected in this payment. Any unfunded commission carries.
-    const expectedCommission = (before: any, payment: any, pending: bigint) => {
+    const expectedCommission = (before: any, payment: any, pendingCommission: { wholeAtoms: bigint; fractionalUnits: bigint }) => {
       const after = accountCoder.decode("BorrowPosition", Buffer.from(svm.getAccount(borrowPosition)!.data)) as any;
       const market = accountCoder.decode("Market", Buffer.from(svm.getAccount(fixture.market)!.data)) as any;
       const burned = BigInt(before.fixed_quote_shares.toString()) - BigInt(after.fixed_quote_shares.toString());
@@ -9429,16 +9514,19 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       const extra = BigInt(basis.extra.toString());
       const index = BigInt(market.quote_side.fees.ledger.protocol_borrow_index_q64.toString());
       const earned = (index - BigInt(basis.index_q64.toString())) * burned + (extra < burned ? extra : burned);
-      const units = pending + earned * 2_500n;
-      const scale = 10_000n << 64n;
-      const available = BigInt(payment.protocolInterestRevenue.toString());
-      const funded = units / scale < available ? units / scale : available;
-      return { funded, pending: units - funded * scale };
+      return quoteReferralInterestShareWithCarry({
+        interestPaid: payment.interestPaid,
+        protocolInterestRevenue: payment.protocolInterestRevenue,
+        interestShareBps: before.quote_referral_interest_share_bps,
+        earnedProtocolQ64: earned,
+        pendingCommission,
+      });
     };
-    const first = expectedCommission(position, interestPayment, 0n);
+    const first = expectedCommission(position, interestPayment, { wholeAtoms: 0n, fractionalUnits: 0n });
     const accruedBeforeDeactivation = BigInt(accrual.amount.toString());
-    expect(accruedBeforeDeactivation).to.equal(first.funded);
-    expect((BigInt(accrual.pending_commission.whole_atoms.toString()) * (10_000n << 64n) + BigInt(accrual.pending_commission.fractional_units.toString()))).to.equal(first.pending);
+    expect(accruedBeforeDeactivation).to.equal(first.referralAmount);
+    expect(BigInt(accrual.pending_commission.whole_atoms.toString())).to.equal(first.nextPendingCommission.wholeAtoms);
+    expect(BigInt(accrual.pending_commission.fractional_units.toString())).to.equal(first.nextPendingCommission.fractionalUnits);
     expect(accruedBeforeDeactivation > 0n).to.equal(true);
 
     await configureReferralPartner(payer.publicKey, 7_500, false);
@@ -9576,9 +9664,10 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       "ReferralAccrual",
       Buffer.from(svm.getAccount(referralAccrual)!.data)
     ) as any;
-    const second = expectedCommission(position, cpiEvent(postDeactivationRepayTx, "borrowInterestPaid"), first.pending);
-    const accruedAfterDeactivation = accruedBeforeDeactivation + second.funded;
-    expect((BigInt(accrual.pending_commission.whole_atoms.toString()) * (10_000n << 64n) + BigInt(accrual.pending_commission.fractional_units.toString()))).to.equal(second.pending);
+    const second = expectedCommission(position, cpiEvent(postDeactivationRepayTx, "borrowInterestPaid"), first.nextPendingCommission);
+    const accruedAfterDeactivation = accruedBeforeDeactivation + second.referralAmount;
+    expect(BigInt(accrual.pending_commission.whole_atoms.toString())).to.equal(second.nextPendingCommission.wholeAtoms);
+    expect(BigInt(accrual.pending_commission.fractional_units.toString())).to.equal(second.nextPendingCommission.fractionalUnits);
     expect(BigInt(accrual.amount.toString())).to.equal(accruedAfterDeactivation);
 
     const rotatedRecipient = Keypair.generate().publicKey;
@@ -10047,7 +10136,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const { quote, event } = await executeFlash(fixture, borrowPosition, false, fixture.baseCollateralVault, 1_000);
     expect(event.debtRepaid.toNumber()).to.be.within(999, 1000);
     expect(event.remainingDebt.gt(new BN(0))).to.equal(true);
-    expect(event.fee.total.toNumber()).to.equal(Math.ceil(event.debtRepaid.toNumber() * 3 / 100));
+    expect(event.fee.toNumber()).to.equal(Math.ceil(event.debtRepaid.toNumber() * 3 / 100));
     const after = (await getAccount(connection as any, fixture.ownerBaseAccount)).amount;
     expect(after - before).to.equal(BigInt(quote.collateralCredit.toString()));
   });
@@ -11995,7 +12084,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
   }
 
   for (const referenceValue of [1_000_000n, 985_000n]) {
-    it(`settles a health-only affordable flash discount at reference value ${referenceValue}`, async function () {
+    it(`settles a health-only ramp-discount flash at reference value ${referenceValue}`, async function () {
       const f = await addBalancedLiquidity(271, marketConfig(), {
         baseDeposit: 100_000_000, quoteDeposit: 200_000_000, minSrlp: 1,
         baseMint: 500_000_000, quoteMint: 500_000_000,
@@ -12021,8 +12110,29 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       seedReference();
       const accounts = { market: f.market, borrowPosition: null, leveragePosition,
         collateralMint: f.baseMint, debtMint: f.quoteMint };
-      const preview = async () => program.coder.types.decode("flashLiquidationQuote", await simulateReturnData(
-        await program.methods.previewFlashLiquidation({ debtAsset: 1, maxRepayment: new BN(100_000), full: false }).accounts(accounts).transaction())) as any;
+      const preview = async (maxRepayment = new BN(100_000), full = false) => program.coder.types.decode("flashLiquidationQuote", await simulateReturnData(
+        await program.methods.previewFlashLiquidation({ debtAsset: 1, maxRepayment, full }).accounts(accounts).transaction())) as any;
+      if (referenceValue === 985_000n) {
+        // 4.06% equity: a partial at the ramp discount would lower health, so
+        // the close factor opens the full close instead.
+        let refused = "";
+        try { await preview(); } catch (error) { refused = String(error); }
+        expect(refused, refused).to.contain("LiquidationDoesNotImproveHealth");
+        const full = await preview(new BN(0), true);
+        expect(full.full).to.equal(true);
+        const { event } = await executeFlash(f, leveragePosition, true, leverageCollateralVault, 0, true);
+        expect(event.remainingDebt.toString()).to.equal("0");
+        return;
+      }
+      // A request above the close factor is clamped to half the debt shares.
+      const position = accountCoder.decode("LeveragePosition", Buffer.from(svm.getAccount(leveragePosition)!.data)) as any;
+      const largest = await preview(new BN("18446744073709551615"));
+      expect(largest.debtSharesToBurn.toString()).to.equal(position.debt_shares.divn(2).toString());
+      expect(largest.healthAfter.debt.mul(largest.healthBefore.collateralValue)
+        .lt(largest.healthBefore.debt.mul(largest.healthAfter.collateralValue))).to.equal(true);
+      let fullRefused = "";
+      try { await preview(new BN(0), true); } catch (error) { fullRefused = String(error); }
+      expect(fullRefused, fullRefused).to.contain("LiquidationRepayTooLarge");
       const marketBefore = Buffer.from(svm.getAccount(f.market)!.data);
       const positionBefore = Buffer.from(svm.getAccount(leveragePosition)!.data);
       const early = await preview();
@@ -12212,7 +12322,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const quote = program.coder.types.decode("emergencyLiquidationQuote", await simulateReturnData(previewTx)) as any;
     trackV2Instruction("previewEmergencyLiquidation", this.test?.title);
     expect(quote.rates.emergencyRewardBps).to.equal(100);
-    expect(quote.fee.total.toString()).to.equal("0");
+    expect(quote.fee.toString()).to.equal("0");
     const callerAccount = await createAccount(connection as any, payer, f.quoteMint, payer.publicKey, Keypair.generate());
     const accounts = { ...readAccounts, buyer: payer.publicKey, collateralVault: leverageCollateralVault,
       reserveVault: f.quoteReserveVault, 
@@ -12235,7 +12345,34 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(cpiEvents(tx).filter(event => event.name === "swapExecuted")).to.have.length(1);
   });
 
-  it("bounds positive-equity concentrated emergency recovery proofs within one transaction", async function () {
+  it("pays a liquidated owner only through the canonical debt-token account (LEV-03)", async function () {
+    const f = await addBalancedLiquidity(251);
+    const { leveragePosition, leverageCollateralVault } = await openQuoteDebtLeverage(f);
+    await swapBaseForQuote(f, [], 80_000, 1);
+    const clock = svm.getClock();
+    clock.slot += 600n; clock.unixTimestamp += 300n;
+    svm.setClock(clock); svm.expireBlockhash();
+    const p = accountCoder.decode("LeveragePosition", Buffer.from(svm.getAccount(leveragePosition)!.data)) as any;
+    // Another account the owner holds, not its associated token account.
+    const other = await createAccount(connection as any, payer, f.quoteMint, payer.publicKey, Keypair.generate());
+    const accounts = { ...(await liquidationAccounts(f, leveragePosition, true, leverageCollateralVault)),
+      ownerDebtAccount: other };
+    const tx = await program.methods.emergencyLiquidation({ debtAsset: 1, collateralDebit: p.collateral_amount, full: true,
+      minRewardCredit: new BN(0), minSwapOutput: new BN(0) }).accounts({ accounts,
+        collateralReserveVault: f.baseReserveVault, instructions: SYSVAR_INSTRUCTIONS_PUBKEY,
+        eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID }).remainingAccounts(hlpSwapAccounts(f)).transaction();
+    tx.instructions.unshift(ComputeBudgetProgram.requestHeapFrame({ bytes: 256 * 1024 }),
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }));
+    let rejected = "";
+    try { await connection.sendTransaction(tx, [payer]); } catch (error) { rejected = String(error); }
+    expect(rejected, rejected).to.contain("InvalidTokenAccount");
+    svm.expireBlockhash();
+    // The owner's associated token account settles the same liquidation.
+    const { quote } = await executeEmergency(f, leveragePosition, true, leverageCollateralVault);
+    expect(quote.full).to.equal(true);
+  });
+
+  it("bounds positive-equity concentrated emergency full sales within one transaction", async function () {
     for (const feeBps of [25, 300]) { for (const withHlp of [false, true]) {
       const config = marketConfig();
       config.swapFeeBps = feeBps;
@@ -12312,8 +12449,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     };
     const before = await seedValue(1_064_000n);
     const { event } = await executeFlash(f, leveragePosition, true, leverageCollateralVault, 100_000);
-    expect(event.fee.junior.gt(new BN(0))).to.equal(true);
-    expect(event.fee.junior.toString()).to.equal((BigInt(event.fee.total.toString()) - BigInt(event.fee.protocol.toString())).toString());
+    expect(event.fee.gt(new BN(0))).to.equal(true);
     const after = accountCoder.decode("Market", Buffer.from(svm.getAccount(f.market)!.data)) as any;
     for (const vault of ["base_hlp_vault", "quote_hlp_vault"]) {
       expect(after[vault].quote_interest_growth_index_q64.eq(before[vault].quote_interest_growth_index_q64)).to.equal(true);
@@ -12381,12 +12517,11 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     svm.expireBlockhash();
     const reserveBefore = (await getAccount(connection as any, f.quoteReserveVault, undefined, TOKEN_2022_PROGRAM_ID)).amount;
     const first = await executeFlash(f, leveragePosition, true, leverageCollateralVault, 10_000);
-    expect(first.quote.payment.gt(first.quote.repayment.add(first.quote.fee.total))).to.equal(true);
-    // The repayment and the junior and protocol fee shares all land in the
-    // reserve vault at their net credit.
+    expect(first.quote.payment.gt(first.quote.repayment.add(first.quote.fee))).to.equal(true);
+    // The repayment and the liquidation fee both land in the reserve vault at
+    // their net credit.
     expect((await getAccount(connection as any, f.quoteReserveVault, undefined, TOKEN_2022_PROGRAM_ID)).amount - reserveBefore)
-      .to.equal(BigInt(first.event.debtRepaid.toString()) + BigInt(first.event.fee.junior.toString())
-        + BigInt(first.event.fee.protocol.toString()));
+      .to.equal(BigInt(first.event.debtRepaid.toString()) + BigInt(first.event.fee.toString()));
     const repaymentVault = PublicKey.findProgramAddressSync([Buffer.from("liquidation-payment"), leveragePosition.toBuffer(), f.quoteMint.toBuffer()], DUSK_PROGRAM_ID)[0];
     await connection.sendTransaction(new Transaction().add(createTransferCheckedInstruction(
       f.ownerQuoteAccount, f.quoteMint, repaymentVault, payer.publicKey, 123n, 6, [], TOKEN_2022_PROGRAM_ID)), [payer]);
@@ -12437,11 +12572,15 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     let rejected: unknown;
     try { await executeEmergency(f, leveragePosition, true, leverageCollateralVault); } catch (error) { rejected = error; }
     expect(String(rejected)).to.include("PositionNotLiquidatable");
-    // At 4.76% equity a depressed live spot quote is no longer enough to
-    // authorize full closure: the reference curve can still support partials.
+    // At 4.76% equity a flash partial at the ramp discount would lower health,
+    // so the flash path may close in full. A depressed live spot quote is not
+    // enough to authorize the emergency full sale: the half sale on the
+    // reference curve still improves health.
     await setEmaValue(1_050n);
-    const partial = await sdk.preview({ ...request, maxRepayment: 200n, full: false });
-    expect(partial.repayment.gt(new BN(0))).to.equal(true);
+    let flashPartialError = "";
+    try { await sdk.preview({ ...request, maxRepayment: 200n, full: false }); } catch (error) { flashPartialError = String(error); }
+    expect(flashPartialError, flashPartialError).to.contain("LiquidationDoesNotImproveHealth");
+    expect((await sdk.preview({ ...request, maxRepayment: 0n, full: true })).full).to.equal(true);
     let referenceFullError: any;
     try { await sdk.previewEmergency(request); } catch (error) { referenceFullError = error; }
     expect(referenceFullError?.simulation?.value?.logs?.join("\n")).to.include("LiquidationRepayTooLarge");
@@ -12451,8 +12590,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(smallPartialError?.simulation?.value?.logs?.join("\n")).to.include("LiquidationDoesNotImproveHealth");
     const referencePartial = await sdk.previewEmergency({ ...request, collateralDebit: 200n, full: false });
     expect(referencePartial.repayment.gt(new BN(0))).to.equal(true);
-    // A genuinely shallower depth EMA can make recovery impossible. Keep the
-    // EMA price/health unchanged and verify the approved full fallback then.
+    // A genuinely shallower depth EMA makes the half sale too costly to help.
+    // Keep the EMA price/health unchanged and verify the full fallback then.
     await setEmaValue(1_050n, 100n);
     const plan = await sdk.buildEmergency({ ...request, caller: payer.publicKey });
     const transaction = new Transaction().add(...plan.instructions);
@@ -12472,8 +12611,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
   });
 
   // An oracle-market leverage position with both hLP vaults and a day of
-  // interest, at about 4% EMA equity: emergency-eligible, with a recovery
-  // proof. The fresh report sits at that EMA price.
+  // interest, at about 4% EMA equity: emergency-eligible. The fresh report
+  // sits at that EMA price.
   async function oracleEmergencyRequest(seed: number, mode: "full" | "partial", tiered = false) {
     if (tiered) await updateInterestRevenue(10_000, 5_000);
     const config = marketConfig();
@@ -12561,7 +12700,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     }
   });
 
-  it("settles a full tiered oracle liquidation with a recovery proof on the default heap", async function () {
+  it("settles a full tiered oracle liquidation on the default heap", async function () {
     const sdk = new DuskLiquidations(createDuskProgram({ provider: program.provider as any }), payer.publicKey);
     const { leveragePosition, request, referral } = await oracleEmergencyRequest(259, "full", true);
     const preview = await sdk.previewEmergency(request);
@@ -12573,8 +12712,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const { computeUnits } = await connection.sendTransactionMeasured(transaction, [payer]);
     trackV2Instruction("emergencyLiquidation", this.test?.title);
     const quote = cpiEvent(transaction, "emergencyLiquidationSettled").quote;
-    // Positive equity requires the recovery proof. A 950 bps maintenance
-    // rate confirms both the 700 and 1,200 bps bands contributed.
+    // Positive equity: the full sale is allowed because the half sale cannot
+    // improve health. A 950 bps maintenance rate confirms both the 700 and
+    // 1,200 bps bands contributed.
     expect(quote.healthBefore.collateralValue.gt(quote.healthBefore.debt)).to.equal(true);
     expect(Number(quote.healthBefore.maintenanceBps)).to.equal(950);
     expect(quote.swapOutput.eq(preview.swapOutput)).to.equal(true);

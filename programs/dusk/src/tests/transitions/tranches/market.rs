@@ -399,41 +399,38 @@ fn seed_interest_above_one_token_transfer_remains_fundable() {
 }
 
 #[test]
-fn coverage_keeps_its_vesting_period_and_later_fees_keep_the_first_schedule() {
+fn a_liquidation_fee_is_protocol_revenue_and_pays_junior_nothing() {
+    // None of the liquidation fee goes to junior, so entering junior just before
+    // a liquidation captures none of it (DUSK-055; Nemesis REV-01, 02, 03 and 06).
     let mut market = market();
-    let asset = MarketAsset::Base;
-    let duration = if cfg!(feature = "devnet-short-notice") { 2_500 } else { 3_024_000 };
-    let start = 100;
-    market.debt.base_last_accrual_slot = start;
-    let initial = market.base_side.fees.junior.interest_growth_q64;
-    market.record_junior_liquidation_credit(asset, 100).unwrap();
-    assert_eq!(market.base_side.fees.junior.interest_growth_q64, initial);
-    assert_eq!(market.base_side.fees.coverage_stream.duration, duration);
-    market.debt.base_last_accrual_slot = start + duration / 2;
-    market.record_junior_liquidation_credit(asset, 60).unwrap();
-    let half = market.base_side.fees.junior.interest_growth_q64;
-    assert!(half > initial);
-    assert_eq!(market.base_side.fees.coverage_stream.released, 50);
-    assert_eq!(market.base_side.fees.coverage_stream.queued, 60);
-    market.release_junior_coverage(asset, start + duration).unwrap();
-    assert!(market.base_side.fees.junior.interest_growth_q64 > half);
-    assert_eq!(market.base_side.fees.coverage_stream.amount, 60);
-    assert_eq!(market.base_side.fees.coverage_stream.released, 0);
-    market.release_junior_coverage(asset, start + 2 * duration).unwrap();
-    assert_eq!(market.base_side.fees.coverage_stream.amount, 0);
-    assert_eq!(market.base_side.fees.ledger.credited, 160);
+    let fee = crate::state::liquidation_fee(100_000, u64::MAX);
+    assert_eq!(fee, 3_000);
+    let before = market.base_side.fees;
+    let cash = market.base_side.reserves.cash_reserve;
+    market
+        .record_liquidation_fee(MarketAsset::Base, fee, Default::default())
+        .unwrap();
+    let fees = &market.base_side.fees;
+    assert_eq!(
+        fees.interest_protocol_fee_liability + fees.interest_buyback_fee_liability,
+        before.interest_protocol_fee_liability + before.interest_buyback_fee_liability + fee
+    );
+    assert_eq!(fees.junior.interest_growth_q64, before.junior.interest_growth_q64);
+    assert_eq!(fees.junior.swap_growth_q64, before.junior.swap_growth_q64);
+    assert_eq!(fees.ledger.credited, before.ledger.credited);
+    assert_eq!(market.base_side.reserves.cash_reserve, cash);
 }
 
 #[test]
-fn repeated_one_atom_liquidation_fees_fund_the_protocol_share() {
+fn one_atom_liquidation_fees_all_reach_the_protocol() {
     let mut market = market();
-    for i in 1..=5 {
-        let fee = market.quote_liquidation_fee(MarketAsset::Base, 1, 1);
-        assert_eq!(fee.total, 1);
-        assert_eq!(fee.protocol, u64::from(i == 5));
-        market.record_liquidation_fee(MarketAsset::Base, fee, Default::default()).unwrap();
+    for _ in 0..5 {
+        let fee = crate::state::liquidation_fee(1, 1);
+        assert_eq!(fee, 1);
+        market
+            .record_liquidation_fee(MarketAsset::Base, fee, Default::default())
+            .unwrap();
     }
     let fees = &market.base_side.fees;
-    assert_eq!(fees.interest_protocol_fee_liability + fees.interest_buyback_fee_liability, 1);
-    assert_eq!(fees.ledger.credited, 4);
+    assert_eq!(fees.interest_protocol_fee_liability + fees.interest_buyback_fee_liability, 5);
 }

@@ -41,11 +41,8 @@ export function referralBindingInterestShareBps(params: {
   return Math.min(params.configuredShareBps, params.maxShareBps);
 }
 
-/** Mirror of the program's referral quote for one interest payment.
- * `protocolInterestRevenue` is the protocol share of that payment, which the
- * program takes pro rata from the asset's unpaid protocol interest
- * (`quoteProtocolInterestShare`); the partner receives its capped share of
- * it, rounded down. */
+/** Estimates referral commission by applying the partner's share to one payment's protocol revenue.
+ * @deprecated Use `quoteReferralInterestShareWithCarry` for the on-chain commission. */
 export function quoteReferralInterestShare(params: {
   interestPaid: IntegerLike;
   protocolInterestRevenue: IntegerLike;
@@ -71,6 +68,54 @@ export function quoteReferralInterestShare(params: {
 
 export function assertReferralInterestShareBps(shareBps: number): void {
   assertBps(shareBps, "referral interest share");
+}
+
+const U64_MAX = (1n << 64n) - 1n;
+const U128_MAX = (1n << 128n) - 1n;
+const COMMISSION_SCALE = BigInt(REFERRAL_BPS_DENOMINATOR) << 64n;
+
+function referralInteger(input: IntegerLike, max: bigint, name: string): bigint {
+  if (typeof input === "number" && !Number.isSafeInteger(input)) {
+    throw new RangeError(`${name} must be a safe integer when supplied as a number`);
+  }
+  const decimal = input.toString();
+  if (!/^\d+$/.test(decimal)) throw new RangeError(`${name} must be an unsigned integer`);
+  const value = BigInt(decimal);
+  if (value > max) throw new RangeError(`${name} is out of range`);
+  return value;
+}
+
+/** Commission credited to a bound referral partner for one payment.
+ * earnedProtocolQ64 is the historical protocol earnings attributable to the
+ * repaid shares, in atoms scaled by 2^64. Read pendingCommission from the
+ * partner's accrual account for this market and debt mint. Use the returned
+ * nextPendingCommission for a subsequent payment against the same account. */
+export function quoteReferralInterestShareWithCarry(params: {
+  interestPaid: IntegerLike;
+  protocolInterestRevenue: IntegerLike;
+  interestShareBps: number;
+  earnedProtocolQ64: IntegerLike;
+  pendingCommission: { wholeAtoms: IntegerLike; fractionalUnits: IntegerLike };
+}) {
+  const { interestShareBps, pendingCommission } = params;
+  assertReferralInterestShareBps(interestShareBps);
+  const interestPaid = referralInteger(params.interestPaid, U64_MAX, "interestPaid");
+  const protocolInterestRevenue = referralInteger(params.protocolInterestRevenue, interestPaid, "protocolInterestRevenue");
+  const earnedProtocolQ64 = referralInteger(params.earnedProtocolQ64, U128_MAX, "earnedProtocolQ64");
+  const wholeAtoms = referralInteger(pendingCommission.wholeAtoms, U128_MAX, "wholeAtoms");
+  const fractionalUnits = referralInteger(pendingCommission.fractionalUnits, COMMISSION_SCALE - 1n, "fractionalUnits");
+
+  const commissionUnits = earnedProtocolQ64 * BigInt(interestShareBps) + fractionalUnits;
+  const available = wholeAtoms + commissionUnits / COMMISSION_SCALE;
+  if (available > U128_MAX) throw new RangeError("Pending referral commission exceeds u128");
+  const referralAmount = available < protocolInterestRevenue ? available : protocolInterestRevenue;
+  return {
+    interestPaid, protocolInterestRevenue, interestShareBps, referralAmount,
+    nextPendingCommission: {
+      wholeAtoms: available - referralAmount,
+      fractionalUnits: commissionUnits % COMMISSION_SCALE,
+    },
+  };
 }
 
 export async function tokenProgramForMint(

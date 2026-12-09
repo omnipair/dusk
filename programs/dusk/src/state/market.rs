@@ -574,19 +574,8 @@ pub struct Debt {
     pub leverage_quote_collateral: u64,
 }
 
-/// Junior coverage vests linearly. Receipts during an active window queue for the next window.
-#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
-pub struct JuniorCoverageStream {
-    pub start_slot: u64,
-    pub duration: u64,
-    pub amount: u64,
-    pub released: u64,
-    pub queued: u64,
-}
-
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]
 pub struct Fees {
-    pub coverage_stream: JuniorCoverageStream,
     pub junior: TrancheIncome,
     pub ledger: InterestLedger,
     pub swap_fee_growth_index_q64: u128,
@@ -607,12 +596,12 @@ pub struct Fees {
     pub unallocated_swap_fee_liability: u64,
     pub swap_protocol_fee_liability: u64,
     pub swap_buyback_fee_liability: u64,
-    /// Booked protocol interest revenue. Its atoms sit in the reserve vault
-    /// outside `cash_reserve`.
+    /// Booked protocol interest and liquidation-fee revenue, both sold through
+    /// the interest auction lanes. Its atoms sit in the reserve vault outside
+    /// `cash_reserve`.
     pub interest_protocol_fee_liability: u64,
     pub interest_buyback_remainder_bps: u16,
     pub swap_buyback_remainder_bps: u16,
-    pub liquidation_protocol_remainder_bps: u16,
     /// Public senior interest first splits between vault-held and ordinary shares, then between vaults.
     pub hlp_interest_fraction_q64: u64,
     pub base_hlp_interest_fraction_q64: u64,

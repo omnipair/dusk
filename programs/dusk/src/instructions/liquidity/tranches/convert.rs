@@ -220,7 +220,9 @@ impl<'info> ConvertTranche<'info> {
                 // window does not run during recorded loss restrictions since
                 // the request; it can exceed the slots since ready_at only by
                 // restriction during notice, so it is capped there.
-                let blocked = a.market.junior_conversion_blocked(Some(slot))?;
+                let blocked = a
+                    .market
+                    .junior_conversion_blocked(Some((slot, ctx.remaining_accounts)))?;
                 let ticket = a.exit.ticket;
                 let restricted = a
                     .market

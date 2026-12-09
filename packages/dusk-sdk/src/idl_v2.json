@@ -13545,6 +13545,11 @@
           },
           {
             "name": "max_repayment",
+            "docs": [
+              "Most debt a partial repays. The program clamps it to half the",
+              "position's debt shares (`LIQUIDATION_CLOSE_FACTOR_BPS`); a full close",
+              "ignores it."
+            ],
             "type": "u64"
           },
           {
@@ -15149,8 +15154,9 @@
             "name": "collateral_debit",
             "docs": [
               "Collateral the caller priced. A partial sale debits exactly this",
-              "amount; a full sale debits all live collateral, which must be at least",
-              "this amount."
+              "amount, which may be at most half the live collateral",
+              "(`LIQUIDATION_CLOSE_FACTOR_BPS`); a full sale debits all live collateral,",
+              "which must be at least this amount."
             ],
             "type": "u64"
           },
@@ -15184,7 +15190,8 @@
           {
             "name": "reference_depth_nad",
             "docs": [
-              "Smoothed total active curve depth used only for settlement sizing."
+              "Total active curve depth used only for settlement sizing: the depth",
+              "EMA, but never more than the live depth."
             ],
             "type": "u128"
           },
@@ -15222,18 +15229,6 @@
           },
           {
             "name": "fee",
-            "type": {
-              "defined": {
-                "name": "LiquidationFeeAllocation"
-              }
-            }
-          },
-          {
-            "name": "junior_fee_debit",
-            "type": "u64"
-          },
-          {
-            "name": "revenue_fee_debit",
             "type": "u64"
           },
           {
@@ -15441,14 +15436,6 @@
         "kind": "struct",
         "fields": [
           {
-            "name": "coverage_stream",
-            "type": {
-              "defined": {
-                "name": "JuniorCoverageStream"
-              }
-            }
-          },
-          {
             "name": "junior",
             "type": {
               "defined": {
@@ -15520,8 +15507,9 @@
           {
             "name": "interest_protocol_fee_liability",
             "docs": [
-              "Booked protocol interest revenue. Its atoms sit in the reserve vault",
-              "outside `cash_reserve`."
+              "Booked protocol interest and liquidation-fee revenue, both sold through",
+              "the interest auction lanes. Its atoms sit in the reserve vault outside",
+              "`cash_reserve`."
             ],
             "type": "u64"
           },
@@ -15531,10 +15519,6 @@
           },
           {
             "name": "swap_buyback_remainder_bps",
-            "type": "u16"
-          },
-          {
-            "name": "liquidation_protocol_remainder_bps",
             "type": "u16"
           },
           {
@@ -15700,11 +15684,7 @@
           },
           {
             "name": "fee",
-            "type": {
-              "defined": {
-                "name": "LiquidationFeeAllocation"
-              }
-            }
+            "type": "u64"
           },
           {
             "name": "debt_shares_to_burn",
@@ -15776,11 +15756,7 @@
           },
           {
             "name": "fee",
-            "type": {
-              "defined": {
-                "name": "LiquidationFeeAllocation"
-              }
-            }
+            "type": "u64"
           },
           {
             "name": "loss",
@@ -17252,37 +17228,6 @@
       }
     },
     {
-      "name": "JuniorCoverageStream",
-      "docs": [
-        "Junior coverage vests linearly. Receipts during an active window queue for the next window."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "start_slot",
-            "type": "u64"
-          },
-          {
-            "name": "duration",
-            "type": "u64"
-          },
-          {
-            "name": "amount",
-            "type": "u64"
-          },
-          {
-            "name": "released",
-            "type": "u64"
-          },
-          {
-            "name": "queued",
-            "type": "u64"
-          }
-        ]
-      }
-    },
-    {
       "name": "JuniorExitAccount",
       "docs": [
         "Burned receipt units in this account remain junior claims. They earn income",
@@ -18185,30 +18130,6 @@
           },
           {
             "name": "auction_floor_price_nad",
-            "type": "u64"
-          }
-        ]
-      }
-    },
-    {
-      "name": "LiquidationFeeAllocation",
-      "docs": [
-        "Whole spendable atoms. Transfer-fee gross-ups are separate from the net fee",
-        "obligation. The collected fee is never counted again as debt repayment."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "total",
-            "type": "u64"
-          },
-          {
-            "name": "protocol",
-            "type": "u64"
-          },
-          {
-            "name": "junior",
             "type": "u64"
           }
         ]
@@ -20479,7 +20400,10 @@
           {
             "name": "max_repay_amount",
             "docs": [
-              "Maximum debt-token credit that the current liquidation policy permits."
+              "Debt-token repayment of the flash liquidation this position allows",
+              "now: a full close's when one is allowed (below the debt when the",
+              "collateral cannot cover it), otherwise the close-factor partial's.",
+              "Zero when the position cannot be liquidated."
             ],
             "type": "u64"
           },
