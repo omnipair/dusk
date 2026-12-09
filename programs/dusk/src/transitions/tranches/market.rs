@@ -52,7 +52,7 @@ impl Market {
         {
             return Ok(true);
         }
-        let slot = observation.map(|(slot, _)| slot);
+        let mut slot = observation.map(|(slot, _)| slot);
         let mut oracle_accounts = observation.map(|(_, accounts)| accounts);
         for target in [MarketAsset::Base, MarketAsset::Quote] {
             let vault = match target {
@@ -61,9 +61,13 @@ impl Market {
             };
             if vault.hlp_supply > 0 && vault.srlp_shares > 0 && vault.debt_shares > 0 {
                 // Both vaults use the same report. A wiped curve uses its last risk marks.
+                // Without a usable report (an outage, a wide confidence
+                // band) judge at the committed marks, as the recorded
+                // restriction does, so an outage cannot lapse an exit window
+                // (Nemesis R3-REV-02). A failed bind writes nothing.
                 if let Some(accounts) = oracle_accounts.take() {
-                    if !self.curve_wiped() {
-                        self.bind_current_oracle(accounts)?;
+                    if !self.curve_wiped() && self.bind_current_oracle(accounts).is_err() {
+                        slot = None;
                     }
                 }
                 let (_, _, value, debt) = self.hlp_terminal_marks(target, slot)?;

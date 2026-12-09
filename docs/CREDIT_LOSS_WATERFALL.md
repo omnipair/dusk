@@ -44,7 +44,9 @@ funding debt, or while a vault's EMA collateral no longer covers its debt
 in a quiet market it can refuse while nothing has recorded a restriction, and
 the window keeps running. Any instruction that commits the current prices (a
 swap, for example) records it. Accepted (Nemesis R2-REV-02): the holder can cancel
-and request again.
+and request again. When an oracle market's report cannot be read (an outage or a wide
+confidence band), `ConvertExit` judges the block at the committed marks
+instead of reverting, so an outage cannot lapse the window (Nemesis R3-REV-02).
 
 **Design assumption, not a vulnerability (Nemesis R2-REV-01).** Pending
 borrower or leverage bad debt does not block conversion. A holder whose exit
