@@ -64,10 +64,20 @@ impl Market {
                 // Without a usable report (an outage, a wide confidence
                 // band) judge at the committed marks, as the recorded
                 // restriction does, so an outage cannot lapse an exit window
-                // (Nemesis R3-REV-02). A failed bind writes nothing.
+                // (Nemesis R3-REV-02). A failed bind writes nothing. A missing
+                // or unauthenticated account is the caller's to correct, so it
+                // still reverts.
                 if let Some(accounts) = oracle_accounts.take() {
-                    if !self.curve_wiped() && self.bind_current_oracle(accounts).is_err() {
-                        slot = None;
+                    if !self.curve_wiped() {
+                        if let Err(error) = self.bind_current_oracle(accounts) {
+                            let caller_error = matches!(&error, anchor_lang::error::Error::AnchorError(e)
+                                if e.error_code_number == u32::from(ErrorCode::OracleAccountMissing)
+                                    || e.error_code_number == u32::from(ErrorCode::OracleAuthenticationFailed));
+                            if caller_error {
+                                return Err(error);
+                            }
+                            slot = None;
+                        }
                     }
                 }
                 let (_, _, value, debt) = self.hlp_terminal_marks(target, slot)?;
