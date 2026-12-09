@@ -7037,7 +7037,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         bidderPaymentAccount: fixture.ownerQuoteAccount,
         bidderReceiveAccount: fixture.ownerBaseAccount,
         treasuryPaymentAccount: treasuryAccounts.quoteAccount,
-        stakingVaultPaymentAccount: stakingAccounts.quoteAccount,
+        // The staking vault is unpaid here, so any account of the accepted
+        // mint takes its zero share (Nemesis R2-REV-04).
+        stakingVaultPaymentAccount: treasuryAccounts.quoteAccount,
         tokenProgram: TOKEN_PROGRAM_ID,
         token2022Program: TOKEN_2022_PROGRAM_ID,
         eventAuthority: eventAuthority(),
