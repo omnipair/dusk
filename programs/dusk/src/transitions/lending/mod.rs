@@ -477,7 +477,11 @@ impl Market {
     }
 
     /// Pessimistic borrowing shadow curve. Only the full-range tail can
-    /// underwrite debt; concentrated liquidity is excluded.
+    /// underwrite debt; concentrated liquidity is excluded. Without the
+    /// directional EMA (the withdrawal floor test) it also sizes the curve at
+    /// the depth EMA, which neither a same-transaction swap nor an srLP exit
+    /// can move, rather than the admission depth an exit lowers at once
+    /// (Nemesis LEND-02, R3-LEND-01).
     fn pessimistic_borrow_cpmm(
         &self,
         collateral_asset: MarketAsset,
@@ -499,7 +503,9 @@ impl Market {
             .ok_or(ErrorCode::MarketMathOverflow)?;
         require!(current_total_liquidity > 0, ErrorCode::InsufficientLiquidity);
         let pessimistic_depth_nad = risk.pessimistic_depth_nad();
-        let target_total_liquidity = if pessimistic_depth_nad == 0 {
+        let target_total_liquidity = if !include_directional_ema && risk.curve_depth_ema_nad > 0 {
+            risk.curve_depth_ema_nad
+        } else if pessimistic_depth_nad == 0 {
             current_total_liquidity
         } else {
             pessimistic_depth_nad.min(current_total_liquidity)
@@ -523,8 +529,11 @@ impl Market {
     /// same-slot sale could read the market below the floor, turn the rule
     /// off, and let a withdrawal take it under for two swap fees (Nemesis
     /// LEND-02). The symmetric EMA lags a real drop: until it catches up, the
-    /// rule judges the crossing at the higher, lagging price. The position's
-    /// own admission still uses the pessimistic price.
+    /// rule judges the crossing at the higher, lagging price. Its shadow curve
+    /// likewise uses the depth EMA, so an srLP exit in the same transaction
+    /// cannot read the market under the floor either (Nemesis R3-LEND-01); a
+    /// real exit lowers it as the EMA follows. The position's own admission
+    /// still uses the pessimistic price and depth.
     pub(crate) fn withdrawal_keeps_health_floor(
         &self,
         position: &BorrowPosition,

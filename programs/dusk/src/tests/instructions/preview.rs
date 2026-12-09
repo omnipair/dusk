@@ -2417,3 +2417,53 @@ fn market_preview_fits_in_return_data() {
     let size = MarketPreview::default().try_to_vec().unwrap().len();
     assert!(size <= 1_024, "MarketPreview serializes to {size} bytes");
 }
+
+fn r3_floor_market() -> (Market, BorrowPosition) {
+    let mut market = r2_contribution_market();
+    market.config.borrow_market_health_floor_bps = 0;
+    let mut passive = BorrowPosition::default();
+    passive.clear_liquidation_auction();
+    market.deposit_collateral(&mut passive, MarketAsset::Base, 400_000 * R2_UNIT).unwrap();
+    market.borrow(&mut passive, MarketAsset::Quote, 40_000 * R2_UNIT, 0, 1).unwrap();
+    let mut position = BorrowPosition::default();
+    position.clear_liquidation_auction();
+    market.deposit_collateral(&mut position, MarketAsset::Base, 100_000 * R2_UNIT).unwrap();
+    market.side_mut(MarketAsset::Quote).daily_borrow_bucket = Default::default();
+    market.borrow(&mut position, MarketAsset::Quote, 20_000 * R2_UNIT, 0, 1).unwrap();
+    // Let every depth and price EMA settle on the unchanged pool.
+    market.update_at_slot(100_000).unwrap();
+    market.config.borrow_market_health_floor_bps = 14_000;
+    (market, position)
+}
+
+/// Nemesis R3-LEND-01. A borrower who also holds srLP exits 20% of srLP in
+/// the withdrawal's transaction. The exit lowers the admission depth at once,
+/// but the floor test judges at the depth EMA, so the market still reads at
+/// or above the floor and the withdrawal stays bounded by it.
+#[test]
+fn a_same_transaction_lp_exit_does_not_switch_off_the_withdrawal_floor() {
+    let (market, position) = r3_floor_market();
+    let floor = u64::from(market.config.borrow_market_health_floor_bps);
+    let slot = 100_001;
+    let mut base = market.clone();
+    base.update_at_slot(slot).unwrap();
+    assert!(base.market_health().unwrap().quote_debt_health_bps >= floor);
+    let honest = r2_max_withdraw(&base, &position);
+    let mut unfloored = base.clone();
+    unfloored.config.borrow_market_health_floor_bps = 0;
+    let own_limit = r2_max_withdraw(&unfloored, &position);
+    assert!(own_limit > honest, "the floor must bind: own {own_limit}, honest {honest}");
+
+    let mut exited = base.clone();
+    let burn = exited.base_side.shares.srlp_supply / 5;
+    exited.remove_liquidity(burn).unwrap();
+    exited.finalize_amm_transition_and_observe_risk(slot).unwrap();
+    // Admission now reads under the floor, but the floor test does not.
+    assert!(exited.market_health().unwrap().quote_debt_health_bps < floor);
+    let after_exit = r2_max_withdraw(&exited, &position);
+    assert!(after_exit <= honest, "exit opened {after_exit} over honest {honest}");
+    assert!(exited
+        .clone()
+        .withdraw_collateral(&mut position.clone(), MarketAsset::Base, own_limit, 0)
+        .is_err());
+}
