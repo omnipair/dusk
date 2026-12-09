@@ -159,7 +159,7 @@ There is no fixed 1:1 protected-principal LP or separate public fee-eligibility 
 
 Those buckets belong to the holders of record until a recenter deploys them, so new ownership is priced including them. `add_liquidity` takes reserve credits for the curve reserves alone and mints shares valued against reserves plus buckets at the executable price. An hLP entry pays into the bucket the slice its vault's new srLP will claim: `deposit × bucket / (target reserve + bucket)`, in target units, because its backing buys only the target side. An entrant ahead of a deployment therefore recovers what it paid and no more. Before `add_liquidity`, `remove_liquidity`, `deposit_single_sided` and `withdraw_single_sided` change ownership, they apply a due, funded recenter through the one-per-slot controller path swaps use. A deployable bucket then reaches the holders who earned it and the entrant pays no premium, and a failed attempt schedules the target for a later slot, so no later operation in that slot deploys a bucket an entrant did not pay for.
 
-A governed share of the LP-owned base fee and non-retained dynamic surcharge may compound into ordinary reserve principal. The remainder becomes a non-compounding swap-fee liability held in reserve-vault custody outside executable `cash_reserve`. Borrower interest is credited to holders at accrual through the side's interest ledger and per-lane Q64 indexes, and claims are paid from reserve cash as it allows (see `docs/LP_INTEREST_ACCOUNTING.md`). Senior public interest is split pro rata across ordinary srLP and the two hLP vaults' srLP; hLP funding interest credits ordinary srLP and junior only, with both vaults' srLP excluded from the denominator. The ordinary lane's sub-atom carry is cleared when only `MIN_LIQUIDITY` remains outside junior and the hLP vaults. While recenter protection is being funded, retained dynamic surcharge accumulates in side-specific, non-quoteable protected reserves. A funded recenter deploys those atoms once; ordinary srLP withdrawals cannot claim them. `YieldAccount` stores its LP mint, owner checkpoints, Q64 remainders, accrued revenue, and an optional external revenue recipient for treasury or protocol-owned liquidity flows.
+The protocol's share of each swap's base fee is rounded down per swap with no carried remainder, so a swap whose fee is too small to yield a whole atom pays the protocol nothing and its LPs everything; traders pay the same either way (accepted, Nemesis R3-REV-03). A governed share of the LP-owned base fee and non-retained dynamic surcharge may compound into ordinary reserve principal. The remainder becomes a non-compounding swap-fee liability held in reserve-vault custody outside executable `cash_reserve`. Borrower interest is credited to holders at accrual through the side's interest ledger and per-lane Q64 indexes, and claims are paid from reserve cash as it allows (see `docs/LP_INTEREST_ACCOUNTING.md`). Senior public interest is split pro rata across ordinary srLP and the two hLP vaults' srLP; hLP funding interest credits ordinary srLP and junior only, with both vaults' srLP excluded from the denominator. The ordinary lane's sub-atom carry is cleared when only `MIN_LIQUIDITY` remains outside junior and the hLP vaults. While recenter protection is being funded, retained dynamic surcharge accumulates in side-specific, non-quoteable protected reserves. A funded recenter deploys those atoms once; ordinary srLP withdrawals cannot claim them. `YieldAccount` stores its LP mint, owner checkpoints, Q64 remainders, accrued revenue, and an optional external revenue recipient for treasury or protocol-owned liquidity flows.
 
 A direct Token-2022 burn bypasses the receipt transfer hook. On srLP add or remove, Dusk compares the live mint supply with its ledger and records forfeited units. Those units continue to back principal and leave the eligible yield supply when reconciled. On hLP reconciliation, the vault records forfeited units separately from live holders. The final exit pays the live holders their proportional principal and books the forfeited share as protocol revenue. If all hLP receipts were burned, anyone can use the orphan close to unwind the vault.
 
@@ -197,7 +197,17 @@ A frozen hLP cohort stays fee-eligible. Its srLP is still deployed in the
 pool and bears the pool's risk, so it earns the same swap fees as any other
 srLP share, and its holders can harvest them. Freezing suspends principal
 redemption, so no holder can withdraw backing and leave the cohort's deficit
-with the rest; it does not suspend fee yield. A test pins this.
+with the rest; it does not suspend fee yield. A test pins this. When the
+frozen vault is insolvent at the EMA price its holders have no equity, so
+these fees are a bounded transfer from its creditors for as long as it stays
+frozen; its interest, unlike its fees, is held for them. Accepted (Nemesis
+R3-AMM-04).
+
+In a pool where hLP holds almost all srLP, the vaults' funding position is
+measured against a thin ordinary inventory, so an ordinary exit moves the
+curve's spot and arbitrage takes the difference from the ordinary inventory
+that remains (Nemesis R3-AMM-05). Accepted: the effect is limited to
+hLP-dominated pools.
 
 Each market has two aggregate hLP vault records embedded in the `Market` account:
 

@@ -163,7 +163,10 @@ A bucket the hLP split cannot place cannot fund a move: when ordinary srLP
 is too thin to carry the hLP vaults' pro-rata share of the bucket, the
 re-split fails, and the controller then values the move without the bucket
 (deferred, unfunded) instead of reverting every operation that runs it
-(Nemesis R3-AMM-01).
+(Nemesis R3-AMM-01). The controller would commit a cache built with the
+bucket without deploying it only if a deployed candidate lowered depth while
+spendable protected profit covered it; that profit is always zero, so the
+path is unreachable today (Nemesis R3-AMM-03, accepted).
 
 ## hLP hedge
 

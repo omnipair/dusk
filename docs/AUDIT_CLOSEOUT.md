@@ -137,8 +137,9 @@ one High and one Medium. Resolved:
 | R3-LEND-05 | Info | The new-position borrow preview reports the share-rounded debt the borrow records. |
 | R3-REV-04 | Info | Stale referral, protocol-share and backstop-constant docs corrected. |
 
-R3-LEND-02, R3-LEV-02, R3-REV-01, R3-AMM-02, R3-REV-03, R3-AMM-03, R3-AMM-04 and
-R3-AMM-05 need product decisions and are tracked with them.
+R3-REV-03, R3-AMM-03, R3-AMM-04 and R3-AMM-05 are accepted with the user and
+documented (README fee and hLP sections, CONCENTRATION.md). R3-LEV-02,
+R3-REV-01 and R3-AMM-02 are tracked with their product decisions.
 
 ## Validation
 
