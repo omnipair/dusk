@@ -12,6 +12,7 @@ use crate::{
     constants::*,
     errors::ErrorCode,
     state::{
+        leverage_position::{leverage_crowding_rate_nad, leverage_equity_potential},
         BorrowPosition, FlashAmmLiquidationQuote, FlashLiquidationQuote, FutarchyAuthority, LeveragePosition,
         LiquidationHealth, Market, MarketAsset,
     },
@@ -256,6 +257,30 @@ pub struct MarketPreview {
     pub liquidity_nad: u128,
     pub health: MarketHealth,
     pub amm: PreviewAmm,
+    pub leverage: PreviewLeverage,
+}
+
+/// What a new leverage position on each collateral asset is admitted
+/// against, from the same functions admission calls.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PreviewLeverage {
+    pub base_collateral: PreviewLeverageCollateral,
+    pub quote_collateral: PreviewLeverageCollateral,
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PreviewLeverageCollateral {
+    /// `Market::leverage_reference_depth`, in collateral atoms. 0 where
+    /// it fails (no cash or no curve depth): leverage admission fails there
+    /// too, and the other two fields read 0.
+    pub reference_depth: u64,
+    /// The crowding curve's equity per collateral atom at the current
+    /// exposure, in NAD: 10% plus a tenth of the exposure's excess over 20%
+    /// of the reference depth.
+    pub crowding_rate_nad: u128,
+    /// `Market::leverage_admission_potential`: cumulative equity in
+    /// collateral atoms times NAD at the current exposure.
+    pub equity_potential_nad: u128,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -653,8 +678,26 @@ impl<'info> PreviewMarket<'info> {
             )?,
             health: market.market_health()?,
             amm,
+            leverage: PreviewLeverage {
+                base_collateral: preview_leverage_collateral(market, MarketAsset::Base)?,
+                quote_collateral: preview_leverage_collateral(market, MarketAsset::Quote)?,
+            },
         })
     }
+}
+
+fn preview_leverage_collateral(market: &Market, asset: MarketAsset) -> Result<PreviewLeverageCollateral> {
+    // Admission fails wherever the reference depth does, so the preview
+    // reports zeros there rather than failing the whole market preview.
+    let Ok(reference_depth) = market.leverage_reference_depth(asset) else {
+        return Ok(PreviewLeverageCollateral::default());
+    };
+    let exposure = market.leverage_collateral_exposure(asset);
+    Ok(PreviewLeverageCollateral {
+        reference_depth,
+        crowding_rate_nad: leverage_crowding_rate_nad(exposure, reference_depth)?,
+        equity_potential_nad: leverage_equity_potential(exposure, reference_depth)?,
+    })
 }
 
 impl<'info> PreviewHlpOrderTrigger<'info> {

@@ -300,13 +300,19 @@ impl LeverageMarginTerms {
 pub(crate) fn leverage_equity_potential(exposure: u64, reference: u64) -> Result<u128> {
     let terms = LeverageMarginTerms::at_entry(reference)?;
     let own = terms.own_initial_equity_nad(exposure)?;
-    let exposure_ratio_nad = mul_div_ceil_u128(u128::from(exposure), u128::from(NAD), u128::from(reference))?;
-    let excess = exposure_ratio_nad.saturating_sub(u128::from(NAD) / 5);
-    let rate = u128::from(NAD) / 10 + ceil_div(excess, 10).ok_or(ErrorCode::MarketMathOverflow)?;
+    let rate = leverage_crowding_rate_nad(exposure, reference)?;
     let crowding = u128::from(exposure)
         .checked_mul(rate)
         .ok_or(ErrorCode::MarketMathOverflow)?;
     Ok(own.max(crowding))
+}
+
+/// The crowding curve's equity per collateral atom, in NAD: 10%, plus a
+/// tenth of how far exposure exceeds 20% of the reference depth.
+pub(crate) fn leverage_crowding_rate_nad(exposure: u64, reference: u64) -> Result<u128> {
+    let exposure_ratio_nad = mul_div_ceil_u128(u128::from(exposure), u128::from(NAD), u128::from(reference))?;
+    let excess = exposure_ratio_nad.saturating_sub(u128::from(NAD) / 5);
+    Ok(u128::from(NAD) / 10 + ceil_div(excess, 10).ok_or(ErrorCode::MarketMathOverflow)?)
 }
 
 #[cfg(test)]

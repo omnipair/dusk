@@ -265,14 +265,14 @@ impl Market {
             self.debt.global_health_contribution(MarketAsset::Quote),
             fees.base.haircut_bps(),
         )?;
-        let (effective_base_debt_nad, base_debt_health_bps) = self.global_side_health(
+        let base_debt = self.global_side_health(
             MarketAsset::Base,
             total_base_debt_nad,
             total_base_debt_nad,
             quote_contribution,
             risk,
         )?;
-        let (effective_quote_debt_nad, quote_debt_health_bps) = self.global_side_health(
+        let quote_debt = self.global_side_health(
             MarketAsset::Quote,
             total_quote_debt_nad,
             total_quote_debt_nad,
@@ -283,10 +283,14 @@ impl Market {
         Ok(MarketHealth {
             global_health_base_contribution_for_quote_debt: base_contribution.collateral,
             global_health_quote_contribution_for_base_debt: quote_contribution.collateral,
-            effective_base_debt_nad,
-            effective_quote_debt_nad,
-            base_debt_health_bps,
-            quote_debt_health_bps,
+            effective_base_debt_nad: base_debt.effective_existing_debt_nad,
+            effective_quote_debt_nad: quote_debt.effective_existing_debt_nad,
+            base_debt_health_bps: base_debt.health_bps,
+            quote_debt_health_bps: quote_debt.health_bps,
+            required_quote_collateral_for_base_debt_nad: base_debt.required_collateral_nad,
+            required_base_collateral_for_quote_debt_nad: quote_debt.required_collateral_nad,
+            counted_quote_collateral_for_base_debt_nad: base_debt.counted_collateral_nad,
+            counted_base_collateral_for_quote_debt_nad: quote_debt.counted_collateral_nad,
         })
     }
 
@@ -539,24 +543,28 @@ impl Market {
         let total_debt = self.total_fixed_debt_nad(debt_asset)?;
         let (collateral_reserve_nad, debt_reserve_nad) =
             self.pessimistic_virtual_reserves_nad(debt_asset.opposite(), risk, false)?;
-        let (_, before) = self.global_side_health_with_virtual_reserves(
-            debt_asset,
-            total_debt,
-            total_debt,
-            fee_discounted_contribution(aggregate, haircut)?,
-            risk,
-            collateral_reserve_nad,
-            debt_reserve_nad,
-        )?;
-        let (_, after) = self.global_side_health_with_virtual_reserves(
-            debt_asset,
-            total_debt,
-            total_debt,
-            fee_discounted_contribution(projected, haircut)?,
-            risk,
-            collateral_reserve_nad,
-            debt_reserve_nad,
-        )?;
+        let before = self
+            .global_side_health_with_virtual_reserves(
+                debt_asset,
+                total_debt,
+                total_debt,
+                fee_discounted_contribution(aggregate, haircut)?,
+                risk,
+                collateral_reserve_nad,
+                debt_reserve_nad,
+            )?
+            .health_bps;
+        let after = self
+            .global_side_health_with_virtual_reserves(
+                debt_asset,
+                total_debt,
+                total_debt,
+                fee_discounted_contribution(projected, haircut)?,
+                risk,
+                collateral_reserve_nad,
+                debt_reserve_nad,
+            )?
+            .health_bps;
         let floor = u64::from(self.config.borrow_market_health_floor_bps);
         Ok(before < floor || after >= floor)
     }
@@ -604,7 +612,11 @@ impl Market {
         risk: &Risk,
     ) -> Result<DynamicBorrowTerms> {
         let collateral_asset = debt_asset.opposite();
-        let (effective_existing_debt_nad, projected_market_health_bps) = self.global_side_health(
+        let GlobalSideHealth {
+            effective_existing_debt_nad,
+            health_bps: projected_market_health_bps,
+            ..
+        } = self.global_side_health(
             debt_asset,
             existing_total_debt_nad,
             projected_total_debt_nad,
@@ -882,9 +894,9 @@ impl Market {
         projected_total_debt_nad: u128,
         aggregate_contribution: HealthContribution,
         risk: &Risk,
-    ) -> Result<(u128, u64)> {
+    ) -> Result<GlobalSideHealth> {
         if projected_total_debt_nad == 0 {
-            return Ok((0, u64::MAX));
+            return Ok(GlobalSideHealth::NO_DEBT);
         }
         let collateral_asset = debt_asset.opposite();
         let (collateral_reserve_nad, debt_reserve_nad) =
@@ -910,13 +922,13 @@ impl Market {
         risk: &Risk,
         collateral_reserve_nad: u128,
         debt_reserve_nad: u128,
-    ) -> Result<(u128, u64)> {
+    ) -> Result<GlobalSideHealth> {
         if projected_total_debt_nad == 0 {
-            return Ok((0, u64::MAX));
+            return Ok(GlobalSideHealth::NO_DEBT);
         }
         let collateral_asset = debt_asset.opposite();
         if projected_total_debt_nad >= debt_reserve_nad {
-            return Ok((existing_total_debt_nad, 0));
+            return Ok(GlobalSideHealth::beyond_copy(existing_total_debt_nad));
         }
         let geometry = ConcentratedCurveGeometry::cpmm();
         let (point, direction) = match collateral_asset {
@@ -943,7 +955,7 @@ impl Market {
                 if detail.error_code_number == u32::from(ErrorCode::OutputAmountOverflow)
                     || detail.error_code_number == u32::from(ErrorCode::MarketMathOverflow) =>
             {
-                return Ok((existing_total_debt_nad, 0));
+                return Ok(GlobalSideHealth::beyond_copy(existing_total_debt_nad));
             }
             Err(error) => return Err(error),
         };
@@ -974,7 +986,12 @@ impl Market {
         };
         let contribution_nad = stored_contribution_nad.min(current_contribution_cap_nad);
         if contribution_nad == 0 {
-            return Ok((existing_total_debt_nad, 0));
+            return Ok(GlobalSideHealth {
+                effective_existing_debt_nad: existing_total_debt_nad,
+                health_bps: 0,
+                required_collateral_nad,
+                counted_collateral_nad: 0,
+            });
         }
         let market_health_bps = u64::try_from(
             contribution_nad
@@ -988,7 +1005,12 @@ impl Market {
         } else {
             mul_div_ceil_u128(existing_total_debt_nad, required_collateral_nad, contribution_nad)?
         };
-        Ok((effective_existing_debt_nad, market_health_bps))
+        Ok(GlobalSideHealth {
+            effective_existing_debt_nad,
+            health_bps: market_health_bps,
+            required_collateral_nad,
+            counted_collateral_nad: contribution_nad,
+        })
     }
 
     pub(crate) fn pessimistic_virtual_reserves_nad(
@@ -2015,6 +2037,52 @@ pub struct MarketHealth {
     pub effective_quote_debt_nad: u128,
     pub base_debt_health_bps: u64,
     pub quote_debt_health_bps: u64,
+    /// Quote collateral, at the market amount scale, that the pessimistic
+    /// CPMM copy needs to buy all base borrow debt: the denominator of
+    /// `base_debt_health_bps`. 0 with no base borrow debt; `u128::MAX` where
+    /// no collateral covers the debt (it reaches the copy's base reserve),
+    /// and health is 0.
+    pub required_quote_collateral_for_base_debt_nad: u128,
+    /// The same for quote borrow debt, in base collateral.
+    pub required_base_collateral_for_quote_debt_nad: u128,
+    /// Quote collateral, at the market amount scale, that health counts for
+    /// base borrow debt: the recorded contribution after the read-time caps
+    /// (DUSK-027), the numerator of `base_debt_health_bps`. 0 with no base
+    /// borrow debt, and not measured (0) where required is `u128::MAX`.
+    pub counted_quote_collateral_for_base_debt_nad: u128,
+    /// The same for quote borrow debt, in base collateral.
+    pub counted_base_collateral_for_quote_debt_nad: u128,
+}
+
+/// One debt side's global health and the two collateral amounts it compares,
+/// both at the market amount scale: `health_bps` is `counted * BPS /
+/// required`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct GlobalSideHealth {
+    pub effective_existing_debt_nad: u128,
+    pub health_bps: u64,
+    pub required_collateral_nad: u128,
+    pub counted_collateral_nad: u128,
+}
+
+impl GlobalSideHealth {
+    const NO_DEBT: Self = Self {
+        effective_existing_debt_nad: 0,
+        health_bps: u64::MAX,
+        required_collateral_nad: 0,
+        counted_collateral_nad: 0,
+    };
+
+    /// The debt reaches the pessimistic copy's debt reserve, or needs more
+    /// collateral than u128 holds: no collateral covers it.
+    fn beyond_copy(existing_total_debt_nad: u128) -> Self {
+        Self {
+            effective_existing_debt_nad: existing_total_debt_nad,
+            health_bps: 0,
+            required_collateral_nad: u128::MAX,
+            counted_collateral_nad: 0,
+        }
+    }
 }
 
 #[cfg(test)]

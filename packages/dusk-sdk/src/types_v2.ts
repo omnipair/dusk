@@ -19277,6 +19277,41 @@ export type Dusk = {
           {
             "name": "quoteDebtHealthBps",
             "type": "u64"
+          },
+          {
+            "name": "requiredQuoteCollateralForBaseDebtNad",
+            "docs": [
+              "Quote collateral, at the market amount scale, that the pessimistic",
+              "CPMM copy needs to buy all base borrow debt: the denominator of",
+              "`base_debt_health_bps`. 0 with no base borrow debt; `u128::MAX` where",
+              "no collateral covers the debt (it reaches the copy's base reserve),",
+              "and health is 0."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "requiredBaseCollateralForQuoteDebtNad",
+            "docs": [
+              "The same for quote borrow debt, in base collateral."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "countedQuoteCollateralForBaseDebtNad",
+            "docs": [
+              "Quote collateral, at the market amount scale, that health counts for",
+              "base borrow debt: the recorded contribution after the read-time caps",
+              "(DUSK-027), the numerator of `base_debt_health_bps`. 0 with no base",
+              "borrow debt, and not measured (0) where required is `u128::MAX`."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "countedBaseCollateralForQuoteDebtNad",
+            "docs": [
+              "The same for quote borrow debt, in base collateral."
+            ],
+            "type": "u128"
           }
         ]
       }
@@ -19464,6 +19499,14 @@ export type Dusk = {
             "type": {
               "defined": {
                 "name": "previewAmm"
+              }
+            }
+          },
+          {
+            "name": "leverage",
+            "type": {
+              "defined": {
+                "name": "previewLeverage"
               }
             }
           }
@@ -20666,6 +20709,68 @@ export type Dusk = {
           {
             "name": "hlpAmount",
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "previewLeverage",
+      "docs": [
+        "What a new leverage position on each collateral asset is admitted",
+        "against, from the same functions admission calls."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "baseCollateral",
+            "type": {
+              "defined": {
+                "name": "previewLeverageCollateral"
+              }
+            }
+          },
+          {
+            "name": "quoteCollateral",
+            "type": {
+              "defined": {
+                "name": "previewLeverageCollateral"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "previewLeverageCollateral",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "referenceDepth",
+            "docs": [
+              "`Market::leverage_reference_depth`, in collateral atoms. 0 where",
+              "it fails (no cash or no curve depth): leverage admission fails there",
+              "too, and the other two fields read 0."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "crowdingRateNad",
+            "docs": [
+              "The crowding curve's equity per collateral atom at the current",
+              "exposure, in NAD: 10% plus a tenth of the exposure's excess over 20%",
+              "of the reference depth."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "equityPotentialNad",
+            "docs": [
+              "`Market::leverage_admission_potential`: cumulative equity in",
+              "collateral atoms times NAD at the current exposure."
+            ],
+            "type": "u128"
           }
         ]
       }
