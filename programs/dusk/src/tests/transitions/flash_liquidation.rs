@@ -2,13 +2,13 @@ use super::*;
 use crate::state::{liquidation_close_factor_cap, BorrowPosition, LeverageMarginTerms};
 use crate::transitions::{flash_liquidation::LiquidationPositionRef, flash_settlement::LiquidationPositionMut};
 
-/// The close factor replaces the full-close proof: a full close is allowed
-/// exactly when the position is insolvent or the largest partial the close
-/// factor allows is refused. Flash and emergency each judge their own partial.
+/// The close factor replaces the full-close proof: a flash full close is
+/// allowed exactly when the position is insolvent or the largest partial the
+/// close factor allows is refused. Emergency settlement writes off insolvent
+/// positions only, whole (Nemesis R2-LEV-01).
 #[test]
 fn full_close_is_allowed_exactly_when_the_close_factor_partial_cannot_help() {
-    let (mut flash_partials, mut solvent_flash_fulls, mut emergency_partials, mut solvent_emergency_fulls) =
-        (0, 0, 0, 0);
+    let (mut flash_partials, mut solvent_flash_fulls, mut write_offs) = (0, 0, 0);
     for scale in [1_u64, 100] {
     for (swap_bps, token_bps, fee_mode) in [(0, 0, 0), (300, 0, 0), (300, 0, 1), (300, 0, 2), (100, 100, 0)] {
     let fee = LeverageCollateralFee::new((token_bps > 0).then_some(TransferFee {
@@ -41,21 +41,10 @@ fn full_close_is_allowed_exactly_when_the_close_factor_partial_cannot_help() {
                 let full = market.quote_flash_liquidation(&p, asset, 0, true, fee, fee, fee);
                 assert_eq!(full.is_ok(), insolvent || partial.is_err(), "flash: {case}: {partial:?}");
                 solvent_flash_fulls += usize::from(full.is_ok() && !insolvent);
-                if !health.emergency_allowed().unwrap() { continue; }
-                let half = u64::try_from(liquidation_close_factor_cap(u128::from(position.collateral_amount))).unwrap();
                 let sale = |debit, full| market.clone().prepare_emergency_liquidation(&p, asset, debit, full, fee, fee, fee, 120, 0, 0);
-                let partial = sale(half.max(1), false);
-                if let Ok(prepared) = &partial {
-                    let after = prepared.quote.health_after;
-                    assert!(health.improves(after).unwrap(), "{case}");
-                    assert!(u128::from(after.debt) * u128::from(health.collateral_value)
-                        < u128::from(health.debt) * u128::from(after.collateral_value), "{case}");
-                    emergency_partials += 1;
-                }
-                assert!(sale(half + 1, false).is_err(), "emergency above the cap: {case}");
-                let full = sale(100 * scale, true);
-                assert_eq!(full.is_ok(), insolvent || partial.is_err(), "emergency: {case}");
-                solvent_emergency_fulls += usize::from(full.is_ok() && !insolvent);
+                assert!(sale(1, false).is_err(), "emergency partial: {case}");
+                assert_eq!(sale(100 * scale, true).is_ok(), insolvent, "emergency: {case}");
+                write_offs += usize::from(insolvent);
             }
         }
     }
@@ -63,8 +52,7 @@ fn full_close_is_allowed_exactly_when_the_close_factor_partial_cannot_help() {
     }
     assert!(flash_partials > 0);
     assert!(solvent_flash_fulls > 0);
-    assert!(emergency_partials > 0);
-    assert!(solvent_emergency_fulls > 0);
+    assert!(write_offs > 0);
 }
 
 /// Nemesis CF-01. At 30% of its reference depth this position's tiered
@@ -92,11 +80,9 @@ fn tiered_maintenance_drop_does_not_count_as_improvement() {
         ));
         let full = market.quote_flash_liquidation(&p, asset, 0, true, fee, fee, fee).unwrap();
         assert_eq!(full.repayment, health.debt, "{asset:?}: the full close repays all debt");
-        // The emergency half sale also raises debt per collateral, so the full
-        // sale opens.
-        let sale = |debit, full| market.clone().prepare_emergency_liquidation(&p, asset, debit, full, fee, fee, fee, 120, 0, 0);
-        assert!(sale(500_000, false).is_err());
-        assert!(sale(1_000_000, true).is_ok());
+        // Solvent at the EMA price: emergency settlement does not open.
+        let result = market.clone().prepare_emergency_liquidation(&p, asset, 1_000_000, true, fee, fee, fee, 120, 0, 0).map(|_| ());
+        assert!(matches!(result, Err(anchor_lang::error::Error::AnchorError(e)) if e.error_code_number == u32::from(ErrorCode::PositionNotLiquidatable)));
     }
 }
 
@@ -150,24 +136,40 @@ fn full_emergency_sale_takes_live_collateral_above_the_priced_amount() {
     }
 }
 
+/// Nemesis R2-LEV-01. An insolvent position a third of a thin pool's size:
+/// the reference curve's impact cuts the sale output far below the
+/// collateral's EMA value. Junior absorbs first only the shortfall at the
+/// EMA price (with the caller reward); the impact part of the write-off is
+/// matched by the inventory the pool bought and is shared pro rata.
 #[test]
-fn emergency_partial_improves_health_after_reward_and_charge() {
-    for asset in [MarketAsset::Base, MarketAsset::Quote] {
-        let mut market = test_market(50_000_000, 50_000_000);
-        let mut position = seeded_position(&mut market, asset, 960_000, 1_000_000);
-        let mut prepared = market.prepare_emergency_liquidation(&LiquidationPositionRef::Leverage(&position), asset,
-            100_000, false, LeverageCollateralFee::default(), LeverageCollateralFee::default(), LeverageCollateralFee::default(),
-            0, 0, 0).unwrap();
-        let q = prepared.quote;
-        assert!(q.health_before.improves(q.health_after).unwrap());
-        assert_eq!(q.fee, (q.repayment * 3).div_ceil(100));
-        assert_eq!(q.loss.principal_written_off, 0);
-        assert_eq!(q.swap_output, q.repayment + q.reward_debit + q.fee + q.owner_debit);
-        market.apply_emergency_liquidation(&mut LiquidationPositionMut::Leverage(&mut position), asset, &mut prepared, 0, 0, ProtocolAuctionSplit::default()).unwrap();
-        assert_eq!(position.collateral_amount, 900_000);
-        assert_eq!(position.debt_amount(&market.debt).unwrap(), q.health_after.debt);
-        market.assert_virtual_reserve_invariant(asset).unwrap();
-    }
+fn emergency_write_off_books_junior_only_the_ema_shortfall() {
+    let fee = LeverageCollateralFee::default();
+    let asset = MarketAsset::Quote;
+    let pool = 3_000_000_u64;
+    let mut market = test_market(pool, pool);
+    let mut position = seeded_position(&mut market, asset, 1_020_000, 1_000_000);
+    position.margin_terms = LeverageMarginTerms::at_entry(3_333_333).unwrap();
+    let supply = market.base_side.shares.srlp_supply;
+    market.tranches.junior_reserve_shares = supply / 5;
+    market.tranches.junior_receipt_supply = supply / 5;
+    let values = |m: &Market| {
+        let funded = m.funded_reserve_value().unwrap();
+        (funded, m.tranches.junior_value(funded, m.base_side.shares.srlp_supply).unwrap())
+    };
+    let (funded_before, junior_before) = values(&market);
+    let unit = funded_before / u128::from(2 * pool);
+    let p = LiquidationPositionRef::Leverage(&position);
+    let mut prepared = market.prepare_emergency_liquidation(&p, asset, 1_000_000, true, fee, fee, fee, 120, 0, 0).unwrap();
+    let q = prepared.quote;
+    let written_off = q.health_before.debt - q.repayment;
+    assert!(q.swap_output < 800_000, "the thin reference curve takes a large impact");
+    assert!(written_off > 200_000);
+    market.apply_emergency_liquidation(&mut LiquidationPositionMut::Leverage(&mut position), asset, &mut prepared, 0, 0, ProtocolAuctionSplit::default()).unwrap();
+    let (_, junior_after) = values(&market);
+    let ema_shortfall = u128::from(q.health_before.debt + q.reward_debit - 1_000_000);
+    let junior_loss = (junior_before - junior_after) / unit;
+    assert!(junior_loss.abs_diff(ema_shortfall) <= 1, "junior lost {junior_loss}, EMA shortfall {ema_shortfall}");
+    market.assert_virtual_reserve_invariant(asset).unwrap();
 }
 
 #[test]
@@ -189,7 +191,7 @@ fn internal_liquidation_nets_principal_for_both_debt_ledgers_without_wallet_cash
             }
             market.assert_virtual_reserve_invariant(asset).unwrap();
             let policy = SwapCashPolicy::SettleLiquidation { debt_asset: asset, isolated, full: false,
-                shares: 4_000, principal_removed: 4_000, debt_reduced: 4_000, repayment: 4_000, };
+                shares: 4_000, principal_removed: 4_000, debt_reduced: 4_000, repayment: 4_000, junior_loss_cap: None, };
             // A wallet swap of this size would need 4,100 output atoms. Only
             // the 100-atom residual leaves custody during a netted liquidation.
             let transition = market.apply_leverage_lifecycle_transition(policy, asset.opposite(), 7_000, 4_100, 4_100).unwrap();
@@ -361,8 +363,8 @@ fn partials_stay_within_the_close_factor_at_the_ramp_discount() {
 fn useful_partials_have_no_economic_remaining_debt_floor() {
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
         let mut market = test_market(50_000_000, 50_000_000);
-        // 4.85% equity: inside the emergency boundary (4.9% at 7% maintenance)
-        // and above where a ramp-discount partial stops improving health.
+        // 4.85% equity: above where a ramp-discount partial stops improving
+        // health.
         let position = seeded_position(&mut market, asset, 951_500, 1_000_000);
         let fee = LeverageCollateralFee::default();
         let p = LiquidationPositionRef::Leverage(&position);
@@ -370,12 +372,11 @@ fn useful_partials_have_no_economic_remaining_debt_floor() {
         assert_eq!(flash.repayment, 100_000);
         assert_eq!(flash.health_after.debt, 851_500);
         assert!(flash.health_before.improves(flash.health_after).unwrap());
-        let amm = market.clone().prepare_emergency_liquidation(&p, asset, 100_000, false,
-            fee, fee, fee, 0, 0, 0).unwrap().quote;
-        assert!(amm.health_after.debt < 900_000);
-        assert!(amm.health_before.improves(amm.health_after).unwrap());
+        // Emergency settlement is for insolvent positions only.
+        assert!(market.clone().prepare_emergency_liquidation(&p, asset, 1_000_000, true,
+            fee, fee, fee, 0, 0, 0).is_err());
         // A caller cannot choose full liquidation while the close-factor
-        // partial is useful, even inside the emergency boundary.
+        // partial is useful.
         assert!(market.quote_flash_liquidation(&p, asset, 0, true, fee, fee, fee).is_err());
     }
 }
@@ -430,7 +431,8 @@ fn health_only_partials_quote_at_the_ramp_for_both_ledgers() {
 }
 
 /// A fee-heavy AMM never blocks every liquidation: at each equity, either the
-/// close-factor partial is useful or the full close opens, on both paths.
+/// flash close-factor partial is useful or the flash full close opens, and the
+/// emergency write-off opens exactly at EMA insolvency.
 #[test]
 fn fee_heavy_market_never_blocks_every_liquidation() {
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
@@ -445,44 +447,54 @@ fn fee_heavy_market_never_blocks_every_liquidation() {
             let partial = market.quote_flash_liquidation(&p, asset, u64::MAX, false, fee, fee, fee);
             let full = market.quote_flash_liquidation(&p, asset, 0, true, fee, fee, fee);
             assert!(partial.is_ok() != full.is_ok(), "flash, debt {debt}: {partial:?} {full:?}");
-            if health.emergency_allowed().unwrap() {
-                let sale = |debit, full| market.clone().prepare_emergency_liquidation(&p, asset, debit, full, fee, fee, fee, 120, 0, 0);
-                assert!(sale(500, false).is_ok() != sale(1_000, true).is_ok(), "emergency, debt {debt}");
-            }
+            let write_off = market.clone().prepare_emergency_liquidation(&p, asset, 1_000, true, fee, fee, fee, 120, 0, 0);
+            assert_eq!(write_off.is_ok(), health.debt >= health.collateral_value, "emergency, debt {debt}");
         }
     }
 }
 
+/// Emergency settlement sells nothing partially: it writes off an insolvent
+/// position whole and refuses a solvent one (Nemesis R2-LEV-01).
 #[test]
-fn emergency_partials_are_capped_at_half_the_collateral() {
+fn emergency_writes_off_insolvent_positions_whole_only() {
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
         for fee_mode in [0, 1, 2] {
             let mut market = test_market(500_000, 500_000);
             market.config.swap_fee_bps = 100;
             market.config.amm.swap_fee_collect_mode = fee_mode;
-            let mut position = seeded_position(&mut market, asset, 952, 1_000);
-            position.margin_terms = LeverageMarginTerms::at_entry(50_000).unwrap();
-            let p = LiquidationPositionRef::Leverage(&position);
             let fee = LeverageCollateralFee::default();
-            let sale = |debit, full| market.clone().prepare_emergency_liquidation(&p, asset, debit, full, fee, fee, fee, 120, 0, 0);
-            let half = sale(500, false).unwrap().quote;
-            assert!(half.health_before.improves(half.health_after).unwrap());
-            assert!(matches!(sale(501, false), Err(anchor_lang::error::Error::AnchorError(e)) if e.error_code_number == u32::from(ErrorCode::LiquidationRepayTooLarge)));
-            // A useful half sale refuses the full fallback.
-            assert!(matches!(sale(1_000, true), Err(anchor_lang::error::Error::AnchorError(e)) if e.error_code_number == u32::from(ErrorCode::LiquidationRepayTooLarge)));
+            for (debt, insolvent) in [(952, false), (1_000, true), (1_050, true)] {
+                let mut m = market.clone();
+                let mut position = seeded_position(&mut m, asset, debt, 1_000);
+                position.margin_terms = LeverageMarginTerms::at_entry(50_000).unwrap();
+                let p = LiquidationPositionRef::Leverage(&position);
+                let sale = |debit, full| m.clone().prepare_emergency_liquidation(&p, asset, debit, full, fee, fee, fee, 120, 0, 0);
+                let result = sale(500, false).map(|_| ());
+                if insolvent {
+                    assert!(matches!(result, Err(anchor_lang::error::Error::AnchorError(e)) if e.error_code_number == u32::from(ErrorCode::InvalidArgument)), "partial, debt {debt}");
+                    let q = sale(1_000, true).unwrap().quote;
+                    assert!(q.full && q.collateral_debit == 1_000 && q.health_after.debt == 0);
+                } else {
+                    assert!(matches!(result, Err(anchor_lang::error::Error::AnchorError(e)) if e.error_code_number == u32::from(ErrorCode::PositionNotLiquidatable)), "partial, debt {debt}");
+                    let result = sale(1_000, true).map(|_| ());
+                    assert!(matches!(result, Err(anchor_lang::error::Error::AnchorError(e)) if e.error_code_number == u32::from(ErrorCode::PositionNotLiquidatable)), "full, debt {debt}");
+                }
+            }
         }
     }
 }
 
+/// A solvent position liquidates through flash routes and emergency settlement
+/// refuses it; at EMA insolvency the emergency write-off clears it on both
+/// debt ledgers at the reference curve's output (Nemesis R2-LEV-01).
 #[test]
-fn emergency_fallback_can_close_despite_a_useful_flash_partial() {
+fn emergency_write_off_needs_ema_insolvency_on_both_ledgers() {
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
         for isolated in [false, true] {
+            for (debt, insolvent) in [(951_000, false), (1_010_000, true)] {
             let mut market = test_market(50_000_000, 50_000_000);
             market.config.swap_fee_bps = 300;
-            // 4.9% equity: a ramp-discount flash partial still improves
-            // health, but a half sale through a 3% swap fee does not.
-            let mut leverage = seeded_position(&mut market, asset, 951_000, 1_000_000);
+            let mut leverage = seeded_position(&mut market, asset, debt, 1_000_000);
             leverage.margin_terms = LeverageMarginTerms::at_entry(50_000_000).unwrap();
             let mut borrow = BorrowPosition::default();
             if !isolated {
@@ -512,30 +524,40 @@ fn emergency_fallback_can_close_despite_a_useful_flash_partial() {
             }
             let reference = if isolated { LiquidationPositionRef::Leverage(&leverage) } else { LiquidationPositionRef::Borrow(&borrow) };
             let fee = LeverageCollateralFee::default();
-            let partial = market.quote_flash_liquidation(&reference, asset, 100_000, false, fee, fee, fee).unwrap();
-            assert!(partial.health_before.improves(partial.health_after).unwrap());
-            assert!(market.quote_flash_liquidation(&reference, asset, 0, true, fee, fee, fee).is_err());
+            if !insolvent {
+                // 4.9% equity: a ramp-discount flash partial improves health;
+                // emergency settlement does not open.
+                let partial = market.quote_flash_liquidation(&reference, asset, 100_000, false, fee, fee, fee).unwrap();
+                assert!(partial.health_before.improves(partial.health_after).unwrap());
+                assert!(market.quote_flash_liquidation(&reference, asset, 0, true, fee, fee, fee).is_err());
+                let result = market.prepare_emergency_liquidation(&reference, asset, 1_000_000, true, fee, fee, fee, 120, 0, 0).map(|_| ());
+                assert!(matches!(result, Err(anchor_lang::error::Error::AnchorError(e)) if e.error_code_number == u32::from(ErrorCode::PositionNotLiquidatable)));
+                continue;
+            }
             let expected = SwapRequest { current_slot: 0, current_unix_timestamp: 120,
                 asset_in: asset.opposite(), reserve_credit: 1_000_000, protocol_fee_bps: 0 }
                 .prepare_with_cash_policy(&mut market.clone(), SwapCashPolicy::LiquidationQuote).unwrap().quote;
             let mut prepared = market.prepare_emergency_liquidation(&reference, asset, 1_000_000, true, fee, fee, fee, 120, 0, 0).unwrap();
-            assert!(prepared.quote.health_before.collateral_value > prepared.quote.health_before.debt);
+            assert!(prepared.quote.health_before.collateral_value <= prepared.quote.health_before.debt);
             assert_eq!(prepared.quote.swap_output, expected.amount_out);
             assert!(prepared.quote.loss.principal_written_off > 0);
             let mut position = if isolated { LiquidationPositionMut::Leverage(&mut leverage) } else { LiquidationPositionMut::Borrow(&mut borrow) };
             market.apply_emergency_liquidation(&mut position, asset, &mut prepared, 0, 0, ProtocolAuctionSplit::default()).unwrap();
             market.assert_virtual_reserve_invariant(asset).unwrap();
             market.assert_virtual_reserve_invariant(asset.opposite()).unwrap();
+            }
         }
     }
 }
 
+/// On concentrated and fee-taxed curves the emergency write-off opens exactly
+/// at EMA insolvency and never sells part of a position (Nemesis R2-LEV-01).
 #[test]
-fn concentrated_emergency_full_sale_follows_the_half_sale() {
-    let mut fulls = 0;
-    let mut partials = 0;
+fn concentrated_emergency_write_off_opens_at_ema_insolvency() {
+    let mut write_offs = 0;
+    let mut refused = 0;
     for amp in [1, 3] { for asset in [MarketAsset::Base, MarketAsset::Quote] {
-    for mode in [0, 1, 2] { for taxed in [false, true] { for indexed in [false, true] {
+    for mode in [0, 1, 2] { for taxed in [false, true] { for indexed in [false, true] { for deep in [false, true] {
         let mut market = test_market(50_000, 50_000);
         market.config.swap_fee_bps = if indexed { 25 } else { 300 };
         market.config.amm.swap_fee_collect_mode = mode;
@@ -549,7 +571,8 @@ fn concentrated_emergency_full_sale_follows_the_half_sale() {
         // Another position and a fractional interest index exercise the
         // position-vs-aggregate one-atom floor allowance in the share burn.
         let _other = seeded_position(&mut market, asset, 7, 100);
-        let mut position = seeded_position(&mut market, asset, if indexed { 795 } else { 970 }, 1_000);
+        let debt = match (indexed, deep) { (true, false) => 795, (true, true) => 860, (false, false) => 970, (false, true) => 1_020 };
+        let mut position = seeded_position(&mut market, asset, debt, 1_000);
         if indexed {
             let debt_before = market.debt.isolated_debt(asset).unwrap();
             match asset {
@@ -565,17 +588,16 @@ fn concentrated_emergency_full_sale_follows_the_half_sale() {
         }));
         let p = LiquidationPositionRef::Leverage(&position);
         let health = market.flash_liquidation_health(&p, asset, fee).unwrap();
-        if !health.emergency_allowed().unwrap() { continue; }
         let insolvent = health.debt >= health.collateral_value;
         let sale = |debit, full| market.clone().prepare_emergency_liquidation(&p, asset, debit, full, fee, fee, fee, 120, 0, 0);
-        let half = sale(500, false);
+        let case = format!("amp={amp} asset={asset:?} mode={mode} taxed={taxed} indexed={indexed} deep={deep}");
+        assert!(sale(500, false).is_err(), "{case}");
         let full = sale(1_000, true);
-        let case = format!("amp={amp} asset={asset:?} mode={mode} taxed={taxed} indexed={indexed}");
-        assert_eq!(full.is_ok(), insolvent || half.is_err(), "{case}");
-        fulls += usize::from(full.is_ok() && !insolvent);
-        partials += usize::from(half.is_ok());
-    }}}}}
-    assert!(fulls > 0); assert!(partials > 0);
+        assert_eq!(full.is_ok(), insolvent, "{case}: {:?}", full.as_ref().map(|_| ()));
+        write_offs += usize::from(insolvent);
+        refused += usize::from(!insolvent);
+    }}}}}}
+    assert!(write_offs > 0); assert!(refused > 0);
 }
 
 #[test]

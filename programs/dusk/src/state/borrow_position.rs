@@ -7,9 +7,9 @@ pub const LIQUIDATION_MINIMUM_DISCOUNT_BPS: u16 = 50;
 pub use crate::constants::{LIQUIDATION_CLOSE_FACTOR_BPS, LIQUIDATION_FEE_BPS};
 
 /// The most of `amount` one partial liquidation may take: a flash partial
-/// caps the debt shares it burns, an emergency partial the collateral it
-/// sells. `LIQUIDATION_CLOSE_FACTOR_BPS` of it, rounded down, and never all
-/// of it, so a partial always leaves something behind.
+/// caps the debt shares it burns. `LIQUIDATION_CLOSE_FACTOR_BPS` of it,
+/// rounded down, and never all of it, so a partial always leaves something
+/// behind.
 pub fn liquidation_close_factor_cap(amount: u128) -> u128 {
     let bps = u128::from(BPS_DENOMINATOR);
     let factor = u128::from(LIQUIDATION_CLOSE_FACTOR_BPS);
@@ -41,14 +41,6 @@ impl LiquidationHealth {
             && (self.debt >= self.collateral_value
                 || u128::from(self.collateral_value - self.debt) * u128::from(BPS_DENOMINATOR)
                     <= u128::from(self.collateral_value) * u128::from(self.maintenance_bps)))
-    }
-
-    pub fn emergency_allowed(&self) -> Result<bool> {
-        self.validate()?;
-        Ok(self.debt > 0
-            && (self.debt >= self.collateral_value
-                || u128::from(self.collateral_value - self.debt) * u128::from(BPS_DENOMINATOR) * 100
-                    <= u128::from(self.collateral_value) * u128::from(self.maintenance_bps) * 70))
     }
 
     /// Fractional progress from maintenance to nonpositive equity, scaled by
@@ -444,6 +436,9 @@ impl BorrowPosition {
 
 #[cfg(any(test, feature = "benchmark"))]
 include!("../../benchmark/analysis/borrow_position_auction.rs");
+
+#[cfg(test)]
+include!("../tests/support/liquidation_health.rs");
 
 #[cfg(test)]
 mod tests {

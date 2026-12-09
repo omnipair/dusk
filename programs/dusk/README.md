@@ -378,16 +378,16 @@ Owners can approve a position-scoped `LeverageDelegation` PDA for a delegate pro
 
 ## Liquidation close factor
 
-Borrowing and leverage positions are liquidated in partials of at most half, and closed in full only when half cannot help. There is no recovery target and no proof over fill sizes ([details](../../docs/LIQUIDATION_CLOSE_FACTOR.md)).
+Solvent borrowing and leverage positions are liquidated through flash routes in partials of at most half, and closed in full only when half cannot help. A position insolvent at the EMA price can also be written off through emergency settlement. There is no recovery target and no proof over fill sizes ([details](../../docs/LIQUIDATION_CLOSE_FACTOR.md)).
 
 - **Flash.** A partial burns at most `LIQUIDATION_CLOSE_FACTOR_BPS` (50%) of the position's debt shares; a larger `max_repayment` is clamped. It executes at the ramp discount and must improve health. A full close needs EMA insolvency, or that this half-debt partial cannot improve health.
-- **Emergency** (EMA equity at or below 70% of maintenance). A partial sells at most half the collateral; more is rejected. A full sale needs EMA insolvency, or that the half sale, quoted on the EMA reference curve as it would execute, cannot improve health.
+- **Emergency write-off** (EMA-insolvent positions only). It settles the whole position by selling its collateral into the pool on the EMA reference curve; a partial is rejected. It needs no outside liquidity, so bad debt always has a path, and anyone can call it for the caller reward. Junior absorbs first only what the collateral leaves unpaid at the EMA price, plus that reward; the rest of the write-off, the reference curve's impact, is matched by the collateral the pool takes in and is shared by every LP (Nemesis R2-LEV-01).
 
 "Improves health" means debt per unit of collateral value falls, with maintenance held at the starting rate: the drop in a leverage position's tiered rate as its collateral shrinks does not count (Nemesis CF-01). A flash fill improves health only while equity exceeds about (3% + discount) / 1.03 of collateral value: 4.78% at 7% maintenance. Below that line every partial would lower health, so the full close opens; liquidation is never blocked.
 
 `preview_borrow_position` reports, per debt side, `max_repay_amount`: the repayment of the flash liquidation the position allows now, the full close's when one is allowed and the close-factor partial's otherwise, and zero when it cannot be liquidated. It used to report the legacy lending rule, which the program no longer executes (Nemesis CF-05).
 
-**Accepted: over-liquidation for bounded compute (Nemesis LEV-01).** The recovery-target proofs this replaces cost up to 1.37M CU on a $1M position and refused valid fills at their step cap (LEV-01). The owner carries the cost of the simpler rule: a fill just under maintenance takes half the debt where less would do, a run of partials just above the 4.78% line takes most of the position, and on positions of a few dozen atoms rounding can open a full close while a slightly smaller partial would still help. The emergency full sale is judged by the half sale, so on a thin reference curve a smaller, lower-impact sale could have helped where the full sale is allowed.
+**Accepted: over-liquidation for bounded compute (Nemesis LEV-01).** The recovery-target proofs this replaces cost up to 1.37M CU on a $1M position and refused valid fills at their step cap (LEV-01). The owner carries the cost of the simpler rule: a fill just under maintenance takes half the debt where less would do, a run of partials just above the 4.78% line takes most of the position, and on positions of a few dozen atoms rounding can open a full close while a slightly smaller partial would still help.
 
 ### Emergency settlement depth
 
@@ -547,7 +547,7 @@ different.
 - Referral binding never changes requested principal, debt, interest, health, or liquidation terms; accruals are carved only from realized protocol interest revenue.
 - Referral-interest claims are bounded by realized protocol revenue and pay only the partner's current designated recipient.
 - Risk books update EMA values from cached pre-transition observations and store current observations for the next refresh.
-- Atomic flash liquidation has no auction wait. A fixed net payment releases collateral for a caller-chosen route, with partial fills capped by the close factor and a bounded incentive. At critical EMA health, the internal emergency path sells at most half the collateral per call and closes the position only under the close-factor rule (see "Liquidation close factor"). Full closures use junior-first principal-loss allocation and charge senior for the remainder; unpaid interest is canceled.
+- Atomic flash liquidation has no auction wait. A fixed net payment releases collateral for a caller-chosen route, with partial fills capped by the close factor and a bounded incentive. At EMA insolvency, the internal emergency path writes the position off whole without outside liquidity, and junior absorbs first only its shortfall at the EMA price (Nemesis R2-LEV-01). Other full closures use junior-first principal-loss allocation and charge senior for the remainder; unpaid interest is canceled.
 
 ## Verification
 

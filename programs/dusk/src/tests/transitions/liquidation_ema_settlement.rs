@@ -50,27 +50,18 @@ fn ema_emergency_quote_ignores_same_slot_spot_and_observed_depth_in_both_directi
 fn ema_emergency_concentration_hlp_fees_and_real_cash_settle_without_virtual_reserves() {
     let mut count = 0;
     for amp in [1, 4, 10] { for hlp in [false, true] { for asset in [MarketAsset::Base, MarketAsset::Quote] {
-    for fee_mode in [0, 1, 2] { for compounded in [0, 5_000] { for full in [false, true] {
+    for fee_mode in [0, 1, 2] { for compounded in [0, 5_000] {
         let mut m = market(amp, hlp);
         m.config.amm.swap_fee_collect_mode = fee_mode;
         m.config.amm.compounding_fee_bps = compounded;
-        let mut p = seeded_position(&mut m, asset, if full { 1_100_000 } else { 960_000 }, 1_000_000);
+        // Emergency settlement writes off an insolvent position whole.
+        let mut p = seeded_position(&mut m, asset, 1_100_000, 1_000_000);
         let token_fee = LeverageCollateralFee::new(Some(TransferFee {
             epoch: 0.into(), maximum_fee: 300_u64.into(), transfer_fee_basis_points: 50_u16.into(),
         }));
-        let partial = if full { None } else {
-            (1..1_000).find_map(|step| {
-                let sold = step * 1_000;
-                m.clone().prepare_emergency_liquidation(&Ref::Leverage(&p), asset, sold, false,
-                    token_fee, token_fee, token_fee, 120, 1, 2_000).ok().map(|plan| (sold, plan))
-            })
-        };
-        let (sold, mut prepared) = match partial {
-            Some((sold, _)) => (sold, m.prepare_emergency_liquidation(&Ref::Leverage(&p), asset, sold, false,
-                token_fee, token_fee, token_fee, 120, 1, 2_000).unwrap()),
-            None => (p.collateral_amount, m.prepare_emergency_liquidation(&Ref::Leverage(&p), asset, p.collateral_amount, true,
-                token_fee, token_fee, token_fee, 120, 1, 2_000).unwrap()),
-        };
+        let sold = p.collateral_amount;
+        let mut prepared = m.prepare_emergency_liquidation(&Ref::Leverage(&p), asset, sold, true,
+            token_fee, token_fee, token_fee, 120, 1, 2_000).unwrap();
         let q = prepared.quote;
         let fee = prepared.swap.as_ref().unwrap().quote.fee;
         let cash = [m.base_side.reserves.cash_reserve, m.quote_side.reserves.cash_reserve];
@@ -103,8 +94,8 @@ fn ema_emergency_concentration_hlp_fees_and_real_cash_settle_without_virtual_res
         // A prepared reference plan is consumable exactly once.
         assert!(m.apply_emergency_liquidation(&mut Mut::Leverage(&mut p), asset, &mut prepared, 1, 2_000, ProtocolAuctionSplit::default()).is_err());
         count += 1;
-    } } } } } }
-    assert_eq!(count, 144);
+    } } } } }
+    assert_eq!(count, 72);
 }
 
 /// Emergency settlement output for selling `amount` base at `slot`.

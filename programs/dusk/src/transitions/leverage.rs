@@ -233,6 +233,8 @@ pub(crate) struct LeverageLifecycleTransition {
     pub(crate) protocol_paid: u64,
     /// Protocol share of the interest written off.
     pub(crate) protocol_written_off: u64,
+    /// Bound on the pool loss junior absorbs first (`SettleLiquidation`).
+    pub(crate) junior_loss_cap: Option<u64>,
 }
 
 /// Exact mutable footprint of the reserve/debt lifecycle transition. The
@@ -500,8 +502,10 @@ fn derive_leverage_lifecycle_plan_from_state(
             principal_removed,
             debt_reduced,
             repayment,
+            junior_loss_cap,
         } => {
             require_gt!(shares, 0, ErrorCode::InsufficientDebt);
+            transition.junior_loss_cap = junior_loss_cap;
             require!(debt_asset == asset_in.opposite(), ErrorCode::BrokenInvariant);
             require_gte!(amount_out, repayment, ErrorCode::InsufficientAmount);
             let index = debt.borrow_index(debt_asset);
@@ -1012,8 +1016,13 @@ impl Market {
             .ok_or(ErrorCode::ReserveUnderflow)?;
         self.side_mut(debt_asset).reserves.live_reserve = post_loss_live_reserve;
         // The settlement already dropped the protocol share of the interest
-        // written off; the rest is a pool loss, junior first.
-        self.absorb_funded_credit_loss(debt_asset, loss.saturating_sub(transition.protocol_written_off))?;
+        // written off; the rest is a pool loss, junior first up to the cap
+        // and pro rata beyond it.
+        let pool_loss = loss.saturating_sub(transition.protocol_written_off);
+        self.absorb_funded_credit_loss(
+            debt_asset,
+            pool_loss.min(transition.junior_loss_cap.unwrap_or(u64::MAX)),
+        )?;
 
         // A socialized loss changes the reserve point, not the sticky center
         // or concentration policy. Reconstruct the unique positive concentrated

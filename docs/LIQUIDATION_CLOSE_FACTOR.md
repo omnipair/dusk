@@ -11,13 +11,15 @@ describe recovery targets, discount searches or proofs.
 ## Rules
 
 Eligibility is unchanged: a position is liquidatable when its symmetric-EMA
-equity is at or below its maintenance margin, and the emergency AMM path still
-needs equity at or below 70% of maintenance.
+equity is at or below its maintenance margin. Since 2026-12-09 the emergency
+AMM path is the write-off for positions insolvent at the EMA price only, and
+has no partials ([decision](LIQUIDATION_DECISIONS.md#2026-12-09-emergency-settlement-writes-off-insolvent-positions-only-nemesis-r2-lev-01), Nemesis
+R2-LEV-01).
 
 | Path | Partial | Full close allowed when |
 |---|---|---|
 | Flash (`preview_flash_liquidation`, `begin_flash_liquidation`) | Burns at most half the position's debt shares. A larger `max_repayment` is clamped. Executes at the ramp discount and must improve health. | The position is EMA-insolvent, or the half-debt partial at the ramp discount cannot improve health (or would take all the collateral). |
-| Emergency (`preview_emergency_liquidation`, `emergency_liquidation`) | Sells at most half the position's collateral. A larger `collateral_debit` is rejected. Must improve health after swap fees, the caller reward and the 3% charge. | The position is EMA-insolvent, or selling half the collateral, quoted on the EMA reference curve exactly as that partial would execute, cannot improve health. |
+| Emergency write-off (`preview_emergency_liquidation`, `emergency_liquidation`) | None: `full = false` is rejected with `InvalidArgument`. | Only, and always, when the position is EMA-insolvent; a solvent position is rejected with `PositionNotLiquidatable`. |
 
 - The cap is `liquidation_close_factor_cap(amount)`: `LIQUIDATION_CLOSE_FACTOR_BPS`
   (5,000, already an IDL constant) of the amount, rounded down, and never all of
@@ -33,11 +35,9 @@ needs equity at or below 70% of maintenance.
   real, lower rate. Borrow positions keep their stored rate, so nothing changes
   for them.
 - Errors: a partial that does not improve health rejects with
-  `LiquidationDoesNotImproveHealth`. A full close refused because the partial
-  still helps, an emergency partial above the cap, and a flash partial on a
-  one-share position reject with `LiquidationRepayTooLarge`. An emergency
-  partial too small to burn a share (a one-share position included) rejects
-  with `InsufficientAmount` or `InsufficientOutputAmount`. Keepers should try
+  `LiquidationDoesNotImproveHealth`. A flash full close refused because the
+  partial still helps, and a flash partial on a one-share position, reject
+  with `LiquidationRepayTooLarge`. Keepers should try
   the full close after any refused partial, whatever the error.
 - An insolvent position closes in full without quoting the partial, so no
   error in that quote can block it.
@@ -114,9 +114,11 @@ The position owner carries these; lenders are de-risked sooner.
   atoms, rounding can refuse the half fill while a slightly smaller fill would
   still improve health; the full close is then allowed. The exhaustive test on
   60–120-atom positions finds 34 such cases among 1,968 accepted partials.
-- **Emergency price impact.** The emergency full sale is judged by the half
-  sale. On a thin reference curve a smaller sale has less price impact and may
-  improve health where the half sale does not; the full sale is then allowed.
+- **Emergency write-off impact.** Selling a whole insolvent position into a
+  thin reference curve takes price impact. Junior absorbs first only the
+  shortfall at the EMA price and the caller reward; the impact part is matched
+  by the collateral the pool takes in and is shared by every LP (Nemesis
+  R2-LEV-01).
 - **Several transactions.** A position can need several partials. Each one is
   an independent transaction, so a keeper must read health again after each.
 
@@ -130,8 +132,8 @@ The position owner carries these; lenders are de-risked sooner.
 5. Repeat from step 1: one partial can leave the position liquidatable but
    healthier.
 
-For the emergency path, sell `liquidation_close_factor_cap(collateral)` with
-`full = false`, or `full = true` when that partial is refused for any reason. The SDK mirrors
+For an EMA-insolvent position that no flash route can pay for,
+`emergency_liquidation` with `full = true` writes it off whole. The SDK mirrors
 the cap as `liquidationCloseFactorCap` and the constant as
 `LIQUIDATION_POLICY.closeFactorBps`; `recoveryBufferBps` and
 `liquidationHealth(...).recoveryTargetReached` were removed. Always build from
@@ -171,12 +173,14 @@ Native (`programs/dusk/src/tests/transitions`):
   and maintenance bands; every accepted partial lowers debt per collateral.
 - `partials_stay_within_the_close_factor_at_the_ramp_discount`: exhaustive over
   60–120-atom positions.
-- `concentrated_emergency_full_sale_follows_the_half_sale`: amplified curves,
+- `concentrated_emergency_write_off_opens_at_ema_insolvency`: amplified curves,
   fee modes, taxed collateral and a fractional borrow index.
 - `tiered_maintenance_drop_does_not_count_as_improvement`: the CF-01 case, a
   1M-collateral position at 4% equity and 13.67% tiered maintenance, closes in
-  full at once on both paths.
-- `emergency_partials_are_capped_at_half_the_collateral`,
+  full at once through flash; emergency settlement refuses it while solvent.
+- `emergency_writes_off_insolvent_positions_whole_only`,
+  `emergency_write_off_needs_ema_insolvency_on_both_ledgers`,
+  `emergency_write_off_books_junior_only_the_ema_shortfall` (R2-LEV-01),
   `fee_heavy_market_never_blocks_every_liquidation`,
   `positive_equity_full_close_works_at_raw_token_scale`,
   `close_factor_cap_is_half_rounded_down_and_never_everything`.

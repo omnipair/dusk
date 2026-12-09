@@ -67,6 +67,12 @@ pub(crate) enum SwapCashPolicy {
         principal_removed: u64,
         debt_reduced: u64,
         repayment: u64,
+        /// Most of the write-off junior absorbs first; the rest stays a pro
+        /// rata reserve loss. An insolvent write-off caps it at the shortfall
+        /// at the EMA price, so the sale's price impact, which the pool's
+        /// inventory gains back, is shared by every LP (Nemesis R2-LEV-01).
+        /// `None` books the whole write-off junior first.
+        junior_loss_cap: Option<u64>,
     },
 }
 

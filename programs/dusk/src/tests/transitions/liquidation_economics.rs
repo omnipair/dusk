@@ -86,7 +86,7 @@ fn audit_fill_sizes(m: &mut Market, p: &mut LeveragePosition, side: MarketAsset,
                 profit=f.unwind_credit(swap.quote.amount_out-obligation)?;
                 if profit<50 {continue;}
                 let policy=SwapCashPolicy::SettleLiquidation {debt_asset:side,isolated:true,full,shares:allocation.shares,
-                    principal_removed:allocation.principal,debt_reduced:allocation.debt,repayment:repaid,};
+                    principal_removed:allocation.principal,debt_reduced:allocation.debt,repayment:repaid,junior_loss_cap:None,};
                 if swap.bind_liquidation(&trial,policy).is_err(){continue;}
                 let credit=full_fee_credit(&swap.leverage_quote());
                 swap.apply(&mut trial,policy,credit,slot,0,ProtocolAuctionSplit::default(),None)?;

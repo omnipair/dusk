@@ -636,11 +636,10 @@ acceptedOneUseHelpers.set(
 );
 // Keep the complete emergency market/position mutation directly testable
 // without Anchor custody accounts, using the same transition as execution.
-// Candidate construction is a separate SBF frame from the instruction, and the
-// close-factor sale quote that gates a full sale is a separate SBF frame from
-// the candidate, which holds the prepared swap.
+// Candidate construction, which holds the prepared swap, is a separate SBF
+// frame from the instruction.
 acceptedOneUseHelpers.set("programs/dusk/src/transitions/amm_liquidation.rs", new Set([
-  "apply_emergency_liquidation", "prepare_emergency_candidate", "emergency_close_factor_sale_improves",
+  "apply_emergency_liquidation", "prepare_emergency_candidate",
 ]));
 // Market cloning and curve preparation keep their own SBF frame. Sharing the
 // caller's frame exceeded the 4 KiB stack limit.

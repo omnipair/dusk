@@ -16,10 +16,12 @@ test("health alone determines bounded incentives and exact eligibility", () => {
     assert.equal(liquidationIncentives(h).maximumBuyerDiscountBps, 50);
     assert.equal(liquidationIncentives(h).emergencyRewardBps, 0);
     assert.throws(() => liquidationIncentives({ ...h, debt: h.debt - 1n }));
-    const emergency = { ...h, debt: collateralValue - required * 70n / 100n };
-    assert.equal(liquidationIncentives(emergency).emergencyAllowed, true);
-    assert.equal(liquidationIncentives(emergency).emergencyRewardBps, 30);
-    assert.equal(liquidationHealth({ ...emergency, debt: emergency.debt - 1n }).emergencyAllowed, false);
+    // Emergency settlement opens at EMA insolvency only.
+    const thin = { ...h, debt: collateralValue - required * 70n / 100n };
+    assert.equal(liquidationIncentives(thin).emergencyAllowed, false);
+    assert.equal(liquidationIncentives(thin).emergencyRewardBps, 30);
+    assert.equal(liquidationHealth({ ...h, debt: collateralValue - 1n }).emergencyAllowed, false);
+    assert.equal(liquidationHealth({ ...h, debt: collateralValue }).emergencyAllowed, true);
     assert.equal(liquidationIncentives({ ...h, debt: collateralValue - required / 2n }).maximumBuyerDiscountBps, 275);
     for (const debt of [collateralValue, collateralValue + 1n, (1n << 64n) - 1n]) {
       assert.equal(liquidationIncentives({ ...h, debt }).maximumBuyerDiscountBps, 500);

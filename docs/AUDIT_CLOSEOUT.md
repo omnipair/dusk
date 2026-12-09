@@ -45,8 +45,8 @@ Later decisions supersede earlier proposals in the conversation.
 | Predictable entry terms | Stored bands/requirements do not passively change with unrelated activity; new risk rechecks them. Price, interest and the position's own size still affect health. |
 | Position actions | Debt-asset opening/add-to funding; increase size, decrease size, repay debt as increase margin, proportional remove-from-position; lower leverage/1x; no standalone margin withdrawal. SDK sizing, builders and previews exist. UI zaps remain separate work. |
 | Borrowing/leverage liquidation | Symmetric linear EMA eligibility; atomic begin/payment/settle; owner account safety; position locks and fresh shared accounting. Arbitrary external route or buyer funds; internal Dusk payment adapter. [Contract](FLASH_LIQUIDATION_CONTRACT.md). |
-| Partial/full permission | Superseded 2026-12-08 by the [close factor](LIQUIDATION_CLOSE_FACTOR.md): partials take at most half at the ramp discount and must improve health; full close at EMA insolvency or when the half cannot improve health. No minimum remaining debt or launch-time dust setting. Emergency at 70% MM. |
-| Incentives | Ordinary ceiling 0.5%→5% over 2 minutes; health can accelerate it. Emergency 0.3%→1%; bounded even when insolvent. No mandatory time unlock or fixed insurance cleanup bonus. |
+| Partial/full permission | Superseded 2026-12-08 by the [close factor](LIQUIDATION_CLOSE_FACTOR.md): partials take at most half at the ramp discount and must improve health; full close at EMA insolvency or when the half cannot improve health. No minimum remaining debt or launch-time dust setting. Emergency settlement writes off EMA-insolvent positions only, whole (Nemesis R2-LEV-01, 2026-12-09). |
+| Incentives | Ordinary ceiling 0.5%→5% over 2 minutes; health can accelerate it. Emergency write-off reward 1% (it opens only at insolvency). No mandatory time unlock or fixed insurance cleanup bonus. |
 | Fees/insurance/losses | 1% solvent charge on net debt repaid: 0.2% protocol and 0.8% insurance/LP, with target taper. Principal-first recovery; 75% principal-loss coverage bounded by a 50%-per-nominal-day fund budget; unpaid interest canceled; uncovered principal socialized. hLP target allowance retained. |
 | Internal emergency settlement | EMA price and the depth EMA capped at live depth (Nemesis LEND-01, 2026-12-09) with configured concentration/full fees; real collateral and hLP accounting; cash-funded payouts. Depth withdrawal alone does not change healthy EMA eligibility. [Current economic evidence](calibration/EMA_SETTLEMENT_CLOSEOUT.md). |
 | LP governance delegation | Reusable market balance, one delegate, creation/support rights, partial support withdrawal before queue for direct/delegated support, owner principal/yield control and revocation. Queued support remains locked. Governance Nemesis review and CI correction completed. |
@@ -108,9 +108,11 @@ Critical or High finding. Resolved:
 | R2-REV-03 | Info | REV-04 text corrected: the interest setting is an additive borrow-rate markup, not a cut to junior interest. |
 | R2-REV-04 | Info | At a zero staking share, settlement accepts any accepted-mint account as the staking payment account. |
 | R2-REV-05 | Info | Misleading vault-share bound comment corrected; no behaviour change. |
+| R2-LEV-01 | Medium | Decided with the user: emergency settlement writes off EMA-insolvent positions only, whole, and junior absorbs first only the shortfall at the EMA price; the impact part is shared pro rata ([decision](LIQUIDATION_DECISIONS.md#2026-12-09-emergency-settlement-writes-off-insolvent-positions-only-nemesis-r2-lev-01)). |
+| R2-LEV-03 | Low | Closed by R2-LEV-01: emergency settlement has no partials, so same-slot partials cannot reset the reference impact. |
 
-R2-LEV-01, R2-LEV-02, R2-LEV-03, R2-REV-01, R2-REV-02, R2-REV-06, R2-AMM-01 and
-R2-AMM-02 need product decisions and are tracked with them.
+R2-LEV-02, R2-REV-01, R2-REV-02, R2-REV-06, R2-AMM-01 and R2-AMM-02 need
+product decisions and are tracked with them.
 
 ## Validation
 
