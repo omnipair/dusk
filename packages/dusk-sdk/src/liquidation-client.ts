@@ -170,8 +170,8 @@ export class DuskLiquidations {
     return this.program.coder.types.decode("flashAmmLiquidationQuote", previewReturnDataBytes(returned)) as FlashAmmLiquidationQuote;
   }
 
-  /** Emergency inventory settlement uses the symmetric price EMA and smoothed
-   * curve depth, including the configured concentration and full fee schedule.
+  /** Emergency inventory settlement uses the symmetric price EMA and the depth
+   * EMA capped at the live depth, including the configured concentration and full fee schedule.
    * referencePriceNad is debt per collateral (1e9); referenceDepthNad is curve depth,
    * not token atoms or TVL. swapOutput is credited settlement value, not a
    * live-spot trade quote. Eligibility remains linear symmetric-EMA health.

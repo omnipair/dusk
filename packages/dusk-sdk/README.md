@@ -226,8 +226,10 @@ account list through `settleRemainingAccounts`.
 
 `previewEmergency()` and `buildEmergency()` accept `collateralDebit` and `full`.
 
-Emergency internal settlement uses **symmetric EMA price and smoothed curve depth**,
-with the market's concentration. Both preview and settlement report
+Emergency internal settlement uses **symmetric EMA price and the depth EMA capped
+at the live depth** (since 3.1.2, Nemesis LEND-01), with the market's
+concentration. Depth that leaves lowers the settlement at once; depth that
+arrives counts only as the EMA follows it. Both preview and settlement report
 `referencePriceNad` (debt per collateral at 1e9 scale) and `referenceDepthNad` (normalized
 curve depth, not TVL). `buildEmergency()` also returns these as bigint
 `reference.priceNad` / `reference.depthNad`. `swapOutput` is the debt value credited
@@ -239,7 +241,8 @@ their venue's executable quotes.
 The full fee schedule remains: launch price and divergence use the reference
 curve; volatility uses the existing accumulator and decay. Thus changed fee
 history can change net proceeds even when price/depth EMAs are unchanged. Live
-spot/depth are not substituted into reference sizing or the full-sale check.
+spot is not substituted into reference sizing or the full-sale check; live
+depth only caps the depth EMA.
 Use a fresh preview and simulate the complete transaction. The returned reference
 is not a lock; the builder's minimum-output/reward arguments still apply.
 
@@ -1233,7 +1236,7 @@ Only that vault's automatic hedge is frozen; the opposite vault remains active.
 The frozen vault cannot make an ordinary withdrawal that leaves its deficit to
 the other holders. A terminal close requires insolvency at the current-slot
 symmetric EMA, so a spot-only price move cannot write off the vault. Native
-recovery is then valued on the EMA-price, smoothed-depth concentrated reference
+recovery is then valued on the EMA-price, settlement-depth concentrated reference
 curve with the configured fees; it does not use live spot reserves.
 
 An eligible holder can build `hlpLiquidations.buildNativeCloseAndExit({ market,

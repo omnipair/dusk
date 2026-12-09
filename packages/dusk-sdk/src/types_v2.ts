@@ -15196,7 +15196,8 @@ export type Dusk = {
           {
             "name": "referenceDepthNad",
             "docs": [
-              "Smoothed total active curve depth used only for settlement sizing."
+              "Total active curve depth used only for settlement sizing: the depth",
+              "EMA, but never more than the live depth."
             ],
             "type": "u128"
           },

@@ -3257,10 +3257,13 @@ pub fn retention_target(
 }
 
 impl Risk {
-    /// Depth that underwrites new debt: the lowest of the observed depth, its
-    /// EMA and the one-way admission depth, ignoring an unset (zero) value.
-    pub const fn pessimistic_depth_nad(&self) -> u128 {
-        let depth = if self.curve_depth_ema_nad == 0 {
+    /// Depth that prices emergency settlement: the depth EMA, but never more
+    /// than the observed depth, ignoring an unset (zero) value. Depth that
+    /// leaves stops counting at once; depth that arrives counts only as the
+    /// EMA follows it, so a deposit in the same transaction adds nothing
+    /// (Nemesis LEND-01).
+    pub const fn settlement_depth_nad(&self) -> u128 {
+        if self.curve_depth_ema_nad == 0 {
             self.observed_curve_depth_nad
         } else if self.observed_curve_depth_nad == 0 {
             self.curve_depth_ema_nad
@@ -3268,7 +3271,13 @@ impl Risk {
             self.observed_curve_depth_nad
         } else {
             self.curve_depth_ema_nad
-        };
+        }
+    }
+
+    /// Depth that underwrites new debt: the lowest of the observed depth, its
+    /// EMA and the one-way admission depth, ignoring an unset (zero) value.
+    pub const fn pessimistic_depth_nad(&self) -> u128 {
+        let depth = self.settlement_depth_nad();
         if self.admission_curve_depth_nad != 0 && self.admission_curve_depth_nad < depth {
             self.admission_curve_depth_nad
         } else {
