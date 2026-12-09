@@ -2053,7 +2053,7 @@ pub struct MarketHealth {
     /// Quote collateral, at the market amount scale, that health counts for
     /// base borrow debt: the recorded contribution after the read-time caps
     /// (DUSK-027), the numerator of `base_debt_health_bps`. 0 with no base
-    /// borrow debt, and not measured (0) where required is `u128::MAX`.
+    /// borrow debt, and not measured (0) where required is `u128::MAX`. Before transfer-fee haircuts.
     pub counted_quote_collateral_for_base_debt_nad: u128,
     /// The same for quote borrow debt, in base collateral.
     pub counted_base_collateral_for_quote_debt_nad: u128,

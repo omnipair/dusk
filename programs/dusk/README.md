@@ -308,11 +308,18 @@ swap-fee share alone and does not rise with liquidation fees, while the
 protocol's revenue does.
 
 **Accepted: junior trusts governance over its fee share (Nemesis REV-04).** The
-futarchy authority can raise the protocol's swap and interest shares, up to
-100%, and change the protocol-auction split in one transaction, effective at
-once. Junior holders are locked by the ten-day exit notice, so a cut to their
-share lands while they cannot leave. No notice period applies to these changes;
-junior holders rely on governance not to cut their share without warning.
+futarchy authority can raise the protocol's swap share, up to 100%, and change
+the protocol-auction split in one transaction, effective at once. Junior holders
+are locked by the ten-day exit notice, so a cut to their swap-fee share lands
+while they cannot leave. No notice period applies to these changes; junior
+holders rely on governance not to cut their share without warning.
+
+The protocol's interest setting is not a share of LP interest. It is an
+additive markup on the borrow rate: at its 100% maximum it doubles what every
+borrower and every hLP funding debt pays, at once and without notice, while LP
+and junior interest are unchanged. Each market adopts a new markup the next time
+its interest accrues and closes the interval before it at the old markup
+(Nemesis R2-REV-03).
 
 Market health is, per debt side, the pessimistic liquidation value of all borrower collateral divided by that side's debt. Borrowing and hLP deposits, which add debt, need health at or above `borrow_market_health_floor_bps`; a collateral withdrawal against debt cannot take it from at or above the floor to below it, judged at the symmetric EMA (see "Borrowing Limits").
 
@@ -335,6 +342,7 @@ The risk is priced and carried, not removed:
 - Under the floor no new debt enters: `borrow` and hLP deposits refuse until health recovers. Liquidation is unaffected.
 - New debt is underwritten on a one-way admission depth (`Risk::admission_curve_depth_nad`). It falls at once when depth leaves and recovers toward observed depth with the longer of the depth EMA's half-life and one hour (`ADMISSION_DEPTH_MIN_RECOVERY_HALF_LIFE_MS`). Liquidity added and removed around a borrow or collateral withdrawal in one transaction does not raise the depth that operation sees. Liquidity held for a few minutes buys back only a few percent of the gap (about 4.5% after four minutes). Depth that stays for hours is real liquidity, and its later exit is the LP-exit risk this section describes. Without it, removing the exit gate would let a borrower restore an exiting LP's depth for one transaction and borrow against it (audit F1); recovering at the one-minute depth EMA instead would let liquidity held for one minute restore most of that capacity (re-audit M-1). The cost: a large LP's remove-and-re-add lowers borrowing capacity for about an hour, and new LP depth takes about an hour to count toward borrowing. Both only make new debt stricter.
 - `remove_liquidity` emits `MarketHealthUpdated`, so monitors see the health an exit leaves behind.
+- `MarketHealthUpdated`, `preview_market`'s `health` and its `required_*` and `counted_*` amounts value collateral before any Token-2022 transfer-fee haircut. Borrow admission and hLP deposits apply that haircut, so for a fee-bearing mint they read health lower than these fields show (Nemesis R2-LEND-05).
 
 After the `MIN_LIQUIDITY` reset, risk restarts with no observation, so the first deposit's depth is admitted at once, without the admission depth's one-hour recovery (Nemesis LEND-04). Accepted: no earlier depth exists to protect, and the pool then holds only that deposit and the minimum liquidity.
 

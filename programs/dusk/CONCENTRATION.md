@@ -113,7 +113,17 @@ could push spot toward a lagging EMA, let a second same-slot operation recenter
 on the bucket, and trade back against the deeper curve. A wanted move waits for
 the next slot, so such a push carries a slot of price exposure; dynamic fees
 already cut the same-slot profit sharply. `last_adjustment_slot` holds that
-decision slot.
+decision slot. A later operation in a decided slot also leaves an older pending
+target alone, even one the push made unreachable; the next slot drops it
+(Nemesis R2-AMM-05).
+
+A leader holding consecutive slots carries no price exposure between them, so
+the slot of exposure does not bind it: it can push in one slot, let the next
+slot's first operation deploy the bucket, and trade back. Dynamic fees are what
+make this unprofitable: with the divergence or volatility coefficient at or
+above 1x, every tested push loses; with a 30 bps base fee alone, a 150k push
+against a 10k bucket made about 1.2k. A bucket only fills while dynamic fees
+are on, so a market without them has no bucket to take (Nemesis R2-AMM-03).
 
 The current swap never moves the center used to price itself. Retained
 surcharge is credited after the endpoint into a custody-backed, non-quoteable

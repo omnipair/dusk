@@ -90,6 +90,28 @@ The surviving economic concern is documented under #287652, closed after the
 map, rejected hypotheses and convergence result. Local logs remain in
 `.audit/findings/pr45-closeout-20261016/`.
 
+## Nemesis round 2 on #120 (2026-12-09)
+
+A second blind Nemesis audit of the consolidated branch at `56e9db6e` found no
+Critical or High finding. Resolved:
+
+| ID | Severity | Resolution |
+| --- | --- | --- |
+| R2-LEND-01 | Medium | Health contributions record their value at the symmetric EMA, so a third-party write at a same-slot pushed price cannot depress a record. |
+| R2-LEND-02 | Low | The read-time contribution cap uses the same symmetric EMA, so a same-slot push cannot move the withdrawal floor. |
+| R2-LEND-03 | Low | Capacity previews in a wiped market quote no new credit and no withdrawal for a position that owes either asset, as execution enforces. |
+| R2-LEND-04 | Low | The hLP deposit-capacity preview reports `NoFundingCapacity` while market health is under the floor. |
+| R2-LEND-05 | Info | Documented: preview and event health amounts exclude the transfer-fee haircut admission applies. |
+| R2-AMM-03 | Info | Documented: against a leader holding consecutive slots, the AMM-02 rule relies on dynamic fees. |
+| R2-AMM-04 | Info | A ramp health refusal at the fallback transfer-fee haircut no longer spends the slot's attempt. |
+| R2-AMM-05 | Info | A decided slot no longer clears an older pending controller target. |
+| R2-REV-03 | Info | REV-04 text corrected: the interest setting is an additive borrow-rate markup, not a cut to junior interest. |
+| R2-REV-04 | Info | At a zero staking share, settlement accepts any accepted-mint account as the staking payment account. |
+| R2-REV-05 | Info | Misleading vault-share bound comment corrected; no behaviour change. |
+
+R2-LEV-01, R2-LEV-02, R2-LEV-03, R2-REV-01, R2-REV-02, R2-REV-06, R2-AMM-01 and
+R2-AMM-02 need product decisions and are tracked with them.
+
 ## Validation
 
 The 2026-10-16 closeout passed the complete mandatory local CI sequence:

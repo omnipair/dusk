@@ -19296,7 +19296,7 @@
               "Quote collateral, at the market amount scale, that health counts for",
               "base borrow debt: the recorded contribution after the read-time caps",
               "(DUSK-027), the numerator of `base_debt_health_bps`. 0 with no base",
-              "borrow debt, and not measured (0) where required is `u128::MAX`."
+              "borrow debt, and not measured (0) where required is `u128::MAX`. Before transfer-fee haircuts."
             ],
             "type": "u128"
           },
