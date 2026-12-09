@@ -849,7 +849,8 @@ pro rata; impact only sized the seizure.
   can call it for the caller reward, which is 1% of the sale output at
   insolvency. A partial is rejected.
 - Junior absorbs first only `debt + caller reward - EMA value of the credited
-  collateral` (saturating at zero). The rest of the write-off, the reference
+  collateral - the protocol's share of the written-off interest` (saturating at
+  zero); the protocol absorbs its own interest share (Nemesis R3-LEV-01). The rest of the write-off, the reference
   curve's impact, is matched by the collateral the pool takes in and stays a pro
   rata reserve loss shared by every LP, as in v1.
 

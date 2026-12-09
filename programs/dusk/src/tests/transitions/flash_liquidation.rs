@@ -172,6 +172,54 @@ fn emergency_write_off_books_junior_only_the_ema_shortfall() {
     market.assert_virtual_reserve_invariant(asset).unwrap();
 }
 
+/// Nemesis R3-LEV-01. The protocol absorbs its own share of written-off
+/// interest, so the junior cap excludes it: at every interest markup junior
+/// absorbs exactly the pool's loss at the EMA price and senior pays nothing;
+/// when the protocol's write-off turns the pool's result into a gain, junior
+/// absorbs nothing and the gain is shared pro rata.
+#[test]
+fn emergency_junior_cap_excludes_the_protocol_interest_share() {
+    let fee = LeverageCollateralFee::default();
+    let asset = MarketAsset::Quote;
+    let pool = 3_000_000_u64;
+    for markup in [0_u16, 2_000, 10_000] {
+        let mut market = test_market(pool, pool);
+        market.protocol_interest_markup_bps = markup;
+        // 1,000,000 principal; a 10% index rise makes the debt 1,100,000.
+        let mut position = seeded_position(&mut market, asset, 1_000_000, 1_090_000);
+        position.margin_terms = LeverageMarginTerms::at_entry(3_333_333).unwrap();
+        let before = market.debt.isolated_debt(asset).unwrap();
+        market.debt.quote_borrow_index_nad = (NAD as u128) * 11 / 10;
+        let accrued = u64::try_from(market.debt.isolated_debt(asset).unwrap() - before).unwrap();
+        market.quote_side.reserves.live_reserve += u128::from(accrued);
+        market.recognize_accrued_interest(asset).unwrap();
+        let supply = market.base_side.shares.srlp_supply;
+        market.tranches.junior_reserve_shares = supply / 5;
+        market.tranches.junior_receipt_supply = supply / 5;
+        let values = |m: &Market| {
+            let funded = m.funded_reserve_value().unwrap();
+            (funded, m.tranches.junior_value(funded, m.base_side.shares.srlp_supply).unwrap())
+        };
+        let (funded_before, junior_before) = values(&market);
+        let unit = (funded_before / u128::from(2 * pool)) as i128;
+        let p = LiquidationPositionRef::Leverage(&position);
+        let mut prepared = market.prepare_emergency_liquidation(&p, asset, 1_090_000, true, fee, fee, fee, 120, 0, 0).unwrap();
+        market.apply_emergency_liquidation(&mut LiquidationPositionMut::Leverage(&mut position), asset, &mut prepared, 0, 0, ProtocolAuctionSplit::default()).unwrap();
+        let (funded_after, junior_after) = values(&market);
+        let pool_loss = (funded_before as i128 - funded_after as i128) / unit;
+        let junior_loss = (junior_before as i128 - junior_after as i128) / unit;
+        let senior_change = junior_loss - pool_loss;
+        if pool_loss >= 0 {
+            assert!((junior_loss - pool_loss).abs() <= 2, "markup {markup}: junior {junior_loss}, pool {pool_loss}");
+            assert!(senior_change.abs() <= 2, "markup {markup}: senior {senior_change}");
+        } else {
+            // Pro rata: junior holds a fifth of srLP.
+            assert!((junior_loss - pool_loss / 5).abs() <= 2, "markup {markup}: junior {junior_loss}, pool {pool_loss}");
+        }
+        market.assert_virtual_reserve_invariant(asset).unwrap();
+    }
+}
+
 #[test]
 fn internal_liquidation_nets_principal_for_both_debt_ledgers_without_wallet_cash() {
     for asset in [MarketAsset::Base, MarketAsset::Quote] {

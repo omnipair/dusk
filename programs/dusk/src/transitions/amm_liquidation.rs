@@ -161,6 +161,8 @@ impl Market {
         // EMA price, with the caller reward. The collateral enters the pool at
         // that value, so the part of the write-off the reference curve's
         // impact adds is matched by the pool's inventory and shared pro rata.
+        // Settlement deducts the protocol's share of the written-off interest
+        // from this cap (Nemesis R3-LEV-01).
         let collateral_value = self.liquidation_value_at(asset, collateral_credit, &reads.current_risk(self)?)?;
         let junior_loss_cap = allocation
             .debt

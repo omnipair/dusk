@@ -1017,12 +1017,13 @@ impl Market {
         self.side_mut(debt_asset).reserves.live_reserve = post_loss_live_reserve;
         // The settlement already dropped the protocol share of the interest
         // written off; the rest is a pool loss, junior first up to the cap
-        // and pro rata beyond it.
+        // and pro rata beyond it. The cap counts the whole debt, so the
+        // protocol share it includes comes off it too (Nemesis R3-LEV-01).
         let pool_loss = loss.saturating_sub(transition.protocol_written_off);
-        self.absorb_funded_credit_loss(
-            debt_asset,
-            pool_loss.min(transition.junior_loss_cap.unwrap_or(u64::MAX)),
-        )?;
+        let junior_cap = transition
+            .junior_loss_cap
+            .map_or(u64::MAX, |cap| cap.saturating_sub(transition.protocol_written_off));
+        self.absorb_funded_credit_loss(debt_asset, pool_loss.min(junior_cap))?;
 
         // A socialized loss changes the reserve point, not the sticky center
         // or concentration policy. Reconstruct the unique positive concentrated
