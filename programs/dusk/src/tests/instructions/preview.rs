@@ -2151,7 +2151,7 @@ fn gross_limit_includes_transfer_fee_plateaus_and_caps() {
 fn native_preview_uses_full_value_hedge_and_quotes_both_funding_limits() {
     let (mut market, clock) = snapshot();
     let (status, limit, _) =
-        preview_hlp_funding_limit(&mut market, MarketAsset::Base, 10_000_000, false, &clock).unwrap();
+        preview_hlp_funding_limit(&mut market, MarketAsset::Base, 10_000_000, false, &clock, Default::default()).unwrap();
     assert_eq!(status, HlpDepositStatus::Ready);
     assert!(limit > 0);
     market.assert_hlp_entry_available(MarketAsset::Base).unwrap();
@@ -2159,7 +2159,7 @@ fn native_preview_uses_full_value_hedge_and_quotes_both_funding_limits() {
     assert!(receipt.hlp_amount > 0);
     market.assert_hlp_entry_available(MarketAsset::Base).unwrap();
     let (mut market, clock) = snapshot();
-    let (status, limit, _) = preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, false, &clock).unwrap();
+    let (status, limit, _) = preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, false, &clock, Default::default()).unwrap();
     assert_eq!(status, HlpDepositStatus::Ready);
     assert!(limit > 0);
     let target = market.curve_reserve(MarketAsset::Quote).unwrap() as u128;
@@ -2187,12 +2187,12 @@ fn native_preview_uses_full_value_hedge_and_quotes_both_funding_limits() {
 fn preview_preserves_native_identity_supply_and_market_restrictions() {
     let (mut market, clock) = snapshot();
     assert_eq!(
-        preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, true, &clock).unwrap(),
+        preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, true, &clock, Default::default()).unwrap(),
         (HlpDepositStatus::ReduceOnly, 0, 0)
     );
     market.reduce_only = true;
     assert_eq!(
-        preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, false, &clock)
+        preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, false, &clock, Default::default())
             .unwrap()
             .0,
         HlpDepositStatus::ReduceOnly
@@ -2200,21 +2200,21 @@ fn preview_preserves_native_identity_supply_and_market_restrictions() {
     market.reduce_only = false;
     market.config.start_time = clock.unix_timestamp + 1;
     assert_eq!(
-        preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, false, &clock)
+        preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, false, &clock, Default::default())
             .unwrap()
             .0,
         HlpDepositStatus::NotStarted
     );
     market.version = 0;
-    assert!(preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, false, &clock).is_err());
+    assert!(preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, false, &clock, Default::default()).is_err());
     let (mut market, clock) = snapshot();
-    assert!(preview_hlp_funding_limit(&mut market, MarketAsset::Base, 10_000_001, false, &clock).is_err());
+    assert!(preview_hlp_funding_limit(&mut market, MarketAsset::Base, 10_000_001, false, &clock, Default::default()).is_err());
     let (mut market, clock) = snapshot();
-    assert!(preview_hlp_funding_limit(&mut market, MarketAsset::Base, 0, false, &clock).is_err());
+    assert!(preview_hlp_funding_limit(&mut market, MarketAsset::Base, 0, false, &clock, Default::default()).is_err());
     let (mut market, clock) = snapshot();
     market.base_side.reserves.cash_reserve = 0;
     assert_eq!(
-        preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, false, &clock)
+        preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, false, &clock, Default::default())
             .unwrap()
             .0,
         HlpDepositStatus::NoFundingCapacity
@@ -2238,7 +2238,7 @@ fn preview_quotes_no_capacity_under_the_market_health_floor() {
     market.borrow(&mut borrower, MarketAsset::Quote, capacity / 2, 0, clock.slot).unwrap();
     let mut ready = market.clone();
     assert_eq!(
-        preview_hlp_funding_limit(&mut ready, MarketAsset::Quote, 0, false, &clock)
+        preview_hlp_funding_limit(&mut ready, MarketAsset::Quote, 0, false, &clock, Default::default())
             .unwrap()
             .0,
         HlpDepositStatus::Ready
@@ -2248,10 +2248,46 @@ fn preview_quotes_no_capacity_under_the_market_health_floor() {
     assert!(lowest < u64::from(u16::MAX), "the borrower carries debt");
     market.config.borrow_market_health_floor_bps = u16::try_from(lowest + 1).unwrap();
     assert_eq!(
-        preview_hlp_funding_limit(&mut market.clone(), MarketAsset::Quote, 0, false, &clock).unwrap(),
+        preview_hlp_funding_limit(&mut market.clone(), MarketAsset::Quote, 0, false, &clock, Default::default()).unwrap(),
         (HlpDepositStatus::NoFundingCapacity, 0, 0)
     );
     assert!(market.deposit_single_sided(MarketAsset::Quote, 1_000_000, 1).is_err());
+}
+
+/// Nemesis R3-LEND-03. The hLP deposit preview judges market health after
+/// the mints' transfer-fee haircuts, as entry does: a haircut that takes
+/// health under the floor quotes no capacity although fee-free health meets
+/// it.
+#[test]
+fn hlp_deposit_preview_judges_health_after_transfer_fee_haircuts() {
+    let (mut market, clock) = snapshot();
+    let mut borrower = BorrowPosition::default();
+    borrower.clear_liquidation_auction();
+    let collateral = market.base_side.reserves.cash_reserve / 5;
+    market.deposit_collateral(&mut borrower, MarketAsset::Base, collateral).unwrap();
+    let capacity = market
+        .position_capacity_quote(&borrower, MarketAsset::Base, None, true, clock.slot, LeverageCollateralFee::default())
+        .unwrap()
+        .max_borrow_amount
+        .unwrap();
+    market.borrow(&mut borrower, MarketAsset::Quote, capacity / 2, 0, clock.slot).unwrap();
+    let mut probe = market.clone();
+    preview_hlp_funding_limit(&mut probe, MarketAsset::Quote, 0, false, &clock, Default::default()).unwrap();
+    let health = probe.market_health().unwrap();
+    let lowest = health.base_debt_health_bps.min(health.quote_debt_health_bps);
+    market.config.borrow_market_health_floor_bps = u16::try_from(lowest - 100).unwrap();
+    assert_eq!(
+        preview_hlp_funding_limit(&mut market.clone(), MarketAsset::Quote, 0, false, &clock, Default::default())
+            .unwrap()
+            .0,
+        HlpDepositStatus::Ready
+    );
+    let haircut = LeverageCollateralFee::from_haircut_bps(5_000);
+    let fees = crate::transitions::LendingCollateralFees { base: haircut, quote: haircut };
+    assert_eq!(
+        preview_hlp_funding_limit(&mut market.clone(), MarketAsset::Quote, 0, false, &clock, fees).unwrap(),
+        (HlpDepositStatus::NoFundingCapacity, 0, 0)
+    );
 }
 
 /// NM-204: an empty side's capacity preview quotes a first deposit that
@@ -2265,10 +2301,10 @@ fn preview_quotes_a_first_deposit_that_borrows() {
     };
     let (mut market, clock) = snapshot();
     let (status, _, minimum) =
-        preview_hlp_funding_limit(&mut market, MarketAsset::Base, 10_000_000, false, &clock).unwrap();
+        preview_hlp_funding_limit(&mut market, MarketAsset::Base, 10_000_000, false, &clock, Default::default()).unwrap();
     assert_eq!((status, minimum), (HlpDepositStatus::Ready, 0));
     let (mut market, clock) = snapshot();
-    let (status, _, minimum) = preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, false, &clock).unwrap();
+    let (status, _, minimum) = preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, false, &clock, Default::default()).unwrap();
     assert_eq!(status, HlpDepositStatus::Ready);
     let mut entry = market.clone();
     entry.deposit_single_sided(MarketAsset::Quote, minimum, 1).unwrap();
@@ -2287,7 +2323,7 @@ fn preview_quotes_a_first_deposit_that_borrows() {
             market.debt.quote_borrow_index_nad = NAD as u128;
             market.add_liquidity(base, quote).unwrap();
             let (status, limit, minimum) =
-                preview_hlp_funding_limit(&mut market, target, 0, false, &Clock::default()).unwrap();
+                preview_hlp_funding_limit(&mut market, target, 0, false, &Clock::default(), Default::default()).unwrap();
             assert_eq!(status, HlpDepositStatus::Ready);
             assert!(minimum > 0 && minimum <= limit, "{base}/{quote} {target:?}: {minimum} {limit}");
             let opens = |amount: u64| market.clone().deposit_single_sided(target, amount, 1).is_ok();

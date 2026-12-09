@@ -1223,12 +1223,19 @@ impl<'info> PreviewHlpDepositCapacity<'info> {
         };
         validate_lp_mint(&accounts.target_hlp_mint, market_key, target_mint.decimals)?;
         let clock = Clock::get()?;
+        let fees = crate::instructions::lending_market_admission_fees(
+            &accounts.market,
+            &accounts.base_mint,
+            &accounts.quote_mint,
+            clock.epoch,
+        )?;
         let (mut status, mut funding_limit_net, min_first_deposit_net) = preview_hlp_funding_limit(
             &mut accounts.market,
             target,
             accounts.target_hlp_mint.supply,
             accounts.futarchy_authority.global_reduce_only,
             &clock,
+            fees,
         )?;
         let funding_limit_gross = if funding_limit_net == 0 {
             0
@@ -1295,6 +1302,7 @@ fn preview_hlp_funding_limit(
     live_supply: u64,
     global_reduce_only: bool,
     clock: &Clock,
+    fees: crate::transitions::LendingCollateralFees,
 ) -> Result<(HlpDepositStatus, u64, u64)> {
     market.assert_current_version()?;
     market.require_hlp_flash_idle(target)?;
@@ -1340,8 +1348,9 @@ fn preview_hlp_funding_limit(
     market.observe_current_risk(clock.slot)?;
     // Entry must leave market health at the floor. A same-slot deposit
     // cannot raise the admission depth, so a market already under the floor
-    // admits no deposit (Nemesis R2-LEND-04).
-    if market.assert_market_health_snapshot(&market.market_health()?).is_err() {
+    // admits no deposit (Nemesis R2-LEND-04). Health is judged after the
+    // mints' transfer-fee haircuts, as entry judges it (Nemesis R3-LEND-03).
+    if market.assert_market_health_with_fees(fees).is_err() {
         return Ok((HlpDepositStatus::NoFundingCapacity, 0, 0));
     }
     // Entry borrows against LP principal. Paid funding and credited
