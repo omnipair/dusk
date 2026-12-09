@@ -3755,6 +3755,27 @@ export type LeverageDelegate = {
           {
             "name": "leverageQuoteCollateral",
             "type": "u64"
+          },
+          {
+            "name": "slotBaseCash",
+            "docs": [
+              "Each side's `cash_reserve` at the slot's first interest accrual. The",
+              "leverage reference reads the lesser of it and current cash, so cash a",
+              "transaction raises cannot raise the reference a position stores",
+              "(Nemesis R3-LEV-02)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "slotQuoteCash",
+            "type": "u64"
+          },
+          {
+            "name": "slotCashSlot",
+            "docs": [
+              "Slot the slot cash was recorded at; 0 before the first accrual."
+            ],
+            "type": "u64"
           }
         ]
       }

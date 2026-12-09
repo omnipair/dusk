@@ -2455,6 +2455,8 @@ fn shared_swap_matches_spot_with_the_same_borrow_cash_and_debt() {
                 financed.config.amm.swap_fee_collect_mode = fee_mode;
                 financed.debt.base_last_accrual_slot = 1;
                 financed.debt.quote_last_accrual_slot = 1;
+                // The instruction's accrual records the slot cash before any change.
+                financed.record_slot_cash(1);
                 let mut spot = financed.clone();
                 // Apply the same borrowing before the spot entry point. At this
                 // slot it changes cash and debt, but not executable principal.

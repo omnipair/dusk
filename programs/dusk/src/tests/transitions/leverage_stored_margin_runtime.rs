@@ -310,6 +310,53 @@ fn same_slot_liquidity_does_not_raise_the_leverage_reference() {
     assert!(after <= before && before - after <= before / 10_000, "{before} -> {after}");
 }
 
+/// Nemesis R3-LEV-02: repaying public debt raises reserve cash and
+/// re-borrowing it lowers it again. An opening between the two, in one
+/// transaction or one slot, must not store the raised reference for the
+/// position's life: cash counts at no more than it held at the slot's first
+/// accrual.
+#[test]
+fn a_same_slot_repayment_does_not_raise_the_stored_leverage_reference() {
+    let mut market = calibration_market(100_000, 1);
+    market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
+    let mut borrower = crate::state::BorrowPosition::default();
+    borrower.clear_liquidation_auction();
+    market
+        .deposit_collateral(&mut borrower, MarketAsset::Base, 50_000 * CALIBRATION_UNIT)
+        .unwrap();
+    let borrowed = 15_000 * CALIBRATION_UNIT;
+    market.borrow(&mut borrower, MarketAsset::Quote, borrowed, 0, 0).unwrap();
+    let slot = 2;
+    // Every instruction accrues first, which records the slot's cash.
+    market.accrue_interest_to_slot(slot).unwrap();
+    market.observe_current_risk(slot).unwrap();
+    let margin = 4_000 * CALIBRATION_UNIT;
+
+    let mut honest = market.clone();
+    let honest_position = runtime_open(&mut honest, MarketAsset::Quote, margin, slot);
+
+    let mut gamed = market.clone();
+    let debt = u64::try_from(borrower.fixed_quote_debt(&gamed.debt).unwrap()).unwrap();
+    let repayment = gamed.fixed_repayment_for_max(&borrower, MarketAsset::Quote, debt).unwrap();
+    gamed.repay(&mut borrower, MarketAsset::Quote, repayment.cash_repaid).unwrap();
+    gamed.accrue_interest_to_slot(slot).unwrap();
+    gamed.observe_current_risk(slot).unwrap();
+    let position = runtime_open(&mut gamed, MarketAsset::Quote, margin, slot);
+    gamed.borrow(&mut borrower, MarketAsset::Quote, borrowed, 0, slot).unwrap();
+    let (honest_reference, gamed_reference) = (
+        honest_position.margin_terms.reference_collateral,
+        position.margin_terms.reference_collateral,
+    );
+    assert!(gamed_reference <= honest_reference, "{gamed_reference} > {honest_reference}");
+    assert!(
+        position.margin_terms.maintenance_bps(position.collateral_amount).unwrap()
+            >= honest_position
+                .margin_terms
+                .maintenance_bps(honest_position.collateral_amount)
+                .unwrap()
+    );
+}
+
 fn borrowed_calibration_market(amp: u64) -> Market {
     let mut market = calibration_market(100_000, amp);
     market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;

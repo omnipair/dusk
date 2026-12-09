@@ -572,6 +572,14 @@ pub struct Debt {
     /// owners and namespaces; custody donations cannot create exposure credit.
     pub leverage_base_collateral: u64,
     pub leverage_quote_collateral: u64,
+    /// Each side's `cash_reserve` at the slot's first interest accrual. The
+    /// leverage reference reads the lesser of it and current cash, so cash a
+    /// transaction raises cannot raise the reference a position stores
+    /// (Nemesis R3-LEV-02).
+    pub slot_base_cash: u64,
+    pub slot_quote_cash: u64,
+    /// Slot the slot cash was recorded at; 0 before the first accrual.
+    pub slot_cash_slot: u64,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]
