@@ -199,7 +199,7 @@ pub struct BorrowPosition {
     pub quote_collateral: u64,
     pub global_health_base_contribution_for_quote_debt: u64,
     pub global_health_quote_contribution_for_base_debt: u64,
-    /// Debt-token value, in debt nad at the pessimistic collateral price when
+    /// Debt-token value, in debt nad at the symmetric EMA price when
     /// it was recorded, of the contribution beside it. Global health counts
     /// a side's contributions at no more than their value at today's price,
     /// so a contribution capped at a lower price cannot grow past its cap

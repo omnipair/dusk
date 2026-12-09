@@ -2,14 +2,14 @@ pub(crate) use preview::NewPositionPreviewContext;
 
 impl Market {
     /// Records `collateral` as one debt side's aggregate contribution, valued
-    /// at the current pessimistic collateral price as positions written at
+    /// at the current symmetric EMA as positions written at
     /// that price would be.
     pub fn set_global_health_contribution_at_current_price(&mut self, debt_asset: MarketAsset, collateral: u64) {
         let collateral_asset = debt_asset.opposite();
         let collateral_nad = self
             .normalize_amount(collateral as u128, self.side(collateral_asset).asset_decimals)
             .unwrap();
-        let price_nad = self.pessimistic_collateral_price_nad(collateral_asset, &self.risk, true) as u128;
+        let price_nad = self.pessimistic_collateral_price_nad(collateral_asset, &self.risk, false) as u128;
         let value_nad = mul_div_u128(collateral_nad, price_nad, NAD as u128).unwrap();
         match debt_asset {
             MarketAsset::Base => {
