@@ -191,7 +191,8 @@ impl Market {
         };
         let max_debt_by_health = {
             let current_health = self.market_health_from_risk_with_fees(&risk, fees)?;
-            if self.assert_market_health_snapshot(&current_health).is_err() {
+            // A wiped market extends no new credit (Nemesis R2-LEND-03).
+            if self.curve_wiped() || self.assert_market_health_snapshot(&current_health).is_err() {
                 0
             } else {
                 let mut low = 0_u64;
@@ -552,7 +553,12 @@ impl Market {
         let existing_debt = Debt::shares_to_debt(shares, debt_index)?;
         let requested_borrow_amount = projected_borrow_amount;
         let zero_draw = requested_borrow_amount.unwrap_or(0) == 0;
-        if !borrow_capacity && zero_draw && existing_debt == 0 {
+        // A wiped market extends no new credit, and a position that owes
+        // either asset withdraws nothing until it repays, as execution
+        // enforces (Nemesis R2-LEND-03).
+        let wiped = self.curve_wiped();
+        let wiped_with_debt = wiped && (position.fixed_base_shares > 0 || position.fixed_quote_shares > 0);
+        if !borrow_capacity && zero_draw && existing_debt == 0 && !wiped_with_debt {
             return Ok(PositionCapacityQuote {
                 existing_debt,
                 max_borrow_amount: None,
@@ -583,9 +589,10 @@ impl Market {
             });
         }
         let risk = &self.risk;
-        let market_healthy = self
-            .assert_market_health_snapshot(&self.market_health_from_risk_with_fees(risk, fees)?)
-            .is_ok();
+        let market_healthy = !wiped
+            && self
+                .assert_market_health_snapshot(&self.market_health_from_risk_with_fees(risk, fees)?)
+                .is_ok();
         let aggregate_shares = match debt_asset {
             MarketAsset::Base => self.debt.fixed_base_shares,
             MarketAsset::Quote => self.debt.fixed_quote_shares,
@@ -725,7 +732,11 @@ impl Market {
                 u64::try_from(price).map_err(|_| ErrorCode::MarketMathOverflow)?
             };
         let mut low = 0;
-        let mut high = if borrow_capacity { 0 } else { collateral_amount };
+        let mut high = if borrow_capacity || wiped_with_debt {
+            0
+        } else {
+            collateral_amount
+        };
         let search_steps = position_capacity_search_steps(high);
         let mut steps = 0;
         while low < high {
