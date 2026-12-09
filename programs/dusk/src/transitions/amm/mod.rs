@@ -421,7 +421,9 @@ impl Market {
                 ErrorCode::InsufficientLiquidity
             );
             // No LP ownership survives the reset, so the retained bucket
-            // returns to cash and is owned with the minimum liquidity.
+            // returns to cash beside the minimum liquidity, where the first
+            // swap can take most of it; no holder loses it (accepted, Nemesis
+            // R2-AMM-01).
             for asset in [MarketAsset::Base, MarketAsset::Quote] {
                 let side = self.side_mut(asset);
                 let bucket = side.reserves.protected_recenter_reserve;

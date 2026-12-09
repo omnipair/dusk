@@ -40,6 +40,11 @@ A queued request also cannot convert while an hLP loss is pending: during
 an open flash recovery, while an hLP vault is frozen with outstanding
 funding debt, or while a vault's EMA collateral no longer covers its debt
 (the terminal close would accept it). The market records restricted time using the committed symmetric prices and vault balances at accounting checkpoints and at the end of settlement. The ticket cannot open before its wall-clock notice ends. Recorded restrictions extend its expiry, including restrictions observed during notice.
+`ConvertExit` itself checks the block at the current slot's EMA and oracle, so
+in a quiet market it can refuse while nothing has recorded a restriction, and
+the window keeps running. Any instruction that commits the current prices (a
+swap, for example) records it. Accepted (Nemesis R2-REV-02): the holder can cancel
+and request again.
 
 Queued requests of a fully wiped generation are not converted. Their receipts
 stay in supply until `initialize_junior` archives the generation, and

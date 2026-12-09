@@ -98,7 +98,10 @@ token, or futarchy policy.
 
 Operator changes use `announce_operator_change`,
 `execute_operator_change`, and `resolve_operator_change`. Every bundle waits
-the maximum junior-exit notice plus one protocol day. Only one bundle is
+the maximum junior-exit notice plus one protocol day. That margin does not grow
+while a junior conversion restriction blocks exits, so a bundle can execute
+while a holder who requested to leave in time still cannot convert; junior
+trusts governance here as under REV-04 (accepted, Nemesis R2-REV-06). Only one bundle is
 current; replacement restarts the complete notice, and permissionless execution
 checks the immutable intent, operator epoch, parameter-family revisions,
 execution window, market health, and public borrowing utilization below 80% on both sides.

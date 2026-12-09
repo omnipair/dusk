@@ -147,11 +147,18 @@ its transition and curve from the settled reserves, and an hLP deposit credits
 its bucket premium before reading its end state (Nemesis AMM-03). A later
 reserve decrease can leave a previously funded bucket above the new reserve.
 Further retention waits until capacity returns. When the last user withdraws and srLP supply
-returns to the minimum liquidity, the reset moves both buckets back into cash,
-owned with the minimum liquidity, before the curve is cleared. Entrants pay for
-the bucket as reserve principal held pro rata by srLP share, and a bucket
-released when the operator removes its controller goes to cash on the same
-terms rather than through the swap-fee lanes.
+returns to the minimum liquidity, the reset moves both buckets back into cash
+beside the minimum-liquidity reserves before the curve is cleared. No live LP
+owns them then, and the bucket is usually one-sided, so the first swap after
+the reset can take most of it (about 99% in the audit's example). Accepted
+(Nemesis R2-AMM-01): no holder loses anything, and the exiting LP has already
+forfeited its claim. Entrants pay for the bucket as reserve principal held pro
+rata by srLP share, and a bucket released when the operator removes its
+controller, or by a ramp to CPMM, goes to cash on the same terms rather than
+through the swap-fee lanes. That release is one-sided, so it moves the price
+and arbitrage takes a small part of the bucket: about 0.1% of it at 1% of
+reserves, 1.1% at 5% and 4.4% at 20%; on a ramp to CPMM the swap that triggers
+the step takes it. Accepted (Nemesis R2-AMM-02).
 
 ## hLP hedge
 
