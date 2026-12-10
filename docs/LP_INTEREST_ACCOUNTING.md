@@ -332,7 +332,12 @@ Recovery pays funding principal first; funding interest the recovery cannot
 pay is written off. That interest was credited at accrual, so its LP and
 operator part is a pool loss absorbed with the principal loss, junior first.
 Native closure retains seized inventory in the pool; flash closure physically
-releases the quoted target tokens. Credited claims remain untouched.
+releases the quoted target tokens. Because native closure keeps the inventory,
+junior absorbs first only `debt + caller bounty - (borrowed claim + EMA value of
+the target claim + held interest used) - the protocol's written-off share`
+(saturating at zero); the rest, the reference sale's impact, stays a pro rata
+reserve loss, as for the emergency write-off (Nemesis R2-LEV-01, R4-LEV-01).
+Credited claims remain untouched.
 Any flash surplus is credited to the retired cohort's holder index, whose
 receipts remain burnable. Closing one insolvent vault does not require repairing the
 other insolvent vault first.
