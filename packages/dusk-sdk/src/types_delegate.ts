@@ -3107,6 +3107,23 @@ export type LeverageDelegate = {
             "type": "u16"
           },
           {
+            "name": "liquidationCrowdingNad",
+            "docs": [
+              "Crowding each stored liquidation CF was issued at, per debt asset",
+              "(`MarketAsset::code`): other borrowers' effective debt per unit of the",
+              "pessimistic curve's debt reserve, in nad. A withdrawal re-issues the CF",
+              "for the collateral that remains at no more crowding than this, so later",
+              "debt or LP exits cannot freeze the position's collateral (Nemesis",
+              "R3-LEND-02)."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          },
+          {
             "name": "baseReferralPartner",
             "type": "pubkey"
           },
