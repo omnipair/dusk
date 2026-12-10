@@ -278,12 +278,12 @@ fn srlp_exit_leaves_a_market_under_its_health_floor() {
     market.assert_market_invariants().unwrap();
 }
 
-/// An insolvent base hLP vault of `deposit` base (it borrows quote) whose
-/// quote funding has tripled, in a market whose quote cash public borrowers
-/// drained to `cash_left`.
-fn insolvent_vault_market(markup: u16, deposit: u64, cash_left: u64) -> Market {
+/// An insolvent base hLP vault (it borrows quote) whose quote funding has
+/// tripled, in a market whose quote cash public borrowers drained to
+/// `cash_left`.
+fn insolvent_vault_market(markup: u16, cash_left: u64) -> Market {
     let mut market = amm_market(markup, 0);
-    market.deposit_single_sided(MarketAsset::Base, deposit, 1).unwrap();
+    market.deposit_single_sided(MarketAsset::Base, 20_000 * UNIT, 1).unwrap();
     let cash = market.quote_side.reserves.cash_reserve;
     let borrowed = cash - cash_left;
     market.debt.fixed_quote_shares = Debt::debt_to_shares(borrowed, market.debt.quote_borrow_index_nad).unwrap();
@@ -309,7 +309,7 @@ fn insolvent_vault_market(markup: u16, deposit: u64, cash_left: u64) -> Market {
 fn terminal_hlp_close_never_fails_on_drained_borrowed_cash() {
     for markup in [0_u16, 2_000] {
         for cash_left in [0_u64, 1, 50_000_000, 400_000 * UNIT] {
-            let mut market = insolvent_vault_market(markup, 20_000 * UNIT, cash_left);
+            let mut market = insolvent_vault_market(markup, cash_left);
             let cash = market.quote_side.reserves.cash_reserve;
             let plan = market.prepare_terminal_hlp_waterfall(MarketAsset::Base, 2, 0, 0).unwrap();
             let receipt = plan
@@ -344,7 +344,7 @@ fn terminal_hlp_flash_never_fails_on_drained_borrowed_cash() {
     let fee = LeverageCollateralFee::default();
     for markup in [0_u16, 2_000] {
         for cash_left in [0_u64, 1, 400_000 * UNIT] {
-            let mut market = insolvent_vault_market(markup, 20_000 * UNIT, cash_left);
+            let mut market = insolvent_vault_market(markup, cash_left);
             let quote = market.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap();
             assert!(quote.full);
             let cash = market.quote_side.reserves.cash_reserve + quote.reserve_credit;
@@ -465,7 +465,7 @@ fn accrue_public(market: &mut Market, asset: MarketAsset, borrowed: u64, bps: u1
 /// The frozen base vault of `insolvent_vault_market` after base public
 /// interest accrues: its share is held for its creditors.
 fn frozen_vault_with_held_interest() -> Market {
-    let mut market = insolvent_vault_market(2_000, 20_000 * UNIT, 400_000 * UNIT);
+    let mut market = insolvent_vault_market(2_000, 400_000 * UNIT);
     accrue_public(&mut market, MarketAsset::Base, 300_000 * UNIT, 3_000);
     market
 }
@@ -475,7 +475,7 @@ fn frozen_vault_with_held_interest() -> Market {
 /// the freeze stays theirs; accrual does not move the curve.
 #[test]
 fn frozen_vault_holds_its_interest_for_creditors() {
-    let mut market = insolvent_vault_market(2_000, 20_000 * UNIT, 400_000 * UNIT);
+    let mut market = insolvent_vault_market(2_000, 400_000 * UNIT);
     // Base interest accrued before the freeze: unfreeze, accrue, refreeze.
     market.clear_frozen_hlp(MarketAsset::Base).unwrap();
     accrue_public(&mut market, MarketAsset::Base, 300_000 * UNIT, 1_000);
@@ -571,54 +571,6 @@ fn terminal_loss_cap_includes_canceled_interest() {
     assert_eq!(settled.loss.principal_written_off, 0);
     assert!(settled.loss.interest_canceled > 0);
     assert_eq!(settle(0).unwrap_err(), socialization());
-}
-
-/// Nemesis R4-LEV-01: the native terminal close keeps the vault's target
-/// claim in the pool, so, as for the emergency write-off (R2-LEV-01), junior
-/// absorbs first only the debt and caller bounty left unrecovered at the EMA
-/// mark, net of the protocol's written-off interest. The reference sale's
-/// impact is matched by the kept inventory: senior neither gains nor pays it.
-/// Unfixed, the 100,000 vault cost junior 21,103 and paid senior 7,091.
-#[test]
-fn native_terminal_close_books_junior_only_the_ema_shortfall() {
-    // Both assets have 6 decimals and both EMAs are 1.0: atoms are value.
-    let funded = |m: &Market| {
-        u128::from(m.curve_reserve(MarketAsset::Base).unwrap()) + u128::from(m.curve_reserve(MarketAsset::Quote).unwrap())
-    };
-    let junior = |m: &Market| {
-        funded(m) * u128::from(m.tranches.junior_reserve_shares) / u128::from(m.base_side.shares.srlp_supply)
-    };
-    // At the markup the 300,000 vault's protocol share exceeds the cash left.
-    for (markup, deposit) in [(0_u16, 100_000 * UNIT), (0, 300_000 * UNIT), (2_000, 100_000 * UNIT)] {
-        let mut market = insolvent_vault_market(markup, deposit, 50_000 * UNIT);
-        let supply = market.base_side.shares.srlp_supply;
-        market.tranches.junior_reserve_shares = supply / 5;
-        market.tranches.junior_receipt_supply = supply / 5;
-        let senior_shares = supply - supply / 5 - market.base_hlp_vault.srlp_shares;
-        let senior_before = funded(&market) * u128::from(senior_shares) / u128::from(supply);
-        let junior_before = junior(&market);
-        let protocol_unpaid = market.quote_side.fees.ledger.protocol_unpaid;
-        let (_, _, ema_value, debt) = market.hlp_terminal_marks(MarketAsset::Base, Some(2)).unwrap();
-        let plan = market.prepare_terminal_hlp_waterfall(MarketAsset::Base, 2, 0, 0).unwrap();
-        let receipt = plan.consume(&mut market, u64::MAX).unwrap();
-        market.assert_market_invariants().unwrap();
-        // Cash paid the protocol's whole share and LP capital took the whole
-        // loss: no interest deficit.
-        assert!(market.quote_side.reserves.cash_reserve > 0);
-        assert_eq!(market.quote_side.fees.ledger.deficit, 0);
-        let protocol_written_off =
-            protocol_unpaid - market.quote_side.fees.ledger.protocol_unpaid - u128::from(receipt.protocol_paid);
-        assert_eq!(protocol_written_off > 0, markup > 0);
-        let ema_shortfall = u128::from(debt + receipt.caller_bounty - ema_value) - protocol_written_off;
-        assert!(u128::from(receipt.socialized_loss) > ema_shortfall);
-        let junior_loss = junior_before - junior(&market);
-        let senior_after = funded(&market) - junior(&market);
-        assert!(
-            junior_loss.abs_diff(ema_shortfall) <= 1 && senior_after.abs_diff(senior_before) <= 1,
-            "markup {markup} deposit {deposit}: junior -{junior_loss} vs EMA shortfall {ema_shortfall}, \
-             senior {senior_before} -> {senior_after}"
-        );
-    }
 }
 
 /// Frozen cohorts stay fee-eligible: their srLP is still deployed, and

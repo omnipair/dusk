@@ -496,9 +496,6 @@ pub(crate) struct HlpTerminalWaterfallPlan {
     held_use: crate::transitions::HeldInterestUse,
     debt: u64,
     reference_recovery_in_borrowed: u64,
-    /// The vault's claims at the terminal EMA mark plus the held interest
-    /// used: what the pool keeps, valued as the junior cap values it.
-    ema_recovery_in_borrowed: u64,
     /// The vault's claims and the sale value of its target claim, for the
     /// in-kind remainder a solvent wind-down returns to its holders.
     borrowed_claim: u64,
@@ -565,8 +562,7 @@ impl HlpTerminalWaterfallPlan {
 
     /// Recovery pays principal first, then funding interest; the rest of the
     /// interest is canceled and, with the principal shortfall and the caller
-    /// bounty paid from pool cash, absorbed junior first up to the shortfall
-    /// at the EMA mark and pro rata beyond it.
+    /// bounty paid from pool cash, absorbed junior first.
     pub(crate) fn consume(self, market: &mut Market, max_socialized_loss: u64) -> Result<HlpTerminalWaterfallReceipt> {
         let inventory_before = market.ordinary_inventory_point_nad()?;
         require_eq!(
@@ -697,17 +693,7 @@ impl HlpTerminalWaterfallPlan {
             socialized_loss,
             ErrorCode::LiquidationSocializationExceeded
         );
-        // The pool keeps the target claim, so, as for the emergency write-off
-        // (R2-LEV-01), junior absorbs first only the debt and caller bounty
-        // the close leaves unrecovered at the EMA mark, net of the protocol's
-        // written-off share; the reference sale's impact stays a reserve loss
-        // every LP shares pro rata (Nemesis R4-LEV-01).
-        let junior_cap = self
-            .debt
-            .saturating_add(caller_bounty)
-            .saturating_sub(self.ema_recovery_in_borrowed)
-            .saturating_sub(settlement.protocol_written_off);
-        market.absorb_funded_credit_loss(borrowed_asset, socialized_loss, Some(junior_cap))?;
+        market.absorb_funded_credit_loss(borrowed_asset, socialized_loss, None)?;
         market.exclude_hlp_funding_payment_from_pricing(borrowed_asset, interest_paid)?;
         market.rebase_concentrated_curve_after_terminal_hlp_loss(inventory_before)?;
         market.assert_virtual_reserve_invariant(MarketAsset::Base)?;
@@ -898,9 +884,6 @@ impl Market {
             held_use,
             debt,
             reference_recovery_in_borrowed,
-            ema_recovery_in_borrowed: eligibility_value_in_borrowed
-                .checked_add(held_use.value)
-                .ok_or(ErrorCode::MarketMathOverflow)?,
             borrowed_claim,
             target_claim,
             sale_output: reference_swap_output,

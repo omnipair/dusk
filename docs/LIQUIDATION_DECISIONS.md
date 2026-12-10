@@ -853,11 +853,6 @@ pro rata; impact only sized the seizure.
   zero); the protocol absorbs its own interest share (Nemesis R3-LEV-01). The rest of the write-off, the reference
   curve's impact, is matched by the collateral the pool takes in and stays a pro
   rata reserve loss shared by every LP, as in v1.
-- The native hLP terminal close also keeps the vault's target claim in the
-  pool, so it applies the same cap: junior absorbs first only `debt + caller
-  bounty - (borrowed claim + EMA value of the target claim + held interest
-  used) - the protocol's written-off share` (Nemesis R4-LEV-01). The hLP flash
-  terminal is unchanged: its buyer takes the inventory (R2-LEV-02).
 
 **Residual risk (accepted).** A solvent position with thin equity and no
 profitable flash route waits until it is insolvent at the EMA price; the owner
@@ -870,5 +865,4 @@ partials or the 70% band must switch to this rule when the program deploys.
 Tests: `emergency_write_off_books_junior_only_the_ema_shortfall` (junior loses
 27,500 with the cap, 227,500 without), `emergency_writes_off_insolvent_positions_whole_only`,
 `emergency_write_off_needs_ema_insolvency_on_both_ledgers`,
-`concentrated_emergency_write_off_opens_at_ema_insolvency`,
-`native_terminal_close_books_junior_only_the_ema_shortfall`.
+`concentrated_emergency_write_off_opens_at_ema_insolvency`.
