@@ -1484,3 +1484,94 @@ fn a_frozen_hlp_vault_cannot_be_exited_by_a_stop_order() {
         assert_exit_refused(&market);
     }
 }
+
+/// Nemesis R3-AMM-01. Ordinary LPs exit an hLP-dominated pool while a
+/// retained recenter bucket waits for a pending move. Re-splitting hLP
+/// ownership with the bucket added needs more ordinary inventory than is
+/// left, so the bucket cannot fund the move: the controller declines it and
+/// every operation keeps working, instead of all of them reverting forever.
+#[test]
+fn an_unplaceable_recenter_bucket_never_freezes_the_market() {
+    fn prepare(market: &mut Market, slot: u64) -> Result<()> {
+        market.accrue_interest_to_slot(slot)?;
+        market.prepare_amm_for_swap(slot)?;
+        market.advance_one_amm_controller_target(slot)?;
+        market.update_at_slot(slot)
+    }
+    fn swap(market: &mut Market, asset_in: MarketAsset, reserve_credit: u64, slot: u64) -> Result<u64> {
+        let mut prepared = crate::transitions::amm::SwapRequest {
+            current_slot: slot,
+            current_unix_timestamp: 0,
+            asset_in,
+            reserve_credit,
+            protocol_fee_bps: 0,
+        }
+        .prepare(market)?;
+        let out = prepared.quote.amount_out;
+        prepared.finalize_state(market, slot, 0, ProtocolAuctionSplit::default())?;
+        Ok(out)
+    }
+    fn hlp_deposit(market: &mut Market, target: MarketAsset, amount: u64, slot: u64) -> Result<u64> {
+        market.accrue_interest_to_slot(slot)?;
+        market.prepare_amm_for_swap(slot)?;
+        market.advance_one_amm_controller_target(slot)?;
+        market.checkpoint_hlp_vaults()?;
+        market.observe_current_risk(slot)?;
+        let receipt = market.deposit_single_sided(target, amount, 1)?;
+        market.finalize_amm_transition_and_observe_risk(slot)?;
+        Ok(receipt.hlp_amount)
+    }
+    fn hlp_withdraw(market: &mut Market, target: MarketAsset, amount: u64, slot: u64) -> Result<()> {
+        prepare(market, slot)?;
+        market.withdraw_single_sided(target, amount)?;
+        if !market.hlp_terminally_closed(target) {
+            market.finalize_amm_transition_and_observe_risk(slot)?;
+        }
+        Ok(())
+    }
+    fn add(market: &mut Market, amount: u64, slot: u64) -> Result<()> {
+        prepare(market, slot)?;
+        market.add_liquidity(amount, amount)?;
+        market.finalize_amm_transition_and_observe_risk(slot)
+    }
+    fn remove(market: &mut Market, srlp: u64, slot: u64) -> Result<()> {
+        prepare(market, slot)?;
+        market.remove_liquidity(srlp)?;
+        market.finalize_amm_transition_and_observe_risk(slot)
+    }
+
+    let mut config = controller_config(NAD / 100);
+    config.divergence_fee_coefficient_nad = NAD;
+    let mut market = market_with_liquidity(config);
+    market.config.swap_fee_bps = 30;
+    market.ensure_amm_initialized(10).unwrap();
+    let hlp = hlp_deposit(&mut market, MarketAsset::Base, 400_000 * NAD, 10).unwrap();
+    let mut slot = 10;
+    for _ in 0..30 {
+        slot += 150;
+        swap(&mut market, MarketAsset::Quote, 15_000 * NAD, slot).unwrap();
+    }
+    assert!(market.quote_side.reserves.protected_recenter_reserve > 4_000 * NAD);
+    let ordinary = market.base_side.shares.srlp_supply
+        - market.quote_hlp_vault.srlp_shares
+        - market.base_hlp_vault.srlp_shares
+        - market.tranches.junior_reserve_shares
+        - crate::constants::MIN_LIQUIDITY;
+    let keep = ordinary / 1_000;
+    slot += 1;
+    remove(&mut market, ordinary - keep, slot).unwrap();
+    assert!(market.base_hlp_vault.srlp_shares * 1_000 > market.base_side.shares.srlp_supply * 998);
+
+    // Within days. Months of unpaid hLP funding on so thin an ordinary
+    // inventory is a separate limit (Nemesis R3-AMM-02).
+    for later in [1_u64, 1_000, 100_000, 1_000_000] {
+        let s = slot + later;
+        assert!(!market.clone().advance_one_amm_controller_target(s).unwrap());
+        swap(&mut market.clone(), MarketAsset::Base, NAD, s).unwrap();
+        swap(&mut market.clone(), MarketAsset::Quote, NAD, s).unwrap();
+        hlp_withdraw(&mut market.clone(), MarketAsset::Base, hlp / 10, s).unwrap();
+        remove(&mut market.clone(), keep / 2, s).unwrap();
+        add(&mut market.clone(), 100_000 * NAD, s).unwrap();
+        hlp_deposit(&mut market.clone(), MarketAsset::Quote, 10_000 * NAD, s).unwrap();
+    }
+}

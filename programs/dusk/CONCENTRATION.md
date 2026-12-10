@@ -159,6 +159,14 @@ through the swap-fee lanes. That release is one-sided, so it moves the price
 and arbitrage takes a small part of the bucket: about 0.1% of it at 1% of
 reserves, 1.1% at 5% and 4.4% at 20%; on a ramp to CPMM the swap that triggers
 the step takes it. Accepted (Nemesis R2-AMM-02).
+A bucket the hLP split cannot place cannot fund a move: when ordinary srLP
+is too thin to carry the hLP vaults' pro-rata share of the bucket, the
+re-split fails, and the controller then values the move without the bucket
+(deferred, unfunded) instead of reverting every operation that runs it
+(Nemesis R3-AMM-01). The controller would commit a cache built with the
+bucket without deploying it only if a deployed candidate lowered depth while
+spendable protected profit covered it; that profit is always zero, so the
+path is unreachable today (Nemesis R3-AMM-03, accepted).
 
 ## hLP hedge
 

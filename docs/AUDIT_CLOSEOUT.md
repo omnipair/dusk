@@ -119,6 +119,31 @@ Critical or High finding. Resolved:
 
 Every round-2 finding is now fixed or accepted with the user.
 
+## Nemesis round 3 on #120 (2026-12-09)
+
+A third blind Nemesis audit of the consolidated branch at `a8afc538` found
+one High and one Medium. Resolved:
+
+| ID | Severity | Resolution |
+| --- | --- | --- |
+| R3-AMM-01 | High | When the hLP split cannot place a retained recenter bucket (ordinary srLP too thin to carry the vaults' pro-rata share), the controller values the move without the bucket instead of reverting every operation. |
+| R3-LEV-01 | Medium | The emergency junior cap is net of the protocol's written-off interest share, which the protocol absorbs itself. |
+| R3-LEND-01 | Low | The withdrawal floor test sizes its shadow curve at the depth EMA, so an srLP exit in the same transaction cannot switch the rule off. |
+| R3-REV-02 | Low | `ConvertExit` without a usable oracle report judges the block at the committed marks instead of reverting. |
+| R3-LEV-02 | Low | Decided with the user: the leverage reference takes principal repaid within the slot off each side's cash (in-slot borrows are added to the slot's starting principal, so they cannot cancel a repayment), so a repay, open and re-borrow in one transaction cannot raise it. Deposits stay with depth admission. |
+| R3-REV-01 | Low | Decided with the user: credit losses and the funded pool they are absorbed from are valued at the symmetric risk EMA, not the lagging center EMA. |
+| R3-AMM-02 | Low | Accepted with the user and documented: in hLP-dominated pools, unpaid funding above cash pauses swaps and full hLP exits until liquidity is added or the vault is frozen; no funds are lost. |
+| R3-LEND-02 | Low | Decided with the user: `borrow` records the crowding its CF was issued at; a withdrawal re-issues the CF at no more than that crowding and never above the stored CF, so later debt and LP exits cannot freeze collateral. |
+| R3-LEV-03 | Info | The R2-LEV-02 bound is corrected to below 5%. |
+| R3-LEND-03 | Info | The hLP deposit-capacity preview judges health after the mints' transfer-fee haircuts. |
+| R3-LEND-04 | Info | Effective external debt beyond the pessimistic tail curve quotes no capacity instead of a curve error. |
+| R3-LEND-05 | Info | The new-position borrow preview reports the share-rounded debt the borrow records. |
+| R3-REV-04 | Info | Stale referral, protocol-share and backstop-constant docs corrected. |
+
+R3-REV-03, R3-AMM-03, R3-AMM-04 and R3-AMM-05 are accepted with the user and
+documented (README fee and hLP sections, CONCENTRATION.md). Every round-3
+finding is now fixed or accepted with the user.
+
 ## Validation
 
 The 2026-10-16 closeout passed the complete mandatory local CI sequence:

@@ -21,6 +21,8 @@ impl Market {
     fn add_isolated_borrow_debt(&mut self, debt_asset: MarketAsset, cash_debit: u64) -> Result<u128> {
         let aggregate_debt_before = self.debt.isolated_debt(debt_asset)?;
         let shares = self.debt.add_isolated_debt(debt_asset, cash_debit)?;
+        // Production notes the borrow when it commits the lifecycle state.
+        self.debt.note_slot_borrow(debt_asset, cash_debit);
         let aggregate_debt_after = self.debt.isolated_debt(debt_asset)?;
         let aggregate_debt_increase = u64::try_from(
             aggregate_debt_after
@@ -2455,6 +2457,8 @@ fn shared_swap_matches_spot_with_the_same_borrow_cash_and_debt() {
                 financed.config.amm.swap_fee_collect_mode = fee_mode;
                 financed.debt.base_last_accrual_slot = 1;
                 financed.debt.quote_last_accrual_slot = 1;
+                // The instruction's accrual records the slot principal before any change.
+                financed.record_slot_principal(1);
                 let mut spot = financed.clone();
                 // Apply the same borrowing before the spot entry point. At this
                 // slot it changes cash and debt, but not executable principal.

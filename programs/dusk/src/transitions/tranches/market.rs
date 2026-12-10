@@ -52,7 +52,7 @@ impl Market {
         {
             return Ok(true);
         }
-        let slot = observation.map(|(slot, _)| slot);
+        let mut slot = observation.map(|(slot, _)| slot);
         let mut oracle_accounts = observation.map(|(_, accounts)| accounts);
         for target in [MarketAsset::Base, MarketAsset::Quote] {
             let vault = match target {
@@ -61,9 +61,23 @@ impl Market {
             };
             if vault.hlp_supply > 0 && vault.srlp_shares > 0 && vault.debt_shares > 0 {
                 // Both vaults use the same report. A wiped curve uses its last risk marks.
+                // Without a usable report (an outage, a wide confidence
+                // band) judge at the committed marks, as the recorded
+                // restriction does, so an outage cannot lapse an exit window
+                // (Nemesis R3-REV-02). A failed bind writes nothing. A missing
+                // or unauthenticated account is the caller's to correct, so it
+                // still reverts.
                 if let Some(accounts) = oracle_accounts.take() {
                     if !self.curve_wiped() {
-                        self.bind_current_oracle(accounts)?;
+                        if let Err(error) = self.bind_current_oracle(accounts) {
+                            let caller_error = matches!(&error, anchor_lang::error::Error::AnchorError(e)
+                                if e.error_code_number == u32::from(ErrorCode::OracleAccountMissing)
+                                    || e.error_code_number == u32::from(ErrorCode::OracleAuthenticationFailed));
+                            if caller_error {
+                                return Err(error);
+                            }
+                            slot = None;
+                        }
                     }
                 }
                 let (_, _, value, debt) = self.hlp_terminal_marks(target, slot)?;
@@ -177,10 +191,16 @@ impl Market {
         }
         self.checkpoint_junior_seed()?;
         let normalized = self.normalize_amount(loss as u128, self.side(asset).asset_decimals)?;
-        let mark = if self.amm.price_ema_nad > 0 {
-            self.amm.price_ema_nad
-        } else if self.risk.base_price_ema_nad > 0 {
+        // The loss and the funded pool it is absorbed from are valued at the
+        // symmetric risk EMA, which also prices eligibility and the emergency
+        // junior cap, then the center EMA, then the launch price. The center
+        // EMA follows the operator's controller half-life (up to 12 hours),
+        // so valuing a loss at it during a sharp move let senior carry part of
+        // a loss junior could cover (Nemesis R3-REV-01).
+        let mark = if self.risk.base_price_ema_nad > 0 {
             self.risk.base_price_ema_nad
+        } else if self.amm.price_ema_nad > 0 {
+            self.amm.price_ema_nad
         } else {
             self.amm.launch_reference_price_nad
         };
@@ -190,7 +210,7 @@ impl Market {
             normalized
         };
         let before = self
-            .funded_reserve_value()?
+            .funded_reserve_value_at(mark)?
             .checked_add(value)
             .ok_or(ErrorCode::MarketMathOverflow)?;
         let mut supply = self.base_side.shares.srlp_supply;
@@ -214,7 +234,8 @@ impl Market {
     }
 
     /// Quote-denominated LP principal backing (`curve_reserve` of both assets)
-    /// at the mark. Credited interest belongs to holders and is excluded.
+    /// at the center EMA mark. Credited interest belongs to holders and is
+    /// excluded.
     pub fn funded_reserve_value(&self) -> Result<u128> {
         let mark = if self.amm.price_ema_nad > 0 {
             self.amm.price_ema_nad
@@ -226,6 +247,10 @@ impl Market {
         } else {
             mark
         };
+        self.funded_reserve_value_at(mark)
+    }
+
+    fn funded_reserve_value_at(&self, mark: u64) -> Result<u128> {
         require!(mark > 0, ErrorCode::InvalidSettlementPrice);
         let mut values = [0_u128; 2];
         for asset in [MarketAsset::Base, MarketAsset::Quote] {

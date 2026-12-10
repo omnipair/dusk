@@ -71,7 +71,9 @@ pub(crate) enum SwapCashPolicy {
         /// rata reserve loss. An insolvent write-off caps it at the shortfall
         /// at the EMA price, so the sale's price impact, which the pool's
         /// inventory gains back, is shared by every LP (Nemesis R2-LEV-01).
-        /// `None` books the whole write-off junior first.
+        /// It is stated on the whole debt; settlement deducts the protocol's
+        /// share of the written-off interest, which is not an LP loss
+        /// (Nemesis R3-LEV-01). `None` books the whole write-off junior first.
         junior_loss_cap: Option<u64>,
     },
 }

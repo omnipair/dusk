@@ -2013,15 +2013,13 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const conversion = await tranches.convert({ market, owner, action: { kind: "convertExit", minimumSenior: 1 } });
     const ix = conversion.instructions[conversion.instructions.length - 1];
     const missing = new TransactionInstruction({ ...ix, keys: ix.keys.filter(meta => !meta.pubkey.equals(oracle.key)) });
-    for (const [tx, expected] of [
-      [new Transaction().add(...conversion.instructions.slice(0, -1), missing), "OracleAccountMissing"],
-      [conversion.transaction, "OracleStale"],
-    ] as const) {
-      const error = await connection.sendTransaction(tx, [payer]).then(() => undefined, String);
-      expect(error).to.include(expected);
-      expect((await sdk.account.juniorExitAccount.fetch(request.exit)).ticket).to.deep.equal(queued);
-    }
-    oracle.publish(f, 2n);
+    const error = await connection
+      .sendTransaction(new Transaction().add(...conversion.instructions.slice(0, -1), missing), [payer])
+      .then(() => undefined, String);
+    expect(error).to.include("OracleAccountMissing");
+    expect((await sdk.account.juniorExitAccount.fetch(request.exit)).ticket).to.deep.equal(queued);
+    // The report is still stale: conversion falls back to the committed marks,
+    // so an oracle outage cannot lapse the exit window (Nemesis R3-REV-02).
     svm.expireBlockhash();
     const capital = (await sdk.account.market.fetch(market)).tranches;
     const redemption = queued.receipts.mul(capital.juniorReserveShares).div(capital.juniorReceiptSupply);

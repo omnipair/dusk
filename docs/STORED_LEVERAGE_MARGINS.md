@@ -23,7 +23,11 @@ and liquidation health. No initial-margin check becomes a liquidation trigger.
 
 Increasing risk rechecks the resulting whole position. The reference can tighten
 to current conservative depth on that action; it cannot improve merely because
-temporary depth was added. Previously retained equity cannot be refunded by a
+temporary depth was added (re-audit H-1) or because cash was raised earlier in
+the same slot: principal repaid within the slot comes off the cash, and in-slot
+borrowing cannot cancel it (Nemesis R3-LEV-02). Repaid cash counts from the next slot, so holding
+a repayment across the slot boundary is the only way to raise the reference
+with it; cash leaving within a slot lowers it at once. Previously retained equity cannot be refunded by a
 falling market potential. Pure debt repayments do not reprice terms or require
 restoring initial health. A proportional close releases the same proportion of
 the obligation, rounding the retained amount up; maintenance can fall as size

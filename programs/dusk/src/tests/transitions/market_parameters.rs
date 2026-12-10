@@ -190,6 +190,7 @@ fn invariant_market(base_cash: u64, quote_cash: u64) -> Market {
 
 fn borrow_position_for_debt(debt_asset: MarketAsset, collateral_amount: u64) -> BorrowPosition {
     let mut position = BorrowPosition {
+        liquidation_crowding_nad: [0; 2],
         principal_basis: [0; 2],
         share_basis: [0; 2],
         referral_debt_basis: Default::default(),
@@ -259,6 +260,7 @@ fn add_accrued_cash_backed_interest_to_live_reserve(
 fn borrow_preserves_virtual_reserve_as_cash_plus_debt() {
     let mut market = invariant_market(1_000_000, 1_000_000);
     let mut borrow_position = BorrowPosition {
+        liquidation_crowding_nad: [0; 2],
         principal_basis: [0; 2],
         share_basis: [0; 2],
         referral_debt_basis: Default::default(),
@@ -1312,7 +1314,7 @@ fn dynamic_terms_are_decimal_invariant() {
     market.refresh_risk().unwrap();
 
     let terms = market
-        .dynamic_borrow_terms(MarketAsset::Base, 500_000_000_000, 0, 0, HealthContribution::default(), &market.risk)
+        .dynamic_borrow_terms(MarketAsset::Base, 500_000_000_000, 0, 0, HealthContribution::default(), &market.risk, None)
         .unwrap();
 
     assert!(terms.max_debt > 0 && terms.max_debt <= 500_000_000);
@@ -1400,6 +1402,7 @@ fn repay_keeps_interest_cash_in_reserve_without_breaking_virtual_reserve_invaria
     market.debt.fixed_base_principal = 100;
     market.recognize_accrued_interest(MarketAsset::Base).unwrap();
     let mut borrow_position = BorrowPosition {
+        liquidation_crowding_nad: [0; 2],
         principal_basis: [0; 2],
         share_basis: [0; 2],
         referral_debt_basis: Default::default(),

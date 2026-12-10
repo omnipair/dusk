@@ -1383,6 +1383,7 @@ impl BenchmarkBorrowPosition {
         require_keys_neq!(owner, Pubkey::default(), ErrorCode::InvalidSigner);
         require_keys_neq!(market, Pubkey::default(), ErrorCode::InvalidPositionMarket);
         let mut position = Box::new(BorrowPosition {
+            liquidation_crowding_nad: [0; 2],
             active_liquidation_session: Pubkey::default(),
 
             owner: Pubkey::default(),
@@ -4885,6 +4886,7 @@ impl ExistingPositionCapacityContext<'_> {
             projected_total_debt_nad,
             projected_aggregate,
             self.risk,
+            None,
         )?;
         Ok(ExistingPositionCapacityProjection {
             projected_position_debt,
@@ -5069,6 +5071,7 @@ impl NewPositionCapacityContext<'_> {
             projected_total_debt_nad,
             projected_aggregate,
             self.risk,
+            None,
         )?;
         Ok((terms, contribution.collateral))
     }

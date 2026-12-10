@@ -13954,6 +13954,23 @@ export type Dusk = {
             "type": "u16"
           },
           {
+            "name": "liquidationCrowdingNad",
+            "docs": [
+              "Crowding each stored liquidation CF was issued at, per debt asset",
+              "(`MarketAsset::code`): other borrowers' effective debt per unit of the",
+              "pessimistic curve's debt reserve, in nad. A withdrawal re-issues the CF",
+              "for the collateral that remains at no more crowding than this, so later",
+              "debt or LP exits cannot freeze the position's collateral (Nemesis",
+              "R3-LEND-02)."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          },
+          {
             "name": "baseReferralPartner",
             "type": "pubkey"
           },
@@ -14914,6 +14931,29 @@ export type Dusk = {
           },
           {
             "name": "leverageQuoteCollateral",
+            "type": "u64"
+          },
+          {
+            "name": "slotBasePrincipal",
+            "docs": [
+              "Each side's outstanding principal (fixed plus isolated) at the slot's",
+              "first interest accrual, plus principal borrowed since. Its excess over",
+              "current principal is the principal repaid within the slot, which the",
+              "leverage reference takes off cash, so cash a transaction raises by",
+              "repaying debt cannot raise the reference a position stores (Nemesis",
+              "R3-LEV-02)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "slotQuotePrincipal",
+            "type": "u64"
+          },
+          {
+            "name": "slotPrincipalSlot",
+            "docs": [
+              "Slot the slot principal was recorded at; 0 before the first accrual."
+            ],
             "type": "u64"
           }
         ]
@@ -23409,8 +23449,8 @@ export type Dusk = {
     {
       "name": "defaultProtocolRevenueShareBps",
       "docs": [
-        "Initial DAO share of base swap fees and paid interest, and the protocol",
-        "share of liquidation fees. Governance can override swap and interest shares."
+        "Initial DAO share of base swap fees and paid interest. Governance can",
+        "override both. The liquidation fee is wholly protocol revenue."
       ],
       "type": "u16",
       "value": "2000"
@@ -23498,9 +23538,8 @@ export type Dusk = {
     {
       "name": "liquidationBackstopCallerBps",
       "docs": [
-        "V1-style keeper reward paid from collateral consumed by the permissionless",
-        "lending-auction floor. This is deliberately independent from the dynamic",
-        "incentive used by externally funded auction bids."
+        "Keeper reward of the removed permissionless lending-auction floor, kept",
+        "only for the benchmark and historical analyses; no instruction pays it."
       ],
       "type": "u16",
       "value": "50"

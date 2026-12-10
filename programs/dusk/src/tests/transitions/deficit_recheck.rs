@@ -418,6 +418,22 @@ fn solvent_vault_cannot_be_wound_down_in_a_healthy_market() {
     ));
 }
 
+/// Nemesis R3-REV-02. On an oracle market, a conversion check that cannot
+/// read a usable report judges at the committed marks, as the recorded
+/// restriction does, instead of reverting `ConvertExit`: an outage cannot
+/// lapse a junior exit window.
+#[test]
+fn junior_conversion_check_survives_an_oracle_outage() {
+    let mut market = amm_market(2_000, 0);
+    market.deposit_single_sided(MarketAsset::Base, 20_000 * UNIT, 1).unwrap();
+    market.update_at_slot(2).unwrap();
+    assert!(market.base_hlp_vault.debt_shares > 0);
+    market.oracle.policy.lambda_bps = 5_000;
+    let committed = market.junior_conversion_blocked(None).unwrap();
+    // No feed accounts: the report cannot be read.
+    assert_eq!(market.junior_conversion_blocked(Some((3, &[]))).unwrap(), committed);
+}
+
 /// A frozen hLP vault with funding debt holds a loss the terminal waterfall
 /// has not realized: junior conversion is blocked, the restricted-slot clock
 /// runs, and an exit ticket's window is extended by that time (DUSK-020).

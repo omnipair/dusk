@@ -200,6 +200,13 @@ pub struct BorrowPosition {
     pub global_health_quote_value_for_base_debt_nad: u128,
     pub base_liquidation_cf_bps: u16,
     pub quote_liquidation_cf_bps: u16,
+    /// Crowding each stored liquidation CF was issued at, per debt asset
+    /// (`MarketAsset::code`): other borrowers' effective debt per unit of the
+    /// pessimistic curve's debt reserve, in nad. A withdrawal re-issues the CF
+    /// for the collateral that remains at no more crowding than this, so later
+    /// debt or LP exits cannot freeze the position's collateral (Nemesis
+    /// R3-LEND-02).
+    pub liquidation_crowding_nad: [u64; 2],
     pub base_referral_partner: Pubkey,
     pub quote_referral_partner: Pubkey,
     pub base_referral_interest_share_bps: u16,

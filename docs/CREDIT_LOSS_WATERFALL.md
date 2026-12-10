@@ -1,5 +1,10 @@
 # Junior-first credit loss waterfall
 
+A credit loss and the funded pool it is absorbed from are valued at the
+symmetric risk EMA, the price that also decides eligibility and the emergency
+junior cap, not at the AMM center EMA, whose operator-set half-life can lag a
+sharp move by hours (Nemesis R3-REV-01).
+
 After collateral and borrower equity are recovered, residual funded credit losses
 consume junior backing first. Junior can be fully wiped in one settlement; only
 the remainder reduces senior backing. This applies to ordinary borrowing,
@@ -44,7 +49,13 @@ funding debt, or while a vault's EMA collateral no longer covers its debt
 in a quiet market it can refuse while nothing has recorded a restriction, and
 the window keeps running. Any instruction that commits the current prices (a
 swap, for example) records it. Accepted (Nemesis R2-REV-02): the holder can cancel
-and request again.
+and request again. When an oracle market's report cannot be read (an outage or a wide
+confidence band), `ConvertExit` judges the block at the committed marks
+instead of reverting, so an outage cannot lapse the window (Nemesis R3-REV-02).
+A missing or unauthenticated oracle account still reverts. A caller who passes
+a stale pull-oracle update gets the same committed-mark judgment; like
+R2-REV-01 below, this is accepted: junior is first-loss only until its notice
+ends.
 
 **Design assumption, not a vulnerability (Nemesis R2-REV-01).** Pending
 borrower or leverage bad debt does not block conversion. A holder whose exit

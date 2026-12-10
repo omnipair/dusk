@@ -303,6 +303,7 @@ impl Liquidation {
                 total_debt_nad,
                 projected_aggregate,
                 &market.risk,
+                None,
             )?;
             borrow_position.set_liquidation_cf_bps(self.debt_asset, terms.liquidation_cf_bps);
         } else {

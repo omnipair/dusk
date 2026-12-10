@@ -44,6 +44,9 @@ pub(crate) struct BorrowCapacityQuote {
     pub max_debt_by_daily_limit: u64,
     pub max_debt: u64,
     pub projected_debt_amount: u64,
+    /// Debt the projected borrow records after share rounding, which can be
+    /// one atom above the amount drawn (Nemesis R3-LEND-05).
+    pub projected_debt: u64,
     pub projected_health_bps: u64,
     pub projected_terms: DynamicBorrowTerms,
     pub projected_global_health_contribution: u64,
@@ -170,6 +173,14 @@ impl Market {
                 max_debt_by_daily_limit,
                 max_debt: 0,
                 projected_debt_amount: projected_borrow_amount.unwrap_or(0),
+                projected_debt: u64::try_from(Debt::shares_to_debt(
+                    match projected_borrow_amount.unwrap_or(0) {
+                        0 => 0,
+                        amount => Debt::debt_to_shares(amount, self.debt.borrow_index(debt_asset))?,
+                    },
+                    self.debt.borrow_index(debt_asset),
+                )?)
+                .map_err(|_| ErrorCode::MarketMathOverflow)?,
                 projected_health_bps: if projected_borrow_amount.unwrap_or(0) == 0 {
                     u64::MAX
                 } else {
@@ -248,6 +259,7 @@ impl Market {
             max_debt_by_daily_limit,
             max_debt,
             projected_debt_amount,
+            projected_debt: u64::try_from(projected_debt).map_err(|_| ErrorCode::MarketMathOverflow)?,
             projected_health_bps,
             projected_terms,
             projected_global_health_contribution: projected_contribution.collateral,
@@ -386,6 +398,7 @@ impl NewPositionPreviewContext<'_> {
             projected_total_debt_nad,
             projected_aggregate,
             self.risk,
+            None,
         )?;
         Ok((terms, contribution, projected_debt))
     }
@@ -506,6 +519,13 @@ impl ExistingPositionCapacityContext<'_> {
             liquidation_cf_bps,
             effective_existing_debt_nad,
             projected_market_health_bps,
+            crowding_nad: crate::transitions::lending::liquidation_crowding_nad(
+                effective_existing_debt_nad,
+                match self.debt_asset {
+                    MarketAsset::Base => self.point.base_reserve,
+                    MarketAsset::Quote => self.point.quote_reserve,
+                },
+            )?,
         };
         Ok(PositionBorrowProjection {
             debt_shares,

@@ -572,6 +572,16 @@ pub struct Debt {
     /// owners and namespaces; custody donations cannot create exposure credit.
     pub leverage_base_collateral: u64,
     pub leverage_quote_collateral: u64,
+    /// Each side's outstanding principal (fixed plus isolated) at the slot's
+    /// first interest accrual, plus principal borrowed since. Its excess over
+    /// current principal is the principal repaid within the slot, which the
+    /// leverage reference takes off cash, so cash a transaction raises by
+    /// repaying debt cannot raise the reference a position stores (Nemesis
+    /// R3-LEV-02).
+    pub slot_base_principal: u64,
+    pub slot_quote_principal: u64,
+    /// Slot the slot principal was recorded at; 0 before the first accrual.
+    pub slot_principal_slot: u64,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]
