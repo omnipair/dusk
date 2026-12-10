@@ -161,11 +161,10 @@ two Mediums and no High. Resolved:
 | R4-REV-02 | Info | The credit-loss doc states that the risk EMA's half-life is also operator-set. |
 | R4-REV-03 | Info | MARKET_OPERATOR.md's policy table gives the operator's share as 0–100% of base interest, as the code allows. |
 | R4-LEV-05 | Info | protection-orders.md states that the entry-order protocol fee is required in full. |
+| R4-LEV-02 | Low | Accepted with the user and documented: a swap round trip around an opening raises its stored reference; the opener pays the round trip, and lenders carry the thinner buffer as for DUSK-117. |
 
 Awaiting a decision with the user: R4-AMM-01 (Medium; hLP deposits wrapped
-around a swap take most of the LP fee, accepted earlier as DUSK-078) and
-R4-LEV-02 (Low; a same-slot swap round trip raises the stored leverage
-reference).
+around a swap take most of the LP fee, accepted earlier as DUSK-078).
 
 ### Audit of the round-4 fixes (#148)
 
@@ -182,9 +181,10 @@ instead:
 | P148-LEV-03 | Info | The R4-LEV-04 slack is not grossed up for transfer fees of 25% or more. | Documented in protection-orders.md; liveness only. |
 
 P148-LEV-02 (a README line about write-offs) is true again after the
-R4-LEV-03 revert. Awaiting a decision with the user: P148-LOSS-06 (Info,
-pre-existing; an emergency write-off whose bad debt reaches the debt side's LP
-principal reverts, leaving only the flash routes).
+R4-LEV-03 revert. P148-LOSS-06 (Info, pre-existing) is accepted with the
+user and documented: an emergency write-off whose debt plus caller reward
+reaches the debt side's whole curve reserve reverts, leaving the flash full
+close.
 
 ## Validation
 

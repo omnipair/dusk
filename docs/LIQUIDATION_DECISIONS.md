@@ -845,9 +845,14 @@ pro rata; impact only sized the seizure.
   EMA value less the ramp discount and sells the collateral anywhere.
 - Emergency settlement opens only when the position is insolvent at the EMA
   price (linear symmetric-EMA collateral value at most the debt) and settles it
-  whole. It needs no outside liquidity, so bad debt always has a path; anyone
-  can call it for the caller reward, which is 1% of the sale output at
-  insolvency. A partial is rejected.
+  whole. It needs no outside liquidity; anyone can call it for the caller
+  reward, which is 1% of the sale output at insolvency. A partial is rejected.
+  One extreme is excluded: a write-off whose debt plus caller reward reaches
+  the debt side's whole curve reserve reverts, since that side would be left
+  with no LP capital. Such a position is closed through a flash full close,
+  which needs a keeper's capital. Accepted with the user on 2026-12-10, not a
+  vulnerability; do not report it: it takes one position owing that side's
+  entire LP capital, which is wiped either way (P148-LOSS-06).
 - Junior absorbs first only `debt + caller reward - EMA value of the credited
   collateral - the protocol's share of the written-off interest` (saturating at
   zero); the protocol absorbs its own interest share (Nemesis R3-LEV-01). The rest of the write-off, the reference
