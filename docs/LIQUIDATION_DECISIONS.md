@@ -873,11 +873,16 @@ plus the pool's later cost of selling the collateral, pro rata. A caller can
 write off a position and buy the collateral back from the pool in the same
 transaction; that profit is the shared selling cost. Keepers using emergency
 partials or the 70% band must switch to this rule when the program deploys.
-For a quote debt the cap values the collateral at the quote side's symmetric
-EMA, which is tracked apart from the base side's and is not its exact
-reciprocal; when the two diverge, the junior/senior split moves by that gap
-(at a 12.5% gap the audit measured 9,750 moved to senior). No value leaves the
-pool; it is a split between LP tranches (P148-LOSS-04).
+The cap values the collateral at the collateral side's symmetric EMA, while
+the loss and the funded pool are valued at the base side's. For a quote debt
+(base collateral) that is the same price. For a base debt (quote collateral)
+the quote side's EMA is tracked apart from the base side's and is not its
+exact reciprocal, so when the two diverge the junior/senior split moves with
+the gap: with 1.2M of debt, 1M of collateral and 20% junior, a quote EMA 12.5%
+above the base EMA's reciprocal moved 100,000 of loss to senior, and 12.5%
+below moved 100,000 to junior. No value leaves the pool; it is a split between
+LP tranches. Accepted, not a vulnerability; do not report it (P148-LOSS-04,
+Nemesis NM-002).
 
 Tests: `emergency_write_off_books_junior_only_the_ema_shortfall` (junior loses
 27,500 with the cap, 227,500 without), `emergency_writes_off_insolvent_positions_whole_only`,

@@ -133,7 +133,7 @@ one High and one Medium. Resolved:
 | R3-LEV-02 | Low | Decided with the user: the leverage reference takes principal repaid within the slot off each side's cash (in-slot borrows are added to the slot's starting principal, so they cannot cancel a repayment), so a repay, open and re-borrow in one transaction cannot raise it. Deposits stay with depth admission. |
 | R3-REV-01 | Low | Decided with the user: credit losses and the funded pool they are absorbed from are valued at the symmetric risk EMA, not the lagging center EMA. |
 | R3-AMM-02 | Low | Accepted with the user and documented: in hLP-dominated pools, unpaid funding above cash pauses swaps and full hLP exits until liquidity is added or the vault is frozen; no funds are lost. |
-| R3-LEND-02 | Low | Decided with the user: `borrow` records the crowding its CF was issued at; a withdrawal re-issues the CF at no more than that crowding and never above the stored CF, so later debt and LP exits cannot lower the CF (the collateral is still valued at the admission depth; R4-LEND-02). |
+| R3-LEND-02 | Low | Decided with the user: `borrow` records the crowding its CF was issued at; a withdrawal re-issues the CF at no more than that crowding and never above the stored CF, so later debt and LP exits can lower a withdrawal's CF only by raising crowding back toward the recorded level (NM-001); the collateral is still valued at the admission depth (R4-LEND-02). |
 | R3-LEV-03 | Info | The R2-LEV-02 bound is corrected to below 5%. |
 | R3-LEND-03 | Info | The hLP deposit-capacity preview judges health after the mints' transfer-fee haircuts. |
 | R3-LEND-04 | Info | Effective external debt beyond the pessimistic tail curve quotes no capacity instead of a curve error. |
@@ -155,13 +155,13 @@ two Mediums and no High. Resolved:
 | R4-REV-01 | Low | Not reachable: only a loss beyond LP capital records an interest deficit, and the capped caller, the emergency write-off, reverts before its loss gets there (P148-LOSS-06). A reorder was tried and reverted (see below). |
 | R4-LEV-03 | Low | Accepted with the user and documented: a repayment from a position's own sale counts as repaid within the slot, which lowers a later same-slot opening's reference (conservative). An exemption was tried and reverted (see below). |
 | R4-LEND-01 | Low | The cached existing-position capacity projection reports no capacity where the shadow curve cannot supply the external debt, as execution does. |
-| R4-LEV-04 | Low | A protection payment requested at exactly `max_payment_per_execution` spends the cap when its debit is at most one debt share short. |
-| R4-LEND-02 | Info | Docs corrected: LP exits cannot lower the stored CF, but still lower the admission-depth valuation of the collateral. |
+| R4-LEV-04 | Low | A protection payment requested at exactly `max_payment_per_execution` spends the cap when its debit is within `ceil(borrow index) + 1` atoms of it. |
+| R4-LEND-02 | Info | Docs corrected: an LP exit lowers the admission depth the remaining collateral is valued at, so it can lower or stop what a withdrawal may take. |
 | R4-LEND-03 | Info | The borrow capacity preview reports none before the market's start time. |
 | R4-REV-02 | Info | The credit-loss doc states that the risk EMA's half-life is also operator-set. |
 | R4-REV-03 | Info | MARKET_OPERATOR.md's policy table gives the operator's share as 0–100% of base interest, as the code allows. |
 | R4-LEV-05 | Info | protection-orders.md states that the entry-order protocol fee is required in full. |
-| R4-LEV-02 | Low | Accepted with the user and documented: a swap round trip around an opening raises its stored reference; the opener pays the round trip, and lenders carry the thinner buffer as for DUSK-117. |
+| R4-LEV-02 | Low | Accepted with the user and documented: a swap round trip around an opening raises its stored reference; the opener pays the two swap fees, and lenders carry the thinner buffer as for DUSK-117. |
 
 Awaiting a decision with the user: R4-AMM-01 (Medium; hLP deposits wrapped
 around a swap take most of the LP fee, accepted earlier as DUSK-078).
@@ -178,13 +178,27 @@ instead:
 | P148-LEV-01 | Regression | The R4-LEV-03 exemption let a zero-borrow increase and a decrease pass outside cash off as an own sale (reference +15% at about 0.6% cost). | R4-LEV-03 reverted. |
 | P148-LOSS-02, 03, 05 | Low, Info | Edge gaps in the R4-LEV-01 cap: the forfeited protocol share, stored against refreshed EMA, held-interest sizing. | R4-LEV-01 reverted. |
 | P148-LOSS-04 | Low | The R4-LEV-01 cap and the emergency cap value quote claims at the quote EMA, which is not the base EMA's reciprocal. | The native cap is reverted; the emergency cap's split is documented in LIQUIDATION_DECISIONS.md. |
-| P148-LEV-03 | Info | The R4-LEV-04 slack is not grossed up for transfer fees of 25% or more. | Documented in protection-orders.md; liveness only. |
+| P148-LEV-03 | Info | The R4-LEV-04 slack is not grossed up for the payment mint's transfer fee, so a high fee at a high borrow index falls outside it. | Documented in protection-orders.md; liveness only. |
 
 P148-LEV-02 (a README line about write-offs) is true again after the
 R4-LEV-03 revert. P148-LOSS-06 (Info, pre-existing) is accepted with the
 user and documented: an emergency write-off whose debt plus caller reward
 reaches the debt side's whole curve reserve reverts, leaving the flash full
 close.
+
+### Nemesis skill run on #148 (2026-12-10)
+
+The full `nemesis-auditor` skill, run on the branch at `a7d8d4dd`, found no
+code finding: R4-LEND-01, R4-LEND-03 and R4-LEV-04 hold, and it skipped every
+trade-off this file and AGENTS.md record as accepted. It found four doc claims
+that overstated the code, all corrected:
+
+| ID | Severity | Correction |
+| --- | --- | --- |
+| NM-001 | Low | Other borrowers' debt and LP exits can lower a withdrawal's re-issued CF by raising crowding back toward the recorded level; they never change a stored CF without a withdrawal. |
+| NM-002 | Low | The emergency cap's EMA gap is on base debt (quote collateral), not quote debt, and moved 100,000 at a 12.5% gap in the audit's example; the credit-loss doc no longer calls the valuation consistent for both sides. |
+| NM-003 | Low | A swap round trip within a slot costs the two swap fees only; the swap back recovers the price impact. |
+| NM-004 | Info | The protection slack is `ceil(borrow index) + 1` atoms, and the transfer fee that falls outside it depends on the borrow index (none up to 50% at index 2 or below; 41% at 2.5, 29% at 5). |
 
 ## Validation
 

@@ -2,8 +2,11 @@
 
 A credit loss and the funded pool it is absorbed from are valued at the
 symmetric risk EMA, the price that also decides eligibility and the emergency
-junior cap, not at the AMM center EMA (Nemesis R3-REV-01). That keeps loss
-valuation consistent with eligibility and the cap. It does not remove lag:
+junior cap, not at the AMM center EMA (Nemesis R3-REV-01). Eligibility and the
+cap value collateral at its own side's symmetric EMA and the loss is valued at
+the base side's, so for base debt the two differ by the gap between the quote
+EMA and the base EMA's reciprocal (`docs/LIQUIDATION_DECISIONS.md`,
+P148-LOSS-04). It does not remove lag:
 the risk EMA's half-life is also operator-set, up to 12 hours, so a long
 half-life can still lag a sharp move (Nemesis R4-REV-02).
 
