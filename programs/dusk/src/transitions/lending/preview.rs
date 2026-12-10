@@ -478,12 +478,41 @@ impl ExistingPositionCapacityContext<'_> {
             self.collateral_reserve_nad,
             self.debt_reserve_nad,
         )?;
+        let crowding_nad = crate::transitions::lending::liquidation_crowding_nad(
+            effective_existing_debt_nad,
+            match self.debt_asset {
+                MarketAsset::Base => self.point.base_reserve,
+                MarketAsset::Quote => self.point.quote_reserve,
+            },
+        )?;
         let utilized = if effective_existing_debt_nad == 0 {
             0
         } else {
-            self.geometry
-                .quote_exact_out(self.point, effective_existing_debt_nad, self.direction)?
-                .amount_in
+            match self
+                .geometry
+                .quote_exact_out(self.point, effective_existing_debt_nad, self.direction)
+            {
+                Ok(quote) => quote.amount_in,
+                // As in `dynamic_borrow_terms`: the shadow curve cannot supply
+                // the external debt, so report no capacity rather than a curve
+                // error (Nemesis R4-LEND-01).
+                Err(_) => {
+                    return Ok(PositionBorrowProjection {
+                        debt_shares,
+                        aggregate_debt_increase,
+                        projected_position_debt,
+                        target_contribution,
+                        terms: DynamicBorrowTerms {
+                            max_debt: 0,
+                            max_cf_bps: 0,
+                            liquidation_cf_bps: 0,
+                            effective_existing_debt_nad,
+                            projected_market_health_bps,
+                            crowding_nad,
+                        },
+                    })
+                }
+            }
         };
         let total_value = self
             .geometry
@@ -519,13 +548,7 @@ impl ExistingPositionCapacityContext<'_> {
             liquidation_cf_bps,
             effective_existing_debt_nad,
             projected_market_health_bps,
-            crowding_nad: crate::transitions::lending::liquidation_crowding_nad(
-                effective_existing_debt_nad,
-                match self.debt_asset {
-                    MarketAsset::Base => self.point.base_reserve,
-                    MarketAsset::Quote => self.point.quote_reserve,
-                },
-            )?,
+            crowding_nad,
         };
         Ok(PositionBorrowProjection {
             debt_shares,
