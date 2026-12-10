@@ -133,7 +133,7 @@ one High and one Medium. Resolved:
 | R3-LEV-02 | Low | Decided with the user: the leverage reference takes principal repaid within the slot off each side's cash (in-slot borrows are added to the slot's starting principal, so they cannot cancel a repayment), so a repay, open and re-borrow in one transaction cannot raise it. Deposits stay with depth admission. |
 | R3-REV-01 | Low | Decided with the user: credit losses and the funded pool they are absorbed from are valued at the symmetric risk EMA, not the lagging center EMA. |
 | R3-AMM-02 | Low | Accepted with the user and documented: in hLP-dominated pools, unpaid funding above cash pauses swaps and full hLP exits until liquidity is added or the vault is frozen; no funds are lost. |
-| R3-LEND-02 | Low | Decided with the user: `borrow` records the crowding its CF was issued at; a withdrawal re-issues the CF at no more than that crowding and never above the stored CF, so later debt and LP exits cannot freeze collateral. |
+| R3-LEND-02 | Low | Decided with the user: `borrow` records the crowding its CF was issued at; a withdrawal re-issues the CF at no more than that crowding and never above the stored CF, so later debt and LP exits cannot lower the CF (the collateral is still valued at the admission depth; R4-LEND-02). |
 | R3-LEV-03 | Info | The R2-LEV-02 bound is corrected to below 5%. |
 | R3-LEND-03 | Info | The hLP deposit-capacity preview judges health after the mints' transfer-fee haircuts. |
 | R3-LEND-04 | Info | Effective external debt beyond the pessimistic tail curve quotes no capacity instead of a curve error. |
@@ -143,6 +143,29 @@ one High and one Medium. Resolved:
 R3-REV-03, R3-AMM-03, R3-AMM-04 and R3-AMM-05 are accepted with the user and
 documented (README fee and hLP sections, CONCENTRATION.md). Every round-3
 finding is now fixed or accepted with the user.
+
+## Nemesis round 4 on #120 (2026-12-10)
+
+A fourth blind Nemesis audit of the consolidated branch at `d03fa086` found
+two Mediums and no High. Resolved:
+
+| ID | Severity | Resolution |
+| --- | --- | --- |
+| R4-LEV-01 | Medium | The native hLP terminal close applies the R2-LEV-01 rule: the pool keeps the target claim, so junior absorbs first only the debt and caller bounty left unrecovered at the EMA mark, net of the protocol's written-off share; the reference sale's impact is a pro-rata reserve loss. |
+| R4-REV-01 | Low | `absorb_funded_credit_loss` takes the junior cap itself and applies it after recording any interest deficit, so a deficit no longer comes off junior's capped share. |
+| R4-LEV-03 | Low | Leverage lifecycle transitions move the slot's recorded principal both ways, so a repayment from a position's own sale no longer lowers the reference a later same-slot opening stores. |
+| R4-LEND-01 | Low | The cached existing-position capacity projection reports no capacity where the shadow curve cannot supply the external debt, as execution does. |
+| R4-LEV-04 | Low | A protection payment requested at exactly `max_payment_per_execution` spends the cap when its debit is at most one debt share short. |
+| R4-LEND-02 | Info | Docs corrected: LP exits cannot lower the stored CF, but still lower the admission-depth valuation of the collateral. |
+| R4-LEND-03 | Info | The borrow capacity preview reports none before the market's start time. |
+| R4-REV-02 | Info | The credit-loss doc states that the risk EMA's half-life is also operator-set. |
+| R4-REV-03 | Info | MARKET_OPERATOR.md's policy table gives the operator's share as 0–100% of base interest, as the code allows. |
+| R4-LEV-05 | Info | protection-orders.md states that the entry-order protocol fee is required in full. |
+
+Awaiting a decision with the user: R4-AMM-01 (Medium; hLP deposits wrapped
+around a swap take most of the LP fee, accepted earlier as DUSK-078) and
+R4-LEV-02 (Low; a same-slot swap round trip raises the stored leverage
+reference).
 
 ## Validation
 

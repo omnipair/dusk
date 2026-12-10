@@ -61,7 +61,7 @@ explicit replacement is supplied.
 | Automatic centering | Minimum adaptive step | Always active for concentration; EMA-directed candidate, clamped between the center and executable spot, and funded-profit check; adaptive step is max(minimum step, distance/5) |
 | Public borrowing | Daily principal outflow limit | Protocol maximum 30%; previously consumed budget remains counted |
 | Tranches | Junior share of LP income | 10–90%; old income and existing exit-ticket dates retained |
-| Operator economics | Recipient and 0–50% of base interest | Full notice; increasing the fee requires market health and exit-utilization checks |
+| Operator economics | Recipient and 0–100% of base interest | Full notice; increasing the fee requires market health and exit-utilization checks |
 
 Oracle provider/feed and oracle policy are creation-only. Initial base APR is
 also creation-only. The controller has a fixed 1% base APR floor and no
