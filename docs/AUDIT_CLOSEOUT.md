@@ -210,6 +210,8 @@ every trade-off this file and AGENTS.md record as accepted. Resolved:
 | --- | --- | --- |
 | N5-LEV-01 | High | Fixed by removing code: liquidation no longer requires the owner's associated token account, which a legacy SPL Token owner could reassign to block every liquidation of its own position. Any debt-token account the owner holds receives the surplus (LEV-03 is now accepted and documented). |
 | N5-LEV-02 | Low | Fixed by the same change: an owner can no longer block partial liquidations by requiring memos on its associated token account, since the liquidator can pass another account the owner holds. |
+| N5-AMM-01 | Low | Fixed: the hLP flash recovery prices its keeper discount on the funding gap net of the part an external write-off opened, as the swap recovery bonus already does (DUSK-073). A recorded write-off gap a flash settle closes stays recorded until the next swap clears it, which can only lower that swap's bonus. |
+| N5-LEND-02 | Low | Accepted with the user and documented: liquidity held for a few minutes lifts the depth EMA the withdrawal floor reads; slower depth would reopen R3-LEND-01. |
 | N5-AMM-02 | Low | Accepted and documented: an hLP entrant that exits through a bucket deployment can recover slightly more than its entry premium (at most about 0.04%). |
 | N5-LEND-03 | Low | Documented: `preview_market` needs a live curve and reverts in a wiped market. |
 | N5-REV-02 | Info | Doc corrected: hLP exits and terminal closes pay the protocol share as cash allows (DUSK-077). |
@@ -217,10 +219,8 @@ every trade-off this file and AGENTS.md record as accepted. Resolved:
 | N5-REV-04 | Info | Doc corrected: accrual holds back time it cannot represent; no interest is forgone (DUSK-016). |
 
 Awaiting a decision with the user: N5-LEND-01 (a repayment can switch off the
-withdrawal floor), N5-LEND-02 (liquidity held for minutes lifts the withdrawal
-floor), N5-AMM-01 (the hLP flash recovery pays a keeper for a write-off gap,
-DUSK-073's swap-only fix) and N5-REV-01 (a junior generation impaired by
-repeated losses can be neither refilled nor archived, DUSK-097).
+withdrawal floor) and N5-REV-01 (a junior generation impaired by repeated
+losses can be neither refilled nor archived, DUSK-097).
 
 ## Validation
 
