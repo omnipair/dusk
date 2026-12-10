@@ -200,6 +200,28 @@ that overstated the code, all corrected:
 | NM-003 | Low | A swap round trip within a slot costs the two swap fees only; the swap back recovers the price impact. |
 | NM-004 | Info | The protection slack is `ceil(borrow index) + 1` atoms, and the transfer fee that falls outside it depends on the borrow index (none up to 50% at index 2 or below; 41% at 2.5, 29% at 5). |
 
+## Nemesis skill run on #120 (2026-12-10)
+
+Four auditors ran the full `nemesis-auditor` skill on the consolidated branch at
+`b0a064c3`, one per area. They found one High and seven Lows, and skipped
+every trade-off this file and AGENTS.md record as accepted. Resolved:
+
+| ID | Severity | Resolution |
+| --- | --- | --- |
+| N5-LEV-01 | High | Fixed by removing code: liquidation no longer requires the owner's associated token account, which a legacy SPL Token owner could reassign to block every liquidation of its own position. Any debt-token account the owner holds receives the surplus (LEV-03 is now accepted and documented). |
+| N5-LEV-02 | Low | Fixed by the same change: an owner can no longer block partial liquidations by requiring memos on its associated token account, since the liquidator can pass another account the owner holds. |
+| N5-AMM-02 | Low | Accepted and documented: an hLP entrant that exits through a bucket deployment can recover slightly more than its entry premium (at most about 0.04%). |
+| N5-LEND-03 | Low | Documented: `preview_market` needs a live curve and reverts in a wiped market. |
+| N5-REV-02 | Info | Doc corrected: hLP exits and terminal closes pay the protocol share as cash allows (DUSK-077). |
+| N5-REV-03 | Info | Doc corrected: three accrual paths do not adopt a new protocol markup. |
+| N5-REV-04 | Info | Doc corrected: accrual holds back time it cannot represent; no interest is forgone (DUSK-016). |
+
+Awaiting a decision with the user: N5-LEND-01 (a repayment can switch off the
+withdrawal floor), N5-LEND-02 (liquidity held for minutes lifts the withdrawal
+floor), N5-AMM-01 (the hLP flash recovery pays a keeper for a write-off gap,
+DUSK-073's swap-only fix) and N5-REV-01 (a junior generation impaired by
+repeated losses can be neither refilled nor archived, DUSK-097).
+
 ## Validation
 
 The 2026-10-16 closeout passed the complete mandatory local CI sequence:

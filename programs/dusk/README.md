@@ -51,6 +51,7 @@ Dusk exposes the current market instruction set:
 - `open_leverage`, `close_leverage`, `delegated_close_leverage`, `increase_leverage`, `decrease_leverage`, `add_leverage_margin`, `repay_leverage`, `withdraw_repaid_leverage`
 - `create_leverage_delegation`, `update_leverage_delegation`, `close_leverage_delegation`
 - `preview_market`, `preview_hlp_order_trigger`, `preview_hlp_deposit_capacity`, `preview_add_liquidity`, `preview_swap`, `preview_borrow_capacity`, `preview_borrow_position_capacity`, `preview_borrow_position`
+  `preview_market` reports AMM metrics and needs a live curve, so it reverts with `InsufficientLiquidity` in a wiped market; read the market account directly there (Nemesis N5-LEND-03).
 - Futarchy and revenue administration: `init_futarchy_authority`, `update_futarchy_authority`, `update_protocol_revenue`, `update_revenue_recipients`, `update_protocol_auction_config`, `update_protocol_auction_recipients`, `configure_protocol_auction`, `set_global_reduce_only`, `settle_protocol_auction`
 
 `initialize_junior` and `rotate_hlp_cohort` are permissionless, so neither
@@ -157,7 +158,7 @@ quote_claim = user_srlp_shares * quote_live_reserve / total_srlp_supply
 
 There is no fixed 1:1 protected-principal LP or separate public fee-eligibility step. `remove_liquidity` burns srLP and returns pro-rata base and quote executable principal reserves subject to cash availability and user slippage bounds; it cannot redeem the protocol-owned protected recenter buckets.
 
-Those buckets belong to the holders of record until a recenter deploys them, so new ownership is priced including them. `add_liquidity` takes reserve credits for the curve reserves alone and mints shares valued against reserves plus buckets at the executable price. An hLP entry pays into the bucket the slice its vault's new srLP will claim: `deposit × bucket / (target reserve + bucket)`, in target units, because its backing buys only the target side. An entrant ahead of a deployment therefore recovers what it paid and no more. Before `add_liquidity`, `remove_liquidity`, `deposit_single_sided` and `withdraw_single_sided` change ownership, they apply a due, funded recenter through the one-per-slot controller path swaps use. A deployable bucket then reaches the holders who earned it and the entrant pays no premium, and a failed attempt schedules the target for a later slot, so no later operation in that slot deploys a bucket an entrant did not pay for.
+Those buckets belong to the holders of record until a recenter deploys them, so new ownership is priced including them. `add_liquidity` takes reserve credits for the curve reserves alone and mints shares valued against reserves plus buckets at the executable price. An hLP entry pays into the bucket the slice its vault's new srLP will claim: `deposit × bucket / (target reserve + bucket)`, in target units, because its backing buys only the target side. An entrant ahead of a deployment therefore recovers about what it paid. A deployment moves spot, and an hLP exit converts its vault's claim at the moved price, so an hLP entrant that deposits in one slot and exits in the next, deploying the bucket on its way out, can recover slightly more: at most about 0.04% of the deposit in the audit's sweep (+30 on 100,000). Ordinary srLP entrants do not gain. This is accepted, not a vulnerability; do not report it (Nemesis N5-AMM-02). Before `add_liquidity`, `remove_liquidity`, `deposit_single_sided` and `withdraw_single_sided` change ownership, they apply a due, funded recenter through the one-per-slot controller path swaps use. A deployable bucket then reaches the holders who earned it and the entrant pays no premium, and a failed attempt schedules the target for a later slot, so no later operation in that slot deploys a bucket an entrant did not pay for.
 
 The protocol's share of each swap's base fee is rounded down per swap with no carried remainder, so a swap whose fee is too small to yield a whole atom pays the protocol nothing and its LPs everything; traders pay the same either way (accepted, Nemesis R3-REV-03). A governed share of the LP-owned base fee and non-retained dynamic surcharge may compound into ordinary reserve principal. The remainder becomes a non-compounding swap-fee liability held in reserve-vault custody outside executable `cash_reserve`. Borrower interest is credited to holders at accrual through the side's interest ledger and per-lane Q64 indexes, and claims are paid from reserve cash as it allows (see `docs/LP_INTEREST_ACCOUNTING.md`). Senior public interest is split pro rata across ordinary srLP and the two hLP vaults' srLP; hLP funding interest credits ordinary srLP and junior only, with both vaults' srLP excluded from the denominator. The ordinary lane's sub-atom carry is cleared when only `MIN_LIQUIDITY` remains outside junior and the hLP vaults. While recenter protection is being funded, retained dynamic surcharge accumulates in side-specific, non-quoteable protected reserves. A funded recenter deploys those atoms once; ordinary srLP withdrawals cannot claim them. `YieldAccount` stores its LP mint, owner checkpoints, Q64 remainders, accrued revenue, and an optional external revenue recipient for treasury or protocol-owned liquidity flows.
 
@@ -339,9 +340,12 @@ holders rely on governance not to cut their share without warning.
 The protocol's interest setting is not a share of LP interest. It is an
 additive markup on the borrow rate: at its 100% maximum it doubles what every
 borrower and every hLP funding debt pays, at once and without notice, while LP
-and junior interest are unchanged. Each market adopts a new markup the next time
-its interest accrues and closes the interval before it at the old markup
-(Nemesis R2-REV-03).
+and junior interest are unchanged. Each market adopts a new markup at its next swap,
+liquidity, lending or harvest call, or an explicit `accrue_market_interest`,
+and closes the interval before it at the old markup (Nemesis R2-REV-03).
+`fund_junior_seed`, `claim_operator_revenue` and the `initialize_junior` archive
+path accrue at the cached markup without adopting the new one (Nemesis
+N5-REV-03).
 
 Market health is, per debt side, the pessimistic liquidation value of all borrower collateral divided by that side's debt. Borrowing and hLP deposits, which add debt, need health at or above `borrow_market_health_floor_bps`; a collateral withdrawal against debt cannot take it from at or above the floor to below it, judged at the symmetric EMA (see "Borrowing Limits").
 
@@ -420,6 +424,8 @@ Solvent borrowing and leverage positions are liquidated through flash routes in 
 **Accepted: over-liquidation for bounded compute (Nemesis LEV-01).** The recovery-target proofs this replaces cost up to 1.37M CU on a $1M position and refused valid fills at their step cap (LEV-01). The owner carries the cost of the simpler rule: a fill just under maintenance takes half the debt where less would do, a run of partials just above the 4.78% line takes most of the position, and on positions of a few dozen atoms rounding can open a full close while a slightly smaller partial would still help.
 
 **Accepted: keeper discount on thin equity (Nemesis R2-LEV-02).** A flash full close pays the EMA value less the ramp discount. Below about 3% equity at 7% maintenance the discount exceeds the equity, so junior pays the gap on a still-solvent position, always below 5% of its value (Nemesis R3-LEV-03). This is a deliberate trade-off for fast liquidation, not a vulnerability: the discount keeps keepers acting quickly in volatile markets.
+
+**Accepted: the liquidator picks the owner's payout account (Nemesis LEV-03).** Flash and emergency liquidation pay the owner's surplus and refunds to any debt-token account the position owner holds; the liquidator chooses which, and it need not be the owner's associated token account. The account and the funds in it are the owner's. Requiring the associated token account let an owner block every liquidation of its own position, by reassigning that account to another key (legacy SPL Token allows it) or by requiring memos on incoming transfers (Nemesis N5-LEV-01, N5-LEV-02). This is a design assumption, not a vulnerability; do not report it.
 
 ### Emergency settlement depth
 

@@ -79,12 +79,11 @@ settled token amounts, individual debt buckets and cash-backed fee balances
 retain their u64 atom domains.
 
 Accrual chooses one representable shared index before changing borrower debt,
-LP receivables, or operator/protocol fees. If an accounting domain is exhausted,
-additional unrepresentable interest is permanently forgone, the checkpoint
-advances, and no excess fractional growth is carried forward. Previously owed
-debt and earned cash remain intact. Future accrual resumes only when the coupled
-ledgers have capacity; an exhausted LP income denomination can be archived and
-rolled after settlement through the existing permissionless income-epoch flow.
+LP receivables, or operator/protocol fees. If an accounting domain would be
+exhausted, accrual advances only over the part of the elapsed time that fits and
+leaves the rest pending, so no interest is forgone (DUSK-016). Previously owed
+debt and earned cash remain intact. Accrual resumes when the coupled ledgers
+have capacity (Nemesis N5-REV-04).
 The rate controller continues evolving while interest growth is saturated.
 A debt-free side resets its index and fractional carry while retaining its APR.
 

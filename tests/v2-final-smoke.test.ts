@@ -12345,7 +12345,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(cpiEvents(tx).filter(event => event.name === "swapExecuted")).to.have.length(1);
   });
 
-  it("pays a liquidated owner only through the canonical debt-token account (LEV-03)", async function () {
+  it("pays a liquidated owner through any debt-token account the owner holds (N5-LEV-01)", async function () {
     const f = await addBalancedLiquidity(251);
     const { leveragePosition, leverageCollateralVault } = await openQuoteDebtLeverage(f);
     await swapBaseForQuote(f, [], 80_000, 1);
@@ -12363,13 +12363,10 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID }).remainingAccounts(hlpSwapAccounts(f)).transaction();
     tx.instructions.unshift(ComputeBudgetProgram.requestHeapFrame({ bytes: 256 * 1024 }),
       ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }));
-    let rejected = "";
-    try { await connection.sendTransaction(tx, [payer]); } catch (error) { rejected = String(error); }
-    expect(rejected, rejected).to.contain("InvalidTokenAccount");
-    svm.expireBlockhash();
-    // The owner's associated token account settles the same liquidation.
-    const { quote } = await executeEmergency(f, leveragePosition, true, leverageCollateralVault);
-    expect(quote.full).to.equal(true);
+    // An owner who reassigns its associated token account cannot block the
+    // liquidation: any account it holds settles it.
+    await connection.sendTransactionMeasured(tx, [payer]);
+    expect(cpiEvent(tx, "emergencyLiquidationSettled").quote.full).to.equal(true);
   });
 
   it("bounds concentrated emergency write-offs within one transaction", async function () {
