@@ -572,7 +572,7 @@ impl Market {
             );
         }
         if let Some(loss) = lp_loss {
-            self.absorb_funded_credit_loss(asset, loss, None)?;
+            self.absorb_funded_credit_loss(asset, loss)?;
         }
         Ok(receipt)
     }
@@ -680,7 +680,7 @@ impl Market {
             .checked_sub(cash_repaid)
             .and_then(|value| value.checked_sub(settlement.protocol_written_off))
             .ok_or(ErrorCode::BrokenInvariant)?;
-        self.absorb_funded_credit_loss(asset, loss, None)?;
+        self.absorb_funded_credit_loss(asset, loss)?;
         Ok((settlement.protocol_paid, loss))
     }
 

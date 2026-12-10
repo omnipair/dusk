@@ -142,7 +142,7 @@ impl Market {
         // sees the LP principal that actually remains.
         require!(wind_down || self.hlp_frozen(target), ErrorCode::BrokenInvariant);
         self.settle_held_hlp_interest(target, held_use)?;
-        self.absorb_funded_credit_loss(borrowed, socialized_loss, None)?;
+        self.absorb_funded_credit_loss(borrowed, socialized_loss)?;
         self.clear_frozen_hlp(target)?;
         self.exclude_hlp_funding_payment_from_pricing(borrowed, loss.interest_paid)?;
         self.rebase_concentrated_curve_after_terminal_hlp_loss(inventory_before)?;
