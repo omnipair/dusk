@@ -853,6 +853,13 @@ pro rata; impact only sized the seizure.
   zero); the protocol absorbs its own interest share (Nemesis R3-LEV-01). The rest of the write-off, the reference
   curve's impact, is matched by the collateral the pool takes in and stays a pro
   rata reserve loss shared by every LP, as in v1.
+- The native hLP terminal close does not take this cap. It absorbs its whole
+  socialized loss junior first, the reference sale's impact included, so junior
+  can pay more than the EMA shortfall on that path; senior never pays before
+  junior is exhausted. Accepted with the user on 2026-12-10, not a
+  vulnerability; do not report it. An exact cap there also needs the forfeited
+  protocol share, a committed risk refresh and one EMA for both quote valuations,
+  and each attempt opened a new finding (Nemesis R4-LEV-01; P148-LOSS-02 to 04).
 
 **Residual risk (accepted).** A solvent position with thin equity and no
 profitable flash route waits until it is insolvent at the EMA price; the owner
@@ -861,6 +868,11 @@ plus the pool's later cost of selling the collateral, pro rata. A caller can
 write off a position and buy the collateral back from the pool in the same
 transaction; that profit is the shared selling cost. Keepers using emergency
 partials or the 70% band must switch to this rule when the program deploys.
+For a quote debt the cap values the collateral at the quote side's symmetric
+EMA, which is tracked apart from the base side's and is not its exact
+reciprocal; when the two diverge, the junior/senior split moves by that gap
+(at a 12.5% gap the audit measured 9,750 moved to senior). No value leaves the
+pool; it is a split between LP tranches (P148-LOSS-04).
 
 Tests: `emergency_write_off_books_junior_only_the_ema_shortfall` (junior loses
 27,500 with the cap, 227,500 without), `emergency_writes_off_insolvent_positions_whole_only`,

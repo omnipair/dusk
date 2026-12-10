@@ -151,9 +151,9 @@ two Mediums and no High. Resolved:
 
 | ID | Severity | Resolution |
 | --- | --- | --- |
-| R4-LEV-01 | Medium | The native hLP terminal close applies the R2-LEV-01 rule: the pool keeps the target claim, so junior absorbs first only the debt and caller bounty left unrecovered at the EMA mark, net of the protocol's written-off share; the reference sale's impact is a pro-rata reserve loss. |
-| R4-REV-01 | Low | `absorb_funded_credit_loss` takes the junior cap itself and applies it after recording any interest deficit, so a deficit no longer comes off junior's capped share. |
-| R4-LEV-03 | Low | Leverage lifecycle transitions move the slot's recorded principal both ways, so a repayment from a position's own sale no longer lowers the reference a later same-slot opening stores. |
+| R4-LEV-01 | Medium | Accepted with the user and documented: the native hLP terminal close books its whole socialized loss junior first, without the emergency write-off's EMA cap. A cap was tried and reverted (see below). |
+| R4-REV-01 | Low | Not reachable: only a loss beyond LP capital records an interest deficit, and the capped caller, the emergency write-off, reverts before its loss gets there (P148-LOSS-06). A reorder was tried and reverted (see below). |
+| R4-LEV-03 | Low | Accepted with the user and documented: a repayment from a position's own sale counts as repaid within the slot, which lowers a later same-slot opening's reference (conservative). An exemption was tried and reverted (see below). |
 | R4-LEND-01 | Low | The cached existing-position capacity projection reports no capacity where the shadow curve cannot supply the external debt, as execution does. |
 | R4-LEV-04 | Low | A protection payment requested at exactly `max_payment_per_execution` spends the cap when its debit is at most one debt share short. |
 | R4-LEND-02 | Info | Docs corrected: LP exits cannot lower the stored CF, but still lower the admission-depth valuation of the collateral. |
@@ -166,6 +166,25 @@ Awaiting a decision with the user: R4-AMM-01 (Medium; hLP deposits wrapped
 around a swap take most of the LP fee, accepted earlier as DUSK-078) and
 R4-LEV-02 (Low; a same-slot swap round trip raises the stored leverage
 reference).
+
+### Audit of the round-4 fixes (#148)
+
+A Nemesis audit of the round-4 fix branch found that three of the fixes
+opened new findings, so they were reverted and their findings documented
+instead:
+
+| ID | Severity | What the fix caused | Outcome |
+| --- | --- | --- | --- |
+| P148-LOSS-01 | Regression | The R4-REV-01 reorder moved loss from senior to junior on the native hLP close (senior +202,161 on a 900k vault). | R4-REV-01 reverted. |
+| P148-LEV-01 | Regression | The R4-LEV-03 exemption let a zero-borrow increase and a decrease pass outside cash off as an own sale (reference +15% at about 0.6% cost). | R4-LEV-03 reverted. |
+| P148-LOSS-02, 03, 05 | Low, Info | Edge gaps in the R4-LEV-01 cap: the forfeited protocol share, stored against refreshed EMA, held-interest sizing. | R4-LEV-01 reverted. |
+| P148-LOSS-04 | Low | The R4-LEV-01 cap and the emergency cap value quote claims at the quote EMA, which is not the base EMA's reciprocal. | The native cap is reverted; the emergency cap's split is documented in LIQUIDATION_DECISIONS.md. |
+| P148-LEV-03 | Info | The R4-LEV-04 slack is not grossed up for transfer fees of 25% or more. | Documented in protection-orders.md; liveness only. |
+
+P148-LEV-02 (a README line about write-offs) is true again after the
+R4-LEV-03 revert. Awaiting a decision with the user: P148-LOSS-06 (Info,
+pre-existing; an emergency write-off whose bad debt reaches the debt side's LP
+principal reverts, leaving only the flash routes).
 
 ## Validation
 
