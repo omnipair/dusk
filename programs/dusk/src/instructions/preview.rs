@@ -952,14 +952,16 @@ impl<'info> PreviewBorrowCapacity<'info> {
             )?,
         };
         let reduce_only = ctx.accounts.futarchy_authority.is_reduce_only(market.reduce_only);
+        // `borrow` also reverts before the market starts (Nemesis R4-LEND-03).
+        let closed = reduce_only || Clock::get()?.unix_timestamp < market.config.start_time;
         let quote = market.borrow_capacity_quote_with_market_fees(
             collateral_asset,
             args.collateral_amount,
             fees,
-            args.projected_borrow_amount.or(reduce_only.then_some(0)),
+            args.projected_borrow_amount.or(closed.then_some(0)),
             slot,
         )?;
-        let max_debt = if reduce_only { 0 } else { quote.max_debt };
+        let max_debt = if closed { 0 } else { quote.max_debt };
 
         Ok(BorrowCapacityPreview {
             collateral_asset,

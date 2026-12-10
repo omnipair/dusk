@@ -845,14 +845,26 @@ pro rata; impact only sized the seizure.
   EMA value less the ramp discount and sells the collateral anywhere.
 - Emergency settlement opens only when the position is insolvent at the EMA
   price (linear symmetric-EMA collateral value at most the debt) and settles it
-  whole. It needs no outside liquidity, so bad debt always has a path; anyone
-  can call it for the caller reward, which is 1% of the sale output at
-  insolvency. A partial is rejected.
+  whole. It needs no outside liquidity; anyone can call it for the caller
+  reward, which is 1% of the sale output at insolvency. A partial is rejected.
+  One extreme is excluded: a write-off whose debt plus caller reward reaches
+  the debt side's whole curve reserve reverts, since that side would be left
+  with no LP capital. Such a position is closed through a flash full close,
+  which needs a keeper's capital. Accepted with the user on 2026-12-10, not a
+  vulnerability; do not report it: it takes one position owing that side's
+  entire LP capital, which is wiped either way (P148-LOSS-06).
 - Junior absorbs first only `debt + caller reward - EMA value of the credited
   collateral - the protocol's share of the written-off interest` (saturating at
   zero); the protocol absorbs its own interest share (Nemesis R3-LEV-01). The rest of the write-off, the reference
   curve's impact, is matched by the collateral the pool takes in and stays a pro
   rata reserve loss shared by every LP, as in v1.
+- The native hLP terminal close does not take this cap. It absorbs its whole
+  socialized loss junior first, the reference sale's impact included, so junior
+  can pay more than the EMA shortfall on that path; senior never pays before
+  junior is exhausted. Accepted with the user on 2026-12-10, not a
+  vulnerability; do not report it. An exact cap there also needs the forfeited
+  protocol share, a committed risk refresh and one EMA for both quote valuations,
+  and each attempt opened a new finding (Nemesis R4-LEV-01; P148-LOSS-02 to 04).
 
 **Residual risk (accepted).** A solvent position with thin equity and no
 profitable flash route waits until it is insolvent at the EMA price; the owner
@@ -861,6 +873,16 @@ plus the pool's later cost of selling the collateral, pro rata. A caller can
 write off a position and buy the collateral back from the pool in the same
 transaction; that profit is the shared selling cost. Keepers using emergency
 partials or the 70% band must switch to this rule when the program deploys.
+The cap values the collateral at the collateral side's symmetric EMA, while
+the loss and the funded pool are valued at the base side's. For a quote debt
+(base collateral) that is the same price. For a base debt (quote collateral)
+the quote side's EMA is tracked apart from the base side's and is not its
+exact reciprocal, so when the two diverge the junior/senior split moves with
+the gap: with 1.2M of debt, 1M of collateral and 20% junior, a quote EMA 12.5%
+above the base EMA's reciprocal moved 100,000 of loss to senior, and 12.5%
+below moved 100,000 to junior. No value leaves the pool; it is a split between
+LP tranches. Accepted, not a vulnerability; do not report it (P148-LOSS-04,
+Nemesis NM-002).
 
 Tests: `emergency_write_off_books_junior_only_the_ema_shortfall` (junior loses
 27,500 with the cap, 227,500 without), `emergency_writes_off_insolvent_positions_whole_only`,

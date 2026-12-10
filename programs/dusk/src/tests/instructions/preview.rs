@@ -2589,3 +2589,70 @@ fn later_crowding_cannot_freeze_a_withdrawal() {
         .withdraw_collateral(&mut position.clone(), MarketAsset::Base, 1, 0)
         .unwrap();
 }
+
+/// Nemesis R4-LEND-01: above the exact-search bound the existing-position
+/// capacity preview uses a cached projection. Where other borrowers' debt
+/// reaches the shadow curve's debt reserve it must report no capacity, as
+/// execution does (R3-LEND-04), not revert with a curve error.
+#[test]
+fn the_cached_capacity_preview_reports_no_capacity_past_the_shadow_reserve() {
+    const U: u64 = 1_000_000;
+    let mut market = Market::current_layout();
+    market.base_side.asset_decimals = 6;
+    market.quote_side.asset_decimals = 6;
+    market.debt.base_borrow_index_nad = NAD as u128;
+    market.debt.quote_borrow_index_nad = NAD as u128;
+    market.add_liquidity(1_000_000_000 * U, 1_000_000_000 * U).unwrap();
+    market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
+    market.config.global_health_contribution_cap_bps = 15_000;
+    market.config.borrow_market_health_floor_bps = 10_000;
+    market.config.ema_half_life_ms = 60_000;
+    market.config.directional_ema_half_life_ms = 60_000;
+    market.config.curve_depth_ema_half_life_ms = 60_000;
+    *market.amm = crate::state::AmmState::default();
+    market.prepare_amm_for_swap(1).unwrap();
+    market.risk.base_price_ema_nad = NAD;
+    market.risk.quote_price_ema_nad = NAD;
+    market.observe_current_risk(1).unwrap();
+
+    let mut other = BorrowPosition::default();
+    other.clear_liquidation_auction();
+    market.deposit_collateral(&mut other, MarketAsset::Base, 600_000_000 * U).unwrap();
+    market.borrow(&mut other, MarketAsset::Quote, 290_000_000 * U, 0, 1).unwrap();
+    let mut position = BorrowPosition::default();
+    position.clear_liquidation_auction();
+    market.deposit_collateral(&mut position, MarketAsset::Base, 100_000_000 * U).unwrap();
+    let mut indebted = BorrowPosition::default();
+    indebted.clear_liquidation_auction();
+    market.deposit_collateral(&mut indebted, MarketAsset::Base, 100_000_000 * U).unwrap();
+    market.borrow(&mut indebted, MarketAsset::Quote, 1_000_000 * U, 0, 1).unwrap();
+
+    // Days later an LP exits 70% and the same depth returns in one slot, then
+    // a same-slot sale of base lowers the directional base EMA.
+    let slot = 1 + 5 * crate::constants::MS_PER_DAY / crate::constants::TARGET_MS_PER_SLOT;
+    market.update_at_slot(slot).unwrap();
+    let exit = market.remove_liquidity(market.base_side.shares.srlp_supply / 10 * 7).unwrap();
+    market.finalize_amm_transition_and_observe_risk(slot).unwrap();
+    market.add_liquidity(exit.base_amount_out, exit.quote_amount_out).unwrap();
+    market.finalize_amm_transition_and_observe_risk(slot).unwrap();
+    let mut sale = SwapRequest {
+        current_slot: slot,
+        current_unix_timestamp: 0,
+        asset_in: MarketAsset::Base,
+        reserve_credit: 50_000_000 * U,
+        protocol_fee_bps: 0,
+    }
+    .prepare(&mut market)
+    .unwrap();
+    sale.finalize_state(&mut market, slot, 0, crate::state::ProtocolAuctionSplit::default())
+        .unwrap();
+    assert_eq!(market.market_health().unwrap().quote_debt_health_bps, 0);
+
+    let borrow = market
+        .position_capacity_quote(&position, MarketAsset::Base, None, true, slot, LeverageCollateralFee::default())
+        .unwrap();
+    assert_eq!(borrow.max_borrow_amount, Some(0));
+    market
+        .position_capacity_quote(&indebted, MarketAsset::Base, Some(0), false, slot, LeverageCollateralFee::default())
+        .unwrap();
+}
