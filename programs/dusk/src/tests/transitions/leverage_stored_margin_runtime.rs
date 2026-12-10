@@ -290,7 +290,9 @@ fn flash_liquidity_cannot_admit_leverage_that_is_insolvent_after_its_exit() {
 /// Re-audit H-1: cash is reserves minus outstanding debt, so scaling it by
 /// admitted over current depth let liquidity added in the same slot count in
 /// full against existing debt. The reference stays where it was until the
-/// added depth is admitted.
+/// added depth is admitted. The slot's accrual runs first, as in every
+/// instruction, so the deposit is not also held back as same-slot cash
+/// (R3-LEV-02 is about repaid principal only).
 #[test]
 fn same_slot_liquidity_does_not_raise_the_leverage_reference() {
     let mut market = calibration_market(100_000, 1);
@@ -303,6 +305,7 @@ fn same_slot_liquidity_does_not_raise_the_leverage_reference() {
     market
         .borrow(&mut borrower, MarketAsset::Quote, 15_000 * CALIBRATION_UNIT, 0, 0)
         .unwrap();
+    market.accrue_interest_to_slot(2).unwrap();
     let before = market.leverage_reference_depth(MarketAsset::Base).unwrap();
     let mut flashed = market.clone();
     add_flash_liquidity(&mut flashed, 10, 2);
@@ -313,8 +316,8 @@ fn same_slot_liquidity_does_not_raise_the_leverage_reference() {
 /// Nemesis R3-LEV-02: repaying public debt raises reserve cash and
 /// re-borrowing it lowers it again. An opening between the two, in one
 /// transaction or one slot, must not store the raised reference for the
-/// position's life: cash counts at no more than it held at the slot's first
-/// accrual.
+/// position's life: principal repaid since the slot's first accrual comes off
+/// the cash.
 #[test]
 fn a_same_slot_repayment_does_not_raise_the_stored_leverage_reference() {
     let mut market = calibration_market(100_000, 1);

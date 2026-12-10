@@ -130,7 +130,7 @@ one High and one Medium. Resolved:
 | R3-LEV-01 | Medium | The emergency junior cap is net of the protocol's written-off interest share, which the protocol absorbs itself. |
 | R3-LEND-01 | Low | The withdrawal floor test sizes its shadow curve at the depth EMA, so an srLP exit in the same transaction cannot switch the rule off. |
 | R3-REV-02 | Low | `ConvertExit` without a usable oracle report judges the block at the committed marks instead of reverting. |
-| R3-LEV-02 | Low | Decided with the user: the leverage reference counts each side's cash at no more than it held at the slot's first interest accrual, so a repay, open and re-borrow in one transaction cannot raise it. |
+| R3-LEV-02 | Low | Decided with the user: the leverage reference takes principal repaid within the slot off each side's cash (in-slot borrows are added to the slot's starting principal, so they cannot cancel a repayment), so a repay, open and re-borrow in one transaction cannot raise it. Deposits stay with depth admission. |
 | R3-REV-01 | Low | Decided with the user: credit losses and the funded pool they are absorbed from are valued at the symmetric risk EMA, not the lagging center EMA. |
 | R3-AMM-02 | Low | Accepted with the user and documented: in hLP-dominated pools, unpaid funding above cash pauses swaps and full hLP exits until liquidity is added or the vault is frozen; no funds are lost. |
 | R3-LEND-02 | Low | Decided with the user: `borrow` records the crowding its CF was issued at; a withdrawal re-issues the CF at no more than that crowding and never above the stored CF, so later debt and LP exits cannot freeze collateral. |

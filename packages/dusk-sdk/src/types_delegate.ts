@@ -3774,23 +3774,25 @@ export type LeverageDelegate = {
             "type": "u64"
           },
           {
-            "name": "slotBaseCash",
+            "name": "slotBasePrincipal",
             "docs": [
-              "Each side's `cash_reserve` at the slot's first interest accrual. The",
-              "leverage reference reads the lesser of it and current cash, so cash a",
-              "transaction raises cannot raise the reference a position stores",
-              "(Nemesis R3-LEV-02)."
+              "Each side's outstanding principal (fixed plus isolated) at the slot's",
+              "first interest accrual, plus principal borrowed since. Its excess over",
+              "current principal is the principal repaid within the slot, which the",
+              "leverage reference takes off cash, so cash a transaction raises by",
+              "repaying debt cannot raise the reference a position stores (Nemesis",
+              "R3-LEV-02)."
             ],
             "type": "u64"
           },
           {
-            "name": "slotQuoteCash",
+            "name": "slotQuotePrincipal",
             "type": "u64"
           },
           {
-            "name": "slotCashSlot",
+            "name": "slotPrincipalSlot",
             "docs": [
-              "Slot the slot cash was recorded at; 0 before the first accrual."
+              "Slot the slot principal was recorded at; 0 before the first accrual."
             ],
             "type": "u64"
           }

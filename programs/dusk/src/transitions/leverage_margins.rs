@@ -56,24 +56,25 @@ impl Market {
     /// reserves that are not admitted yet come off the cash, so an addition
     /// contributes nothing until it is admitted.
     ///
-    /// Cash also counts at no more than it held at the slot's first accrual,
-    /// so cash a transaction raises (repaying debt, then re-borrowing it after
-    /// an opening) cannot raise the reference a position stores for its life
-    /// (Nemesis R3-LEV-02).
+    /// Principal repaid within the slot also comes off the cash, so cash a
+    /// transaction raises by repaying debt (then re-borrowing it after an
+    /// opening) cannot raise the reference a position stores for its life
+    /// (Nemesis R3-LEV-02). In-slot borrowing is added to the slot's starting
+    /// principal, so it cannot cancel a repayment. Deposits are left to depth
+    /// admission.
     fn admitted_cash(&self, asset: MarketAsset, admitted_depth: u128, current_depth: u128) -> Result<u64> {
         let unadmitted_reserve = mul_div_ceil_u128(
             u128::from(self.curve_reserve(asset)?),
             current_depth - admitted_depth,
             current_depth,
         )?;
-        let mut cash = self.side(asset).reserves.cash_reserve;
-        if self.debt.slot_cash_slot != 0 {
-            cash = cash.min(match asset {
-                MarketAsset::Base => self.debt.slot_base_cash,
-                MarketAsset::Quote => self.debt.slot_quote_cash,
-            });
-        }
-        let cash = u128::from(cash).saturating_sub(unadmitted_reserve);
+        let slot_principal = match asset {
+            MarketAsset::Base => self.debt.slot_base_principal,
+            MarketAsset::Quote => self.debt.slot_quote_principal,
+        };
+        let repaid_in_slot = slot_principal.saturating_sub(self.debt.principal(asset));
+        let cash = u128::from(self.side(asset).reserves.cash_reserve.saturating_sub(repaid_in_slot))
+            .saturating_sub(unadmitted_reserve);
         u64::try_from(cash).map_err(|_| ErrorCode::MarketMathOverflow.into())
     }
 

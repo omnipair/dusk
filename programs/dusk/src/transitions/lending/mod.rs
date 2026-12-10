@@ -1528,19 +1528,19 @@ impl Market {
         Ok(())
     }
 
-    /// Record each side's cash at the slot's first accrual, before the
+    /// Record each side's principal at the slot's first accrual, before the
     /// slot's first instruction changes it (Nemesis R3-LEV-02).
-    pub(crate) fn record_slot_cash(&mut self, current_slot: u64) {
-        if self.debt.slot_cash_slot != current_slot {
-            self.debt.slot_base_cash = self.base_side.reserves.cash_reserve;
-            self.debt.slot_quote_cash = self.quote_side.reserves.cash_reserve;
-            self.debt.slot_cash_slot = current_slot;
+    pub(crate) fn record_slot_principal(&mut self, current_slot: u64) {
+        if self.debt.slot_principal_slot != current_slot {
+            self.debt.slot_base_principal = self.debt.principal(MarketAsset::Base);
+            self.debt.slot_quote_principal = self.debt.principal(MarketAsset::Quote);
+            self.debt.slot_principal_slot = current_slot;
         }
     }
 
     #[inline(always)]
     pub(crate) fn accrue_interest_to_slot(&mut self, current_slot: u64) -> Result<()> {
-        self.record_slot_cash(current_slot);
+        self.record_slot_principal(current_slot);
         self.sync_junior_restriction(current_slot)?;
         // Most scratch quotes share the already-closed slot. Avoid two full
         // debt-kernel calls while preserving their backward-slot checks.
