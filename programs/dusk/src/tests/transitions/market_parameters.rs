@@ -2503,8 +2503,11 @@ fn same_slot_borrow_and_repay_loops_do_not_exhaust_the_daily_limit() {
     market.assert_market_invariants().unwrap();
 }
 
+/// A collateral withdrawal is limited by the position alone, not the market
+/// health floor, so it may take the market under the floor (Nemesis N5-LEND-01,
+/// decided with the user on 2026-12-10).
 #[test]
-fn collateral_withdrawal_cannot_cross_the_market_health_floor() {
+fn collateral_withdrawal_is_not_gated_on_the_market_health_floor() {
     let debt_asset = MarketAsset::Quote;
     let mut market = invariant_market(1_000_000, 1_000_000);
     let mut position = borrow_position_for_debt(debt_asset, 200_000);
@@ -2529,13 +2532,11 @@ fn collateral_withdrawal_cannot_cross_the_market_health_floor() {
         market.config.borrow_market_health_floor_bps = u16::try_from(floor).unwrap();
         market.withdraw_collateral(&mut position.clone(), MarketAsset::Base, withdrawal, 0)
     };
-    // From at or above the floor to below it: refused.
-    assert!(withdraw_at(before).is_err());
-    assert!(withdraw_at((before + after) / 2 + 1).is_err());
-    // Health stays at or above the floor: allowed.
-    assert!(withdraw_at(after).is_ok());
-    // Already below the floor: surplus collateral is not trapped.
-    assert!(withdraw_at(before + 1).is_ok());
+    // From at or above the floor to below it, staying above it, or already
+    // below it: the floor never decides.
+    for floor in [before, (before + after) / 2 + 1, after, before + 1] {
+        assert!(withdraw_at(floor).is_ok(), "floor {floor}");
+    }
 }
 
 /// Each side's daily limit is valued at its own borrow direction: base debt

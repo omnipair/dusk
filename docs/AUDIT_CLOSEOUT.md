@@ -98,7 +98,7 @@ Critical or High finding. Resolved:
 | ID | Severity | Resolution |
 | --- | --- | --- |
 | R2-LEND-01 | Medium | Health contributions record their value at the symmetric EMA, so a third-party write at a same-slot pushed price cannot depress a record. |
-| R2-LEND-02 | Low | The read-time contribution cap uses the same symmetric EMA, so a same-slot push cannot move the withdrawal floor. |
+| R2-LEND-02 | Low | The read-time contribution cap uses the same symmetric EMA, so a same-slot push cannot raise the counted collateral new borrowing is judged on. (The withdrawal floor it also protected was removed; N5-LEND-01.) |
 | R2-LEND-03 | Low | Capacity previews in a wiped market quote no new credit and no withdrawal for a position that owes either asset, as execution enforces. |
 | R2-LEND-04 | Low | The hLP deposit-capacity preview reports `NoFundingCapacity` while market health is under the floor. |
 | R2-LEND-05 | Info | Documented: preview and event health amounts exclude the transfer-fee haircut admission applies. |
@@ -128,7 +128,7 @@ one High and one Medium. Resolved:
 | --- | --- | --- |
 | R3-AMM-01 | High | When the hLP split cannot place a retained recenter bucket (ordinary srLP too thin to carry the vaults' pro-rata share), the controller values the move without the bucket instead of reverting every operation. |
 | R3-LEV-01 | Medium | The emergency junior cap is net of the protocol's written-off interest share, which the protocol absorbs itself. |
-| R3-LEND-01 | Low | The withdrawal floor test sizes its shadow curve at the depth EMA, so an srLP exit in the same transaction cannot switch the rule off. |
+| R3-LEND-01 | Low | The withdrawal floor test sizes its shadow curve at the depth EMA, so an srLP exit in the same transaction cannot switch the rule off. Superseded: the withdrawal floor rule was removed (N5-LEND-01). |
 | R3-REV-02 | Low | `ConvertExit` without a usable oracle report judges the block at the committed marks instead of reverting. |
 | R3-LEV-02 | Low | Decided with the user: the leverage reference takes principal repaid within the slot off each side's cash (in-slot borrows are added to the slot's starting principal, so they cannot cancel a repayment), so a repay, open and re-borrow in one transaction cannot raise it. Deposits stay with depth admission. |
 | R3-REV-01 | Low | Decided with the user: credit losses and the funded pool they are absorbed from are valued at the symmetric risk EMA, not the lagging center EMA. |
@@ -211,16 +211,16 @@ every trade-off this file and AGENTS.md record as accepted. Resolved:
 | N5-LEV-01 | High | Fixed by removing code: liquidation no longer requires the owner's associated token account, which a legacy SPL Token owner could reassign to block every liquidation of its own position. Any debt-token account the owner holds receives the surplus (LEV-03 is now accepted and documented). |
 | N5-LEV-02 | Low | Fixed by the same change: an owner can no longer block partial liquidations by requiring memos on its associated token account, since the liquidator can pass another account the owner holds. |
 | N5-AMM-01 | Low | Fixed: the hLP flash recovery prices its keeper discount on the funding gap net of the part an external write-off opened, as the swap recovery bonus already does (DUSK-073). A recorded write-off gap a flash settle closes stays recorded until the next swap clears it, which can only lower that swap's bonus. |
-| N5-LEND-02 | Low | Accepted with the user and documented: liquidity held for a few minutes lifts the depth EMA the withdrawal floor reads; slower depth would reopen R3-LEND-01. |
+| N5-LEND-01 | Low | Fixed by removing code, decided with the user: collateral withdrawals are no longer gated on market health, only on the position's own CF. The floor-crossing rule protected no funds, a small own repayment switched it off, and it had already produced LEND-02, R3-LEND-01 and N5-LEND-02. The cost is documented: withdrawals can lower total cover under the floor, which pauses new borrowing. |
+| N5-LEND-02 | Low | No longer applies: the withdrawal floor rule was removed (N5-LEND-01). |
 | N5-AMM-02 | Low | Accepted and documented: an hLP entrant that exits through a bucket deployment can recover slightly more than its entry premium (at most about 0.04%). |
 | N5-LEND-03 | Low | Documented: `preview_market` needs a live curve and reverts in a wiped market. |
 | N5-REV-02 | Info | Doc corrected: hLP exits and terminal closes pay the protocol share as cash allows (DUSK-077). |
 | N5-REV-03 | Info | Doc corrected: three accrual paths do not adopt a new protocol markup. |
 | N5-REV-04 | Info | Doc corrected: accrual holds back time it cannot represent; no interest is forgone (DUSK-016). |
 
-Awaiting a decision with the user: N5-LEND-01 (a repayment can switch off the
-withdrawal floor) and N5-REV-01 (a junior generation impaired by repeated
-losses can be neither refilled nor archived, DUSK-097).
+Awaiting a decision with the user: N5-REV-01 (a junior generation impaired by
+repeated losses can be neither refilled nor archived, DUSK-097).
 
 ## Validation
 

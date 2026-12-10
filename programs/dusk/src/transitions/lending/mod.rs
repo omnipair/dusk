@@ -495,11 +495,7 @@ impl Market {
     }
 
     /// Pessimistic borrowing shadow curve. Only the full-range tail can
-    /// underwrite debt; concentrated liquidity is excluded. Without the
-    /// directional EMA (the withdrawal floor test) it also sizes the curve at
-    /// the depth EMA, which neither a same-transaction swap nor an srLP exit
-    /// can move, rather than the admission depth an exit lowers at once
-    /// (Nemesis LEND-02, R3-LEND-01).
+    /// underwrite debt; concentrated liquidity is excluded.
     fn pessimistic_borrow_cpmm(
         &self,
         collateral_asset: MarketAsset,
@@ -521,9 +517,7 @@ impl Market {
             .ok_or(ErrorCode::MarketMathOverflow)?;
         require!(current_total_liquidity > 0, ErrorCode::InsufficientLiquidity);
         let pessimistic_depth_nad = risk.pessimistic_depth_nad();
-        let target_total_liquidity = if !include_directional_ema && risk.curve_depth_ema_nad > 0 {
-            risk.curve_depth_ema_nad
-        } else if pessimistic_depth_nad == 0 {
+        let target_total_liquidity = if pessimistic_depth_nad == 0 {
             current_total_liquidity
         } else {
             pessimistic_depth_nad.min(current_total_liquidity)
@@ -534,66 +528,6 @@ impl Market {
         let geometry = ConcentratedCurveGeometry::cpmm();
         let point = geometry.point_at_price_nad(base_price_nad, target_tail_liquidity)?;
         Ok(Some((geometry, point, direction)))
-    }
-
-    /// Borrow admission requires the market-health floor; withdrawing the
-    /// collateral that satisfied it must not undo that. Only a move from
-    /// at-or-above the floor to below it is refused, so surplus collateral is
-    /// never trapped in a market that is already below the floor. Execution
-    /// and the capacity preview share this check.
-    ///
-    /// Both sides of the crossing test price collateral at the symmetric EMA
-    /// alone. The directional EMA is capped at the current price, so a small
-    /// same-slot sale could read the market below the floor, turn the rule
-    /// off, and let a withdrawal take it under for two swap fees (Nemesis
-    /// LEND-02). The symmetric EMA lags a real drop: until it catches up, the
-    /// rule judges the crossing at the higher, lagging price. Its shadow curve
-    /// likewise uses the depth EMA, so an srLP exit in the same transaction
-    /// cannot read the market under the floor either (Nemesis R3-LEND-01); a
-    /// real exit lowers it as the EMA follows. The position's own admission
-    /// still uses the pessimistic price and depth.
-    pub(crate) fn withdrawal_keeps_health_floor(
-        &self,
-        position: &BorrowPosition,
-        debt_asset: MarketAsset,
-        target_contribution: HealthContribution,
-        risk: &Risk,
-        collateral_fee: LeverageCollateralFee,
-    ) -> Result<bool> {
-        let aggregate = self.debt.global_health_contribution(debt_asset);
-        let projected =
-            self.projected_aggregate_global_health_contribution(position, debt_asset, target_contribution)?;
-        // Contributions are stored in gross collateral units. Judge the floor
-        // on the fee-discounted value position admission uses, so a transfer
-        // fee cannot hide a crossing below the adjusted floor.
-        let haircut = collateral_fee.haircut_bps();
-        let total_debt = self.total_fixed_debt_nad(debt_asset)?;
-        let (collateral_reserve_nad, debt_reserve_nad) =
-            self.pessimistic_virtual_reserves_nad(debt_asset.opposite(), risk, false)?;
-        let before = self
-            .global_side_health_with_virtual_reserves(
-                debt_asset,
-                total_debt,
-                total_debt,
-                fee_discounted_contribution(aggregate, haircut)?,
-                risk,
-                collateral_reserve_nad,
-                debt_reserve_nad,
-            )?
-            .health_bps;
-        let after = self
-            .global_side_health_with_virtual_reserves(
-                debt_asset,
-                total_debt,
-                total_debt,
-                fee_discounted_contribution(projected, haircut)?,
-                risk,
-                collateral_reserve_nad,
-                debt_reserve_nad,
-            )?
-            .health_bps;
-        let floor = u64::from(self.config.borrow_market_health_floor_bps);
-        Ok(before < floor || after >= floor)
     }
 
     pub(crate) fn total_fixed_debt_nad(&self, debt_asset: MarketAsset) -> Result<u128> {
@@ -1670,16 +1604,6 @@ impl Market {
         if position_debt > 0 {
             require_gte!(max_debt as u128, position_debt, ErrorCode::InsufficientMarketHealth);
             require_gte!(liquidation_cf_bps, min_liquidation_cf_bps, ErrorCode::SlippageExceeded);
-            require!(
-                self.withdrawal_keeps_health_floor(
-                    borrow_position,
-                    debt_asset,
-                    target_contribution,
-                    &self.risk,
-                    collateral_fee
-                )?,
-                ErrorCode::InsufficientMarketHealth
-            );
         }
         borrow_position.set_liquidation_cf_bps(debt_asset, liquidation_cf_bps);
 
