@@ -163,15 +163,19 @@ impl Debt {
         }
     }
 
-    /// Add principal borrowed within the slot to the slot's starting
-    /// principal, so the leverage reference takes only repayments off cash
-    /// and an in-slot borrow cannot cancel one (Nemesis R3-LEV-02).
-    pub(crate) fn note_slot_borrow(&mut self, asset: MarketAsset, amount: u64) {
+    /// Move the slot's starting principal with a principal change that raises
+    /// no cash from outside (a borrow, or a repayment from the position's own
+    /// sale), so the leverage reference takes only external repayments off
+    /// cash and an in-slot borrow cannot cancel one (Nemesis R3-LEV-02,
+    /// R4-LEV-03).
+    pub(crate) fn shift_slot_principal(&mut self, asset: MarketAsset, before: u64, after: u64) {
         let slot_principal = match asset {
             MarketAsset::Base => &mut self.slot_base_principal,
             MarketAsset::Quote => &mut self.slot_quote_principal,
         };
-        *slot_principal = slot_principal.saturating_add(amount);
+        *slot_principal = slot_principal
+            .saturating_add(after.saturating_sub(before))
+            .saturating_sub(before.saturating_sub(after));
     }
 
     /// Increase tracked margin principal when new fixed margin debt is taken on.
@@ -181,7 +185,7 @@ impl Debt {
             MarketAsset::Quote => &mut self.fixed_quote_principal,
         };
         *principal = principal.checked_add(amount).ok_or(ErrorCode::DebtMathOverflow)?;
-        self.note_slot_borrow(asset, amount);
+        self.shift_slot_principal(asset, 0, amount);
         Ok(())
     }
 

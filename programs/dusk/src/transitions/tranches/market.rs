@@ -175,8 +175,10 @@ impl Market {
     /// interest to the seed, so the wiped generation's index stops on its own.
     /// The part of `loss` beyond LP capital is first recorded as the asset's
     /// interest deficit, leaving `curve_reserve` at zero; capital absorbs
-    /// the rest. Credited claims are untouched.
-    pub fn absorb_funded_credit_loss(&mut self, asset: MarketAsset, loss: u64) -> Result<()> {
+    /// the rest, junior first up to `junior_cap` when one is given. The cap
+    /// applies after the deficit, so a deficit cannot shrink junior's capped
+    /// share (Nemesis R4-REV-01). Credited claims are untouched.
+    pub fn absorb_funded_credit_loss(&mut self, asset: MarketAsset, loss: u64, junior_cap: Option<u64>) -> Result<()> {
         let side = self.side_mut(asset);
         let unabsorbed = side.unrecorded_interest_deficit()?;
         side.fees.ledger.deficit = side
@@ -185,7 +187,7 @@ impl Market {
             .deficit
             .checked_add(unabsorbed)
             .ok_or(ErrorCode::MarketMathOverflow)?;
-        let loss = u128::from(loss).saturating_sub(unabsorbed) as u64;
+        let loss = (u128::from(loss).saturating_sub(unabsorbed) as u64).min(junior_cap.unwrap_or(u64::MAX));
         if loss == 0 || self.tranches.junior_reserve_shares == 0 {
             return Ok(());
         }

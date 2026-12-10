@@ -693,7 +693,7 @@ impl HlpTerminalWaterfallPlan {
             socialized_loss,
             ErrorCode::LiquidationSocializationExceeded
         );
-        market.absorb_funded_credit_loss(borrowed_asset, socialized_loss)?;
+        market.absorb_funded_credit_loss(borrowed_asset, socialized_loss, None)?;
         market.exclude_hlp_funding_payment_from_pricing(borrowed_asset, interest_paid)?;
         market.rebase_concentrated_curve_after_terminal_hlp_loss(inventory_before)?;
         market.assert_virtual_reserve_invariant(MarketAsset::Base)?;

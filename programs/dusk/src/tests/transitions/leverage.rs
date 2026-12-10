@@ -22,7 +22,7 @@ impl Market {
         let aggregate_debt_before = self.debt.isolated_debt(debt_asset)?;
         let shares = self.debt.add_isolated_debt(debt_asset, cash_debit)?;
         // Production notes the borrow when it commits the lifecycle state.
-        self.debt.note_slot_borrow(debt_asset, cash_debit);
+        self.debt.shift_slot_principal(debt_asset, 0, cash_debit);
         let aggregate_debt_after = self.debt.isolated_debt(debt_asset)?;
         let aggregate_debt_increase = u64::try_from(
             aggregate_debt_after

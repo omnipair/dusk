@@ -351,18 +351,21 @@ impl LeverageLifecycleState {
 }
 
 fn commit_leverage_lifecycle_state(market: &mut Market, post: LeverageLifecycleState) {
-    // A lifecycle transition either borrows or repays, so its net principal
-    // increase is what it borrowed.
-    let base_borrowed = post
-        .fixed_base_principal
-        .saturating_add(post.isolated_base_principal)
-        .saturating_sub(market.debt.principal(MarketAsset::Base));
-    let quote_borrowed = post
-        .fixed_quote_principal
-        .saturating_add(post.isolated_quote_principal)
-        .saturating_sub(market.debt.principal(MarketAsset::Quote));
-    market.debt.note_slot_borrow(MarketAsset::Base, base_borrowed);
-    market.debt.note_slot_borrow(MarketAsset::Quote, quote_borrowed);
+    // A lifecycle transition borrows, or repays from the position's own sale;
+    // neither raises cash from outside, so the slot's starting principal
+    // follows it (Nemesis R4-LEV-03).
+    let base_before = market.debt.principal(MarketAsset::Base);
+    let quote_before = market.debt.principal(MarketAsset::Quote);
+    market.debt.shift_slot_principal(
+        MarketAsset::Base,
+        base_before,
+        post.fixed_base_principal.saturating_add(post.isolated_base_principal),
+    );
+    market.debt.shift_slot_principal(
+        MarketAsset::Quote,
+        quote_before,
+        post.fixed_quote_principal.saturating_add(post.isolated_quote_principal),
+    );
     market.debt.fixed_base_shares = post.fixed_base_shares;
     market.debt.fixed_quote_shares = post.fixed_quote_shares;
     market.debt.fixed_base_principal = post.fixed_base_principal;
@@ -1034,8 +1037,8 @@ impl Market {
         let pool_loss = loss.saturating_sub(transition.protocol_written_off);
         let junior_cap = transition
             .junior_loss_cap
-            .map_or(u64::MAX, |cap| cap.saturating_sub(transition.protocol_written_off));
-        self.absorb_funded_credit_loss(debt_asset, pool_loss.min(junior_cap))?;
+            .map(|cap| cap.saturating_sub(transition.protocol_written_off));
+        self.absorb_funded_credit_loss(debt_asset, pool_loss, junior_cap)?;
 
         // A socialized loss changes the reserve point, not the sticky center
         // or concentration policy. Reconstruct the unique positive concentrated
