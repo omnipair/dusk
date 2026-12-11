@@ -608,12 +608,12 @@ fn cmp_publish_fee(
     m: &mut Market,
     side: MarketAsset,
     fee: u64,
-    _slot: u64,
+    slot: u64,
     e: HlpYieldEligibility,
 ) -> Result<()> {
     m.record_liquidation_fee(side, fee, ProtocolAuctionSplit::default())?;
-    m.checkpoint_hlp_yield_from_srlp_shares(MarketAsset::Base, e.base_hlp_srlp_shares)?;
-    m.checkpoint_hlp_yield_from_srlp_shares(MarketAsset::Quote, e.quote_hlp_srlp_shares)?;
+    m.checkpoint_hlp_yield_from_srlp_shares(MarketAsset::Base, e.base_hlp_srlp_shares, slot)?;
+    m.checkpoint_hlp_yield_from_srlp_shares(MarketAsset::Quote, e.quote_hlp_srlp_shares, slot)?;
     Ok(())
 }
 

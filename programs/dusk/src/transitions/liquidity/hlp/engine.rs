@@ -2634,13 +2634,15 @@ pub(crate) fn checkpoint_hlp_yield_from_srlp(market: &mut Market, target_asset: 
         MarketAsset::Base => market.base_hlp_vault.srlp_shares,
         MarketAsset::Quote => market.quote_hlp_vault.srlp_shares,
     };
-    checkpoint_hlp_yield_from_srlp_shares(market, target_asset, srlp_shares)
+    let slot = market.current_risk_slot();
+    checkpoint_hlp_yield_from_srlp_shares(market, target_asset, srlp_shares, slot)
 }
 
 pub(crate) fn checkpoint_hlp_yield_from_srlp_shares(
     market: &mut Market,
     target_asset: MarketAsset,
     eligible_srlp_shares: u64,
+    slot: u64,
 ) -> Result<()> {
     market.base_side.carry_forward_swap_fees()?;
     market.quote_side.carry_forward_swap_fees()?;
@@ -2649,12 +2651,16 @@ pub(crate) fn checkpoint_hlp_yield_from_srlp_shares(
         market.quote_side.fees.swap_fee_growth_index_q64,
     ];
     match target_asset {
-        MarketAsset::Base => market
-            .base_hlp_vault
-            .checkpoint_yield_from_srlp_shares(indexes, eligible_srlp_shares),
-        MarketAsset::Quote => market
-            .quote_hlp_vault
-            .checkpoint_yield_from_srlp_shares(indexes, eligible_srlp_shares),
+        MarketAsset::Base => {
+            market
+                .base_hlp_vault
+                .checkpoint_yield_from_srlp_shares(indexes, eligible_srlp_shares, slot)
+        }
+        MarketAsset::Quote => {
+            market
+                .quote_hlp_vault
+                .checkpoint_yield_from_srlp_shares(indexes, eligible_srlp_shares, slot)
+        }
     }
 }
 

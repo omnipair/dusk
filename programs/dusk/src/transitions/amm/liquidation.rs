@@ -7,7 +7,7 @@ use crate::{
         flash_liquidation::LiquidationReads,
         lending::collateral_curve_base_price_nad,
         liquidity::{prepare_concentrated_hlp_transition_at_current_state, IntegratedCurveState, SwapCashPolicy},
-        AmmSwapQuote, HlpRebalanceReceipt, HlpYieldEligibility,
+        AmmSwapQuote, HlpRebalanceReceipt,
     },
 };
 use anchor_lang::prelude::*;
@@ -113,11 +113,7 @@ impl SwapRequest {
         market.advance_one_amm_controller_target(self.current_slot)?;
         reads.market_changed();
         let quote = self.quote_ema_liquidation(market, scratch, reads)?;
-        let eligibility = HlpYieldEligibility {
-            srlp_supply: market.yield_eligible_srlp_supply()?,
-            base_hlp_srlp_shares: market.base_hlp_vault.srlp_shares,
-            quote_hlp_srlp_shares: market.quote_hlp_vault.srlp_shares,
-        };
+        let (eligibility, _) = market.swap_fee_eligibility(self.current_slot)?;
         Ok(Box::new(PreparedSwap {
             quoted_slot: self.current_slot,
             quote,

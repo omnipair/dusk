@@ -232,13 +232,18 @@ impl PreparedSwap {
         market.base_side.assert_share_backing()?;
         market.quote_side.assert_share_backing()?;
         market.side(fee_asset).fees.assert_backed()?;
-        // The fee index belongs to the shares held at the start of this swap.
-        // Settle that interval before the hLP transition replaces ownership.
-        market
-            .checkpoint_hlp_yield_from_srlp_shares(MarketAsset::Base, self.interest_eligibility.base_hlp_srlp_shares)?;
+        // The fee index belongs to the shares held at the start of this swap,
+        // each vault's counted as `swap_fee_eligibility` set them. Settle
+        // that interval before the hLP transition replaces ownership.
+        market.checkpoint_hlp_yield_from_srlp_shares(
+            MarketAsset::Base,
+            self.interest_eligibility.base_hlp_srlp_shares,
+            current_slot,
+        )?;
         market.checkpoint_hlp_yield_from_srlp_shares(
             MarketAsset::Quote,
             self.interest_eligibility.quote_hlp_srlp_shares,
+            current_slot,
         )?;
         let debt_asset = quote.asset_in.opposite();
         consume_hlp_tracking_unrealized_interest(
@@ -410,11 +415,7 @@ impl SwapRequest {
             market.base_side.fees.ledger.deficit == 0 && market.quote_side.fees.ledger.deficit == 0,
             ErrorCode::InsufficientLiquidity
         );
-        let interest_eligibility = HlpYieldEligibility {
-            srlp_supply: market.yield_eligible_srlp_supply()?,
-            base_hlp_srlp_shares: market.base_hlp_vault.srlp_shares,
-            quote_hlp_srlp_shares: market.quote_hlp_vault.srlp_shares,
-        };
+        let (interest_eligibility, fee_left_out_srlp) = market.swap_fee_eligibility(self.current_slot)?;
         if market.base_side.reserves.live_reserve > 0 && market.quote_side.reserves.live_reserve > 0 {
             market.prepare_amm_for_swap(self.current_slot)?;
         }
@@ -523,7 +524,10 @@ impl SwapRequest {
                 target_asset: MarketAsset::Quote,
                 ..HlpRebalanceReceipt::default()
             },
-            fee_eligible_srlp_supply: market.yield_eligible_srlp_supply()?,
+            fee_eligible_srlp_supply: market
+                .yield_eligible_srlp_supply()?
+                .checked_sub(fee_left_out_srlp)
+                .ok_or(ErrorCode::SupplyUnderflow)?,
             interest_eligibility,
             cash_policy,
             post_fee_curve_cache,

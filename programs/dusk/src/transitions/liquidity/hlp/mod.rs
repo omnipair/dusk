@@ -151,10 +151,16 @@ impl HlpVault {
 
     /// Pass the srLP swap-fee growth of vault-held shares through to hLP
     /// holders. Interest reaches hLP holders directly at accrual.
+    ///
+    /// Fees the vault earns in a slot reach holders at its first checkpoint
+    /// in a later slot, over the receipts held then. Every receipt mint or
+    /// burn checkpoints first, so receipts minted and burned within one slot
+    /// share none of the fees earned in it (Nemesis R4-AMM-01).
     pub fn checkpoint_yield_from_srlp_shares(
         &mut self,
         swap_fee_growth_indexes_q64: [u128; 2],
         eligible_srlp_shares: u64,
+        slot: u64,
     ) -> Result<()> {
         let (base_swap_fee_amount, base_swap_fee_remainder_q64) = accrue_fee_liability_with_remainder(
             eligible_srlp_shares,
@@ -168,25 +174,50 @@ impl HlpVault {
             self.quote_swap_fee_checkpoint_q64,
             self.quote_swap_fee_remainder_q64,
         )?;
+        // Within a slot, new fees only wait. The first checkpoint of a new
+        // slot publishes everything waiting, before any receipt changes.
+        let new_slot = slot != self.fee_slot;
+        let publish_supply = if new_slot { self.hlp_supply } else { 0 };
         credit_hlp_growth(
-            self.hlp_supply,
+            publish_supply,
             &mut self.unallocated_base_swap_fee_amount,
             &mut self.base_swap_fee_growth_index_q64,
             &mut self.base_swap_fee_growth_remainder_scaled,
             base_swap_fee_amount,
         )?;
         credit_hlp_growth(
-            self.hlp_supply,
+            publish_supply,
             &mut self.unallocated_quote_swap_fee_amount,
             &mut self.quote_swap_fee_growth_index_q64,
             &mut self.quote_swap_fee_growth_remainder_scaled,
             quote_swap_fee_amount,
         )?;
+        self.fee_slot_supply = if new_slot {
+            self.hlp_supply
+        } else {
+            self.fee_slot_supply.min(self.hlp_supply)
+        };
+        self.fee_slot = slot;
         self.base_swap_fee_checkpoint_q64 = swap_fee_growth_indexes_q64[0];
         self.quote_swap_fee_checkpoint_q64 = swap_fee_growth_indexes_q64[1];
         self.base_swap_fee_remainder_q64 = base_swap_fee_remainder_q64;
         self.quote_swap_fee_remainder_q64 = quote_swap_fee_remainder_q64;
         Ok(())
+    }
+
+    /// Vault srLP that earns swap fees in `slot`: only as much as backs the
+    /// lowest receipt supply its checkpoints saw in the slot. The rest of
+    /// its share goes to ordinary srLP (Nemesis R4-AMM-01).
+    pub(crate) fn fee_srlp_shares(&self, slot: u64) -> Result<u64> {
+        if slot != self.fee_slot || self.hlp_supply <= self.fee_slot_supply {
+            return Ok(self.srlp_shares);
+        }
+        u64::try_from(mul_div_u128(
+            u128::from(self.srlp_shares),
+            u128::from(self.fee_slot_supply),
+            u128::from(self.hlp_supply),
+        )?)
+        .map_err(|_| ErrorCode::SupplyOverflow.into())
     }
 
     pub fn yield_growth_indexes(&self, revenue_asset: MarketAsset) -> (u128, u128) {
@@ -308,6 +339,22 @@ impl Market {
         // swap rounded to zero keeps it until its holders exit.
         require!(vault.terminal_settled, ErrorCode::HlpSettlementUnavailable);
         require!(vault.flash_collateral_debit == 0, ErrorCode::LiquidationSessionActive);
+        // Swap fees still waiting for a later slot go to this cohort's
+        // holders before it retires (Nemesis R4-AMM-01).
+        credit_hlp_growth(
+            vault.hlp_supply,
+            &mut vault.unallocated_base_swap_fee_amount,
+            &mut vault.base_swap_fee_growth_index_q64,
+            &mut vault.base_swap_fee_growth_remainder_scaled,
+            0,
+        )?;
+        credit_hlp_growth(
+            vault.hlp_supply,
+            &mut vault.unallocated_quote_swap_fee_amount,
+            &mut vault.quote_swap_fee_growth_index_q64,
+            &mut vault.quote_swap_fee_growth_remainder_scaled,
+            0,
+        )?;
         Ok(core::mem::replace(
             vault,
             HlpVault {
@@ -362,8 +409,27 @@ impl Market {
         &mut self,
         target_asset: MarketAsset,
         eligible_srlp_shares: u64,
+        slot: u64,
     ) -> Result<()> {
-        checkpoint_hlp_yield_from_srlp_shares(self, target_asset, eligible_srlp_shares)
+        checkpoint_hlp_yield_from_srlp_shares(self, target_asset, eligible_srlp_shares, slot)
+    }
+
+    /// srLP ownership that earns a swap fee in `slot`, and the vault srLP it
+    /// leaves out. Ordinary srLP takes the left-out share, so receipts minted
+    /// within the slot dilute neither ordinary LPs nor earlier hLP holders.
+    pub(crate) fn swap_fee_eligibility(&self, slot: u64) -> Result<(HlpYieldEligibility, u64)> {
+        let base = self.base_hlp_vault.fee_srlp_shares(slot)?;
+        let quote = self.quote_hlp_vault.fee_srlp_shares(slot)?;
+        let left_out = (self.base_hlp_vault.srlp_shares - base) + (self.quote_hlp_vault.srlp_shares - quote);
+        let eligibility = HlpYieldEligibility {
+            srlp_supply: self
+                .yield_eligible_srlp_supply()?
+                .checked_sub(left_out)
+                .ok_or(ErrorCode::SupplyUnderflow)?,
+            base_hlp_srlp_shares: base,
+            quote_hlp_srlp_shares: quote,
+        };
+        Ok((eligibility, left_out))
     }
 }
 

@@ -172,6 +172,8 @@ fn virtual_hlp_context_checkpoints_pending_yield_before_transfer() {
     market.base_side.fees.unallocated_swap_fee_liability = 100;
     market.base_hlp_vault.srlp_shares = 100;
     market.base_hlp_vault.hlp_supply = 100;
+    // The fee was earned in a slot before the transfer.
+    market.last_update_slot = 1;
 
     let base_contexts = current_yield_contexts(&mut market, base_hlp_mint).unwrap().unwrap();
     assert_eq!(

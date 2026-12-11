@@ -4252,6 +4252,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     // remains the yield recipient and harvests on the PDA's behalf, which is
     // the whole reason the caller and the owner are separate accounts.
     await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
+    svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
     const orderBeforeHarvest = Buffer.from(svm.getAccount(order)!.data);
     const ownerBalanceBeforeHarvest = (await getAccount(connection as any, fixture.ownerBaseAccount, undefined, assetProgram)).amount;
 
@@ -4315,6 +4316,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
 
     // Leave additional yield to exercise the delegate's harvest CPI on settle.
     await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 90_000, 1);
+    svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
 
     const cancelHookAccounts = buildLpTransferHookAccountMetas({
       lpMint: fixture.baseHlpMint,
@@ -8299,6 +8301,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         fixture.market, payer.publicKey, lpMint, fixture.baseMint, tokenKind
       )[0];
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
 
       const buildClaim = async (recipientAssetAccount: PublicKey, caller: Keypair) => {
         // Repeated claims must exercise current permissions, not replay rejection.

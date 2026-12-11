@@ -592,6 +592,10 @@ fn frozen_hlp_cohort_keeps_earning_swap_fees() {
         .record_swap_fee_allocation(1_000_000, 0, 0, 0, 0, Default::default(), supply)
         .unwrap();
     market.checkpoint_hlp_yield_from_srlp(MarketAsset::Base).unwrap();
+    // The fee waits for the vault's next slot (Nemesis R4-AMM-01).
+    assert_eq!(market.base_hlp_vault.base_swap_fee_growth_index_q64, before);
+    market.last_update_slot += 1;
+    market.checkpoint_hlp_yield_from_srlp(MarketAsset::Base).unwrap();
     assert!(market.base_hlp_vault.base_swap_fee_growth_index_q64 > before);
 }
 

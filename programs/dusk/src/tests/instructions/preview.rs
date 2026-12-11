@@ -702,6 +702,68 @@ fn stressed_hlp_recovery_improves_the_matching_swap_and_restores_the_hedge() {
     assert_eq!(ordinary_srlp_shares_after, ordinary_srlp_shares_before);
 }
 
+/// Nemesis R4-AMM-01: hLP receipts minted before a swap and burned after it,
+/// in one slot, earn none of its fee. Ordinary srLP earns as if they were
+/// never minted, and the earlier holders are paid in the next slot.
+#[test]
+fn same_slot_hlp_entry_and_exit_earn_no_swap_fee() {
+    let slot = 5;
+    let swap = |market: &mut Market| {
+        let mut prepared = SwapRequest {
+            current_slot: slot,
+            current_unix_timestamp: 0,
+            asset_in: MarketAsset::Base,
+            reserve_credit: 35_000,
+            protocol_fee_bps: 2_500,
+        }
+        .prepare(market)
+        .unwrap();
+        let fee_eligible = prepared.fee_eligible_srlp_supply;
+        let split = crate::state::ProtocolAuctionSplit {
+            fee_auction_bps: 6_000,
+            buyback_auction_bps: 4_000,
+        };
+        prepared.finalize_state(market, slot, 2_500, split).unwrap();
+        fee_eligible
+    };
+    let holder_index = |market: &Market| {
+        (
+            market.base_hlp_vault.base_swap_fee_growth_index_q64,
+            market.base_hlp_vault.quote_swap_fee_growth_index_q64,
+        )
+    };
+    let mut honest = active_reconfigured_concentrated_preview_market();
+    honest.last_update_slot = slot;
+    honest.checkpoint_hlp_vaults().unwrap();
+    let mut jit = honest.clone();
+    let holders = honest.base_hlp_vault.hlp_supply;
+    let index_before = holder_index(&honest);
+
+    let honest_eligible = swap(&mut honest);
+    let honest_growth = honest.base_side.fees.swap_fee_growth_index_q64;
+
+    // Ten times the vault's receipts enter, the swap trades, they exit.
+    let entry = jit.deposit_single_sided(MarketAsset::Base, 1_000_000, 1).unwrap();
+    assert!(entry.hlp_amount >= 10 * holders);
+    let (_, left_out) = jit.swap_fee_eligibility(slot).unwrap();
+    assert!(left_out > 0);
+    assert_eq!(swap(&mut jit), honest_eligible);
+    jit.withdraw_single_sided(MarketAsset::Base, entry.hlp_amount).unwrap();
+    assert_eq!(jit.base_hlp_vault.hlp_supply, holders);
+    // The entrant's receipts were held while the holder index stood still,
+    // and ordinary srLP earned exactly what it earns without them.
+    assert_eq!(holder_index(&jit), index_before);
+    assert_eq!(jit.base_side.fees.swap_fee_growth_index_q64, honest_growth);
+
+    // Next slot: the earlier holders receive the whole fee in both runs.
+    for market in [&mut honest, &mut jit] {
+        market.last_update_slot = slot + 1;
+        market.checkpoint_hlp_vaults().unwrap();
+        assert!(holder_index(market) > index_before);
+    }
+    assert_eq!(holder_index(&jit), holder_index(&honest));
+}
+
 #[test]
 fn concentrated_spot_reconstructs_both_hlps_without_solver_cells() {
     let mut market = active_reconfigured_concentrated_preview_market();
@@ -741,6 +803,8 @@ fn concentrated_spot_reconstructs_both_hlps_without_solver_cells() {
                     market.quote_side.fees.swap_fee_growth_index_q64,
                 ],
                 old_vault.srlp_shares,
+                // The swap's slot: its first activity there pays the fee at once.
+                1,
             )
             .unwrap();
         assert!(
