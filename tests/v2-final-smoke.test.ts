@@ -264,7 +264,6 @@ function marketConfig() {
     curveDepthEmaHalfLifeMs: new BN(60_000),
     maxDailyBorrowBps: 2_000,
     globalHealthContributionCapBps: 15_000,
-    borrowMarketHealthFloorBps: 11_000,
     amm: {
       peakAmplificationNad: new BN("1000000000"),
       coreHalfWidthBps: 0,

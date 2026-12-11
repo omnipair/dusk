@@ -98,12 +98,12 @@ Critical or High finding. Resolved:
 | ID | Severity | Resolution |
 | --- | --- | --- |
 | R2-LEND-01 | Medium | Health contributions record their value at the symmetric EMA, so a third-party write at a same-slot pushed price cannot depress a record. |
-| R2-LEND-02 | Low | The read-time contribution cap uses the same symmetric EMA, so a same-slot push cannot raise the counted collateral new borrowing is judged on. (The withdrawal floor it also protected was removed; N5-LEND-01.) |
+| R2-LEND-02 | Low | The read-time contribution cap uses the same symmetric EMA, so a same-slot push cannot raise the counted collateral new borrowers' terms are priced on. (The withdrawal floor and the borrow floor it also protected were removed; N5-LEND-01 and 2026-12-11.) |
 | R2-LEND-03 | Low | Capacity previews in a wiped market quote no new credit and no withdrawal for a position that owes either asset, as execution enforces. |
-| R2-LEND-04 | Low | The hLP deposit-capacity preview reports `NoFundingCapacity` while market health is under the floor. |
+| R2-LEND-04 | Low | The hLP deposit-capacity preview reports `NoFundingCapacity` while market health is under the floor. Superseded: the market health floor was removed (2026-12-11). |
 | R2-LEND-05 | Info | Documented: preview and event health amounts exclude the transfer-fee haircut admission applies. |
 | R2-AMM-03 | Info | Documented: against a leader holding consecutive slots, the AMM-02 rule relies on dynamic fees. |
-| R2-AMM-04 | Info | With a mutable-fee mint, only instructions that bind the live mint fees attempt a ramp step; others skip without spending the slot. |
+| R2-AMM-04 | Info | With a mutable-fee mint, only instructions that bind the live mint fees attempt a ramp step; others skip without spending the slot. Superseded: ramp steps no longer check market health, so no mint fees are bound (2026-12-11). |
 | R2-AMM-05 | Info | A decided slot no longer clears an older pending controller target. |
 | R2-REV-03 | Info | REV-04 text corrected: the interest setting is an additive borrow-rate markup, not a cut to junior interest. |
 | R2-REV-04 | Info | At a zero staking share, settlement accepts any accepted-mint account as the staking payment account. |
@@ -135,7 +135,7 @@ one High and one Medium. Resolved:
 | R3-AMM-02 | Low | Accepted with the user and documented: in hLP-dominated pools, unpaid funding above cash pauses swaps and full hLP exits until liquidity is added or the vault is frozen; no funds are lost. |
 | R3-LEND-02 | Low | Decided with the user: `borrow` records the crowding its CF was issued at; a withdrawal re-issues the CF at no more than that crowding and never above the stored CF, so later debt and LP exits can lower a withdrawal's CF only by raising crowding back toward the recorded level (NM-001); the collateral is still valued at the admission depth (R4-LEND-02). |
 | R3-LEV-03 | Info | The R2-LEV-02 bound is corrected to below 5%. |
-| R3-LEND-03 | Info | The hLP deposit-capacity preview judges health after the mints' transfer-fee haircuts. |
+| R3-LEND-03 | Info | The hLP deposit-capacity preview judges health after the mints' transfer-fee haircuts. Superseded: the market health floor was removed (2026-12-11). |
 | R3-LEND-04 | Info | Effective external debt beyond the pessimistic tail curve quotes no capacity instead of a curve error. |
 | R3-LEND-05 | Info | The new-position borrow preview reports the share-rounded debt the borrow records. |
 | R3-REV-04 | Info | Stale referral, protocol-share and backstop-constant docs corrected. |
@@ -221,6 +221,19 @@ every trade-off this file and AGENTS.md record as accepted. Resolved:
 
 Awaiting a decision with the user: N5-REV-01 (a junior generation impaired by
 repeated losses can be neither refilled nor archived, DUSK-097).
+
+### Market health floor removed (2026-12-11)
+
+Decided with the user: no action is gated on market health. The floor
+(`borrow_market_health_floor_bps`, 110% by default) no longer gates borrowing,
+hLP deposits, operator parameter changes, interest-share increases or
+concentration ramp steps, and the setting is gone. Market-wide risk is priced
+by crowding, the borrow rate and junior instead (`programs/dusk/README.md`,
+"Market health is priced, not gated"). The removal deletes code only: the
+floor checks, the ramp's stored fee haircuts and live-fee binding, and the two
+mint accounts operator execution read for them. Market health remains as a
+reported indicator and as the crowding input to new borrowers' terms.
+R2-LEND-04, R2-AMM-04 and R3-LEND-03 no longer apply.
 
 ## Validation
 

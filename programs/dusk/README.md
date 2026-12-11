@@ -105,7 +105,7 @@ while a holder who requested to leave in time still cannot convert; junior
 trusts governance here as under REV-04 (accepted, Nemesis R2-REV-06). Only one bundle is
 current; replacement restarts the complete notice, and permissionless execution
 checks the immutable intent, operator epoch, parameter-family revisions,
-execution window, market health, and public borrowing utilization below 80% on both sides.
+execution window, and public borrowing utilization below 80% on both sides.
 
 Typed updates cover fees, concentration, interest-controller dynamics,
 price/depth EMA half-lives, daily borrow limits, adaptive centering, and junior
@@ -300,9 +300,21 @@ LP can exit in full. The swap account layout still counts its receipts.
 
 Public borrowing on each side draws on a 24-hour leaky bucket sized by `max_daily_borrow_bps`. Principal repaid through the public repay path frees capacity again, so borrowing and repaying in the same slot cannot exhaust the limit for other borrowers. Internal hLP funding and isolated leverage do not use the bucket.
 
-Withdrawing collateral from a position with debt is limited by the position alone: the liquidation CF re-issued for the collateral that remains (below). Market health does not gate it, so a withdrawal may take market health under `borrow_market_health_floor_bps`; while it is under, new borrowing and hLP deposits pause until health recovers. Positions without debt withdraw freely. This was decided with the user on 2026-12-10 (Nemesis N5-LEND-01). The floor-crossing rule it replaces protected no funds, since each position's own CF already bounds its withdrawal, and every fix to it opened another way around it (Nemesis LEND-02, R3-LEND-01, N5-LEND-01, N5-LEND-02). The cost: the re-issue judges crowding no worse than when the CF was issued (Nemesis R3-LEND-02), so in a market that has since become more crowded, withdrawals can lower total cover further than today's crowding alone would allow. The LPs carry that, junior first. This is a design assumption, not a vulnerability; do not report it. In a wiped market, risk is frozen at its last observation, so a position that owes either asset cannot withdraw any collateral, even collateral that backs none of its debt; it repays first, which a wiped market still allows (Nemesis LEND-03).
+Withdrawing collateral from a position with debt is limited by the position alone: the liquidation CF re-issued for the collateral that remains (below). Market health does not gate it (see "Market health is priced, not gated"), so a withdrawal may lower market health. Positions without debt withdraw freely. This was decided with the user on 2026-12-10 (Nemesis N5-LEND-01). The floor-crossing rule it replaced protected no funds, since each position's own CF already bounds its withdrawal, and every fix to it opened another way around it (Nemesis LEND-02, R3-LEND-01, N5-LEND-01, N5-LEND-02). The cost: the re-issue judges crowding no worse than when the CF was issued (Nemesis R3-LEND-02), so in a market that has since become more crowded, withdrawals can lower total cover further than today's crowding alone would allow. The LPs carry that, junior first. This is a design assumption, not a vulnerability; do not report it. In a wiped market, risk is frozen at its last observation, so a position that owes either asset cannot withdraw any collateral, even collateral that backs none of its debt; it repays first, which a wiped market still allows (Nemesis LEND-03).
 
 Each borrow position stores a liquidation CF per debt asset. It is size-aware: it grows with the position's own collateral and shrinks as other borrowers' debt crowds the pessimistic curve. `borrow` issues it at the market's current crowding and records that crowding with it. `withdraw_collateral` re-issues it for the collateral that remains at no more crowding than was recorded, and never above the stored CF (Nemesis R3-LEND-02). Other borrowers' debt and LP exits can raise the crowding a withdrawal is judged at, up to the recorded level and no further, and so lower the re-issued CF while the market's crowding is below that level; an owner whose `min_liquidation_cf_bps` equals the stored CF can then see the withdrawal revert. They never change the stored CF of a position that does not withdraw. This is the R3-LEND-02 design, not a vulnerability; do not report it (Nemesis NM-001). The remaining collateral is still valued at the admission depth, so an LP exit that lowers that depth can still lower, or stop, what a withdrawal may take (Nemesis R4-LEND-02); the owner bounds the re-issue with `min_liquidation_cf_bps`. `deposit_collateral`, `repay` and every third-party action leave it unchanged. Collateral deposited, borrowed against and withdrawn again therefore cannot leave a higher CF behind (DUSK-026). A partial liquidation keeps the stored CF, since the position is already past its liquidation line and pays the liquidation fee; a full liquidation clears it.
+
+## Market health is priced, not gated
+
+Decided with the user on 2026-12-11. No action is gated on market health: borrowing, hLP deposits, collateral withdrawals, LP exits, operator parameter changes and concentration ramp steps proceed at any market health, and there is no market health floor. Borrowing is limited by reserve cash, the borrower's own CF and the daily borrow bucket, and refused in a wiped or reduce-only market. This is a design assumption, not a vulnerability; do not report it. The floor this replaced (110% by default) gated borrowing, hLP deposits, operator changes and ramp steps. Findings about it close with it (Nemesis LEND-02, R2-LEND-04, R2-AMM-04, R3-LEND-01, R3-LEND-03, N5-LEND-01, N5-LEND-02).
+
+Market-wide risk is priced instead:
+
+- Crowding: a new borrower's CF is priced as if all existing debt were liquidated first through the pessimistic tail curve, so each new loan pays for the depth earlier loans use. Where other borrowers' debt reaches the curve's debt reserve, the terms quote no capacity (Nemesis R3-LEND-04).
+- Interest: the borrow rate rises with utilization (`docs/BORROW_RATE_CONTROLLER.md`).
+- Junior: junior absorbs losses before senior, and its income share pays it for that.
+
+The cost: price moves, interest growth, LP exits, collateral withdrawals and concentration steps can take market health under 100% with no action refused. The LPs who stay carry that, junior first.
 
 ## LP exits and market health
 
@@ -347,32 +359,32 @@ and closes the interval before it at the old markup (Nemesis R2-REV-03).
 path accrue at the cached markup without adopting the new one (Nemesis
 N5-REV-03).
 
-Market health is, per debt side, the pessimistic liquidation value of all borrower collateral divided by that side's debt. Borrowing and hLP deposits, which add debt, need health at or above `borrow_market_health_floor_bps`. Collateral withdrawals are not gated on market health; each is limited by its own position's CF (see "Borrowing Limits", Nemesis N5-LEND-01). The read-time contribution cap uses the symmetric EMA, so a same-slot sale cannot raise the counted collateral new borrowing is judged on (Nemesis R2-LEND-02).
+Market health is, per debt side, the pessimistic liquidation value of all borrower collateral divided by that side's debt. It gates nothing (see "Market health is priced, not gated"). It prices new debt: collateral counted beyond what the curve needs to repay existing debt lightens the crowding a new borrower is charged for. The read-time contribution cap uses the symmetric EMA, so a same-slot sale cannot raise the counted collateral new borrowers' terms are priced on (Nemesis R2-LEND-02).
 
 Each position counts collateral worth at most `global_health_contribution_cap_bps` (150% by default) of its debt, priced at the symmetric EMA when the position was last written. The position records the collateral it counts and that collateral's value in the debt token. A side counts the least of three amounts: the collateral its positions recorded; the collateral their recorded value buys at today's symmetric EMA; and the cap applied to today's total debt. After the collateral appreciates, a position capped at a lower price is worth only its cap. Other positions' unused room under their caps cannot absorb the excess (DUSK-027). The costs:
 
-- After a rise, a position recorded under its cap counts at its old value until it is next written: borrow, repay, collateral deposit or withdrawal, or liquidation. This only makes new debt stricter.
+- After a rise, a position recorded under its cap counts at its old value until it is next written: borrow, repay, collateral deposit or withdrawal, or liquidation. This only prices new debt higher.
 - If positions were written at prices both above and below today's, the side can count up to the cap on today's total debt, as it did before the recorded value existed, but never more.
 - Rounding can count at most one collateral atom per position more than rewriting every position would.
 
 LP exits are not gated on market health. `remove_liquidity` and `withdraw_single_sided`, including keeper-executed protection and hLP orders that redeem through them, are bounded only by reserve cash, slippage, and the hLP settlement checks. This is a product decision (DUSK-006):
 
-- Exits return the LPs' own capital. A health gate let any trader (a same-slot price round trip), any borrower, or a wiped side's frozen debt block every exit, and a rule that only blocks crossing the floor can be sidestepped for two swap fees, so it mostly stopped honest exits.
+- Exits return the LPs' own capital. A health gate let any trader (a same-slot price round trip), any borrower, or a wiped side's frozen debt block every exit, and a rule that only blocks crossing a health floor can be sidestepped for two swap fees, so it mostly stopped honest exits.
 - Borrowers may withdraw collateral at any market health, limited by their own positions. LPs are not held to a stricter rule than the positions that create the risk.
 
 The risk is priced and carried, not removed:
 
-- An exit removes curve depth, which lowers liquidation value and so market health, possibly under the floor or under 100%.
+- An exit removes curve depth, which lowers liquidation value and so market health, possibly under 100%.
 - The LPs who stay carry the larger bad-debt exposure, junior first. Junior capital absorbs losses before senior and waits out its exit notice, while senior srLP can leave at once; junior's income share is the price of holding that position.
 - Cash leaving raises utilization; above the controller's band the borrow APR rises (`docs/BORROW_RATE_CONTROLLER.md`), paying those who stay more and pushing borrowers to repay.
-- Under the floor no new debt enters: `borrow` and hLP deposits refuse until health recovers. Liquidation is unaffected.
-- New debt is underwritten on a one-way admission depth (`Risk::admission_curve_depth_nad`). It falls at once when depth leaves and recovers toward observed depth with the longer of the depth EMA's half-life and one hour (`ADMISSION_DEPTH_MIN_RECOVERY_HALF_LIFE_MS`). Liquidity added and removed around a borrow or collateral withdrawal in one transaction does not raise the depth that operation sees. Liquidity held for a few minutes buys back only a few percent of the gap (about 4.5% after four minutes). Depth that stays for hours is real liquidity, and its later exit is the LP-exit risk this section describes. Without it, removing the exit gate would let a borrower restore an exiting LP's depth for one transaction and borrow against it (audit F1); recovering at the one-minute depth EMA instead would let liquidity held for one minute restore most of that capacity (re-audit M-1). The cost: a large LP's remove-and-re-add lowers borrowing capacity for about an hour, and new LP depth takes about an hour to count toward borrowing. Both only make new debt stricter.
+- New debt is priced on the depth that remains: the crowding charge rises, so new borrowers get smaller CFs. Liquidation is unaffected.
+- New debt is underwritten on a one-way admission depth (`Risk::admission_curve_depth_nad`). It falls at once when depth leaves and recovers toward observed depth with the longer of the depth EMA's half-life and one hour (`ADMISSION_DEPTH_MIN_RECOVERY_HALF_LIFE_MS`). Liquidity added and removed around a borrow or collateral withdrawal in one transaction does not raise the depth that operation sees. Liquidity held for a few minutes buys back only a few percent of the gap (about 4.5% after four minutes). Depth that stays for hours is real liquidity, and its later exit is the LP-exit risk this section describes. Without it, removing the exit gate would let a borrower restore an exiting LP's depth for one transaction and borrow against it (audit F1); recovering at the one-minute depth EMA instead would let liquidity held for one minute restore most of that capacity (re-audit M-1). The cost: a large LP's remove-and-re-add lowers borrowing capacity for about an hour, and new LP depth takes about an hour to count toward borrowing. Both only price new debt higher.
 - `remove_liquidity` emits `MarketHealthUpdated`, so monitors see the health an exit leaves behind.
-- `MarketHealthUpdated`, `preview_market`'s `health` and its `required_*` and `counted_*` amounts value collateral before any Token-2022 transfer-fee haircut. Borrow admission and hLP deposits apply that haircut, so for a fee-bearing mint they read health lower than these fields show (Nemesis R2-LEND-05).
+- `MarketHealthUpdated`, `preview_market`'s `health` and its `required_*` and `counted_*` amounts value collateral before any Token-2022 transfer-fee haircut. New borrowers' terms apply that haircut, so for a fee-bearing mint they are priced on lower health than these fields show (Nemesis R2-LEND-05).
 
 After the `MIN_LIQUIDITY` reset, risk restarts with no observation, so the first deposit's depth is admitted at once, without the admission depth's one-hour recovery (Nemesis LEND-04). Accepted: no earlier depth exists to protect, and the pool then holds only that deposit and the minimum liquidity.
 
-In a wiped market the wiped side's remaining debt reads zero health under any admitted floor; srLP exits still pay the healthy asset's principal and zero of the wiped one's (`docs/LP_INTEREST_ACCOUNTING.md`). On an oracle market `remove_liquidity` still binds a live oracle; that dependency is tracked with the wiped-market terminal close (DUSK-024).
+In a wiped market the wiped side's remaining debt reads zero health; srLP exits still pay the healthy asset's principal and zero of the wiped one's (`docs/LP_INTEREST_ACCOUNTING.md`). On an oracle market `remove_liquidity` still binds a live oracle; that dependency is tracked with the wiped-market terminal close (DUSK-024).
 
 ## Isolated Leverage
 
@@ -582,7 +594,7 @@ different.
 - Leverage collateral vault balances are matched by open leverage position collateral accounting.
 - Delegated close must validate both the delegate's close approval and settlement approval return data.
 - Individual borrower health uses all position collateral and the position's stored liquidation CF, issued for the collateral that remained at its last borrow or withdrawal.
-- LP exits are cash-gated, not health-gated; only actions that add debt require the market-health floor (see "LP exits and market health").
+- No action is gated on market health; LP exits are cash-gated (see "Market health is priced, not gated" and "LP exits and market health").
 - Global-health contributions are debt-capped underwriting signals and never prevent collateral withdrawal or change another position's stored terms.
 - Pessimistic risk depth uses the lowest of observed curve depth, its EMA and the one-way admission depth, which falls with depth at once and recovers with at least a one-hour half-life. Public borrowing uses only full-range CPMM tail liquidity. Borrowing and leverage liquidation eligibility use symmetric price EMA; internal emergency settlement uses the EMA price and smoothed depth with the configured concentrated curve and full fees.
 - Referral binding never changes requested principal, debt, interest, health, or liquidation terms; accruals are carved only from realized protocol interest revenue.

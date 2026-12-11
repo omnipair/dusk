@@ -152,7 +152,6 @@ fn market_config(shape: Shape) -> MarketConfig {
         curve_depth_ema_half_life_ms: MIN_HALF_LIFE_MS,
         max_daily_borrow_bps: DEFAULT_DAILY_BORROW_BPS,
         global_health_contribution_cap_bps: 15_000,
-        borrow_market_health_floor_bps: BPS_DENOMINATOR,
         amm: AmmConfig {
             peak_amplification_nad: curve.peak_amplification_nad,
             core_half_width_bps: curve.core_half_width_bps,

@@ -882,7 +882,7 @@ fn frozen_hlp_reconstruction_cannot_fund_repeated_round_trips() {
             ema_half_life_ms: 60_000, directional_ema_half_life_ms: 60_000,
             curve_depth_ema_half_life_ms: 60_000,
             max_daily_borrow_bps: crate::state::DEFAULT_DAILY_BORROW_BPS,
-            global_health_contribution_cap_bps: 15_000, borrow_market_health_floor_bps: 11_000,
+            global_health_contribution_cap_bps: 15_000,
             amm: AmmConfig { peak_amplification_nad: amp * NAD,
                 core_half_width_bps: if amp > 1 { 1_000 } else { 0 },
                 fade_width_bps: if amp > 1 { 4_000 } else { 0 },

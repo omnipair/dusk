@@ -129,7 +129,6 @@ export interface MarketLaunchConfig {
   curveDepthEmaHalfLifeMs: bigint | number | string;
   maxDailyBorrowBps: number;
   globalHealthContributionCapBps: number;
-  borrowMarketHealthFloorBps: number;
   amm: Record<string, unknown>;
   irm: Record<string, unknown>;
   startTime: bigint | number | string;
@@ -155,7 +154,6 @@ export function defaultMarketLaunchConfig(
     curveDepthEmaHalfLifeMs: 60_000,
     maxDailyBorrowBps: 2_000,
     globalHealthContributionCapBps: 15_000,
-    borrowMarketHealthFloorBps: 11_000,
     amm: {
       peakAmplificationNad: 1_000_000_000,
       coreHalfWidthBps: 0,

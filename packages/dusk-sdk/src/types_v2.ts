@@ -4225,16 +4225,6 @@ export type Dusk = {
           "optional": true
         },
         {
-          "name": "baseMint",
-          "docs": [
-            "Both asset mints: parameter execution and an interest-share increase",
-            "check market health on collateral discounted by their transfer fees."
-          ]
-        },
-        {
-          "name": "quoteMint"
-        },
-        {
           "name": "eventAuthority",
           "pda": {
             "seeds": [
@@ -13697,10 +13687,6 @@ export type Dusk = {
             "type": "u64"
           },
           {
-            "name": "borrowMarketHealthFloorBps",
-            "type": "u16"
-          },
-          {
             "name": "globalHealthContributionCapBps",
             "type": "u16"
           },
@@ -14616,20 +14602,6 @@ export type Dusk = {
               "Successful or rejected steps are attempted at most once per slot."
             ],
             "type": "u64"
-          },
-          {
-            "name": "collateralFeeHaircutBps",
-            "docs": [
-              "Base and quote fee bounds for steps without mint accounts. A mutable",
-              "schedule uses 10,000 bps. An immutable schedule uses the greater of",
-              "its effective and announced fees at approval."
-            ],
-            "type": {
-              "array": [
-                "u16",
-                2
-              ]
-            }
           }
         ]
       }
@@ -19007,10 +18979,6 @@ export type Dusk = {
           },
           {
             "name": "globalHealthContributionCapBps",
-            "type": "u16"
-          },
-          {
-            "name": "borrowMarketHealthFloorBps",
             "type": "u16"
           },
           {

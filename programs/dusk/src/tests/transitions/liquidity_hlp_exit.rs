@@ -128,8 +128,7 @@ fn hlp_entry_then_exit_returns_at_most_the_deposit() {
 }
 
 /// DUSK-006: an hLP exit is cash-gated, not health-gated. With a quote
-/// borrower and the floor set just above the market's health, a base hLP
-/// holder still exits.
+/// borrower in the market, a base hLP holder exits.
 #[test]
 fn hlp_exit_is_not_gated_on_market_health() {
     let mut market = hlp_market(EXIT_PAIRS[1], 50_000_000.0, false);
@@ -148,12 +147,10 @@ fn hlp_exit_is_not_gated_on_market_health() {
         .unwrap();
     let health = market.market_health().unwrap().quote_debt_health_bps;
     assert!(health > 10_000, "{health}");
-    market.config.borrow_market_health_floor_bps = u16::try_from(health + 1).unwrap();
-    assert!(market.assert_market_health_with_fees(Default::default()).is_err());
 
     let exit = market
         .withdraw_single_sided(MarketAsset::Base, market.base_hlp_vault.hlp_supply / 2)
-        .expect("an hLP exit under the health floor");
+        .expect("an hLP exit with a borrower in the market");
     assert!(exit.target_amount_out > 0);
     market.assert_market_invariants().unwrap();
 }

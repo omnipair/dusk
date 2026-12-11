@@ -526,39 +526,6 @@ pub fn lending_market_admission_fees(
     })
 }
 
-pub(crate) fn bind_ramp_fee_haircuts<'info>(
-    market: &mut Market,
-    first: &InterfaceAccount<'info, Mint>,
-    second: &InterfaceAccount<'info, Mint>,
-    epoch: u64,
-) -> Result<()> {
-    if market.amm.concentration_ramp.active {
-        let (base, quote) = if first.key() == market.base_side.asset_mint {
-            (first, second)
-        } else {
-            (second, first)
-        };
-        let fees = lending_market_admission_fees(market, base, quote, epoch)?;
-        market.oracle.runtime.ramp_fee_haircuts = Some([fees.base.haircut_bps(), fees.quote.haircut_bps()]);
-    }
-    Ok(())
-}
-
-pub(crate) fn ramp_fallback_haircut(mint: &InterfaceAccount<Mint>, announced: u16) -> Result<u16> {
-    let info = mint.to_account_info();
-    if *info.owner == anchor_spl::token::ID {
-        return Ok(announced);
-    }
-    let data = info.try_borrow_data()?;
-    let state = StateWithExtensions::<spl_token_2022::state::Mint>::unpack(&data)?;
-    if let Ok(config) = state.get_extension::<TransferFeeConfig>() {
-        if Option::<Pubkey>::from(config.transfer_fee_config_authority).is_some() {
-            return Ok(10_000);
-        }
-    }
-    Ok(announced)
-}
-
 fn collateral_fee_schedule(
     mint_info: &AccountInfo,
     epoch: u64,

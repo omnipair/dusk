@@ -13,7 +13,6 @@ fn valid_config() -> MarketConfig {
         curve_depth_ema_half_life_ms: 60_000,
         max_daily_borrow_bps: 2_000,
         global_health_contribution_cap_bps: 15_000,
-        borrow_market_health_floor_bps: 11_000,
         amm: Default::default(),
         irm: IrmConfig::default(),
         start_time: 0,
@@ -129,10 +128,9 @@ fn irm_defaults_and_inclusive_bounds_validate() {
 }
 
 #[test]
-fn market_config_rejects_contribution_cap_below_health_floor() {
+fn market_config_rejects_contribution_cap_below_debt() {
     let mut config = valid_config();
-    config.global_health_contribution_cap_bps = 10_000;
-    config.borrow_market_health_floor_bps = 11_000;
+    config.global_health_contribution_cap_bps = 9_999;
 
     let err = config.validate().unwrap_err();
 

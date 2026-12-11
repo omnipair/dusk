@@ -434,7 +434,6 @@ pub struct BorrowCapacityPreview {
     pub max_debt_by_daily_limit: u64,
     pub max_debt: u64,
     pub max_borrow_amount: u64,
-    pub borrow_market_health_floor_bps: u16,
     pub global_health_contribution_cap_bps: u16,
     pub projected_borrow_amount: u64,
     pub projected_debt_amount: u64,
@@ -806,12 +805,6 @@ impl<'info> PreviewSwap<'info> {
         // the in-memory simulation. Reusing its already-deserialized storage
         // avoids allocating a second full Market solely for preview.
         let quote_market: &mut Market = &mut ctx.accounts.market;
-        crate::instructions::bind_ramp_fee_haircuts(
-            quote_market,
-            &ctx.accounts.asset_in_mint,
-            &ctx.accounts.asset_out_mint,
-            clock.epoch,
-        )?;
         let asset_in = quote_market.asset_for_mint(ctx.accounts.asset_in_mint.key())?;
         let asset_out = quote_market.asset_for_mint(ctx.accounts.asset_out_mint.key())?;
         require!(asset_out == asset_in.opposite(), ErrorCode::InvalidMint);
@@ -973,7 +966,6 @@ impl<'info> PreviewBorrowCapacity<'info> {
             max_debt_by_daily_limit: quote.max_debt_by_daily_limit,
             max_debt,
             max_borrow_amount: max_debt,
-            borrow_market_health_floor_bps: market.config.borrow_market_health_floor_bps,
             global_health_contribution_cap_bps: market.config.global_health_contribution_cap_bps,
             projected_borrow_amount: quote.projected_debt_amount,
             projected_debt_amount: quote.projected_debt,
@@ -1225,19 +1217,12 @@ impl<'info> PreviewHlpDepositCapacity<'info> {
         };
         validate_lp_mint(&accounts.target_hlp_mint, market_key, target_mint.decimals)?;
         let clock = Clock::get()?;
-        let fees = crate::instructions::lending_market_admission_fees(
-            &accounts.market,
-            &accounts.base_mint,
-            &accounts.quote_mint,
-            clock.epoch,
-        )?;
         let (mut status, mut funding_limit_net, min_first_deposit_net) = preview_hlp_funding_limit(
             &mut accounts.market,
             target,
             accounts.target_hlp_mint.supply,
             accounts.futarchy_authority.global_reduce_only,
             &clock,
-            fees,
         )?;
         let funding_limit_gross = if funding_limit_net == 0 {
             0
@@ -1304,7 +1289,6 @@ fn preview_hlp_funding_limit(
     live_supply: u64,
     global_reduce_only: bool,
     clock: &Clock,
-    fees: crate::transitions::LendingCollateralFees,
 ) -> Result<(HlpDepositStatus, u64, u64)> {
     market.assert_current_version()?;
     market.require_hlp_flash_idle(target)?;
@@ -1348,13 +1332,6 @@ fn preview_hlp_funding_limit(
         return Ok((status, 0, 0));
     }
     market.observe_current_risk(clock.slot)?;
-    // Entry must leave market health at the floor. A same-slot deposit
-    // cannot raise the admission depth, so a market already under the floor
-    // admits no deposit (Nemesis R2-LEND-04). Health is judged after the
-    // mints' transfer-fee haircuts, as entry judges it (Nemesis R3-LEND-03).
-    if market.assert_market_health_with_fees(fees).is_err() {
-        return Ok((HlpDepositStatus::NoFundingCapacity, 0, 0));
-    }
     // Entry borrows against LP principal. Paid funding and credited
     // interest sit in the live reserve outside it.
     let target_reserve = u128::from(market.curve_reserve(target)?);

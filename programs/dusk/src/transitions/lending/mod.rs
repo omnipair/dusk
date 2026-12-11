@@ -268,21 +268,13 @@ impl Market {
         self.market_health_from_risk(&self.risk)
     }
 
+    /// Reported market health: an indicator for keepers and the UI. No
+    /// action is gated on it.
     pub fn market_health_from_risk(&self, risk: &Risk) -> Result<MarketHealth> {
-        self.market_health_from_risk_with_fees(risk, LendingCollateralFees::default())
-    }
-
-    pub fn market_health_from_risk_with_fees(&self, risk: &Risk, fees: LendingCollateralFees) -> Result<MarketHealth> {
         let total_base_debt_nad = self.total_fixed_debt_nad(MarketAsset::Base)?;
         let total_quote_debt_nad = self.total_fixed_debt_nad(MarketAsset::Quote)?;
-        let quote_contribution = fee_discounted_contribution(
-            self.debt.global_health_contribution(MarketAsset::Base),
-            fees.quote.haircut_bps(),
-        )?;
-        let base_contribution = fee_discounted_contribution(
-            self.debt.global_health_contribution(MarketAsset::Quote),
-            fees.base.haircut_bps(),
-        )?;
+        let quote_contribution = self.debt.global_health_contribution(MarketAsset::Base);
+        let base_contribution = self.debt.global_health_contribution(MarketAsset::Quote);
         let base_debt = self.global_side_health(
             MarketAsset::Base,
             total_base_debt_nad,
@@ -818,28 +810,6 @@ impl Market {
         };
         if !self.is_position_liquidatable_with_credit(borrow_position, debt_asset, collateral_exit_credit)? {
             borrow_position.clear_liquidation_auction();
-        }
-        Ok(())
-    }
-
-    pub fn assert_market_health_with_fees(&self, fees: LendingCollateralFees) -> Result<()> {
-        self.assert_market_health_snapshot(&self.market_health_from_risk_with_fees(&self.risk, fees)?)
-    }
-
-    pub fn assert_market_health_snapshot(&self, health: &MarketHealth) -> Result<()> {
-        if self.debt.fixed_base_shares > 0 {
-            require_gte!(
-                health.base_debt_health_bps,
-                self.config.borrow_market_health_floor_bps as u64,
-                ErrorCode::InsufficientMarketHealth
-            );
-        }
-        if self.debt.fixed_quote_shares > 0 {
-            require_gte!(
-                health.quote_debt_health_bps,
-                self.config.borrow_market_health_floor_bps as u64,
-                ErrorCode::InsufficientMarketHealth
-            );
         }
         Ok(())
     }
@@ -1702,8 +1672,6 @@ impl Market {
             self.refresh_risk_at_slot(current_slot)?;
         }
         let risk = self.risk;
-        let current_health = self.market_health_from_risk_with_fees(&risk, fees)?;
-        self.assert_market_health_snapshot(&current_health)?;
         let PositionBorrowProjection {
             debt_shares,
             aggregate_debt_increase,
@@ -1727,11 +1695,6 @@ impl Market {
             terms.liquidation_cf_bps,
             min_liquidation_cf_bps,
             ErrorCode::SlippageExceeded
-        );
-        require_gte!(
-            terms.projected_market_health_bps,
-            self.config.borrow_market_health_floor_bps as u64,
-            ErrorCode::InsufficientMarketHealth
         );
         require_gte!(
             self.side(borrow_asset).reserves.cash_reserve,

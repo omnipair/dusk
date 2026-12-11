@@ -2339,7 +2339,6 @@ function anchorMarketConfig(config: MarketLaunchConfig): DuskDefinedInput<"marke
     curveDepthEmaHalfLifeMs: bn(config.curveDepthEmaHalfLifeMs, "curveDepthEmaHalfLifeMs"),
     maxDailyBorrowBps: config.maxDailyBorrowBps,
     globalHealthContributionCapBps: config.globalHealthContributionCapBps,
-    borrowMarketHealthFloorBps: config.borrowMarketHealthFloorBps,
     // `MarketLaunchConfig` keeps these two loosely typed, so the IDL check
     // validates their fields at run time instead.
     amm: anchorIntegerFields(config.amm, AMM_U64_FIELDS) as DuskDefinedInput<"ammConfig">,

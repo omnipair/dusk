@@ -16,7 +16,6 @@ fn valid_config() -> MarketConfig {
         curve_depth_ema_half_life_ms: MIN_HALF_LIFE_MS,
         max_daily_borrow_bps: DEFAULT_DAILY_BORROW_BPS,
         global_health_contribution_cap_bps: 15_000,
-        borrow_market_health_floor_bps: BPS_DENOMINATOR,
         amm: AmmConfig::default(),
         irm: IrmConfig::default(),
         start_time: 0,
@@ -622,7 +621,6 @@ fn existing_position_capacity_decomposes_native_bounds_without_mutation() {
         capacity.actionable_max_additional,
         capacity
             .underwriting_max_additional
-            .min(capacity.global_health_floor_max_additional)
             .min(capacity.cash_max_additional)
             .min(capacity.daily_bucket_max_additional)
     );
@@ -756,7 +754,6 @@ fn existing_position_target_solver_preserves_post_debt_atoms_across_share_roundi
     // non-NAD index. The raw transfer request and post-debt delta therefore
     // cannot be treated as interchangeable units.
     benchmark.market_mut().debt.base_borrow_index_nad = (NAD as u128) * 3 / 2;
-    benchmark.market_mut().config.borrow_market_health_floor_bps = 9_000;
     let clock = BenchmarkClock {
         slot: 3,
         unix_timestamp: 3,
@@ -853,7 +850,6 @@ fn balanced_srlp_wrappers_match_native_transition_order_exactly() {
     native
         .finalize_amm_transition_and_observe_risk(remove_clock.slot)
         .unwrap();
-    native.assert_market_health_with_fees(Default::default()).unwrap();
 
     let remove = benchmark
         .execute_remove_srlp(BenchmarkRemoveSrlpRequest {

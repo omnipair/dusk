@@ -530,7 +530,6 @@ pub struct BenchmarkBorrowRequest {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum BenchmarkBorrowCapacityConstraint {
     Underwriting,
-    GlobalHealthFloor,
     Cash,
     DailyBorrowBucket,
     ReduceOnly,
@@ -551,7 +550,6 @@ pub struct BenchmarkExistingBorrowCapacity {
     pub gross_admissible_max_debt: u128,
     pub actionable_max_debt: u128,
     pub underwriting_max_additional: u64,
-    pub global_health_floor_max_additional: u64,
     pub cash_max_additional: u64,
     pub daily_bucket_max_additional: u64,
     /// `Some(0)` when reduce-only is active; `None` means this boolean gate is
@@ -559,7 +557,6 @@ pub struct BenchmarkExistingBorrowCapacity {
     pub reduce_only_max_additional: Option<u64>,
     pub actionable_max_additional: u64,
     pub current_underwriting_satisfied: bool,
-    pub current_global_health_floor_satisfied: bool,
     pub market_reduce_only: bool,
     pub global_reduce_only: bool,
     pub limiting_constraints: Vec<BenchmarkBorrowCapacityConstraint>,
@@ -1688,8 +1685,7 @@ impl BenchmarkMarket {
             current_aggregate_contribution: preview.debt.global_health_contribution(debt_asset),
         };
         let max_debt_by_health = {
-            let current_health = preview.market_health_from_risk_with_fees(&risk, market_fees)?;
-            if collateral_exit_credit == 0 || preview.assert_market_health_snapshot(&current_health).is_err() {
+            if collateral_exit_credit == 0 {
                 0
             } else {
                 let mut low = 0_u64;
@@ -1697,9 +1693,7 @@ impl BenchmarkMarket {
                 while low < high {
                     let midpoint = low + (high - low) / 2 + 1;
                     let (terms, _) = preview_context.terms(midpoint)?;
-                    let accepted = terms.max_debt >= midpoint
-                        && terms.projected_market_health_bps >= preview.config.borrow_market_health_floor_bps as u64;
-                    if accepted {
+                    if terms.max_debt >= midpoint {
                         low = midpoint;
                     } else {
                         high = midpoint - 1;
@@ -1753,7 +1747,6 @@ impl BenchmarkMarket {
             max_debt_by_daily_limit,
             max_debt,
             max_borrow_amount: max_debt,
-            borrow_market_health_floor_bps: preview.config.borrow_market_health_floor_bps,
             global_health_contribution_cap_bps: preview.config.global_health_contribution_cap_bps,
             projected_borrow_amount,
             projected_debt_amount: projected_borrow_amount,
@@ -2801,7 +2794,6 @@ impl BenchmarkMarket {
             )?;
         }
         next_market.finalize_amm_transition_and_observe_risk(request.clock.slot)?;
-        next_market.assert_market_health_with_fees(self.admission_market_fees())?;
 
         next_external.hlp_vault_srlp_balance = next_external
             .hlp_vault_srlp_balance
@@ -2899,7 +2891,6 @@ impl BenchmarkMarket {
             ErrorCode::SlippageExceeded
         );
         next.finalize_amm_transition_and_observe_risk(request.clock.slot)?;
-        next.assert_market_health_with_fees(self.admission_market_fees())?;
 
         let mut cash = BenchmarkCashFlow::default();
         cash.base.reserve_vault_debit = receipt.base_amount_out;
@@ -4943,16 +4934,6 @@ fn existing_borrow_capacity_preview(
         0
     };
 
-    let current_health = market.market_health_from_risk_with_fees(&risk, market_fees)?;
-    let current_global_health_floor_satisfied = market.assert_market_health_snapshot(&current_health).is_ok();
-    let global_health_floor_max_additional = if current_global_health_floor_satisfied {
-        maximum_monotone_capacity(search_upper, |amount| {
-            Ok(context.project(amount)?.terms.projected_market_health_bps
-                >= market.config.borrow_market_health_floor_bps as u64)
-        })?
-    } else {
-        0
-    };
     let cash_max_additional = market.side(debt_asset).reserves.cash_reserve;
     let daily_limit = market.daily_limit_for_side(debt_asset, market.config.max_daily_borrow_bps)?;
     let daily_bucket_max_additional = market
@@ -4966,7 +4947,6 @@ fn existing_borrow_capacity_preview(
         None
     };
     let mut actionable_max_additional = underwriting_max_additional
-        .min(global_health_floor_max_additional)
         .min(cash_max_additional)
         .min(daily_bucket_max_additional);
     if let Some(reduce_only_bound) = reduce_only_max_additional {
@@ -4977,10 +4957,6 @@ fn existing_borrow_capacity_preview(
         (
             underwriting_max_additional,
             BenchmarkBorrowCapacityConstraint::Underwriting,
-        ),
-        (
-            global_health_floor_max_additional,
-            BenchmarkBorrowCapacityConstraint::GlobalHealthFloor,
         ),
         (cash_max_additional, BenchmarkBorrowCapacityConstraint::Cash),
         (
@@ -5006,13 +4982,11 @@ fn existing_borrow_capacity_preview(
         gross_admissible_max_debt,
         actionable_max_debt: context.project(actionable_max_additional)?.projected_position_debt,
         underwriting_max_additional,
-        global_health_floor_max_additional,
         cash_max_additional,
         daily_bucket_max_additional,
         reduce_only_max_additional,
         actionable_max_additional,
         current_underwriting_satisfied,
-        current_global_health_floor_satisfied,
         market_reduce_only,
         global_reduce_only,
         limiting_constraints,

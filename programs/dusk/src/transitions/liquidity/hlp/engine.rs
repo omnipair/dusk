@@ -1879,8 +1879,6 @@ impl Market {
         };
         let rebalances = [base_rebalance, quote_rebalance];
         let own = rebalances[target_asset.code() as usize];
-        let health = market.market_health()?;
-        market.assert_market_health_snapshot(&health)?;
         market.assert_virtual_reserve_invariant(MarketAsset::Base)?;
         market.assert_virtual_reserve_invariant(MarketAsset::Quote)?;
         Ok(SingleSidedLiquidityReceipt {

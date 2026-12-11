@@ -158,12 +158,6 @@ impl<'info> Swap<'info> {
         require_supported_asset_mint(&accounts.asset_out_mint)?;
         let current_slot = clock.slot;
         let current_epoch = clock.epoch;
-        crate::instructions::bind_ramp_fee_haircuts(
-            &mut accounts.market,
-            &accounts.asset_in_mint,
-            &accounts.asset_out_mint,
-            current_epoch,
-        )?;
         let current_unix_timestamp = clock.unix_timestamp;
         // The fixed hLP prefix is checked before transfer-fee, invariant,
         // controller, or hedge math. Only the trailing account slice is ever

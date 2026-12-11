@@ -7,7 +7,7 @@ are: repaid principal frees daily borrow capacity; a fully burned hLP side is
 recoverable, with its released value booked as protocol revenue; the market
 address hash binds the creator and configuration; a collateral withdrawal from
 a position with debt cannot take market health across the floor (removed on
-2026-12-10, Nemesis N5-LEND-01); an income
+2026-12-10, Nemesis N5-LEND-01; the floor itself was removed on 2026-12-11); an income
 book rolls once half repaid or near its numeric limits; new LP ownership is
 priced including the retained recenter bucket, after an opportunistic
 recenter; and capped protection executions need only improve health.

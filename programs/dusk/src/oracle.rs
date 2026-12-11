@@ -371,7 +371,6 @@ pub struct RuntimePricing {
     bound: Option<std::rc::Rc<RuntimeOracleContext>>,
     // An unbound runtime memoizes geometry only once its instruction asks.
     native_geometry: Option<GeometryMemo>,
-    pub(crate) ramp_fee_haircuts: Option<[u16; 2]>,
 }
 type GeometryMemo = std::rc::Rc<
     std::cell::RefCell<
@@ -474,7 +473,6 @@ impl RuntimePricing {
                 geometry: Default::default(),
             })),
             native_geometry: None,
-            ramp_fee_haircuts: None,
         }
     }
     pub(crate) fn observation(&self) -> Result<OracleObservation> {

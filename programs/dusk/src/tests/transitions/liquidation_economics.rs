@@ -130,7 +130,7 @@ fn final_economic_policy_paths() {
     for path in [0,1,2] { for external in [false,true] {
         let withdrawal=if path==2 {2_500} else {0};
         let case=Case{amp,controller:true,hlp,debt_asset:side,pieces,path,cushion:0,withdrawal};
-        let mut m=initialize(case); m.config.global_health_contribution_cap_bps=15_000;m.config.borrow_market_health_floor_bps=11_000;m.config.validate().unwrap(); let f=audit_fee(fee_bps); let mut ps=Vec::new(); let mut t=AuditTotals::default();
+        let mut m=initialize(case); m.config.global_health_contribution_cap_bps=15_000;m.config.validate().unwrap(); let f=audit_fee(fee_bps); let mut ps=Vec::new(); let mut t=AuditTotals::default();
         for _ in 0..pieces {
             let mut trial=m.clone();
             match audit_open(&mut trial,side,15_000*CALIBRATION_UNIT/pieces,wallet_bps,f) {
