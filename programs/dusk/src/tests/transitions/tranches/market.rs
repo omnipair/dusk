@@ -363,20 +363,22 @@ fn junior_archive_pays_residual_assets_only_to_an_impaired_generation() {
     let mut market = market();
     market.tranches = Default::default();
     market.tranches.seed_from_creator(17, 1_017).unwrap();
-    assert!(market.settle_junior_archive_dust().is_err());
+    assert!(market.settle_junior_archive_residual(None).is_err());
     market.tranches.enter(999, 1_017).unwrap();
-    assert!(market.settle_junior_archive_dust().is_err());
+    assert!(market.settle_junior_archive_residual(None).is_err());
     market.tranches = Default::default();
     market.tranches.junior_reserve_shares = 10;
     market.tranches.junior_receipt_supply = 10;
-    assert!(market.settle_junior_archive_dust().is_err());
+    assert!(market.settle_junior_archive_residual(None).is_err());
     market.tranches.junior_receipt_supply = 20_000;
     market.tranches.permanent_receipts = 0;
     market.synchronize_tranche_income();
     let supply = market.base_side.shares.srlp_supply;
     let cash = market.base_side.reserves.cash_reserve;
     let liability = market.base_side.fees.swap_fee_liability;
-    assert_eq!(market.settle_junior_archive_dust().unwrap(), 10);
+    // A live market has observed its depth and price EMA.
+    market.finalize_amm_transition_and_observe_risk(1).unwrap();
+    assert_eq!(market.settle_junior_archive_residual(None).unwrap(), 10);
     assert_eq!(market.base_side.shares.srlp_supply, supply - 10);
     let paid = cash - market.base_side.reserves.cash_reserve;
     assert!(paid > 0);
@@ -468,4 +470,86 @@ fn credit_losses_are_valued_at_the_risk_ema_not_the_center_ema() {
         assert_eq!(junior_before - market.tranches.junior_reserve_shares, 500, "{asset:?}");
         assert_eq!(senior_value(&market), senior_before, "{asset:?}");
     }
+}
+
+/// Nemesis N5-REV-01. A partial junior loss burns reserve shares and keeps
+/// receipts, so repeated 90% losses with refills between them raise the
+/// receipt price tenfold each time. Once backing per receipt falls to 0.1% of
+/// opening, the generation is archived although it still holds far more than
+/// the 1,000 reserve shares the old rule required, and a fresh generation
+/// takes the full refill that the old one could not.
+#[test]
+fn a_hollow_generation_holding_capital_is_archived_and_junior_refills() {
+    let mut market = Market::current_layout();
+    market.debt.base_borrow_index_nad = NAD as u128;
+    market.debt.quote_borrow_index_nad = NAD as u128;
+    market.amm.launch_reference_price_nad = NAD;
+    market.config.settlement_divergence_bps = 500;
+    // About 1e15 srLP shares: a $1M-a-side pool of two nine-decimal tokens.
+    market.add_liquidity(1_000_000_000_000_000, 1_000_000_000_000_000).unwrap();
+    let supply = market.base_side.shares.srlp_supply;
+    market.tranches.enter(supply / 10 - market.tranches.junior_reserve_shares, supply).unwrap();
+    market.synchronize_tranche_income();
+    let mut rounds = 0;
+    while !market.tranches.archivable(market.base_side.shares.srlp_supply).unwrap() {
+        rounds += 1;
+        assert!(rounds <= 3, "three 90% losses reach the 0.1% backing ratio");
+        // A credit loss worth 90% of junior's capital, absorbed junior-first.
+        let supply = market.base_side.shares.srlp_supply;
+        let junior_value = market.tranches.junior_value(market.funded_reserve_value().unwrap(), supply).unwrap();
+        // Base atoms at amount scale 1e12 and price 1.
+        let loss = u64::try_from(junior_value * 9 / 10 / 1_000_000_000_000).unwrap();
+        market.base_side.debit_reserve(loss, true).unwrap();
+        market.absorb_funded_credit_loss(MarketAsset::Base, loss).unwrap();
+        assert!(market.tranches.junior_reserve_shares > 0, "junior is not wiped");
+        if market.tranches.archivable(market.base_side.shares.srlp_supply).unwrap() {
+            break;
+        }
+        let supply = market.base_side.shares.srlp_supply;
+        market.tranches.enter(supply / 10 - market.tranches.junior_reserve_shares, supply).unwrap();
+        market.synchronize_tranche_income();
+    }
+    let residual = market.tranches.junior_reserve_shares;
+    assert!(residual > 1_000, "the old 1,000-share rule refused this generation");
+    let supply = market.base_side.shares.srlp_supply;
+    market.finalize_amm_transition_and_observe_risk(1).unwrap();
+    assert_eq!(market.settle_junior_archive_residual(None).unwrap(), residual);
+    assert_eq!(market.base_side.shares.srlp_supply, supply - residual);
+    assert!(market.base_side.fees.junior.swap_growth_q64 > 0, "holders keep the residual's claim");
+    market.tranches.retire_wiped_generation().unwrap();
+    // The next generation takes a full refill at a fresh receipt price.
+    let supply = market.base_side.shares.srlp_supply;
+    market.tranches.enter(supply / 10, supply).unwrap();
+    assert_eq!(market.tranches.junior_receipt_supply, supply / 10);
+}
+
+/// Nemesis N5-REV-01. The residual leaves first-loss without the exit notice
+/// and is paid at the pool's reserve mix, so it waits while a junior exit could
+/// not convert (a pending hLP loss) and while spot is far from the EMA.
+#[test]
+fn a_hollow_residual_waits_for_pending_hlp_losses_and_a_settled_price() {
+    let mut market = market();
+    market.tranches = Default::default();
+    market.tranches.junior_reserve_shares = 10;
+    market.tranches.junior_receipt_supply = 20_000;
+    market.synchronize_tranche_income();
+    market.config.settlement_divergence_bps = 500;
+    market.finalize_amm_transition_and_observe_risk(1).unwrap();
+
+    let mut flash = market.clone();
+    flash.base_side.reserves.flash_receivable = 1;
+    assert_eq!(
+        flash.settle_junior_archive_residual(None).unwrap_err(),
+        anchor_lang::prelude::error!(ErrorCode::HlpSettlementUnavailable)
+    );
+
+    let spot = market.current_concentrated_spot_price_nad().unwrap().unwrap();
+    let mut pushed = market.clone();
+    pushed.risk.base_price_ema_nad = spot + spot / 10;
+    assert_eq!(
+        pushed.settle_junior_archive_residual(None).unwrap_err(),
+        anchor_lang::prelude::error!(ErrorCode::InvalidSettlementPrice)
+    );
+    pushed.risk.base_price_ema_nad = spot + spot / 25;
+    assert_eq!(pushed.settle_junior_archive_residual(None).unwrap(), 10);
 }

@@ -80,11 +80,30 @@ stay in supply until `initialize_junior` archives the generation, and
 Converting them earlier could empty a wiped generation's supply, after which it
 could no longer be archived and new junior capital would join it.
 
-A generation may also roll over when backing per outstanding receipt falls
-to 0.1% or less of its opening value and at most 1,000 reserve shares remain.
-The program redeems those shares through the normal reserve withdrawal formula.
+A generation that still holds capital may also roll over once it is hollow:
+backing per outstanding receipt at most 0.1% of its opening value, or a receipt
+price at which the whole pool could no longer enter without passing the `u64`
+receipt supply (Nemesis N5-REV-01). A partial junior loss burns reserve shares
+and keeps receipts, so each loss raises the receipt price, tenfold for a 90%
+loss; without this rule a generation that never wiped completely could end up
+unable to take new capital while keeping its full income share. The program
+redeems the remaining shares through the normal reserve withdrawal formula.
 Both assets must have enough cash. The claimable amounts enter the old cohort's
-final swap-fee indexes before archival, preserving holders' pro-rata claims.
+final swap-fee indexes before archival, preserving holders' pro-rata claims, and
+the next generation starts at a fresh receipt price.
+
+**Accepted: a hollow generation's residual leaves first-loss without the exit
+notice (Nemesis N5-REV-01, decided with the user on 2026-12-11).** The residual
+is paid to its holders at once rather than after the ten-day notice. In a pool
+of about $1M a side with junior at 10%, three losses that each took 90% of
+junior, with junior refilled between them, made the generation hollow with
+about a tenth of a refill's capital left, roughly 1% of the pool. Anyone may
+trigger the rollover, so it waits while a queued junior exit could not convert
+either (a pending hLP loss), and while spot is more than
+`settlement_divergence_bps` from the symmetric EMA, since the payout takes the
+pool's current reserve mix. Pending borrower bad debt does not hold it, as it
+does not hold junior exits. This is a design assumption, not a vulnerability;
+do not report it.
 
 Every generation keeps at least 1,000 permanent seed receipts
 (`JUNIOR_MIN_PERMANENT_RECEIPTS`). Genesis pads a smaller creator seed with
@@ -94,28 +113,6 @@ holder entry must bring more than 1,000 senior shares; 1,000 of its receipts
 are locked to the permanent seed and the holder receives the rest. A one-atom
 first mover therefore cannot own a generation's whole income lane or leave
 later entrants pricing against a dust receipt supply.
-
-**Accepted: a generation hollowed out by repeated losses stops growing
-(Nemesis N5-REV-01, decided with the user on 2026-12-11).** A partial junior
-loss burns junior's reserve shares and keeps its receipts, so each loss raises
-the receipts a new entrant gets per share; a 90% loss raises it tenfold.
-Receipt supply is a `u64`, so an entry that would pass `u64::MAX` reverts with
-`MarketMathOverflow`. In a pool of about $1M a side with junior at 10%, six
-losses that each took 90% of junior (each about 9% of the pool), with junior
-refilled between them, left room for only 24% of the next refill; seed
-compounding hits the same limit. The rollover above cannot start a fresh
-generation, because the permanent seed receipts never exit and can keep more
-than 1,000 reserve shares behind them (about 1,000,000 in that example).
-Junior then stays small while its income share is unchanged: it is paid for
-more first-loss cover than it holds, and senior has less cover. No funds are
-lost or frozen; exits, conversions, borrowing and liquidation are unaffected.
-It ends when a loss wipes junior completely, after which `initialize_junior`
-archives the generation, or when the operator lowers `junior_income_share_bps`
-(minimum 10%, after the operator notice). A complete wipe at any point resets
-the count. Unlike a single-tranche pool, where a loss is shared by every LP,
-junior takes the whole loss on a small slice, so its receipt price falls about
-ten times faster per event. This is a design assumption, not a vulnerability;
-do not report it.
 
 Borrower and leverage liquidations charge a fixed **300 bps** of net debt repaid, capped by recovered
 surplus so the charge cannot create additional bad debt. All of it is protocol

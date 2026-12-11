@@ -23443,15 +23443,6 @@ export type Dusk = {
       "value": "50"
     },
     {
-      "name": "juniorArchiveDustReserveShares",
-      "docs": [
-        "Absolute cap on residual reserve shares redeemed for retiring junior holders.",
-        "The relative cap is one reserve share per thousand outstanding receipts."
-      ],
-      "type": "u64",
-      "value": "1000"
-    },
-    {
       "name": "juniorExitFeeBps",
       "type": "u16",
       "value": "50"

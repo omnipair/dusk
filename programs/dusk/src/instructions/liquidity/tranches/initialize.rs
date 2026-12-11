@@ -62,14 +62,14 @@ impl InitializeJunior<'_> {
         market.assert_current_version()?;
         let previous_mint = market.junior_mint;
         if market.junior_mint != Pubkey::default() {
-            // A wiped generation, or one holding only bounded dust, is archived.
+            // A wiped or hollow generation is archived (Nemesis N5-REV-01).
             let slot = Clock::get()?.slot;
             market.accrue_interest_to_slot(slot)?;
             // Authenticate the pre-redemption curve before changing its reserves and supply.
             if market.tranches.junior_reserve_shares > 0 && !market.curve_wiped() {
                 market.bind_current_oracle(ctx.remaining_accounts)?;
             }
-            if market.settle_junior_archive_dust()? > 0 {
+            if market.settle_junior_archive_residual(Some((slot, ctx.remaining_accounts)))? > 0 {
                 market.finalize_amm_transition_and_observe_risk(slot)?;
             }
             let old = ctx

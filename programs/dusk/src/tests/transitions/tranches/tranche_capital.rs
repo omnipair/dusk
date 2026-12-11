@@ -191,3 +191,27 @@ fn partitioned_losses_burn_the_same_junior_shares_as_one_loss() {
         500 - split.junior_reserve_shares
     );
 }
+
+/// Nemesis N5-REV-01: a generation whose receipt price is so high that the
+/// whole pool could no longer enter without passing the `u64` receipt supply
+/// is archivable even before its backing per receipt reaches 0.1% of opening.
+#[test]
+fn a_generation_the_pool_could_not_refill_is_archivable() {
+    // 500 receipts per reserve share: above 0.1% of the 1:1 opening backing.
+    let capital = TrancheCapital {
+        junior_reserve_shares: 1_000_000,
+        junior_receipt_supply: 500_000_000,
+        ..Default::default()
+    };
+    let fits = u64::MAX / 500;
+    assert!(!capital.archivable(fits).unwrap());
+    assert!(capital.archivable(fits + 1).unwrap());
+    // At 1,000 receipts per share the backing-ratio rule applies at any size.
+    let hollow = TrancheCapital {
+        junior_receipt_supply: 1_000_000_000,
+        ..capital
+    };
+    assert!(hollow.archivable(2_000_000).unwrap());
+    // Without receipts there is no generation to archive.
+    assert!(!TrancheCapital::default().archivable(1).unwrap());
+}
