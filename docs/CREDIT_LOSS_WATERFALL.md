@@ -95,6 +95,28 @@ are locked to the permanent seed and the holder receives the rest. A one-atom
 first mover therefore cannot own a generation's whole income lane or leave
 later entrants pricing against a dust receipt supply.
 
+**Accepted: a generation hollowed out by repeated losses stops growing
+(Nemesis N5-REV-01, decided with the user on 2026-12-11).** A partial junior
+loss burns junior's reserve shares and keeps its receipts, so each loss raises
+the receipts a new entrant gets per share; a 90% loss raises it tenfold.
+Receipt supply is a `u64`, so an entry that would pass `u64::MAX` reverts with
+`MarketMathOverflow`. In a pool of about $1M a side with junior at 10%, six
+losses that each took 90% of junior (each about 9% of the pool), with junior
+refilled between them, left room for only 24% of the next refill; seed
+compounding hits the same limit. The rollover above cannot start a fresh
+generation, because the permanent seed receipts never exit and can keep more
+than 1,000 reserve shares behind them (about 1,000,000 in that example).
+Junior then stays small while its income share is unchanged: it is paid for
+more first-loss cover than it holds, and senior has less cover. No funds are
+lost or frozen; exits, conversions, borrowing and liquidation are unaffected.
+It ends when a loss wipes junior completely, after which `initialize_junior`
+archives the generation, or when the operator lowers `junior_income_share_bps`
+(minimum 10%, after the operator notice). A complete wipe at any point resets
+the count. Unlike a single-tranche pool, where a loss is shared by every LP,
+junior takes the whole loss on a small slice, so its receipt price falls about
+ten times faster per event. This is a design assumption, not a vulnerability;
+do not report it.
+
 Borrower and leverage liquidations charge a fixed **300 bps** of net debt repaid, capped by recovered
 surplus so the charge cannot create additional bad debt. All of it is protocol
 revenue, booked like protocol interest and held in the reserve vault outside

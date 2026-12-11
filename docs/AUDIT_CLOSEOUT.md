@@ -218,9 +218,7 @@ every trade-off this file and AGENTS.md record as accepted. Resolved:
 | N5-REV-02 | Info | Doc corrected: hLP exits and terminal closes pay the protocol share as cash allows (DUSK-077). |
 | N5-REV-03 | Info | Doc corrected: three accrual paths do not adopt a new protocol markup. |
 | N5-REV-04 | Info | Doc corrected: accrual holds back time it cannot represent; no interest is forgone (DUSK-016). |
-
-Awaiting a decision with the user: N5-REV-01 (a junior generation impaired by
-repeated losses can be neither refilled nor archived, DUSK-097).
+| N5-REV-01 | Low | Accepted and documented, decided with the user on 2026-12-11: a junior generation hollowed out by several large partial losses can run out of receipt room and cannot roll over while its permanent seed keeps more than 1,000 reserve shares, so junior keeps its full income share on little capital until a complete wipe or a lower junior share. No funds are lost or frozen (`docs/CREDIT_LOSS_WATERFALL.md`, DUSK-097). |
 
 ### Market health floor removed (2026-12-11)
 
