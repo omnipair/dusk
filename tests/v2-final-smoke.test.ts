@@ -4251,6 +4251,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     // The order PDA owns the LP, so it cannot sign for itself. The user
     // remains the yield recipient and harvests on the PDA's behalf, which is
     // the whole reason the caller and the owner are separate accounts.
+    svm.warpToSlot(svm.getClock().slot + 1n); // hLP minted in a slot earns swap fees from the next slot (Nemesis R4-AMM-01).
     await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
     svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
     const orderBeforeHarvest = Buffer.from(svm.getAccount(order)!.data);
@@ -7817,7 +7818,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     });
     const oldHedge = await openBaseHedge(fixture, 10_000_000);
     await initializeLpTransferHook(fixture, fixture.baseHlpMint);
+    svm.warpToSlot(svm.getClock().slot + 1n); // hLP minted in a slot earns swap fees from the next slot (Nemesis R4-AMM-01).
     await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 1_000_000, 1);
+    svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
 
     const originalAccount = svm.getAccount(fixture.market)!;
     const terminal = accountCoder.decode("Market", Buffer.from(originalAccount.data)) as any;
@@ -8300,6 +8303,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       const yieldAccount = deriveYieldAccountAddress(
         fixture.market, payer.publicKey, lpMint, fixture.baseMint, tokenKind
       )[0];
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP minted in a slot earns swap fees from the next slot (Nemesis R4-AMM-01).
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
       svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
 
