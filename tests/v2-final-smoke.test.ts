@@ -2768,7 +2768,11 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       const data = Buffer.from(reserve.data);
       data.writeBigUInt64LE(data.readBigUInt64LE(64) - baseLoss, 64);
       svm.setAccount(f.baseReserveVault, { ...reserve, data: new Uint8Array(data) });
-      svm.warpToSlot(svm.getClock().slot + 101n);
+      // The simulated loss moved the pool price. A live write-off observes the
+      // new price; here a small swap does. A residual is redeemed only once
+      // the price EMA has settled near spot (Nemesis N5-REV-01).
+      if (dust > 0) await swapBaseForQuote(f, [...hlpSwapAccounts(f), ...(oracle?.metas ?? [])], 10_000, 1);
+      svm.warpToSlot(svm.getClock().slot + (dust > 0 ? 3_000n : 101n));
       svm.expireBlockhash();
       const before = await sdkProgram.account.market.fetch(f.market);
       const second = await tranches.initialize({ market: f.market, payer: payer.publicKey });
