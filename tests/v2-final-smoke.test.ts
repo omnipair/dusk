@@ -8528,6 +8528,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       expect(quoteYield.harvest_authority).to.equal(null);
 
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
       for (const destination of [callerAssetAccount, fixture.ownerBaseAccount, noncanonicalRecipientAccount]) {
         await assertRejected(await buildClaim(destination, harvestCaller), harvestCaller, "InvalidRecipient");
       }
@@ -8554,6 +8555,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       await connection.sendTransaction(await buildAuthorityUpdate(replacementCaller.publicKey), [payer]);
       await assertRejected(await buildClaim(keeperAssetAccount, harvestCaller), harvestCaller, "InvalidSigner");
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
       await connection.sendTransaction(await buildClaim(keeperAssetAccount, replacementCaller), [replacementCaller]);
       await connection.sendTransaction(
         await program.methods.setYieldRecipient({
@@ -8565,6 +8567,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       await assertRejected(await buildClaim(keeperAssetAccount, replacementCaller), replacementCaller, "InvalidRecipient");
       await assertRejected(await buildClaim(fixture.ownerBaseAccount, keeper), keeper, "InvalidSigner");
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
       const ownerBefore = (await getAccount(connection as any, fixture.ownerBaseAccount, undefined, assetTokenProgram)).amount;
       await connection.sendTransaction(await buildClaim(fixture.ownerBaseAccount, replacementCaller), [replacementCaller]);
       expect((await getAccount(connection as any, fixture.ownerBaseAccount, undefined, assetTokenProgram)).amount > ownerBefore).to.equal(true);
@@ -8577,6 +8580,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       expect(revoked.recipient.equals(payer.publicKey)).to.equal(true);
       await assertRejected(await buildClaim(fixture.ownerBaseAccount, replacementCaller), replacementCaller, "InvalidSigner");
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
       await connection.sendTransaction(await buildClaim(fixture.ownerBaseAccount, payer), [payer]);
       await connection.sendTransaction(
         await program.methods.setYieldRecipient({
