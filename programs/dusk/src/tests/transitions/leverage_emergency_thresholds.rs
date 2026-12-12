@@ -348,7 +348,7 @@ fn run(scenario: Scenario) -> Outcome {
             }
         }
     }
-    let mut target = NAD;
+    let mut target = PRICE_SCALE;
     let mut last_slot = 3;
     for step in 0..=180 {
         if positions.is_empty() {
@@ -373,20 +373,20 @@ fn run(scenario: Scenario) -> Outcome {
             target = match case.path {
                 0 => target * 9950 / 10_000,
                 1 => target * 9700 / 10_000,
-                2 => NAD * 55 / 100,
+                2 => PRICE_SCALE * 55 / 100,
                 _ if step <= 60 => target * 9940 / 10_000,
-                _ => (target * 10060 / 10_000).min(NAD),
+                _ => (target * 10060 / 10_000).min(PRICE_SCALE),
             };
         }
         // Follow the same exogenous price target in both directions with real
         // countertrades. This supplies arbitrage capital after liquidation too.
-        let result = if price(&market, asset) >= u128::from(target) {
+        let result = if price(&market, asset) >= target {
             stress_to(&mut market, asset, target, slot)
         } else {
             stress_to(
                 &mut market,
                 asset.opposite(),
-                (u128::from(NAD).pow(2) / u128::from(target)) as u64,
+                Price::invert(target, Rounding::Down).unwrap(),
                 slot,
             )
         };

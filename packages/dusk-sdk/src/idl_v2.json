@@ -12990,6 +12990,11 @@
       "code": 6150,
       "name": "MultisigOwnerUnsupported",
       "msg": "Multisig LP owners are not supported for yield; hold LP under a single-key owner"
+    },
+    {
+      "code": 6151,
+      "name": "LaunchPriceOutOfRange",
+      "msg": "A market must launch at a price from 1e-12 to 1e12 quote per whole base token"
     }
   ],
   "types": [
@@ -13284,13 +13289,6 @@
           {
             "name": "price_ema_e18",
             "type": "u128"
-          },
-          {
-            "name": "price_ema_fraction_e18",
-            "docs": [
-              "Signed e18 remainder relative to the rounded AMM price EMA."
-            ],
-            "type": "i32"
           },
           {
             "name": "last_trade_price_e18",
@@ -21823,25 +21821,6 @@
             "type": "u128"
           },
           {
-            "name": "base_price_ema_fraction_e18",
-            "docs": [
-              "Signed remainders (at NAD per price unit) of the four rounded price EMAs."
-            ],
-            "type": "i32"
-          },
-          {
-            "name": "quote_price_ema_fraction_e18",
-            "type": "i32"
-          },
-          {
-            "name": "directional_base_price_ema_fraction_e18",
-            "type": "i32"
-          },
-          {
-            "name": "directional_quote_price_ema_fraction_e18",
-            "type": "i32"
-          },
-          {
             "name": "cached_spot_base_price_e18",
             "type": "u128"
           },
@@ -23500,10 +23479,10 @@
         "Aggregate virtual reserves use u128; physical token amounts remain u64.",
         "Separate hLP funding offsets preserve pricing principal through payment.",
         "Interest is credited at accrual through a per-asset interest ledger and",
-        "per-lane growth indexes. Price EMAs carry signed e18 fractions between updates.",
-        "Directly burned srLP is tracked as forfeited supply on each reserve side,",
-        "and junior carries the value of rounded-up loss burns. Every stored price,",
-        "the oracle observation included, is a `u128` at `PRICE_SCALE`."
+        "per-lane growth indexes. Directly burned srLP is tracked as forfeited",
+        "supply on each reserve side, and junior carries the value of rounded-up",
+        "loss burns. Every stored price, the price EMAs and the oracle observation",
+        "included, is a `u128` with eighteen decimals (`PRICE_SCALE`)."
       ],
       "type": "u8",
       "value": "24"
@@ -23540,6 +23519,16 @@
       "name": "MAX_JUNIOR_INCOME_SHARE_BPS",
       "type": "u16",
       "value": "9000"
+    },
+    {
+      "name": "MAX_LAUNCH_PRICE_E18",
+      "docs": [
+        "Highest price a market may launch at: 1e12 quote per whole base token, at",
+        "`PRICE_SCALE`. Reciprocals of every launch price keep at least six",
+        "significant digits."
+      ],
+      "type": "u128",
+      "value": "1000000000000000000000000000000"
     },
     {
       "name": "MAX_OPERATOR_INTEREST_SHARE_BPS",
@@ -23616,6 +23605,16 @@
       "value": "1000"
     },
     {
+      "name": "MIN_LAUNCH_PRICE_E18",
+      "docs": [
+        "Lowest price a market may launch at: 1e-12 quote per whole base token, at",
+        "`PRICE_SCALE`. Market creation checks a bootstrap price and the first",
+        "deposit checks the price it seeds; later trades may leave this range."
+      ],
+      "type": "u128",
+      "value": "1000000"
+    },
+    {
       "name": "NAD",
       "docs": [
         "NAD: Nine-decimal fixed point unit (1e9 scaling), similar to WAD (1e18) by Maker."
@@ -23662,19 +23661,18 @@
     {
       "name": "PRICE_DECIMALS",
       "type": "u8",
-      "value": "9"
+      "value": "18"
     },
     {
       "name": "PRICE_SCALE",
       "docs": [
         "Fixed-point scale of every price: quote units per base unit, both at the",
-        "market amount scale. Prices are `u128` and named `*_e18` for the scale",
-        "they are moving to: the scale is still NAD, and a later change raises it",
-        "to 1e18. Every price conversion (`math::price`) reads it from here.",
-        "Rates, ratios and weights stay NAD."
+        "market amount scale, as a `u128` with eighteen decimals (`*_e18`). Every",
+        "price conversion (`math::price`) reads it from here. Rates, ratios and",
+        "weights stay NAD."
       ],
       "type": "u128",
-      "value": "1000000000"
+      "value": "1000000000000000000"
     },
     {
       "name": "REFERRAL_ACCRUAL_SEED_PREFIX",

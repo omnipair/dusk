@@ -2887,13 +2887,6 @@ export type LeverageDelegate = {
             "type": "u128"
           },
           {
-            "name": "priceEmaFractionE18",
-            "docs": [
-              "Signed e18 remainder relative to the rounded AMM price EMA."
-            ],
-            "type": "i32"
-          },
-          {
             "name": "lastTradePriceE18",
             "docs": [
               "Price printed by the last executed trade: the input to the AMM price EMA.",
@@ -6132,25 +6125,6 @@ export type LeverageDelegate = {
           {
             "name": "directionalQuotePriceEmaE18",
             "type": "u128"
-          },
-          {
-            "name": "basePriceEmaFractionE18",
-            "docs": [
-              "Signed remainders (at NAD per price unit) of the four rounded price EMAs."
-            ],
-            "type": "i32"
-          },
-          {
-            "name": "quotePriceEmaFractionE18",
-            "type": "i32"
-          },
-          {
-            "name": "directionalBasePriceEmaFractionE18",
-            "type": "i32"
-          },
-          {
-            "name": "directionalQuotePriceEmaFractionE18",
-            "type": "i32"
           },
           {
             "name": "cachedSpotBasePriceE18",

@@ -121,15 +121,15 @@ fn price(market: &Market, collateral: MarketAsset) -> u128 {
     let p = market.current_concentrated_spot_price_e18().unwrap().unwrap();
     match collateral {
         MarketAsset::Base => p,
-        MarketAsset::Quote => u128::from(NAD).pow(2) / p,
+        MarketAsset::Quote => Price::invert(p, Rounding::Down).unwrap(),
     }
 }
 
 // Match a requested debt-per-collateral marginal price through native trades.
 // The binary search uses actual post-transition prices, including hLP and fees.
 // Failure to reach a target is surfaced; no reserves or price are overwritten.
-fn stress_to(market: &mut Market, asset: MarketAsset, target: u64, slot: u64) -> std::result::Result<(), String> {
-    if price(market, asset) <= u128::from(target) {
+fn stress_to(market: &mut Market, asset: MarketAsset, target: u128, slot: u64) -> std::result::Result<(), String> {
+    if price(market, asset) <= target {
         market.observe_current_risk(slot).map_err(error_name)?;
         return Ok(());
     }
@@ -141,7 +141,7 @@ fn stress_to(market: &mut Market, asset: MarketAsset, target: u64, slot: u64) ->
         let mid = low + (high - low) / 2;
         match sale(market, asset, mid, slot) {
             Ok((trial, _)) => {
-                if price(&trial, asset) <= u128::from(target) {
+                if price(&trial, asset) <= target {
                     best = Some(trial);
                     high = mid;
                 } else {
@@ -231,10 +231,10 @@ fn one_case_with_policy(case: Case, policy: Policy) -> Totals {
     // Restore the initial external mark using an ACTUAL native countertrade,
     // including its fees, inventory movements and hLP changes. Never overwrite
     // reserves or concentrate a CPMM by multiplying its available inventory.
-    if let Err(e) = stress_to(&mut market, asset, NAD, 3) {
+    if let Err(e) = stress_to(&mut market, asset, PRICE_SCALE, 3) {
         totals.blocked = format!("entry_reprice:{e}");
     }
-    let opening = NAD;
+    let opening = PRICE_SCALE;
     let mut target = opening;
     let mut slot = 2;
     for step in 1..=180 {

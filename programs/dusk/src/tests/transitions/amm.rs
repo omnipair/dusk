@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    constants::{DEFAULT_BORROW_APR_NAD, MARKET_LAYOUT_VERSION, MIN_HALF_LIFE_MS},
+    constants::{DEFAULT_BORROW_APR_NAD, MARKET_LAYOUT_VERSION, MIN_HALF_LIFE_MS, PRICE_SCALE},
     state::{AmmConfig, Debt, MarketAsset, MarketConfig, MarketSide, ReserveShares, Reserves},
     transitions::amm::ConcentratedCurveParameters,
 };
@@ -30,11 +30,14 @@ fn price_emas_follow_one_half_life_across_refresh_schedules() {
         },
         ..MarketConfig::default()
     };
-    // Exercise each risk signal on both sides of its observation. Use different
-    // input gaps so that mixing up the base and quote fractions is visible.
+    // Prices of a few millionths of a quote per base: whole-nad prices could
+    // not move between them. Each EMA covers half its gap in one half-life,
+    // on both sides of its observation and on every refresh schedule.
+    let nad = u128::from(NAD);
+    let nearest_nad = |price: u128| (price + nad / 2) / nad;
     for (base_start, base_spot, quote_start, quote_spot) in [
-        (9_400, 10_000, 5_600, 5_200),
-        (10_000, 9_400, 5_200, 5_600),
+        (9_400 * nad, 10_000 * nad, 5_600 * nad, 5_200 * nad),
+        (10_000 * nad, 9_400 * nad, 5_200 * nad, 5_600 * nad),
     ] {
         let initial = Risk::default().refreshed(base_start, quote_start, 1, &config, 1).unwrap();
         let risk = initial.refreshed(base_spot, quote_spot, 1, &config, 1).unwrap();
@@ -50,66 +53,73 @@ fn price_emas_follow_one_half_life_across_refresh_schedules() {
                 risk = risk.refreshed(base_spot, quote_spot, 1, &config, slot).unwrap();
                 amm.observe_slot_from_validated_config(&config.amm, slot).unwrap();
                 if slot == 2 {
-                    assert_ne!(risk.base_price_ema_fraction_e18, 0);
-                    assert_ne!(risk.quote_price_ema_fraction_e18, 0);
-                    assert_ne!(amm.price_ema_fraction_e18, 0);
-                    // An account round trip must carry every fraction to the next slot.
+                    // One slot moves each EMA by less than a nad.
+                    assert_ne!(risk.base_price_ema_e18, base_start);
+                    assert_eq!(nearest_nad(risk.base_price_ema_e18), base_start / nad);
+                    assert_ne!(amm.price_ema_e18, base_start);
+                    // An account round trip carries the whole state to the next slot.
                     risk = Risk::try_from_slice(&risk.try_to_vec().unwrap()).unwrap();
                     amm = AmmState::try_from_slice(&amm.try_to_vec().unwrap()).unwrap();
                 }
             }
-            assert_eq!(risk.base_price_ema_e18, 9_700);
-            assert_eq!(risk.quote_price_ema_e18, 5_400);
-            assert_eq!(amm.price_ema_e18, 9_700);
-            assert_eq!(risk.directional_base_price_ema_e18, base_spot.min(9_700));
-            assert_eq!(risk.directional_quote_price_ema_e18, quote_spot.min(5_400));
+            assert_eq!(nearest_nad(risk.base_price_ema_e18), 9_700);
+            assert_eq!(nearest_nad(risk.quote_price_ema_e18), 5_400);
+            assert_eq!(nearest_nad(amm.price_ema_e18), 9_700);
+            assert_eq!(
+                risk.directional_base_price_ema_e18,
+                base_spot.min(risk.directional_base_price_ema_e18)
+            );
+            assert_eq!(nearest_nad(risk.directional_base_price_ema_e18), (base_spot / nad).min(9_700));
+            assert_eq!(nearest_nad(risk.directional_quote_price_ema_e18), (quote_spot / nad).min(5_400));
         }
     }
 }
 
 #[test]
-fn directional_price_cap_clears_fraction_at_equal_rounded_price() {
+fn directional_price_cap_takes_the_current_spot_exactly() {
+    let nad = u128::from(NAD);
     let risk = Risk {
-        base_price_ema_e18: 10_000,
-        base_price_ema_fraction_e18: 42,
-        directional_base_price_ema_e18: 10_000,
-        directional_base_price_ema_fraction_e18: 42,
-        cached_spot_base_price_e18: 10_000,
+        base_price_ema_e18: 10_000 * nad + 42,
+        directional_base_price_ema_e18: 10_000 * nad + 42,
+        cached_spot_base_price_e18: 10_000 * nad,
         last_snapshot_slot: 7,
         ..Risk::default()
     };
-    let refreshed = risk.refreshed(10_000, u128::from(NAD), 1, &MarketConfig::default(), 7).unwrap();
-    assert_eq!(refreshed.directional_base_price_ema_e18, 10_000);
-    assert_eq!(refreshed.directional_base_price_ema_fraction_e18, 0);
-    assert_eq!(refreshed.base_price_ema_fraction_e18, 42);
+    let refreshed = risk.refreshed(10_000 * nad, PRICE_SCALE, 1, &MarketConfig::default(), 7).unwrap();
+    assert_eq!(refreshed.directional_base_price_ema_e18, 10_000 * nad);
+    assert_eq!(refreshed.base_price_ema_e18, 10_000 * nad + 42);
 }
 
 #[test]
 fn adverse_fresh_price_snaps_the_directional_mark_on_the_first_refresh() {
     // An oracle revision bound in this instruction lowers the current price
     // below the cached spot; the borrow that follows must see the lower mark.
+    let nad = u128::from(NAD);
     let risk = Risk {
-        base_price_ema_e18: 10_000,
-        quote_price_ema_e18: u128::from(NAD),
-        directional_base_price_ema_e18: 10_000,
-        directional_quote_price_ema_e18: u128::from(NAD),
-        cached_spot_base_price_e18: 10_000,
-        cached_spot_quote_price_e18: u128::from(NAD),
+        base_price_ema_e18: 10_000 * nad,
+        quote_price_ema_e18: PRICE_SCALE,
+        directional_base_price_ema_e18: 10_000 * nad,
+        directional_quote_price_ema_e18: PRICE_SCALE,
+        cached_spot_base_price_e18: 10_000 * nad,
+        cached_spot_quote_price_e18: PRICE_SCALE,
         observed_curve_depth_nad: 1,
         last_snapshot_slot: 7,
         ..Risk::default()
     };
     let config = MarketConfig::default();
     for slot in [7, 8] {
-        let refreshed = risk.refreshed(8_000, u128::from(NAD / 2), 1, &config, slot).unwrap();
-        assert_eq!(refreshed.directional_base_price_ema_e18, 8_000);
-        assert_eq!(refreshed.directional_quote_price_ema_e18, u128::from(NAD / 2));
-        assert_eq!((refreshed.cached_spot_base_price_e18, refreshed.cached_spot_quote_price_e18), (8_000, u128::from(NAD / 2)));
+        let refreshed = risk.refreshed(8_000 * nad, PRICE_SCALE / 2, 1, &config, slot).unwrap();
+        assert_eq!(refreshed.directional_base_price_ema_e18, 8_000 * nad);
+        assert_eq!(refreshed.directional_quote_price_ema_e18, PRICE_SCALE / 2);
+        assert_eq!(
+            (refreshed.cached_spot_base_price_e18, refreshed.cached_spot_quote_price_e18),
+            (8_000 * nad, PRICE_SCALE / 2)
+        );
     }
     // Idle time before a favorable observation cannot count toward its recovery.
-    let up = risk.refreshed(12_000, u128::from(2 * NAD), 1, &config, 100_007).unwrap();
-    assert_eq!(up.directional_base_price_ema_e18, 10_000);
-    assert_eq!(up.directional_quote_price_ema_e18, u128::from(NAD));
+    let up = risk.refreshed(12_000 * nad, 2 * PRICE_SCALE, 1, &config, 100_007).unwrap();
+    assert_eq!(up.directional_base_price_ema_e18, 10_000 * nad);
+    assert_eq!(up.directional_quote_price_ema_e18, PRICE_SCALE);
 }
 
 fn market_with_liquidity(config: AmmConfig) -> Market {
@@ -305,8 +315,8 @@ fn frozen_hlp_terminal_close_restores_ordinary_swaps() {
     market.deposit_single_sided(MarketAsset::Quote, 20_000 * NAD, 1).unwrap();
     market.debt.quote_borrow_index_nad = 3 * NAD as u128;
     market.recognize_interest(MarketAsset::Quote).unwrap();
-    market.risk.base_price_ema_e18 = u128::from(NAD);
-    market.risk.quote_price_ema_e18 = u128::from(NAD);
+    market.risk.base_price_ema_e18 = PRICE_SCALE;
+    market.risk.quote_price_ema_e18 = PRICE_SCALE;
     market.prepare_amm_for_swap(2).unwrap();
     market.freeze_negative_hlp_vaults().unwrap();
     assert_eq!(market.amm.frozen_hlp_mask, 1);
@@ -338,8 +348,8 @@ fn spot_only_hlp_deficit_cannot_write_off_the_vault() {
     let mut market = market_with_liquidity(AmmConfig::default());
     market.deposit_single_sided(MarketAsset::Base, 20_000 * NAD, 1).unwrap();
     market.debt.quote_borrow_index_nad = 3 * NAD as u128;
-    market.risk.base_price_ema_e18 = u128::from(3 * NAD);
-    market.risk.quote_price_ema_e18 = u128::from(NAD / 3);
+    market.risk.base_price_ema_e18 = 3 * PRICE_SCALE;
+    market.risk.quote_price_ema_e18 = PRICE_SCALE / 3;
     market.prepare_amm_for_swap(2).unwrap();
     market.freeze_negative_hlp_vaults().unwrap();
     assert_eq!(market.amm.frozen_hlp_mask, 1);
@@ -359,8 +369,8 @@ fn closing_one_of_two_frozen_hlp_vaults_keeps_the_other_isolated() {
     market.debt.base_borrow_index_nad = 3 * NAD as u128;
     market.recognize_interest(MarketAsset::Base).unwrap();
     market.recognize_interest(MarketAsset::Quote).unwrap();
-    market.risk.base_price_ema_e18 = u128::from(NAD);
-    market.risk.quote_price_ema_e18 = u128::from(NAD);
+    market.risk.base_price_ema_e18 = PRICE_SCALE;
+    market.risk.quote_price_ema_e18 = PRICE_SCALE;
     market.prepare_amm_for_swap(2).unwrap();
     market.freeze_negative_hlp_vaults().unwrap();
     assert_eq!(market.amm.frozen_hlp_mask, 3);
@@ -432,7 +442,7 @@ fn srlp_add_and_remove_with_a_frozen_vault_keep_the_executable_price() {
             // longer equals the vault's pro-rata claim.
             swap(&mut market, MarketAsset::Quote, 20_000 * NAD, 2);
             let price = spot(&market);
-            assert!(price.abs_diff(market.amm.center_price_e18) > u128::from(NAD / 200));
+            assert!(price.abs_diff(market.amm.center_price_e18) > PRICE_SCALE / 200);
             let ordinary = market.base_side.shares.srlp_supply
                 - market.base_hlp_vault.srlp_shares
                 - market.quote_hlp_vault.srlp_shares;
@@ -451,12 +461,13 @@ fn srlp_add_and_remove_with_a_frozen_vault_keep_the_executable_price() {
             removed.finalize_amm_transition_and_observe_risk(2).unwrap();
 
             // Point coordinates are ~1e15 NAD units and every rescale term
-            // rounds by under one unit, far below the 1e-9 resolution of the
-            // spot price; one unit covers a floor flip of spot itself. The
-            // unscaled carve-out moved spot by 3e6 to 2e8 units here.
+            // rounds by under one unit, moving spot by under about 1e-15 of
+            // itself: about a thousand units at PRICE_SCALE, far below the
+            // one-nad (1e-9) tolerance. The unscaled carve-out moved spot by
+            // 3e15 to 2e17 units here.
             for (moved, label) in [(&added, "add 9x"), (&removed, "remove 90%")] {
                 assert!(
-                    spot(moved).abs_diff(price) <= 1,
+                    spot(moved).abs_diff(price) <= u128::from(NAD),
                     "{label}, mask {frozen_mask}: spot {} -> {}",
                     price,
                     spot(moved)
@@ -473,8 +484,8 @@ fn srlp_add_and_remove_with_a_frozen_vault_keep_the_executable_price() {
 fn first_liquidity_initializes_center_without_an_oracle() {
     let mut market = market_with_liquidity(concentrated_config());
     assert!(market.ensure_amm_initialized(10).unwrap());
-    assert_eq!(market.amm.center_price_e18, u128::from(NAD));
-    assert_eq!(market.amm.price_ema_e18, u128::from(NAD));
+    assert_eq!(market.amm.center_price_e18, PRICE_SCALE);
+    assert_eq!(market.amm.price_ema_e18, PRICE_SCALE);
     assert_eq!(
         market.amm.concentrated_curve_cache.parameters(),
         market.config.amm.concentrated_curve_parameters().unwrap()
@@ -628,7 +639,7 @@ fn concentrated_center_move_reconstructs_unchanged_reserves_in_closed_form() {
     let spot = lift_spot_above_center(&mut market, 10);
     let ordinary_before = market.integrated_curve_state_nad().unwrap();
     let cache_before = market.amm.concentrated_curve_cache;
-    market.amm.price_ema_e18 = u128::from(2 * NAD);
+    market.amm.price_ema_e18 = 2 * PRICE_SCALE;
     market.amm.protected_floor_per_share_nad = 0;
 
     assert!(market.advance_one_amm_controller_target(11).unwrap());
@@ -646,17 +657,17 @@ fn concentrated_center_move_reconstructs_unchanged_reserves_in_closed_form() {
 #[test]
 fn controller_does_not_move_the_center_away_from_inventory() {
     for (ema, funded_profit, bucket) in [
-        (NAD + NAD / 50, false, false),
-        (2 * NAD, true, false),
-        (2 * NAD, false, true),
-        (NAD / 2, true, true),
+        (PRICE_SCALE + PRICE_SCALE / 50, false, false),
+        (2 * PRICE_SCALE, true, false),
+        (2 * PRICE_SCALE, false, true),
+        (PRICE_SCALE / 2, true, true),
     ] {
         let mut market = market_with_liquidity(controller_config(NAD / 100));
         market.ensure_amm_initialized(10).unwrap();
         let center = market.amm.center_price_e18;
         let spot = market.current_concentrated_spot_price_e18().unwrap().unwrap();
-        assert!(spot.abs_diff(center) <= 1, "spot={spot} center={center}");
-        market.amm.price_ema_e18 = u128::from(ema);
+        assert!(spot.abs_diff(center) <= u128::from(NAD), "spot={spot} center={center}");
+        market.amm.price_ema_e18 = ema;
         if funded_profit {
             market.amm.protected_floor_per_share_nad = 0;
         }
@@ -694,7 +705,7 @@ fn deferred_recenter_is_dropped_when_spot_no_longer_supports_it() {
     let center = market.amm.center_price_e18;
     let bought = swap_in(&mut market, MarketAsset::Quote, 50_000 * NAD, 10);
     assert!(market.current_concentrated_spot_price_e18().unwrap().unwrap() > center + center / 50);
-    market.amm.price_ema_e18 = u128::from(2 * NAD);
+    market.amm.price_ema_e18 = 2 * PRICE_SCALE;
 
     // Neither profit nor a bucket funds the impairing move toward spot.
     assert!(!market.advance_one_amm_controller_target(11).unwrap());
@@ -727,7 +738,7 @@ fn recenter_without_impairment_leaves_the_bucket_locked() {
     swap_in(&mut market, MarketAsset::Quote, 5 * NAD, 10);
     let spot = market.current_concentrated_spot_price_e18().unwrap().unwrap();
     assert!(spot > center && spot - center < center / 10_000, "spot={spot} center={center}");
-    market.amm.price_ema_e18 = u128::from(2 * NAD);
+    market.amm.price_ema_e18 = 2 * PRICE_SCALE;
     let depth_before = market.amm.curve_depth_per_share_nad;
     let reserves = (market.base_side.reserves.live_reserve, market.quote_side.reserves.live_reserve);
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
@@ -759,7 +770,7 @@ fn a_same_slot_push_cannot_buy_a_recenter_from_the_bucket() {
     let mut market = market_with_liquidity(controller_config(NAD / 100));
     market.ensure_amm_initialized(10).unwrap();
     let center = market.amm.center_price_e18;
-    market.amm.price_ema_e18 = u128::from(2 * NAD);
+    market.amm.price_ema_e18 = 2 * PRICE_SCALE;
     let protected = 100_000 * NAD;
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
         market.credit_protected_recenter_reserve(asset, protected).unwrap();
@@ -794,7 +805,7 @@ fn a_decided_slot_keeps_an_older_pending_target() {
     let mut market = market_with_liquidity(controller_config(NAD / 100));
     market.ensure_amm_initialized(10).unwrap();
     let bought = swap_in(&mut market, MarketAsset::Quote, 50_000 * NAD, 10);
-    market.amm.price_ema_e18 = u128::from(2 * NAD);
+    market.amm.price_ema_e18 = 2 * PRICE_SCALE;
     assert!(!market.advance_one_amm_controller_target(11).unwrap());
     assert!(market.amm.deferred_controller_target.is_active());
     market.amm.deferred_controller_target.saturated = true;
@@ -817,7 +828,7 @@ fn concentrated_center_move_deploys_locked_bucket_only_when_it_preserves_srlp_pr
     market.ensure_amm_initialized(10).unwrap();
     let center = market.amm.center_price_e18;
     let spot = lift_spot_above_center(&mut market, 10);
-    market.amm.price_ema_e18 = u128::from(2 * NAD);
+    market.amm.price_ema_e18 = 2 * PRICE_SCALE;
     let depth_before = market.amm.curve_depth_per_share_nad;
     let base_live_before = market.base_side.reserves.live_reserve;
     let quote_live_before = market.quote_side.reserves.live_reserve;
@@ -865,8 +876,8 @@ fn funded_recenter_with_a_frozen_vault_caches_the_quoted_point() {
     // frozen exposure. Indexed funding alone no longer moves the pricing point.
     {
         use crate::transitions::{amm::SwapRequest, liquidity::SwapCashPolicy, LeverageSwapFeeCredit};
-        market.risk.base_price_ema_e18 = u128::from(NAD);
-        market.risk.quote_price_ema_e18 = u128::from(NAD);
+        market.risk.base_price_ema_e18 = PRICE_SCALE;
+        market.risk.quote_price_ema_e18 = PRICE_SCALE;
         // Large enough to lift spot more than one controller step above the
         // center, the only direction the controller may then move.
         let mut prepared = SwapRequest {
@@ -893,7 +904,7 @@ fn funded_recenter_with_a_frozen_vault_caches_the_quoted_point() {
         .ordinary;
     assert_ne!(market.ordinary_curve_point_nad().unwrap(), unadjusted);
 
-    market.amm.price_ema_e18 = u128::from(2 * NAD);
+    market.amm.price_ema_e18 = 2 * PRICE_SCALE;
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
         market
             .credit_protected_recenter_reserve(asset, 100_000 * NAD)
@@ -947,8 +958,10 @@ fn srlp_entry_buys_its_slice_of_retained_surcharge() {
     for (base_bucket, quote_bucket) in [(10_000 * NAD, 10_000 * NAD), (25_000 * NAD, 0), (0, 40_000 * NAD)] {
         for k in [1_u64, 10, 100] {
             let mut market = retained_surcharge_market(base_bucket, quote_bucket);
-            let price = u128::from(market.current_concentrated_spot_price_e18().unwrap().unwrap());
-            let value = |base: u64, quote: u64| u128::from(base) * price / NAD as u128 + u128::from(quote);
+            let price = market.current_concentrated_spot_price_e18().unwrap().unwrap();
+            let value = |base: u64, quote: u64| {
+                Price::value_at(u128::from(base), price, Rounding::Down).unwrap() + u128::from(quote)
+            };
             let reserves = |market: &Market| {
                 value(
                     market.curve_reserve(MarketAsset::Base).unwrap(),
@@ -1002,13 +1015,15 @@ fn srlp_entry_ahead_of_a_funded_controller_recenter_gains_nothing() {
     let mut market = market_with_liquidity(config);
     market.ensure_amm_initialized(10).unwrap();
     lift_spot_above_center(&mut market, 10);
-    market.amm.price_ema_e18 = u128::from(2 * NAD);
+    market.amm.price_ema_e18 = 2 * PRICE_SCALE;
     let protected = 200_000 * NAD;
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
         market.credit_protected_recenter_reserve(asset, protected).unwrap();
     }
-    let price = u128::from(market.current_concentrated_spot_price_e18().unwrap().unwrap());
-    let value = |base: u64, quote: u64| u128::from(base) * price / NAD as u128 + u128::from(quote);
+    let price = market.current_concentrated_spot_price_e18().unwrap().unwrap();
+    let value = |base: u64, quote: u64| {
+        Price::value_at(u128::from(base), price, Rounding::Down).unwrap() + u128::from(quote)
+    };
     let reserves = |market: &Market| {
         value(
             market.curve_reserve(MarketAsset::Base).unwrap(),
@@ -1108,7 +1123,7 @@ fn concentrated_proportional_liquidity_scales_and_restores_both_tranches() {
         .unwrap()
         .unwrap()
         .abs_diff(spot_before)
-        <= 2);
+        <= 2 * u128::from(NAD));
     market.assert_market_invariants().unwrap();
 }
 
@@ -1133,10 +1148,10 @@ fn lp_fee_compounding_percentage_excludes_protocol_revenue() {
     assert_eq!(complete.compounded_dynamic_surcharge, 500);
 }
 
-fn bind_test_oracle(market: &mut Market, lambda: u16, reference: u64) {
+fn bind_test_oracle(market: &mut Market, lambda: u16, reference_e18: u128) {
     market.oracle.policy = OraclePolicy {lambda_bps:lambda,adjustment_cap_nad:2*NAD,..OraclePolicy::default()};
     market.oracle.runtime = RuntimePricing::bind(market.oracle.policy, OracleObservation {
-        price_e18:u128::from(reference), ..OracleObservation::default()
+        price_e18:reference_e18, ..OracleObservation::default()
     });
     market.checkpoint_oracle_risk_depth().unwrap();
 }
@@ -1174,7 +1189,7 @@ fn bounded_oracle_swaps_materialize_hlp_and_reject_cycle_profit() {
                 if owners&1!=0 {market.deposit_single_sided(MarketAsset::Base,20_000*NAD,1).unwrap();}
                 if owners&2!=0 {market.deposit_single_sided(MarketAsset::Quote,20_000*NAD,1).unwrap();}
                 market.finalize_amm_transition_and_observe_risk(1).unwrap();
-                bind_test_oracle(&mut market,lambda,3*NAD/2);
+                bind_test_oracle(&mut market,lambda,3*PRICE_SCALE/2);
                 for cycle in 0..8 {
                     for asset in [MarketAsset::Base,MarketAsset::Quote] {
                         let initial=1000*NAD;
@@ -1200,7 +1215,7 @@ fn bounded_oracle_carry_is_not_recharged_by_repeated_materialization() {
             market.debt.base_borrow_index_nad=101*NAD as u128/100;
             market.debt.quote_borrow_index_nad=101*NAD as u128/100;
             market.oracle.policy=OraclePolicy{lambda_bps:lambda,adjustment_cap_nad:2*NAD,..OraclePolicy::default()};
-            market.oracle.runtime=RuntimePricing::bind(market.oracle.policy,OracleObservation{price_e18:u128::from(3*NAD/2),..OracleObservation::default()});
+            market.oracle.runtime=RuntimePricing::bind(market.oracle.policy,OracleObservation{price_e18:3*PRICE_SCALE/2,..OracleObservation::default()});
             let mut trade=|side:MarketAsset,input:u64|->Result<u64>{
                 let preliminary=market.preliminary_swap_inputs_for_state(side,input,2,DynamicFeePreState {center_price_e18:market.amm.center_price_e18,volatility_accumulator_nad:market.amm.volatility_accumulator_nad,volatility_last_update_slot:market.amm.last_observation_slot})?;
                 let (start,quote)=market.prepare_current_hlp_quote(side,input,preliminary,0,true)?;
@@ -1239,7 +1254,7 @@ fn bounded_oracle_fee_compounding_and_frozen_cohorts_preserve_cycles() {
                 market.deposit_single_sided(MarketAsset::Quote,20_000*NAD,1).unwrap();
                 if frozen&1!=0 {market.debt.quote_borrow_index_nad=3*NAD as u128;}
                 if frozen&2!=0 {market.debt.base_borrow_index_nad=3*NAD as u128;}
-                bind_test_oracle(&mut market,lambda,3*NAD/2);
+                bind_test_oracle(&mut market,lambda,3*PRICE_SCALE/2);
                 let mut previous_depth=market.oracle.recognized_tail_liquidity;
                 for cycle in 0..8 {
                     for asset in [MarketAsset::Base,MarketAsset::Quote] {
@@ -1261,7 +1276,7 @@ fn bounded_oracle_exit_loans_cannot_outpay_own_pool_acquisition() {
     use crate::transitions::LeverageCollateralFee;
     for config in [AmmConfig::default(),concentrated_config()] {
         for lambda in [0,2500,5000,9999] {
-            for reference in [NAD/10,NAD,10*NAD] {
+            for reference in [PRICE_SCALE/10,PRICE_SCALE,10*PRICE_SCALE] {
                 for with_hlp in [false,true] {
                     for asset in [MarketAsset::Base,MarketAsset::Quote] {
                         for input_tokens in [100,10_000,200_000] {
@@ -1280,8 +1295,8 @@ fn bounded_oracle_exit_loans_cannot_outpay_own_pool_acquisition() {
                             let price=market.current_concentrated_spot_price_e18().unwrap().unwrap();
                             market.risk.base_price_ema_e18=price;
                             market.risk.directional_base_price_ema_e18=price;
-                            market.risk.quote_price_ema_e18=u128::from(NAD*NAD)/price;
-                            market.risk.directional_quote_price_ema_e18=u128::from(NAD*NAD)/price;
+                            market.risk.quote_price_ema_e18=Price::invert(price,Rounding::Down).unwrap();
+                            market.risk.directional_quote_price_ema_e18=Price::invert(price,Rounding::Down).unwrap();
                             market.risk.curve_depth_ema_nad=market.risk.observed_curve_depth_nad;
                             let capacity=market.borrow_capacity_quote(asset.opposite(),collateral,
                                 LeverageCollateralFee::default(),None,2).unwrap();
@@ -1402,7 +1417,7 @@ fn ema_liquidation_preparation_runs_the_recenter_controller() {
     market.ensure_amm_initialized(10).unwrap();
     // The controller follows the EMA only toward executable spot (DUSK-003).
     lift_spot_above_center(&mut market, 10);
-    market.amm.price_ema_e18 = u128::from(2 * NAD);
+    market.amm.price_ema_e18 = 2 * PRICE_SCALE;
     market.amm.protected_floor_per_share_nad = 0;
     // An ordinary swap accrues, advances the AMM clock and ramp, then runs
     // the controller.
@@ -1459,8 +1474,8 @@ fn a_frozen_hlp_vault_cannot_be_exited_by_a_stop_order() {
     };
     assert_exit_refused(&market);
 
-    market.risk.base_price_ema_e18 = u128::from(NAD);
-    market.risk.quote_price_ema_e18 = u128::from(NAD);
+    market.risk.base_price_ema_e18 = PRICE_SCALE;
+    market.risk.quote_price_ema_e18 = PRICE_SCALE;
     let start_price = market.current_concentrated_spot_price_e18().unwrap().unwrap();
     for (slot, asset_in, amount) in [(10, MarketAsset::Quote, 50_000 * NAD), (11, MarketAsset::Base, 120_000 * NAD)] {
         let mut prepared = SwapRequest {

@@ -1,5 +1,6 @@
 use super::*;
 use spl_token_2022::extension::transfer_fee::TransferFee;
+use crate::constants::PRICE_SCALE;
 use crate::state::AmmConfig;
 use crate::transitions::amm::PreparedSwap;
 use crate::{
@@ -75,10 +76,10 @@ fn preview_test_market(existing_base_debt: u64, aggregate_quote_contribution: u6
     market.config.global_health_contribution_cap_bps = 15_000;
     let curve_depth_ema_nad = market.normalize_amount(1_000_000, 0).unwrap();
     market.risk = Risk {
-        base_price_ema_e18: u128::from(NAD),
-        quote_price_ema_e18: u128::from(NAD),
-        directional_base_price_ema_e18: u128::from(NAD),
-        directional_quote_price_ema_e18: u128::from(NAD),
+        base_price_ema_e18: PRICE_SCALE,
+        quote_price_ema_e18: PRICE_SCALE,
+        directional_base_price_ema_e18: PRICE_SCALE,
+        directional_quote_price_ema_e18: PRICE_SCALE,
         curve_depth_ema_nad,
         ..Risk::default()
     };
@@ -1091,11 +1092,7 @@ fn compounded_swap_observes_final_reserves_for_volatility_and_next_slot_ema() {
 
                 let next_slot = 1 + MIN_HALF_LIFE_MS / crate::constants::TARGET_MS_PER_SLOT;
                 let alpha = ema_decay_nad(1, next_slot, MIN_HALF_LIFE_MS);
-                let expected_ema = price_ema(
-                    (ema_before, market.amm.price_ema_fraction_e18),
-                    quote.reserve_end_price_e18,
-                    alpha,
-                );
+                let expected_ema = price_ema(ema_before, quote.reserve_end_price_e18, alpha);
                 let expected_decay = market.amm.decayed_volatility(&market.config.amm, next_slot).unwrap();
                 let next = SwapRequest {
                     current_slot: next_slot,
@@ -1103,7 +1100,7 @@ fn compounded_swap_observes_final_reserves_for_volatility_and_next_slot_ema() {
                 }
                 .prepare(&mut market)
                 .unwrap();
-                assert_eq!((market.amm.price_ema_e18, market.amm.price_ema_fraction_e18), expected_ema);
+                assert_eq!(market.amm.price_ema_e18, expected_ema);
                 assert_eq!(next.quote.decayed_volatility_nad, expected_decay);
                 assert!(next.quote.fee.volatility_surcharge_debit > 0);
             }
@@ -1403,8 +1400,8 @@ fn r2_contribution_market() -> Market {
     market.config.curve_depth_ema_half_life_ms = 60_000;
     *market.amm = crate::state::AmmState::default();
     market.prepare_amm_for_swap(1).unwrap();
-    market.risk.base_price_ema_e18 = u128::from(NAD);
-    market.risk.quote_price_ema_e18 = u128::from(NAD);
+    market.risk.base_price_ema_e18 = PRICE_SCALE;
+    market.risk.quote_price_ema_e18 = PRICE_SCALE;
     market.observe_current_risk(1).unwrap();
     market
 }
@@ -2093,10 +2090,10 @@ fn debt_free_withdrawal_capacity_does_not_require_borrow_depth() {
     market.quote_side.asset_decimals = 0;
     market.debt.base_borrow_index_nad = NAD as u128;
     market.debt.quote_borrow_index_nad = NAD as u128;
-    market.risk.base_price_ema_e18 = u128::from(NAD);
-    market.risk.quote_price_ema_e18 = u128::from(NAD);
-    market.risk.directional_base_price_ema_e18 = u128::from(NAD);
-    market.risk.directional_quote_price_ema_e18 = u128::from(NAD);
+    market.risk.base_price_ema_e18 = PRICE_SCALE;
+    market.risk.quote_price_ema_e18 = PRICE_SCALE;
+    market.risk.directional_base_price_ema_e18 = PRICE_SCALE;
+    market.risk.directional_quote_price_ema_e18 = PRICE_SCALE;
     market.assert_started_at(0).unwrap();
 
     let mut position = BorrowPosition::default();
@@ -2602,8 +2599,8 @@ fn the_cached_capacity_preview_reports_no_capacity_past_the_shadow_reserve() {
     market.config.curve_depth_ema_half_life_ms = 60_000;
     *market.amm = crate::state::AmmState::default();
     market.prepare_amm_for_swap(1).unwrap();
-    market.risk.base_price_ema_e18 = u128::from(NAD);
-    market.risk.quote_price_ema_e18 = u128::from(NAD);
+    market.risk.base_price_ema_e18 = PRICE_SCALE;
+    market.risk.quote_price_ema_e18 = PRICE_SCALE;
     market.observe_current_risk(1).unwrap();
 
     let mut other = BorrowPosition::default();

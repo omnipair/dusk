@@ -50,14 +50,14 @@ test("createOrderInstruction encodes the same bytes as before, for every integer
   // What the client sent before this check existed: BN arguments through
   // Anchor, with the same accounts.
   const expected = await program.methods
-    .createLeverageOrder({ orderId: new BN(7), kind: 2, triggerPriceE18: new BN("1500000000"), closeBps: 5_000, minOwnerPayout: new BN(42) })
+    .createLeverageOrder({ orderId: new BN(7), kind: 2, triggerPriceE18: new BN("1500000000000000000"), closeBps: 5_000, minOwnerPayout: new BN(42) })
     .accounts({ market, leveragePosition, order, owner, systemProgram: SystemProgram.programId })
     .remainingAccounts([])
     .instruction();
   for (const [orderId, triggerPriceE18] of [
-    [7n, 1_500_000_000n],
-    [7, 1_500_000_000],
-    ["7", "1500000000"],
+    [7n, 1_500_000_000_000_000_000n],
+    [7, "1500000000000000000"],
+    ["7", "1500000000000000000"],
   ]) {
     const instruction = await orders.createOrderInstruction({
       market,
@@ -135,7 +135,7 @@ const entryArgs = {
   minMarginAmount: 990_000n,
   executorBounty: 5_000n,
   multiplierBps: 30_000n,
-  limitPriceE18: 2_000_000_000n,
+  limitPriceE18: 2_000_000_000_000_000_000n,
   minCollateralOut: 1n,
   expiryUnixTimestamp: 1_900_000_000n,
   referrer: null,

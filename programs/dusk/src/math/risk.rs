@@ -44,55 +44,33 @@ pub(crate) fn ema_decay_nad(last_slot: u64, current_slot: u64, half_life_ms: u64
     taylor_exp(-x, NAD, TAYLOR_TERMS)
 }
 
-// The first component is the nearest whole price unit. The signed remainder
-// keeps the state exact at NAD times that unit across serialization and
-// subsequent updates.
-pub(crate) fn price_ema(previous: (u128, i32), observed: u128, alpha_nad: u64) -> (u128, i32) {
-    let (last, fraction) = previous;
-    if last == 0 || observed == 0 {
-        return (observed, 0);
+/// One step of a price EMA at `PRICE_SCALE`: the previous value moves toward
+/// the observation by `1 - alpha` of their distance, rounded half away from
+/// zero. A step that rounds to nothing still moves one unit, so frequent
+/// updates cannot hold the EMA short of a steady observation (DUSK-001).
+/// Zero is the uninitialised sentinel: either side at zero yields the
+/// observation.
+pub(crate) fn price_ema(previous: u128, observed: u128, alpha_nad: u64) -> u128 {
+    if previous == 0 || observed == 0 {
+        return observed;
     }
-    if alpha_nad == NAD || previous == (observed, 0) {
+    if alpha_nad >= NAD || previous == observed {
         return previous;
     }
-
-    // The state is V = last * NAD + fraction, with |fraction| <= NAD / 2, and
-    // V' = last * alpha + observed * (NAD - alpha) + round(fraction * alpha / NAD).
-    // Written as V' = observed * NAD + (last - observed) * alpha + retained,
-    // the weighted difference splits exactly into whole units and a remainder
-    // below NAD, so no product of a price and a weight is formed. The old
-    // fraction's weighted product fits i64 even at full retention.
-    let weighted_fraction = i64::from(fraction) * alpha_nad as i64;
-    let retained = (weighted_fraction + weighted_fraction.signum() * (NAD / 2) as i64) / NAD as i64;
-    let (units, sub_unit) = div_rem_native(last.abs_diff(observed), u128::from(NAD));
-    // `sub_unit` and `alpha_nad` are below NAD, so their product fits u64,
-    // and `units * alpha_nad` stays below the difference.
-    let weighted = sub_unit as u64 * alpha_nad;
-    let whole = units * u128::from(alpha_nad) + u128::from(weighted / NAD);
-    // `remainder < NAD` and `|retained| <= NAD / 2`, so the carried part lies
-    // in (-NAD, 2 * NAD) and rounds to -1, 0 or 1 whole units.
-    let remainder = (weighted % NAD) as i64;
-    let scale = NAD as i64;
-    let carried = if last >= observed {
-        remainder + retained + scale / 2
+    let weight = NAD - alpha_nad;
+    // distance * weight / NAD, split at NAD so no price is multiplied by a
+    // weight: `units * weight` stays below the distance, and the sub-unit
+    // product below NAD².
+    let (units, sub_unit) = div_rem_native(previous.abs_diff(observed), u128::from(NAD));
+    let weighted = sub_unit as u64 * weight;
+    let step = units * u128::from(weight) + u128::from(weighted / NAD) + u128::from(weighted % NAD >= NAD / 2);
+    // The rounded step never exceeds the distance, which is at least one.
+    let step = step.max(1);
+    if observed > previous {
+        previous + step
     } else {
-        retained + scale / 2 - remainder
-    };
-    let carry = carried.div_euclid(scale);
-    let next_fraction = carried - carry * scale - scale / 2;
-    // V' >= min(last, observed) * NAD - NAD / 2 > 0, so the rounded unit is
-    // never negative.
-    let moved = if last >= observed {
-        observed + whole
-    } else {
-        observed - whole
-    };
-    let rounded = if carry >= 0 {
-        moved + carry as u128
-    } else {
-        moved - carry.unsigned_abs() as u128
-    };
-    (rounded, next_fraction as i32)
+        previous - step
+    }
 }
 
 pub(crate) fn ema_u128(last_ema: u128, input: u128, last_slot: u64, current_slot: u64, half_life_ms: u64) -> u128 {

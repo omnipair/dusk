@@ -227,15 +227,15 @@ test("leverage trigger prices normalize token decimals and retain checked arithm
   const { calculateLeverageCloseoutPrice } = await import("../dist/delegate.js");
   for (const [debtDecimals, collateralDecimals] of [[6, 9], [9, 6], [6, 6], [18, 0], [0, 18]]) {
     assert.equal(calculateLeverageCloseoutPrice(2n * 10n ** BigInt(debtDecimals),
-      10n ** BigInt(collateralDecimals), debtDecimals, collateralDecimals), 2_000_000_000n);
+      10n ** BigInt(collateralDecimals), debtDecimals, collateralDecimals), 2_000_000_000_000_000_000n);
   }
-  assert.equal(calculateLeverageCloseoutPrice(1, 3, 6, 6), 333_333_333n);
+  assert.equal(calculateLeverageCloseoutPrice(1, 3, 6, 6), 333_333_333_333_333_333n);
   assert.equal(calculateLeverageCloseoutPrice(0, 1, 6, 6), 0n);
   assert.throws(() => calculateLeverageCloseoutPrice(1, 0, 6, 6));
   assert.throws(() => calculateLeverageCloseoutPrice(1, 1, 0, 255), /u128/);
   assert.throws(() => calculateLeverageCloseoutPrice(1, 1, 255, 0), /u128/);
   // Triggers and limits are u128, so a price past u64 is returned; the amounts stay u64.
-  assert.equal(calculateLeverageCloseoutPrice(0xffffffffffffffffn, 1, 6, 6), 0xffffffffffffffffn * 1_000_000_000n);
+  assert.equal(calculateLeverageCloseoutPrice(0xffffffffffffffffn, 1, 6, 6), 0xffffffffffffffffn * 10n ** 18n);
   assert.throws(() => calculateLeverageCloseoutPrice(0x10000000000000000n, 1, 6, 6));
   assert.throws(() => calculateLeverageCloseoutPrice(1, 1, -1, 6));
 });

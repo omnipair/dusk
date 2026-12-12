@@ -22,8 +22,9 @@ using the new IDL:
   current layout counts them at `MIN_AMOUNT_DECIMALS`, so the script multiplies
   every stored curve liquidity, oracle tail, depth average, retention target,
   controller target, frozen hLP offset, hLP residual exposure and hLP NAV by
-  `10^(max(12, decimals) - max(9, decimals))`. Raw token atoms, shares, prices,
-  rates and per-share ratios are unchanged.
+  `10^(max(12, decimals) - max(9, decimals))`. Raw token atoms, shares, rates
+  and per-share ratios are unchanged; prices are restated at `PRICE_SCALE`
+  (below).
 - The SDK batch fixture re-encodes each saved swap-preview return with the same
   schema and restates its retention and ordinary-reserve quantities the same
   way.
@@ -52,10 +53,10 @@ Market fixtures remain as the inputs of that step; no test reads them.
 
 The layout-24 fixtures initialize both forfeited hLP principal balances, both
 forfeited srLP balances, the junior over-burn carry, the hLP public-interest
-carries, the hLP write-off recovery exemptions, all five signed price EMA
-fractions, the operator manager-nonce counter and the one-way admission depth
-to zero, and clear both hLP terminal-settled flags. The original balances and
-whole-NAD prices are preserved in the native replays and SDK batch; the
+carries, the hLP write-off recovery exemptions, the operator manager-nonce
+counter and the one-way admission depth to zero, and clear both hLP
+terminal-settled flags. The original balances are preserved in the native
+replays and SDK batch, and so is every price, restated at `PRICE_SCALE`; the
 admission depth takes its first value at the next risk refresh.
 
 On 2026-12-11 the layout-23 Market fixtures and the SDK batch fixture dropped
@@ -68,15 +69,17 @@ hLP vaults' `fee_slot` and `fee_slot_supply` (Nemesis R4-AMM-01; 32 bytes,
 all zero). `vob-market-layout23.bin`, which only the benchmark tests read,
 was re-encoded for both changes at once.
 
-Layout 24 stores every price as a `u128` `*_e18` field at `PRICE_SCALE`,
-still NAD: the AMM center, price EMA, last-trade and launch reference prices,
+Layout 24 stores every price as a `u128` `*_e18` field at `PRICE_SCALE`
+(1e18): the AMM center, price EMA, last-trade and launch reference prices,
 the deferred controller center, the last marginal observation, the oracle
 observation's price and confidence, the four risk price EMAs, both cached
-spots and both hLP vaults' cached settlement prices. The script carries each
-captured `*_nad` price into its `*_e18` field, so every price keeps its
-value; the fourteen u64 prices widen by 8 bytes each. The SDK batch's
-swap-preview returns are re-encoded the same way. The fixtures were renamed
-from `*-layout23` to `*-layout24`.
+spots and both hLP vaults' cached settlement prices. The captures stored
+these as whole-nad `*_nad` fields; the script restates each in its `*_e18`
+field times `PRICE_SCALE / 1e9`, so every price keeps its real value. The
+fourteen u64 prices widen by 8 bytes each, and the price EMAs carry no
+separate fractions (the five i32 fraction fields of the earlier layout-24
+draft are gone). The SDK batch's swap-preview returns are re-encoded the same
+way. The fixtures were renamed from `*-layout23` to `*-layout24`.
 
 Historical reserve, debt, price and observation inputs otherwise remain
 unchanged. These are test-data conversions, not deployed-account migrations.
@@ -90,9 +93,9 @@ unchanged. These are test-data conversions, not deployed-account migrations.
 | `hlp-entry-layout19.bin` | `e59093281c392ff5466ef0e02173b4b266f4201f9175c38e8ba11cb1b7011b1c` |
 | `vob-market-layout19.bin` | `654868b6d03cb7463a9f2e16d68800ed29718aa95745e69918f80008a95f04a7` |
 | `hlp-entry-funding-layout19.bin` | `4c82944234e92dbc8b7e5eb9b1a49791543d49b90c3f7bbffb46db04d07907df` |
-| `hlp-entry-funding-layout24.bin` | `7803b4889d8cea2a8ba70ecac342dc7170cca343b54cffe1077881e367cd377e` |
-| `hlp-entry-layout24.bin` | `36721128ac402a84654f20f047897760e5b06e92650c55bf084817a1d14a6d3c` |
-| `vob-market-layout24.bin` | `7981a1d72cdd362247e211707074f9cc647b03a303a25c4e3a09ff076cd0ad75` |
+| `hlp-entry-funding-layout24.bin` | `77eaf807edc4f78f73460fdb238d722e6530f87902ed9d80212127d548eccc01` |
+| `hlp-entry-layout24.bin` | `b16f1ed72ede0d14bf1cfeea158366848763d9bbf11591e08c027d56003fe5da` |
+| `vob-market-layout24.bin` | `0cbae57ad3465af7c9590a94429080cf09ce63a6100319797460bc51f9484a3b` |
 
 ## Indexed-funding hLP entry snapshot
 

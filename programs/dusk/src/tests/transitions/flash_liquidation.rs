@@ -737,17 +737,17 @@ fn flash_collateral_debit_rounds_up_by_at_most_one_atom() {
     let market = test_market(1_000_000, 1_000_000);
     let fee = LeverageCollateralFee::default();
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
-        for price in [NAD / 3, NAD, 7 * NAD / 5, 3 * NAD] {
+        for price in [PRICE_SCALE / 3, PRICE_SCALE, 7 * PRICE_SCALE / 5, 3 * PRICE_SCALE] {
             for discount in [50_u16, 333, 500] {
                 for repayment in [1_u64, 7, 999, 12_345] {
                     let debit = market
-                        .flash_collateral_debit_at_price(asset, repayment, 0, discount, fee, u128::from(price))
+                        .flash_collateral_debit_at_price(asset, repayment, 0, discount, fee, price)
                         .unwrap();
                     // Value of `amount` collateral atoms in debt atoms, scaled by
                     // 10,000 - discount, against the obligation scaled by 10,000.
                     let covers = |amount: u64| {
-                        u128::from(amount) * u128::from(price) * u128::from(10_000 - discount)
-                            >= u128::from(repayment) * 10_000 * u128::from(NAD)
+                        u128::from(amount) * price * u128::from(10_000 - discount)
+                            >= u128::from(repayment) * 10_000 * PRICE_SCALE
                     };
                     assert!(covers(debit), "{asset:?} price={price} d={discount} r={repayment}");
                     assert!(!covers(debit - 1), "{asset:?} price={price} d={discount} r={repayment}");
@@ -764,8 +764,8 @@ fn flash_collateral_quotes_at_low_prices_round_only_the_final_raw_atom() {
         let mut market = market.clone();
         market.base_side.asset_decimals = crate::constants::MIN_AMOUNT_DECIMALS;
         market.quote_side.asset_decimals = crate::constants::MIN_AMOUNT_DECIMALS;
-        let price = NAD / 10;
-        let debit = market.flash_collateral_debit_at_price(asset, 1, 0, 100, LeverageCollateralFee::default(), u128::from(price)).unwrap();
+        let price = PRICE_SCALE / 10;
+        let debit = market.flash_collateral_debit_at_price(asset, 1, 0, 100, LeverageCollateralFee::default(), price).unwrap();
         assert_eq!(debit, 11);
     }
 }
@@ -835,7 +835,7 @@ fn a_write_off_gap_earns_no_flash_recovery_discount() {
             MarketAsset::Base => risk.base_price_ema_e18,
             MarketAsset::Quote => risk.quote_price_ema_e18,
         });
-        let collateral_value = u128::from(flash.collateral_credit) * ema / u128::from(NAD);
+        let collateral_value = Price::value_at(u128::from(flash.collateral_credit), ema, Rounding::Down).unwrap();
         assert!(collateral_value <= u128::from(flash.reserve_credit) + 1, "{asset:?}");
     }
 }

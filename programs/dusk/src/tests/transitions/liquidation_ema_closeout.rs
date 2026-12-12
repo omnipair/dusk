@@ -112,9 +112,9 @@ fn ema_admitted_settlement_preserves_reference_and_resource_delta() {
                     let f = audit_fee(tbps);
                     no_accrual(&mut m, 2);
                     let p = audit_open(&mut m, side, 15_000_000, 5000, f).unwrap();
-                    let mark = NAD / 2;
+                    let mark = PRICE_SCALE / 2;
                     no_accrual(&mut m, 3);
-                    native_stress(&mut m, side.opposite(), u128::from(mark), 3);
+                    native_stress(&mut m, side.opposite(), mark, 3);
                     no_accrual(&mut m, 1000);
                     m.observe_current_risk(1000).unwrap();
                     let health = m.flash_liquidation_health(&Ref::Leverage(&p), side, f).unwrap();
@@ -199,7 +199,7 @@ fn ema_admitted_settlement_preserves_reference_and_resource_delta() {
                             let nav = cmp_nav(&end, side, mark).unwrap();
                             let physical = custody_resources(&end);
                             let physical_marked = physical[side.code() as usize] as f64 / 1000.0
-                                + physical[side.opposite().code() as usize] as f64 / 1000.0 * mark as f64 / NAD as f64;
+                                + physical[side.opposite().code() as usize] as f64 / 1000.0 * mark as f64 / PRICE_SCALE as f64;
                             let profit = (out as f64 - cost as f64 + reward as f64) / 1000.0 + reverse;
                             println!("EMA_NATIVE,{amp},{hlp},{},{tbps},{front},{},{price},{depth},{output},{repayment},{writeoff},{reward},{cost},{out},{reverse:.9},{profit:.9},{:.9},{:.9},{:.9},{:.9},{:.9},{:.9},{},{physical_marked:.9}", side.code(), if liq{"emergency"}else{"control"}, nav[0], nav[1], nav[2], nav[3], nav[4], nav[5], next.debt_amount(&end.debt).unwrap());
                         }

@@ -9,15 +9,15 @@ fn point(x: u128, y: u128) -> ConcentratedCurvePoint {
 fn exact_input_solver_certifies_integer_outputs_and_round_trips() {
     for (amp, core, fade) in [(1, 0, 0), (4, 1000, 4000), (32, 100, 0), (2000, 1, 0)] {
         for lambda in [1, 2500, 5000, 9999] {
-            for reference in [6, 60, 600] {
+            for reference in [6_u128, 60, 600] {
                 let curve = BoundedOracleCurve::new(
                     ConcentratedCurveParameters {
                         peak_amplification_nad: amp * NAD,
                         core_half_width_bps: core,
                         fade_width_bps: fade,
                     },
-                    u128::from(60 * NAD),
-                    u128::from(reference * NAD),
+                    60 * PRICE_SCALE,
+                    reference * PRICE_SCALE,
                     lambda,
                     2 * NAD,
                 )
@@ -71,21 +71,22 @@ fn exact_input_solver_certifies_integer_outputs_and_round_trips() {
 #[test]
 fn bounded_prices_cover_reference_examples_and_reciprocal_cap() {
     for (reference, expected) in [
-        (120 * NAD, 109_544_511_501_u64),
-        (900 * NAD, 200 * NAD),
-        (NAD, 50 * NAD),
+        // floor(sqrt(120 * 100) * PRICE_SCALE)
+        (120 * PRICE_SCALE, 109_544_511_501_033_222_691_u128),
+        (900 * PRICE_SCALE, 200 * PRICE_SCALE),
+        (PRICE_SCALE, 50 * PRICE_SCALE),
     ] {
         let c = BoundedOracleCurve::new(
             ConcentratedCurveParameters::cpmm(),
-            u128::from(100 * NAD),
-            u128::from(reference),
+            100 * PRICE_SCALE,
+            reference,
             5_000,
             2 * NAD,
         )
         .unwrap();
         let (lo, hi) = c.price_bounds_e18(point(10_000, 1_000_000)).unwrap();
-        assert!(lo <= u128::from(expected) && hi >= u128::from(expected), "{reference}: {lo}..{hi}");
-        assert!(hi - lo < 100);
+        assert!(lo <= expected && hi >= expected, "{reference}: {lo}..{hi}");
+        assert!(hi - lo < 100 * u128::from(NAD));
     }
 }
 #[test]
@@ -93,8 +94,8 @@ fn conditional_invariant_certifies_both_sides_of_exact_cpmm_root() {
     // At lambda=.5 and O=100, sqrt(100*x)+sqrt(y) is constant.
     let c = BoundedOracleCurve::new(
         ConcentratedCurveParameters::cpmm(),
-        u128::from(100 * NAD),
-        u128::from(100 * NAD),
+        100 * PRICE_SCALE,
+        100 * PRICE_SCALE,
         5_000,
         2 * NAD,
     )
@@ -116,10 +117,10 @@ fn concentrated_coordinate_and_reversibility_cross_all_bands() {
         core_half_width_bps: 1_000,
         fade_width_bps: 4_000,
     };
-    let c = BoundedOracleCurve::new(parameters, u128::from(60 * NAD), u128::from(60 * NAD), 5_000, 2 * NAD).unwrap();
+    let c = BoundedOracleCurve::new(parameters, 60 * PRICE_SCALE, 60 * PRICE_SCALE, 5_000, 2 * NAD).unwrap();
     let center = point(10_000_000, 600_000_000);
     let p = c.price_bounds_e18(center).unwrap();
-    assert!(p.0 <= u128::from(60 * NAD) && p.1 >= u128::from(60 * NAD), "{p:?}");
+    assert!(p.0 <= 60 * PRICE_SCALE && p.1 >= 60 * PRICE_SCALE, "{p:?}");
     for endpoint in [point(20_000_000, 300_000_000), point(5_000_000, 1_200_000_000)] {
         let forward = c.invariant_delta_bounds(center, endpoint).unwrap();
         let reverse = c.invariant_delta_bounds(endpoint, center).unwrap();
@@ -141,8 +142,8 @@ fn bounds_enclose_independent_high_precision_integrals() {
                 core_half_width_bps: v[1] as u16,
                 fade_width_bps: v[2] as u16,
             },
-            u128::from(60 * NAD),
-            u128::from(v[4] as u64 * NAD),
+            60 * PRICE_SCALE,
+            v[4] as u128 * PRICE_SCALE,
             v[3] as u16,
             v[5] as u64,
         )
@@ -153,9 +154,11 @@ fn bounds_enclose_independent_high_precision_integrals() {
             .invariant_delta_bounds(start, end)
             .unwrap_or_else(|e| panic!("{row}: {e}"));
         assert!(lo <= v[10] + 1 && hi >= v[10], "delta {row}: [{lo},{hi}]");
+        // The reference price is floored at NAD.
         let price = curve.price_bounds_e18(end).unwrap();
+        let nad = NAD as i128;
         assert!(
-            price.0 as i128 <= v[11] + 1 && price.1 as i128 >= v[11],
+            price.0 as i128 <= (v[11] + 1) * nad && price.1 as i128 >= v[11] * nad,
             "price {row}: {price:?}"
         );
         let reverse = curve.invariant_delta_bounds(end, start).unwrap();
@@ -172,8 +175,8 @@ fn majorants_cover_independent_interval_derivative_evaluations() {
                 core_half_width_bps: if amp == 1 { 0 } else { 1000 },
                 fade_width_bps: if amp == 1 { 0 } else { 4000 },
             },
-            u128::from(60 * NAD),
-            u128::from(90 * NAD),
+            60 * PRICE_SCALE,
+            90 * PRICE_SCALE,
             3700,
             2 * NAD,
         )

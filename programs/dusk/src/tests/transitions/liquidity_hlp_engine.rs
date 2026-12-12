@@ -373,7 +373,7 @@ fn extreme_forward_price_values_both_hlp_numeraires_without_a_rounded_reciprocal
     let mut market = Market::current_layout();
     market.base_side.asset_decimals = 0;
     market.quote_side.asset_decimals = 0;
-    let price = (NAD as u128) * (NAD as u128) + NAD as u128;
+    let price = (u128::from(NAD) + 1) * PRICE_SCALE;
     let prices = hlp_curve_prices_from_base_price_e18(price).unwrap();
     // One whole token of either asset in the market's internal amount units.
     let unit = market.normalize_amount(1, 0).unwrap();
@@ -795,7 +795,7 @@ fn hlp_exit_imbalance_is_capped_by_the_bounded_market_price() {
     // shortfall with base, on the native curve.
     let native_surplus = settled_close_target_amount(&native, MarketAsset::Quote, 0, 10_000, 0).unwrap();
     let native_retained = 50_000 - settled_close_target_amount(&native, MarketAsset::Base, 50_000, 0, 10_000).unwrap();
-    for reference in [NAD / 2, 2 * NAD] {
+    for reference in [PRICE_SCALE / 2, 2 * PRICE_SCALE] {
         let mut market = native.clone();
         market.oracle.policy = OraclePolicy {
             lambda_bps: 9_000,
@@ -805,7 +805,7 @@ fn hlp_exit_imbalance_is_capped_by_the_bounded_market_price() {
         market.oracle.runtime = RuntimePricing::bind(
             market.oracle.policy,
             OracleObservation {
-                price_e18: u128::from(reference),
+                price_e18: reference,
                 ..OracleObservation::default()
             },
         );
@@ -814,10 +814,10 @@ fn hlp_exit_imbalance_is_capped_by_the_bounded_market_price() {
         let (low, high) = curve.price_bounds_e18(market.ordinary_curve_point_nad().unwrap()).unwrap();
         let surplus = settled_close_target_amount(&market, MarketAsset::Quote, 0, 10_000, 0).unwrap();
         assert!(surplus <= native_surplus);
-        assert!(u128::from(surplus) <= 10_000 * u128::from(low) / u128::from(NAD));
+        assert!(u128::from(surplus) <= Price::value_at(10_000, low, Rounding::Down).unwrap());
         let retained = 50_000 - settled_close_target_amount(&market, MarketAsset::Base, 50_000, 0, 10_000).unwrap();
         assert!(retained >= native_retained);
-        assert!(u128::from(retained) >= 10_000 * u128::from(NAD) / u128::from(high));
+        assert!(u128::from(retained) >= Price::amount_for(10_000, high, Rounding::Down).unwrap());
     }
 }
 

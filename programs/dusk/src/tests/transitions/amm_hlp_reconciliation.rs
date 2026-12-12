@@ -111,7 +111,7 @@ fn fund_recenter(market: &mut Market) {
     market
         .credit_protected_recenter_reserve(MarketAsset::Quote, 2_000 * CALIBRATION_UNIT)
         .unwrap();
-    market.amm.price_ema_e18 = u128::from(NAD * 9 / 10);
+    market.amm.price_ema_e18 = PRICE_SCALE * 9 / 10;
     // The sale's slot already made its one controller decision (AMM-02), so
     // the funded move lands in the next slot.
     assert!(market.advance_one_amm_controller_target(3).unwrap());

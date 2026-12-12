@@ -309,14 +309,14 @@ test("combining bounds Clock-driven start price drift at one part per million", 
   assert.ok(tolerance > 0n);
   const later = laterClock(h, { slots: 2, seconds: 1 });
   setQuotes(later, "startPriceE18", (start + tolerance).toString());
-  assert.equal(combine(h, [first, later]).mid, Number(start) / 1e9);
+  assert.equal(combine(h, [first, later]).mid, Number(start) / 1e18);
   setQuotes(later, "startPriceE18", (start + tolerance + 1n).toString());
   assert.throws(() => combine(h, [first, later]), /price changed/);
 });
 test("combining refuses a recentre between batches", () => {
   const h = setup();
   const later = laterClock(h, { slots: 1 });
-  setQuotes(later, "centerPriceE18", "1000000001");
+  setQuotes(later, "centerPriceE18", "1000000000000000001");
   assert.throws(() => combine(h, [h.decode(), later]), /price changed/);
 });
 test("combining bounds volatility surcharge drift at one part per million", () => {
@@ -388,7 +388,7 @@ test("asks use net base received and refuse fabricated positive extra depth", ()
 });
 function curve(concentrated = false) {
   // Liquidity is a market amount, counted at the twelve-decimal minimum;
-  // square-root prices stay at NAD.
+  // square-root prices stay at NAD; prices are at PRICE_SCALE (1e18).
   const NAD = 1_000_000_000n,
     UNIT = 1_000_000_000_000n,
     tail = 100n * UNIT;
@@ -416,7 +416,7 @@ function curve(concentrated = false) {
     amm: {
       ordinaryBaseReserveNad: new BN(point.base.toString()),
       ordinaryQuoteReserveNad: new BN(point.quote.toString()),
-      centerPriceE18: new BN(1_000_000_000),
+      centerPriceE18: new BN("1000000000000000000"),
     },
     base: { cashReserve: new BN(1_000_000_000) },
     quote: { cashReserve: new BN("1000000000000") },
@@ -503,16 +503,17 @@ test("CPMM samples current reserves after accumulated rounding changes the cache
 
 test("a low-price CPMM matches its reserves within one square-root step", () => {
   // Mainnet market Bruf5jNidVgj6PffZjQFDj31qhNPs5fBT39kt6Thww7V (SELAT/SOL),
-  // previewMarket simulation at slot 477629561, captured 2026-12-05. At 1.94
-  // nad the square root is 44,062.04 nad, so the anchor at 44,063 sits 22 ppm
-  // of quote above the reserves: past a 10 ppm tolerance around it alone.
+  // previewMarket simulation at slot 477629561, captured 2026-12-05, when the
+  // center was stored as 2 whole nad. At 1.94e-9 the square root is 44,062.04
+  // nad, so the anchor at 44,063 sits 22 ppm of quote above the reserves:
+  // past a 10 ppm tolerance around it alone.
   const snapshot = curve();
   snapshot.account.baseSide.assetDecimals = 9;
   snapshot.account.quoteSide.assetDecimals = 9;
   snapshot.account.amm.concentratedCurveCache.tailLiquidity = new BN("9252228357177457");
   snapshot.preview.amm.ordinaryBaseReserveNad = new BN("209981845009287947000");
   snapshot.preview.amm.ordinaryQuoteReserveNad = new BN("407672068000");
-  snapshot.preview.amm.centerPriceE18 = new BN(2);
+  snapshot.preview.amm.centerPriceE18 = new BN("2000000000");
   snapshot.preview.base.cashReserve = new BN("196351395548269863");
   snapshot.preview.quote.cashReserve = new BN("397632308");
   const price = 407672068000 / 209981845009287947000;
@@ -535,18 +536,17 @@ test("reserves off the curve by more than 10 ppm are still refused at ordinary p
   }
 });
 
-test("a whole-nad start price below a million nad defers to the sampled mid it agrees with", () => {
-  // The program floors the start price to whole nad: SELAT/SOL at 1.94 nad
-  // starts at 1, which drew the mid 48% low and every row near 95% impact.
+test("the native start price sets the mid, below one nad as well", () => {
+  // Whole-nad prices floored SELAT/SOL at 1.94e-9 to 1e-9, which drew the mid
+  // 48% low and every row near 95% impact. At eighteen decimals the native
+  // start price is exact, whatever mid the reserves sampled.
   const h = setup(),
     batch = h.decode();
-  setQuotes(batch, "startPriceE18", "1");
-  assert.equal(combineVirtualBookBatches(h.snapshot, 10, 1.94e-9, [batch]).mid, 1.94e-9);
-  // A sampled mid that disagrees by more than the rounding keeps the native price.
-  assert.equal(combineVirtualBookBatches(h.snapshot, 10, 2.5e-9, [batch]).mid, 1e-9);
-  // From a million nad the native start price is precise to one part per million.
-  setQuotes(batch, "startPriceE18", "1000000");
-  assert.equal(combineVirtualBookBatches(h.snapshot, 10, 1.0000005e-3, [batch]).mid, 1e-3);
+  setQuotes(batch, "startPriceE18", "1940000000");
+  assert.equal(combineVirtualBookBatches(h.snapshot, 10, 2.5e-9, [batch]).mid, 1.94e-9);
+  // The lowest launch price, 1e-12, still resolves one part per million.
+  setQuotes(batch, "startPriceE18", "1000001");
+  assert.equal(combineVirtualBookBatches(h.snapshot, 10, 1e-12, [batch]).mid, 1.000001e-12);
 });
 
 /** The concentrated fixture after a trade that ends at `ratio` times the
@@ -592,7 +592,7 @@ test("a price just inside a grid line folds the sliver into the next row", () =>
 });
 test("a centre move rebuilds every row on the new grid", () => {
   const snapshot = curve(true);
-  snapshot.preview.amm.centerPriceE18 = new BN(1_000_500_000);
+  snapshot.preview.amm.centerPriceE18 = new BN("1000500000000000000");
   const book = projectDuskVirtualBookCurve(snapshot, 10);
   for (const [i, row] of book.bids.entries()) close(row.price, 1.0005 * 1.001 ** (-1 - i), 1e-9);
   for (const [i, row] of book.asks.entries()) close(row.price, 1.0005 * 1.001 ** i, 1e-9);
@@ -622,7 +622,7 @@ test("full curve sampling batches both directions and retains original observati
           amountOut: new BN(((amount * 997n) / 1000n).toString()),
           assetIn: fromBase ? { base: {} } : { quote: {} },
           assetOut: fromBase ? { quote: {} } : { base: {} },
-          startPriceE18: new BN(1_000_000_000),
+          startPriceE18: new BN("1000000000000000000"),
         })
         .toString("base64");
     });

@@ -71,6 +71,11 @@ impl Market {
         initial_mark: u128,
     ) -> Result<(IntegratedCurveState, ConcentratedCurvePoint)> {
         let mut mark = initial_mark;
+        // The cover two steps back. At PRICE_SCALE two neighbouring marks can
+        // alternate, each giving the other's cover one unit apart; such a
+        // cycle settles on its larger cover, whichever side the loop entered
+        // it from, so a quote and its settlement reach the same endpoint.
+        let mut earlier_cover = None;
         for _ in 0..32 {
             let mut end = cash.with_funding_carry_cover(mark)?;
             let endpoint = reconstruct_hlp_endpoint(end)?;
@@ -84,9 +89,15 @@ impl Market {
                 return Ok((end, point));
             }
             let next_mark = curve.spot_price_e18(point)?;
-            if cash.with_funding_carry_cover(next_mark)?.funding_carry_cover == end.funding_carry_cover {
+            let cover = end.funding_carry_cover;
+            let next_cover = cash.with_funding_carry_cover(next_mark)?.funding_carry_cover;
+            if next_cover == cover
+                || (earlier_cover == Some(next_cover)
+                    && (cover.base, cover.quote) > (next_cover.base, next_cover.quote))
+            {
                 return Ok((end, point));
             }
+            earlier_cover = Some(cover);
             mark = next_mark;
         }
         err!(ErrorCode::HlpSettlementUnavailable)

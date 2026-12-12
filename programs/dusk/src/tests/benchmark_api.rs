@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    constants::{MARKET_LAYOUT_VERSION, MIN_HALF_LIFE_MS},
+    constants::{MARKET_LAYOUT_VERSION, MIN_HALF_LIFE_MS, NAD},
     state::{AmmConfig, BorrowPosition, IrmConfig, DEFAULT_DAILY_BORROW_BPS},
 };
 

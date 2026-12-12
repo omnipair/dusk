@@ -26,8 +26,8 @@ fn amm_market(markup: u16, operator_share: u16) -> Market {
     market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
     *market.amm = AmmState::default();
     market.prepare_amm_for_swap(1).unwrap();
-    market.risk.base_price_ema_e18 = u128::from(NAD);
-    market.risk.quote_price_ema_e18 = u128::from(NAD);
+    market.risk.base_price_ema_e18 = PRICE_SCALE;
+    market.risk.quote_price_ema_e18 = PRICE_SCALE;
     market.observe_current_risk(1).unwrap();
     market
 }
@@ -190,10 +190,10 @@ fn deficit_keeps_price_free_exits_open() {
     let mut liquidation = market.clone();
     let mut c_liquidated = c.clone();
     liquidation.update_at_slot(slot).unwrap();
-    liquidation.risk.base_price_ema_e18 = u128::from(NAD / 10);
-    liquidation.risk.directional_base_price_ema_e18 = u128::from(NAD / 10);
-    liquidation.risk.quote_price_ema_e18 = u128::from(10 * NAD);
-    liquidation.risk.directional_quote_price_ema_e18 = u128::from(10 * NAD);
+    liquidation.risk.base_price_ema_e18 = PRICE_SCALE / 10;
+    liquidation.risk.directional_base_price_ema_e18 = PRICE_SCALE / 10;
+    liquidation.risk.quote_price_ema_e18 = 10 * PRICE_SCALE;
+    liquidation.risk.directional_quote_price_ema_e18 = 10 * PRICE_SCALE;
     let fee = LeverageCollateralFee::default();
     let quote = liquidation
         .quote_flash_liquidation(
@@ -297,8 +297,8 @@ fn insolvent_vault_market(markup: u16, cash_left: u64) -> Market {
     let accrued = market.public_unpaid_interest(MarketAsset::Quote).unwrap() - before;
     market.quote_side.reserves.live_reserve += accrued;
     market.recognize_accrued_interest(MarketAsset::Quote).unwrap();
-    market.risk.base_price_ema_e18 = u128::from(NAD);
-    market.risk.quote_price_ema_e18 = u128::from(NAD);
+    market.risk.base_price_ema_e18 = PRICE_SCALE;
+    market.risk.quote_price_ema_e18 = PRICE_SCALE;
     market.prepare_amm_for_swap(2).unwrap();
     market.freeze_negative_hlp_vaults().unwrap();
     assert_eq!(market.amm.frozen_hlp_mask & 1, 1);

@@ -55,10 +55,39 @@ macro_rules! assert_scale_matches_reference {
 }
 
 #[test]
-fn program_price_scale_is_nad_until_the_scale_change() {
-    assert_eq!(PRICE_SCALE, u128::from(NAD));
-    assert_eq!(crate::constants::PRICE_DECIMALS, crate::constants::NAD_DECIMALS);
+fn program_prices_carry_eighteen_decimals() {
+    assert_eq!(PRICE_SCALE, E18);
+    assert_eq!(crate::constants::PRICE_DECIMALS, 18);
     assert_eq!(10_u128.pow(u32::from(crate::constants::PRICE_DECIMALS)), PRICE_SCALE);
+    // A price of 1.94e-9 keeps nine significant digits; at whole nad it was 1.
+    assert_eq!(Price::from_reserves(194, 100_000_000_000, Rounding::Down).unwrap(), 1_940_000_000);
+}
+
+/// The quotient splits at NAD when one native division cannot hold it: a
+/// price above about 18 from reserves, or the reciprocal of one below about
+/// 0.05. Both forms give the exact quotient.
+#[test]
+fn split_quotients_match_the_single_division() {
+    let cases = [
+        (150 * E9, E9),             // 150 quote per base
+        (u64::MAX as u128, 1),      // the widest u64 ratio
+        (1, 3),                     // single native division
+        (2 * E18, 3 * E9),          // about 6.7e8
+        (u64::MAX as u128, u64::MAX as u128 - 1),
+    ];
+    for (quote, base) in cases {
+        for rounding in [Rounding::Down, Rounding::Up] {
+            assert_eq!(
+                AtE18::from_reserves(quote, base, rounding).ok(),
+                reference(quote, E18, base, rounding)
+            );
+        }
+    }
+    for price in [1, 3, 54 * E9, 5 * E18 / 100, E18, u64::MAX as u128, 150 * E18] {
+        for rounding in [Rounding::Down, Rounding::Up] {
+            assert_eq!(AtE18::invert(price, rounding).unwrap(), reference_invert(price, E18, rounding));
+        }
+    }
 }
 
 #[test]

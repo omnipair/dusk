@@ -38,21 +38,63 @@ fn principal_rounds_down_so_interest_is_never_underfunded() {
 
 #[test]
 fn price_ema_reaches_one_nad_observation_at_longest_half_life() {
+    // DUSK-001: refreshed every slot at the longest half-life, an EMA steps a
+    // few thousand units of a 1e18 price, under 1e-14 of a price unit. It
+    // still reaches an observation one nad away: to the nearest nad within
+    // two half-lives, and exactly once its steps round to nothing.
     use crate::constants::{MAX_HALF_LIFE_MS, TARGET_MS_PER_SLOT};
     let alpha = ema_decay_nad(0, 1, MAX_HALF_LIFE_MS);
-    for start in [1, u128::from(u64::MAX)] {
-        let observed = if start == 1 { 2 } else { u128::from(u64::MAX) - 1 };
-        let mut price = (start, 0);
-        for _ in 0..2 * MAX_HALF_LIFE_MS / TARGET_MS_PER_SLOT {
-            price = price_ema(price, u128::from(observed), alpha);
+    let nad = u128::from(NAD);
+    let half_life_slots = MAX_HALF_LIFE_MS / TARGET_MS_PER_SLOT;
+    for (start, observed) in [(nad, 2 * nad), (u128::from(u64::MAX) * nad, u128::from(u64::MAX - 1) * nad)] {
+        let mut price = start;
+        for _ in 0..2 * half_life_slots {
+            price = price_ema(price, observed, alpha);
         }
-        assert_eq!(price.0, observed);
-        assert_ne!(price.1, 0);
-        assert_eq!(price_ema(price, u128::from(observed), NAD), price);
-        assert_eq!(price_ema(price, u128::from(observed), 0), (observed, 0));
+        assert_ne!(price, observed);
+        assert_eq!((price + nad / 2) / nad, observed / nad);
+        let mut slots = 2 * half_life_slots;
+        while price != observed {
+            let next = price_ema(price, observed, alpha);
+            assert!(next.abs_diff(observed) < price.abs_diff(observed));
+            price = next;
+            slots += 1;
+        }
+        assert!(slots < 16 * half_life_slots);
+        assert_eq!(price_ema(price, observed, NAD), price);
+        assert_eq!(price_ema(start, observed, NAD), start);
+        assert_eq!(price_ema(start, observed, 0), observed);
     }
-    assert_eq!(price_ema((0, 0), u128::from(u64::MAX), NAD), (u128::from(u64::MAX), 0));
-    assert_eq!(price_ema((u128::from(u64::MAX), 0), 1, NAD / 2), (1_u128 << 63, 0));
+    assert_eq!(price_ema(0, u128::MAX, NAD), u128::MAX);
+    assert_eq!(price_ema(u128::MAX, 0, NAD / 2), 0);
+    assert_eq!(price_ema(u128::MAX, 1, NAD / 2), 1_u128 << 127);
+}
+
+mod price_ema_reference {
+    use uint::construct_uint;
+    construct_uint! { pub struct U256(4); }
+}
+
+proptest::proptest! {
+    // Each step moves by (1 - alpha) of the distance, rounded half away from
+    // zero and at least one unit, and never past the observation.
+    #[test]
+    fn price_ema_steps_by_the_rounded_weighted_distance(
+        previous in 1_u128..,
+        observed in 1_u128..,
+        alpha in 0_u64..NAD,
+    ) {
+        use price_ema_reference::U256;
+        let next = price_ema(previous, observed, alpha);
+        let distance = previous.abs_diff(observed);
+        let weighted = U256::from(distance) * U256::from(NAD - alpha);
+        let (whole, rest) = weighted.div_mod(U256::from(NAD));
+        let half_up = U256::from(u8::from(rest >= U256::from(NAD / 2)));
+        let step = (whole + half_up).as_u128().max(u128::from(distance > 0));
+        let expected = if observed > previous { previous + step } else { previous - step };
+        proptest::prop_assert_eq!(next, expected);
+        proptest::prop_assert!(next.abs_diff(observed) <= distance);
+    }
 }
 
 #[test]

@@ -15,9 +15,10 @@ const zeroKey=new PublicKey(new Uint8Array(32));
 const constant=name=>Number(newIdl.constants.find(entry=>entry.name===name).value);
 const layout=constant('MARKET_LAYOUT_VERSION');
 const minimumAmountDecimals=constant('MIN_AMOUNT_DECIMALS');
+const priceFactor=new BN(newIdl.constants.find(entry=>entry.name==='PRICE_SCALE').value).div(new BN(1_000_000_000));
 // Internal quantities the captures stored at max(9, base, quote) decimals.
 // The current layout stores them at max(MIN_AMOUNT_DECIMALS, base, quote).
-// Raw atoms, shares, prices, rates and per-share ratios keep their units.
+// Raw atoms, shares, rates and per-share ratios keep their units.
 const MARKET_AMOUNTS=[
   ['oracle','recognized_tail_liquidity'],
   ['amm','concentrated_curve_cache','tail_liquidity'],
@@ -37,8 +38,8 @@ const PREVIEW_AMOUNTS=[
   ['ordinary_base_reserve_nad'],['ordinary_quote_reserve_nad'],
 ];
 // Prices the captures stored as whole-nad `*_nad` fields. The current
-// layout stores them as u128 `*_e18` fields at PRICE_SCALE; each carries its
-// captured value over from the `_nad` field of the same name.
+// layout stores them as u128 `*_e18` fields at PRICE_SCALE; each restates its
+// captured value from the `_nad` field of the same name at that scale.
 const MARKET_PRICES=[
   ['amm','center_price_e18'],['amm','price_ema_e18'],['amm','last_trade_price_e18'],
   ['amm','launch_reference_price_e18'],['amm','deferred_controller_target','center_price_e18'],
@@ -68,7 +69,7 @@ function carryPrices(value,old,paths) {
     const parent=path.slice(0,-1).reduce((object,key)=>object[key],value);
     const captured=path.slice(0,-1).reduce((object,key)=>object[key],old)[path.at(-1).replace(/_e18$/,'_nad')];
     if(captured===undefined)throw new Error(`no captured price for ${path.join('.')}`);
-    parent[path.at(-1)]=new BN(captured);
+    parent[path.at(-1)]=new BN(captured).mul(priceFactor);
   }
 }
 function adapt(value,type) {
@@ -146,7 +147,7 @@ if(adaptedMarket.bump!==marketBump){
 batch.programId=nextProgram;
 batch.result.value.returnData.programId=nextProgram;
 batch.derivedFrom=`layout-13 regression fixture at ${predecessor}`;
-batch.schemaAdaptation=`Layout ${layout}: independent unconfigured continuous fee-auction curves, independent utilization and risk-coverage target bands, and amounts counted in at least ${minimumAmountDecimals} decimals. The two persistent hLP funding pricing offsets start at zero, and the accrued-interest ledger starts empty, so the first accrual recognizes the captured outstanding interest and credits it to the holders of record. Forfeited hLP principal units, forfeited srLP units, the junior over-burn carry, the hLP public-interest carries, the hLP write-off recovery exemptions and terminal-settled flags, the operator manager-nonce counter, all five price EMA fractions and the one-way admission depth start at zero. Existing financial state is preserved: the former utilization admission threshold becomes the utilization rate upper target, every stored curve, depth, retention, NAV and hLP offset quantity is restated at the twelve-decimal minimum, and every price keeps its captured value as a u128 at PRICE_SCALE.`;
+batch.schemaAdaptation=`Layout ${layout}: independent unconfigured continuous fee-auction curves, independent utilization and risk-coverage target bands, and amounts counted in at least ${minimumAmountDecimals} decimals. The two persistent hLP funding pricing offsets start at zero, and the accrued-interest ledger starts empty, so the first accrual recognizes the captured outstanding interest and credits it to the holders of record. Forfeited hLP principal units, forfeited srLP units, the junior over-burn carry, the hLP public-interest carries, the hLP write-off recovery exemptions and terminal-settled flags, the operator manager-nonce counter and the one-way admission depth start at zero. Existing financial state is preserved: the former utilization admission threshold becomes the utilization rate upper target, every stored curve, depth, retention, NAV and hLP offset quantity is restated at the twelve-decimal minimum, and every captured whole-nad price is restated as a u128 at PRICE_SCALE.`;
 const batchTarget=`packages/dusk-sdk/scripts/fixtures/virtual-book-batch-layout${layout}.json`;
 writeFileSync(batchTarget,JSON.stringify(batch,null,2)+'\n');
 process.stdout.write(`${batchTarget}\n`);

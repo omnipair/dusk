@@ -3013,7 +3013,6 @@ impl AmmState {
             hlp_funding_quote_pricing_offset_nad: 0,
             center_price_e18: initial_price_e18,
             price_ema_e18: initial_price_e18,
-            price_ema_fraction_e18: 0,
             last_trade_price_e18: initial_price_e18,
             last_observation_slot: current_slot,
             last_adjustment_slot: current_slot,
@@ -3060,11 +3059,7 @@ impl AmmState {
         }
 
         let alpha = ema_decay_nad(self.last_observation_slot, current_slot, config.center_ema_half_life_ms);
-        let (price_ema_e18, price_ema_fraction_e18) = price_ema(
-            (self.price_ema_e18, self.price_ema_fraction_e18),
-            self.last_trade_price_e18,
-            alpha,
-        );
+        let price_ema_e18 = price_ema(self.price_ema_e18, self.last_trade_price_e18, alpha);
         let volatility_accumulator_nad = decay_volatility_nad(
             self.volatility_accumulator_nad,
             self.last_observation_slot,
@@ -3072,7 +3067,6 @@ impl AmmState {
             config.volatility_half_life_ms,
         )?;
         self.price_ema_e18 = price_ema_e18;
-        self.price_ema_fraction_e18 = price_ema_fraction_e18;
         self.volatility_accumulator_nad = volatility_accumulator_nad;
         self.last_observation_slot = current_slot;
         Ok(())
@@ -3324,36 +3318,22 @@ impl Risk {
             current_slot,
             config.directional_ema_half_life_ms,
         );
-        let (base_price_ema_e18, base_price_ema_fraction_e18) = price_ema(
-            (self.base_price_ema_e18, self.base_price_ema_fraction_e18),
-            cached_spot_base_price_e18,
-            alpha,
-        );
-        let (quote_price_ema_e18, quote_price_ema_fraction_e18) = price_ema(
-            (self.quote_price_ema_e18, self.quote_price_ema_fraction_e18),
-            cached_spot_quote_price_e18,
-            alpha,
-        );
+        let base_price_ema_e18 = price_ema(self.base_price_ema_e18, cached_spot_base_price_e18, alpha);
+        let quote_price_ema_e18 = price_ema(self.quote_price_ema_e18, cached_spot_quote_price_e18, alpha);
         // Integrate the price observed during the elapsed interval. A fresh adverse
-        // observation caps admission immediately, including the fractional mark.
-        let (directional_base_price_ema_e18, directional_base_price_ema_fraction_e18) = price_ema(
-            (
-                self.directional_base_price_ema_e18,
-                self.directional_base_price_ema_fraction_e18,
-            ),
+        // observation caps admission immediately.
+        let directional_base_price_ema_e18 = price_ema(
+            self.directional_base_price_ema_e18,
             cached_spot_base_price_e18,
             directional_alpha,
         )
-        .min((current_base_price_e18, 0));
-        let (directional_quote_price_ema_e18, directional_quote_price_ema_fraction_e18) = price_ema(
-            (
-                self.directional_quote_price_ema_e18,
-                self.directional_quote_price_ema_fraction_e18,
-            ),
+        .min(current_base_price_e18);
+        let directional_quote_price_ema_e18 = price_ema(
+            self.directional_quote_price_ema_e18,
             cached_spot_quote_price_e18,
             directional_alpha,
         )
-        .min((current_quote_price_e18, 0));
+        .min(current_quote_price_e18);
         let curve_depth_ema_nad = if self.curve_depth_ema_nad == 0 {
             observed_curve_depth_nad
         } else {
@@ -3391,10 +3371,6 @@ impl Risk {
             quote_price_ema_e18,
             directional_base_price_ema_e18,
             directional_quote_price_ema_e18,
-            base_price_ema_fraction_e18,
-            quote_price_ema_fraction_e18,
-            directional_base_price_ema_fraction_e18,
-            directional_quote_price_ema_fraction_e18,
             cached_spot_base_price_e18: current_base_price_e18,
             cached_spot_quote_price_e18: current_quote_price_e18,
             observed_curve_depth_nad: current_curve_depth_nad,

@@ -366,19 +366,9 @@ export function combineVirtualBookBatches(
     volatilityRate * (highVolatility - lowVolatility) > MAX_CLOCK_DRIFT_NAD * highVolatility
   )
     throw new Error("Market depth price changed during native previews");
-  // The program reports the start price in whole units of PRICE_SCALE. Below
-  // a million units that rounding exceeds one part per million: at a 1e9
-  // scale a market at 1.94 nad starts at 1. There the mid sampled from the
-  // reserves, when it agrees with the native start price to within that
-  // rounding, is the precise one.
-  const scale = Number(PRICE_SCALE);
-  const native = start === undefined ? undefined : Number(start);
-  const mid =
-    native === undefined
-      ? emptyMid
-      : native < 1_000_000 && Math.abs(emptyMid * scale - native) <= 1
-        ? emptyMid
-        : native / scale;
+  // The native start price has eighteen decimals: at the lowest launch price,
+  // 1e-12, it still resolves one part per million.
+  const mid = start === undefined ? emptyMid : Number(start) / Number(PRICE_SCALE);
   return {
     ...snapshot,
     account: first?.market ?? snapshot.account,

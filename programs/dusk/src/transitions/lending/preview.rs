@@ -235,12 +235,15 @@ impl Market {
                 let collateral_nad =
                     self.normalize_amount(collateral_exit_credit as u128, collateral_side.asset_decimals)?;
                 let debt_nad = self.normalize_amount(projected_debt, debt_side.asset_decimals)?;
-                mul_div_ceil_u128(
-                    debt_nad,
-                    u128::from(BPS_DENOMINATOR) * PRICE_SCALE,
+                // ceil(debt * 10_000 * PRICE_SCALE / (collateral * cf)).
+                Price::from_reserves(
+                    debt_nad
+                        .checked_mul(u128::from(BPS_DENOMINATOR))
+                        .ok_or(ErrorCode::MarketMathOverflow)?,
                     collateral_nad
                         .checked_mul(projected_terms.liquidation_cf_bps as u128)
                         .ok_or(ErrorCode::MarketMathOverflow)?,
+                    Rounding::Up,
                 )?
             };
 
@@ -750,12 +753,15 @@ impl Market {
                 )?;
                 let debt_nad =
                     self.normalize_amount(projection.projected_position_debt, self.side(debt_asset).asset_decimals)?;
-                mul_div_ceil_u128(
-                    debt_nad,
-                    u128::from(BPS_DENOMINATOR) * PRICE_SCALE,
+                // ceil(debt * 10_000 * PRICE_SCALE / (collateral * cf)).
+                Price::from_reserves(
+                    debt_nad
+                        .checked_mul(u128::from(BPS_DENOMINATOR))
+                        .ok_or(ErrorCode::MarketMathOverflow)?,
                     collateral_nad
                         .checked_mul(liquidation_cf_bps as u128)
                         .ok_or(ErrorCode::MarketMathOverflow)?,
+                    Rounding::Up,
                 )?
             };
         let mut low = 0;

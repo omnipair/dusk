@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
-    constants::{MARKET_LAYOUT_VERSION, MIN_AMOUNT_DECIMALS, NAD},
+    constants::{MARKET_LAYOUT_VERSION, MIN_AMOUNT_DECIMALS, PRICE_SCALE},
+    math::{Price, Rounding},
     state::MarketSide,
 };
 use proptest::prelude::*;
@@ -58,14 +59,14 @@ fn common_precision_keeps_sub_nad_atoms_and_price_ratios() {
     let market = market_with_decimals(12, 6);
     let base = market.normalize_amount(1_000_000_000_000, 12).unwrap();
     let quote = market.normalize_amount(2_000_000, 6).unwrap();
-    assert_eq!(quote * u128::from(NAD) / base, 2 * u128::from(NAD));
+    assert_eq!(Price::from_reserves(quote, base, Rounding::Down).unwrap(), 2 * PRICE_SCALE);
     assert_eq!(market.denormalize_amount_floor(999_999, 6).unwrap(), 0);
     assert_eq!(market.denormalize_amount_ceil(999_999, 6).unwrap(), 1);
 }
 
 #[test]
 fn markets_count_amounts_in_at_least_twelve_decimals() {
-    // Prices stay NAD; only the amount scale has the twelve-decimal minimum.
+    // Prices use `PRICE_SCALE`; only the amount scale has the twelve-decimal minimum.
     // Markets whose mints already carry twelve or more decimals keep the
     // mint precision, so the minimum leaves them unchanged.
     for base in 0..=18 {

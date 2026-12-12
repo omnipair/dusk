@@ -1,6 +1,8 @@
 use super::*;
 use crate::{
-    constants::{BPS_DENOMINATOR, MIN_HALF_LIFE_MS, NAD},
+    constants::{BPS_DENOMINATOR, MAX_LAUNCH_PRICE_E18, MIN_HALF_LIFE_MS, MIN_LAUNCH_PRICE_E18, NAD, PRICE_SCALE},
+    errors::ErrorCode,
+    oracle::{OracleObservation, RuntimePricing},
     state::{MarketConfig, MarketSide},
 };
 
@@ -64,7 +66,7 @@ fn market_params_hash_binds_the_creator_and_every_economic_argument() {
     changed.oracle = Some(OraclePolicy::default());
     assert_ne!(changed.params_hash_for(&creator).unwrap(), hash);
     let mut changed = args.clone();
-    changed.bootstrap_price_e18 = u128::from(NAD);
+    changed.bootstrap_price_e18 = PRICE_SCALE;
     assert_ne!(changed.params_hash_for(&creator).unwrap(), hash);
     let mut changed = args.clone();
     changed.launch_fee_progress_offset = 1;
@@ -108,6 +110,12 @@ struct MetadataMarketFixture {
 }
 
 fn metadata_market() -> MetadataMarketFixture {
+    metadata_market_at(0).unwrap()
+}
+
+/// A market of a six-decimal base and an eight-decimal quote, created with
+/// `bootstrap_price_e18` as its launch reference (zero for none).
+fn metadata_market_at(bootstrap_price_e18: u128) -> Result<MetadataMarketFixture> {
     let base_mint = Pubkey::new_unique();
     let quote_mint = Pubkey::new_unique();
     let srlp_mint = Pubkey::new_unique();
@@ -137,16 +145,25 @@ fn metadata_market() -> MetadataMarketFixture {
             Pubkey::new_unique(),
             [7; 32],
             initial_liquidity_authority,
-            0,
+            bootstrap_price_e18,
             0,
             1,
             255,
-        )
-        .unwrap();
-    MetadataMarketFixture {
+        )?;
+    Ok(MetadataMarketFixture {
         market,
         initial_liquidity_authority,
-    }
+    })
+}
+
+fn assert_unseeded(fixture: &MetadataMarketFixture) {
+    assert_eq!(fixture.market.base_side.reserves.live_reserve, 0);
+    assert_eq!(fixture.market.quote_side.reserves.live_reserve, 0);
+    assert_eq!(fixture.market.base_side.shares.srlp_supply, 0);
+    assert_eq!(
+        fixture.market.initial_liquidity_authority,
+        fixture.initial_liquidity_authority
+    );
 }
 
 #[test]
@@ -161,11 +178,11 @@ fn first_liquidity_seed_is_authorized_price_bound_and_then_permissionless() {
         .require_initial_liquidity_authority(fixture.initial_liquidity_authority)
         .unwrap();
 
-    fixture.market.amm.launch_reference_price_e18 = u128::from(NAD);
+    fixture.market.amm.launch_reference_price_e18 = PRICE_SCALE;
     let receipt = fixture.market.add_liquidity(1_000_000, 100_000_000).unwrap();
     assert_eq!(receipt.base_reserve_credit, 1_000_000);
     assert_eq!(receipt.quote_reserve_credit, 100_000_000);
-    assert_eq!(fixture.market.amm.launch_reference_price_e18, u128::from(NAD));
+    assert_eq!(fixture.market.amm.launch_reference_price_e18, PRICE_SCALE);
     assert_eq!(fixture.market.initial_liquidity_authority, Pubkey::default());
     fixture
         .market
@@ -176,7 +193,7 @@ fn first_liquidity_seed_is_authorized_price_bound_and_then_permissionless() {
 #[test]
 fn first_liquidity_seed_rejects_a_mismatched_graduation_price_without_mutation() {
     let mut fixture = metadata_market();
-    fixture.market.amm.launch_reference_price_e18 = u128::from(2 * NAD);
+    fixture.market.amm.launch_reference_price_e18 = 2 * PRICE_SCALE;
     assert!(fixture.market.add_liquidity(1_000_000, 100_000_000).is_err());
     assert_eq!(fixture.market.base_side.reserves.live_reserve, 0);
     assert_eq!(fixture.market.base_side.reserves.cash_reserve, 0);
@@ -187,6 +204,132 @@ fn first_liquidity_seed_rejects_a_mismatched_graduation_price_without_mutation()
         fixture.market.initial_liquidity_authority,
         fixture.initial_liquidity_authority
     );
+}
+
+/// The first deposit buys its base at the launch price: one whole base token
+/// at a third of a quote token costs 33_333_333.33 quote atoms, so the seed
+/// takes 33_333_334, or 33_333_333 from a caller who rounded down, and
+/// nothing less.
+#[test]
+fn first_liquidity_seed_pays_the_rounded_up_quote_or_one_atom_less() {
+    let launch_price = PRICE_SCALE / 3;
+    let fixture = metadata_market_at(launch_price).unwrap();
+    // The quote cap above the cost: the preview returns the exact cost.
+    let preview = fixture.market.preview_add_liquidity(1_000_000, u64::MAX).unwrap();
+    assert_eq!(
+        (preview.base_reserve_credit, preview.quote_reserve_credit),
+        (1_000_000, 33_333_334)
+    );
+    for quote_cap in [u64::MAX, 33_333_334, 33_333_333] {
+        let mut market = fixture.market.clone();
+        let receipt = market.add_liquidity(1_000_000, quote_cap).unwrap();
+        assert_eq!(receipt.base_reserve_credit, 1_000_000);
+        assert_eq!(receipt.quote_reserve_credit, quote_cap.min(33_333_334));
+        assert_eq!(market.quote_side.reserves.cash_reserve, quote_cap.min(33_333_334));
+        assert_eq!(market.amm.launch_reference_price_e18, launch_price);
+        assert_eq!(market.initial_liquidity_authority, Pubkey::default());
+    }
+    let mut short = metadata_market_at(launch_price).unwrap();
+    // The preview rejects what the deposit would.
+    assert_eq!(
+        short.market.preview_add_liquidity(1_000_000, 33_333_332).err().unwrap(),
+        error!(ErrorCode::InvalidSettlementPrice)
+    );
+    assert_eq!(
+        short.market.add_liquidity(1_000_000, 33_333_332).err().unwrap(),
+        error!(ErrorCode::InvalidSettlementPrice)
+    );
+    assert_unseeded(&short);
+    // At a whole-atom cost there is no remainder to round.
+    let exact = metadata_market_at(2 * PRICE_SCALE).unwrap();
+    let preview = exact.market.preview_add_liquidity(1_000_000, u64::MAX).unwrap();
+    assert_eq!(preview.quote_reserve_credit, 200_000_000);
+    short = exact;
+    assert!(short.market.clone().add_liquidity(1_000_000, 199_999_999).is_ok());
+    assert_eq!(
+        short.market.add_liquidity(1_000_000, 199_999_998).err().unwrap(),
+        error!(ErrorCode::InvalidSettlementPrice)
+    );
+}
+
+/// A market launches at a price from 1e-12 to 1e12 quote per whole base token.
+/// Creation checks a bootstrap price; zero leaves the price to the first
+/// deposit.
+#[test]
+fn market_creation_rejects_a_bootstrap_price_outside_the_supported_range() {
+    assert_eq!(MIN_LAUNCH_PRICE_E18, PRICE_SCALE / 1_000_000_000_000);
+    assert_eq!(MAX_LAUNCH_PRICE_E18, PRICE_SCALE * 1_000_000_000_000);
+    for inside in [0, MIN_LAUNCH_PRICE_E18, MAX_LAUNCH_PRICE_E18] {
+        let fixture = metadata_market_at(inside).unwrap();
+        assert_eq!(fixture.market.amm.launch_reference_price_e18, inside);
+    }
+    for outside in [1, MIN_LAUNCH_PRICE_E18 - 1, MAX_LAUNCH_PRICE_E18 + 1, u128::MAX] {
+        assert_eq!(
+            metadata_market_at(outside).err().unwrap(),
+            error!(ErrorCode::LaunchPriceOutOfRange)
+        );
+    }
+}
+
+/// Without a launch reference the first deposit sets the price, and it must
+/// fall in the supported range. Base has six decimals and quote eight, so
+/// `10^16` base atoms (`10^10` tokens) for `10^6` quote atoms (0.01 token) is
+/// exactly 1e-12, and one base atom for `10^14` quote atoms is exactly 1e12.
+#[test]
+fn first_liquidity_seed_rejects_a_price_outside_the_supported_range() {
+    for (base, quote, price) in [(10_u64.pow(16), 1_000_000, MIN_LAUNCH_PRICE_E18), (1, 10_u64.pow(14), MAX_LAUNCH_PRICE_E18)] {
+        let mut fixture = metadata_market();
+        fixture.market.add_liquidity(base, quote).unwrap();
+        assert_eq!(fixture.market.amm.launch_reference_price_e18, price);
+    }
+    for (base, quote) in [(10_u64.pow(16), 999_999), (1, 10_u64.pow(14) + 1)] {
+        let mut fixture = metadata_market();
+        assert_eq!(
+            fixture.market.preview_add_liquidity(base, quote).err().unwrap(),
+            error!(ErrorCode::LaunchPriceOutOfRange)
+        );
+        assert_eq!(
+            fixture.market.add_liquidity(base, quote).err().unwrap(),
+            error!(ErrorCode::LaunchPriceOutOfRange)
+        );
+        assert_unseeded(&fixture);
+    }
+}
+
+/// An oracle-guided market is created without a bootstrap price; its first
+/// deposit launches at the oracle price, which must be in range.
+#[test]
+fn oracle_guided_first_liquidity_rejects_an_oracle_price_outside_the_supported_range() {
+    let guided = |price_e18: u128| {
+        let mut fixture = metadata_market();
+        fixture.market.oracle.policy = OraclePolicy {
+            lambda_bps: 9_000,
+            adjustment_cap_nad: 2 * NAD,
+            ..OraclePolicy::default()
+        };
+        fixture.market.oracle.runtime = RuntimePricing::bind(
+            fixture.market.oracle.policy,
+            OracleObservation {
+                price_e18,
+                ..OracleObservation::default()
+            },
+        );
+        fixture
+    };
+    for (price, base) in [(MIN_LAUNCH_PRICE_E18, 10_u64.pow(16)), (MAX_LAUNCH_PRICE_E18, 1)] {
+        let mut fixture = guided(price);
+        let receipt = fixture.market.add_liquidity(base, u64::MAX).unwrap();
+        assert_eq!(receipt.base_reserve_credit, base);
+        assert_eq!(fixture.market.amm.launch_reference_price_e18, price);
+    }
+    for (price, base) in [(MIN_LAUNCH_PRICE_E18 - 1, 10_u64.pow(16)), (MAX_LAUNCH_PRICE_E18 + 1, 1)] {
+        let mut fixture = guided(price);
+        assert_eq!(
+            fixture.market.add_liquidity(base, u64::MAX).err().unwrap(),
+            error!(ErrorCode::LaunchPriceOutOfRange)
+        );
+        assert_unseeded(&fixture);
+    }
 }
 
 #[test]

@@ -34,8 +34,8 @@ fn market_for_flash_with_markup(amplification: u64, target: MarketAsset, funding
     m.config.swap_fee_bps = 30;
     *m.amm = AmmState::default();
     m.prepare_amm_for_swap(1).unwrap();
-    m.risk.base_price_ema_e18 = u128::from(NAD);
-    m.risk.quote_price_ema_e18 = u128::from(NAD);
+    m.risk.base_price_ema_e18 = PRICE_SCALE;
+    m.risk.quote_price_ema_e18 = PRICE_SCALE;
     m.observe_current_risk(1).unwrap();
     match target {
         MarketAsset::Base => m.debt.quote_borrow_index_nad += u128::from(NAD) * funding_bps / 10_000,
@@ -158,22 +158,25 @@ fn terminal_hlp_eligibility_refreshes_ema_to_the_current_slot() {
     // Model an old low-price snapshot whose cached observation has already
     // recovered. Advancing the market clock must refresh the EMA used by both
     // terminal paths even when no separate risk-observation instruction ran.
-    market.risk.base_price_ema_e18 = u128::from(NAD / 2);
-    market.risk.quote_price_ema_e18 = u128::from(2 * NAD);
-    market.risk.directional_base_price_ema_e18 = u128::from(NAD / 2);
-    market.risk.directional_quote_price_ema_e18 = u128::from(2 * NAD);
-    market.risk.cached_spot_base_price_e18 = u128::from(NAD);
-    market.risk.cached_spot_quote_price_e18 = u128::from(NAD);
+    market.risk.base_price_ema_e18 = PRICE_SCALE / 2;
+    market.risk.quote_price_ema_e18 = 2 * PRICE_SCALE;
+    market.risk.directional_base_price_ema_e18 = PRICE_SCALE / 2;
+    market.risk.directional_quote_price_ema_e18 = 2 * PRICE_SCALE;
+    market.risk.cached_spot_base_price_e18 = PRICE_SCALE;
+    market.risk.cached_spot_quote_price_e18 = PRICE_SCALE;
     market.risk.last_snapshot_slot = 1;
     market.config.ema_half_life_ms = crate::constants::MIN_HALF_LIFE_MS;
     market.last_update_slot = 100_000;
     market.advance_amm_clock(100_000).unwrap();
 
-    let stale_target_value = market
-        .normalize_amount(u128::from(target_claim), market.side(target).asset_decimals)
-        .unwrap()
-        * u128::from(NAD / 2)
-        / u128::from(NAD);
+    let stale_target_value = Price::value_at(
+        market
+            .normalize_amount(u128::from(target_claim), market.side(target).asset_decimals)
+            .unwrap(),
+        PRICE_SCALE / 2,
+        Rounding::Down,
+    )
+    .unwrap();
     let stale_target_value = market
         .denormalize_amount_floor(stale_target_value, market.side(borrowed).asset_decimals)
         .unwrap();
@@ -675,15 +678,15 @@ fn partial_flash_payment_covers_the_released_collateral() {
                 continue;
             }
             let risk = market.current_risk().unwrap();
-            let reference = u128::from(match target {
+            let reference = match target {
                 MarketAsset::Base => risk.base_price_ema_e18,
                 MarketAsset::Quote => risk.quote_price_ema_e18,
-            });
+            };
             let released_nad = market
                 .normalize_amount(u128::from(quote.collateral_credit), market.side(target).asset_decimals)
                 .unwrap();
             let owed_nad = crate::math::mul_div_ceil_u128(
-                crate::math::mul_div_ceil_u128(released_nad, reference, u128::from(NAD)).unwrap(),
+                Price::value_at(released_nad, reference, Rounding::Up).unwrap(),
                 u128::from(BPS_DENOMINATOR - quote.discount_bps),
                 u128::from(BPS_DENOMINATOR),
             )

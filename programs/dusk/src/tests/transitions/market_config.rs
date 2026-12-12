@@ -252,13 +252,13 @@ fn launch_buy_size_limiter_composes_with_time_scheduler_and_only_charges_buys() 
     // reference units and therefore adds two increments.
     assert_eq!(
         config
-            .effective_base_fee_bps_for_swap_at(MarketAsset::Quote, 100 * NAD as u128, 1_000, u128::from(NAD), u128::from(NAD), 0,)
+            .effective_base_fee_bps_for_swap_at(MarketAsset::Quote, 100 * NAD as u128, 1_000, PRICE_SCALE, PRICE_SCALE, 0,)
             .unwrap(),
         500
     );
     assert_eq!(
         config
-            .effective_base_fee_bps_for_swap_at(MarketAsset::Quote, 250 * NAD as u128, 1_000, u128::from(NAD), u128::from(NAD), 0,)
+            .effective_base_fee_bps_for_swap_at(MarketAsset::Quote, 250 * NAD as u128, 1_000, PRICE_SCALE, PRICE_SCALE, 0,)
             .unwrap(),
         700
     );
@@ -266,7 +266,7 @@ fn launch_buy_size_limiter_composes_with_time_scheduler_and_only_charges_buys() 
     // Selling Base is not a buy of the protected launch asset.
     assert_eq!(
         config
-            .effective_base_fee_bps_for_swap_at(MarketAsset::Base, 250 * NAD as u128, 1_000, u128::from(NAD), u128::from(NAD), 0)
+            .effective_base_fee_bps_for_swap_at(MarketAsset::Base, 250 * NAD as u128, 1_000, PRICE_SCALE, PRICE_SCALE, 0)
             .unwrap(),
         500
     );
@@ -274,13 +274,13 @@ fn launch_buy_size_limiter_composes_with_time_scheduler_and_only_charges_buys() 
     // The time premium has ended, while the size limiter remains active.
     assert_eq!(
         config
-            .effective_base_fee_bps_for_swap_at(MarketAsset::Quote, 250 * NAD as u128, 1_050, u128::from(NAD), u128::from(NAD), 0,)
+            .effective_base_fee_bps_for_swap_at(MarketAsset::Quote, 250 * NAD as u128, 1_050, PRICE_SCALE, PRICE_SCALE, 0,)
             .unwrap(),
         230
     );
     assert_eq!(
         config
-            .effective_base_fee_bps_for_swap_at(MarketAsset::Quote, 250 * NAD as u128, 1_100, u128::from(NAD), u128::from(NAD), 0,)
+            .effective_base_fee_bps_for_swap_at(MarketAsset::Quote, 250 * NAD as u128, 1_100, PRICE_SCALE, PRICE_SCALE, 0,)
             .unwrap(),
         30
     );
@@ -320,25 +320,25 @@ fn launch_market_cap_fee_scheduler_uses_bound_price_and_imported_progress() {
 
     assert_eq!(
         config
-            .effective_base_fee_bps_for_swap_at(MarketAsset::Base, NAD as u128, 1_000, u128::from(NAD), u128::from(NAD), 0)
+            .effective_base_fee_bps_for_swap_at(MarketAsset::Base, NAD as u128, 1_000, PRICE_SCALE, PRICE_SCALE, 0)
             .unwrap(),
         1_000
     );
     assert_eq!(
         config
-            .effective_base_fee_bps_for_swap_at(MarketAsset::Base, NAD as u128, 1_000, u128::from(NAD + NAD / 10), u128::from(NAD), 0,)
+            .effective_base_fee_bps_for_swap_at(MarketAsset::Base, NAD as u128, 1_000, PRICE_SCALE + PRICE_SCALE / 10, PRICE_SCALE, 0,)
             .unwrap(),
         800
     );
     assert_eq!(
         config
-            .effective_base_fee_bps_for_swap_at(MarketAsset::Base, NAD as u128, 1_000, u128::from(NAD + NAD / 10), u128::from(NAD), 2,)
+            .effective_base_fee_bps_for_swap_at(MarketAsset::Base, NAD as u128, 1_000, PRICE_SCALE + PRICE_SCALE / 10, PRICE_SCALE, 2,)
             .unwrap(),
         400
     );
     assert_eq!(
         config
-            .effective_base_fee_bps_for_swap_at(MarketAsset::Base, NAD as u128, 2_000, u128::from(NAD + NAD / 10), u128::from(NAD), 2,)
+            .effective_base_fee_bps_for_swap_at(MarketAsset::Base, NAD as u128, 2_000, PRICE_SCALE + PRICE_SCALE / 10, PRICE_SCALE, 2,)
             .unwrap(),
         config.swap_fee_bps
     );

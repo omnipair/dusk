@@ -29,13 +29,13 @@ pub(crate) fn prepare_centered_concentrated_cache(
         return err!(ErrorCode::InvalidMarketConfig);
     }
     require!(base_reserve > 0 && quote_reserve > 0, ErrorCode::InsufficientLiquidity);
-    let spot = mul_div_u128(quote_reserve, NAD as u128, base_reserve)?;
+    let spot = crate::math::Price::from_reserves(quote_reserve, base_reserve, crate::math::Rounding::Down)?;
     require!(
         spot.abs_diff(center_price_e18 as u128) <= 1,
         ErrorCode::InvalidMarketConfig
     );
 
-    let sqrt_center_nad = sqrt_ratio_nad(center_price_e18 as u128)?;
+    let sqrt_center_nad = crate::math::Price::sqrt(center_price_e18)?;
     let (core_sqrt_width, outer_sqrt_width) = parameters.sqrt_widths_nad()?;
     let core_lower_sqrt_price_nad = mul_div_u128(sqrt_center_nad, NAD as u128, core_sqrt_width)?;
     let core_upper_sqrt_price_nad = mul_div_u128(sqrt_center_nad, core_sqrt_width, NAD as u128)?;
@@ -112,8 +112,8 @@ pub(crate) fn cpmm_reserves_from_invariant_at_spot_ratio(
 }
 
 /// Constructs virtual reserves at pessimistic price = min(P_directional_ema, P_symmetric_ema).
-/// - x_virt = sqrt(k * NAD / P_pessimistic)
-/// - y_virt = sqrt(k * P_pessimistic / NAD)
+/// - x_virt = sqrt(k * PRICE_SCALE / P_pessimistic)
+/// - y_virt = sqrt(k * P_pessimistic / PRICE_SCALE)
 pub(crate) fn cpmm_virtual_reserves_at_pessimistic_price(
     x_spot: u128,
     y_spot: u128,
@@ -131,39 +131,41 @@ pub(crate) fn cpmm_virtual_reserves_at_pessimistic_price(
 
     let k = x_spot.checked_mul(y_spot).ok_or(ErrorCode::MarketMathOverflow)?;
 
-    // k * NAD / P_pessimistic
-    // Try direct multiplication first; on overflow, split as (x * NAD / P) * y
+    // k * PRICE_SCALE / P_pessimistic
+    // Try direct multiplication first; on overflow, split as (x * PRICE_SCALE / P) * y
     // to keep intermediates within u128 (at a small precision cost).
-    let x_virt_squared = match k.checked_mul(NAD as u128) {
+    let x_virt_squared = match k.checked_mul(crate::constants::PRICE_SCALE) {
         Some(value) => value
             .checked_div(pessimistic_price_e18)
             .ok_or(ErrorCode::DenominatorOverflow)?,
         None => {
             let partial = x_spot
-                .checked_mul(NAD as u128)
+                .checked_mul(crate::constants::PRICE_SCALE)
                 .ok_or(ErrorCode::MarketMathOverflow)?
                 .checked_div(pessimistic_price_e18)
                 .ok_or(ErrorCode::DenominatorOverflow)?;
             partial.checked_mul(y_spot).ok_or(ErrorCode::MarketMathOverflow)?
         }
     };
-    // sqrt(k * NAD / P_pessimistic)
+    // sqrt(k * PRICE_SCALE / P_pessimistic)
     let x_virt = x_virt_squared.sqrt().ok_or(ErrorCode::MarketMathOverflow)?;
 
-    // k * P_pessimistic / NAD
-    // Try direct multiplication first; on overflow, split as (y * P / NAD) * x.
+    // k * P_pessimistic / PRICE_SCALE
+    // Try direct multiplication first; on overflow, split as (y * P / PRICE_SCALE) * x.
     let y_virt_squared = match k.checked_mul(pessimistic_price_e18) {
-        Some(value) => value.checked_div(NAD as u128).ok_or(ErrorCode::DenominatorOverflow)?,
+        Some(value) => value
+            .checked_div(crate::constants::PRICE_SCALE)
+            .ok_or(ErrorCode::DenominatorOverflow)?,
         None => {
             let partial = y_spot
                 .checked_mul(pessimistic_price_e18)
                 .ok_or(ErrorCode::MarketMathOverflow)?
-                .checked_div(NAD as u128)
+                .checked_div(crate::constants::PRICE_SCALE)
                 .ok_or(ErrorCode::DenominatorOverflow)?;
             partial.checked_mul(x_spot).ok_or(ErrorCode::MarketMathOverflow)?
         }
     };
-    // sqrt(k * P_pessimistic / NAD)
+    // sqrt(k * P_pessimistic / PRICE_SCALE)
     let y_virt = y_virt_squared.sqrt().ok_or(ErrorCode::MarketMathOverflow)?;
 
     Ok((x_virt, y_virt))

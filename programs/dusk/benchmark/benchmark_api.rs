@@ -4,14 +4,14 @@ use anchor_lang::{prelude::*, AccountDeserialize, AccountSerialize};
 use crate::{
     constants::{
         BPS_DENOMINATOR, LIQUIDATION_AUCTION_DURATION_SECONDS, LIQUIDATION_BACKSTOP_CALLER_BPS,
-        MAX_COLLATERAL_FACTOR_BPS, MAX_REFERRAL_INTEREST_SHARE_BPS, NAD, PRICE_SCALE, REFERRAL_ACCRUAL_SEED_PREFIX,
+        MAX_COLLATERAL_FACTOR_BPS, MAX_REFERRAL_INTEREST_SHARE_BPS, REFERRAL_ACCRUAL_SEED_PREFIX,
         REFERRAL_PARTNER_SEED_PREFIX, YIELD_ACCOUNT_SEED_PREFIX,
     },
     errors::ErrorCode,
     instructions::{
         leverage_position_pda, reconcile_live_hlp_supply, BorrowCapacityPreview,
     },
-    math::{ceil_div, health_bps},
+    math::health_bps,
     state::{
         BorrowPosition, CollateralReceipt, Debt, LeveragePosition, LiquidationAuctionPrices, Market, MarketAsset, MarketConfig, MarketSide,
         ProtocolAuctionSplit, ReferralAccrual, ReferralInterestQuote, ReferralPartner, Risk, YieldAccount,
@@ -185,7 +185,7 @@ pub struct BenchmarkHlpCheckpoint {
     pub quote_hlp_live_reserve: u64,
     pub residual_exposure: i128,
     pub last_nav_nad: u128,
-    /// Base quoted in quote NAD units for either target asset; zero means unset.
+    /// Base price in quote at `PRICE_SCALE` for either target asset; zero means unset.
     pub cached_settlement_price_e18: u128,
 }
 
@@ -1729,16 +1729,15 @@ impl BenchmarkMarket {
                 let collateral_nad =
                     preview.normalize_amount(collateral_exit_credit as u128, collateral_side.asset_decimals)?;
                 let debt_nad = preview.normalize_amount(projected_borrow_amount as u128, debt_side.asset_decimals)?;
-                ceil_div(
+                crate::math::Price::from_reserves(
                     debt_nad
                         .checked_mul(BPS_DENOMINATOR as u128)
-                        .and_then(|value| value.checked_mul(PRICE_SCALE))
                         .ok_or(ErrorCode::MarketMathOverflow)?,
                     collateral_nad
                         .checked_mul(projected_terms.liquidation_cf_bps as u128)
                         .ok_or(ErrorCode::MarketMathOverflow)?,
-                )
-                .ok_or(ErrorCode::MarketMathOverflow)?
+                    crate::math::Rounding::Up,
+                )?
             };
 
         Ok(BorrowCapacityPreview {
@@ -4364,14 +4363,16 @@ fn leverage_metrics(
         market.side(collateral_asset).asset_decimals,
     )?;
     let spot_value_nad = match collateral_asset {
-        MarketAsset::Base => collateral_nad
-            .checked_mul(closeout_quote.start_price_e18)
-            .and_then(|value| value.checked_div(PRICE_SCALE))
-            .ok_or(ErrorCode::MarketMathOverflow)?,
-        MarketAsset::Quote => collateral_nad
-            .checked_mul(PRICE_SCALE)
-            .and_then(|value| value.checked_div(closeout_quote.start_price_e18))
-            .ok_or(ErrorCode::MarketMathOverflow)?,
+        MarketAsset::Base => crate::math::Price::value_at(
+            collateral_nad,
+            closeout_quote.start_price_e18,
+            crate::math::Rounding::Down,
+        )?,
+        MarketAsset::Quote => crate::math::Price::amount_for(
+            collateral_nad,
+            closeout_quote.start_price_e18,
+            crate::math::Rounding::Down,
+        )?,
     };
     let spot_value = market.denormalize_amount_floor(spot_value_nad, market.side(debt_asset).asset_decimals)?;
     let unwind_impact_bps = if closeout_value >= spot_value || spot_value == 0 {

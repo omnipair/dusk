@@ -55,13 +55,13 @@ fn a_full_bucket_refills_completely_after_one_day() {
 }
 
 #[test]
-fn a_base_mark_above_nad_squared_keeps_a_positive_quote_price() {
-    use crate::constants::NAD;
-    let invert = |price: u64| Price::invert(u128::from(price), Rounding::Down);
-    assert_eq!(invert(NAD).unwrap(), u128::from(NAD));
-    assert_eq!(invert(NAD * NAD).unwrap(), 1);
+fn a_base_mark_above_price_scale_squared_keeps_a_positive_quote_price() {
+    use crate::constants::PRICE_SCALE;
+    let invert = |price: u128| Price::invert(price, Rounding::Down);
+    assert_eq!(invert(PRICE_SCALE).unwrap(), PRICE_SCALE);
+    assert_eq!(invert(PRICE_SCALE * PRICE_SCALE).unwrap(), 1);
     // Floored, this reciprocal is zero and risk observation would reject it.
-    assert_eq!(invert(NAD * NAD + 1).unwrap(), 1);
-    assert_eq!(invert(u64::MAX).unwrap(), 1);
+    assert_eq!(invert(PRICE_SCALE * PRICE_SCALE + 1).unwrap(), 1);
+    assert_eq!(invert(u128::MAX).unwrap(), 1);
     assert!(invert(0).is_err());
 }

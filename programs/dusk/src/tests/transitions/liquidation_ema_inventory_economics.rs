@@ -16,8 +16,8 @@ fn cmp_trade(m: &Market, a: MarketAsset, gross: u64, f: LeverageCollateralFee) -
     t.assert_market_invariants()?;
     Ok((t, out))
 }
-fn cmp_value(n: u64, a: MarketAsset, debt: MarketAsset, mark: u64) -> f64 {
-    n as f64 / 1000.0 * if a == debt { 1.0 } else { mark as f64 / NAD as f64 }
+fn cmp_value(n: u64, a: MarketAsset, debt: MarketAsset, mark: u128) -> f64 {
+    n as f64 / 1000.0 * if a == debt { 1.0 } else { mark as f64 / PRICE_SCALE as f64 }
 }
 fn cmp_hlp_fees(v: &HlpVault, asset: MarketAsset) -> f64 {
     let (swap, interest, unalloc) = match asset {
@@ -36,25 +36,25 @@ fn cmp_hlp_fees(v: &HlpVault, asset: MarketAsset) -> f64 {
 }
 // Mark principal with one common external price, not the manipulated spot.
 // Fees are added once, assigned by the native hLP yield indexes.
-fn cmp_nav(m: &Market, debt: MarketAsset, mark: u64) -> Result<[f64; 6]> {
+fn cmp_nav(m: &Market, debt: MarketAsset, mark: u128) -> Result<[f64; 6]> {
     let mut t = m.clone();
     t.checkpoint_hlp_yield_from_srlp(MarketAsset::Base)?;
     t.checkpoint_hlp_yield_from_srlp(MarketAsset::Quote)?;
     let p = if debt == MarketAsset::Quote {
-        u128::from(mark)
+        mark
     } else {
-        u128::from(NAD).pow(2) / u128::from(mark)
+        Price::invert(mark, Rounding::Down)?
     };
     let (base, quote) = current_hlp_signed_navs_with_prices(&t, hlp_curve_prices_from_base_price_e18(p)?)?;
     let bv = if debt == MarketAsset::Base {
         1.0
     } else {
-        mark as f64 / NAD as f64
+        mark as f64 / PRICE_SCALE as f64
     };
     let qv = if debt == MarketAsset::Quote {
         1.0
     } else {
-        mark as f64 / NAD as f64
+        mark as f64 / PRICE_SCALE as f64
     };
     let hbf = cmp_hlp_fees(&t.base_hlp_vault, MarketAsset::Base) * bv
         + cmp_hlp_fees(&t.base_hlp_vault, MarketAsset::Quote) * qv;
@@ -109,9 +109,9 @@ struct CmpVenue {
     debt: u128,
 }
 impl CmpVenue {
-    fn new(mark: u64) -> Self {
+    fn new(mark: u128) -> Self {
         Self {
-            coll: 100_000_000u128 * u128::from(NAD) / u128::from(mark),
+            coll: Price::amount_for(100_000_000, mark, Rounding::Down).unwrap(),
             debt: 100_000_000,
         }
     }
@@ -187,8 +187,8 @@ fn cmp_v1_inventory(
     let y = u128::from(m.curve_reserve(debt)?);
     // V1's constant-product same-k virtual reserves; this does not pretend
     // V1 used Dusk's concentration-aware curve.
-    let xe = (x * y * u128::from(NAD) / u128::from(ema)).isqrt();
-    let ye = (x * y * u128::from(ema) / u128::from(NAD)).isqrt();
+    let xe = Price::amount_for(x * y, ema, Rounding::Down)?.isqrt();
+    let ye = Price::value_at(x * y, ema, Rounding::Down)?.isqrt();
     require!(u128::from(a.debt) < ye, ErrorCode::InsufficientLiquidity);
     let base = (u128::from(a.debt) * xe).div_ceil(ye - u128::from(a.debt)) as u64;
     let seized = if full {
@@ -237,7 +237,7 @@ fn audit_ema_inventory_economic_comparison() {
             for debt in [MarketAsset::Base, MarketAsset::Quote] {
                 for size in [1000u64, 15000] {
                     for eq in [600u64, 400] {
-                        for mark in [NAD, NAD * 80 / 100] {
+                        for mark in [PRICE_SCALE, PRICE_SCALE * 80 / 100] {
                             for tbps in [0u16, 50] {
                                 for withdrawal in [0u64, 2500] {
                                     let case = Case {
@@ -417,7 +417,7 @@ fn cmp_current_candidate(
     now: i64,
     slot: u64,
     external: bool,
-    mark: u64,
+    mark: u128,
     t: &mut AuditTotals,
     sizes: &[u64],
     try_flash: bool,

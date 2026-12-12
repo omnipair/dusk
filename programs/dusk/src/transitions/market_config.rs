@@ -2,6 +2,18 @@ use anchor_lang::prelude::*;
 
 use crate::{constants::*, errors::ErrorCode, math::mul_div_u128, state::*, transitions::amm::*};
 
+/// A market launches at a price from `MIN_LAUNCH_PRICE_E18` to
+/// `MAX_LAUNCH_PRICE_E18`: a bootstrap price at creation, or the price the
+/// first deposit seeds. Only the launch is checked; later trades may move the
+/// price outside this range.
+pub(crate) fn require_supported_launch_price(price_e18: u128) -> Result<()> {
+    require!(
+        (MIN_LAUNCH_PRICE_E18..=MAX_LAUNCH_PRICE_E18).contains(&price_e18),
+        ErrorCode::LaunchPriceOutOfRange
+    );
+    Ok(())
+}
+
 impl FeeProfile {
     pub fn validate(&self) -> Result<()> {
         validate_fee_share_caps(
@@ -493,6 +505,9 @@ impl Market {
             launch_fee_progress_offset <= config.amm.launch_market_number_of_periods,
             ErrorCode::InvalidMarketConfig
         );
+        if bootstrap_price_e18 > 0 {
+            require_supported_launch_price(bootstrap_price_e18)?;
+        }
         Self::validate_mint_domain(
             base_side.asset_mint,
             quote_side.asset_mint,

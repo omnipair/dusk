@@ -10,7 +10,7 @@ fn leverage_order() -> LeverageOrder {
         open_curve_revision: 1,
         order_id: 1,
         kind: ORDER_KIND_TAKE_PROFIT,
-        trigger_price_e18: u128::from(NAD),
+        trigger_price_e18: dusk::constants::PRICE_SCALE,
         close_bps: BPS_DENOMINATOR,
         min_owner_payout: 1,
         staged_collateral_amount: 0,

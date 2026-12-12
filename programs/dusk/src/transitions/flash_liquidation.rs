@@ -1,9 +1,9 @@
 use anchor_lang::prelude::*;
 
 use crate::{
-    constants::{BPS_DENOMINATOR, NAD, PRICE_SCALE},
+    constants::{BPS_DENOMINATOR, NAD},
     errors::ErrorCode,
-    math::{mul_div_ceil_u128, mul_div_u128},
+    math::{mul_div_ceil_u128, mul_div_u128, Price, Rounding},
     state::*,
     transitions::{
         amm::{prepare_concentrated_cache_and_geometry_at_depth, ConcentratedCurveGeometry, ConcentratedCurvePoint},
@@ -386,12 +386,16 @@ impl Market {
         // ceiling to raw atoms with another ceiling preserves the final integer quote.
         require!(discount < 10_000 && price > 0, ErrorCode::InvalidArgument);
         let normalized_obligation = self.normalize_amount(obligation as u128, self.side(asset).asset_decimals)?;
-        let normalized_collateral = mul_div_ceil_u128(
-            normalized_obligation,
-            10_000 * PRICE_SCALE,
+        // ceil(obligation * 10_000 * PRICE_SCALE / ((10_000 - discount) * price)):
+        // the base amount worth the scaled obligation at the discounted price.
+        let normalized_collateral = Price::amount_for(
+            normalized_obligation
+                .checked_mul(10_000)
+                .ok_or(ErrorCode::MarketMathOverflow)?,
             u128::from(10_000 - discount)
                 .checked_mul(price)
                 .ok_or(ErrorCode::MarketMathOverflow)?,
+            Rounding::Up,
         )?;
         let credit = self.denormalize_amount_ceil(normalized_collateral, self.side(asset.opposite()).asset_decimals)?;
         collateral_fee.effective_gross_for_credit(credit)
