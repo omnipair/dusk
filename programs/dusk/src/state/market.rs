@@ -389,6 +389,10 @@ pub struct AmmState {
     pub hlp_funding_quote_pricing_offset_nad: i128,
     pub center_price_e18: u128,
     pub price_ema_e18: u128,
+    /// Signed remainder of `price_ema_e18`, which is the nearest whole unit,
+    /// in billionths of a unit within [-NAD/2, NAD/2): the EMA is
+    /// `price_ema_e18 + price_ema_remainder_nad / NAD`.
+    pub price_ema_remainder_nad: i32,
     /// Price printed by the last executed trade: the input to the AMM price EMA.
     /// It is historical by design; controller commits, ramp steps, loss rebases
     /// and bucket releases change the curve without a trade and leave it as is.
@@ -453,6 +457,7 @@ impl Default for AmmState {
             hlp_funding_quote_pricing_offset_nad: 0,
             center_price_e18: 0,
             price_ema_e18: 0,
+            price_ema_remainder_nad: 0,
             last_trade_price_e18: 0,
             last_observation_slot: 0,
             last_adjustment_slot: 0,
@@ -933,6 +938,12 @@ pub struct Risk {
     pub quote_price_ema_e18: u128,
     pub directional_base_price_ema_e18: u128,
     pub directional_quote_price_ema_e18: u128,
+    /// Signed remainders of the four price EMAs above, each the nearest whole
+    /// unit, in billionths of a unit within [-NAD/2, NAD/2).
+    pub base_price_ema_remainder_nad: i32,
+    pub quote_price_ema_remainder_nad: i32,
+    pub directional_base_price_ema_remainder_nad: i32,
+    pub directional_quote_price_ema_remainder_nad: i32,
     pub cached_spot_base_price_e18: u128,
     pub cached_spot_quote_price_e18: u128,
     /// Last observed total active curve depth in market amount units (see Market).

@@ -191,3 +191,46 @@ fn a_narrow_market_near_1e_minus_10_keeps_trading_and_exiting_after_a_large_sale
         market.remove_liquidity(srlp).unwrap();
     }
 }
+
+/// Nemesis P154-AMM-02: a forced one-unit EMA step was a fixed velocity of
+/// one 1e-18 unit per refresh, a millionth of a 1e-12 price. Spot pushed
+/// about 2% and refreshed every slot for an hour moved the 12-hour risk EMA
+/// about 180 bps instead of 11.3. With a sub-unit remainder each EMA keeps
+/// its half-life at every price: the base EMA at 1e-12, and the quote EMA of
+/// a market at 1e12, whose quote price is 1e-12.
+#[test]
+fn risk_emas_keep_their_half_life_at_the_launch_range_edges() {
+    use crate::constants::{MAX_HALF_LIFE_MS, TARGET_MS_PER_SLOT};
+    let hour = 3_600_000 / TARGET_MS_PER_SLOT;
+    let exact_share = 1.0 - 0.5_f64.powf(3_600_000.0 / MAX_HALF_LIFE_MS as f64);
+    // (decimals, atoms, the asset paid in, whether the quote EMA is tracked)
+    for ((base_decimals, quote_decimals), (base_raw, quote_raw), asset_in, quote_ema) in [
+        ((6, 9), (1_000_000_000_000_000_000_u64, 1_000_000_000_u64), MarketAsset::Quote, false),
+        ((6, 6), (1_000_000, 1_000_000_000_000_000_000), MarketAsset::Base, true),
+    ] {
+        let mut market = unseeded_market(base_decimals, quote_decimals, Shape::Cpmm);
+        market.config.ema_half_life_ms = MAX_HALF_LIFE_MS;
+        market.add_liquidity(base_raw, quote_raw).unwrap();
+        market.prepare_amm_for_swap(1).unwrap();
+        market.update_at_slot(1).unwrap();
+        let ema = |m: &Market| if quote_ema { m.risk.quote_price_ema_e18 } else { m.risk.base_price_ema_e18 };
+        let before = ema(&market);
+        assert_eq!(before, 1_000_000, "the tracked EMA starts at 1e-12");
+        // One percent of the input reserve moves the
+        // tracked price about 2%, and the next refreshes observe it.
+        let amount = reserve_raw(&market, asset_in) / 100;
+        swap(&mut market, asset_in, amount, 2).unwrap();
+        let pushed = if quote_ema {
+            market.risk.cached_spot_quote_price_e18
+        } else {
+            market.risk.cached_spot_base_price_e18
+        };
+        for slot in 3..3 + hour {
+            market.update_at_slot(slot).unwrap();
+        }
+        let moved_bps = (ema(&market) - before) as f64 * 1e4 / before as f64;
+        let exact_bps = (pushed - before) as f64 * 1e4 / before as f64 * exact_share;
+        assert!((10.0..12.0).contains(&exact_bps), "pushed {pushed}");
+        assert!((moved_bps - exact_bps).abs() < 0.05, "moved {moved_bps} bps, exact {exact_bps} bps");
+    }
+}

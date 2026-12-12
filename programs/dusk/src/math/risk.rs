@@ -44,33 +44,48 @@ pub(crate) fn ema_decay_nad(last_slot: u64, current_slot: u64, half_life_ms: u64
     taylor_exp(-x, NAD, TAYLOR_TERMS)
 }
 
-/// One step of a price EMA at `PRICE_SCALE`: the previous value moves toward
-/// the observation by `1 - alpha` of their distance, rounded half away from
-/// zero. A step that rounds to nothing still moves one unit, so frequent
-/// updates cannot hold the EMA short of a steady observation (DUSK-001).
-/// Zero is the uninitialised sentinel: either side at zero yields the
-/// observation.
-pub(crate) fn price_ema(previous: u128, observed: u128, alpha_nad: u64) -> u128 {
-    if previous == 0 || observed == 0 {
-        return observed;
+/// One step of a price EMA at `PRICE_SCALE`, carried as `(value, remainder)`:
+/// the nearest whole unit and a signed remainder in billionths of a unit
+/// (NAD) within `[-NAD/2, NAD/2)`, so the EMA is `value + remainder / NAD`.
+/// It moves toward the observation by `1 - alpha` of the distance, rounded to
+/// a billionth of a unit. Steps far below one unit accumulate in the
+/// remainder, so the EMA keeps its half-life at every price, and frequent
+/// updates cannot hold it short of a steady observation: while the value
+/// differs from the observation the step is at least one billionth
+/// (DUSK-001, Nemesis P154-AMM-02). Zero is the uninitialised sentinel:
+/// either side at zero yields the observation.
+pub(crate) fn price_ema(previous: (u128, i32), observed: u128, alpha_nad: u64) -> (u128, i32) {
+    let (value, remainder) = previous;
+    if value == 0 || observed == 0 {
+        return (observed, 0);
     }
-    if alpha_nad >= NAD || previous == observed {
+    if alpha_nad >= NAD || previous == (observed, 0) {
         return previous;
     }
+    let scale = NAD as i64;
     let weight = NAD - alpha_nad;
-    // distance * weight / NAD, split at NAD so no price is multiplied by a
-    // weight: `units * weight` stays below the distance, and the sub-unit
-    // product below NAD².
-    let (units, sub_unit) = div_rem_native(previous.abs_diff(observed), u128::from(NAD));
-    let weighted = sub_unit as u64 * weight;
-    let step = units * u128::from(weight) + u128::from(weighted / NAD) + u128::from(weighted % NAD >= NAD / 2);
-    // The rounded step never exceeds the distance, which is at least one.
-    let step = step.max(1);
-    if observed > previous {
-        previous + step
+    // In billionths the next EMA is value * NAD + (observed - value) * weight
+    // + remainder * alpha / NAD. The distance splits at NAD, so its whole
+    // part moves by whole units, `units * weight` never exceeding the
+    // distance, and the rest stays below NAD² billionths, within i64.
+    let (units, sub_unit) = div_rem_native(value.abs_diff(observed), u128::from(NAD));
+    let moved = units * u128::from(weight);
+    let toward = sub_unit as i64 * weight as i64;
+    let weighted_remainder = i64::from(remainder) * alpha_nad as i64;
+    let retained = (weighted_remainder + weighted_remainder.signum() * (scale / 2)) / scale;
+    let billionths = if observed > value { toward } else { -toward } + retained;
+    // The nearest whole unit, ties up. The next EMA lies between the previous
+    // one and the observation, so the value stays within [1, max(value,
+    // observed)].
+    let whole = (billionths + scale / 2).div_euclid(scale);
+    let next_remainder = billionths - whole * scale;
+    let base = if observed > value { value + moved } else { value - moved };
+    let next_value = if whole >= 0 {
+        base + whole as u128
     } else {
-        previous - step
-    }
+        base - u128::from(whole.unsigned_abs())
+    };
+    (next_value, next_remainder as i32)
 }
 
 pub(crate) fn ema_u128(last_ema: u128, input: u128, last_slot: u64, current_slot: u64, half_life_ms: u64) -> u128 {

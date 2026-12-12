@@ -729,12 +729,18 @@ builds at every price; a coordinate at 1e9 left narrow bands rounded shut
 near the 1e-12 launch floor (Nemesis P154-AMM-01). See `CONCENTRATION.md`,
 "Square-root price coordinate".
 
-The four risk price EMAs and the AMM center EMA are single eighteen-decimal
-values. Each update moves the EMA toward its observation by `1 - alpha` of
-the distance, rounded half away from zero, and at least one unit, so frequent
-refreshes cannot hold it short of a steady observation (DUSK-001). Zero is
-the uninitialised sentinel, and the directional EMAs are capped at the
-current spot.
+The four risk price EMAs and the AMM center EMA are eighteen-decimal values,
+each the nearest whole unit, with a signed remainder in billionths of a unit
+(`*_price_ema_remainder_nad`, within ±NAD/2). Each update moves the EMA
+toward its observation by `1 - alpha` of the distance, rounded to a
+billionth of a unit, so a step far below one unit accumulates in the
+remainder: the EMA keeps its configured half-life at every price, and
+frequent refreshes cannot hold it short of a steady observation (DUSK-001).
+A forced one-unit step did the second but not the first: one unit is a
+millionth of a 1e-12 price, so a 12-hour EMA refreshed every slot tracked a
+spot held 2% away 16 times faster than configured (Nemesis P154-AMM-02).
+Zero is the uninitialised sentinel, and the directional EMAs are capped at
+the current spot, remainder included.
 
 Whole-nad prices floored markets priced below about 1e-6 quote per base: a
 pair at 1.94e-9 read as 1e-9, which valued its base collateral 48% low and its

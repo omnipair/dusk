@@ -13297,6 +13297,15 @@ export type Dusk = {
             "type": "u128"
           },
           {
+            "name": "priceEmaRemainderNad",
+            "docs": [
+              "Signed remainder of `price_ema_e18`, which is the nearest whole unit,",
+              "in billionths of a unit within [-NAD/2, NAD/2): the EMA is",
+              "`price_ema_e18 + price_ema_remainder_nad / NAD`."
+            ],
+            "type": "i32"
+          },
+          {
             "name": "lastTradePriceE18",
             "docs": [
               "Price printed by the last executed trade: the input to the AMM price EMA.",
@@ -21831,6 +21840,26 @@ export type Dusk = {
           {
             "name": "directionalQuotePriceEmaE18",
             "type": "u128"
+          },
+          {
+            "name": "basePriceEmaRemainderNad",
+            "docs": [
+              "Signed remainders of the four price EMAs above, each the nearest whole",
+              "unit, in billionths of a unit within [-NAD/2, NAD/2)."
+            ],
+            "type": "i32"
+          },
+          {
+            "name": "quotePriceEmaRemainderNad",
+            "type": "i32"
+          },
+          {
+            "name": "directionalBasePriceEmaRemainderNad",
+            "type": "i32"
+          },
+          {
+            "name": "directionalQuotePriceEmaRemainderNad",
+            "type": "i32"
           },
           {
             "name": "cachedSpotBasePriceE18",

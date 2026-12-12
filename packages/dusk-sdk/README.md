@@ -18,8 +18,9 @@ account, event, preview and argument fields, delegate order triggers and
 limits included) is a u128 with eighteen decimals: `PRICE_SCALE` is 1e18 and
 `PRICE_DECIMALS` 18, read from the IDL. A price of 1.0 quote per base was
 `1_000_000_000` in 3.x and is `1_000_000_000_000_000_000` now. Prices below
-1e-9 are no longer floored to whole nad, and the price EMAs no longer have
-separate fraction fields. The concentrated curve cache's band bounds are
+1e-9 are no longer floored to whole nad. Each price EMA is the nearest
+whole unit with a signed remainder in billionths of a unit beside it
+(`*PriceEmaRemainderNad`). The concentrated curve cache's band bounds are
 `*SqrtPriceE18`, `sqrt(price) * 1e18` (they were `*SqrtPriceNad` at 1e9).
 Rates, ratios and `*Nad` quantities keep their scales.
 

@@ -76,9 +76,10 @@ observation's price and confidence, the four risk price EMAs, both cached
 spots and both hLP vaults' cached settlement prices. The captures stored
 these as whole-nad `*_nad` fields; the script restates each in its `*_e18`
 field times `PRICE_SCALE / 1e9`, so every price keeps its real value. The
-fourteen u64 prices widen by 8 bytes each, and the price EMAs carry no
-separate fractions (the five i32 fraction fields of the earlier layout-24
-draft are gone). The SDK batch's swap-preview returns are re-encoded the same
+fourteen u64 prices widen by 8 bytes each. The five i32 price-EMA fractions
+of layout 23 are replaced by five i32 remainders, `*_price_ema_remainder_nad`
+in billionths of an e18 unit, each beside its EMA; the captures stored
+whole-nad EMAs, so every remainder is zero. The SDK batch's swap-preview returns are re-encoded the same
 way. The fixtures were renamed from `*-layout23` to `*-layout24`. The curve
 cache's four square-root bounds, renamed `*_sqrt_price_e18`, move from
 `sqrt(price) * 1e9` to `sqrt(price) * 1e18` by the same factor; every captured
@@ -96,9 +97,9 @@ unchanged. These are test-data conversions, not deployed-account migrations.
 | `hlp-entry-layout19.bin` | `e59093281c392ff5466ef0e02173b4b266f4201f9175c38e8ba11cb1b7011b1c` |
 | `vob-market-layout19.bin` | `654868b6d03cb7463a9f2e16d68800ed29718aa95745e69918f80008a95f04a7` |
 | `hlp-entry-funding-layout19.bin` | `4c82944234e92dbc8b7e5eb9b1a49791543d49b90c3f7bbffb46db04d07907df` |
-| `hlp-entry-funding-layout24.bin` | `77eaf807edc4f78f73460fdb238d722e6530f87902ed9d80212127d548eccc01` |
-| `hlp-entry-layout24.bin` | `b16f1ed72ede0d14bf1cfeea158366848763d9bbf11591e08c027d56003fe5da` |
-| `vob-market-layout24.bin` | `0cbae57ad3465af7c9590a94429080cf09ce63a6100319797460bc51f9484a3b` |
+| `hlp-entry-funding-layout24.bin` | `29c670e03203d2f059e1c1dd4bbb0567eabc07dffa3f55386d668490d523742c` |
+| `hlp-entry-layout24.bin` | `40858491a729d60db0171e26c27cbbc92624447e237114d0f6efc5f9bd72ea47` |
+| `vob-market-layout24.bin` | `3bdb31bf215f27ce439f7c12f88d3cfe3c6f0dad77735de188d984cf6591dd87` |
 
 ## Indexed-funding hLP entry snapshot
 

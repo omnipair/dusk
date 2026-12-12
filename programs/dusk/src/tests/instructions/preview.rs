@@ -1062,7 +1062,7 @@ fn compounded_swap_observes_final_reserves_for_volatility_and_next_slot_ema() {
                 market.config.amm.set_concentrated_curve_parameters(parameters).unwrap();
                 *market.amm = crate::state::AmmState::default();
                 market.prepare_amm_for_swap(1).unwrap();
-                let ema_before = market.amm.price_ema_e18;
+                let ema_before = (market.amm.price_ema_e18, market.amm.price_ema_remainder_nad);
                 let request = SwapRequest {
                     current_slot: 1,
                     current_unix_timestamp: 0,
@@ -1088,7 +1088,7 @@ fn compounded_swap_observes_final_reserves_for_volatility_and_next_slot_ema() {
                 assert_eq!(market.amm.volatility_accumulator_nad, expected_volatility);
                 assert_eq!(quote.post_success_volatility_nad, expected_volatility);
                 assert_eq!(market.risk.cached_spot_base_price_e18, quote.reserve_end_price_e18);
-                assert_eq!(market.amm.price_ema_e18, ema_before);
+                assert_eq!((market.amm.price_ema_e18, market.amm.price_ema_remainder_nad), ema_before);
 
                 let next_slot = 1 + MIN_HALF_LIFE_MS / crate::constants::TARGET_MS_PER_SLOT;
                 let alpha = ema_decay_nad(1, next_slot, MIN_HALF_LIFE_MS);
@@ -1100,7 +1100,7 @@ fn compounded_swap_observes_final_reserves_for_volatility_and_next_slot_ema() {
                 }
                 .prepare(&mut market)
                 .unwrap();
-                assert_eq!(market.amm.price_ema_e18, expected_ema);
+                assert_eq!((market.amm.price_ema_e18, market.amm.price_ema_remainder_nad), expected_ema);
                 assert_eq!(next.quote.decayed_volatility_nad, expected_decay);
                 assert!(next.quote.fee.volatility_surcharge_debit > 0);
             }
