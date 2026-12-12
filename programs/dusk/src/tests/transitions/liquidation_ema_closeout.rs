@@ -111,7 +111,9 @@ fn ema_admitted_settlement_preserves_reference_and_resource_delta() {
                     });
                     let f = audit_fee(tbps);
                     no_accrual(&mut m, 2);
-                    let p = audit_open(&mut m, side, 15_000_000, 5000, f).unwrap();
+                    // Entry requires the collateral's EMA-curve sale to repay
+                    // the debt (Nemesis P152-01); every case admits this size.
+                    let p = audit_open(&mut m, side, 6_000_000, 5000, f).unwrap();
                     let mark = NAD / 2;
                     no_accrual(&mut m, 3);
                     native_stress(&mut m, side.opposite(), mark, 3);
@@ -160,9 +162,11 @@ fn ema_admitted_settlement_preserves_reference_and_resource_delta() {
                                     .unwrap();
                                 let q = prep.quote;
                                 // A front-running swap keeps its fee in the pool, so it can
-                                // raise the live depth toward the depth EMA, never past it
-                                // and never by enough to change what settlement pays.
-                                assert!(q.reference_depth_nad >= depth && q.reference_depth_nad <= ema_depth);
+                                // raise the live depth toward the depth EMA, never past it.
+                                // In an hLP-hedged market it can also round the live depth
+                                // down by a few parts per billion, as the LiteSVM check
+                                // allows. Neither changes what settlement pays.
+                                assert!(q.reference_depth_nad >= depth - depth / 1_000_000 && q.reference_depth_nad <= ema_depth);
                                 assert_eq!(q.reference_depth_nad, fm.current_risk().unwrap().settlement_depth_nad());
                                 if let Some(expected) = baseline_quote {
                                     let mut same_depth = q;

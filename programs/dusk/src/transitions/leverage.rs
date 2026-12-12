@@ -1,10 +1,11 @@
 use anchor_lang::prelude::*;
 use spl_token_2022::extension::transfer_fee::TransferFee;
 
+use super::amm::SwapRequest;
 use super::liquidity::{
     current_hlp_signed_navs_with_prices, hlp_curve_prices_from_base_price_nad, IntegratedCurveState, SwapCashPolicy,
 };
-use super::{AmmSwapQuote, HlpRebalanceReceipt, SwapFeeBreakdown};
+use super::{flash_liquidation::LiquidationReads, AmmSwapQuote, HlpRebalanceReceipt, SwapFeeBreakdown};
 use crate::{
     constants::{BPS_DENOMINATOR, LEVERAGE_MAX_MULTIPLIER_BPS, NAD},
     errors::ErrorCode,
@@ -1252,8 +1253,13 @@ impl Market {
         )?;
         position.open_curve_revision = self.curve_revision;
         self.retain_leverage_admission(position, collateral_credit, margin_potential_before, true)?;
-        let closeout_value =
-            self.require_position_initial_leverage_health(position, opened_slot, opened_at, collateral_fee)?;
+        let closeout_value = self.require_position_initial_leverage_health(
+            position,
+            opened_slot,
+            opened_at,
+            collateral_fee,
+            protocol_fee_bps,
+        )?;
         // Debt shares round up, so canonical debt can exceed the borrowed
         // principal. Report the debt the position actually owes.
         let debt_amount = position.debt_amount(&self.debt)?;
@@ -1368,6 +1374,7 @@ impl Market {
             current_slot,
             current_unix_timestamp,
             collateral_fee,
+            protocol_fee_bps,
         )?;
         Ok(LeverageUpdateReceipt {
             borrowed_amount,
@@ -1944,6 +1951,7 @@ impl Market {
         current_slot: u64,
         current_unix_timestamp: i64,
         collateral_fee: LeverageCollateralFee,
+        protocol_fee_bps: u16,
     ) -> Result<u64> {
         let collateral_asset = position.collateral_asset()?;
         let unwind_credit = collateral_fee.unwind_credit(position.collateral_amount)?;
@@ -1986,6 +1994,35 @@ impl Market {
             u128::from(required_bps),
             ErrorCode::LeverageInitialMarginTooLow
         );
+        // The debt must also be repayable by selling the collateral on the
+        // EMA reference curve, the sale emergency settlement executes, after
+        // the rest of this side's leverage collateral. Where this pool is the
+        // collateral's main market, debt above that sale could not be
+        // liquidated before insolvency and would be written off onto LPs
+        // (Nemesis P152-01). Selling the side's other collateral first makes
+        // split positions add up to the whole (P152-03).
+        let exposure = self.leverage_collateral_exposure(collateral_asset);
+        let others = exposure
+            .checked_sub(position.collateral_amount)
+            .ok_or(ErrorCode::BrokenInvariant)?;
+        let (mut scratch, mut reads) = (None, LiquidationReads::default());
+        let mut ema_curve_sale = |collateral: u64| -> Result<u64> {
+            let reserve_credit = collateral_fee.unwind_credit(collateral)?;
+            if reserve_credit == 0 {
+                return Ok(0);
+            }
+            Ok(SwapRequest {
+                current_slot,
+                current_unix_timestamp,
+                asset_in: collateral_asset,
+                reserve_credit,
+                protocol_fee_bps,
+            }
+            .quote_ema_liquidation(self, &mut scratch, &mut reads)?
+            .amount_out)
+        };
+        let marginal_sale = ema_curve_sale(exposure)?.saturating_sub(ema_curve_sale(others)?);
+        require_gt!(marginal_sale, debt_amount, ErrorCode::LeverageInitialMarginTooLow);
         Ok(closeout_value)
     }
 

@@ -192,6 +192,16 @@ documented in programs/dusk/README.md, "Swap-fee eligibility":
 | R150FIX-I1 | Info | While fees wait in a vault with very few live and many burned receipts, a small entry can round to zero receipts and revert. | Documented; it succeeds after the next payout. |
 | R150FIX-I2 | Info | The dust restart prices as a first deposit and pays nothing for the dust cohort's waiting fee. | Documented; at most that cohort's fee from one slot. |
 
+### Nemesis skill run on leverage entry impact (2026-12-13)
+
+A proposed docs note (#152) would have accepted that an opening never sells its collateral at the EMA price with impact. The full `nemesis-auditor` skill showed the loss can reach LPs, so the note was replaced by a fix:
+
+| ID | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| P152-01 | Medium | Where the pool is the collateral's main market, an opening could carry more debt than its collateral sells for on the EMA reference curve. It could not be liquidated before insolvency at the EMA price, and the write-off left the impact part to LPs: 87,636 on a $1M-per-side pool, and a holder selling a bag into the raised price gained 79,683. | Fixed: open and increase require the collateral's EMA-curve sale, after the side's other leverage collateral, to exceed the debt. |
+| P152-02 | Low | LP share prices carry such debt at face value while it waits. | No longer created at entry; later depth loss is accepted and documented in programs/dusk/README.md, "Isolated Leverage". |
+| P152-03 | Info | A per-position check is bypassed by splitting into several positions. | The fix sells the side's other leverage collateral first, so splits add up to one position. |
+
 ### Audit of the round-4 fixes (#148)
 
 A Nemesis audit of the round-4 fix branch found that three of the fixes

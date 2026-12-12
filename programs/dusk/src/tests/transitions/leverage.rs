@@ -1646,7 +1646,7 @@ fn leverage_debt_admission_requires_ema_health() {
 
     market.risk.quote_price_ema_nad = NAD / 2;
     let error = market
-        .require_position_initial_leverage_health(&position, 1, 0, LeverageCollateralFee::default())
+        .require_position_initial_leverage_health(&position, 1, 0, LeverageCollateralFee::default(), 0)
         .unwrap_err();
 
     assert_eq!(error, error!(ErrorCode::LeverageInitialMarginTooLow));
@@ -1661,12 +1661,12 @@ fn fixed_transfer_fee_is_charged_again_for_leverage_health() {
         maximum_fee: u64::MAX.into(),
         transfer_fee_basis_points: 1_000_u16.into(),
     }));
-    let gross_closeout = market.require_position_initial_leverage_health(&position, 1, 0, LeverageCollateralFee::default()).unwrap();
+    let gross_closeout = market.require_position_initial_leverage_health(&position, 1, 0, LeverageCollateralFee::default(), 0).unwrap();
     let net_closeout = market.leverage_closeout_value_at_time_with_fee(&position, 1, 0, fee).unwrap();
     assert_eq!(fee.unwind_credit(position.collateral_amount).unwrap(), 1_080);
     assert!(gross_closeout > net_closeout);
     assert_eq!(
-        market.require_position_initial_leverage_health(&position, 1, 0, fee).unwrap_err(),
+        market.require_position_initial_leverage_health(&position, 1, 0, fee, 0).unwrap_err(),
         error!(ErrorCode::LeverageInitialMarginTooLow)
     );
 }
@@ -2896,4 +2896,129 @@ fn reborrowing_a_repaid_position_drops_its_old_referral() {
     assert!(position.debt_shares > 0);
     assert_eq!(position.referral_partner, Pubkey::default());
     assert_eq!(position.referral_interest_share_bps, 0);
+}
+
+/// A $1M-per-side pool at price 1 that is the collateral's only market:
+/// 30 bps fee, one-minute EMAs, plain constant product (Nemesis P152-01).
+fn sole_market_pool() -> Market {
+    let side = 1_000_000 * 1_000_000;
+    let mut market = test_market(side, side);
+    market.base_side.asset_decimals = 6;
+    market.quote_side.asset_decimals = 6;
+    market.config.swap_fee_bps = 30;
+    market.config.ema_half_life_ms = 60_000;
+    market.config.directional_ema_half_life_ms = 60_000;
+    market.config.curve_depth_ema_half_life_ms = 60_000;
+    market.config.amm.peak_amplification_nad = NAD;
+    *market.amm = AmmState::default();
+    market.risk = Risk::default();
+    market.prepare_amm_for_swap(1).unwrap();
+    market.refresh_risk().unwrap();
+    market
+}
+
+/// Opens a long (Base collateral, Quote debt) through the real transition,
+/// prepared as the instruction prepares it. `margin_tokens` is whole tokens.
+fn open_sole_market_long(market: &mut Market, margin_tokens: u64, multiplier_bps: u64) -> Result<LeveragePosition> {
+    let margin = margin_tokens * 1_000_000;
+    let borrowed = leverage_debt_from_margin(margin, multiplier_bps)?;
+    let policy = SwapCashPolicy::Borrow {
+        asset: MarketAsset::Quote,
+        amount: borrowed,
+    };
+    let mut trial = market.clone();
+    let prepared = SwapRequest {
+        current_slot: 2,
+        current_unix_timestamp: 0,
+        asset_in: MarketAsset::Quote,
+        reserve_credit: margin + borrowed,
+        protocol_fee_bps: 0,
+    }
+    .prepare_with_cash_policy(&mut trial, policy)?;
+    let quote = prepared.leverage_quote();
+    let mut position = empty_position();
+    trial.open_leverage(
+        &mut position,
+        Pubkey::new_unique(),
+        Pubkey::new_unique(),
+        Pubkey::new_unique(),
+        Pubkey::new_unique(),
+        Pubkey::default(),
+        0,
+        MarketAsset::Quote,
+        margin,
+        multiplier_bps,
+        quote.amount_out,
+        prepared,
+        full_fee_credit(&quote),
+        0,
+        2,
+        255,
+        0,
+        ProtocolAuctionSplit::default(),
+        LeverageCollateralFee::default(),
+    )?;
+    *market = trial;
+    Ok(position)
+}
+
+#[test]
+fn an_opening_must_be_repayable_by_selling_its_collateral_at_the_ema_price() {
+    // The audit's worst case: 1.44x on a notional of 150% of a side passed the
+    // flat-EMA and live-curve checks, but selling its collateral at the EMA
+    // price, with impact, repaid about 81% of its debt (Nemesis P152-01).
+    let mut market = sole_market_pool();
+    assert_eq!(
+        open_sole_market_long(&mut market, 1_038_350, 14_446).map(drop).unwrap_err(),
+        ErrorCode::LeverageInitialMarginTooLow.into()
+    );
+    // Less leverage on the same margin is repayable at the EMA price.
+    let position = open_sole_market_long(&mut market, 1_038_350, 13_000).unwrap();
+    let sale = SwapRequest {
+        current_slot: 2,
+        current_unix_timestamp: 0,
+        asset_in: MarketAsset::Base,
+        reserve_credit: position.collateral_amount,
+        protocol_fee_bps: 0,
+    }
+    .quote_ema_liquidation(&market, &mut None, &mut Default::default())
+    .unwrap();
+    assert!(sale.amount_out > position.debt_amount(&market.debt).unwrap());
+    // A position of a tenth of a side keeps its leverage.
+    let mut small = sole_market_pool();
+    open_sole_market_long(&mut small, 22_222, 45_000).unwrap();
+}
+
+#[test]
+fn split_positions_sell_after_the_sides_other_leverage_collateral() {
+    // Two halves of the audit's worst position, each opened at the most
+    // leverage the program admits. Each half's collateral sells at the EMA
+    // price after the side's other leverage collateral, so the pair stays
+    // repayable as one position would. Judged one by one, the halves carried
+    // the whole position's shortfall (Nemesis P152-03).
+    let mut market = sole_market_pool();
+    let (mut debt, mut collateral) = (0, 0);
+    for _ in 0..2 {
+        let (mut admitted, mut refused) = (10_000_u64, 100_000_u64);
+        while refused - admitted > 1 {
+            let multiplier = (admitted + refused) / 2;
+            match open_sole_market_long(&mut market.clone(), 750_000 * 10_000 / multiplier, multiplier) {
+                Ok(_) => admitted = multiplier,
+                Err(_) => refused = multiplier,
+            }
+        }
+        let position = open_sole_market_long(&mut market, 750_000 * 10_000 / admitted, admitted).unwrap();
+        debt += position.debt_amount(&market.debt).unwrap();
+        collateral += position.collateral_amount;
+    }
+    let sale = SwapRequest {
+        current_slot: 2,
+        current_unix_timestamp: 0,
+        asset_in: MarketAsset::Base,
+        reserve_credit: collateral,
+        protocol_fee_bps: 0,
+    }
+    .quote_ema_liquidation(&market, &mut None, &mut Default::default())
+    .unwrap();
+    assert!(sale.amount_out > debt);
 }
