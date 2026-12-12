@@ -26,6 +26,11 @@ pub const MIN_LAUNCH_PRICE_E18: u128 = 1_000_000;
 #[constant]
 pub const MAX_LAUNCH_PRICE_E18: u128 = 1_000_000_000_000_000_000_000_000_000_000_u128;
 const _: () = assert!(MIN_LAUNCH_PRICE_E18 * MAX_LAUNCH_PRICE_E18 == PRICE_SCALE * PRICE_SCALE);
+/// Largest distance, in bps of the bootstrap price, between that price and
+/// the price a first deposit seeds. The quote must also pay the base's cost
+/// at the bootstrap price to the atom; for a dust deposit one atom is a large
+/// share of that cost, and this bound refuses it (Nemesis P154-AMM-04).
+pub const FIRST_DEPOSIT_PRICE_TOLERANCE_BPS: u16 = 10;
 /// Fewest decimals a market counts token amounts in. A market's amount scale
 /// is the largest of this, its base decimals and its quote decimals. Three
 /// decimals beyond NAD give each atom of a nine-decimal token 1,000 internal

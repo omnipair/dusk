@@ -390,3 +390,46 @@ fn junior_metadata_is_derived_from_the_srlp_record() {
     assert_eq!(long.symbol, format!("j{}", "S".repeat(9)));
     validate_lp_metadata_args(&long).unwrap();
 }
+
+/// The one-atom rule alone let a dust first deposit seed far from its launch
+/// price (Nemesis P154-AMM-04: a bootstrap price of 1.3e-9 seeded 48.7% low).
+/// At a launch price of a third of a millionth, one whole base token costs
+/// 33.33 quote atoms, so 34 seeds 2% high and 33 seeds 1% low. The seeded
+/// price must also lie within 10 bps of the launch price, in the preview and
+/// the deposit alike; ordinary deposits are far inside it.
+#[test]
+fn first_liquidity_seed_stays_within_ten_bps_of_the_launch_price() {
+    let launch_price = PRICE_SCALE / 3_000_000;
+    for quote in [u64::MAX, 34, 33] {
+        let mut dust = metadata_market_at(launch_price).unwrap();
+        assert_eq!(
+            dust.market.preview_add_liquidity(1_000_000, quote).err().unwrap(),
+            error!(ErrorCode::InvalidSettlementPrice)
+        );
+        assert_eq!(
+            dust.market.add_liquidity(1_000_000, quote).err().unwrap(),
+            error!(ErrorCode::InvalidSettlementPrice)
+        );
+        assert_unseeded(&dust);
+    }
+    // Ten tokens cost 333.33 atoms: 334 is 20 bps high.
+    let mut short = metadata_market_at(launch_price).unwrap();
+    assert_eq!(
+        short.market.add_liquidity(10_000_000, 334).err().unwrap(),
+        error!(ErrorCode::InvalidSettlementPrice)
+    );
+    assert_unseeded(&short);
+    // A hundred tokens cost 3,333.33 atoms: 3,334 and 3,333 are 2 bps high
+    // and 1 bp low; a thousand tokens take 33,334 at a quote cap above it.
+    let fixture = metadata_market_at(launch_price).unwrap();
+    for (base, quote_cap, quote) in [
+        (100_000_000, 3_334, 3_334),
+        (100_000_000, 3_333, 3_333),
+        (1_000_000_000, u64::MAX, 33_334),
+    ] {
+        let mut market = fixture.market.clone();
+        let receipt = market.add_liquidity(base, quote_cap).unwrap();
+        assert_eq!((receipt.base_reserve_credit, receipt.quote_reserve_credit), (base, quote));
+        assert_eq!(market.amm.launch_reference_price_e18, launch_price);
+    }
+}

@@ -763,7 +763,12 @@ price: `ceil(base * price / PRICE_SCALE)` on amounts at the market amount
 scale, rounded up to whole quote atoms, or one atom less. The preview and
 `add_liquidity` credit that amount when the quote cap allows it; a lower cap
 fails with `InvalidSettlementPrice`. The SDK's `firstDepositQuoteAmount`
-computes it.
+computes it. The price the deposit seeds must also lie within 10 bps of the
+bootstrap price (`FIRST_DEPOSIT_PRICE_TOLERANCE_BPS`): one atom is a large
+share of a dust deposit's cost, and seeding far from the bootstrap price would
+start a base-only-fee market with launch-fee progress already counted. Such a
+deposit fails with `InvalidSettlementPrice`, in the preview too (Nemesis
+P154-AMM-04).
 
 ## Token-2022 asset extensions
 

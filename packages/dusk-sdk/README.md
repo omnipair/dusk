@@ -55,7 +55,9 @@ the price it would seed (the oracle price on a guided market) with
 bootstrap price, the first deposit pays `firstDepositQuoteAmount(market,
 baseAmount)` quote atoms, the cost of the base at that price rounded up, or
 one atom less; `previewAddLiquidity` returns that amount when the quote cap
-allows it.
+allows it. The price the deposit seeds must also lie within 10 bps of the
+bootstrap price, so a deposit whose cost is only a few quote atoms is refused
+with `InvalidSettlementPrice`.
 Add and remove liquidity first apply a due, funded recenter on concentrated
 markets, which costs about as much as a recentering swap (about 327k compute
 units measured). `addLiquidityTransaction` and `removeLiquidityTransaction`
