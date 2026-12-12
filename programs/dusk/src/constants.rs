@@ -11,7 +11,7 @@ pub const NAD_DECIMALS: u8 = 9;
 /// price conversion (`math::price`) reads it from here. Rates, ratios and
 /// weights stay NAD.
 #[constant]
-pub const PRICE_SCALE: u128 = 1_000_000_000_000_000_000;
+pub const PRICE_SCALE: u128 = 1_000_000_000_000_000_000_u128;
 #[constant]
 pub const PRICE_DECIMALS: u8 = 18;
 const _: () = assert!(10_u128.pow(PRICE_DECIMALS as u32) == PRICE_SCALE);
@@ -24,7 +24,7 @@ pub const MIN_LAUNCH_PRICE_E18: u128 = 1_000_000;
 /// `PRICE_SCALE`. Reciprocals of every launch price keep at least six
 /// significant digits.
 #[constant]
-pub const MAX_LAUNCH_PRICE_E18: u128 = 1_000_000_000_000_000_000_000_000_000_000;
+pub const MAX_LAUNCH_PRICE_E18: u128 = 1_000_000_000_000_000_000_000_000_000_000_u128;
 const _: () = assert!(MIN_LAUNCH_PRICE_E18 * MAX_LAUNCH_PRICE_E18 == PRICE_SCALE * PRICE_SCALE);
 /// Fewest decimals a market counts token amounts in. A market's amount scale
 /// is the largest of this, its base decimals and its quote decimals. Three
