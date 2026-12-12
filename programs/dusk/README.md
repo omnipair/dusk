@@ -187,30 +187,41 @@ algebraically around that same endpoint.
 
 **Swap-fee eligibility.** Ordinary srLP earns swap fees on the shares
 outstanding at each swap. An hLP vault's srLP earns them too, settled once per
-slot (Nemesis R4-AMM-01):
+slot (Nemesis R4-AMM-01, R150-01):
 
 - Within a slot, a vault's srLP earns only for the lowest receipt supply the
   vault had in that slot. srLP backing receipts minted later in the slot earns
   nothing, and its share goes to ordinary srLP.
-- Fees a vault earns in a slot reach its holders at the vault's first activity
-  in a later slot (a swap, entry, exit, transfer or harvest), split over the
-  receipts held then.
+- A vault's first checkpoint in a slot pays out every fee it has waiting, split
+  over the receipts held at that moment. Later checkpoints in the same slot only
+  add to what waits. A fee earned after a slot's first checkpoint therefore
+  reaches holders at the vault's first activity in a later slot (a swap, entry,
+  exit, transfer or harvest).
+- An entry made while fees wait pays for its new receipts' share of them, as
+  part of the receipt price. The payment stays in the vault's value, and an
+  entrant that holds into the payout gets the same amount back.
 
 So receipts minted and burned within one slot, as with a flash loan, earn none
 of that slot's fees, take nothing from ordinary LPs and dilute no earlier
-holder. Nothing is blocked or charged: swaps and entries never wait, and
-holders receive their full fee one slot later. Every receipt mint or burn
-checkpoints the vault first, so the slot's first checkpoint always sees the
-supply the slot started with.
+holder. Receipts minted after a swap buy their share of its fee at the price
+the payout returns. Nothing is blocked: swaps and entries never wait, and
+nothing is kept from anyone who holds into the next slot. Every receipt mint or
+burn checkpoints the vault first, so the slot's first checkpoint always sees the
+supply the slot started with. A swap that lands between a deposit's preview and
+the deposit, in the same slot, lowers its receipts by that share;
+`min_hlp_amount` bounds it.
 
 Accepted, not a vulnerability; do not report these:
 
-- Capital that stays past a slot boundary is a holder. An entry held into the
-  next slot shares the fees still waiting from the slot it entered in. That
-  takes real capital exposed to the vault for at least one slot; a flash loan
-  cannot do it.
-- An exit forgoes the fees its vault earned in the exit's own slot. They go to
-  the holders who remain.
+- Receipts minted before a swap in its slot, and held into the next slot, share
+  that swap's fee to the vault with the earlier holders, in proportion to their
+  number. Ordinary srLP keeps its full share; only the vault's own fee for that
+  slot is shared. It takes ordering ahead of a swap that has not landed and
+  real capital held across a slot boundary; a flash loan cannot do it.
+  Excluding such receipts would need a per-holder record of when receipts
+  arrived.
+- An exit forgoes the fees its vault earned in the exit's own slot, including
+  any share an entry in that slot paid for. They go to the holders who remain.
 - If every other holder exits in a slot, the last receipt's exit takes the fees
   still waiting from that slot, as it already takes the sub-atom carry. No
   other holder is left to receive them.

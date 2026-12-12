@@ -168,8 +168,12 @@ accepted earlier as DUSK-078) is fixed without a fee or a block, in its own PR:
 each hLP vault settles swap fees once per slot. Within a slot its srLP earns
 only for the lowest receipt supply it had in the slot, and the fees reach its
 holders at its first activity in a later slot. A same-slot round trip earns
-nothing and dilutes no one; holders are paid one slot later. The accepted
-residuals are in programs/dusk/README.md, "Swap-fee eligibility".
+nothing and dilutes no one. The audit of that PR found that an entry after a
+swap, held into the next slot, shared the waiting fee (R150-01), so an entry
+now also pays for its receipts' share of fees still waiting and gets it back
+at the payout. The accepted residuals, including an entry ahead of a swap
+held into the next slot, are in programs/dusk/README.md, "Swap-fee
+eligibility".
 
 ### Audit of the round-4 fixes (#148)
 
