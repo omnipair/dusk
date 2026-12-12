@@ -34,7 +34,7 @@ impl<'info> UpdateLeverageOrder<'info> {
     pub fn handle_update(ctx: Context<Self>, args: UpdateLeverageOrderArgs) -> Result<()> {
         validate_order_kind(args.kind)?;
         require!(
-            args.trigger_price_nad > 0
+            args.trigger_price_e18 > 0
                 && args.min_owner_payout > 0
                 && args.close_bps > 0
                 && args.close_bps <= BPS_DENOMINATOR,
@@ -43,7 +43,7 @@ impl<'info> UpdateLeverageOrder<'info> {
         let order = &mut ctx.accounts.order;
         order.open_curve_revision = ctx.accounts.leverage_position.open_curve_revision;
         order.kind = args.kind;
-        order.trigger_price_nad = args.trigger_price_nad;
+        order.trigger_price_e18 = args.trigger_price_e18;
         order.close_bps = args.close_bps;
         order.min_owner_payout = args.min_owner_payout;
         order.grant_generation = ctx.accounts.leverage_position.grant_generation;

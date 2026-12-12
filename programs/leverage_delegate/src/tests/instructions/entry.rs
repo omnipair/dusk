@@ -43,7 +43,7 @@ fn entry_order(min_margin_amount: u64) -> LeverageEntryOrder {
         min_margin_amount,
         executor_bounty: 50,
         multiplier_bps: 20_000,
-        limit_price_nad: 1,
+        limit_price_e18: 1,
         min_collateral_out: 1,
         expiry_unix_timestamp: i64::MAX,
         referrer: None,

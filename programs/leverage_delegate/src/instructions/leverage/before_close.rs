@@ -101,21 +101,21 @@ impl<'info> BeforeLeverageOrder<'info> {
             LeverageDelegateError::InvalidOrder
         );
         let risk = &ctx.accounts.market.risk;
-        let ema_price_nad = match collateral_asset {
+        let ema_price_e18 = match collateral_asset {
             MarketAsset::Base => risk.base_price_ema_e18,
             MarketAsset::Quote => risk.quote_price_ema_e18,
         };
         require!(
-            risk.last_snapshot_slot == current_slot && ema_price_nad > 0,
+            risk.last_snapshot_slot == current_slot && ema_price_e18 > 0,
             LeverageDelegateError::InvalidOrder
         );
         match expected_kind {
             ORDER_KIND_TAKE_PROFIT => require!(
-                ema_price_nad >= u128::from(order.trigger_price_nad),
+                ema_price_e18 >= order.trigger_price_e18,
                 LeverageDelegateError::TriggerNotMet
             ),
             ORDER_KIND_STOP_LOSS => require!(
-                ema_price_nad <= u128::from(order.trigger_price_nad),
+                ema_price_e18 <= order.trigger_price_e18,
                 LeverageDelegateError::TriggerNotMet
             ),
             _ => return err!(LeverageDelegateError::InvalidOrder),
