@@ -4338,6 +4338,23 @@
               "cannot be rotated away while its receipts are outstanding."
             ],
             "type": "bool"
+          },
+          {
+            "name": "fee_slot",
+            "docs": [
+              "Slot of the vault's last yield checkpoint. Swap fees the vault earns",
+              "in a slot wait in `unallocated_*_swap_fee_amount` until its first",
+              "checkpoint in a later slot (Nemesis R4-AMM-01)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "fee_slot_supply",
+            "docs": [
+              "Lowest receipt supply the vault's checkpoints saw in `fee_slot`. In",
+              "that slot its srLP earns swap fees only for this many receipts."
+            ],
+            "type": "u64"
           }
         ]
       }

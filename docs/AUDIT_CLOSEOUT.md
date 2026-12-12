@@ -163,8 +163,17 @@ two Mediums and no High. Resolved:
 | R4-LEV-05 | Info | protection-orders.md states that the entry-order protocol fee is required in full. |
 | R4-LEV-02 | Low | Accepted with the user and documented: a swap round trip around an opening raises its stored reference; the opener pays the two swap fees, and lenders carry the thinner buffer as for DUSK-117. |
 
-Awaiting a decision with the user: R4-AMM-01 (Medium; hLP deposits wrapped
-around a swap take most of the LP fee, accepted earlier as DUSK-078).
+R4-AMM-01 (Medium; hLP deposits wrapped around a swap took most of the LP fee,
+accepted earlier as DUSK-078) is fixed without a fee or a block, in its own PR:
+each hLP vault settles swap fees once per slot. Within a slot its srLP earns
+only for the lowest receipt supply it had in the slot, and the fees reach its
+holders at its first activity in a later slot. A same-slot round trip earns
+nothing and dilutes no one. The audit of that PR found that an entry after a
+swap, held into the next slot, shared the waiting fee (R150-01), so an entry
+now also pays for its receipts' share of fees still waiting and gets it back
+at the payout. The accepted residuals, including an entry ahead of a swap
+held into the next slot, are in programs/dusk/README.md, "Swap-fee
+eligibility".
 
 ### Audit of the round-4 fixes (#148)
 

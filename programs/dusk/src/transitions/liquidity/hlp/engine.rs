@@ -1793,7 +1793,40 @@ impl Market {
             // value into the vault, that surplus stays with existing holders
             // instead of being redeemable by the entrant; otherwise this is
             // the pre-entry NAV.
-            let amount = u64::try_from(mul_div_u128(delta, supply_before as u128, nav_after - delta)?)
+            //
+            // Swap fees waiting for the next slot's payout were earned by the
+            // holders of record, but the payout spreads them over every
+            // receipt live at that time. Each new receipt also pays its share
+            // of them into the vault's value, and an entrant that stays into
+            // the payout gets exactly that back (Nemesis R150-01).
+            let vault = match target_asset {
+                MarketAsset::Base => &market.base_hlp_vault,
+                MarketAsset::Quote => &market.quote_hlp_vault,
+            };
+            let waiting_nad = if vault.hlp_supply == 0 {
+                0
+            } else {
+                let waiting = asset_value_in_target_nad_with_prices(
+                    market,
+                    pre_prices,
+                    MarketAsset::Base,
+                    vault.unallocated_base_swap_fee_amount,
+                    target_asset,
+                )?
+                .checked_add(asset_value_in_target_nad_with_prices(
+                    market,
+                    pre_prices,
+                    MarketAsset::Quote,
+                    vault.unallocated_quote_swap_fee_amount,
+                    target_asset,
+                )?)
+                .ok_or(ErrorCode::MarketMathOverflow)?;
+                mul_div_ceil_u128(waiting, supply_before as u128, vault.hlp_supply as u128)?
+            };
+            let holder_value = (nav_after - delta)
+                .checked_add(waiting_nad)
+                .ok_or(ErrorCode::MarketMathOverflow)?;
+            let amount = u64::try_from(mul_div_u128(delta, supply_before as u128, holder_value)?)
                 .map_err(|_| ErrorCode::MarketMathOverflow)?;
             require!(amount > 0, ErrorCode::AmountZero);
             match target_asset {
@@ -2634,13 +2667,15 @@ pub(crate) fn checkpoint_hlp_yield_from_srlp(market: &mut Market, target_asset: 
         MarketAsset::Base => market.base_hlp_vault.srlp_shares,
         MarketAsset::Quote => market.quote_hlp_vault.srlp_shares,
     };
-    checkpoint_hlp_yield_from_srlp_shares(market, target_asset, srlp_shares)
+    let slot = market.current_risk_slot();
+    checkpoint_hlp_yield_from_srlp_shares(market, target_asset, srlp_shares, slot)
 }
 
 pub(crate) fn checkpoint_hlp_yield_from_srlp_shares(
     market: &mut Market,
     target_asset: MarketAsset,
     eligible_srlp_shares: u64,
+    slot: u64,
 ) -> Result<()> {
     market.base_side.carry_forward_swap_fees()?;
     market.quote_side.carry_forward_swap_fees()?;
@@ -2649,12 +2684,16 @@ pub(crate) fn checkpoint_hlp_yield_from_srlp_shares(
         market.quote_side.fees.swap_fee_growth_index_q64,
     ];
     match target_asset {
-        MarketAsset::Base => market
-            .base_hlp_vault
-            .checkpoint_yield_from_srlp_shares(indexes, eligible_srlp_shares),
-        MarketAsset::Quote => market
-            .quote_hlp_vault
-            .checkpoint_yield_from_srlp_shares(indexes, eligible_srlp_shares),
+        MarketAsset::Base => {
+            market
+                .base_hlp_vault
+                .checkpoint_yield_from_srlp_shares(indexes, eligible_srlp_shares, slot)
+        }
+        MarketAsset::Quote => {
+            market
+                .quote_hlp_vault
+                .checkpoint_yield_from_srlp_shares(indexes, eligible_srlp_shares, slot)
+        }
     }
 }
 

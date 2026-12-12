@@ -185,14 +185,49 @@ trader-facing curve, computes the accepted quote and fee endpoint, then
 reconstructs both hLP numeraires' srLP ownership and indexed funding debt
 algebraically around that same endpoint.
 
-**Swap-fee eligibility.** Swap fees accrue to the receipts outstanding at the
-instant of the swap, for hLP exactly as for ordinary srLP. There is no warm-up
-and no time weighting: a holder who enters, sits through a fee-generating swap
-and exits in the same slot receives that swap's fee share without paying any
-elapsed funding. This is accepted, like just-in-time liquidity on any AMM. The
-round trip still pays the curve and entry pricing, and the fee share is bounded
-by the holder's share of srLP at that swap. Fee income is not a reward for
-sustained exposure; funding interest, which does accrue with time, is.
+**Swap-fee eligibility.** Ordinary srLP earns swap fees on the shares
+outstanding at each swap. An hLP vault's srLP earns them too, settled once per
+slot (Nemesis R4-AMM-01, R150-01):
+
+- Within a slot, a vault's srLP earns only for the lowest receipt supply the
+  vault had in that slot. srLP backing receipts minted later in the slot earns
+  nothing, and its share goes to ordinary srLP.
+- A vault's first checkpoint in a slot pays out every fee it has waiting, split
+  over the receipts held at that moment. Later checkpoints in the same slot only
+  add to what waits. A fee earned after a slot's first checkpoint therefore
+  reaches holders at the vault's first activity in a later slot (a swap, entry,
+  exit, transfer or harvest).
+- An entry made while fees wait pays for its new receipts' share of them, as
+  part of the receipt price. The payment stays in the vault's value, and an
+  entrant that holds into the payout gets the same amount back.
+
+So receipts minted and burned within one slot, as with a flash loan, earn none
+of that slot's fees, take nothing from ordinary LPs and dilute no earlier
+holder. Receipts minted after a swap buy their share of its fee at the price
+the payout returns. Nothing is blocked: swaps and entries never wait, and
+nothing is kept from anyone who holds into the next slot. Every receipt mint or
+burn checkpoints the vault first, so the slot's first checkpoint always sees the
+supply the slot started with. A swap that lands between a deposit's preview and
+the deposit, in the same slot, lowers its receipts by that share;
+`min_hlp_amount` bounds it.
+
+Accepted, not a vulnerability; do not report these:
+
+- Receipts minted before a swap in its slot, and held into the next slot, share
+  that swap's fee to the vault with the earlier holders, in proportion to their
+  number. Ordinary srLP keeps its full share; only the vault's own fee for that
+  slot is shared. It takes ordering ahead of a swap that has not landed and
+  real capital held across a slot boundary; a flash loan cannot do it.
+  Excluding such receipts would need a per-holder record of when receipts
+  arrived.
+- An exit forgoes the fees its vault earned in the exit's own slot, including
+  any share an entry in that slot paid for. They go to the holders who remain.
+- If every other holder exits in a slot, the last receipt's exit takes the fees
+  still waiting from that slot, as it already takes the sub-atom carry. No
+  other holder is left to receive them.
+- Fee compounding (`compounding_fee_bps`, an operator setting, 0 by default)
+  pays its share into hLP equity at once, to the srLP held at the swap. With
+  compounding on, a same-slot round trip can still reach that share.
 
 A frozen hLP cohort stays fee-eligible. Its srLP is still deployed in the
 pool and bears the pool's risk, so it earns the same swap fees as any other

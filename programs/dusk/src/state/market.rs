@@ -707,6 +707,13 @@ pub struct HlpVault {
     /// a swap merely rounded to zero shares is not settled, so its cohort
     /// cannot be rotated away while its receipts are outstanding.
     pub terminal_settled: bool,
+    /// Slot of the vault's last yield checkpoint. Swap fees the vault earns
+    /// in a slot wait in `unallocated_*_swap_fee_amount` until its first
+    /// checkpoint in a later slot (Nemesis R4-AMM-01).
+    pub fee_slot: u64,
+    /// Lowest receipt supply the vault's checkpoints saw in `fee_slot`. In
+    /// that slot its srLP earns swap fees only for this many receipts.
+    pub fee_slot_supply: u64,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]

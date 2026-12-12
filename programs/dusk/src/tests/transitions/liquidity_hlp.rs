@@ -51,6 +51,44 @@ fn hlp_vault_checkpoints_owned_srlp_revenue_into_hlp_indexes() {
     );
 }
 
+/// Nemesis R4-AMM-01: fees earned in a slot wait for the vault's first
+/// checkpoint in a later slot, and within a slot the vault's srLP earns only
+/// for the lowest receipt supply its checkpoints saw.
+#[test]
+fn hlp_swap_fees_wait_a_slot_and_count_the_slots_lowest_supply() {
+    let scale = YIELD_GROWTH_SCALE_Q64;
+    let mut vault = HlpVault {
+        srlp_shares: 1_000,
+        hlp_supply: 1_000,
+        ..HlpVault::default()
+    };
+    vault.checkpoint_yield_from_srlp_shares([0, 0], 1_000, 7).unwrap();
+    assert_eq!((vault.fee_slot, vault.fee_slot_supply), (7, 1_000));
+
+    // A fee earned in slot 7 waits.
+    vault.checkpoint_yield_from_srlp_shares([scale, 0], 1_000, 7).unwrap();
+    assert_eq!(vault.base_swap_fee_growth_index_q64, 0);
+    assert_eq!(vault.unallocated_base_swap_fee_amount, 1_000);
+
+    // A burn, then a larger mint, in the same slot.
+    vault.hlp_supply = 400;
+    vault.srlp_shares = 400;
+    vault.checkpoint_yield_from_srlp_shares([scale, 0], 400, 7).unwrap();
+    vault.hlp_supply = 1_600;
+    vault.srlp_shares = 1_600;
+    vault.checkpoint_yield_from_srlp_shares([scale, 0], 1_600, 7).unwrap();
+    assert_eq!(vault.fee_slot_supply, 400);
+    assert_eq!(vault.fee_srlp_shares(7).unwrap(), 400);
+    assert_eq!(vault.fee_srlp_shares(8).unwrap(), 1_600);
+    assert_eq!(vault.base_swap_fee_growth_index_q64, 0);
+
+    // The first checkpoint of slot 8 pays the receipts held then.
+    vault.checkpoint_yield_from_srlp_shares([scale, 0], 1_600, 8).unwrap();
+    assert_eq!(vault.unallocated_base_swap_fee_amount, 0);
+    assert_eq!(vault.base_swap_fee_growth_index_q64, 1_000 * scale / 1_600);
+    assert_eq!((vault.fee_slot, vault.fee_slot_supply), (8, 1_600));
+}
+
 #[test]
 fn split_hlp_checkpoints_preserve_both_swap_fee_remainders() {
     let mut split = HlpVault {

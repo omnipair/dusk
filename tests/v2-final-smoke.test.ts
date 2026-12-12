@@ -4251,7 +4251,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     // The order PDA owns the LP, so it cannot sign for itself. The user
     // remains the yield recipient and harvests on the PDA's behalf, which is
     // the whole reason the caller and the owner are separate accounts.
+    svm.warpToSlot(svm.getClock().slot + 1n); // hLP minted in a slot earns swap fees from the next slot (Nemesis R4-AMM-01).
     await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
+    svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
     const orderBeforeHarvest = Buffer.from(svm.getAccount(order)!.data);
     const ownerBalanceBeforeHarvest = (await getAccount(connection as any, fixture.ownerBaseAccount, undefined, assetProgram)).amount;
 
@@ -4315,6 +4317,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
 
     // Leave additional yield to exercise the delegate's harvest CPI on settle.
     await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 90_000, 1);
+    svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
 
     const cancelHookAccounts = buildLpTransferHookAccountMetas({
       lpMint: fixture.baseHlpMint,
@@ -7815,7 +7818,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     });
     const oldHedge = await openBaseHedge(fixture, 10_000_000);
     await initializeLpTransferHook(fixture, fixture.baseHlpMint);
+    svm.warpToSlot(svm.getClock().slot + 1n); // hLP minted in a slot earns swap fees from the next slot (Nemesis R4-AMM-01).
     await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 1_000_000, 1);
+    svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
 
     const originalAccount = svm.getAccount(fixture.market)!;
     const terminal = accountCoder.decode("Market", Buffer.from(originalAccount.data)) as any;
@@ -8298,7 +8303,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       const yieldAccount = deriveYieldAccountAddress(
         fixture.market, payer.publicKey, lpMint, fixture.baseMint, tokenKind
       )[0];
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP minted in a slot earns swap fees from the next slot (Nemesis R4-AMM-01).
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
 
       const buildClaim = async (recipientAssetAccount: PublicKey, caller: Keypair) => {
         // Repeated claims must exercise current permissions, not replay rejection.
@@ -8521,6 +8528,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       expect(quoteYield.harvest_authority).to.equal(null);
 
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
       for (const destination of [callerAssetAccount, fixture.ownerBaseAccount, noncanonicalRecipientAccount]) {
         await assertRejected(await buildClaim(destination, harvestCaller), harvestCaller, "InvalidRecipient");
       }
@@ -8547,6 +8555,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       await connection.sendTransaction(await buildAuthorityUpdate(replacementCaller.publicKey), [payer]);
       await assertRejected(await buildClaim(keeperAssetAccount, harvestCaller), harvestCaller, "InvalidSigner");
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
       await connection.sendTransaction(await buildClaim(keeperAssetAccount, replacementCaller), [replacementCaller]);
       await connection.sendTransaction(
         await program.methods.setYieldRecipient({
@@ -8558,6 +8567,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       await assertRejected(await buildClaim(keeperAssetAccount, replacementCaller), replacementCaller, "InvalidRecipient");
       await assertRejected(await buildClaim(fixture.ownerBaseAccount, keeper), keeper, "InvalidSigner");
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
       const ownerBefore = (await getAccount(connection as any, fixture.ownerBaseAccount, undefined, assetTokenProgram)).amount;
       await connection.sendTransaction(await buildClaim(fixture.ownerBaseAccount, replacementCaller), [replacementCaller]);
       expect((await getAccount(connection as any, fixture.ownerBaseAccount, undefined, assetTokenProgram)).amount > ownerBefore).to.equal(true);
@@ -8570,6 +8580,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       expect(revoked.recipient.equals(payer.publicKey)).to.equal(true);
       await assertRejected(await buildClaim(fixture.ownerBaseAccount, replacementCaller), replacementCaller, "InvalidSigner");
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
       await connection.sendTransaction(await buildClaim(fixture.ownerBaseAccount, payer), [payer]);
       await connection.sendTransaction(
         await program.methods.setYieldRecipient({
@@ -8579,10 +8590,12 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         [payer]
       );
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
       const afterRevocation = (await getAccount(connection as any, keeperAssetAccount, undefined, assetTokenProgram)).amount;
       await connection.sendTransaction(await buildClaim(keeperAssetAccount, payer), [payer]);
       expect((await getAccount(connection as any, keeperAssetAccount, undefined, assetTokenProgram)).amount > afterRevocation).to.equal(true);
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
       await connection.sendTransaction(await buildClaim(keeperAssetAccount, keeper), [keeper]);
     });
   }

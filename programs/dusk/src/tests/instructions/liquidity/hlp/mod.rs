@@ -183,6 +183,8 @@ fn partial_direct_burn_checkpoints_old_supply_before_reconciling() {
     market.base_side.fees.unallocated_swap_fee_liability = 10;
     market.base_hlp_vault.srlp_shares = 10;
     market.base_hlp_vault.hlp_supply = 10;
+    // The fee was earned in a slot before the burn.
+    market.last_update_slot = 1;
 
     reconcile_live_hlp_supply(&mut market, MarketAsset::Base, 5, false).unwrap();
 
