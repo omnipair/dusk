@@ -198,13 +198,13 @@ slot (Nemesis R4-AMM-01, R150-01):
   reaches holders at the vault's first activity in a later slot (a swap, entry,
   exit, transfer or harvest).
 - An entry made while fees wait pays for its new receipts' share of them, as
-  part of the receipt price. The payment stays in the vault's value, and an
-  entrant that holds into the payout gets the same amount back.
+  part of the receipt price. The payment stays in the vault's value. An
+  entrant that holds into the payout gets the same amount back, less the part
+  that directly burned receipts keep (see the accepted cases below).
 
 So receipts minted and burned within one slot, as with a flash loan, earn none
-of that slot's fees, take nothing from ordinary LPs and dilute no earlier
-holder. Receipts minted after a swap buy their share of its fee at the price
-the payout returns. Nothing is blocked: swaps and entries never wait, and
+of that slot's swap fees and take nothing from ordinary LPs. Receipts minted
+after a swap buy their share of its fee. Nothing is blocked: swaps and entries never wait, and
 nothing is kept from anyone who holds into the next slot. Every receipt mint or
 burn checkpoints the vault first, so the slot's first checkpoint always sees the
 supply the slot started with. A swap that lands between a deposit's preview and
@@ -220,6 +220,27 @@ Accepted, not a vulnerability; do not report these:
   real capital held across a slot boundary; a flash loan cannot do it.
   Excluding such receipts would need a per-holder record of when receipts
   arrived.
+- A same-slot round trip that enters before a swap pays nothing for fees,
+  since none wait yet. If another entry follows the swap in that slot, the
+  round trip owns part of the vault value that entry's payment adds and takes
+  it when it exits in the slot, at the earlier holders' cost (Nemesis
+  R150FIX-02). It is bounded by the vault's fee for that slot and, like the
+  case above, takes ordering ahead of a swap that has not landed.
+- Directly burned receipts keep their share of the vault's value but earn no
+  holder yield ("srLP Liquidity" above). An entry's payment for waiting fees
+  adds to that value, so the burned receipts' share of it stays with their
+  backing and becomes protocol revenue when the cohort closes. The entrant
+  overpays by up to about the waiting fee times the ratio of burned to live receipts: a few
+  atoms in an ordinary vault, large only when burned receipts far outnumber
+  live ones (Nemesis R150FIX-01). No caller profits from it. Paying the entry's
+  payment into the vault's waiting fees instead would need the deposit to hold
+  part of itself as a fee liability.
+- While fees wait in a vault with very few live receipts and many burned ones,
+  a small entry can round to zero receipts and revert with `AmountZero`. It
+  succeeds once the fees pay out in a later slot.
+- The dust restart (Nemesis AMM-01) prices as a first deposit, so it pays
+  nothing for fees the dust cohort has waiting: at most that cohort's fee from
+  one slot.
 - An exit forgoes the fees its vault earned in the exit's own slot, including
   any share an entry in that slot paid for. They go to the holders who remain.
 - If every other holder exits in a slot, the last receipt's exit takes the fees

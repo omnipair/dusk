@@ -168,12 +168,29 @@ accepted earlier as DUSK-078) is fixed without a fee or a block, in its own PR:
 each hLP vault settles swap fees once per slot. Within a slot its srLP earns
 only for the lowest receipt supply it had in the slot, and the fees reach its
 holders at its first activity in a later slot. A same-slot round trip earns
-nothing and dilutes no one. The audit of that PR found that an entry after a
+none of the slot's swap fees. The audit of that PR found that an entry after a
 swap, held into the next slot, shared the waiting fee (R150-01), so an entry
 now also pays for its receipts' share of fees still waiting and gets it back
 at the payout. The accepted residuals, including an entry ahead of a swap
 held into the next slot, are in programs/dusk/README.md, "Swap-fee
 eligibility".
+
+### Nemesis skill run on the R150-01 entry pricing (2026-12-12)
+
+The full `nemesis-auditor` skill on the entry pricing (`721a8f9a`) found it
+exact to 2 to 4 atoms, rounded against the entrant, when no receipts were
+burned directly. The payment returns through later exits, swaps, harvests,
+transfers, retirement, the last-exit drain and the terminal waterfall. Every
+hLP mint goes through `deposit_single_sided`, and only the dust restart skips
+the payment. The webapp's quote simulates the deposit itself. Two Lows and two Infos, all accepted and
+documented in programs/dusk/README.md, "Swap-fee eligibility":
+
+| ID | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| R150FIX-01 | Low | The entry's payment joins the vault's value, which directly burned receipts share without earning fees, so their part goes to the protocol at cohort close. The entrant overpays by up to about the waiting fee times the ratio of burned to live receipts (live 50,000 and burned 50,000: 34 atoms; live 10 and burned 99,990: a quarter of a 1,000,000 deposit). | Accepted: no caller profits, and it is large only when burned receipts far outnumber live ones. |
+| R150FIX-02 | Low | A same-slot round trip entering ahead of a swap pays nothing and takes part of a later same-slot entry's payment when it exits (11 of a 37-atom fee in the PoC). | Accepted: bounded by the vault's fee for that slot, and needs ordering ahead of the swap. |
+| R150FIX-I1 | Info | While fees wait in a vault with very few live and many burned receipts, a small entry can round to zero receipts and revert. | Documented; it succeeds after the next payout. |
+| R150FIX-I2 | Info | The dust restart prices as a first deposit and pays nothing for the dust cohort's waiting fee. | Documented; at most that cohort's fee from one slot. |
 
 ### Audit of the round-4 fixes (#148)
 
