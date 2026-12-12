@@ -793,6 +793,17 @@ fn reload_field<T: AnchorDeserialize>(target: &mut T, cursor: &mut &[u8]) -> Res
     Ok(())
 }
 
+#[inline(never)]
+fn skip_field<T: AnchorDeserialize>(cursor: &mut &[u8]) -> Result<()> {
+    T::deserialize(cursor)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn side_cash_reserve(cursor: &mut &[u8]) -> Result<u64> {
+    Ok(MarketSide::deserialize(cursor)?.reserves.cash_reserve)
+}
+
 impl Market {
     /// Refresh a previously decoded market after CPI, reusing its large boxed
     /// fields. A failed decode must abort the instruction: this copy may then
@@ -830,6 +841,26 @@ impl Market {
         reload_field(&mut self.reduce_only, &mut cursor)?;
         reload_field(&mut self.bump, &mut cursor)?;
         Ok(())
+    }
+
+    /// Both sides' `cash_reserve`, read from account bytes after a CPI
+    /// without decoding the whole market: only the fields that precede them
+    /// (the oracle state, version and srLP mint), then each side, each in its
+    /// own frame. A whole decode holds the market's 2 KB inline part and its
+    /// boxed fields' temporaries at once, which overflowed a 4 KiB SBF frame
+    /// in the leverage delegate; the largest value here is one 1 KB side.
+    /// The caller must bind the account owner/key.
+    #[inline(never)]
+    pub fn cash_reserves_from_account_bytes(data: &[u8]) -> Result<(u64, u64)> {
+        use anchor_lang::Discriminator;
+        require!(data.starts_with(Self::DISCRIMINATOR), ErrorCode::BrokenInvariant);
+        let mut cursor = &data[Self::DISCRIMINATOR.len()..];
+        skip_field::<super::OracleState>(&mut cursor)?;
+        skip_field::<u8>(&mut cursor)?;
+        skip_field::<Pubkey>(&mut cursor)?;
+        let base = side_cash_reserve(&mut cursor)?;
+        let quote = side_cash_reserve(&mut cursor)?;
+        Ok((base, quote))
     }
 
     pub(crate) fn validate_mint_domain(

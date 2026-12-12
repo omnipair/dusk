@@ -153,11 +153,11 @@ impl<'info> SettleHlpOrderYield<'info> {
         // The custody transfer's hook and each harvest accrue the market,
         // and accrual netting can take the protocol share from cash: read
         // cash after them.
-        ctx.accounts.market.reload()?;
+        let (base_cash, _) = market_cash_reserves(&ctx.accounts.market.to_account_info())?;
         claim_hlp_yield_if_available(
             ctx.accounts.base_yield_account.accrued_swap_fee_amount,
             ctx.accounts.base_yield_account.accrued_interest_amount,
-            ctx.accounts.market.base_side.reserves.cash_reserve,
+            base_cash,
             ctx.accounts.dusk_program.to_account_info(),
             ctx.accounts.dusk_event_authority.to_account_info(),
             ctx.accounts.market.to_account_info(),
@@ -175,11 +175,11 @@ impl<'info> SettleHlpOrderYield<'info> {
             ctx.remaining_accounts,
         )?;
         ctx.accounts.quote_yield_account.reload()?;
-        ctx.accounts.market.reload()?;
+        let (_, quote_cash) = market_cash_reserves(&ctx.accounts.market.to_account_info())?;
         claim_hlp_yield_if_available(
             ctx.accounts.quote_yield_account.accrued_swap_fee_amount,
             ctx.accounts.quote_yield_account.accrued_interest_amount,
-            ctx.accounts.market.quote_side.reserves.cash_reserve,
+            quote_cash,
             ctx.accounts.dusk_program.to_account_info(),
             ctx.accounts.dusk_event_authority.to_account_info(),
             ctx.accounts.market.to_account_info(),
@@ -211,4 +211,14 @@ impl<'info> SettleHlpOrderYield<'info> {
         )?;
         Ok(())
     }
+}
+
+/// Both sides' cash after a CPI, read from the market's bytes. Decoding the
+/// whole market here (`Account::reload`) overflowed a 4 KiB SBF stack frame
+/// once prices widened to u128; this decodes only the fields up to the
+/// sides, each in its own frame. The in-memory market is not written back
+/// (the delegate does not own it), so nothing reads it stale.
+#[inline(never)]
+fn market_cash_reserves(market: &AccountInfo) -> Result<(u64, u64)> {
+    Market::cash_reserves_from_account_bytes(&market.try_borrow_data()?)
 }
