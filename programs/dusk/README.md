@@ -476,6 +476,8 @@ A partial close pays its residual to the owner, so what it leaves open must clea
 
 **Accepted: maintenance is per position (DUSK-117).** The maintenance margin grows with a position's collateral relative to the depth it recorded at open. An owner who splits exposure across several position IDs pays each small position's lower margin, so the combined exposure stays open through price moves that would liquidate one equivalent position. Each position still passes admission on its own. The cost is a thinner liquidation buffer for the combined unwind, carried by lenders. The H-1 fix above leaves this unchanged.
 
+**Accepted: an opening does not price a sale at the EMA price with impact.** Opening or increasing a position checks its closeout on the live curve right after its own swap, at the admitted depth, and its collateral flat at the EMA price. Neither sells the collateral back at the EMA price with price impact, so a large position in a thin pool can open and then lose more than its margin to impact if the price returns to the EMA before it closes. That loss is the trader's own price impact, paid on entry and on exit. Lenders are covered by EMA-priced liquidation and by depth-priced admission and maintenance. Interfaces should show the round-trip cost before a position opens. This is accepted, not a vulnerability; do not report it.
+
 Owners can approve a position-scoped `LeverageDelegation` PDA for a delegate program. Delegated close uses a before-hook approval payload and an after-hook settlement payload, allowing keeper-style take-profit or stop-loss execution while binding the close to the expected market, owner, position, delegation, output mint, recipient, and residual amount.
 
 ## Liquidation close factor
