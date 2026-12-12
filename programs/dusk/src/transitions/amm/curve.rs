@@ -1295,10 +1295,15 @@ pub(crate) struct SpotPrices {
 
 impl SpotPrices {
     /// Both prices of effective reserves at the market amount scale. The
-    /// quote price keeps the reciprocal's floor of one unit.
+    /// quote price keeps the reciprocal's floor of one unit. A base price
+    /// that floors to zero is not a settlement price, and its quote price
+    /// would not fit a u128, so it is refused before the quote is taken.
     pub(crate) fn from_reserves(base: u128, quote: u128) -> Result<Self> {
+        let base_e18 = Price::from_reserves(quote, base, Rounding::Down)?;
+        require!(base_e18 > 0, ErrorCode::InvalidSettlementPrice);
         Ok(Self {
-            base_e18: Price::from_reserves(quote, base, Rounding::Down)?,
+            base_e18,
+            // base_e18 >= 1 bounds this by PRICE_SCALE², within a u128.
             quote_e18: Price::from_reserves(base, quote, Rounding::Down)?.max(1),
         })
     }
@@ -1306,6 +1311,7 @@ impl SpotPrices {
     /// A base mark with no reserve ratio behind it, the bounded oracle
     /// curve's: its quote side is the reciprocal.
     pub(crate) fn from_base_mark(base_e18: u128) -> Result<Self> {
+        require!(base_e18 > 0, ErrorCode::InvalidSettlementPrice);
         Ok(Self {
             base_e18,
             quote_e18: Price::invert(base_e18, Rounding::Down)?,

@@ -261,3 +261,24 @@ fn the_quote_spot_comes_from_the_curve_reserves_not_a_floored_reciprocal() {
     assert!(reciprocal > quote + quote / 1_000, "{reciprocal} vs {quote}");
     assert_eq!(market.current_risk().unwrap().cached_spot_quote_price_e18, quote);
 }
+
+#[test]
+fn a_spot_below_one_unit_is_refused_as_a_settlement_price_before_its_quote_overflows() {
+    use crate::transitions::amm::SpotPrices;
+    // 4e20 base per quote: a base price of 2.5e-21, which floors to zero at
+    // PRICE_SCALE, and a quote price of 4e20, which at PRICE_SCALE (4e38)
+    // does not fit a u128.
+    let (base, quote) = (400_000_000_000_000_000_000_u128, 1);
+    assert_eq!(PRICE_SCALE.checked_mul(base), None);
+    assert_eq!(
+        SpotPrices::from_reserves(base, quote).unwrap_err(),
+        error!(crate::errors::ErrorCode::InvalidSettlementPrice)
+    );
+    assert_eq!(
+        SpotPrices::from_base_mark(0).unwrap_err(),
+        error!(crate::errors::ErrorCode::InvalidSettlementPrice)
+    );
+    // One unit is the lowest price taken, and its quote fits.
+    let spot = SpotPrices::from_reserves(PRICE_SCALE, 1).unwrap();
+    assert_eq!((spot.base_e18, spot.quote_e18), (1, PRICE_SCALE * PRICE_SCALE));
+}
