@@ -125,6 +125,7 @@ import {
   getCoverageReport,
   LITESVM_COMPUTE_UNIT_LIMIT,
   recordExternalTransferHookComputeUnits,
+  recordPricedComputeScenario,
   recordSwapComputeScenario,
   recordTransactionComputeUnits,
   trackV2Instruction,
@@ -5361,6 +5362,57 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(ownerQuoteAfterTail.amount - ownerQuoteBeforeTail.amount > 0n).to.equal(true);
     recordSwapComputeScenario("concentrated_tail", tailMeasurement);
     await expectSwapMarketState(cpiEvent(tailMeasurement.transaction, "swapExecuted"), tail.market);
+  });
+
+  it("measures swaps and a leverage opening at realistic prices", async function () {
+    // The price-2 fixtures above keep every price conversion on native u64
+    // divisions. A SOL/USDC-like market, 9-decimal base and 6-decimal quote
+    // with 1,000 SOL against 150,000 USDC, prices at 150, and each
+    // measurement runs a slot after the last so the price EMAs refresh.
+    const solUsdc = {
+      baseDeposit: 1_000_000_000_000n,
+      quoteDeposit: 150_000_000_000n,
+      minSrlp: 1,
+      baseMint: 2_000_000_000_000n,
+      quoteMint: 300_000_000_000n,
+    };
+    const cpmm = await addBalancedLiquidity(900, marketConfig(), solUsdc, { base: 9, quote: 6 });
+    svm.warpToSlot(svm.getClock().slot + 1n);
+    const cpmmSwap = await swapBaseForQuote(cpmm, [], 1_000_000_000n, 1);
+    recordPricedComputeScenario("cpmm_sol_usdc_150", cpmmSwap);
+    trackV2Instruction("swap", this.test?.title);
+    await expectSwapMarketState(cpiEvent(cpmmSwap.transaction, "swapExecuted"), cpmm.market);
+
+    const concentratedConfig = marketConfig();
+    concentratedConfig.amm.peakAmplificationNad = new BN("4000000000");
+    concentratedConfig.amm.coreHalfWidthBps = 100;
+    concentratedConfig.amm.fadeWidthBps = 400;
+    const concentrated = await addBalancedLiquidity(901, concentratedConfig, solUsdc, { base: 9, quote: 6 });
+    svm.warpToSlot(svm.getClock().slot + 1n);
+    const concentratedSwap = await swapBaseForQuote(concentrated, [], 1_000_000_000n, 1);
+    recordPricedComputeScenario("concentrated_sol_usdc_150", concentratedSwap);
+    await expectSwapMarketState(cpiEvent(concentratedSwap.transaction, "swapExecuted"), concentrated.market);
+
+    // 100 USDC of margin at 2x buys SOL on quote debt.
+    svm.warpToSlot(svm.getClock().slot + 1n);
+    const { measurement: opening } = await openQuoteDebtLeverage(cpmm, 100_000_000);
+    recordPricedComputeScenario("open_leverage_sol_usdc_150", opening);
+    trackV2Instruction("openLeverage", this.test?.title);
+    expect(opening.computeUnits < LITESVM_COMPUTE_UNIT_LIMIT).to.equal(true);
+
+    // ETH/USDC-like: an 18-decimal base and a 6-decimal quote, 10 ETH against
+    // 30,000 USDC, a price of 3,000 on an 18-decimal amount scale.
+    const ethUsdc = await addBalancedLiquidity(903, marketConfig(), {
+      baseDeposit: 10_000_000_000_000_000_000n,
+      quoteDeposit: 30_000_000_000n,
+      minSrlp: 1,
+      baseMint: 15_000_000_000_000_000_000n,
+      quoteMint: 60_000_000_000n,
+    }, { base: 18, quote: 6 });
+    svm.warpToSlot(svm.getClock().slot + 1n);
+    const ethSwap = await swapBaseForQuote(ethUsdc, [], 100_000_000_000_000_000n, 1);
+    recordPricedComputeScenario("cpmm_eth_usdc_18_6_decimals", ethSwap);
+    await expectSwapMarketState(cpiEvent(ethSwap.transaction, "swapExecuted"), ethUsdc.market);
   });
 
   it("retains a concentrated dynamic surcharge as recentering principal on SBF", async function () {

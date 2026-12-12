@@ -36,6 +36,40 @@ export const REQUIRED_SWAP_COMPUTE_SCENARIOS = [
 
 export type SwapComputeScenario = (typeof REQUIRED_SWAP_COMPUTE_SCENARIOS)[number];
 
+/**
+ * Deterministic scenarios at realistic prices, each measuring the one
+ * top-level Dusk instruction named here: a SOL/USDC-like 9/6-decimal market
+ * at a price of 150 (CPMM swap, concentrated swap, quote-debt openLeverage)
+ * and an ETH/USDC-like 18/6-decimal CPMM swap at 3,000. Prices above about
+ * 18 take u128 paths that the price-2 fixtures above never reach.
+ */
+export const PRICED_COMPUTE_SCENARIOS = {
+  cpmm_sol_usdc_150: "swap",
+  concentrated_sol_usdc_150: "swap",
+  open_leverage_sol_usdc_150: "openLeverage",
+  cpmm_eth_usdc_18_6_decimals: "swap",
+} as const;
+
+export type PricedComputeScenario = keyof typeof PRICED_COMPUTE_SCENARIOS;
+type ComputeScenario = SwapComputeScenario | PricedComputeScenario;
+const ALL_COMPUTE_SCENARIOS: readonly ComputeScenario[] = [
+  ...REQUIRED_SWAP_COMPUTE_SCENARIOS,
+  ...(Object.keys(PRICED_COMPUTE_SCENARIOS) as PricedComputeScenario[]),
+];
+
+/**
+ * Scenarios measured and printed before their first baseline exists. A
+ * missing baseline for these does not fail a complete-baseline run. Once a
+ * fully successful CI run prints its candidate, add that line to
+ * COMPUTE_SCENARIO_BASELINES and remove the name here.
+ */
+const PENDING_BASELINE_SCENARIOS: readonly ComputeScenario[] = [
+  "cpmm_sol_usdc_150",
+  "concentrated_sol_usdc_150",
+  "open_leverage_sol_usdc_150",
+  "cpmm_eth_usdc_18_6_decimals",
+];
+
 type ComputeScenarioBaseline = {
   measuredMaximum: bigint;
   ceiling: bigint;
@@ -64,7 +98,7 @@ type MeasuredSwapTransaction = {
 export const ORDINARY_SWAP_COMPUTE_UNIT_LIMIT = 100_000n;
 
 const COMPUTE_SCENARIO_BASELINES: Partial<
-  Record<SwapComputeScenario, ComputeScenarioBaseline>
+  Record<ComputeScenario, ComputeScenarioBaseline>
 > = {
   cpmm_same_slot: { measuredMaximum: 94_453n, ceiling: 99_176n },
   cpmm_advanced_slot: { measuredMaximum: 124_170n, ceiling: 130_379n },
@@ -103,7 +137,7 @@ const computeUnitDetails = new Map<
   InstructionId,
   { count: number; total: bigint; max: bigint }
 >();
-const computeScenarioDetails = new Map<SwapComputeScenario, ComputeScenarioDetail>();
+const computeScenarioDetails = new Map<ComputeScenario, ComputeScenarioDetail>();
 let externalTransferHookCompute: ComputeScenarioDetail | undefined;
 let measuredTransactionCount = 0;
 let measuredTransactionTotal = 0n;
@@ -338,10 +372,27 @@ export function recordSwapComputeScenario(
   scenario: SwapComputeScenario,
   measurement: MeasuredSwapTransaction
 ) {
+  recordComputeScenario(scenario, "swap", measurement);
+}
+
+/** Attribute one successful transaction to a priced scenario. Its ceiling is
+ * enforced like the swap scenarios' once a baseline exists. */
+export function recordPricedComputeScenario(
+  scenario: PricedComputeScenario,
+  measurement: MeasuredSwapTransaction
+) {
+  recordComputeScenario(scenario, PRICED_COMPUTE_SCENARIOS[scenario], measurement);
+}
+
+function recordComputeScenario(
+  scenario: ComputeScenario,
+  instruction: InstructionId,
+  measurement: MeasuredSwapTransaction
+) {
   const duskInstructions = topLevelDuskInstructions(measurement.transaction);
-  if (duskInstructions.length !== 1 || duskInstructions[0] !== "swap") {
+  if (duskInstructions.length !== 1 || duskInstructions[0] !== instruction) {
     throw new Error(
-      `${scenario} must measure exactly one top-level Dusk swap; found ${duskInstructions.join(", ") || "none"}`
+      `${scenario} must measure exactly one top-level Dusk ${instruction}; found ${duskInstructions.join(", ") || "none"}`
     );
   }
   const { computeUnits } = measurement;
@@ -420,15 +471,17 @@ export function assertRequiredSwapComputeScenarios() {
     );
   }
 
-  const missing = REQUIRED_SWAP_COMPUTE_SCENARIOS.filter(
+  const missing = ALL_COMPUTE_SCENARIOS.filter(
     (scenario) => !computeScenarioDetails.has(scenario)
   );
   if (missing.length > 0) {
-    throw new Error(`Missing deterministic swap CU scenarios: ${missing.join(", ")}`);
+    throw new Error(`Missing deterministic CU scenarios: ${missing.join(", ")}`);
   }
 
-  const missingBaselines = REQUIRED_SWAP_COMPUTE_SCENARIOS.filter(
-    (scenario) => COMPUTE_SCENARIO_BASELINES[scenario] === undefined
+  const missingBaselines = ALL_COMPUTE_SCENARIOS.filter(
+    (scenario) =>
+      COMPUTE_SCENARIO_BASELINES[scenario] === undefined &&
+      !PENDING_BASELINE_SCENARIOS.includes(scenario)
   );
   if (
     process.env.DUSK_REQUIRE_COMPLETE_CU_BASELINE === "1" &&
@@ -447,7 +500,7 @@ export function assertRequiredSwapComputeScenarios() {
 
 function printComputeScenarioReport() {
   console.log("\nDeterministic Swap-Path Compute Scenarios");
-  REQUIRED_SWAP_COMPUTE_SCENARIOS.forEach((scenario) => {
+  ALL_COMPUTE_SCENARIOS.forEach((scenario) => {
     const detail = computeScenarioDetails.get(scenario);
     const baseline = COMPUTE_SCENARIO_BASELINES[scenario];
     if (!detail) {
@@ -460,7 +513,9 @@ function printComputeScenarioReport() {
         ? `< ${ORDINARY_SWAP_COMPUTE_UNIT_LIMIT.toLocaleString()}`
         : process.env.DUSK_REQUIRE_COMPLETE_CU_BASELINE === "1" && baseline
           ? `≤ ${baseline.ceiling.toLocaleString()}`
-          : "candidate mode; prior ceiling not enforced";
+          : baseline
+            ? "candidate mode; prior ceiling not enforced"
+            : "baseline pending; not enforced";
     console.log(
       `  ✓ ${scenario.padEnd(32)} max ${detail.max
         .toLocaleString()
@@ -471,12 +526,12 @@ function printComputeScenarioReport() {
   });
 
   if (
-    REQUIRED_SWAP_COMPUTE_SCENARIOS.every((scenario) =>
+    ALL_COMPUTE_SCENARIOS.every((scenario) =>
       computeScenarioDetails.has(scenario)
     )
   ) {
     console.log("\nFinished-binary baseline candidates (accept only if the full suite passed):");
-    REQUIRED_SWAP_COMPUTE_SCENARIOS.forEach((scenario) => {
+    ALL_COMPUTE_SCENARIOS.forEach((scenario) => {
       const measuredMaximum = computeScenarioDetails.get(scenario)!.max;
       const ceiling = (measuredMaximum * 105n + 99n) / 100n;
       console.log(
