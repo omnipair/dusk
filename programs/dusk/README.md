@@ -692,8 +692,8 @@ precision as `max(MIN_AMOUNT_DECIMALS, base_mint.decimals, quote_mint.decimals)`
 with `MIN_AMOUNT_DECIMALS = 12`. Both assets are
 scaled upward into this precision, preserving every atom, before curve and risk
 math. Conversion back rounds withdrawals/output down and required inputs up.
-Prices, rates, per-share ratios, and configured launch buy-size references
-continue to use nine-decimal NAD.
+Rates, per-share ratios, and configured launch buy-size references continue to
+use nine-decimal NAD; prices use eighteen decimals (see "Prices" below).
 
 Curve-cache liquidity, risk depths, hLP NAV/exposure, and normalized debt and
 collateral values use the common amount precision. Existing quantity fields
@@ -710,6 +710,51 @@ the market. Each mint's own decimals are not capped: equal-precision mints
 need no decimal multiplication, even above 18 decimals. Checked integer bounds
 still apply: quantities that exceed the math representation return an
 arithmetic error.
+
+## Prices
+
+Every price is a `u128` with eighteen decimals, `PRICE_SCALE` = 1e18
+(`PRICE_DECIMALS` = 18): quote units per base unit, both at the market amount
+scale, so a price is quote per whole base token. Stored prices, events,
+previews, instruction arguments (`bootstrap_price_e18`, `limit_price_e18`) and
+the leverage delegate's triggers and limits all use it and end in `_e18`.
+Every conversion goes through `math::price`: a price from reserves
+(`quote * PRICE_SCALE / base`), the value of an amount at a price, the amount
+worth a value, and the reciprocal `PRICE_SCALE² / price`, which never falls
+below one unit. Each caller picks the rounding that is conservative for it. The
+concentrated curve keeps its square-root coordinates at NAD
+(`sqrt(price) * 1e9`, `*_sqrt_price_nad`), so its geometry does not depend on
+the price scale.
+
+The four risk price EMAs and the AMM center EMA are single eighteen-decimal
+values. Each update moves the EMA toward its observation by `1 - alpha` of
+the distance, rounded half away from zero, and at least one unit, so frequent
+refreshes cannot hold it short of a steady observation (DUSK-001). Zero is
+the uninitialised sentinel, and the directional EMAs are capped at the
+current spot.
+
+Whole-nad prices floored markets priced below about 1e-6 quote per base: a
+pair at 1.94e-9 read as 1e-9, which valued its base collateral 48% low and its
+quote collateral 94% high, a first deposit below 1e-9 had a zero price, and a
+sale ending below 1e-9 reverted. At eighteen decimals a price keeps at least
+six significant digits from 1e-12 up.
+
+A market launches at a price from 1e-12 to 1e12 quote per whole base token
+(`MIN_LAUNCH_PRICE_E18` = 1e6 to `MAX_LAUNCH_PRICE_E18` = 1e30). Inside it
+both the price and its reciprocal resolve one part in a million. Market
+creation rejects a nonzero bootstrap price outside the range, and the first
+deposit rejects its launch price outside it, with `LaunchPriceOutOfRange`.
+The launch price is the bootstrap price when one was given, the oracle price
+on a guided market, and otherwise the price the deposit seeds. Only the launch
+is checked: trades, oracle reports and recenters may later move the price
+outside the range, and the market keeps trading.
+
+With a bootstrap price, the first deposit's quote must buy its base at that
+price: `ceil(base * price / PRICE_SCALE)` on amounts at the market amount
+scale, rounded up to whole quote atoms, or one atom less. The preview and
+`add_liquidity` credit that amount when the quote cap allows it; a lower cap
+fails with `InvalidSettlementPrice`. The SDK's `firstDepositQuoteAmount`
+computes it.
 
 ## Token-2022 asset extensions
 
