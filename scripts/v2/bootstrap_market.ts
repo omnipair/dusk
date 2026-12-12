@@ -61,11 +61,14 @@ async function main() {
   );
   const baseDecimals = await mintDecimals(provider.connection, baseMint);
   const quoteDecimals = await mintDecimals(provider.connection, quoteMint);
+  if (duskEnv("BOOTSTRAP_PRICE_NAD") !== undefined)
+    throw new Error("BOOTSTRAP_PRICE_NAD is now BOOTSTRAP_PRICE_E18: quote per base at the program's PRICE_SCALE");
   const creation = {
     config: defaultMarketConfig(),
     operatorInterestShareBps: Number(duskEnv("OPERATOR_INTEREST_SHARE_BPS", "0")),
     oracle: initialOracle,
-    bootstrapPriceNad: new anchor.BN(duskEnv("BOOTSTRAP_PRICE_NAD", "0")),
+    // Quote per base at the program's PRICE_SCALE.
+    bootstrapPriceE18: new anchor.BN(duskEnv("BOOTSTRAP_PRICE_E18", "0")),
     launchFeeProgressOffset: Number(duskEnv("LAUNCH_FEE_PROGRESS_OFFSET", "0")),
   };
   // A market created before params-hash binding is resumed through its label
