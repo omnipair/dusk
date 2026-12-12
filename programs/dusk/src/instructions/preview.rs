@@ -1050,7 +1050,10 @@ fn preview_side(market: &Market, asset: MarketAsset, slot: u64) -> Result<Previe
         });
     }
     let lending = market.lending_side_preview(asset, slot)?;
-    let prices = market.side_prices_at(asset, market.current_base_price_e18()?)?;
+    let spot = market
+        .current_concentrated_spot_prices_e18()?
+        .ok_or(ErrorCode::BrokenInvariant)?;
+    let prices = market.side_prices_at(asset, spot)?;
 
     Ok(PreviewSide {
         live_reserve: side.reserves.live_reserve,

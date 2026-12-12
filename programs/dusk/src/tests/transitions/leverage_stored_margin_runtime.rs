@@ -151,7 +151,7 @@ fn runtime_large_solvent_position_is_no_longer_rejected_by_two_percent_unwind() 
         .unwrap();
     // This fixture uses equal decimals on both sides.
     let spot = u64::try_from(
-        Price::value_at(u128::from(position.collateral_amount), market.current_base_price_e18().unwrap(), Rounding::Down)
+        Price::value_at(u128::from(position.collateral_amount), market.current_concentrated_spot_price_e18().unwrap().unwrap(), Rounding::Down)
             .unwrap(),
     )
     .unwrap();

@@ -6,7 +6,7 @@ use super::liquidity::{
 };
 use super::{AmmSwapQuote, HlpRebalanceReceipt, SwapFeeBreakdown};
 use crate::{
-    constants::{BPS_DENOMINATOR, LEVERAGE_MAX_MULTIPLIER_BPS, PRICE_SCALE},
+    constants::{BPS_DENOMINATOR, LEVERAGE_MAX_MULTIPLIER_BPS},
     errors::ErrorCode,
     math::{ceil_div, mul_div_ceil_u128, mul_div_u128, realized_interest_split, Price, Rounding},
     state::{Debt, LeveragePosition, Market, MarketAsset, ProtocolAuctionSplit},
@@ -124,36 +124,19 @@ pub(crate) fn require_leverage_entry_limit(
         MarketAsset::Base => (notional_amount, collateral_amount),
         MarketAsset::Quote => (collateral_amount, notional_amount),
     };
-    let base_decimals = market.base_side.asset_decimals;
-    let quote_decimals = market.quote_side.asset_decimals;
-    let (numerator_scale, denominator) = if base_decimals >= quote_decimals {
-        let decimal_scale = 10_u128
-            .checked_pow((base_decimals - quote_decimals) as u32)
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-        (
-            PRICE_SCALE
-                .checked_mul(decimal_scale)
-                .ok_or(ErrorCode::MarketMathOverflow)?,
-            base_amount as u128,
-        )
-    } else {
-        let decimal_scale = 10_u128
-            .checked_pow((quote_decimals - base_decimals) as u32)
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-        (
-            PRICE_SCALE,
-            (base_amount as u128)
-                .checked_mul(decimal_scale)
-                .ok_or(ErrorCode::MarketMathOverflow)?,
-        )
-    };
+    // A price of the two amounts at the market amount scale: the same
+    // rational as scaling one raw amount by the decimal gap, without a
+    // PRICE_SCALE * 10^gap factor that took the bit-by-bit quotient on wide
+    // gaps (Nemesis P154-LEND-03).
+    let base = market.normalize_amount(u128::from(base_amount), market.base_side.asset_decimals)?;
+    let quote = market.normalize_amount(u128::from(quote_amount), market.quote_side.asset_decimals)?;
     let execution_price_e18 = match debt_asset {
         // Base is sold for Quote. Floor so an order cannot pass unless the
         // received Quote-per-Base is at least its lower limit.
-        MarketAsset::Base => mul_div_u128(quote_amount as u128, numerator_scale, denominator)?,
+        MarketAsset::Base => Price::from_reserves(quote, base, Rounding::Down)?,
         // Quote is sold for Base. Ceil so an order cannot pass when its true
         // Quote-per-Base cost is even one atom above its upper limit.
-        MarketAsset::Quote => mul_div_ceil_u128(quote_amount as u128, numerator_scale, denominator)?,
+        MarketAsset::Quote => Price::from_reserves(quote, base, Rounding::Up)?,
     };
     let satisfied = match debt_asset {
         MarketAsset::Base => execution_price_e18 >= limit_price_e18,
@@ -2173,14 +2156,14 @@ impl Market {
         }
         if self.base_side.reserves.live_reserve > 0 && self.quote_side.reserves.live_reserve > 0 {
             self.advance_amm_clock(current_slot)?;
-            let (_, _, price_e18) = self.checkpoint_hlp_vaults_with_price()?;
+            let (_, _, spot) = self.checkpoint_hlp_vaults_with_price()?;
             let curve_depth_nad = self
                 .amm
                 .concentrated_curve_cache
                 .tail_liquidity
                 .checked_add(self.amm.concentrated_curve_cache.concentrated_liquidity)
                 .ok_or(ErrorCode::InvariantOverflow)?;
-            self.observe_risk_from_concentrated_curve(price_e18, curve_depth_nad, current_slot)?;
+            self.observe_risk_from_concentrated_curve(spot, curve_depth_nad, current_slot)?;
             self.risk_revision = self.curve_revision;
         }
         Ok(())

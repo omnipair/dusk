@@ -388,15 +388,18 @@ impl Market {
         let normalized_obligation = self.normalize_amount(obligation as u128, self.side(asset).asset_decimals)?;
         // ceil(obligation * 10_000 * PRICE_SCALE / ((10_000 - discount) * price)):
         // the base amount worth the scaled obligation at the discounted price.
-        let normalized_collateral = Price::amount_for(
+        // Nested ceilings give the same integer, ceil(ceil(a / b) / c) =
+        // ceil(a / (b c)), without the product of the price and the discount
+        // factor, which overflowed above a price of about 3.4e16 (Nemesis
+        // P154-LEND-01).
+        let at_price = Price::amount_for(
             normalized_obligation
                 .checked_mul(10_000)
                 .ok_or(ErrorCode::MarketMathOverflow)?,
-            u128::from(10_000 - discount)
-                .checked_mul(price)
-                .ok_or(ErrorCode::MarketMathOverflow)?,
+            price,
             Rounding::Up,
         )?;
+        let normalized_collateral = mul_div_ceil_u128(at_price, 1, u128::from(10_000 - discount))?;
         let credit = self.denormalize_amount_ceil(normalized_collateral, self.side(asset.opposite()).asset_decimals)?;
         collateral_fee.effective_gross_for_credit(credit)
     }

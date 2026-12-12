@@ -25,6 +25,19 @@ impl Market {
         }
     }
 
+    /// `execution_spot_at` with the quote price from the same reserves.
+    #[inline(always)]
+    pub(crate) fn execution_spot_prices_at(
+        &self,
+        geometry: &ConcentratedCurveGeometry,
+        point: ConcentratedCurvePoint,
+    ) -> Result<SpotPrices> {
+        match self.bounded_curve()? {
+            Some(curve) => SpotPrices::from_base_mark(curve.spot_price_e18(point)?),
+            None => geometry.spot_prices_e18_prevalidated(point),
+        }
+    }
+
     /// Carry cover is backing, not net NAV. Solve it at the materialized
     /// endpoint mark so a later quote does not charge the same interest twice.
     #[inline(never)]

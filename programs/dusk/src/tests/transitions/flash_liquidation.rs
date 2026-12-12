@@ -877,3 +877,52 @@ fn emergency_write_off_builds_its_reference_curve_at_the_launch_floor_and_below(
         }
     }
 }
+
+/// Nemesis P154-LEND-01: the flash debit multiplied the price by the
+/// discount factor before dividing, which overflowed above a collateral price
+/// of about 3.4e16 (here 4e16, a base atom at 12 decimals worth 40,000 whole
+/// quote tokens) and left an eligible, solvent position without a flash
+/// route. Nested ceilings give the same debit without that product.
+#[test]
+fn flash_debit_takes_no_product_of_the_price_and_the_discount() {
+    use num_bigint::BigUint;
+    let fee = LeverageCollateralFee::default();
+    for quote_per_base_atom in [30_000_u64, 40_000] {
+        let base_cash = 1_000_000_000_u64;
+        let mut market = test_market(base_cash, base_cash * quote_per_base_atom);
+        market.base_side.asset_decimals = 12;
+        market.quote_side.asset_decimals = 0;
+        *market.amm = AmmState::default();
+        market.risk = Risk::default();
+        market.prepare_amm_for_swap(1).unwrap();
+        market.refresh_risk().unwrap();
+        let price = market.risk.base_price_ema_e18;
+        assert_eq!(price, u128::from(quote_per_base_atom) * 1_000_000_000_000 * PRICE_SCALE);
+        // Long base, quote debt at 94% of the collateral's value.
+        let collateral = 1_000_000_u64;
+        let debt = collateral * quote_per_base_atom / 1_000 * 940;
+        let position = seeded_position(&mut market, MarketAsset::Quote, debt, collateral);
+        let p = LiquidationPositionRef::Leverage(&position);
+        assert!(market.flash_liquidation_health(&p, MarketAsset::Quote, fee).unwrap().eligible().unwrap());
+        // The close-factor partial quotes, and the full close is refused for
+        // the reason it should be: the partial improves health.
+        market.quote_flash_liquidation(&p, MarketAsset::Quote, u64::MAX, false, fee, fee, fee).unwrap();
+        assert_eq!(
+            market.quote_flash_liquidation(&p, MarketAsset::Quote, 0, true, fee, fee, fee).err().unwrap(),
+            error!(ErrorCode::LiquidationRepayTooLarge)
+        );
+        // The debit is the one ceiling of the whole quotient, on quote
+        // normalized from 0 to 12 decimals.
+        let repayment = debt / 10;
+        for discount in [0_u16, 50, 500, 9_999] {
+            let debit = market
+                .flash_collateral_debit_at_price(MarketAsset::Quote, repayment, 0, discount, fee, price)
+                .unwrap();
+            let numerator =
+                BigUint::from(repayment) * 1_000_000_000_000_u64 * 10_000_u64 * BigUint::from(PRICE_SCALE);
+            let denominator = BigUint::from(10_000 - discount) * BigUint::from(price);
+            let expected = (numerator + &denominator - 1_u8) / denominator;
+            assert_eq!(BigUint::from(debit), expected, "price {price} discount {discount}");
+        }
+    }
+}

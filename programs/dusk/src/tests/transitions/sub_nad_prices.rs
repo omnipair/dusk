@@ -34,7 +34,11 @@ fn a_market_at_1_94e_minus_9_values_collateral_on_both_sides_at_its_price() {
     assert_eq!(spot, 1_941_463_405);
     let risk = market.current_risk().unwrap();
     assert_eq!(risk.base_price_ema_e18, spot);
-    assert_eq!(risk.quote_price_ema_e18, Price::invert(spot, Rounding::Down).unwrap());
+    // The quote price comes from the same reserves (Nemesis P154-LEND-02).
+    // The reciprocal of the floored base price reads it about 5e-10 high.
+    assert_eq!(risk.quote_price_ema_e18, Price::from_reserves(base, quote, Rounding::Down).unwrap());
+    assert_eq!(risk.quote_price_ema_e18, 515_075_379_187_587_607_792_643_767);
+    assert_eq!(Price::invert(spot, Rounding::Down).unwrap(), 515_075_379_440_386_619_082_320_534);
 
     // A million SELAT is worth about 0.00194 SOL.
     let selat = 1_000_000_000_000;
@@ -233,4 +237,27 @@ fn risk_emas_keep_their_half_life_at_the_launch_range_edges() {
         assert!((10.0..12.0).contains(&exact_bps), "pushed {pushed}");
         assert!((moved_bps - exact_bps).abs() < 0.05, "moved {moved_bps} bps, exact {exact_bps} bps");
     }
+}
+
+/// Nemesis P154-LEND-02: risk read the quote price as the reciprocal of the
+/// floored base price, which reads it high by up to one part in the base
+/// price's units: about 0.6% at 1.5e-16. Risk and the side snapshots now
+/// read both prices from the same curve reserves.
+#[test]
+fn the_quote_spot_comes_from_the_curve_reserves_not_a_floored_reciprocal() {
+    // Launched at 1e-12, then sold down 82-fold in base: about 1.5e-16.
+    let mut market = cpmm_market_seeded_with(6, 9, 100_000_000_000_000_000, 100_000_000);
+    market.update_at_slot(1).unwrap();
+    swap(&mut market, MarketAsset::Base, 8_100_000_000_000_000_000, 2).unwrap();
+    // A refresh observes the curve where it now stands.
+    market.update_at_slot(3).unwrap();
+    let point = market.ordinary_curve_point_nad().unwrap();
+    let base = market.risk.cached_spot_base_price_e18;
+    let quote = market.risk.cached_spot_quote_price_e18;
+    assert_eq!(base, Price::from_reserves(point.quote_reserve, point.base_reserve, Rounding::Down).unwrap());
+    assert_eq!(quote, Price::from_reserves(point.base_reserve, point.quote_reserve, Rounding::Down).unwrap());
+    assert!((140..160).contains(&base), "base price {base}");
+    let reciprocal = Price::invert(base, Rounding::Down).unwrap();
+    assert!(reciprocal > quote + quote / 1_000, "{reciprocal} vs {quote}");
+    assert_eq!(market.current_risk().unwrap().cached_spot_quote_price_e18, quote);
 }

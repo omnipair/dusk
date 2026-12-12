@@ -1282,6 +1282,37 @@ fn sqrt_floor_u512(value: U512) -> Result<U512> {
     err!(ErrorCode::InvariantOverflow)
 }
 
+/// A spot price both ways: quote per base (`base_e18`) and base per quote
+/// (`quote_e18`), each floored from the same reserves. The reciprocal of a
+/// floored base price reads the quote price high, by up to one part in the
+/// base price's units (Nemesis P154-LEND-02), and above a base price of
+/// about 18 it also costs a software division (P154-AMM-03).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SpotPrices {
+    pub base_e18: u128,
+    pub quote_e18: u128,
+}
+
+impl SpotPrices {
+    /// Both prices of effective reserves at the market amount scale. The
+    /// quote price keeps the reciprocal's floor of one unit.
+    pub(crate) fn from_reserves(base: u128, quote: u128) -> Result<Self> {
+        Ok(Self {
+            base_e18: Price::from_reserves(quote, base, Rounding::Down)?,
+            quote_e18: Price::from_reserves(base, quote, Rounding::Down)?.max(1),
+        })
+    }
+
+    /// A base mark with no reserve ratio behind it, the bounded oracle
+    /// curve's: its quote side is the reciprocal.
+    pub(crate) fn from_base_mark(base_e18: u128) -> Result<Self> {
+        Ok(Self {
+            base_e18,
+            quote_e18: Price::invert(base_e18, Rounding::Down)?,
+        })
+    }
+}
+
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
 pub struct ConcentratedCurvePoint {
     pub base_reserve: u128,
@@ -1713,6 +1744,14 @@ impl ConcentratedCurveGeometry {
         let branch = self.branch(point);
         let (base_curve_reserve, quote_curve_reserve) = self.effective_reserves(point, branch)?;
         Price::from_reserves(quote_curve_reserve, base_curve_reserve, Rounding::Down)
+    }
+
+    /// The spot both ways from the same effective reserves, for risk
+    /// observations and the side snapshots that report them.
+    pub(crate) fn spot_prices_e18_prevalidated(self, point: ConcentratedCurvePoint) -> Result<SpotPrices> {
+        let branch = self.branch(point);
+        let (base_curve_reserve, quote_curve_reserve) = self.effective_reserves(point, branch)?;
+        SpotPrices::from_reserves(base_curve_reserve, quote_curve_reserve)
     }
 
     pub(crate) fn range_prices_e18(self) -> Result<Option<(u128, u128)>> {

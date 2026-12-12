@@ -2010,7 +2010,7 @@ impl Market {
         // owner's token minimum and post-state cash/health checks still bind.
         checkpoint_hlp_yield_from_srlp(market, target_asset)?;
         let pricing_point_before = market.ordinary_curve_point_nad()?;
-        let mut final_price_e18 = None;
+        let mut final_spot = None;
         let vault = match target_asset {
             MarketAsset::Base => &market.base_hlp_vault,
             MarketAsset::Quote => &market.quote_hlp_vault,
@@ -2083,8 +2083,11 @@ impl Market {
                     market.base_hlp_vault.last_nav_nad = 0;
                     market.base_hlp_vault.cached_settlement_price_e18 = 0;
                 } else {
-                    let current_prices = current_hlp_curve_prices(market)?;
-                    final_price_e18 = Some(current_prices.base_in_quote_e18());
+                    let spot = market
+                        .current_concentrated_spot_prices_e18()?
+                        .ok_or(ErrorCode::BrokenInvariant)?;
+                    let current_prices = hlp_curve_prices_from_base_price_e18(spot.base_e18)?;
+                    final_spot = Some(spot);
                     market.base_hlp_vault.last_nav_nad =
                         hlp_nav_nad_with_prices(market, MarketAsset::Base, current_prices)?;
                     if residual_exposure == 0 {
@@ -2171,8 +2174,11 @@ impl Market {
                     market.quote_hlp_vault.last_nav_nad = 0;
                     market.quote_hlp_vault.cached_settlement_price_e18 = 0;
                 } else {
-                    let current_prices = current_hlp_curve_prices(market)?;
-                    final_price_e18 = Some(current_prices.base_in_quote_e18());
+                    let spot = market
+                        .current_concentrated_spot_prices_e18()?
+                        .ok_or(ErrorCode::BrokenInvariant)?;
+                    let current_prices = hlp_curve_prices_from_base_price_e18(spot.base_e18)?;
+                    final_spot = Some(spot);
                     market.quote_hlp_vault.last_nav_nad =
                         hlp_nav_nad_with_prices(market, MarketAsset::Quote, current_prices)?;
                     if residual_exposure == 0 {
@@ -2201,7 +2207,7 @@ impl Market {
         // Share-burn rounding in the debt clearance can leave an atom of
         // funding drift; recognition settles it.
         market.recognize_interest(target_asset.opposite())?;
-        if let Some(price_e18) = final_price_e18 {
+        if let Some(spot) = final_spot {
             // NAV checkpointing changes no curve inputs. Share its exact price
             // with risk rather than evaluating the identical geometry twice.
             let slot = Clock::get().map(|clock| clock.slot).unwrap_or(market.last_update_slot);
@@ -2211,7 +2217,7 @@ impl Market {
                 .tail_liquidity
                 .checked_add(market.amm.concentrated_curve_cache.concentrated_liquidity)
                 .ok_or(ErrorCode::InvariantOverflow)?;
-            market.observe_risk_from_concentrated_curve(price_e18, curve_depth_nad, slot)?;
+            market.observe_risk_from_concentrated_curve(spot, curve_depth_nad, slot)?;
             market.risk_revision = market.curve_revision;
         } else {
             market.refresh_risk()?;

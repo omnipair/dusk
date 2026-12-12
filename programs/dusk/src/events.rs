@@ -485,9 +485,11 @@ impl MarketSideSnapshot {
     /// can differ from the executable price after the swap, so it is not reused.
     #[inline(always)]
     pub(crate) fn pair(market: &Market) -> Result<(Self, Self)> {
-        let base_price = market.current_base_price_e18()?;
+        let spot = market
+            .current_concentrated_spot_prices_e18()?
+            .ok_or(crate::errors::ErrorCode::BrokenInvariant)?;
         let side = |asset: MarketAsset| -> Result<Self> {
-            let prices: SidePrices = market.side_prices_at(asset, base_price)?;
+            let prices: SidePrices = market.side_prices_at(asset, spot)?;
             let fees = &market.side(asset).fees;
             Ok(Self {
                 spot_price_e18: prices.spot_price_e18,

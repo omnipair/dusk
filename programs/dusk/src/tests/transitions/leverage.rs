@@ -199,6 +199,18 @@ fn leverage_entry_price_is_side_aware_and_conservatively_rounded() {
     assert!(require_leverage_entry_limit(&market, MarketAsset::Quote, 1, 11, 909_090_909_090_909_090).is_err());
     assert!(require_leverage_entry_limit(&market, MarketAsset::Base, 11, 1, 909_090_909_090_909_090).is_ok());
     assert!(require_leverage_entry_limit(&market, MarketAsset::Base, 11, 1, 909_090_909_090_909_091).is_err());
+
+    // An 18-decimal base and a 6-decimal quote: 1,000 quote tokens for 0.3
+    // base tokens is 3,333.33... quote per base. Scaling PRICE_SCALE by the
+    // 12-decimal gap took the bit-by-bit quotient here; normalized amounts
+    // give the same rational in one division (Nemesis P154-LEND-03).
+    market.base_side.asset_decimals = 18;
+    market.quote_side.asset_decimals = 6;
+    let (quote, base) = (1_000_000_000, 300_000_000_000_000_000);
+    assert!(require_leverage_entry_limit(&market, MarketAsset::Quote, quote, base, 3_333_333_333_333_333_333_334).is_ok());
+    assert!(require_leverage_entry_limit(&market, MarketAsset::Quote, quote, base, 3_333_333_333_333_333_333_333).is_err());
+    assert!(require_leverage_entry_limit(&market, MarketAsset::Base, base, quote, 3_333_333_333_333_333_333_333).is_ok());
+    assert!(require_leverage_entry_limit(&market, MarketAsset::Base, base, quote, 3_333_333_333_333_333_333_334).is_err());
 }
 
 fn seeded_position(
@@ -280,6 +292,9 @@ fn prepared_leverage_swap(
             start_price_e18: swap.start_price_e18,
             end_price_e18: swap.end_price_e18,
             reserve_end_price_e18: swap.reserve_end_price_e18,
+            // The leverage quote keeps only the base price; its reciprocal is
+            // within one unit of the quote price the reserves give.
+            reserve_end_quote_price_e18: Price::invert(swap.reserve_end_price_e18, Rounding::Down).unwrap(),
             decayed_volatility_nad: swap.decayed_volatility_nad,
             post_success_volatility_nad: swap.post_success_volatility_nad,
             fee: swap.fee_breakdown,

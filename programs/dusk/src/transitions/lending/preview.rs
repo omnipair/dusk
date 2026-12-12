@@ -118,25 +118,19 @@ impl Market {
         })
     }
 
-    /// Evaluates the current curve once; `side_prices_at` derives both sides.
+    /// One side's spot and EMA. The spot both ways comes from one evaluation
+    /// of the curve, `current_concentrated_spot_prices_e18`, as risk reads it.
     #[inline(always)]
-    pub(crate) fn current_base_price_e18(&self) -> Result<u128> {
-        Ok(self
-            .current_concentrated_spot_price_e18()?
-            .ok_or(ErrorCode::BrokenInvariant)?)
-    }
-
-    #[inline(always)]
-    pub(crate) fn side_prices_at(&self, asset: MarketAsset, base_price: u128) -> Result<SidePrices> {
+    pub(crate) fn side_prices_at(&self, asset: MarketAsset, spot: SpotPrices) -> Result<SidePrices> {
         Ok(match asset {
             MarketAsset::Base => SidePrices {
-                spot_price_e18: base_price,
+                spot_price_e18: spot.base_e18,
                 price_ema_e18: self.risk.base_price_ema_e18,
             },
             MarketAsset::Quote => {
-                require!(base_price > 0, ErrorCode::InvalidSettlementPrice);
+                require!(spot.base_e18 > 0, ErrorCode::InvalidSettlementPrice);
                 SidePrices {
-                    spot_price_e18: Price::invert(base_price, Rounding::Down)?,
+                    spot_price_e18: spot.quote_e18,
                     price_ema_e18: self.risk.quote_price_ema_e18,
                 }
             }

@@ -18,7 +18,7 @@ use crate::{
         BorrowPosition, CollateralReceipt, DailyBorrowBucket, Debt, HealthContribution, Market, MarketAsset, Risk,
     },
     transitions::{
-        amm::{ConcentratedCurveDirection, ConcentratedCurveGeometry, ConcentratedCurvePoint},
+        amm::{ConcentratedCurveDirection, ConcentratedCurveGeometry, ConcentratedCurvePoint, SpotPrices},
         LeverageCollateralFee,
     },
 };
@@ -319,8 +319,8 @@ impl Market {
             // No curve remains to observe; risk keeps its last prices.
             return Ok(self.risk);
         }
-        let price_e18 = self
-            .current_concentrated_spot_price_e18()?
+        let spot = self
+            .current_concentrated_spot_prices_e18()?
             .ok_or(ErrorCode::BrokenInvariant)?;
         let curve_depth_nad = self
             .amm
@@ -329,35 +329,39 @@ impl Market {
             .checked_add(self.amm.concentrated_curve_cache.concentrated_liquidity)
             .ok_or(ErrorCode::InvariantOverflow)?;
         let curve_depth_nad = self.recognized_oracle_depth(curve_depth_nad)?;
-        let quote_price_e18 = Price::invert(price_e18, Rounding::Down)?;
-        self.risk
-            .refreshed(price_e18, quote_price_e18, curve_depth_nad, &self.config, current_slot)
+        self.risk.refreshed(
+            spot.base_e18,
+            spot.quote_e18,
+            curve_depth_nad,
+            &self.config,
+            current_slot,
+        )
     }
 
     /// O(1) risk observation for the concentrated tail+band curve. The quote has
-    /// already evaluated the exact final marginal price; total concentrated
-    /// liquidity replaces the legacy balanced-equivalent root.
+    /// already evaluated the exact final marginal price, both ways from the
+    /// same reserves; total concentrated liquidity replaces the legacy
+    /// balanced-equivalent root.
     #[inline(always)]
     pub(crate) fn observe_risk_from_concentrated_curve(
         &mut self,
-        current_base_price_e18: u128,
+        current: SpotPrices,
         current_curve_depth_nad: u128,
         current_slot: u64,
     ) -> Result<()> {
         let current_curve_depth_nad = self.recognized_oracle_depth(current_curve_depth_nad)?;
         require!(
-            current_base_price_e18 > 0 && current_curve_depth_nad > 0,
+            current.base_e18 > 0 && current_curve_depth_nad > 0,
             ErrorCode::InsufficientLiquidity
         );
-        let current_quote_price_e18 = Price::invert(current_base_price_e18, Rounding::Down)?;
         self.risk = self.risk.refreshed(
-            current_base_price_e18,
-            current_quote_price_e18,
+            current.base_e18,
+            current.quote_e18,
             current_curve_depth_nad,
             &self.config,
             current_slot,
         )?;
-        self.last_marginal_observation_e18 = current_base_price_e18;
+        self.last_marginal_observation_e18 = current.base_e18;
         self.last_update_slot = current_slot;
         Ok(())
     }
@@ -366,8 +370,8 @@ impl Market {
     /// reserve shapes. Risk consumers reconstruct the applied shape from this
     /// scalar snapshot and the current curve parameters.
     pub(crate) fn observe_current_risk(&mut self, current_slot: u64) -> Result<()> {
-        let price_nad = self
-            .current_concentrated_spot_price_e18()?
+        let spot = self
+            .current_concentrated_spot_prices_e18()?
             .ok_or(ErrorCode::BrokenInvariant)?;
         let curve_depth_nad = self
             .amm
@@ -375,7 +379,7 @@ impl Market {
             .tail_liquidity
             .checked_add(self.amm.concentrated_curve_cache.concentrated_liquidity)
             .ok_or(ErrorCode::InvariantOverflow)?;
-        self.observe_risk_from_concentrated_curve(price_nad, curve_depth_nad, current_slot)?;
+        self.observe_risk_from_concentrated_curve(spot, curve_depth_nad, current_slot)?;
         self.risk_revision = self.curve_revision;
         Ok(())
     }
@@ -407,8 +411,8 @@ impl Market {
             return Ok(());
         }
 
-        let price_nad = self
-            .current_concentrated_spot_price_e18()?
+        let spot = self
+            .current_concentrated_spot_prices_e18()?
             .ok_or(ErrorCode::BrokenInvariant)?;
         let curve_depth_nad = self
             .amm
@@ -416,7 +420,7 @@ impl Market {
             .tail_liquidity
             .checked_add(self.amm.concentrated_curve_cache.concentrated_liquidity)
             .ok_or(ErrorCode::InvariantOverflow)?;
-        self.observe_risk_from_concentrated_curve(price_nad, curve_depth_nad, current_slot)?;
+        self.observe_risk_from_concentrated_curve(spot, curve_depth_nad, current_slot)?;
         self.risk_revision = self.curve_revision;
         Ok(())
     }
@@ -1417,14 +1421,14 @@ impl Market {
             // otherwise price the mint against a stale NAV basis.
             self.advance_amm_clock(current_slot)?;
             self.freeze_negative_hlp_vaults()?;
-            let (_, _, price_e18) = self.checkpoint_hlp_vaults_with_price()?;
+            let (_, _, spot) = self.checkpoint_hlp_vaults_with_price()?;
             let curve_depth_nad = self
                 .amm
                 .concentrated_curve_cache
                 .tail_liquidity
                 .checked_add(self.amm.concentrated_curve_cache.concentrated_liquidity)
                 .ok_or(ErrorCode::InvariantOverflow)?;
-            self.observe_risk_from_concentrated_curve(price_e18, curve_depth_nad, current_slot)?;
+            self.observe_risk_from_concentrated_curve(spot, curve_depth_nad, current_slot)?;
             self.risk_revision = self.curve_revision;
         }
         Ok(())

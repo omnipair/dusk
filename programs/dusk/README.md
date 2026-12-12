@@ -721,7 +721,13 @@ the leverage delegate's triggers and limits all use it and end in `_e18`.
 Every conversion goes through `math::price`: a price from reserves
 (`quote * PRICE_SCALE / base`), the value of an amount at a price, the amount
 worth a value, and the reciprocal `PRICE_SCALE² / price`, which never falls
-below one unit. Each caller picks the rounding that is conservative for it. The
+below one unit. Each caller picks the rounding that is conservative for it.
+Risk, previews and swap events read a curve's quote spot (base per quote) from
+the same effective reserves as its base spot, `base * PRICE_SCALE / quote`:
+the reciprocal of the floored base spot reads it high, by up to one part in
+the base spot's units (0.6% at 1.5e-16), and above a base price of about 18 it
+costs a software division (Nemesis P154-LEND-02, P154-AMM-03). Only the
+bounded oracle curve, whose mark has no reserve ratio behind it, inverts. The
 concentrated curve's square-root coordinate uses the same scale: its band
 bounds are `sqrt(price) * 1e18` floored (`*_sqrt_price_e18`). The lowest
 representable price still has a coordinate of 1e9, so a one-basis-point band

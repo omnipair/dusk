@@ -132,8 +132,10 @@ impl Market {
             .max(u64::from(self.hlp_frozen(target)));
         let payment_value = engine::asset_value_in_target_nad_with_prices(self, prices, borrowed, credit, target)?;
         let normalized_credit = self.normalize_amount(u128::from(credit), self.side(borrowed).asset_decimals)?;
+        // The collateral worth the credit at the reference does not depend on
+        // the discount: the search below converts it once (Nemesis P154-HLP-01).
+        let fair = Price::amount_for(normalized_credit, reference, Rounding::Up)?;
         let collateral_at = |discount_bps: u16| -> Result<(u64, u64)> {
-            let fair = Price::amount_for(normalized_credit, reference, Rounding::Up)?;
             let received = mul_div_ceil_u128(
                 fair,
                 u128::from(BPS_DENOMINATOR),
