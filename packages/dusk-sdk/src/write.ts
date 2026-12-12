@@ -31,6 +31,7 @@ import {
 import { assertLpTokenMetadata, type LpTokenMetadataInput } from "./lp-naming.js";
 import { marketParamsHash, type MarketLaunchConfig } from "./market-bootstrap.js";
 import { assertCurrentMarketLayout } from "./market-layout.js";
+import { assertSupportedLaunchPrice } from "./amounts.js";
 import type { Market } from "./type-aliases.js";
 import {
   deriveBorrowPositionAddress,
@@ -987,8 +988,9 @@ export class DuskWrite {
     /** Installed atomically at creation. Omit or pass null for native pricing.
      * Guided first liquidity derives its ratio from the validated current feed. */
     oracle?: OraclePolicyInput | null;
-    /** Native launch-adapter price, quote per base at `PRICE_SCALE`. Guided
-     * creation requires zero. */
+    /** Native launch-adapter price, quote per base at `PRICE_SCALE`, from
+     * `MIN_LAUNCH_PRICE_E18` to `MAX_LAUNCH_PRICE_E18`. Zero leaves the price
+     * to the first deposit; guided creation requires zero. */
     bootstrapPriceE18?: IntegerLike;
     launchFeeProgressOffset?: number;
     lpMetadata: {
@@ -1005,6 +1007,7 @@ export class DuskWrite {
     const bootstrapPriceE18 = integerU128BN(params.bootstrapPriceE18 ?? 0, "bootstrapPriceE18");
     if (oracle && oracle.lambdaBps > 0 && !bootstrapPriceE18.isZero())
       throw new Error("Oracle-guided markets derive the initial price from the feed; omit bootstrapPriceE18");
+    if (!bootstrapPriceE18.isZero()) assertSupportedLaunchPrice(BigInt(bootstrapPriceE18.toString()), "bootstrapPriceE18");
     const config = anchorMarketConfig(params.config);
     const launchFeeProgressOffset = params.launchFeeProgressOffset ?? 0;
     const paramsHash = await this.marketParamsHashFor(params);

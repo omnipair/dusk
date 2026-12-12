@@ -13,6 +13,15 @@ collections with the same source attribution. Typed events and their
 TypeScript SDK for Dusk, the Omnipair V2 protocol architecture. This package
 targets Dusk market layout 24. Decode market accounts with the packaged IDL and check their version against the exported `MARKET_LAYOUT_VERSION`.
 
+**4.0.0 changes the price scale (breaking).** Every Dusk price (the `*E18`
+account, event, preview and argument fields, delegate order triggers and
+limits included) is a u128 with eighteen decimals: `PRICE_SCALE` is 1e18 and
+`PRICE_DECIMALS` 18, read from the IDL. A price of 1.0 quote per base was
+`1_000_000_000` in 3.x and is `1_000_000_000_000_000_000` now. Prices below
+1e-9 are no longer floored to whole nad, and the price EMAs no longer have
+separate fraction fields. Rates, ratios and `*Nad` quantities keep their
+scales.
+
 ## Bounded oracle markets
 
 Market creation selects native or oracle-guided pricing in the same
@@ -35,6 +44,16 @@ creation and the treasury creation charge.
 
 Guided creation has no independent opening price: omit `bootstrapPriceE18` or
 pass zero. The SDK and program reject a nonzero value when λ is positive.
+
+A market launches at a price from 1e-12 to 1e12 quote per whole base token
+(`MIN_LAUNCH_PRICE_E18` to `MAX_LAUNCH_PRICE_E18`). Creation rejects a
+nonzero `bootstrapPriceE18` outside that range, and the first deposit rejects
+the price it would seed (the oracle price on a guided market) with
+`LaunchPriceOutOfRange`. Later trades may move the price anywhere. With a
+bootstrap price, the first deposit pays `firstDepositQuoteAmount(market,
+baseAmount)` quote atoms, the cost of the base at that price rounded up, or
+one atom less; `previewAddLiquidity` returns that amount when the quote cap
+allows it.
 Add and remove liquidity first apply a due, funded recenter on concentrated
 markets, which costs about as much as a recentering swap (about 327k compute
 units measured). `addLiquidityTransaction` and `removeLiquidityTransaction`
@@ -1190,7 +1209,7 @@ quote asset mint, base reserve vault, quote reserve vault]`. The program reads
 the first three; the leverage delegate recognizes all seven. Everything after
 the first three is read as hook or callback accounts, so a raw
 `delegatedCloseLeverage` must place only the three-account prefix before its
-callback accounts. Market layout 24 stores every price as a `u128` `*_e18` field at `PRICE_SCALE`, and includes the forfeited hLP principal units, the forfeited srLP units on each reserve side and the five fractional price EMA fields. Use the regenerated IDL.
+callback accounts. Market layout 24 stores every price, the price EMAs included, as a `u128` `*_e18` field at `PRICE_SCALE` (1e18), and includes the forfeited hLP principal units and the forfeited srLP units on each reserve side. Use the regenerated IDL.
 Older snapshots are incompatible.
 
 ### Vault-wide hLP flash recovery

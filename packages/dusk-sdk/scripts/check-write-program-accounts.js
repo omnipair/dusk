@@ -99,12 +99,23 @@ test("guided creation cannot supply a second, independent opening price", async 
   const oracle={format:1,provider:key(40),baseAccount:key(41),quoteAccount:PublicKey.default,
     baseFeedId:Array(32).fill(1),quoteFeedId:Array(32).fill(0),lambdaBps:3500,
     adjustmentCapNad:"1250000000",maxAgeSeconds:30,maxAgeSlots:"75",maxConfidenceBps:100,maxPublishSkewSeconds:0};
-  await assert.rejects(write.initializeMarketInstruction({...creationParams(oracle),bootstrapPriceE18:1_000_000_000}),
+  await assert.rejects(write.initializeMarketInstruction({...creationParams(oracle),bootstrapPriceE18:10n**18n}),
     /derive the initial price from the feed/);
   const guided=await write.initializeMarketInstruction(creationParams(oracle));
   assert.equal(program.coder.instruction.decode(guided.data).data.args.bootstrapPriceE18.toString(),"0");
-  const native=await write.initializeMarketInstruction({...creationParams(null),bootstrapPriceE18:1_000_000_000});
-  assert.equal(program.coder.instruction.decode(native.data).data.args.bootstrapPriceE18.toString(),"1000000000");
+  const native=await write.initializeMarketInstruction({...creationParams(null),bootstrapPriceE18:10n**18n});
+  assert.equal(program.coder.instruction.decode(native.data).data.args.bootstrapPriceE18.toString(),"1000000000000000000");
+});
+
+test("a bootstrap price must be a supported launch price, 1e-12 to 1e12 quote per base", async () => {
+  for (const price of [10n**6n, 10n**30n]) {
+    const ix=await write.initializeMarketInstruction({...creationParams(null),bootstrapPriceE18:price});
+    assert.equal(program.coder.instruction.decode(ix.data).data.args.bootstrapPriceE18.toString(),price.toString());
+  }
+  for (const price of [1n, 10n**6n-1n, 10n**30n+1n]) {
+    await assert.rejects(write.initializeMarketInstruction({...creationParams(null),bootstrapPriceE18:price}),
+      /bootstrapPriceE18 must be from 1e-12 to 1e12/);
+  }
 });
 
 test("the market params hash covers the bootstrap price as 16 little-endian bytes", async () => {

@@ -40,6 +40,13 @@ export const MARKET_LAYOUT_VERSION = Number(
 export const PRICE_SCALE = BigInt(IDL.constants.find(({ name }) => name === "PRICE_SCALE")!.value);
 /** Decimal places of `PRICE_SCALE`. */
 export const PRICE_DECIMALS = Number(IDL.constants.find(({ name }) => name === "PRICE_DECIMALS")!.value);
+/** Lowest price a market may launch at, 1e-12 quote per whole base token, at
+ * `PRICE_SCALE`. Market creation checks a nonzero bootstrap price and the
+ * first deposit checks the price it seeds; later trades may leave the range. */
+export const MIN_LAUNCH_PRICE_E18 = BigInt(IDL.constants.find(({ name }) => name === "MIN_LAUNCH_PRICE_E18")!.value);
+/** Highest price a market may launch at, 1e12 quote per whole base token, at
+ * `PRICE_SCALE`. */
+export const MAX_LAUNCH_PRICE_E18 = BigInt(IDL.constants.find(({ name }) => name === "MAX_LAUNCH_PRICE_E18")!.value);
 export const TOKEN_METADATA_PROGRAM_ID = new PublicKey(MPL_TOKEN_METADATA_PROGRAM_ID);
 
 /** Immutable Dusk operator and metadata limits. */
