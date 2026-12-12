@@ -471,7 +471,6 @@ fn concentration_ramp_intermediate_shapes_retain_the_required_tail() {
             start_slot: 1,
             end_slot: 1 + MIN_CONCENTRATION_RAMP_SLOTS,
             last_attempt_slot: 0,
-            collateral_fee_haircut_bps: [0; 2],
         };
         assert_eq!(ramp.candidate(1).unwrap(), start);
         for step in 1..1_000 {

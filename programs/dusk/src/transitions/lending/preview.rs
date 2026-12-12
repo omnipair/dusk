@@ -200,10 +200,9 @@ impl Market {
             existing_total_debt_nad: self.total_fixed_debt_nad(debt_asset)?,
             current_aggregate_contribution: self.debt.global_health_contribution(debt_asset),
         };
-        let max_debt_by_health = {
-            let current_health = self.market_health_from_risk_with_fees(&risk, fees)?;
+        let max_debt_by_terms = {
             // A wiped market extends no new credit (Nemesis R2-LEND-03).
-            if self.curve_wiped() || self.assert_market_health_snapshot(&current_health).is_err() {
+            if self.curve_wiped() {
                 0
             } else {
                 let mut low = 0_u64;
@@ -215,9 +214,7 @@ impl Market {
                     }
                     let midpoint = low + (high - low) / 2 + 1;
                     let (terms, _, projected_debt) = context.terms(midpoint)?;
-                    let accepted = terms.max_debt as u128 >= projected_debt
-                        && terms.projected_market_health_bps >= self.config.borrow_market_health_floor_bps as u64;
-                    if accepted {
+                    if terms.max_debt as u128 >= projected_debt {
                         low = midpoint;
                     } else {
                         high = midpoint - 1;
@@ -226,7 +223,7 @@ impl Market {
                 low
             }
         };
-        let max_debt = max_debt_by_health.min(max_debt_by_cash).min(max_debt_by_daily_limit);
+        let max_debt = max_debt_by_terms.min(max_debt_by_cash).min(max_debt_by_daily_limit);
         let projected_debt_amount = projected_borrow_amount.unwrap_or(max_debt);
         let (projected_terms, projected_contribution, projected_debt) = context.terms(projected_debt_amount)?;
         let projected_debt_nad = self.normalize_amount(projected_debt, debt_side.asset_decimals)?;
@@ -254,7 +251,7 @@ impl Market {
 
         Ok(BorrowCapacityQuote {
             collateral_value_nad,
-            max_debt_by_health,
+            max_debt_by_health: max_debt_by_terms,
             max_debt_by_cash,
             max_debt_by_daily_limit,
             max_debt,
@@ -632,10 +629,6 @@ impl Market {
             });
         }
         let risk = &self.risk;
-        let market_healthy = !wiped
-            && self
-                .assert_market_health_snapshot(&self.market_health_from_risk_with_fees(risk, fees)?)
-                .is_ok();
         let aggregate_shares = match debt_asset {
             MarketAsset::Base => self.debt.fixed_base_shares,
             MarketAsset::Quote => self.debt.fixed_quote_shares,
@@ -695,7 +688,7 @@ impl Market {
             .min(collateral_limited_headroom)
             .min(i64::MAX as u64);
         let mut low = 0;
-        let mut high = if borrow_capacity && market_healthy && collateral_exit_credit > 0 {
+        let mut high = if borrow_capacity && !wiped && collateral_exit_credit > 0 {
             upper
         } else {
             0
@@ -721,9 +714,7 @@ impl Market {
                     risk,
                 )?
             };
-            if projection.terms.max_debt as u128 >= projection.projected_position_debt
-                && projection.terms.projected_market_health_bps >= self.config.borrow_market_health_floor_bps as u64
-            {
+            if projection.terms.max_debt as u128 >= projection.projected_position_debt {
                 low = midpoint;
             } else {
                 high = midpoint - 1;
@@ -744,10 +735,9 @@ impl Market {
             )?
         };
         let borrow_allowed = projected_borrow_amount == 0
-            || (market_healthy
+            || (!wiped
                 && projected_borrow_amount <= upper
-                && projection.terms.max_debt as u128 >= projection.projected_position_debt
-                && projection.terms.projected_market_health_bps >= self.config.borrow_market_health_floor_bps as u64);
+                && projection.terms.max_debt as u128 >= projection.projected_position_debt);
         // A deposit with no draw preserves the position's issued terms.
         let liquidation_cf_bps = if projected_borrow_amount == 0 {
             position.liquidation_cf_bps(debt_asset)
@@ -794,15 +784,7 @@ impl Market {
                 collateral_amount - midpoint,
                 collateral_fee,
             )?;
-            let keeps_floor = withdrawal.position_debt == 0
-                || self.withdrawal_keeps_health_floor(
-                    position,
-                    debt_asset,
-                    withdrawal.target_contribution,
-                    risk,
-                    collateral_fee,
-                )?;
-            if withdrawal.max_debt as u128 >= withdrawal.position_debt && keeps_floor {
+            if withdrawal.max_debt as u128 >= withdrawal.position_debt {
                 low = midpoint;
             } else {
                 high = midpoint - 1;

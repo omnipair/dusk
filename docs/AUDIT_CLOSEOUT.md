@@ -98,12 +98,12 @@ Critical or High finding. Resolved:
 | ID | Severity | Resolution |
 | --- | --- | --- |
 | R2-LEND-01 | Medium | Health contributions record their value at the symmetric EMA, so a third-party write at a same-slot pushed price cannot depress a record. |
-| R2-LEND-02 | Low | The read-time contribution cap uses the same symmetric EMA, so a same-slot push cannot move the withdrawal floor. |
+| R2-LEND-02 | Low | The read-time contribution cap uses the same symmetric EMA, so a same-slot push cannot raise the counted collateral new borrowers' terms are priced on. (The withdrawal floor and the borrow floor it also protected were removed; N5-LEND-01 and 2026-12-11.) |
 | R2-LEND-03 | Low | Capacity previews in a wiped market quote no new credit and no withdrawal for a position that owes either asset, as execution enforces. |
-| R2-LEND-04 | Low | The hLP deposit-capacity preview reports `NoFundingCapacity` while market health is under the floor. |
+| R2-LEND-04 | Low | The hLP deposit-capacity preview reports `NoFundingCapacity` while market health is under the floor. Superseded: the market health floor was removed (2026-12-11). |
 | R2-LEND-05 | Info | Documented: preview and event health amounts exclude the transfer-fee haircut admission applies. |
 | R2-AMM-03 | Info | Documented: against a leader holding consecutive slots, the AMM-02 rule relies on dynamic fees. |
-| R2-AMM-04 | Info | With a mutable-fee mint, only instructions that bind the live mint fees attempt a ramp step; others skip without spending the slot. |
+| R2-AMM-04 | Info | With a mutable-fee mint, only instructions that bind the live mint fees attempt a ramp step; others skip without spending the slot. Superseded: ramp steps no longer check market health, so no mint fees are bound (2026-12-11). |
 | R2-AMM-05 | Info | A decided slot no longer clears an older pending controller target. |
 | R2-REV-03 | Info | REV-04 text corrected: the interest setting is an additive borrow-rate markup, not a cut to junior interest. |
 | R2-REV-04 | Info | At a zero staking share, settlement accepts any accepted-mint account as the staking payment account. |
@@ -128,14 +128,14 @@ one High and one Medium. Resolved:
 | --- | --- | --- |
 | R3-AMM-01 | High | When the hLP split cannot place a retained recenter bucket (ordinary srLP too thin to carry the vaults' pro-rata share), the controller values the move without the bucket instead of reverting every operation. |
 | R3-LEV-01 | Medium | The emergency junior cap is net of the protocol's written-off interest share, which the protocol absorbs itself. |
-| R3-LEND-01 | Low | The withdrawal floor test sizes its shadow curve at the depth EMA, so an srLP exit in the same transaction cannot switch the rule off. |
+| R3-LEND-01 | Low | The withdrawal floor test sizes its shadow curve at the depth EMA, so an srLP exit in the same transaction cannot switch the rule off. Superseded: the withdrawal floor rule was removed (N5-LEND-01). |
 | R3-REV-02 | Low | `ConvertExit` without a usable oracle report judges the block at the committed marks instead of reverting. |
 | R3-LEV-02 | Low | Decided with the user: the leverage reference takes principal repaid within the slot off each side's cash (in-slot borrows are added to the slot's starting principal, so they cannot cancel a repayment), so a repay, open and re-borrow in one transaction cannot raise it. Deposits stay with depth admission. |
 | R3-REV-01 | Low | Decided with the user: credit losses and the funded pool they are absorbed from are valued at the symmetric risk EMA, not the lagging center EMA. |
 | R3-AMM-02 | Low | Accepted with the user and documented: in hLP-dominated pools, unpaid funding above cash pauses swaps and full hLP exits until liquidity is added or the vault is frozen; no funds are lost. |
 | R3-LEND-02 | Low | Decided with the user: `borrow` records the crowding its CF was issued at; a withdrawal re-issues the CF at no more than that crowding and never above the stored CF, so later debt and LP exits can lower a withdrawal's CF only by raising crowding back toward the recorded level (NM-001); the collateral is still valued at the admission depth (R4-LEND-02). |
 | R3-LEV-03 | Info | The R2-LEV-02 bound is corrected to below 5%. |
-| R3-LEND-03 | Info | The hLP deposit-capacity preview judges health after the mints' transfer-fee haircuts. |
+| R3-LEND-03 | Info | The hLP deposit-capacity preview judges health after the mints' transfer-fee haircuts. Superseded: the market health floor was removed (2026-12-11). |
 | R3-LEND-04 | Info | Effective external debt beyond the pessimistic tail curve quotes no capacity instead of a curve error. |
 | R3-LEND-05 | Info | The new-position borrow preview reports the share-rounded debt the borrow records. |
 | R3-REV-04 | Info | Stale referral, protocol-share and backstop-constant docs corrected. |
@@ -199,6 +199,39 @@ that overstated the code, all corrected:
 | NM-002 | Low | The emergency cap's EMA gap is on base debt (quote collateral), not quote debt, and moved 100,000 at a 12.5% gap in the audit's example; the credit-loss doc no longer calls the valuation consistent for both sides. |
 | NM-003 | Low | A swap round trip within a slot costs the two swap fees only; the swap back recovers the price impact. |
 | NM-004 | Info | The protection slack is `ceil(borrow index) + 1` atoms, and the transfer fee that falls outside it depends on the borrow index (none up to 50% at index 2 or below; 41% at 2.5, 29% at 5). |
+
+## Nemesis skill run on #120 (2026-12-10)
+
+Four auditors ran the full `nemesis-auditor` skill on the consolidated branch at
+`b0a064c3`, one per area. They found one High and seven Lows, and skipped
+every trade-off this file and AGENTS.md record as accepted. Resolved:
+
+| ID | Severity | Resolution |
+| --- | --- | --- |
+| N5-LEV-01 | High | Fixed by removing code: liquidation no longer requires the owner's associated token account, which a legacy SPL Token owner could reassign to block every liquidation of its own position. Any debt-token account the owner holds receives the surplus (LEV-03 is now accepted and documented). |
+| N5-LEV-02 | Low | Fixed by the same change: an owner can no longer block partial liquidations by requiring memos on its associated token account, since the liquidator can pass another account the owner holds. |
+| N5-AMM-01 | Low | Fixed: the hLP flash recovery prices its keeper discount on the funding gap net of the part an external write-off opened, as the swap recovery bonus already does (DUSK-073). A recorded write-off gap a flash settle closes stays recorded until the next swap clears it, which can only lower that swap's bonus. |
+| N5-LEND-01 | Low | Fixed by removing code, decided with the user: collateral withdrawals are no longer gated on market health, only on the position's own CF. The floor-crossing rule protected no funds, a small own repayment switched it off, and it had already produced LEND-02, R3-LEND-01 and N5-LEND-02. The cost is documented: withdrawals can lower total cover under the floor, which pauses new borrowing. |
+| N5-LEND-02 | Low | No longer applies: the withdrawal floor rule was removed (N5-LEND-01). |
+| N5-AMM-02 | Low | Accepted and documented: an hLP entrant that exits through a bucket deployment can recover slightly more than its entry premium (at most about 0.04%). |
+| N5-LEND-03 | Low | Documented: `preview_market` needs a live curve and reverts in a wiped market. |
+| N5-REV-02 | Info | Doc corrected: hLP exits and terminal closes pay the protocol share as cash allows (DUSK-077). |
+| N5-REV-03 | Info | Doc corrected: three accrual paths do not adopt a new protocol markup. |
+| N5-REV-04 | Info | Doc corrected: accrual holds back time it cannot represent; no interest is forgone (DUSK-016). |
+| N5-REV-01 | Low | Fixed, decided with the user on 2026-12-11: a hollow generation (backing per receipt at most 0.1% of opening, or a receipt price the whole pool could not enter within the `u64` supply) is archived while it still holds capital; the 1,000-share limit is removed. The residual is redeemed to its holders' claims without the exit notice, only with no pending hLP loss and spot within `settlement_divergence_bps` of the EMA (`docs/CREDIT_LOSS_WATERFALL.md`, DUSK-097). |
+
+### Market health floor removed (2026-12-11)
+
+Decided with the user: no action is gated on market health. The floor
+(`borrow_market_health_floor_bps`, 110% by default) no longer gates borrowing,
+hLP deposits, operator parameter changes, interest-share increases or
+concentration ramp steps, and the setting is gone. Market-wide risk is priced
+by crowding, the borrow rate and junior instead (`programs/dusk/README.md`,
+"Market health is priced, not gated"). The removal deletes code only: the
+floor checks, the ramp's stored fee haircuts and live-fee binding, and the two
+mint accounts operator execution read for them. Market health remains as a
+reported indicator and as the crowding input to new borrowers' terms.
+R2-LEND-04, R2-AMM-04 and R3-LEND-03 no longer apply.
 
 ## Validation
 

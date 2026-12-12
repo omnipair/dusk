@@ -1,5 +1,5 @@
 use crate::{
-    constants::NAD,
+    constants::{BPS_DENOMINATOR, NAD},
     errors::ErrorCode,
     math::{
         borrow_controller::{coverage_signal_nad, RiskRateInput},
@@ -110,30 +110,46 @@ impl Market {
         Ok(())
     }
 
-    /// Redeem a severely impaired generation's residual common shares at the ordinary
-    /// withdrawal price. The old mint's final growth indexes preserve the asset claims.
-    pub fn settle_junior_archive_dust(&mut self) -> Result<u64> {
-        let dust = self.tranches.junior_reserve_shares;
-        let receipts = self.tranches.junior_receipt_supply;
-        let unit = u128::from(crate::constants::JUNIOR_MIN_PERMANENT_RECEIPTS);
-        let opening_backing = unit
-            .checked_sub(u128::from(self.tranches.opening_receipt_padding))
-            .ok_or(ErrorCode::BrokenInvariant)?;
+    /// Redeem a hollow generation's residual common shares at the ordinary
+    /// withdrawal price (see `TrancheCapital::archivable`). The old mint's
+    /// final growth indexes preserve the asset claims.
+    ///
+    /// The residual leaves first-loss without the junior exit notice, so it is
+    /// redeemed only when a queued junior exit could convert too (no pending
+    /// hLP loss), and only while spot is within `settlement_divergence_bps` of
+    /// the symmetric EMA: the payout takes the pool's current reserve mix, and
+    /// anyone may call this (Nemesis N5-REV-01).
+    pub fn settle_junior_archive_residual(&mut self, observation: Option<(u64, &[AccountInfo])>) -> Result<u64> {
         require!(
-            receipts > 0
-                && dust <= crate::constants::JUNIOR_ARCHIVE_DUST_RESERVE_SHARES
-                && u128::from(dust) * unit * 1_000 <= u128::from(receipts) * opening_backing,
+            self.tranches.archivable(self.base_side.shares.srlp_supply)?,
             ErrorCode::InvalidArgument
         );
-        if dust == 0 {
+        let residual = self.tranches.junior_reserve_shares;
+        let receipts = self.tranches.junior_receipt_supply;
+        if residual == 0 {
             return Ok(0);
+        }
+        require!(
+            !self.junior_conversion_blocked(observation)?,
+            ErrorCode::HlpSettlementUnavailable
+        );
+        if !self.curve_wiped() {
+            let spot = self
+                .current_concentrated_spot_price_nad()?
+                .ok_or(ErrorCode::BrokenInvariant)?;
+            let ema = self.current_risk()?.base_price_ema_nad;
+            require!(
+                u128::from(spot.abs_diff(ema)) * u128::from(BPS_DENOMINATOR)
+                    <= u128::from(ema) * u128::from(self.config.settlement_divergence_bps),
+                ErrorCode::InvalidSettlementPrice
+            );
         }
         self.checkpoint_junior_seed()?;
         self.base_side.carry_forward_swap_fees()?;
         self.quote_side.carry_forward_swap_fees()?;
         self.tranches.junior_reserve_shares = 0;
         self.tranches.overburned_loss_value = 0;
-        let redemption = self.remove_liquidity(dust)?;
+        let redemption = self.remove_liquidity(residual)?;
         for (side, amount) in [
             (&mut self.base_side, redemption.base_amount_out),
             (&mut self.quote_side, redemption.quote_amount_out),
@@ -156,7 +172,7 @@ impl Market {
                 .ok_or(ErrorCode::MarketMathOverflow)?;
             fees.assert_backed()?;
         }
-        Ok(dust)
+        Ok(residual)
     }
 
     pub fn checkpoint_junior_seed(&mut self) -> Result<()> {

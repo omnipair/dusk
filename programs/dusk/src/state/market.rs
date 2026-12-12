@@ -523,7 +523,6 @@ pub struct MarketConfig {
     pub curve_depth_ema_half_life_ms: u64,
     pub max_daily_borrow_bps: u16,
     pub global_health_contribution_cap_bps: u16,
-    pub borrow_market_health_floor_bps: u16,
     pub amm: AmmConfig,
     pub irm: IrmConfig,
     pub start_time: i64,

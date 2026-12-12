@@ -4225,16 +4225,6 @@ export type Dusk = {
           "optional": true
         },
         {
-          "name": "baseMint",
-          "docs": [
-            "Both asset mints: parameter execution and an interest-share increase",
-            "check market health on collateral discounted by their transfer fees."
-          ]
-        },
-        {
-          "name": "quoteMint"
-        },
-        {
           "name": "eventAuthority",
           "pda": {
             "seeds": [
@@ -13697,10 +13687,6 @@ export type Dusk = {
             "type": "u64"
           },
           {
-            "name": "borrowMarketHealthFloorBps",
-            "type": "u16"
-          },
-          {
             "name": "globalHealthContributionCapBps",
             "type": "u16"
           },
@@ -14616,20 +14602,6 @@ export type Dusk = {
               "Successful or rejected steps are attempted at most once per slot."
             ],
             "type": "u64"
-          },
-          {
-            "name": "collateralFeeHaircutBps",
-            "docs": [
-              "Base and quote fee bounds for steps without mint accounts. A mutable",
-              "schedule uses 10,000 bps. An immutable schedule uses the greater of",
-              "its effective and announced fees at approval."
-            ],
-            "type": {
-              "array": [
-                "u16",
-                2
-              ]
-            }
           }
         ]
       }
@@ -19007,10 +18979,6 @@ export type Dusk = {
           },
           {
             "name": "globalHealthContributionCapBps",
-            "type": "u16"
-          },
-          {
-            "name": "borrowMarketHealthFloorBps",
             "type": "u16"
           },
           {
@@ -23473,15 +23441,6 @@ export type Dusk = {
       ],
       "type": "u16",
       "value": "50"
-    },
-    {
-      "name": "juniorArchiveDustReserveShares",
-      "docs": [
-        "Absolute cap on residual reserve shares redeemed for retiring junior holders.",
-        "The relative cap is one reserve share per thousand outstanding receipts."
-      ],
-      "type": "u64",
-      "value": "1000"
     },
     {
       "name": "juniorExitFeeBps",

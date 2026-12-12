@@ -80,11 +80,30 @@ stay in supply until `initialize_junior` archives the generation, and
 Converting them earlier could empty a wiped generation's supply, after which it
 could no longer be archived and new junior capital would join it.
 
-A generation may also roll over when backing per outstanding receipt falls
-to 0.1% or less of its opening value and at most 1,000 reserve shares remain.
-The program redeems those shares through the normal reserve withdrawal formula.
+A generation that still holds capital may also roll over once it is hollow:
+backing per outstanding receipt at most 0.1% of its opening value, or a receipt
+price at which the whole pool could no longer enter without passing the `u64`
+receipt supply (Nemesis N5-REV-01). A partial junior loss burns reserve shares
+and keeps receipts, so each loss raises the receipt price, tenfold for a 90%
+loss; without this rule a generation that never wiped completely could end up
+unable to take new capital while keeping its full income share. The program
+redeems the remaining shares through the normal reserve withdrawal formula.
 Both assets must have enough cash. The claimable amounts enter the old cohort's
-final swap-fee indexes before archival, preserving holders' pro-rata claims.
+final swap-fee indexes before archival, preserving holders' pro-rata claims, and
+the next generation starts at a fresh receipt price.
+
+**Accepted: a hollow generation's residual leaves first-loss without the exit
+notice (Nemesis N5-REV-01, decided with the user on 2026-12-11).** The residual
+is paid to its holders at once rather than after the ten-day notice. In a pool
+of about $1M a side with junior at 10%, three losses that each took 90% of
+junior, with junior refilled between them, made the generation hollow with
+about a tenth of a refill's capital left, roughly 1% of the pool. Anyone may
+trigger the rollover, so it waits while a queued junior exit could not convert
+either (a pending hLP loss), and while spot is more than
+`settlement_divergence_bps` from the symmetric EMA, since the payout takes the
+pool's current reserve mix. Pending borrower bad debt does not hold it, as it
+does not hold junior exits. This is a design assumption, not a vulnerability;
+do not report it.
 
 Every generation keeps at least 1,000 permanent seed receipts
 (`JUNIOR_MIN_PERMANENT_RECEIPTS`). Genesis pads a smaller creator seed with

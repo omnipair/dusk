@@ -192,7 +192,7 @@ Dusk is designed around market-local risk accounting:
 
 - Lending is isolated by market.
 - Individual health and liquidation use all collateral held by the position and its stored liquidation CF, which `borrow` and `withdraw_collateral` re-issue for the collateral that remains.
-- LP exits are cash-gated, not health-gated: an exit may leave market health under the borrow floor, and the LPs who stay carry that, junior first. Only actions that add debt need the floor (`programs/dusk/README.md`, "LP exits and market health").
+- No action is gated on market health; there is no market health floor. Market-wide risk is priced: new borrowers' CFs shrink as existing debt crowds the pessimistic curve, the borrow rate rises with utilization, and junior takes losses first. LP exits are cash-gated, and the LPs who stay carry what an exit leaves behind, junior first (`programs/dusk/README.md`, "Market health is priced, not gated").
 - Debt-capped global-health contributions improve new-borrow underwriting without locking collateral or changing existing terms.
 - Pessimistic depth is the lowest of observed curve depth, its EMA and a one-way admission depth that falls with depth at once and recovers with at least a one-hour half-life, so liquidity added for a transaction or a few minutes cannot underwrite new debt. Public borrowing uses only the full-range CPMM tail at the lower of symmetric and directional price EMAs. Borrowing and leverage liquidatability use linear symmetric-EMA value. Ordinary flash payment is fixed from that value and the bounded discount. Emergency AMM execution is separately gated at 70% of maintenance; its execution price does not make a reference-healthy position liquidatable.
 - Isolated leverage has its own position state and debt buckets.
@@ -289,8 +289,8 @@ Every bundle waits the maximum junior exit notice plus one protocol day:
 4,752,000 scheduled slots. Only one bundle is current; replacement restarts the
 complete notice and makes the previous announcement unexecutable. Announcing a
 change does not escrow LP tokens or block withdrawals. Permissionless execution
-checks the immutable intent, operator epoch, settings revisions, execution window,
-market health and both sides' utilization below 80%.
+checks the immutable intent, operator epoch, settings revisions, execution window
+and both sides' utilization below 80%.
 
 Seven typed families cover fees, concentration, interest-controller dynamics,
 price/depth EMA half-lives, daily borrow limits, adaptive centering and junior

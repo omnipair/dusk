@@ -3383,20 +3383,6 @@
               "Successful or rejected steps are attempted at most once per slot."
             ],
             "type": "u64"
-          },
-          {
-            "name": "collateral_fee_haircut_bps",
-            "docs": [
-              "Base and quote fee bounds for steps without mint accounts. A mutable",
-              "schedule uses 10,000 bps. An immutable schedule uses the greater of",
-              "its effective and announced fees at approval."
-            ],
-            "type": {
-              "array": [
-                "u16",
-                2
-              ]
-            }
           }
         ]
       }
@@ -5222,10 +5208,6 @@
           },
           {
             "name": "global_health_contribution_cap_bps",
-            "type": "u16"
-          },
-          {
-            "name": "borrow_market_health_floor_bps",
             "type": "u16"
           },
           {

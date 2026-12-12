@@ -3389,20 +3389,6 @@ export type LeverageDelegate = {
               "Successful or rejected steps are attempted at most once per slot."
             ],
             "type": "u64"
-          },
-          {
-            "name": "collateralFeeHaircutBps",
-            "docs": [
-              "Base and quote fee bounds for steps without mint accounts. A mutable",
-              "schedule uses 10,000 bps. An immutable schedule uses the greater of",
-              "its effective and announced fees at approval."
-            ],
-            "type": {
-              "array": [
-                "u16",
-                2
-              ]
-            }
           }
         ]
       }
@@ -5228,10 +5214,6 @@ export type LeverageDelegate = {
           },
           {
             "name": "globalHealthContributionCapBps",
-            "type": "u16"
-          },
-          {
-            "name": "borrowMarketHealthFloorBps",
             "type": "u16"
           },
           {

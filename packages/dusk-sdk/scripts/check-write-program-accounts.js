@@ -150,7 +150,7 @@ test("operator execution needs no LP governance, balance or voting accounts", as
   const {DuskOperator}=await import("../dist/operator-client.js");
   const result=await new DuskOperator(program).execute({market,proposal:key(12)});
   const accounts=program.idl.instructions.find(ix=>ix.name==="executeOperatorChange").accounts;
-  assert.deepEqual(accounts.map(account=>account.name),["market","futarchyAuthority","proposal","acceptingOperator","previousRevenue","baseMint","quoteMint","eventAuthority","program"]);
+  assert.deepEqual(accounts.map(account=>account.name),["market","futarchyAuthority","proposal","acceptingOperator","previousRevenue","eventAuthority","program"]);
   assert(result.instruction.keys[0].pubkey.equals(market));
   assert.equal(result.transaction.instructions.length,2);
 });

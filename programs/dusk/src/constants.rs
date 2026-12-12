@@ -69,10 +69,6 @@ pub const HLP_TERMINAL_CALLER_BPS: u16 = LIQUIDATION_BACKSTOP_CALLER_BPS;
 /// unwind becomes executable.
 #[constant]
 pub const LIQUIDATION_AUCTION_DURATION_SECONDS: i64 = 5 * 60;
-/// Absolute cap on residual reserve shares redeemed for retiring junior holders.
-/// The relative cap is one reserve share per thousand outstanding receipts.
-#[constant]
-pub const JUNIOR_ARCHIVE_DUST_RESERVE_SHARES: u64 = 1_000;
 /// How far an authenticated oracle publish time may run ahead of the cluster
 /// clock and still be read as clock skew (at zero age) rather than rejected.
 /// Kept small: Pyth sequences are publish times, so a forward time briefly

@@ -264,7 +264,6 @@ function marketConfig() {
     curveDepthEmaHalfLifeMs: new BN(60_000),
     maxDailyBorrowBps: 2_000,
     globalHealthContributionCapBps: 15_000,
-    borrowMarketHealthFloorBps: 11_000,
     amm: {
       peakAmplificationNad: new BN("1000000000"),
       coreHalfWidthBps: 0,
@@ -2769,7 +2768,11 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       const data = Buffer.from(reserve.data);
       data.writeBigUInt64LE(data.readBigUInt64LE(64) - baseLoss, 64);
       svm.setAccount(f.baseReserveVault, { ...reserve, data: new Uint8Array(data) });
-      svm.warpToSlot(svm.getClock().slot + 101n);
+      // The simulated loss moved the pool price. A live write-off observes the
+      // new price; here a small swap does. A residual is redeemed only once
+      // the price EMA has settled near spot (Nemesis N5-REV-01).
+      if (dust > 0) await swapBaseForQuote(f, [...hlpSwapAccounts(f), ...(oracle?.metas ?? [])], 10_000, 1);
+      svm.warpToSlot(svm.getClock().slot + (dust > 0 ? 3_000n : 101n));
       svm.expireBlockhash();
       const before = await sdkProgram.account.market.fetch(f.market);
       const second = await tranches.initialize({ market: f.market, payer: payer.publicKey });
@@ -12345,7 +12348,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(cpiEvents(tx).filter(event => event.name === "swapExecuted")).to.have.length(1);
   });
 
-  it("pays a liquidated owner only through the canonical debt-token account (LEV-03)", async function () {
+  it("pays a liquidated owner through any debt-token account the owner holds (N5-LEV-01)", async function () {
     const f = await addBalancedLiquidity(251);
     const { leveragePosition, leverageCollateralVault } = await openQuoteDebtLeverage(f);
     await swapBaseForQuote(f, [], 80_000, 1);
@@ -12363,13 +12366,10 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID }).remainingAccounts(hlpSwapAccounts(f)).transaction();
     tx.instructions.unshift(ComputeBudgetProgram.requestHeapFrame({ bytes: 256 * 1024 }),
       ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }));
-    let rejected = "";
-    try { await connection.sendTransaction(tx, [payer]); } catch (error) { rejected = String(error); }
-    expect(rejected, rejected).to.contain("InvalidTokenAccount");
-    svm.expireBlockhash();
-    // The owner's associated token account settles the same liquidation.
-    const { quote } = await executeEmergency(f, leveragePosition, true, leverageCollateralVault);
-    expect(quote.full).to.equal(true);
+    // An owner who reassigns its associated token account cannot block the
+    // liquidation: any account it holds settles it.
+    await connection.sendTransactionMeasured(tx, [payer]);
+    expect(cpiEvent(tx, "emergencyLiquidationSettled").quote.full).to.equal(true);
   });
 
   it("bounds concentrated emergency write-offs within one transaction", async function () {

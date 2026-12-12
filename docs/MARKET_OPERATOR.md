@@ -61,7 +61,7 @@ explicit replacement is supplied.
 | Automatic centering | Minimum adaptive step | Always active for concentration; EMA-directed candidate, clamped between the center and executable spot, and funded-profit check; adaptive step is max(minimum step, distance/5) |
 | Public borrowing | Daily principal outflow limit | Protocol maximum 30%; previously consumed budget remains counted |
 | Tranches | Junior share of LP income | 10–90%; old income and existing exit-ticket dates retained |
-| Operator economics | Recipient and 0–100% of base interest | Full notice; increasing the fee requires market health and exit-utilization checks |
+| Operator economics | Recipient and 0–100% of base interest | Full notice; increasing the fee requires both sides' utilization below 80% |
 
 Oracle provider/feed and oracle policy are creation-only. Initial base APR is
 also creation-only. The controller has a fixed 1% base APR floor and no
@@ -79,12 +79,11 @@ settled token amounts, individual debt buckets and cash-backed fee balances
 retain their u64 atom domains.
 
 Accrual chooses one representable shared index before changing borrower debt,
-LP receivables, or operator/protocol fees. If an accounting domain is exhausted,
-additional unrepresentable interest is permanently forgone, the checkpoint
-advances, and no excess fractional growth is carried forward. Previously owed
-debt and earned cash remain intact. Future accrual resumes only when the coupled
-ledgers have capacity; an exhausted LP income denomination can be archived and
-rolled after settlement through the existing permissionless income-epoch flow.
+LP receivables, or operator/protocol fees. If an accounting domain would be
+exhausted, accrual advances only over the part of the elapsed time that fits and
+leaves the rest pending, so no interest is forgone (DUSK-016). Previously owed
+debt and earned cash remain intact. Accrual resumes when the coupled ledgers
+have capacity (Nemesis N5-REV-04).
 The rate controller continues evolving while interest growth is saturated.
 A debt-free side resets its index and fractional carry while retaining its APR.
 
@@ -96,13 +95,13 @@ available. This is a fixed representation policy, not an operator-selected APR c
 ## Geometry and exit protection
 
 Scheduling a concentration ramp does not immediately change geometry. Each
-attempted step must preserve funded reserve value and market health. The
+attempted step must preserve funded reserve value and needs both sides' utilization below 80%; market health does not gate it. The
 announced shape may gradually reprice unchanged inventory, as in CryptoSwap;
 center movement remains under the separate funded center controller. Widths
 and amplification interpolate toward the target. If a linear intermediate
 amplification would violate the minimum tail share, it is capped at the
 maximum admitted by those widths; valid linear steps are unchanged. Rejected steps
-leave the current curve usable. A scheduled candidate is attempted at most once per slot, including rejected attempts; a later slot may retry against current inventory. When a mint has a mutable transfer fee, only instructions that bind the live mint fees (swaps) attempt the step; others neither try it nor spend the slot (Nemesis R2-AMM-04). Withdrawals and repayments do not depend on
+leave the current curve usable. A scheduled candidate is attempted at most once per slot, including rejected attempts; a later slot may retry against current inventory. Withdrawals and repayments do not depend on
 successfully advancing the ramp. Each admitted step advances the applied shape
 by at most 1/200 of the shortest admitted ramp (about seven minutes of
 schedule), so progress missed while no swap attempted the ramp, or while a guard

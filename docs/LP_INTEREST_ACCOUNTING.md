@@ -59,8 +59,9 @@ unchanged. Depth absorbs claims and repayments.
   `floor(paid × Pu / I)` from cash to `protocol_pending`, which is booked to
   the referral, fee and buyback liabilities by the instruction (referral
   first). A write-off drops `ceil(w × Pu / I)`; removing every outstanding
-  atom drains `Pu` exactly. A spot swap pays the protocol share of funding as
-  cash allows; leverage, liquidation and hLP paths require it.
+  atom drains `Pu` exactly. A spot swap, an hLP exit and both hLP terminal
+  closes pay the protocol share of funding as cash allows (DUSK-077);
+  leverage and liquidation paths require it.
 - **Operator share.** Credited at accrual into `operator_claimable` and paid
   in cash like LP interest. A recipient handoff seals the outgoing
   recipient's credited balance in its `OperatorRevenueAccount`; it stays in

@@ -58,6 +58,11 @@ to zero, and clear both hLP terminal-settled flags. The original balances and
 whole-NAD prices are preserved in the native replays and SDK batch; the
 admission depth takes its first value at the next risk refresh.
 
+On 2026-12-11 the layout-23 Market fixtures and the SDK batch fixture dropped
+`MarketConfig.borrow_market_health_floor_bps` and
+`ConcentrationRamp.collateral_fee_haircut_bps` with the market health floor
+(6 bytes). Every other value is copied unchanged.
+
 Historical reserve, debt, price and observation inputs otherwise remain
 unchanged. These are test-data conversions, not deployed-account migrations.
 

@@ -334,7 +334,6 @@ fn leverage_collateral_fee_uses_the_effective_mint_schedule() {
         // Admission sees the scheduled fee during its notice window; exits and
         // liquidation keep the effective fee until the change applies.
         let admission = leverage_collateral_admission_fee(&mint, 0).unwrap();
-        assert_eq!(ramp_fallback_haircut(&mint, admission.haircut_bps()).unwrap(), if authority.is_some() { 10_000 } else { admission.haircut_bps() });
         assert_eq!(
             admission.unwind_credit(900).unwrap(),
             if newer_fee == pending_fee { 720 } else { 810 }

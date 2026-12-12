@@ -720,9 +720,6 @@ export function defaultMarketConfig() {
     globalHealthContributionCapBps: Number(
       duskEnv("GLOBAL_HEALTH_CONTRIBUTION_CAP_BPS", "15000")
     ),
-    borrowMarketHealthFloorBps: Number(
-      duskEnv("BORROW_MARKET_HEALTH_FLOOR_BPS", "11000")
-    ),
     amm: defaultAmmConfig(),
     irm: {
       lowerSignalNad: new anchor.BN(duskEnv("IRM_LOWER_SIGNAL_NAD", "50000000")),

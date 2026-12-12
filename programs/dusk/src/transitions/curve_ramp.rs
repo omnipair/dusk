@@ -5,8 +5,8 @@ use crate::{
 use anchor_lang::prelude::*;
 
 impl Market {
-    /// Swaps lazily attempt the announced ramp. An unfunded or unhealthy
-    /// candidate remains unapplied; the existing market stays usable.
+    /// Swaps lazily attempt the announced ramp. An unfunded candidate, or one
+    /// attempted at high utilization, remains unapplied; the existing market stays usable.
     /// Withdrawals and repayments never depend on successfully advancing it.
     ///
     /// `start` and `start_slot` hold the shape last applied and its position
@@ -18,13 +18,6 @@ impl Market {
     pub(crate) fn advance_concentration_ramp(&mut self, slot: u64) -> Result<bool> {
         let ramp = self.amm.concentration_ramp;
         if !ramp.active || !self.amm.initialized || slot <= ramp.last_attempt_slot {
-            return Ok(false);
-        }
-        // A mutable transfer fee is stored as a full haircut, under which any
-        // debt fails the health check. Only operations that bind the live
-        // mint fees attempt such a ramp; others neither try nor spend the
-        // slot's attempt (Nemesis R2-AMM-04).
-        if self.oracle.runtime.ramp_fee_haircuts.is_none() && ramp.collateral_fee_haircut_bps.contains(&10_000) {
             return Ok(false);
         }
         // `last_attempt_slot >= start_slot`, so every step makes progress.
@@ -39,13 +32,6 @@ impl Market {
         let risk_revision = self.risk_revision;
         let observation = self.last_marginal_observation_nad;
         let last_update_slot = self.last_update_slot;
-        // A live mint pair supplies current admission fees. Other instructions
-        // use a bound that remains valid even if a mutable fee changes.
-        let [base_bps, quote_bps] = self
-            .oracle
-            .runtime
-            .ramp_fee_haircuts
-            .unwrap_or(ramp.collateral_fee_haircut_bps);
         let attempt: Result<ConcentratedCurveParameters> = (|| {
             self.assert_parameter_execution_utilization()?;
             let funded_before = self.funded_reserve_value()?;
@@ -60,10 +46,6 @@ impl Market {
                 self.funded_reserve_value()? >= funded_before,
                 ErrorCode::OperatorPolicyExceeded
             );
-            self.assert_market_health_with_fees(crate::transitions::LendingCollateralFees {
-                base: crate::transitions::LeverageCollateralFee::from_haircut_bps(base_bps),
-                quote: crate::transitions::LeverageCollateralFee::from_haircut_bps(quote_bps),
-            })?;
             Ok(candidate)
         })();
         let Ok(candidate) = attempt else {

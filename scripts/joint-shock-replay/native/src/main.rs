@@ -86,7 +86,6 @@ fn make(c: &Value) -> R<Sim> {
         curve_depth_ema_half_life_ms: 60_000,
         max_daily_borrow_bps: DEFAULT_DAILY_BORROW_BPS,
         global_health_contribution_cap_bps: 15_000,
-        borrow_market_health_floor_bps: 11_000,
         amm: AmmConfig {
             peak_amplification_nad: amp * NAD,
             core_half_width_bps: if amp > 1 { 100 } else { 0 },
