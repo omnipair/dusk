@@ -2,7 +2,7 @@ use anchor_lang::{prelude::*, solana_program::program_error::ProgramError};
 use anchor_spl::token_2022::{
     spl_token_2022::{
         extension::{transfer_hook::TransferHookAccount, BaseStateWithExtensions, StateWithExtensions},
-        state::Account as SplTokenAccount,
+        state::{Account as SplTokenAccount, Mint as SplMint},
     },
     Token2022,
 };
@@ -93,6 +93,13 @@ pub fn handle_transfer_hook<'info>(
     let market_key = *accounts[5].key;
     require_keys_eq!(*accounts[5].owner, *program_id, ErrorCode::InvalidMarket);
     require!(accounts[5].is_writable, ErrorCode::InvalidMarket);
+    // Live receipt supply, to recognize direct hLP burns before this
+    // transfer checkpoints either holder.
+    require_keys_eq!(*accounts[1].owner, Token2022::id(), ErrorCode::InvalidMint);
+    let live_lp_supply = {
+        let data = accounts[1].try_borrow_data()?;
+        StateWithExtensions::<SplMint>::unpack(&data)?.base.supply
+    };
 
     // Snapshot the current yield indexes while the market account is borrowed.
     let (base_context, _quote_context) =
@@ -134,6 +141,13 @@ pub fn handle_transfer_hook<'info>(
                 )?;
             }
             market.assert_interest_ledgers()?;
+            // A direct Token-2022 burn skips this hook. Recognize it now so
+            // growth published from here on is spread over live receipts only.
+            if let Ok(hlp_asset) = market.asset_for_hlp_mint(lp_mint) {
+                if live_lp_supply > 0 {
+                    crate::instructions::reconcile_live_hlp_supply(market, hlp_asset, live_lp_supply, false)?;
+                }
+            }
             let contexts = match current_yield_contexts(market, lp_mint)? {
                 Some(contexts) => contexts,
                 None => retired_hlp_yield_contexts(market_key, market, lp_mint, accounts)?,

@@ -67,7 +67,7 @@ pub(super) fn settle_with_amm<'info>(
     asset: MarketAsset,
     allocation: LiquidationDebtAllocation,
     repayment: u64,
-    fee: LiquidationFeeAllocation,
+    fee: u64,
     owner_surplus: u64,
     obligation: u64,
     loss: LiquidationLossAllocation,
@@ -100,14 +100,13 @@ pub(super) fn settle_with_amm<'info>(
     let collateral_credit = collateral_fee.unwind_credit(q.collateral_credit)?;
     require_gt!(collateral_credit, 0, ErrorCode::InsufficientAmount);
     let debt_fee = leverage_collateral_fee(&a.debt_mint, clock.epoch)?;
-    // Junior and protocol fees stay in the reserve vault: no transfer, no
+    // The liquidation fee stays in the reserve vault: no transfer, no
     // transfer fee.
     let owner_debit = debt_fee.effective_gross_for_credit(owner_surplus)?;
     require_eq!(
         obligation,
         repayment
-            .checked_add(fee.junior)
-            .and_then(|v| v.checked_add(fee.protocol))
+            .checked_add(fee)
             .and_then(|v| v.checked_add(owner_debit))
             .ok_or(ErrorCode::MarketMathOverflow)?,
         ErrorCode::BrokenInvariant
@@ -132,6 +131,7 @@ pub(super) fn settle_with_amm<'info>(
         principal_removed: allocation.principal,
         debt_reduced: allocation.debt,
         repayment,
+        junior_loss_cap: None,
     };
     swap.bind_liquidation(&a.market, policy)?;
     let swap_quote = swap.leverage_quote();
@@ -216,13 +216,11 @@ pub(super) fn settle_with_amm<'info>(
             ErrorCode::BrokenInvariant
         );
     }
-    // The swap kernel debited cash for the whole output; the junior fee
-    // returns to cash as credited junior interest, and the protocol fee is
-    // booked as liabilities held outside cash.
-    a.market.record_junior_liquidation_credit(asset, fee.junior)?;
+    // The swap kernel debited cash for the whole output; the liquidation fee
+    // is booked as protocol liabilities held outside cash.
     a.market
-        .side_mut(asset)
-        .record_liquidation_protocol_credit(fee.protocol, a.futarchy_authority.protocol_auction_split)?;
+        .record_liquidation_fee(asset, fee, a.futarchy_authority.protocol_auction_split)?;
+    let earned_protocol_q64 = a.realized_referral_protocol(asset, allocation.shares, loss)?;
     let referral_receipt = record_interest_paid(
         &mut a.market,
         asset,
@@ -234,6 +232,7 @@ pub(super) fn settle_with_amm<'info>(
         a.referral_accrual.as_deref_mut(),
         loss.interest_paid,
         finalized.lifecycle.protocol_paid,
+        earned_protocol_q64,
     )?;
     super::flash_liquidation::emit_liquidation_interest(
         a,
@@ -258,6 +257,15 @@ pub(super) fn settle_with_amm<'info>(
             hooks,
         )?;
     }
+    // The vault's job ends with the session; the next one recreates it.
+    crate::token::close_settled_payment_vault(
+        &ctx.accounts.repayment_vault.to_account_info(),
+        &a.debt_mint.to_account_info(),
+        &a.buyer.to_account_info(),
+        &session.to_account_info(),
+        &a.debt_token_program.to_account_info(),
+        &[LIQUIDATION_SESSION_SEED, session.position.as_ref(), &[session.bump]],
+    )?;
     a.reserve_vault.reload()?;
     collateral_reserve.reload()?;
     require_reserve_custody(a.reserve_vault.amount, a.market.side(asset))?;

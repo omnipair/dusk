@@ -1,7 +1,7 @@
 use super::*;
 use crate::state::{FeeProfile, IrmConfig, DEFAULT_DAILY_BORROW_BPS};
-use crate::transitions::lending::total_cash_backed_borrowed;
-use crate::transitions::{LendingCollateralFees, LeverageCollateralFee};
+use crate::transitions::lending::{total_cash_backed_borrowed, GlobalSideHealth};
+use crate::transitions::{LeverageCollateralFee, MarketHealth};
 use proptest::prelude::*;
 
 fn valid_config() -> MarketConfig {
@@ -16,7 +16,6 @@ fn valid_config() -> MarketConfig {
         curve_depth_ema_half_life_ms: MIN_HALF_LIFE_MS,
         max_daily_borrow_bps: DEFAULT_DAILY_BORROW_BPS,
         global_health_contribution_cap_bps: 15_000,
-        borrow_market_health_floor_bps: BPS_DENOMINATOR,
         amm: Default::default(),
         irm: Default::default(),
         start_time: 0,
@@ -100,9 +99,6 @@ fn ordinary_liquidity_can_seed_before_start_but_reduce_only_still_blocks_it() {
         Pubkey::new_unique(),
         Pubkey::new_unique(),
         Pubkey::new_unique(),
-        BPS_DENOMINATOR,
-        0,
-        0,
         1,
     )
     .unwrap();
@@ -193,6 +189,10 @@ fn invariant_market(base_cash: u64, quote_cash: u64) -> Market {
 
 fn borrow_position_for_debt(debt_asset: MarketAsset, collateral_amount: u64) -> BorrowPosition {
     let mut position = BorrowPosition {
+        liquidation_crowding_nad: [0; 2],
+        principal_basis: [0; 2],
+        share_basis: [0; 2],
+        referral_debt_basis: Default::default(),
         active_liquidation_session: Pubkey::default(),
 
         owner: Pubkey::new_unique(),
@@ -202,6 +202,8 @@ fn borrow_position_for_debt(debt_asset: MarketAsset, collateral_amount: u64) -> 
         quote_collateral: 0,
         global_health_base_contribution_for_quote_debt: 0,
         global_health_quote_contribution_for_base_debt: 0,
+        global_health_base_value_for_quote_debt_nad: 0,
+        global_health_quote_value_for_base_debt_nad: 0,
         base_liquidation_cf_bps: 0,
         quote_liquidation_cf_bps: 0,
         base_referral_partner: Pubkey::default(),
@@ -257,6 +259,10 @@ fn add_accrued_cash_backed_interest_to_live_reserve(
 fn borrow_preserves_virtual_reserve_as_cash_plus_debt() {
     let mut market = invariant_market(1_000_000, 1_000_000);
     let mut borrow_position = BorrowPosition {
+        liquidation_crowding_nad: [0; 2],
+        principal_basis: [0; 2],
+        share_basis: [0; 2],
+        referral_debt_basis: Default::default(),
         active_liquidation_session: Pubkey::default(),
 
         owner: Pubkey::new_unique(),
@@ -266,6 +272,8 @@ fn borrow_preserves_virtual_reserve_as_cash_plus_debt() {
         quote_collateral: 250_000,
         global_health_base_contribution_for_quote_debt: 0,
         global_health_quote_contribution_for_base_debt: 0,
+        global_health_base_value_for_quote_debt_nad: 0,
+        global_health_quote_value_for_base_debt_nad: 0,
         base_liquidation_cf_bps: 0,
         quote_liquidation_cf_bps: 0,
         base_referral_partner: Pubkey::default(),
@@ -320,37 +328,6 @@ fn borrow_uses_net_collateral_exit_credit_for_mutable_transfer_fees() {
             0,
             0,
         )
-        .unwrap_err();
-    assert_eq!(err, anchor_lang::prelude::error!(ErrorCode::InsufficientMarketHealth));
-}
-
-#[test]
-fn transfer_fee_discounts_health_contributions_stored_before_it() {
-    let fee =
-        crate::transitions::LeverageCollateralFee::new(Some(spl_token_2022::extension::transfer_fee::TransferFee {
-            epoch: 0_u64.into(),
-            maximum_fee: u64::MAX.into(),
-            transfer_fee_basis_points: 7_500_u16.into(),
-        }));
-    let seeded = || {
-        let mut market = invariant_market(1_000_000, 1_000_000);
-        market.config.borrow_market_health_floor_bps = 11_000;
-        // Alice's contribution is stored while the collateral is fee-free.
-        let mut alice = borrow_position_for_debt(MarketAsset::Base, 300_000);
-        market.borrow(&mut alice, MarketAsset::Base, 100_000, 0, 0).unwrap();
-        market
-    };
-
-    let mut fee_free = seeded();
-    let mut bob = borrow_position_for_debt(MarketAsset::Base, 1_000_000);
-    fee_free.borrow(&mut bob, MarketAsset::Base, 20_000, 0, 0).unwrap();
-
-    // Once the fee applies, Alice's untouched gross contribution is read at
-    // its exit value, so the market floor rejects the same draw.
-    let mut fee_market = seeded();
-    let mut bob = borrow_position_for_debt(MarketAsset::Base, 1_000_000);
-    let err = fee_market
-        .borrow_with_collateral_fee(&mut bob, MarketAsset::Base, 20_000, fee, 0, 0)
         .unwrap_err();
     assert_eq!(err, anchor_lang::prelude::error!(ErrorCode::InsufficientMarketHealth));
 }
@@ -592,7 +569,6 @@ fn partial_repay_charges_the_aggregate_delta_without_rounding_writeoff() {
 fn partial_repay_uses_aggregate_debt_delta_with_multiple_positions() {
     let repay_asset = MarketAsset::Quote;
     let mut market = invariant_market(500_000_100, 500_000_100);
-    market.config.borrow_market_health_floor_bps = 9_000;
     let mut first = borrow_position_for_debt(repay_asset, 150_000_000);
     let mut second = borrow_position_for_debt(repay_asset, 150_000_000);
     let borrow_amount = 50_000_003;
@@ -826,7 +802,9 @@ fn daily_borrow_bucket_track_post_swap_reserve_ratio() {
 fn daily_borrow_bucket_uses_live_depth_when_depth_ema_is_empty_or_above_spot() {
     let mut market = invariant_market(800_000, 1_200_000);
 
-    assert_eq!(market.daily_limit_for_side(MarketAsset::Base, 2_500).unwrap(), 200_000);
+    // Base borrowing is priced at its own (quote-collateral) point, whose
+    // reconstructed reserve can floor one atom below the live reserve.
+    assert!((199_999..=200_000).contains(&market.daily_limit_for_side(MarketAsset::Base, 2_500).unwrap()));
     assert!(
         market
             .daily_limit_for_side(MarketAsset::Quote, 2_500)
@@ -836,7 +814,7 @@ fn daily_borrow_bucket_uses_live_depth_when_depth_ema_is_empty_or_above_spot() {
     );
 
     market.risk.curve_depth_ema_nad = zero_decimal_nad(2_000_000);
-    assert_eq!(market.daily_limit_for_side(MarketAsset::Base, 2_500).unwrap(), 200_000);
+    assert!((199_999..=200_000).contains(&market.daily_limit_for_side(MarketAsset::Base, 2_500).unwrap()));
     assert!(
         market
             .daily_limit_for_side(MarketAsset::Quote, 2_500)
@@ -895,19 +873,22 @@ fn global_health_contribution_is_debt_capped_and_rounded_down() {
     assert_eq!(
         market
             .debt_capped_global_health_contribution(MarketAsset::Base, 100_000, 1_000_000, &market.risk,)
-            .unwrap(),
+            .unwrap()
+            .collateral,
         150_000
     );
     assert_eq!(
         market
             .debt_capped_global_health_contribution(MarketAsset::Base, 100_000, 120_000, &market.risk,)
-            .unwrap(),
+            .unwrap()
+            .collateral,
         120_000
     );
     assert_eq!(
         market
             .debt_capped_global_health_contribution(MarketAsset::Base, 1, 10, &market.risk)
-            .unwrap(),
+            .unwrap()
+            .collateral,
         1
     );
 }
@@ -941,7 +922,8 @@ fn global_health_contribution_keeps_collateral_when_its_cap_exceeds_raw_atoms() 
     assert_eq!(
         market
             .debt_capped_global_health_contribution(MarketAsset::Quote, 1_000_000_000_000, collateral, &risk)
-            .unwrap(),
+            .unwrap()
+            .collateral,
         collateral
     );
 }
@@ -987,7 +969,9 @@ fn global_health_cap_remains_bounded_after_collateral_appreciates() {
     let mut market = invariant_market(1_000_000, 1_000_000);
     market.debt.fixed_base_shares = 100_000;
     market.debt.fixed_base_principal = 100_000;
+    // Recorded at one quote per base, before quote doubled.
     market.debt.global_health_quote_contribution_for_base_debt = 150_000;
+    market.debt.global_health_quote_value_for_base_debt_nad = zero_decimal_nad(150_000);
     market.risk = Risk {
         base_price_ema_nad: NAD / 2,
         quote_price_ema_nad: NAD * 2,
@@ -1003,6 +987,95 @@ fn global_health_cap_remains_bounded_after_collateral_appreciates() {
     assert!(health.effective_base_debt_nad > 0);
 }
 
+/// Base-debt health after the quote collateral's price moves by
+/// `numerator / denominator`: as stored, as the read before DUSK-027 counted
+/// it (no recorded value), and after every position is written again at the
+/// new price.
+fn base_debt_health_after_quote_price_move(
+    market: &mut Market,
+    positions: &mut [BorrowPosition],
+    numerator: u64,
+    denominator: u64,
+) -> (MarketHealth, MarketHealth, MarketHealth) {
+    let risk = &mut market.risk;
+    risk.quote_price_ema_nad = risk.quote_price_ema_nad * numerator / denominator;
+    risk.directional_quote_price_ema_nad = risk.directional_quote_price_ema_nad * numerator / denominator;
+    risk.base_price_ema_nad = risk.base_price_ema_nad * denominator / numerator;
+    risk.directional_base_price_ema_nad = risk.directional_base_price_ema_nad * denominator / numerator;
+    let stored = market.market_health().unwrap();
+    let value_nad = market.debt.global_health_quote_value_for_base_debt_nad;
+    market.debt.global_health_quote_value_for_base_debt_nad = u128::MAX;
+    let unvalued = market.market_health().unwrap();
+    market.debt.global_health_quote_value_for_base_debt_nad = value_nad;
+    for position in positions.iter_mut() {
+        let target = market
+            .debt_capped_global_health_contribution(
+                MarketAsset::Base,
+                position.fixed_base_debt(&market.debt).unwrap(),
+                position.quote_collateral,
+                &market.risk,
+            )
+            .unwrap();
+        market
+            .reconcile_global_health_contribution(position, MarketAsset::Base, target)
+            .unwrap();
+    }
+    (stored, unvalued, market.market_health().unwrap())
+}
+
+/// DUSK-027: once the collateral appreciates, a contribution capped at the
+/// old price holds more collateral than its new cap. The room left under
+/// another position's cap must not absorb that excess.
+#[test]
+fn appreciated_capped_contribution_cannot_fill_another_positions_room() {
+    let mut market = invariant_market(10_000_000, 10_000_000);
+    // Capped at 150% of its debt, and under its cap even after a 10% rise.
+    let mut capped = borrow_position_for_debt(MarketAsset::Base, 1_000_000);
+    market.borrow(&mut capped, MarketAsset::Base, 100_000, 0, 0).unwrap();
+    let mut under_cap = borrow_position_for_debt(MarketAsset::Base, 115_000);
+    market.borrow(&mut under_cap, MarketAsset::Base, 85_000, 0, 0).unwrap();
+    assert!(capped.global_health_quote_contribution_for_base_debt < capped.quote_collateral);
+    assert_eq!(under_cap.global_health_quote_contribution_for_base_debt, 115_000);
+
+    let mut positions = [capped, under_cap];
+    let (stored, unvalued, rewritten) = base_debt_health_after_quote_price_move(&mut market, &mut positions, 11, 10);
+
+    // Without the recorded value, the market-wide cap let the side read high.
+    assert!(unvalued.base_debt_health_bps > rewritten.base_debt_health_bps);
+    assert!(stored.base_debt_health_bps <= rewritten.base_debt_health_bps);
+    assert!(stored.effective_base_debt_nad >= rewritten.effective_base_debt_nad);
+    // The under-cap position's gain is not counted until it is written.
+    assert!(stored.base_debt_health_bps < rewritten.base_debt_health_bps);
+}
+
+proptest! {
+    /// Positions written at one price never read above their rewritten
+    /// contributions after the collateral price moves either way. A rewritten
+    /// cap floors to whole collateral atoms and the recorded value does not,
+    /// so the side may count up to one atom per position more.
+    #[test]
+    fn global_health_never_exceeds_rewritten_positions_after_a_price_move(
+        first_collateral in 100_000_u64..2_000_000,
+        second_collateral in 100_000_u64..2_000_000,
+        first_debt in 1_000_u64..150_000,
+        second_debt in 1_000_u64..150_000,
+        numerator in 5_u64..=20,
+    ) {
+        let mut market = invariant_market(10_000_000, 10_000_000);
+        let mut first = borrow_position_for_debt(MarketAsset::Base, first_collateral);
+        let mut second = borrow_position_for_debt(MarketAsset::Base, second_collateral);
+        prop_assume!(market.borrow(&mut first, MarketAsset::Base, first_debt, 0, 0).is_ok());
+        prop_assume!(market.borrow(&mut second, MarketAsset::Base, second_debt, 0, 0).is_ok());
+        let mut positions = [first, second];
+        let (stored, unvalued, _) =
+            base_debt_health_after_quote_price_move(&mut market, &mut positions, numerator, 10);
+        let rewritten = market.debt.global_health_quote_contribution_for_base_debt;
+        market.set_global_health_contribution_at_current_price(MarketAsset::Base, rewritten + positions.len() as u64);
+        prop_assert!(stored.base_debt_health_bps <= market.market_health().unwrap().base_debt_health_bps);
+        prop_assert!(stored.base_debt_health_bps <= unvalued.base_debt_health_bps);
+    }
+}
+
 #[test]
 fn recognized_aggregate_collateral_reduces_effective_existing_debt_on_shadow_cpmm() {
     let market = invariant_market(1_000_000, 1_000_000);
@@ -1011,23 +1084,34 @@ fn recognized_aggregate_collateral_reduces_effective_existing_debt_on_shadow_cpm
     let projected_debt_nad = 100_000 * nad;
     let reserve_nad = 1_000_000 * nad;
 
-    let (without_recognition, health_without) = market
+    let GlobalSideHealth {
+        effective_existing_debt_nad: without_recognition,
+        health_bps: health_without,
+        ..
+    } = market
         .global_side_health_with_virtual_reserves(
             MarketAsset::Base,
             existing_debt_nad,
             projected_debt_nad,
-            0,
+            HealthContribution::default(),
             &market.risk,
             reserve_nad,
             reserve_nad,
         )
         .unwrap();
-    let (with_recognition, health_with) = market
+    let GlobalSideHealth {
+        effective_existing_debt_nad: with_recognition,
+        health_bps: health_with,
+        ..
+    } = market
         .global_side_health_with_virtual_reserves(
             MarketAsset::Base,
             existing_debt_nad,
             projected_debt_nad,
-            150_000,
+            HealthContribution {
+                collateral: 150_000,
+                value_nad: zero_decimal_nad(150_000),
+            },
             &market.risk,
             reserve_nad,
             reserve_nad,
@@ -1037,7 +1121,7 @@ fn recognized_aggregate_collateral_reduces_effective_existing_debt_on_shadow_cpm
     assert_eq!(without_recognition, existing_debt_nad);
     assert_eq!(health_without, 0);
     assert!(with_recognition < without_recognition);
-    assert!(health_with >= market.config.borrow_market_health_floor_bps as u64);
+    assert!(health_with >= BPS_DENOMINATOR as u64);
 }
 
 #[test]
@@ -1057,7 +1141,6 @@ fn external_fixed_debt_excludes_only_the_acting_position() {
 #[test]
 fn deposit_and_repay_update_contribution_without_floating_cf() {
     let mut market = invariant_market(1_000_000, 1_000_000);
-    market.config.borrow_market_health_floor_bps = 11_000;
     let mut position = borrow_position_for_debt(MarketAsset::Base, 250_000);
 
     market
@@ -1084,42 +1167,8 @@ fn deposit_and_repay_update_contribution_without_floating_cf() {
 }
 
 #[test]
-fn opposite_collateral_fee_blocks_borrow_below_global_health_floor() {
+fn withdrawal_uses_stored_terms_at_low_market_health() {
     let mut market = invariant_market(1_000_000, 1_000_000);
-    market.config.borrow_market_health_floor_bps = 11_000;
-    let mut alice = borrow_position_for_debt(MarketAsset::Quote, 300_000);
-    market.borrow(&mut alice, MarketAsset::Quote, 100_000, 0, 0).unwrap();
-    let mut bob = borrow_position_for_debt(MarketAsset::Base, 75_000);
-    let fee = LeverageCollateralFee::new(Some(spl_token_2022::extension::transfer_fee::TransferFee {
-        epoch: 0_u64.into(),
-        maximum_fee: u64::MAX.into(),
-        transfer_fee_basis_points: 7_500_u16.into(),
-    }));
-    let fees = LendingCollateralFees {
-        base: fee,
-        ..Default::default()
-    };
-    assert!(market.market_health().unwrap().quote_debt_health_bps >= 11_000);
-    assert!(
-        market
-            .market_health_from_risk_with_fees(&market.risk, fees)
-            .unwrap()
-            .quote_debt_health_bps
-            < 11_000
-    );
-    assert_eq!(
-        market
-            .borrow_with_market_fees(&mut bob, MarketAsset::Base, 5_000, fees, 0, 0)
-            .unwrap_err(),
-        anchor_lang::prelude::error!(ErrorCode::InsufficientMarketHealth)
-    );
-    market.borrow(&mut bob, MarketAsset::Base, 5_000, 0, 0).unwrap();
-}
-
-#[test]
-fn withdrawal_uses_stored_terms_without_enforcing_global_floor() {
-    let mut market = invariant_market(1_000_000, 1_000_000);
-    market.config.borrow_market_health_floor_bps = 11_000;
     let mut position = borrow_position_for_debt(MarketAsset::Base, 250_000);
     market.borrow(&mut position, MarketAsset::Base, 100_000, 0, 0).unwrap();
     let stored_cf = position.base_liquidation_cf_bps;
@@ -1138,7 +1187,6 @@ fn withdrawal_uses_stored_terms_without_enforcing_global_floor() {
 #[test]
 fn interest_growth_reduces_global_health_without_changing_stored_cf() {
     let mut market = invariant_market(1_000_000, 1_000_000);
-    market.config.borrow_market_health_floor_bps = 11_000;
     let mut position = borrow_position_for_debt(MarketAsset::Base, 300_000);
     market.borrow(&mut position, MarketAsset::Base, 100_000, 0, 0).unwrap();
     let stored_cf = position.base_liquidation_cf_bps;
@@ -1154,9 +1202,8 @@ fn interest_growth_reduces_global_health_without_changing_stored_cf() {
 }
 
 #[test]
-fn alice_exit_does_not_change_bob_terms_and_low_health_pauses_later_borrowing() {
+fn alice_exit_does_not_change_bob_terms_and_low_health_does_not_pause_borrowing() {
     let mut market = invariant_market(1_000_000, 1_000_000);
-    market.config.borrow_market_health_floor_bps = 11_000;
     let mut bob = borrow_position_for_debt(MarketAsset::Base, 30_000);
     let mut alice = borrow_position_for_debt(MarketAsset::Base, 300_000);
 
@@ -1178,11 +1225,9 @@ fn alice_exit_does_not_change_bob_terms_and_low_health_pauses_later_borrowing() 
     assert_eq!(bob.base_liquidation_cf_bps, bob_cf);
     assert!(market.market_health().unwrap().base_debt_health_bps < 11_000);
 
+    // Low market health prices Charlie's terms; it does not refuse them.
     let mut charlie = borrow_position_for_debt(MarketAsset::Base, 100_000);
-    let err = market
-        .borrow(&mut charlie, MarketAsset::Base, 10_000, 0, 0)
-        .unwrap_err();
-    assert_eq!(err, anchor_lang::prelude::error!(ErrorCode::InsufficientMarketHealth));
+    market.borrow(&mut charlie, MarketAsset::Base, 10_000, 0, 0).unwrap();
     assert_eq!(bob.base_liquidation_cf_bps, bob_cf);
 }
 
@@ -1197,7 +1242,7 @@ fn dynamic_terms_are_decimal_invariant() {
     market.refresh_risk().unwrap();
 
     let terms = market
-        .dynamic_borrow_terms(MarketAsset::Base, 500_000_000_000, 0, 0, 0, &market.risk)
+        .dynamic_borrow_terms(MarketAsset::Base, 500_000_000_000, 0, 0, HealthContribution::default(), &market.risk, None)
         .unwrap();
 
     assert!(terms.max_debt > 0 && terms.max_debt <= 500_000_000);
@@ -1240,7 +1285,8 @@ proptest! {
             )
             .unwrap();
 
-        prop_assert!(first + second <= combined);
+        prop_assert!(first.collateral + second.collateral <= combined.collateral);
+        prop_assert!(first.value_nad + second.value_nad <= combined.value_nad);
     }
 
     #[test]
@@ -1284,6 +1330,10 @@ fn repay_keeps_interest_cash_in_reserve_without_breaking_virtual_reserve_invaria
     market.debt.fixed_base_principal = 100;
     market.recognize_accrued_interest(MarketAsset::Base).unwrap();
     let mut borrow_position = BorrowPosition {
+        liquidation_crowding_nad: [0; 2],
+        principal_basis: [0; 2],
+        share_basis: [0; 2],
+        referral_debt_basis: Default::default(),
         active_liquidation_session: Pubkey::default(),
 
         owner: Pubkey::new_unique(),
@@ -1293,6 +1343,8 @@ fn repay_keeps_interest_cash_in_reserve_without_breaking_virtual_reserve_invaria
         quote_collateral: 0,
         global_health_base_contribution_for_quote_debt: 0,
         global_health_quote_contribution_for_base_debt: 0,
+        global_health_base_value_for_quote_debt_nad: 0,
+        global_health_quote_value_for_base_debt_nad: 0,
         base_liquidation_cf_bps: 0,
         quote_liquidation_cf_bps: 0,
         base_referral_partner: Pubkey::new_unique(),
@@ -1325,13 +1377,24 @@ fn repay_keeps_interest_cash_in_reserve_without_breaking_virtual_reserve_invaria
 }
 
 #[test]
-fn governance_utilization_counts_every_debt_ledger_and_is_strict_at_eighty_percent() {
+fn governance_and_preview_use_public_utilization_and_keep_the_eighty_percent_boundary() {
     let mut market = invariant_market(1_000, 1_000);
+    market.base_side.reserves.cash_reserve = 200;
+    market.quote_hlp_vault.debt_shares = 800;
+    assert_eq!(market.lending_utilization_bps(MarketAsset::Base).unwrap(), 0);
+    market.assert_parameter_execution_utilization().unwrap();
+    assert_eq!(market.hlp_funding_headroom(MarketAsset::Base).unwrap(), 0);
+
     market.debt.fixed_base_shares = 300;
     market.debt.isolated_base_shares = 200;
-    // Base funding debt is held by the opposite (quote) hLP aggregate vault.
-    market.quote_hlp_vault.debt_shares = 300;
-    market.base_side.reserves.cash_reserve = 200;
+    let preview = market.lending_side_preview(MarketAsset::Base, 0).unwrap();
+    assert_eq!((preview.fixed_debt, preview.isolated_debt, preview.hlp_funding_debt), (300, 200, 800));
+    assert_eq!(preview.total_debt, 1_300);
+    assert_eq!(preview.utilization_bps, 7_142);
+    assert_eq!(market.lending_utilization_bps(MarketAsset::Base).unwrap(), preview.utilization_bps);
+    market.assert_parameter_execution_utilization().unwrap();
+
+    market.debt.isolated_base_shares += 300;
 
     assert_eq!(market.lending_utilization_bps(MarketAsset::Base).unwrap(), 8_000);
     assert_eq!(
@@ -1474,10 +1537,12 @@ fn concentration_execution_schedules_guarded_intermediate_and_final_shapes() {
         .unwrap();
     assert_eq!(market.config.amm.peak_amplification_nad, NAD);
     assert_eq!(market.amm.concentration_ramp.target.peak_amplification_nad, 4 * NAD);
+    // Half the window has elapsed, but one attempt applies only one bounded
+    // step of the schedule.
     assert!(market
         .advance_concentration_ramp(2 + MIN_CONCENTRATION_RAMP_SLOTS / 2)
         .unwrap());
-    assert_eq!(market.config.amm.peak_amplification_nad, 5 * NAD / 2);
+    assert_eq!(market.config.amm.peak_amplification_nad, NAD + 3 * NAD / 200);
     assert!(market.amm.concentration_ramp.active);
     let intermediate = market.try_to_vec().unwrap();
     assert!(!market.advance_concentration_ramp(2 + MIN_CONCENTRATION_RAMP_SLOTS / 2).unwrap());
@@ -1492,12 +1557,98 @@ fn concentration_execution_schedules_guarded_intermediate_and_final_shapes() {
     );
     assert_eq!(market.funded_reserve_value().unwrap(), old_value);
     assert_eq!(market.amm.spendable_protected_profit_nad(), 0);
-    assert!(market
-        .advance_concentration_ramp(2 + MIN_CONCENTRATION_RAMP_SLOTS)
-        .unwrap());
+    market.complete_concentration_ramp(2 + MIN_CONCENTRATION_RAMP_SLOTS);
     assert_eq!(market.config.amm.peak_amplification_nad, 4 * NAD);
     assert!(!market.amm.concentration_ramp.active);
     assert_eq!(market.parameter_revisions, [0, 1, 0, 0, 0, 0, 0]);
+}
+
+/// NM-002: progress skipped while no attempt ran is applied in bounded
+/// steps, never in one jump to the clock's position.
+#[test]
+fn concentration_ramp_catches_up_skipped_progress_in_bounded_steps() {
+    let mut market = controller_market(1_000_000, 1_000_000);
+    market.finalize_amm_transition_and_observe_risk(1).unwrap();
+    market
+        .execute_parameter_updates(
+            &[MarketParameterUpdate::Concentration {
+                peak_amplification_nad: 4 * NAD,
+                core_half_width_bps: 100,
+                fade_width_bps: 400,
+                ramp_duration_slots: MIN_CONCENTRATION_RAMP_SLOTS,
+            }],
+            2,
+        )
+        .unwrap();
+    let end = market.amm.concentration_ramp.end_slot;
+    let max_step = 3 * NAD / 200;
+
+    // The whole window passed without an attempt. The first attempt after it
+    // applies one bounded step, not the target.
+    assert!(market.advance_concentration_ramp(end).unwrap());
+    assert_eq!(market.config.amm.peak_amplification_nad, NAD + max_step);
+    assert_eq!(
+        market.amm.concentration_ramp.start_slot,
+        2 + MAX_CONCENTRATION_RAMP_STEP_SLOTS
+    );
+    assert!(market.amm.concentration_ramp.active);
+
+    let mut slot = end;
+    let mut steps = 1;
+    while market.amm.concentration_ramp.active {
+        let before = market.config.amm.peak_amplification_nad;
+        slot += 1;
+        assert!(market.advance_concentration_ramp(slot).unwrap());
+        let applied = market.config.amm.peak_amplification_nad;
+        assert!(applied > before && applied - before <= max_step + 1, "{before} -> {applied}");
+        steps += 1;
+    }
+    assert_eq!(steps, MIN_CONCENTRATION_RAMP_SLOTS / MAX_CONCENTRATION_RAMP_STEP_SLOTS);
+    assert_eq!(market.config.amm.peak_amplification_nad, 4 * NAD);
+    assert_eq!(market.config.amm.core_half_width_bps, 100);
+    assert_eq!(market.config.amm.fade_width_bps, 400);
+    market.assert_market_invariants().unwrap();
+}
+
+/// NM-002: holding the utilization guard over the window and then releasing
+/// it does not let the next swap apply the whole held-back change at once.
+#[test]
+fn concentration_ramp_held_back_by_a_guard_resumes_in_bounded_steps() {
+    let mut market = controller_market(1_000_000, 1_000_000);
+    market.finalize_amm_transition_and_observe_risk(1).unwrap();
+    market
+        .execute_parameter_updates(
+            &[MarketParameterUpdate::Concentration {
+                peak_amplification_nad: 4 * NAD,
+                core_half_width_bps: 100,
+                fade_width_bps: 400,
+                ramp_duration_slots: MIN_CONCENTRATION_RAMP_SLOTS,
+            }],
+            2,
+        )
+        .unwrap();
+    let end = market.amm.concentration_ramp.end_slot;
+    let debt = market.debt.clone();
+    let cash = market.base_side.reserves.cash_reserve;
+    market.debt.fixed_base_shares = 900_000;
+    market.debt.fixed_base_principal = 900_000;
+    market.base_side.reserves.cash_reserve = 100_000;
+    assert!(market.assert_parameter_execution_utilization().is_err());
+    let mut slot = 2;
+    while slot < end {
+        slot += MAX_CONCENTRATION_RAMP_STEP_SLOTS;
+        assert!(!market.advance_concentration_ramp(slot).unwrap());
+        assert_eq!(market.config.amm.peak_amplification_nad, NAD);
+    }
+    assert_eq!(market.amm.concentration_ramp.start_slot, 2);
+
+    market.debt = debt;
+    market.base_side.reserves.cash_reserve = cash;
+    assert!(market.advance_concentration_ramp(slot + 1).unwrap());
+    assert_eq!(market.config.amm.peak_amplification_nad, NAD + 3 * NAD / 200);
+    assert!(market.amm.concentration_ramp.active);
+    market.complete_concentration_ramp(slot + 2);
+    assert_eq!(market.config.amm.peak_amplification_nad, 4 * NAD);
 }
 
 #[test]
@@ -1530,9 +1681,7 @@ fn concentration_requires_the_minimum_base_fee() {
     market
         .execute_parameter_updates(&[MarketParameterUpdate::Fee(minimum), concentration], 2)
         .unwrap();
-    assert!(market
-        .advance_concentration_ramp(2 + MIN_CONCENTRATION_RAMP_SLOTS)
-        .unwrap());
+    market.complete_concentration_ramp(2 + MIN_CONCENTRATION_RAMP_SLOTS);
     assert_eq!(market.config.amm.peak_amplification_nad, 4 * NAD);
 
     // Once concentrated, the fee cannot return below the minimum.
@@ -1559,8 +1708,7 @@ fn returning_to_cpmm_releases_retained_principal_only_at_a_guarded_step() {
     market
         .execute_parameter_updates(&[update(2 * NAD, 100, 400)], 2)
         .unwrap();
-    let end = 2 + MIN_CONCENTRATION_RAMP_SLOTS;
-    assert!(market.advance_concentration_ramp(end).unwrap());
+    let end = market.complete_concentration_ramp(2 + MIN_CONCENTRATION_RAMP_SLOTS);
     let before = market.try_to_vec().unwrap();
     assert!(market
         .execute_parameter_updates(
@@ -1577,9 +1725,7 @@ fn returning_to_cpmm_releases_retained_principal_only_at_a_guarded_step() {
     let quote = market.quote_side.reserves.live_reserve;
     market.execute_parameter_updates(&[update(NAD, 0, 0)], end + 1).unwrap();
     assert_eq!(market.base_side.reserves.protected_recenter_reserve, protected);
-    assert!(market
-        .advance_concentration_ramp(end + 1 + MIN_CONCENTRATION_RAMP_SLOTS)
-        .unwrap());
+    market.complete_concentration_ramp(end + 1 + MIN_CONCENTRATION_RAMP_SLOTS);
     assert_eq!(market.config.amm.peak_amplification_nad, NAD);
     assert_eq!(market.base_side.reserves.protected_recenter_reserve, 0);
     assert_eq!(market.quote_side.reserves.protected_recenter_reserve, 0);
@@ -1616,9 +1762,7 @@ fn active_or_residual_hlp_allows_scheduling_and_guarded_concentration_steps() {
             .execute_parameter_updates(core::slice::from_ref(&update), 1)
             .unwrap();
         assert_eq!(market.amm.concentrated_curve_cache.peak_amplification_nad, NAD);
-        assert!(market
-            .advance_concentration_ramp(1 + MIN_CONCENTRATION_RAMP_SLOTS)
-            .unwrap());
+        market.complete_concentration_ramp(1 + MIN_CONCENTRATION_RAMP_SLOTS);
         assert_eq!(market.amm.concentrated_curve_cache.peak_amplification_nad, 4 * NAD);
     }
 }
@@ -1840,9 +1984,7 @@ fn every_family_closes_its_windows_before_any_family_moves() {
         assert!(together.borrowed_bucket > 0 && together.last_decay_slot == half_day_slot);
     }
     assert_eq!(together.amm.concentrated_curve_cache.peak_amplification_nad, NAD);
-    assert!(together
-        .advance_concentration_ramp(half_day_slot + MIN_CONCENTRATION_RAMP_SLOTS)
-        .unwrap());
+    together.complete_concentration_ramp(half_day_slot + MIN_CONCENTRATION_RAMP_SLOTS);
     assert_eq!(together.amm.concentrated_curve_cache.peak_amplification_nad, 4 * NAD);
     assert_eq!(together.parameter_revisions, [0, 1, 0, 0, 1, 0, 0]);
 }
@@ -1869,16 +2011,14 @@ fn curve_and_center_controller_validate_together_and_cannot_disable_centering() 
         .unwrap();
     assert_eq!(market.config.amm.peak_amplification_nad, NAD);
     assert_eq!(market.config.amm.adjustment_step_nad, NAD / 500);
-    assert!(market
-        .advance_concentration_ramp(1 + MIN_CONCENTRATION_RAMP_SLOTS)
-        .unwrap());
+    let done = market.complete_concentration_ramp(1 + MIN_CONCENTRATION_RAMP_SLOTS);
     assert_eq!(market.config.amm.peak_amplification_nad, 2 * NAD);
     assert_eq!(market.parameter_revisions, [0, 1, 0, 0, 0, 1, 0]);
     let before = market.try_to_vec().unwrap();
     assert!(market
         .execute_parameter_updates(
             &[MarketParameterUpdate::CenterController { adjustment_step_nad: 0 }],
-            2 + MIN_CONCENTRATION_RAMP_SLOTS
+            done + 1
         )
         .is_err());
     assert_eq!(market.try_to_vec().unwrap(), before);
@@ -2012,7 +2152,7 @@ fn high_decimal_launch_fee_buckets_keep_nine_decimal_config_units() {
                     crate::transitions::amm::DynamicFeePreState::default(),
                 )
                 .unwrap();
-            let expected_fee = (u128::from(input) * u128::from(fee_bps) / u128::from(BPS_DENOMINATOR)) as u64;
+            let expected_fee = (u128::from(input) * u128::from(fee_bps)).div_ceil(u128::from(BPS_DENOMINATOR)) as u64;
             assert_eq!(
                 quote.amount_in_for_quote,
                 input - expected_fee,
@@ -2255,8 +2395,10 @@ fn same_slot_borrow_and_repay_loops_do_not_exhaust_the_daily_limit() {
     market.assert_market_invariants().unwrap();
 }
 
+/// A collateral withdrawal is limited by the position alone, so it may lower
+/// market health (Nemesis N5-LEND-01, decided with the user on 2026-12-10).
 #[test]
-fn collateral_withdrawal_cannot_cross_the_market_health_floor() {
+fn a_collateral_withdrawal_may_lower_market_health() {
     let debt_asset = MarketAsset::Quote;
     let mut market = invariant_market(1_000_000, 1_000_000);
     let mut position = borrow_position_for_debt(debt_asset, 200_000);
@@ -2264,28 +2406,65 @@ fn collateral_withdrawal_cannot_cross_the_market_health_floor() {
     let health = |m: &Market| m.market_health().unwrap().quote_debt_health_bps;
     let before = health(&market);
     // The position's contribution is capped, so only a withdrawal below the
-    // cap lowers market health; find the first one the position can make.
-    let (withdrawal, after) = (1..=150_u64)
-        .map(|i| i * 1_000)
-        .find_map(|withdrawal| {
-            let mut trial = market.clone();
-            trial
-                .withdraw_collateral(&mut position.clone(), MarketAsset::Base, withdrawal, 0)
-                .ok()?;
-            let after = health(&trial);
-            (after < before).then_some((withdrawal, after))
-        })
-        .expect("a permitted withdrawal lowers market health");
-    let withdraw_at = |floor: u64| {
-        let mut market = market.clone();
-        market.config.borrow_market_health_floor_bps = u16::try_from(floor).unwrap();
-        market.withdraw_collateral(&mut position.clone(), MarketAsset::Base, withdrawal, 0)
-    };
-    // From at or above the floor to below it: refused.
-    assert!(withdraw_at(before).is_err());
-    assert!(withdraw_at((before + after) / 2 + 1).is_err());
-    // Health stays at or above the floor: allowed.
-    assert!(withdraw_at(after).is_ok());
-    // Already below the floor: surplus collateral is not trapped.
-    assert!(withdraw_at(before + 1).is_ok());
+    // cap lowers market health; the position can make one.
+    let lowers = (1..=150_u64).map(|i| i * 1_000).any(|withdrawal| {
+        let mut trial = market.clone();
+        trial
+            .withdraw_collateral(&mut position.clone(), MarketAsset::Base, withdrawal, 0)
+            .is_ok()
+            && health(&trial) < before
+    });
+    assert!(lowers, "a permitted withdrawal lowers market health");
+}
+
+/// Each side's daily limit is valued at its own borrow direction: base debt
+/// at the quote-collateral point, quote debt at the base-collateral point.
+#[test]
+fn daily_limit_prices_each_side_at_its_own_collateral_point() {
+    let plain = invariant_market(1_000_000, 1_000_000);
+    let mut stressed = plain.clone();
+    // A low quote EMA moves only the quote-collateral point. That point prices
+    // base debt, so base depth shrinks; quote debt, priced at the untouched
+    // base-collateral point, keeps its depth.
+    stressed.risk.quote_price_ema_nad = NAD / 2;
+    stressed.risk.directional_quote_price_ema_nad = NAD / 2;
+    let (plain_base, plain_quote) = plain.pessimistic_borrow_reserve_depths(&plain.risk).unwrap();
+    let (base, quote) = stressed.pessimistic_borrow_reserve_depths(&stressed.risk).unwrap();
+    assert!(base < plain_base, "{base} vs {plain_base}");
+    assert_eq!(quote, plain_quote);
+}
+
+/// Launch settings stay frozen while they can act, but once both launch
+/// windows have ended governance can clear them, lifting the limits they
+/// place on later fee parameters (here, a base fee above the old peak).
+#[test]
+fn an_expired_launch_schedule_can_be_cleared() {
+    let mut market = invariant_market(1_000_000, 1_000_000);
+    market.config.start_time = 100;
+    let mut launch = market.config.fee_profile();
+    launch.launch_fee_start_bps = launch.base_fee_bps + 50;
+    launch.launch_fee_duration_seconds = 1_000;
+    launch.launch_fee_decay_mode = LAUNCH_FEE_DECAY_LINEAR;
+    market.config.apply_fee_profile(launch).unwrap();
+    market.config.validate().unwrap();
+
+    let mut cleared = launch;
+    cleared.launch_fee_start_bps = 0;
+    cleared.launch_fee_duration_seconds = 0;
+    cleared.launch_fee_decay_mode = LAUNCH_FEE_DECAY_DISABLED;
+    cleared.base_fee_bps = launch.launch_fee_start_bps + 10;
+    let updates = [MarketParameterUpdate::Fee(cleared)];
+    assert_eq!(
+        market.assert_launch_settings_unchanged_after_start(&updates, 1_099).unwrap_err(),
+        error!(ErrorCode::LaunchSettingsImmutable)
+    );
+    market.assert_launch_settings_unchanged_after_start(&updates, 1_100).unwrap();
+    market.validate_parameter_updates(&updates).unwrap();
+
+    // Only a complete clear is allowed; editing an expired schedule is not.
+    let mut edited = launch;
+    edited.launch_fee_duration_seconds = 2_000;
+    assert!(market
+        .assert_launch_settings_unchanged_after_start(&[MarketParameterUpdate::Fee(edited)], 1_100)
+        .is_err());
 }

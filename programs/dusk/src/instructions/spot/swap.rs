@@ -84,7 +84,7 @@ pub struct Swap<'info> {
 
 impl<'info> Swap<'info> {
     pub fn handle_swap(mut ctx: Context<'_, '_, '_, 'info, Self>, args: SwapArgs) -> Result<()> {
-        let accounts = &ctx.accounts;
+        let accounts = &mut *ctx.accounts;
         // Read the sysvar once for the complete swap. Unix time only gates the
         // existing launch schedule; AMM/debt economic time below uses its slot.
         // Do not call `Market::assert_started`, which would fetch it again.

@@ -326,7 +326,7 @@ export class DuskWrite {
     args: unknown,
     options?: UncheckedBuildOptions
   ): Promise<TransactionInstruction> {
-    return this.uncheckedBuilder(name, args, await this.withOraclePolicy(name, options)).instruction();
+    return this.uncheckedBuilder(name, args, await this.withOraclePolicy(name, options, args)).instruction();
   }
 
   async transaction<N extends DuskInstructionName>(
@@ -334,12 +334,12 @@ export class DuskWrite {
     ...call: DuskBuildCall<N>
   ): Promise<Transaction> {
     const [args, options] = call as [unknown, UncheckedBuildOptions?];
-    return this.uncheckedBuilder(name, args, await this.withOraclePolicy(name, options)).transaction();
+    return this.uncheckedBuilder(name, args, await this.withOraclePolicy(name, options, args)).transaction();
   }
 
   async rpc<N extends DuskInstructionName>(name: N, ...call: DuskBuildCall<N>): Promise<string> {
     const [args, options] = call as [unknown, UncheckedBuildOptions?];
-    return this.uncheckedBuilder(name, args, await this.withOraclePolicy(name, options)).rpc();
+    return this.uncheckedBuilder(name, args, await this.withOraclePolicy(name, options, args)).rpc();
   }
 
   /**
@@ -382,9 +382,14 @@ export class DuskWrite {
 
   private async withOraclePolicy(
     name: DuskInstructionName,
-    options: UncheckedBuildOptions = {}
+    options: UncheckedBuildOptions = {},
+    args?: unknown,
   ): Promise<UncheckedBuildOptions> {
-    if (!ORACLE_READ_INSTRUCTIONS.has(name) || options.oraclePolicy) return options;
+    const action = Array.isArray(args) ? args[0] : args;
+    const convertsJuniorExit = name === "convertTranche" && typeof action === "object" && action !== null && "convertExit" in action;
+    const replacesJuniorCohort = name === "initializeJunior" && options.accounts?.previousCohort != null;
+    const readsOracle = ORACLE_READ_INSTRUCTIONS.has(name) || convertsJuniorExit || replacesJuniorCohort;
+    if (!readsOracle || options.oraclePolicy) return options;
     const nested = options.accounts?.accounts as DuskAccounts | undefined;
     const preview = options.accounts?.preview as DuskAccounts | undefined;
     const market = options.accounts?.market ?? nested?.market ?? preview?.market;
@@ -1177,28 +1182,30 @@ export class DuskWrite {
     return this.hlpLiquidityAction("withdrawSingleSided", params, options);
   }
 
-  /** Begin a fresh hLP receipt cohort after the current vault has terminally closed. */
+  /** Begin a fresh hLP receipt cohort after the current vault has terminally
+   * closed. The new receipt copies the retiring receipt's name, symbol and
+   * URI; the replacement mint may carry only the transfer-hook extension. */
   rotateHlpCohortInstruction(params: {
     payer: AddressLike;
     market: AddressLike;
     oldHlpMint: AddressLike;
     newHlpMint: AddressLike;
     targetAsset: "base" | "quote";
-    metadata: { name: string; symbol: string; uri: string };
   }): Promise<TransactionInstruction> {
     const market = address(params.market);
     const oldHlpMint = address(params.oldHlpMint);
     const newHlpMint = address(params.newHlpMint);
     return this.instruction("rotateHlpCohort", {
       targetAsset: params.targetAsset === "base" ? 0 : 1,
-      metadata: params.metadata,
     }, {
       accounts: {
         payer: address(params.payer),
         market,
         oldHlpMint,
+        oldTokenMetadata: deriveTokenMetadataAddress(oldHlpMint)[0],
         newHlpMint,
         oldCohort: deriveHlpCohortAddress(market, oldHlpMint, this.program.programId)[0],
+        newCohort: deriveHlpCohortAddress(market, newHlpMint, this.program.programId)[0],
         newTokenMetadata: deriveTokenMetadataAddress(newHlpMint)[0],
         sysvarInstructions: SYSVAR_INSTRUCTIONS_PUBKEY,
         token2022Program: TOKEN_2022_PROGRAM_ID,
@@ -1838,6 +1845,7 @@ export class DuskWrite {
         ),
         minRepayOut: integerBN(params.minRepayOut, "minRepayOut"),
         maxSurplusOut: integerBN(params.maxSurplusOut ?? 0n, "maxSurplusOut"),
+        minSurplusCredit: integerBN(params.minSurplusCredit ?? 0n, "minSurplusCredit"),
       },
       {
         accounts: {
@@ -2171,6 +2179,9 @@ export interface DecreaseLeverageParams extends LeverageAccounts {
   ownerDebtAccount: AddressLike;
   /** Gross surplus limit; defaults to zero. Use a bounded value for 1x rounding. */
   maxSurplusOut?: RawAmount;
+  /** Minimum surplus credited to `ownerDebtAccount` after transfer fees;
+   * defaults to zero. */
+  minSurplusCredit?: RawAmount;
 }
 
 export interface LeverageMarginParams extends LeverageAccounts {
@@ -2328,7 +2339,6 @@ function anchorMarketConfig(config: MarketLaunchConfig): DuskDefinedInput<"marke
     curveDepthEmaHalfLifeMs: bn(config.curveDepthEmaHalfLifeMs, "curveDepthEmaHalfLifeMs"),
     maxDailyBorrowBps: config.maxDailyBorrowBps,
     globalHealthContributionCapBps: config.globalHealthContributionCapBps,
-    borrowMarketHealthFloorBps: config.borrowMarketHealthFloorBps,
     // `MarketLaunchConfig` keeps these two loosely typed, so the IDL check
     // validates their fields at run time instead.
     amm: anchorIntegerFields(config.amm, AMM_U64_FIELDS) as DuskDefinedInput<"ammConfig">,

@@ -206,3 +206,248 @@ fn unhealthy_symmetric_ema_allows_liquidation_even_with_a_better_execution_quote
     assert_eq!(position.debt_shares, 0);
     assert_eq!(market.leverage_collateral_exposure(MarketAsset::Quote), 0);
 }
+
+/// Opens `margin` at `multiplier_bps` the way the runtime instruction does.
+fn open_at_multiplier(
+    market: &mut Market,
+    debt_asset: MarketAsset,
+    margin: u64,
+    multiplier_bps: u64,
+    slot: u64,
+) -> Result<LeveragePosition> {
+    let borrowed = margin * (multiplier_bps - 10_000) / 10_000;
+    let prepared = SwapRequest {
+        current_slot: slot,
+        current_unix_timestamp: 0,
+        asset_in: debt_asset,
+        reserve_credit: margin + borrowed,
+        protocol_fee_bps: 0,
+    }
+    .prepare_with_cash_policy(market, SwapCashPolicy::Borrow {
+            asset: debt_asset,
+            amount: borrowed,
+        })?;
+    let quote = prepared.leverage_quote();
+    let mut position = empty_position();
+    market.open_leverage(
+        &mut position,
+        Pubkey::new_unique(),
+        Pubkey::new_unique(),
+        Pubkey::new_unique(),
+        Pubkey::new_unique(),
+        Pubkey::default(),
+        0,
+        debt_asset,
+        margin,
+        multiplier_bps,
+        quote.amount_out,
+        prepared,
+        full_fee_credit(&quote),
+        0,
+        slot,
+        255,
+        0,
+        ProtocolAuctionSplit::default(),
+        LeverageCollateralFee::default(),
+    )?;
+    Ok(position)
+}
+
+/// Adds `multiple` times the curve reserves within `slot`, as a flash-funded
+/// LP would before removing them again in the same transaction.
+fn add_flash_liquidity(market: &mut Market, multiple: u64, slot: u64) {
+    market.observe_current_risk(slot).unwrap();
+    let base = market.curve_reserve(MarketAsset::Base).unwrap() * multiple;
+    let quote = market.curve_reserve(MarketAsset::Quote).unwrap() * multiple;
+    market.add_liquidity(base, quote).unwrap();
+    market.finalize_amm_transition_and_observe_risk(slot).unwrap();
+}
+
+/// Re-audit H-1: liquidity added and removed around an open cannot admit a
+/// position that is insolvent once the liquidity leaves. Before the fix this
+/// 3x position was admitted against the flash depth with most of the pool's
+/// base as collateral; once the liquidity left, its closeout was 24.65M
+/// against 32M of debt.
+#[test]
+fn flash_liquidity_cannot_admit_leverage_that_is_insolvent_after_its_exit() {
+    let margin = 16_000 * CALIBRATION_UNIT;
+    let mut market = calibration_market(100_000, 1);
+    market.config.curve_depth_ema_half_life_ms = crate::constants::MIN_HALF_LIFE_MS;
+    let honest = open_at_multiplier(&mut market.clone(), MarketAsset::Quote, margin, 30_000, 2).map(|_| ()).unwrap_err();
+    assert_eq!(honest, error!(ErrorCode::LeverageInitialMarginTooLow));
+
+    let mut flashed = market.clone();
+    add_flash_liquidity(&mut flashed, 100, 2);
+    let flash = open_at_multiplier(&mut flashed.clone(), MarketAsset::Quote, margin, 30_000, 2).map(|_| ()).unwrap_err();
+    assert_eq!(flash, error!(ErrorCode::LeverageInitialMarginTooLow));
+
+    // Depth that stays underwrites the same position once it is admitted.
+    let later = 2 + crate::constants::MS_PER_DAY / crate::constants::TARGET_MS_PER_SLOT;
+    flashed.observe_current_risk(later).unwrap();
+    open_at_multiplier(&mut flashed, MarketAsset::Quote, margin, 30_000, later).unwrap();
+}
+
+/// Re-audit H-1: cash is reserves minus outstanding debt, so scaling it by
+/// admitted over current depth let liquidity added in the same slot count in
+/// full against existing debt. The reference stays where it was until the
+/// added depth is admitted. The slot's accrual runs first, as in every
+/// instruction, so the deposit is not also held back as same-slot cash
+/// (R3-LEV-02 is about repaid principal only).
+#[test]
+fn same_slot_liquidity_does_not_raise_the_leverage_reference() {
+    let mut market = calibration_market(100_000, 1);
+    market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
+    let mut borrower = crate::state::BorrowPosition::default();
+    borrower.clear_liquidation_auction();
+    market
+        .deposit_collateral(&mut borrower, MarketAsset::Base, 50_000 * CALIBRATION_UNIT)
+        .unwrap();
+    market
+        .borrow(&mut borrower, MarketAsset::Quote, 15_000 * CALIBRATION_UNIT, 0, 0)
+        .unwrap();
+    market.accrue_interest_to_slot(2).unwrap();
+    let before = market.leverage_reference_depth(MarketAsset::Base).unwrap();
+    let mut flashed = market.clone();
+    add_flash_liquidity(&mut flashed, 10, 2);
+    let after = flashed.leverage_reference_depth(MarketAsset::Base).unwrap();
+    assert!(after <= before && before - after <= before / 10_000, "{before} -> {after}");
+}
+
+/// Nemesis R3-LEV-02: repaying public debt raises reserve cash and
+/// re-borrowing it lowers it again. An opening between the two, in one
+/// transaction or one slot, must not store the raised reference for the
+/// position's life: principal repaid since the slot's first accrual comes off
+/// the cash.
+#[test]
+fn a_same_slot_repayment_does_not_raise_the_stored_leverage_reference() {
+    let mut market = calibration_market(100_000, 1);
+    market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
+    let mut borrower = crate::state::BorrowPosition::default();
+    borrower.clear_liquidation_auction();
+    market
+        .deposit_collateral(&mut borrower, MarketAsset::Base, 50_000 * CALIBRATION_UNIT)
+        .unwrap();
+    let borrowed = 15_000 * CALIBRATION_UNIT;
+    market.borrow(&mut borrower, MarketAsset::Quote, borrowed, 0, 0).unwrap();
+    let slot = 2;
+    // Every instruction accrues first, which records the slot's cash.
+    market.accrue_interest_to_slot(slot).unwrap();
+    market.observe_current_risk(slot).unwrap();
+    let margin = 4_000 * CALIBRATION_UNIT;
+
+    let mut honest = market.clone();
+    let honest_position = runtime_open(&mut honest, MarketAsset::Quote, margin, slot);
+
+    let mut gamed = market.clone();
+    let debt = u64::try_from(borrower.fixed_quote_debt(&gamed.debt).unwrap()).unwrap();
+    let repayment = gamed.fixed_repayment_for_max(&borrower, MarketAsset::Quote, debt).unwrap();
+    gamed.repay(&mut borrower, MarketAsset::Quote, repayment.cash_repaid).unwrap();
+    gamed.accrue_interest_to_slot(slot).unwrap();
+    gamed.observe_current_risk(slot).unwrap();
+    let position = runtime_open(&mut gamed, MarketAsset::Quote, margin, slot);
+    gamed.borrow(&mut borrower, MarketAsset::Quote, borrowed, 0, slot).unwrap();
+    let (honest_reference, gamed_reference) = (
+        honest_position.margin_terms.reference_collateral,
+        position.margin_terms.reference_collateral,
+    );
+    assert!(gamed_reference <= honest_reference, "{gamed_reference} > {honest_reference}");
+    assert!(
+        position.margin_terms.maintenance_bps(position.collateral_amount).unwrap()
+            >= honest_position
+                .margin_terms
+                .maintenance_bps(honest_position.collateral_amount)
+                .unwrap()
+    );
+}
+
+fn borrowed_calibration_market(amp: u64) -> Market {
+    let mut market = calibration_market(100_000, amp);
+    market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
+    let mut borrower = crate::state::BorrowPosition::default();
+    borrower.clear_liquidation_auction();
+    market
+        .deposit_collateral(&mut borrower, MarketAsset::Base, 50_000 * CALIBRATION_UNIT)
+        .unwrap();
+    market
+        .borrow(&mut borrower, MarketAsset::Quote, 10_000 * CALIBRATION_UNIT, 0, 0)
+        .unwrap();
+    market
+}
+
+/// Nemesis LEV-02: a curve shape change at unchanged reserves (a ramp step
+/// or a parameter update) adds depth but no money. The recorded risk depths
+/// rescale with it, so the leverage reference does not read the new depth as
+/// unadmitted cash while the depth EMA catches up.
+#[test]
+fn a_deeper_curve_shape_does_not_shrink_the_leverage_reference() {
+    let mut market = borrowed_calibration_market(2);
+    let before = market.leverage_reference_depth(MarketAsset::Base).unwrap();
+    let depth = |market: &Market| {
+        let cache = market.amm.concentrated_curve_cache;
+        cache.tail_liquidity + cache.concentrated_liquidity
+    };
+    let depth_before = depth(&market);
+    let mut parameters = market.config.amm.concentrated_curve_parameters().unwrap();
+    parameters.peak_amplification_nad *= 2;
+    market.config.amm.set_concentrated_curve_parameters(parameters).unwrap();
+    market.apply_concentrated_curve_parameter_update(2).unwrap();
+    assert!(depth(&market) > depth_before + depth_before / 4, "the new shape must be deeper");
+    let after = market.leverage_reference_depth(MarketAsset::Base).unwrap();
+    assert!(after.abs_diff(before) <= before / 10_000, "{before} -> {after}");
+    // The admission depth moved with the shape, not with new money.
+    let ratio = |a: u128, b: u128| a * 1_000 / b;
+    assert_eq!(
+        ratio(market.risk.admission_curve_depth_nad, market.risk.curve_depth_ema_nad),
+        1_000
+    );
+}
+
+/// Nemesis LEV-02 on oracle markets: risk depths are recorded on the
+/// oracle's recognized basis, so the current depth is measured on it too.
+/// A recognized tail below the native one is not unadmitted money: the
+/// reference matches the same market without an oracle.
+#[test]
+fn oracle_recognized_depth_is_not_unadmitted_cash() {
+    let plain = borrowed_calibration_market(4);
+    let expected = plain.leverage_reference_depth(MarketAsset::Base).unwrap();
+    let mut market = plain.clone();
+    market.oracle.policy = crate::state::OraclePolicy {
+        lambda_bps: 2_500,
+        adjustment_cap_nad: 2 * NAD,
+        ..crate::state::OraclePolicy::default()
+    };
+    market.checkpoint_oracle_risk_depth().unwrap();
+    // The recognized tail lags the native one, as after a native reshaping.
+    market.oracle.recognized_tail_liquidity = market.amm.concentrated_curve_cache.tail_liquidity / 2;
+    let cache = market.amm.concentrated_curve_cache;
+    let recognized = market
+        .recognized_oracle_depth(cache.tail_liquidity + cache.concentrated_liquidity)
+        .unwrap();
+    market.risk.observed_curve_depth_nad = recognized;
+    market.risk.curve_depth_ema_nad = recognized;
+    market.risk.admission_curve_depth_nad = recognized;
+    let reference = market.leverage_reference_depth(MarketAsset::Base).unwrap();
+    assert_eq!(reference, expected);
+}
+
+/// Re-audit H-1: the admitted closeout re-quotes the live curve scaled down
+/// to the admitted depth. After a same-slot proportional addition it matches
+/// the closeout of the pool without the addition, on CPMM and concentrated
+/// curves alike, while the live quote still reads the added depth.
+#[test]
+fn admitted_closeout_after_a_flash_add_matches_the_pool_without_it() {
+    let fee = LeverageCollateralFee::default();
+    for amp in [1, 4, 10] {
+        let mut market = calibration_market(100_000, amp);
+        let position = runtime_open(&mut market, MarketAsset::Quote, 2_000 * CALIBRATION_UNIT, 2);
+        let (_, honest) = market.leverage_closeout_values(&position, 2, 0, fee).unwrap();
+        let mut flashed = market.clone();
+        add_flash_liquidity(&mut flashed, 100, 2);
+        let (live, admitted) = flashed.leverage_closeout_values(&position, 2, 0, fee).unwrap();
+        assert!(live > honest, "amp {amp}: {live} vs {honest}");
+        assert!(
+            admitted.abs_diff(honest) <= honest / 10_000,
+            "amp {amp}: {admitted} vs {honest}"
+        );
+    }
+}

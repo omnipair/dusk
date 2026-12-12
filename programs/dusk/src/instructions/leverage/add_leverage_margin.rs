@@ -144,6 +144,7 @@ impl<'info> AddLeverageMargin<'info> {
             &ctx.accounts.token_program,
             &ctx.accounts.token_2022_program,
         )?;
+        let shares_before = ctx.accounts.leverage_position.debt_shares;
         let debt_fee = leverage_collateral_fee(&ctx.accounts.debt_mint, current_epoch)?;
         let repay_credit = ctx
             .accounts
@@ -195,6 +196,18 @@ impl<'info> AddLeverageMargin<'info> {
         let measured_repay_credit = token_account_credit(reserve_balance_before, &ctx.accounts.debt_reserve_vault)?;
         require_eq!(measured_repay_credit, repay_credit, ErrorCode::BrokenInvariant);
 
+        let burned = shares_before
+            .checked_sub(ctx.accounts.leverage_position.debt_shares)
+            .ok_or(ErrorCode::DebtMathOverflow)?;
+        let earned_protocol_q64 = ctx.accounts.leverage_position.referral_debt_basis.realize(
+            burned,
+            ctx.accounts
+                .market
+                .side(debt_asset)
+                .fees
+                .ledger
+                .protocol_borrow_index_q64,
+        )?;
         let referral_receipt = record_interest_paid(
             &mut ctx.accounts.market,
             debt_asset,
@@ -206,6 +219,7 @@ impl<'info> AddLeverageMargin<'info> {
             ctx.accounts.referral_accrual.as_deref_mut(),
             receipt.interest_paid,
             receipt.protocol_paid,
+            earned_protocol_q64,
         )?;
         ctx.accounts.debt_reserve_vault.reload()?;
         require_reserve_custody(

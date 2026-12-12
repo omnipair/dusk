@@ -184,8 +184,6 @@ fn deficit_keeps_price_free_exits_open() {
         .expect("liquidity finalizer");
     assert!(removed.base_amount_out > 0);
     assert_eq!(removed.quote_amount_out, 0);
-    exit.assert_market_health_with_fees(Default::default())
-        .expect("liquidity exit health check");
     exit.assert_market_invariants().unwrap();
 
     // Flash liquidation of a position underwater at the last observed price.
@@ -206,8 +204,6 @@ fn deficit_keeps_price_free_exits_open() {
             fee,
             fee,
             fee,
-            0,
-            slot,
         )
         .expect("flash liquidation quote");
     let allocation = liquidation
@@ -259,6 +255,30 @@ fn deficit_keeps_price_free_exits_open() {
     ] {
         assert!(matches!(result, Err(error) if error == error!(ErrorCode::InterestDeficit)));
     }
+}
+
+/// DUSK-006: an srLP exit is cash-gated, not health-gated. In a wiped market
+/// the wiped side's remaining debt reads low health; the exit still pays the
+/// healthy asset's principal.
+#[test]
+fn srlp_exit_is_not_gated_on_market_health() {
+    let (mut market, _, _) = wiped_market();
+    let lowest = |market: &Market| {
+        let health = market.market_health().unwrap();
+        health.base_debt_health_bps.min(health.quote_debt_health_bps)
+    };
+    let slot = 3;
+    market.update_at_slot(slot).unwrap();
+    assert!(lowest(&market) < 11_000, "the wiped side's debt reads low health");
+
+    let removed = market.remove_liquidity(10_000 * UNIT).expect("remove liquidity");
+    market
+        .finalize_amm_transition_and_observe_risk(slot)
+        .expect("liquidity finalizer");
+    assert!(removed.base_amount_out > 0);
+    assert_eq!(removed.quote_amount_out, 0);
+    assert!(lowest(&market) < 11_000);
+    market.assert_market_invariants().unwrap();
 }
 
 /// An insolvent base hLP vault (it borrows quote) whose quote funding has
@@ -495,9 +515,10 @@ fn terminal_close_applies_held_interest_to_the_vault_loss() {
     released.base_hlp_vault.release_held_interest().unwrap();
     let unrecovered = |m: &mut Market| {
         let plan = m.prepare_terminal_hlp_waterfall(MarketAsset::Base, 2, 0, 0).unwrap();
+        let recovery = plan.reference_recovery();
         let receipt = plan.consume(m, u64::MAX).unwrap();
         m.assert_market_invariants().unwrap();
-        receipt.socialized_loss + receipt.interest_canceled
+        receipt.debt_closed.saturating_sub(recovery)
     };
     let mut native_released = released.clone();
     let shortfall = unrecovered(&mut native_released);
@@ -527,4 +548,98 @@ fn terminal_close_applies_held_interest_to_the_vault_loss() {
         flash.base_side.fees.ledger.credited + u128::from(used.target),
         flash_released.base_side.fees.ledger.credited
     );
+}
+
+/// The terminal loss cap bounds the whole waterfall debit. Recovery here covers
+/// principal, but canceling unpaid funding interest still writes capital off,
+/// so a zero cap refuses both routes and the reported loss is the tightest cap.
+#[test]
+fn terminal_loss_cap_includes_canceled_interest() {
+    let market = frozen_vault_with_held_interest();
+    let socialization = || anchor_lang::prelude::error!(ErrorCode::LiquidationSocializationExceeded);
+    let plan = market.clone().prepare_terminal_hlp_waterfall(MarketAsset::Base, 2, 0, 0).unwrap();
+    let loss = plan.consume(&mut market.clone(), u64::MAX).unwrap().socialized_loss;
+    assert!(loss > 0);
+    assert_eq!(plan.consume(&mut market.clone(), loss - 1).unwrap_err(), socialization());
+    assert_eq!(plan.consume(&mut market.clone(), loss).unwrap().socialized_loss, loss);
+
+    let fee = LeverageCollateralFee::default();
+    let settle = |cap| {
+        let mut m = market.clone();
+        let quote = m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap();
+        m.begin_hlp_flash_recovery(quote).unwrap();
+        m.settle_terminal_hlp_flash(quote, cap, 2)
+    };
+    let settled = settle(u64::MAX).unwrap();
+    assert_eq!(settled.loss.principal_written_off, 0);
+    assert!(settled.loss.interest_canceled > 0);
+    assert_eq!(settle(0).unwrap_err(), socialization());
+}
+
+/// Frozen cohorts stay fee-eligible: their srLP is still deployed, and
+/// freezing suspends principal redemption, not fee yield.
+#[test]
+fn frozen_hlp_cohort_keeps_earning_swap_fees() {
+    let mut market = frozen_vault_with_held_interest();
+    assert!(market.hlp_frozen(MarketAsset::Base));
+    let shares = market.base_hlp_vault.srlp_shares;
+    assert!(shares > 0);
+    market.checkpoint_hlp_yield_from_srlp(MarketAsset::Base).unwrap();
+    let before = market.base_hlp_vault.base_swap_fee_growth_index_q64;
+    let supply = market.yield_eligible_srlp_supply().unwrap();
+    market
+        .base_side
+        .record_swap_fee_allocation(1_000_000, 0, 0, 0, 0, Default::default(), supply)
+        .unwrap();
+    market.checkpoint_hlp_yield_from_srlp(MarketAsset::Base).unwrap();
+    // The fee waits for the vault's next slot (Nemesis R4-AMM-01).
+    assert_eq!(market.base_hlp_vault.base_swap_fee_growth_index_q64, before);
+    market.last_update_slot += 1;
+    market.checkpoint_hlp_yield_from_srlp(MarketAsset::Base).unwrap();
+    assert!(market.base_hlp_vault.base_swap_fee_growth_index_q64 > before);
+}
+
+/// Nemesis R2-LEND-03: a wiped market's capacity previews quote what
+/// execution allows: no new credit, and no withdrawal while the position owes
+/// either asset. A debt-free position still withdraws everything.
+#[test]
+fn wiped_market_capacity_previews_match_execution() {
+    let (mut market, b, _) = wiped_market();
+    let slot = 3;
+    market.update_at_slot(slot).unwrap();
+    let fee = LeverageCollateralFee::default();
+    let withdraw = market
+        .position_capacity_quote(&b, MarketAsset::Base, Some(0), false, slot, fee)
+        .unwrap();
+    assert_eq!(withdraw.max_withdraw_amount, Some(0));
+    assert!(market
+        .clone()
+        .withdraw_collateral(&mut b.clone(), MarketAsset::Base, 1, 0)
+        .is_err());
+
+    let new_position = market
+        .borrow_capacity_quote(MarketAsset::Quote, 1_000 * UNIT, fee, None, slot)
+        .unwrap();
+    assert_eq!(new_position.max_debt, 0);
+    let mut fresh = BorrowPosition::default();
+    fresh.clear_liquidation_auction();
+    market
+        .deposit_collateral(&mut fresh, MarketAsset::Quote, 1_000 * UNIT)
+        .unwrap();
+    let borrow = market
+        .position_capacity_quote(&fresh, MarketAsset::Quote, None, true, slot, fee)
+        .unwrap();
+    assert_eq!(borrow.max_borrow_amount, Some(0));
+    assert!(!market
+        .position_capacity_quote(&fresh, MarketAsset::Quote, Some(1), true, slot, fee)
+        .unwrap()
+        .borrow_allowed);
+    assert!(market
+        .clone()
+        .borrow(&mut fresh.clone(), MarketAsset::Base, 1, 0, slot)
+        .is_err());
+    let debt_free = market
+        .position_capacity_quote(&fresh, MarketAsset::Quote, Some(0), false, slot, fee)
+        .unwrap();
+    assert_eq!(debt_free.max_withdraw_amount, Some(1_000 * UNIT));
 }

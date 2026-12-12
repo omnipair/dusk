@@ -1,7 +1,7 @@
 // Deterministic economic scenarios for the shared native liquidation policy.
 // Stylized routes and sampled fill sizes are not a guarantee of profitable cleanup.
 use super::*;
-use crate::state::{LiquidationFeeAllocation, LiquidationLossAllocation};
+use crate::state::{liquidation_fee, LiquidationLossAllocation};
 use crate::transitions::{flash_liquidation::LiquidationPositionRef as Ref, flash_settlement::LiquidationPositionMut as Mut};
 
 fn audit_fee(bps: u16) -> LeverageCollateralFee {
@@ -30,15 +30,11 @@ struct AuditTotals { opened: u64, entry_debt: u64, flash: u64, emergency: u64, f
     repayment: u64,  writeoff: u64, canceled: u64, rewards: u64, fees: u64,
     eligible: u64, eligible_debt: u64, remaining: u64, failed: u64, admitted_error: String, path_error: String }
 
-/// The settlement instruction's revenue leg: junior coverage enters reserve
-/// cash and the credited ledger, the protocol liquidation fee is booked, and
-/// the protocol share of any interest paid (already in `protocol_pending`) is
-/// booked. Paid interest itself stays in reserve cash.
-fn publish_audit_fee(m: &mut Market, side: MarketAsset, fee: LiquidationFeeAllocation, _interest: u64, _slot: u64) -> Result<()> {
-    if fee.junior > 0 && m.side(side).fees.junior.initialized {
-        m.record_junior_liquidation_credit(side, fee.junior)?;
-    }
-    m.side_mut(side).record_liquidation_protocol_credit(fee.protocol, ProtocolAuctionSplit::default())?;
+/// The settlement instruction's revenue leg: the liquidation fee is booked as
+/// protocol revenue, and the protocol share of any interest paid (already in
+/// `protocol_pending`) is booked. Paid interest itself stays in reserve cash.
+fn publish_audit_fee(m: &mut Market, side: MarketAsset, fee: u64, _interest: u64, _slot: u64) -> Result<()> {
+    m.record_liquidation_fee(side, fee, ProtocolAuctionSplit::default())?;
     m.book_protocol_interest(ProtocolAuctionSplit::default())
 }
 
@@ -66,15 +62,15 @@ fn audit_fill_sizes(m: &mut Market, p: &mut LeveragePosition, side: MarketAsset,
         for &bps in sizes {
             if full && bps != 5_000 { continue; }
             let q = match m.quote_flash_liquidation(&Ref::Leverage(p), side, debt * bps / 10_000,
-                full, f, f, f, now, slot) { Ok(q) => q, Err(_) => continue };
+                full, f, f, f) { Ok(q) => q, Err(_) => continue };
             let revenue = external_receipt(q.collateral_credit, mark, f)?;
             let required = f.effective_gross_for_credit(q.payment)?;
             let external_profitable=external && revenue >= required.saturating_add(50);
             let mut trial = m.clone(); let mut next = p.clone();
             let allocation = trial.liquidation_debt_allocation(&Ref::Leverage(&next), side, q.debt_shares_to_burn)?;
-            let budget = q.repayment + q.fee.total + q.owner_surplus;
+            let budget = q.repayment + q.fee + q.owner_surplus;
             let repaid = if full { budget.min(allocation.debt) } else { allocation.debt };
-            let fee = LiquidationFeeAllocation::quote(repaid, (budget-repaid).min(q.fee.total));
+            let fee = liquidation_fee(repaid, (budget-repaid).min(q.fee));
             let loss = LiquidationLossAllocation::quote(allocation.principal.min(allocation.debt), allocation.debt, repaid)?;
             let profit;
             if external_profitable {
@@ -84,13 +80,13 @@ fn audit_fill_sizes(m: &mut Market, p: &mut LeveragePosition, side: MarketAsset,
                 let credit=f.unwind_credit(q.collateral_credit)?;
                 let mut swap=match (SwapRequest {current_slot:slot,current_unix_timestamp:now,asset_in:side.opposite(),reserve_credit:credit,protocol_fee_bps:0})
                     .prepare_with_cash_policy(&mut trial, SwapCashPolicy::LiquidationQuote) {Ok(s)=>s,Err(_)=>continue};
-                let owner=budget-repaid-fee.total;
-                let obligation=repaid+f.effective_gross_for_credit(fee.junior)?+f.effective_gross_for_credit(0u64+fee.protocol)?+f.effective_gross_for_credit(owner)?;
+                let owner=budget-repaid-fee;
+                let obligation=repaid+f.effective_gross_for_credit(fee)?+f.effective_gross_for_credit(owner)?;
                 if swap.quote.amount_out<obligation {continue;}
                 profit=f.unwind_credit(swap.quote.amount_out-obligation)?;
                 if profit<50 {continue;}
                 let policy=SwapCashPolicy::SettleLiquidation {debt_asset:side,isolated:true,full,shares:allocation.shares,
-                    principal_removed:allocation.principal,debt_reduced:allocation.debt,repayment:repaid,};
+                    principal_removed:allocation.principal,debt_reduced:allocation.debt,repayment:repaid,junior_loss_cap:None,};
                 if swap.bind_liquidation(&trial,policy).is_err(){continue;}
                 let credit=full_fee_credit(&swap.leverage_quote());
                 swap.apply(&mut trial,policy,credit,slot,0,ProtocolAuctionSplit::default(),None)?;
@@ -99,7 +95,7 @@ fn audit_fill_sizes(m: &mut Market, p: &mut LeveragePosition, side: MarketAsset,
             }
             publish_audit_fee(&mut trial, side, fee, loss.interest_paid, slot)?;
             trial.assert_market_invariants()?;
-            t.writeoff += loss.principal_written_off; t.canceled += loss.interest_canceled; t.rewards += profit; t.fees += fee.total;
+            t.writeoff += loss.principal_written_off; t.canceled += loss.interest_canceled; t.rewards += profit; t.fees += fee;
             *m=trial; *p=next; return Ok(true);
         }
     }
@@ -118,7 +114,7 @@ fn audit_fill_sizes(m: &mut Market, p: &mut LeveragePosition, side: MarketAsset,
             publish_audit_fee(&mut trial,side,q.fee,q.loss.interest_paid,slot)?;
             trial.assert_market_invariants()?;
             t.emergency+=1;t.full+=u64::from(full);t.repayment+=q.repayment;
-            t.writeoff+=q.loss.principal_written_off;t.canceled+=q.loss.interest_canceled;t.rewards+=q.reward_credit;t.fees+=q.fee.total;
+            t.writeoff+=q.loss.principal_written_off;t.canceled+=q.loss.interest_canceled;t.rewards+=q.reward_credit;t.fees+=q.fee;
             *m=trial;*p=next;return Ok(true);
         }
     }
@@ -134,7 +130,7 @@ fn final_economic_policy_paths() {
     for path in [0,1,2] { for external in [false,true] {
         let withdrawal=if path==2 {2_500} else {0};
         let case=Case{amp,controller:true,hlp,debt_asset:side,pieces,path,cushion:0,withdrawal};
-        let mut m=initialize(case); m.config.global_health_contribution_cap_bps=15_000;m.config.borrow_market_health_floor_bps=11_000;m.config.validate().unwrap(); let f=audit_fee(fee_bps); let mut ps=Vec::new(); let mut t=AuditTotals::default();
+        let mut m=initialize(case); m.config.global_health_contribution_cap_bps=15_000;m.config.validate().unwrap(); let f=audit_fee(fee_bps); let mut ps=Vec::new(); let mut t=AuditTotals::default();
         for _ in 0..pieces {
             let mut trial=m.clone();
             match audit_open(&mut trial,side,15_000*CALIBRATION_UNIT/pieces,wallet_bps,f) {

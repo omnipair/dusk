@@ -511,7 +511,7 @@ fn accrued_interest_preserves_raw_curve_and_rehedged_value() {
             market.side_mut(interest_asset).reserves.cash_reserve -= 400_000 * UNIT;
             market.side_mut(interest_asset).reserves.live_reserve += u128::from(unpaid_tokens * UNIT);
             let credit = market.recognize_accrued_interest(interest_asset).unwrap();
-            assert_eq!(credit.lp, unpaid_tokens * UNIT, "amp={amplification} asset={interest_asset:?} unpaid={unpaid_tokens}: {credit:?}");
+            assert_eq!(credit.lp, u128::from(unpaid_tokens * UNIT), "amp={amplification} asset={interest_asset:?} unpaid={unpaid_tokens}: {credit:?}");
             // The credit offsets the receivable it creates.
             assert_eq!(market.curve_reserves_nad().unwrap(), raw_before);
             assert_eq!(current_hlp_curve_prices(&market).unwrap(), prices);
@@ -882,7 +882,7 @@ fn frozen_hlp_reconstruction_cannot_fund_repeated_round_trips() {
             ema_half_life_ms: 60_000, directional_ema_half_life_ms: 60_000,
             curve_depth_ema_half_life_ms: 60_000,
             max_daily_borrow_bps: crate::state::DEFAULT_DAILY_BORROW_BPS,
-            global_health_contribution_cap_bps: 15_000, borrow_market_health_floor_bps: 11_000,
+            global_health_contribution_cap_bps: 15_000,
             amm: AmmConfig { peak_amplification_nad: amp * NAD,
                 core_half_width_bps: if amp > 1 { 1_000 } else { 0 },
                 fade_width_bps: if amp > 1 { 4_000 } else { 0 },

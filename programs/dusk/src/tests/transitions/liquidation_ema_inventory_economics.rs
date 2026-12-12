@@ -212,7 +212,7 @@ fn cmp_v1_inventory(
         principal_removed: a.principal,
         debt_reduced: a.debt,
         repayment: a.debt,
-
+        junior_loss_cap: None,
     };
     // Hypothetical inventory exchange: cancel receivable, receive collateral.
     // Native ledger kernel ensures no fictional debt-token cash is introduced.
@@ -442,8 +442,6 @@ fn cmp_current_candidate(
                     f,
                     f,
                     f,
-                    now,
-                    slot,
                 ) {
                     Ok(q) => q,
                     Err(_) => continue,
@@ -455,13 +453,13 @@ fn cmp_current_candidate(
                 let mut next = p.clone();
                 let allocation =
                     trial.liquidation_debt_allocation(&Ref::Leverage(&next), side, q.debt_shares_to_burn)?;
-                let budget = q.repayment + q.fee.total + q.owner_surplus;
+                let budget = q.repayment + q.fee + q.owner_surplus;
                 let repaid = if full {
                     budget.min(allocation.debt)
                 } else {
                     allocation.debt
                 };
-                let fee = LiquidationFeeAllocation::quote(repaid, (budget - repaid).min(q.fee.total));
+                let fee = liquidation_fee(repaid, (budget - repaid).min(q.fee));
                 let loss = LiquidationLossAllocation::quote(allocation.principal.min(allocation.debt), allocation.debt, repaid)?;
                 let profit;
                 let mut eligibility = HlpYieldEligibility {
@@ -487,11 +485,9 @@ fn cmp_current_candidate(
                         Err(_) => continue,
                     };
                     eligibility = swap.interest_eligibility;
-                    let owner = budget - repaid - fee.total;
-                    let obligation = repaid
-                        + f.effective_gross_for_credit(fee.junior)?
-                        + f.effective_gross_for_credit(fee.protocol)?
-                        + f.effective_gross_for_credit(owner)?;
+                    let owner = budget - repaid - fee;
+                    let obligation =
+                        repaid + f.effective_gross_for_credit(fee)? + f.effective_gross_for_credit(owner)?;
                     if swap.quote.amount_out < obligation {
                         continue;
                     }
@@ -507,7 +503,7 @@ fn cmp_current_candidate(
                         principal_removed: allocation.principal,
                         debt_reduced: allocation.debt,
                         repayment: repaid,
-
+                        junior_loss_cap: None,
                     };
                     if swap.bind_liquidation(&trial, policy).is_err() {
                         continue;
@@ -539,7 +535,7 @@ fn cmp_current_candidate(
                 t.writeoff += loss.principal_written_off;
                 t.canceled += loss.interest_canceled;
                 t.rewards += profit;
-                t.fees += fee.total;
+                t.fees += fee;
                 *m = trial;
                 *p = next;
                 return Ok(true);
@@ -599,7 +595,7 @@ fn cmp_current_candidate(
             t.writeoff += q.loss.principal_written_off;
             t.canceled += q.loss.interest_canceled;
             t.rewards += q.reward_credit;
-            t.fees += q.fee.total;
+            t.fees += q.fee;
             *m = trial;
             *p = next;
             return Ok(true);
@@ -611,16 +607,13 @@ fn cmp_current_candidate(
 fn cmp_publish_fee(
     m: &mut Market,
     side: MarketAsset,
-    fee: LiquidationFeeAllocation,
-    _slot: u64,
+    fee: u64,
+    slot: u64,
     e: HlpYieldEligibility,
 ) -> Result<()> {
-    if fee.junior > 0 && m.side(side).fees.junior.initialized {
-        m.record_junior_liquidation_credit(side, fee.junior)?;
-    }
-    m.side_mut(side).record_liquidation_protocol_credit(fee.protocol, ProtocolAuctionSplit::default())?;
-    m.checkpoint_hlp_yield_from_srlp_shares(MarketAsset::Base, e.base_hlp_srlp_shares)?;
-    m.checkpoint_hlp_yield_from_srlp_shares(MarketAsset::Quote, e.quote_hlp_srlp_shares)?;
+    m.record_liquidation_fee(side, fee, ProtocolAuctionSplit::default())?;
+    m.checkpoint_hlp_yield_from_srlp_shares(MarketAsset::Base, e.base_hlp_srlp_shares, slot)?;
+    m.checkpoint_hlp_yield_from_srlp_shares(MarketAsset::Quote, e.quote_hlp_srlp_shares, slot)?;
     Ok(())
 }
 

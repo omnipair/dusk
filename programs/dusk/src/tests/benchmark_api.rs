@@ -16,7 +16,6 @@ fn valid_config() -> MarketConfig {
         curve_depth_ema_half_life_ms: MIN_HALF_LIFE_MS,
         max_daily_borrow_bps: DEFAULT_DAILY_BORROW_BPS,
         global_health_contribution_cap_bps: 15_000,
-        borrow_market_health_floor_bps: BPS_DENOMINATOR,
         amm: AmmConfig::default(),
         irm: IrmConfig::default(),
         start_time: 0,
@@ -161,6 +160,7 @@ fn collateral_withdrawal_replay_preserves_state_on_rejection_and_commits_measure
 
 fn borrow_position_with_collateral(collateral_asset: MarketAsset, collateral_amount: u64) -> BorrowPosition {
     let mut position = BorrowPosition {
+        liquidation_crowding_nad: [0; 2],
         active_liquidation_session: Pubkey::default(),
 
         owner: Pubkey::new_unique(),
@@ -170,6 +170,8 @@ fn borrow_position_with_collateral(collateral_asset: MarketAsset, collateral_amo
         quote_collateral: 0,
         global_health_base_contribution_for_quote_debt: 0,
         global_health_quote_contribution_for_base_debt: 0,
+        global_health_base_value_for_quote_debt_nad: 0,
+        global_health_quote_value_for_base_debt_nad: 0,
         base_liquidation_cf_bps: 0,
         quote_liquidation_cf_bps: 0,
         base_referral_partner: Pubkey::default(),
@@ -178,6 +180,9 @@ fn borrow_position_with_collateral(collateral_asset: MarketAsset, collateral_amo
         quote_referral_interest_share_bps: 0,
         fixed_base_shares: 0,
         fixed_quote_shares: 0,
+        principal_basis: Default::default(),
+        share_basis: Default::default(),
+        referral_debt_basis: Default::default(),
         fixed_base_principal: 0,
         fixed_quote_principal: 0,
         auction_debt_asset: u8::MAX,
@@ -616,7 +621,6 @@ fn existing_position_capacity_decomposes_native_bounds_without_mutation() {
         capacity.actionable_max_additional,
         capacity
             .underwriting_max_additional
-            .min(capacity.global_health_floor_max_additional)
             .min(capacity.cash_max_additional)
             .min(capacity.daily_bucket_max_additional)
     );
@@ -750,7 +754,6 @@ fn existing_position_target_solver_preserves_post_debt_atoms_across_share_roundi
     // non-NAD index. The raw transfer request and post-debt delta therefore
     // cannot be treated as interchangeable units.
     benchmark.market_mut().debt.base_borrow_index_nad = (NAD as u128) * 3 / 2;
-    benchmark.market_mut().config.borrow_market_health_floor_bps = 9_000;
     let clock = BenchmarkClock {
         slot: 3,
         unix_timestamp: 3,
@@ -847,7 +850,6 @@ fn balanced_srlp_wrappers_match_native_transition_order_exactly() {
     native
         .finalize_amm_transition_and_observe_risk(remove_clock.slot)
         .unwrap();
-    native.assert_market_health().unwrap();
 
     let remove = benchmark
         .execute_remove_srlp(BenchmarkRemoveSrlpRequest {
@@ -973,10 +975,10 @@ fn position_wrappers_match_native_deposit_borrow_and_repay() {
     let native_repay = native_market
         .repay(&mut native_position, MarketAsset::Base, repayment.cash_repaid)
         .unwrap();
-    let expected_referral =
-        ReferralInterestQuote::with_protocol_revenue(native_repay.interest_paid, native_repay.protocol_paid, Some(5_000))
-            .unwrap()
-            .referral_amount;
+    let earned = native_position.referral_debt_basis[MarketAsset::Base.code() as usize]
+        .realize(repayment.shares_to_burn, native_market.base_side.fees.ledger.protocol_borrow_index_q64)
+        .unwrap();
+    let expected_referral = (earned / 2 >> 64).min(u128::from(native_repay.protocol_paid)) as u64;
     assert!(expected_referral > 0);
     native_market
         .side_mut(MarketAsset::Base)
@@ -1820,7 +1822,7 @@ fn liquidation_bid_matches_native_transition_and_keeps_partial_collateral() {
                 collateral_transfer: exact_transfer(preview.native.collateral_to_liquidator),
                 collateral_swap_transfer: BenchmarkTokenTransferOutcome::default(),
                 owner_residual_transfer: BenchmarkTokenTransferOutcome::default(),
-                junior_fee_transfer: exact_transfer(preview.native.junior_fee_funded),
+                liquidation_fee_transfer: exact_transfer(preview.native.liquidation_fee_funded),
                 min_collateral_recipient_credit: 0,
                 protocol_auction_split: ProtocolAuctionSplit::default(),
                 referral_interest_amount: 0,
@@ -1877,7 +1879,7 @@ fn floor_shortfall_closes_automatically_and_late_failure_rolls_back() {
         collateral_transfer: exact_transfer(preview.plan.caller_bounty),
         collateral_swap_transfer: exact_transfer(preview.plan.collateral_swap_debit),
         owner_residual_transfer: exact_transfer(preview.owner_residual),
-        junior_fee_transfer: BenchmarkTokenTransferOutcome::default(),
+        liquidation_fee_transfer: BenchmarkTokenTransferOutcome::default(),
         min_collateral_recipient_credit: 0,
         protocol_auction_split: ProtocolAuctionSplit::default(),
         referral_interest_amount: 0,
@@ -1972,7 +1974,7 @@ fn floor_closes_when_transfer_fees_leave_no_collateral_for_the_amm() {
                     destination_credit: 0,
                 },
                 owner_residual_transfer: BenchmarkTokenTransferOutcome::default(),
-                junior_fee_transfer: BenchmarkTokenTransferOutcome::default(),
+                liquidation_fee_transfer: BenchmarkTokenTransferOutcome::default(),
                 min_collateral_recipient_credit: 0,
                 protocol_auction_split: ProtocolAuctionSplit::default(),
                 referral_interest_amount: 0,

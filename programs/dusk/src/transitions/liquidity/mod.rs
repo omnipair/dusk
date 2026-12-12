@@ -67,6 +67,14 @@ pub(crate) enum SwapCashPolicy {
         principal_removed: u64,
         debt_reduced: u64,
         repayment: u64,
+        /// Most of the write-off junior absorbs first; the rest stays a pro
+        /// rata reserve loss. An insolvent write-off caps it at the shortfall
+        /// at the EMA price, so the sale's price impact, which the pool's
+        /// inventory gains back, is shared by every LP (Nemesis R2-LEV-01).
+        /// It is stated on the whole debt; settlement deducts the protocol's
+        /// share of the written-off interest, which is not an LP loss
+        /// (Nemesis R3-LEV-01). `None` books the whole write-off junior first.
+        junior_loss_cap: Option<u64>,
     },
 }
 
@@ -287,7 +295,11 @@ impl Market {
 
         let srlp_amount = if self.base_side.shares.srlp_supply == 0 {
             let seed = srlp_amount / 1_000 + u64::from(!srlp_amount.is_multiple_of(1_000));
-            srlp_amount.checked_sub(seed).ok_or(ErrorCode::SupplyUnderflow)?
+            let creator_amount = srlp_amount.checked_sub(seed).ok_or(ErrorCode::SupplyUnderflow)?;
+            // The rounded-up junior seed can take the whole share; the first
+            // depositor must still receive redeemable srLP (DUSK-111).
+            require!(creator_amount > 0, ErrorCode::SlippageExceeded);
+            creator_amount
         } else {
             srlp_amount
         };
@@ -297,6 +309,50 @@ impl Market {
             srlp_amount,
             srlp_supply,
         })
+    }
+
+    /// srLP supply that earns swap fees and interest: total supply less
+    /// directly burned (forfeited) units.
+    pub(crate) fn yield_eligible_srlp_supply(&self) -> Result<u64> {
+        self.base_side
+            .shares
+            .srlp_supply
+            .checked_sub(self.base_side.shares.forfeited_srlp_supply)
+            .ok_or_else(|| ErrorCode::SupplyUnderflow.into())
+    }
+
+    /// Recognize srLP burned directly through Token-2022. Every Dusk path
+    /// keeps `srlp_supply == live mint supply + MIN_LIQUIDITY + junior
+    /// reserve shares + forfeited units` between instructions, so a smaller
+    /// live supply identifies a direct burn. The burned principal is
+    /// forfeited and stays in `srlp_supply`; only future yield stops
+    /// accruing to it. Indexes are carried forward over the old denominator
+    /// first, so growth booked before this call is not reassigned. A live
+    /// supply above the identity is never treated as a burn.
+    pub(crate) fn reconcile_live_srlp_supply(&mut self, live_mint_supply: u64) -> Result<()> {
+        let supply = self.base_side.shares.srlp_supply;
+        if supply == 0 {
+            return Ok(());
+        }
+        let accounted = live_mint_supply
+            .checked_add(MIN_LIQUIDITY)
+            .and_then(|value| value.checked_add(self.tranches.junior_reserve_shares))
+            .and_then(|value| value.checked_add(self.base_side.shares.forfeited_srlp_supply))
+            .ok_or(ErrorCode::SupplyOverflow)?;
+        if supply <= accounted {
+            return Ok(());
+        }
+        let burned = supply - accounted;
+        self.base_side.carry_forward_swap_fees()?;
+        self.quote_side.carry_forward_swap_fees()?;
+        for side in [&mut self.base_side, &mut self.quote_side] {
+            side.shares.forfeited_srlp_supply = side
+                .shares
+                .forfeited_srlp_supply
+                .checked_add(burned)
+                .ok_or(ErrorCode::SupplyOverflow)?;
+        }
+        Ok(())
     }
 
     pub fn remove_liquidity(&mut self, srlp_amount: u64) -> Result<RemoveLiquidityReceipt> {
@@ -341,9 +397,7 @@ impl Market {
         // srLP interest lane, discard its sub-atom carry so a later srLP
         // cohort cannot inherit a fraction left by the prior cohort.
         let ordinary_supply = self
-            .base_side
-            .shares
-            .srlp_supply
+            .yield_eligible_srlp_supply()?
             .saturating_sub(self.tranches.junior_reserve_shares)
             .saturating_sub(self.base_hlp_vault.srlp_shares)
             .saturating_sub(self.quote_hlp_vault.srlp_shares);
@@ -473,4 +527,9 @@ pub struct RemoveLiquidityReceipt {
     pub base_amount_out: u64,
     pub quote_amount_out: u64,
     pub srlp_supply: u64,
+}
+
+#[cfg(test)]
+mod direct_srlp_burn_tests {
+    include!("../../tests/transitions/srlp_direct_burn.rs");
 }

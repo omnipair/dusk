@@ -37,8 +37,9 @@ pub(crate) enum InterestSource {
 pub(crate) enum ProtocolCash {
     /// Cash must cover the share (`CashReserveUnderflow` otherwise).
     Required,
-    /// A spot swap applying a prepared plan: pay what cash allows. The
-    /// forgone share stays in LP principal.
+    /// Exit-liveness policy, used by spot swaps applying a prepared plan and
+    /// by hLP exits: pay what cash allows. The forgone share stays in LP
+    /// principal, so a holder is never blocked by the protocol's cut.
     IfCashAllows,
 }
 
@@ -51,23 +52,30 @@ pub(crate) struct HeldInterestUse {
     pub value: u64,
 }
 
-/// Split of newly recognized interest, for the accrual event.
+/// Split of newly recognized interest, for the accrual event. One
+/// recognition can exceed `u64::MAX` across its chunks, so the totals are
+/// `u128` like the ledgers they mirror and are never clamped (DUSK-107).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct InterestCredit {
-    pub protocol: u64,
-    pub operator: u64,
+    pub protocol: u128,
+    pub operator: u128,
     /// LP share: junior lane (or seed), ordinary srLP and both hLP vaults.
-    pub lp: u64,
+    pub lp: u128,
     /// hLP vault public interest netted against its funding debt.
-    pub netted: u64,
+    pub netted: u128,
 }
 
 impl InterestCredit {
-    fn add(&mut self, other: Self) {
-        self.protocol = self.protocol.saturating_add(other.protocol);
-        self.operator = self.operator.saturating_add(other.operator);
-        self.lp = self.lp.saturating_add(other.lp);
-        self.netted = self.netted.saturating_add(other.netted);
+    fn add(&mut self, other: Self) -> Result<()> {
+        for (total, part) in [
+            (&mut self.protocol, other.protocol),
+            (&mut self.operator, other.operator),
+            (&mut self.lp, other.lp),
+            (&mut self.netted, other.netted),
+        ] {
+            *total = total.checked_add(part).ok_or(ErrorCode::MarketMathOverflow)?;
+        }
+        Ok(())
     }
 }
 
@@ -201,7 +209,7 @@ impl Market {
                 value: borrowed,
             });
         }
-        let full = self.hlp_ema_collateral_value_in_borrowed(target, held_target, 0, current_slot)?;
+        let full = self.hlp_ema_collateral_value_in_borrowed(target, held_target, 0, Some(current_slot))?;
         let (used, value) = if full <= rest {
             (held_target, full)
         } else {
@@ -212,7 +220,7 @@ impl Market {
             )?)?;
             (
                 used,
-                self.hlp_ema_collateral_value_in_borrowed(target, used, 0, current_slot)?,
+                self.hlp_ema_collateral_value_in_borrowed(target, used, 0, Some(current_slot))?,
             )
         };
         Ok(HeldInterestUse {
@@ -299,7 +307,7 @@ impl Market {
         while remaining > 0 {
             let chunk = remaining.min(u128::from(u64::MAX));
             remaining -= chunk;
-            receipt.add(self.credit_interest_chunk(asset, source, chunk as u64, net)?);
+            receipt.add(self.credit_interest_chunk(asset, source, chunk as u64, net)?)?;
         }
         Ok(receipt)
     }
@@ -318,7 +326,9 @@ impl Market {
             markup <= BPS_DENOMINATOR && operator_share <= crate::state::MAX_OPERATOR_INTEREST_SHARE_BPS,
             ErrorCode::InvalidInterestFeeBps
         );
-        let senior_supply = self.tranches.senior_reserve_shares(self.base_side.shares.srlp_supply)?;
+        let senior_supply = self
+            .tranches
+            .senior_reserve_shares(self.yield_eligible_srlp_supply()?)?;
         let vault_shares = [self.base_hlp_vault.srlp_shares, self.quote_hlp_vault.srlp_shares];
         let fees = &mut self.side_mut(asset).fees;
         let ledger = &mut fees.ledger;
@@ -358,18 +368,32 @@ impl Market {
         // Funding interest goes to ordinary srLP and junior only; public
         // interest also credits the vault-held srLP pro rata.
         let vault_credit = if source == InterestSource::Public && senior_supply > 0 {
-            [
-                checked_u64(mul_div_u128(
-                    u128::from(senior),
-                    u128::from(vault_shares[0]),
-                    u128::from(senior_supply),
-                )?)?,
-                checked_u64(mul_div_u128(
-                    u128::from(senior),
-                    u128::from(vault_shares[1]),
-                    u128::from(senior_supply),
-                )?)?,
-            ]
+            let combined = vault_shares[0]
+                .checked_add(vault_shares[1])
+                .ok_or(ErrorCode::SupplyOverflow)?;
+            if combined == 0 {
+                [0, 0]
+            } else {
+                // Vault shares never exceed the senior supply: a junior loss
+                // burns junior and total supply alike, and the supply identity
+                // keeps vault shares under senior supply less MIN_LIQUIDITY.
+                // The min is a defensive bound only; were it ever to bind,
+                // the ordinary-supply subtraction below would revert with
+                // BrokenInvariant (Nemesis R2-REV-05).
+                let vault_amount = split_with_fraction(
+                    senior,
+                    combined.min(senior_supply),
+                    senior_supply,
+                    &mut fees.hlp_interest_fraction_q64,
+                )?;
+                let base = split_with_fraction(
+                    vault_amount,
+                    vault_shares[0],
+                    combined,
+                    &mut fees.base_hlp_interest_fraction_q64,
+                )?;
+                [base, vault_amount - base]
+            }
         } else {
             [0, 0]
         };
@@ -391,9 +415,9 @@ impl Market {
             fees.interest_growth_remainder_scaled = carry;
         }
         let mut receipt = InterestCredit {
-            protocol,
-            operator,
-            lp,
+            protocol: protocol.into(),
+            operator: operator.into(),
+            lp: lp.into(),
             netted: 0,
         };
         if source == InterestSource::Public {
@@ -406,7 +430,7 @@ impl Market {
             } else {
                 0
             };
-            receipt.netted = netted;
+            receipt.netted = netted.into();
             // A frozen vault owes its creditors more than it holds: its
             // credit stays with it for the terminal waterfall instead of
             // reaching its holders. Either way it is in `credited`, so the
@@ -517,7 +541,7 @@ impl Market {
                 InterestSource::Funding,
                 funding_now - funding_recognized,
                 false,
-            )?);
+            )?)?;
         } else if funding_now < funding_recognized {
             let settlement = self.settle_removed_interest(
                 asset,
@@ -531,7 +555,7 @@ impl Market {
         let public_now = self.public_unpaid_interest(asset)?;
         let public_recognized = self.side(asset).fees.ledger.public_recognized;
         if public_now > public_recognized {
-            receipt.add(self.credit_interest(asset, InterestSource::Public, public_now - public_recognized, net)?);
+            receipt.add(self.credit_interest(asset, InterestSource::Public, public_now - public_recognized, net)?)?;
         } else if public_now < public_recognized {
             let settlement = self.settle_removed_interest(
                 asset,
@@ -660,29 +684,6 @@ impl Market {
         Ok((settlement.protocol_paid, loss))
     }
 
-    /// Credit liquidation coverage collected for junior. The atoms are in the
-    /// reserve vault; they enter cash and the credited ledger together.
-    pub(crate) fn record_junior_liquidation_credit(&mut self, asset: MarketAsset, credit: u64) -> Result<()> {
-        if credit == 0 {
-            return Ok(());
-        }
-        let side = self.side_mut(asset);
-        require!(side.fees.junior.initialized, ErrorCode::BrokenInvariant);
-        let senior = side
-            .fees
-            .junior
-            .allocate(credit, TrancheRevenueSource::LiquidationCoverage)?;
-        require_eq!(senior, 0, ErrorCode::BrokenInvariant);
-        side.credit_reserve(credit, true)?;
-        side.fees.ledger.credited = side
-            .fees
-            .ledger
-            .credited
-            .checked_add(u128::from(credit))
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-        Ok(())
-    }
-
     /// `assert_interest_ledger` for both assets. Every instruction that
     /// mutates the ledger ends with it (`ledger_checked!` in `lib.rs`).
     pub fn assert_interest_ledgers(&self) -> Result<()> {
@@ -705,7 +706,7 @@ impl Market {
         require!(ledger.protocol_unpaid <= ledger.interest()?, ErrorCode::BrokenInvariant);
         require!(ledger.operator_claimable <= ledger.credited, ErrorCode::BrokenInvariant);
         require!(
-            u128::from(self.side(asset).fees.junior.seed_interest_amount) <= ledger.credited,
+            self.side(asset).fees.junior.seed_interest_amount <= ledger.credited,
             ErrorCode::BrokenInvariant
         );
         // Any loss beyond LP capital is recorded: C + D + I + Δ = P + Q + Pu.

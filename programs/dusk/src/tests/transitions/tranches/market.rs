@@ -31,6 +31,28 @@ fn one_shared_junior_budget_produces_reference_signal_on_both_sides() {
 }
 
 #[test]
+fn hlp_only_funding_prices_shared_junior_coverage_without_using_public_cash() {
+    let mut market = market();
+    // Replace the quote public debt with the same amount of indexed hLP funding.
+    market.debt.fixed_quote_shares = 0;
+    market.debt.fixed_quote_principal = 0;
+    market.base_hlp_vault.debt_shares = 80_000;
+    market.base_hlp_vault.debt_principal = 80_000;
+    market.base_hlp_vault.quote_hlp_live_reserve = 80_000;
+    market.assert_virtual_reserve_invariant(MarketAsset::Quote).unwrap();
+    let [base, quote] = market.tranche_rate_inputs().unwrap();
+    assert_eq!(base, RiskRateInput { signal_nad: Some(50_000_000), utilization_bps: 8_000 });
+    assert_eq!(quote, RiskRateInput { signal_nad: Some(250_000_000), utilization_bps: 0 });
+
+    // More quote funding dilutes the same junior budget on both assets.
+    market.base_hlp_vault.debt_shares *= 2;
+    market.base_hlp_vault.debt_principal *= 2;
+    let [base, quote] = market.tranche_rate_inputs().unwrap();
+    assert_eq!(base, RiskRateInput { signal_nad: Some(33_333_333), utilization_bps: 8_000 });
+    assert_eq!(quote, RiskRateInput { signal_nad: Some(166_666_666), utilization_bps: 0 });
+}
+
+#[test]
 fn senior_exit_changes_cash_signal_without_changing_junior_value() {
     let mut market = market();
     let before = market.tranches.junior_value(market.funded_reserve_value().unwrap(), 100_000).unwrap();
@@ -108,13 +130,15 @@ fn collected_revenue_is_split_and_seed_keeps_its_own_earnings() {
     let senior = 80_000;
     let junior = 20_000;
     let old_seed = market.tranches.permanent_receipts;
+    let receipts = market.tranches.junior_receipt_supply;
     market.base_side.record_interest_credit_with_supply(10_000, 0, Default::default(), 0, senior + junior).unwrap();
     let fees = &market.base_side.fees;
     assert_eq!(fees.ledger.credited, 10_000);
     assert_eq!(fees.interest_growth_index_q64 * senior as u128 >> 64, 5_000);
-    assert_eq!(fees.junior.interest_growth_q64 * junior as u128 >> 64, 5_000);
+    // The per-receipt index rounds down once over the padded receipt supply.
+    assert!((4_999..=5_000).contains(&(fees.junior.interest_growth_q64 * receipts as u128 >> 64)));
     market.checkpoint_junior_seed().unwrap();
-    assert_eq!(market.base_side.fees.junior.seed_interest_amount, 5_000 * old_seed / junior);
+    assert_eq!(market.base_side.fees.junior.seed_interest_amount, u128::from(5_000 * old_seed / receipts));
     // An exit fee changes seed ownership only after its old income checkpoint.
     market.tranches.pay_seed_fee(100).unwrap();
     market.synchronize_tranche_income();
@@ -128,6 +152,7 @@ fn permanent_seed_reinvestment_does_not_mint_senior_claims() {
     let mut market = market();
     let senior_before = market.tranches.senior_reserve_shares(market.base_side.shares.srlp_supply).unwrap();
     let seed_before = market.tranches.permanent_receipts;
+    let receipts_before = market.tranches.junior_receipt_supply;
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
         // The seed's credited interest is paid from reserve cash into
         // swap-fee custody; no token moves and the curve does not change.
@@ -145,7 +170,10 @@ fn permanent_seed_reinvestment_does_not_mint_senior_claims() {
     let funded = market.compound_junior_seed().unwrap();
     assert_eq!(funded.srlp_amount, 1_000);
     assert_eq!(market.tranches.senior_reserve_shares(funded.srlp_supply).unwrap(), senior_before);
-    assert_eq!(market.tranches.permanent_receipts, seed_before + 1_000);
+    // Every receipt the reinvestment issues belongs to the permanent seed.
+    let issued = market.tranches.junior_receipt_supply - receipts_before;
+    assert!(issued > 0);
+    assert_eq!(market.tranches.permanent_receipts, seed_before + issued);
     assert_eq!(market.base_side.fees.swap_fee_custody_balance, 0);
     assert_eq!(market.base_side.reserves.cash_reserve, 21_000);
     market.assert_market_invariants().unwrap();
@@ -328,4 +356,200 @@ fn native_compounding_allocates_half_to_each_tranche_including_empty_seed() {
             }
         }
     }
+}
+
+#[test]
+fn junior_archive_pays_residual_assets_only_to_an_impaired_generation() {
+    let mut market = market();
+    market.tranches = Default::default();
+    market.tranches.seed_from_creator(17, 1_017).unwrap();
+    assert!(market.settle_junior_archive_residual(None).is_err());
+    market.tranches.enter(999, 1_017).unwrap();
+    assert!(market.settle_junior_archive_residual(None).is_err());
+    market.tranches = Default::default();
+    market.tranches.junior_reserve_shares = 10;
+    market.tranches.junior_receipt_supply = 10;
+    assert!(market.settle_junior_archive_residual(None).is_err());
+    market.tranches.junior_receipt_supply = 20_000;
+    market.tranches.permanent_receipts = 0;
+    market.synchronize_tranche_income();
+    let supply = market.base_side.shares.srlp_supply;
+    let cash = market.base_side.reserves.cash_reserve;
+    let liability = market.base_side.fees.swap_fee_liability;
+    // A live market has observed its depth and price EMA.
+    market.finalize_amm_transition_and_observe_risk(1).unwrap();
+    assert_eq!(market.settle_junior_archive_residual(None).unwrap(), 10);
+    assert_eq!(market.base_side.shares.srlp_supply, supply - 10);
+    let paid = cash - market.base_side.reserves.cash_reserve;
+    assert!(paid > 0);
+    assert_eq!(market.base_side.fees.swap_fee_liability - liability, paid);
+    assert!(market.base_side.fees.junior.swap_growth_q64 > 0);
+    market.tranches.retire_wiped_generation().unwrap();
+}
+
+#[test]
+fn seed_interest_above_one_token_transfer_remains_fundable() {
+    let mut market = market();
+    let side = &mut market.base_side;
+    side.fees.junior.seed_interest_amount = u128::from(u64::MAX);
+    side.fees.junior.interest_growth_q64 = 1_u128 << 64;
+    side.fees.ledger.credited = u128::from(u64::MAX) + u128::from(market.tranches.permanent_receipts);
+    side.reserves.cash_reserve = 13;
+    let before = side.fees.ledger.credited;
+    assert_eq!(market.fund_junior_seed(MarketAsset::Base).unwrap(), 13);
+    assert_eq!(market.base_side.fees.junior.seed_interest_amount, before - 13);
+}
+
+#[test]
+fn a_liquidation_fee_is_protocol_revenue_and_pays_junior_nothing() {
+    // None of the liquidation fee goes to junior, so entering junior just before
+    // a liquidation captures none of it (DUSK-055; Nemesis REV-01, 02, 03 and 06).
+    let mut market = market();
+    let fee = crate::state::liquidation_fee(100_000, u64::MAX);
+    assert_eq!(fee, 3_000);
+    let before = market.base_side.fees;
+    let cash = market.base_side.reserves.cash_reserve;
+    market
+        .record_liquidation_fee(MarketAsset::Base, fee, Default::default())
+        .unwrap();
+    let fees = &market.base_side.fees;
+    assert_eq!(
+        fees.interest_protocol_fee_liability + fees.interest_buyback_fee_liability,
+        before.interest_protocol_fee_liability + before.interest_buyback_fee_liability + fee
+    );
+    assert_eq!(fees.junior.interest_growth_q64, before.junior.interest_growth_q64);
+    assert_eq!(fees.junior.swap_growth_q64, before.junior.swap_growth_q64);
+    assert_eq!(fees.ledger.credited, before.ledger.credited);
+    assert_eq!(market.base_side.reserves.cash_reserve, cash);
+}
+
+#[test]
+fn one_atom_liquidation_fees_all_reach_the_protocol() {
+    let mut market = market();
+    for _ in 0..5 {
+        let fee = crate::state::liquidation_fee(1, 1);
+        assert_eq!(fee, 1);
+        market
+            .record_liquidation_fee(MarketAsset::Base, fee, Default::default())
+            .unwrap();
+    }
+    let fees = &market.base_side.fees;
+    assert_eq!(fees.interest_protocol_fee_liability + fees.interest_buyback_fee_liability, 5);
+}
+
+/// Nemesis R3-REV-01: a credit loss and the pool it is absorbed from are
+/// valued at the symmetric risk EMA, not the lagging AMM center EMA. With the
+/// center EMA 25% above (quote loss) or 20% below (base loss) a 1:1 market
+/// whose risk EMA sits at spot, junior still burns its fair 500 shares of a
+/// 1,000 loss and senior stays whole.
+#[test]
+fn credit_losses_are_valued_at_the_risk_ema_not_the_center_ema() {
+    let senior_value = |market: &Market| {
+        let supply = market.base_side.shares.srlp_supply;
+        let senior = market.tranches.senior_reserve_shares(supply).unwrap();
+        let base = market.curve_reserve(MarketAsset::Base).unwrap();
+        let quote = market.curve_reserve(MarketAsset::Quote).unwrap();
+        (u128::from(base) + u128::from(quote)) * u128::from(senior) / u128::from(supply)
+    };
+    for (asset, center) in [(MarketAsset::Quote, NAD * 5 / 4), (MarketAsset::Base, NAD * 4 / 5)] {
+        let mut market = market();
+        market.risk.base_price_ema_nad = NAD;
+        market.amm.price_ema_nad = center;
+        let (junior_before, senior_before) = (market.tranches.junior_reserve_shares, senior_value(&market));
+        match asset {
+            MarketAsset::Base => {
+                market.debt.fixed_base_shares -= 1_000;
+                market.debt.fixed_base_principal -= 1_000;
+            }
+            MarketAsset::Quote => {
+                market.debt.fixed_quote_shares -= 1_000;
+                market.debt.fixed_quote_principal -= 1_000;
+            }
+        }
+        market.settle_public_debt(asset, 0, 0, 1_000).unwrap();
+        assert_eq!(junior_before - market.tranches.junior_reserve_shares, 500, "{asset:?}");
+        assert_eq!(senior_value(&market), senior_before, "{asset:?}");
+    }
+}
+
+/// Nemesis N5-REV-01. A partial junior loss burns reserve shares and keeps
+/// receipts, so repeated 90% losses with refills between them raise the
+/// receipt price tenfold each time. Once backing per receipt falls to 0.1% of
+/// opening, the generation is archived although it still holds far more than
+/// the 1,000 reserve shares the old rule required, and a fresh generation
+/// takes the full refill that the old one could not.
+#[test]
+fn a_hollow_generation_holding_capital_is_archived_and_junior_refills() {
+    let mut market = Market::current_layout();
+    market.debt.base_borrow_index_nad = NAD as u128;
+    market.debt.quote_borrow_index_nad = NAD as u128;
+    market.amm.launch_reference_price_nad = NAD;
+    market.config.settlement_divergence_bps = 500;
+    // About 1e15 srLP shares: a $1M-a-side pool of two nine-decimal tokens.
+    market.add_liquidity(1_000_000_000_000_000, 1_000_000_000_000_000).unwrap();
+    let supply = market.base_side.shares.srlp_supply;
+    market.tranches.enter(supply / 10 - market.tranches.junior_reserve_shares, supply).unwrap();
+    market.synchronize_tranche_income();
+    let mut rounds = 0;
+    while !market.tranches.archivable(market.base_side.shares.srlp_supply).unwrap() {
+        rounds += 1;
+        assert!(rounds <= 3, "three 90% losses reach the 0.1% backing ratio");
+        // A credit loss worth 90% of junior's capital, absorbed junior-first.
+        let supply = market.base_side.shares.srlp_supply;
+        let junior_value = market.tranches.junior_value(market.funded_reserve_value().unwrap(), supply).unwrap();
+        // Base atoms at amount scale 1e12 and price 1.
+        let loss = u64::try_from(junior_value * 9 / 10 / 1_000_000_000_000).unwrap();
+        market.base_side.debit_reserve(loss, true).unwrap();
+        market.absorb_funded_credit_loss(MarketAsset::Base, loss).unwrap();
+        assert!(market.tranches.junior_reserve_shares > 0, "junior is not wiped");
+        if market.tranches.archivable(market.base_side.shares.srlp_supply).unwrap() {
+            break;
+        }
+        let supply = market.base_side.shares.srlp_supply;
+        market.tranches.enter(supply / 10 - market.tranches.junior_reserve_shares, supply).unwrap();
+        market.synchronize_tranche_income();
+    }
+    let residual = market.tranches.junior_reserve_shares;
+    assert!(residual > 1_000, "the old 1,000-share rule refused this generation");
+    let supply = market.base_side.shares.srlp_supply;
+    market.finalize_amm_transition_and_observe_risk(1).unwrap();
+    assert_eq!(market.settle_junior_archive_residual(None).unwrap(), residual);
+    assert_eq!(market.base_side.shares.srlp_supply, supply - residual);
+    assert!(market.base_side.fees.junior.swap_growth_q64 > 0, "holders keep the residual's claim");
+    market.tranches.retire_wiped_generation().unwrap();
+    // The next generation takes a full refill at a fresh receipt price.
+    let supply = market.base_side.shares.srlp_supply;
+    market.tranches.enter(supply / 10, supply).unwrap();
+    assert_eq!(market.tranches.junior_receipt_supply, supply / 10);
+}
+
+/// Nemesis N5-REV-01. The residual leaves first-loss without the exit notice
+/// and is paid at the pool's reserve mix, so it waits while a junior exit could
+/// not convert (a pending hLP loss) and while spot is far from the EMA.
+#[test]
+fn a_hollow_residual_waits_for_pending_hlp_losses_and_a_settled_price() {
+    let mut market = market();
+    market.tranches = Default::default();
+    market.tranches.junior_reserve_shares = 10;
+    market.tranches.junior_receipt_supply = 20_000;
+    market.synchronize_tranche_income();
+    market.config.settlement_divergence_bps = 500;
+    market.finalize_amm_transition_and_observe_risk(1).unwrap();
+
+    let mut flash = market.clone();
+    flash.base_side.reserves.flash_receivable = 1;
+    assert_eq!(
+        flash.settle_junior_archive_residual(None).unwrap_err(),
+        anchor_lang::prelude::error!(ErrorCode::HlpSettlementUnavailable)
+    );
+
+    let spot = market.current_concentrated_spot_price_nad().unwrap().unwrap();
+    let mut pushed = market.clone();
+    pushed.risk.base_price_ema_nad = spot + spot / 10;
+    assert_eq!(
+        pushed.settle_junior_archive_residual(None).unwrap_err(),
+        anchor_lang::prelude::error!(ErrorCode::InvalidSettlementPrice)
+    );
+    pushed.risk.base_price_ema_nad = spot + spot / 25;
+    assert_eq!(pushed.settle_junior_archive_residual(None).unwrap(), 10);
 }

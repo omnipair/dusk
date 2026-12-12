@@ -52,6 +52,7 @@ pub struct ExecuteLeverageEntryOrder<'info> {
     #[account(
         mut,
         constraint = owner_refund_account.owner == order.owner @ LeverageDelegateError::InvalidTokenAccount,
+        constraint = owner_refund_account.key() == canonical_token_account(&order.owner, &debt_mint.to_account_info()) @ LeverageDelegateError::InvalidTokenAccount,
         constraint = owner_refund_account.mint == debt_mint.key() @ LeverageDelegateError::InvalidTokenAccount,
     )]
     pub owner_refund_account: Box<InterfaceAccount<'info, TokenAccount>>,
@@ -206,19 +207,27 @@ impl<'info> ExecuteLeverageEntryOrder<'info> {
             .get(hook_account_offset..)
             .ok_or(LeverageDelegateError::InvalidOrder)?;
 
-        let fee_budget = ctx
-            .accounts
-            .funding_vault
-            .amount
-            .checked_sub(bounty_debit)
-            .ok_or(LeverageDelegateError::InvalidOrder)?;
-        ctx.accounts.protocol_fee.collect_with_budget(
+        // The entry fee is mandatory, unlike the best-effort fee on exits:
+        // the escrow must still hold the bounty plus the full gross fee for
+        // the opened notional, or the whole entry reverts.
+        let fee_debit = gross_debit_for_net(
+            &ctx.accounts.debt_mint.to_account_info(),
+            order_protocol_fee(execution_value),
+            clock.epoch,
+        )?;
+        require_gte!(
+            ctx.accounts.funding_vault.amount,
+            bounty_debit
+                .checked_add(fee_debit)
+                .ok_or(LeverageDelegateError::MathOverflow)?,
+            LeverageDelegateError::ProtocolFeeEscrowInsufficient
+        );
+        ctx.accounts.protocol_fee.collect(
             owner_key,
             ctx.accounts.order.key(),
             &ctx.accounts.debt_mint,
             &ctx.accounts.futarchy_authority,
             execution_value,
-            fee_budget,
             ctx.accounts.funding_vault.to_account_info(),
             ctx.accounts.order.to_account_info(),
             signer,
@@ -232,6 +241,7 @@ impl<'info> ExecuteLeverageEntryOrder<'info> {
             bounty_debit,
             LeverageDelegateError::InvalidTokenAccount
         );
+        ctx.accounts.executor_bounty_account.reload()?;
         let executor_balance_before = ctx.accounts.executor_bounty_account.amount;
         if bounty_debit > 0 {
             transfer_checked(
@@ -264,6 +274,7 @@ impl<'info> ExecuteLeverageEntryOrder<'info> {
         );
         ctx.accounts.funding_vault.reload()?;
         let surplus = ctx.accounts.funding_vault.amount;
+        ctx.accounts.owner_refund_account.reload()?;
         let owner_balance_before = ctx.accounts.owner_refund_account.amount;
         if surplus > 0 {
             transfer_checked(
@@ -290,9 +301,12 @@ impl<'info> ExecuteLeverageEntryOrder<'info> {
             .amount
             .checked_sub(owner_balance_before)
             .ok_or(LeverageDelegateError::MathOverflow)?;
+        // The executor chooses `args`; the owner's signed minimum always binds.
         require_gte!(
             owner_credit,
-            args.min_owner_refund_out,
+            ctx.accounts
+                .order
+                .required_owner_refund(args.min_owner_refund_out),
             LeverageDelegateError::InvalidOrder
         );
         require_eq!(

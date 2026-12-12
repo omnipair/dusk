@@ -1,15 +1,27 @@
-use crate::{errors::ErrorCode, state::Market};
+use crate::{
+    errors::ErrorCode,
+    state::{ConcentratedCurveParameters, Market, MAX_CONCENTRATION_RAMP_STEP_SLOTS},
+};
 use anchor_lang::prelude::*;
 
 impl Market {
-    /// Swaps lazily attempt the announced ramp. An unfunded or unhealthy
-    /// candidate remains unapplied; the existing market stays usable.
+    /// Swaps lazily attempt the announced ramp. An unfunded candidate, or one
+    /// attempted at high utilization, remains unapplied; the existing market stays usable.
     /// Withdrawals and repayments never depend on successfully advancing it.
+    ///
+    /// `start` and `start_slot` hold the shape last applied and its position
+    /// on the schedule. An attempt advances that position by at most
+    /// `MAX_CONCENTRATION_RAMP_STEP_SLOTS`, so a ramp that was not attempted,
+    /// or was held back by a guard, catches up in bounded steps that
+    /// arbitrage can follow rather than repricing unchanged inventory in one
+    /// jump. A ramp that falls behind completes after `end_slot`.
     pub(crate) fn advance_concentration_ramp(&mut self, slot: u64) -> Result<bool> {
         let ramp = self.amm.concentration_ramp;
         if !ramp.active || !self.amm.initialized || slot <= ramp.last_attempt_slot {
             return Ok(false);
         }
+        // `last_attempt_slot >= start_slot`, so every step makes progress.
+        let step_slot = slot.min(ramp.start_slot.saturating_add(MAX_CONCENTRATION_RAMP_STEP_SLOTS));
         let config = self.config;
         let amm = self.amm.clone();
         let oracle = self.oracle.clone();
@@ -20,12 +32,11 @@ impl Market {
         let risk_revision = self.risk_revision;
         let observation = self.last_marginal_observation_nad;
         let last_update_slot = self.last_update_slot;
-        let attempt: Result<()> = (|| {
+        let attempt: Result<ConcentratedCurveParameters> = (|| {
             self.assert_parameter_execution_utilization()?;
             let funded_before = self.funded_reserve_value()?;
-            self.config
-                .amm
-                .set_concentrated_curve_parameters(ramp.candidate(slot)?)?;
+            let candidate = ramp.candidate(step_slot)?;
+            self.config.amm.set_concentrated_curve_parameters(candidate)?;
             self.config.validate()?;
             if self.config.amm.is_cpmm() {
                 self.release_protected_recenter_reserves()?;
@@ -35,10 +46,9 @@ impl Market {
                 self.funded_reserve_value()? >= funded_before,
                 ErrorCode::OperatorPolicyExceeded
             );
-            self.assert_market_health()?;
-            Ok(())
+            Ok(candidate)
         })();
-        if attempt.is_err() {
+        let Ok(candidate) = attempt else {
             self.config = config;
             self.amm = amm;
             self.oracle = oracle;
@@ -53,9 +63,16 @@ impl Market {
             // Do not repeat its full guard work inside a composed operation.
             self.amm.concentration_ramp.last_attempt_slot = slot;
             return Ok(false);
+        };
+        let applied = &mut self.amm.concentration_ramp;
+        applied.last_attempt_slot = slot;
+        if step_slot >= ramp.end_slot {
+            applied.active = false;
+        } else {
+            // Continue from the applied shape over the remaining schedule.
+            applied.start = candidate;
+            applied.start_slot = step_slot;
         }
-        self.amm.concentration_ramp.last_attempt_slot = slot;
-        self.amm.concentration_ramp.active = slot < ramp.end_slot;
         Ok(true)
     }
 }

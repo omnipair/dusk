@@ -34,6 +34,7 @@ pub struct SettleHlpOrderYield<'info> {
     #[account(
         mut,
         constraint = owner_hlp_account.owner == order.owner @ LeverageDelegateError::InvalidTokenAccount,
+        constraint = owner_hlp_account.key() == canonical_token_account(&order.owner, &target_hlp_mint.to_account_info()) @ LeverageDelegateError::InvalidTokenAccount,
         constraint = owner_hlp_account.mint == target_hlp_mint.key() @ LeverageDelegateError::InvalidTokenAccount,
     )]
     pub owner_hlp_account: Box<InterfaceAccount<'info, TokenAccount>>,
@@ -50,16 +51,18 @@ pub struct SettleHlpOrderYield<'info> {
     #[account(
         mut,
         constraint = owner_base_account.owner == order.owner @ LeverageDelegateError::InvalidTokenAccount,
+        constraint = owner_base_account.key() == canonical_token_account(&order.owner, &base_mint.to_account_info()) @ LeverageDelegateError::InvalidTokenAccount,
         constraint = owner_base_account.mint == base_mint.key() @ LeverageDelegateError::InvalidTokenAccount,
     )]
     pub owner_base_account: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(
         mut,
         constraint = owner_quote_account.owner == order.owner @ LeverageDelegateError::InvalidTokenAccount,
+        constraint = owner_quote_account.key() == canonical_token_account(&order.owner, &quote_mint.to_account_info()) @ LeverageDelegateError::InvalidTokenAccount,
         constraint = owner_quote_account.mint == quote_mint.key() @ LeverageDelegateError::InvalidTokenAccount,
     )]
     pub owner_quote_account: Box<InterfaceAccount<'info, TokenAccount>>,
-    /// CHECK: Order owner receives account rent; yield recipients are checked by Dusk.
+    /// CHECK: Order owner receives account rent; yield recipients are checked by Dusk. Signs for transfer-fee assets.
     #[account(mut, address = order.owner)]
     pub owner: AccountInfo<'info>,
     /// CHECK: Canonical Dusk CPI-event authority.
@@ -75,6 +78,16 @@ impl<'info> SettleHlpOrderYield<'info> {
         ctx: Context<'_, '_, '_, 'info, Self>,
         _args: HlpOrderIdArgs,
     ) -> Result<()> {
+        // Settlement is otherwise permissionless and realizes the owner's
+        // yield at whatever transfer fee the caller's epoch has. When an asset
+        // carries the extension, even at a zero rate its authority can raise,
+        // only the owner chooses when its yield pays that fee.
+        require!(
+            ctx.accounts.owner.is_signer
+                || (dusk::token::is_fee_free_mint(&ctx.accounts.base_mint)?
+                    && dusk::token::is_fee_free_mint(&ctx.accounts.quote_mint)?),
+            LeverageDelegateError::OwnerSignatureRequired
+        );
         validate_hlp_yield_account(
             &ctx.accounts.base_yield_account,
             ctx.accounts.order.key(),

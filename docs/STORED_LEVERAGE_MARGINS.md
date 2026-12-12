@@ -23,7 +23,11 @@ and liquidation health. No initial-margin check becomes a liquidation trigger.
 
 Increasing risk rechecks the resulting whole position. The reference can tighten
 to current conservative depth on that action; it cannot improve merely because
-temporary depth was added. Previously retained equity cannot be refunded by a
+temporary depth was added (re-audit H-1) or because cash was raised earlier in
+the same slot: principal repaid within the slot comes off the cash, and in-slot
+borrowing cannot cancel it (Nemesis R3-LEV-02). Repaid cash counts from the next slot, so holding
+a repayment across the slot boundary is the only way to raise the reference
+with it; cash leaving within a slot lowers it at once. Previously retained equity cannot be refunded by a
 falling market potential. Pure debt repayments do not reprice terms or require
 restoring initial health. A proportional close releases the same proportion of
 the obligation, rounding the retained amount up; maintenance can fall as size
@@ -41,10 +45,13 @@ withdrawal does not remove it a second time. Future flash sessions must leave
 this exposure live until settlement, as specified in the flash contract.
 
 Conservative side depth is the smaller of collateral cash and debt cash
-converted at the symmetric reference, then scaled down if pessimistic depth
-EMA is below current total curve depth. Curve amplification and receivables
-cannot count as physical cash. Zero usable depth rejects new risk. The risk
-observation prevents a same-slot LP addition from instantly increasing depth.
+converted at the symmetric reference. Each side's cash first loses the curve
+reserves the admission depth has not admitted yet: the reserves times
+`(current depth − pessimistic depth) / current depth`. An LP addition therefore
+adds nothing until the admission depth admits it (re-audit H-1). Scaling cash
+by the depth ratio instead would count the addition in full against existing
+debt, because cash excludes outstanding loans. Curve amplification and
+receivables cannot count as physical cash. Zero usable depth rejects new risk.
 
 Let `S(E,L)` be the progressive 10/15/20% initial-equity amount for aggregate
 collateral E at depth L. The admission potential keeps the earlier gentle
@@ -71,9 +78,16 @@ the result. Smaller positions still have different maintenance/liquidation
 behavior, and this does not guarantee an aggregate equity floor after price
 losses or external liquidity removal.
 
-Admission checks the retained IM against executable exit equity and reference
-equity, including directional EMA protection and the existing scheduled token
-fee admission policy. The fixed 2% unwind-impact rejection is removed. The 20x
+Admission checks the retained IM against exit equity at the admitted depth and
+reference equity, including directional EMA protection and the existing
+scheduled token fee admission policy. Exit equity at the admitted depth sells the
+collateral on the live curve scaled down by `pessimistic depth / current depth`,
+so liquidity added within the admission depth's recovery window cannot vouch
+for a position it can leave before the position closes (re-audit H-1). The
+scaled sale is the live quote of `x / k` scaled back by `k`, which is exact for
+a curve whose liquidity terms are all scaled by `k`. Decreases and partial
+closes check the position they leave the same way. Receipts and events still
+report the live executable quote. The fixed 2% unwind-impact rejection is removed. The 20x
 requested-multiplier ceiling remains an outer bound, not an executable quote.
 Increasing debt without increasing collateral (margin extraction) is included;
 its resulting debt and entry obligation are both checked.

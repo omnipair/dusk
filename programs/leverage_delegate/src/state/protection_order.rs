@@ -36,14 +36,22 @@ impl ProtectionOrder {
     /// large price move one capped payment cannot restore the target, and
     /// refusing it would leave the funded position to liquidation.
     /// `remaining_lp` must still be the budget from before this execution.
+    /// `payment_amount` is the measured debit, not the keeper's request: a
+    /// repayment CPI can debit less than requested, and an unspent allowance
+    /// must not count as spending the per-execution cap. `payment_slack` is
+    /// how far below the cap a whole-allowance debit can land: Dusk burns
+    /// whole debt shares, so repaying the cap can debit up to one share less
+    /// (Nemesis R4-LEV-04).
     pub fn accepts_health(
         &self,
         before: u64,
         after: u64,
         lp_amount: u64,
         payment_amount: u64,
+        payment_slack: u64,
     ) -> bool {
-        let spends_cap = payment_amount == self.max_payment_per_execution
+        let spends_cap = payment_amount.saturating_add(payment_slack)
+            >= self.max_payment_per_execution
             || lp_amount == self.max_lp_per_execution.min(self.remaining_lp);
         after > before && (after >= self.target_health_bps || spends_cap)
     }

@@ -1,6 +1,28 @@
 pub(crate) use preview::NewPositionPreviewContext;
 
 impl Market {
+    /// Records `collateral` as one debt side's aggregate contribution, valued
+    /// at the current symmetric EMA as positions written at
+    /// that price would be.
+    pub fn set_global_health_contribution_at_current_price(&mut self, debt_asset: MarketAsset, collateral: u64) {
+        let collateral_asset = debt_asset.opposite();
+        let collateral_nad = self
+            .normalize_amount(collateral as u128, self.side(collateral_asset).asset_decimals)
+            .unwrap();
+        let price_nad = self.pessimistic_collateral_price_nad(collateral_asset, &self.risk, false) as u128;
+        let value_nad = mul_div_u128(collateral_nad, price_nad, NAD as u128).unwrap();
+        match debt_asset {
+            MarketAsset::Base => {
+                self.debt.global_health_quote_contribution_for_base_debt = collateral;
+                self.debt.global_health_quote_value_for_base_debt_nad = value_nad;
+            }
+            MarketAsset::Quote => {
+                self.debt.global_health_base_contribution_for_quote_debt = collateral;
+                self.debt.global_health_base_value_for_quote_debt_nad = value_nad;
+            }
+        }
+    }
+
     /// Liquidation capacity divided by debt, in basis points, for protection
     /// orders. Uses the same linear collateral valuation as borrow liquidation.
     /// Debt-free sides return u64::MAX. Call update before observing this value.

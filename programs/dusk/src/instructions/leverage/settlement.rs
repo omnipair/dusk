@@ -326,6 +326,7 @@ pub fn invoke_delegated_approval_callback<'info>(
     data: Vec<u8>,
     accounts: &[AccountInfo<'info>],
     protected_accounts: &[Pubkey],
+    shared_payout: bool,
     writable_protected_accounts: &[Pubkey],
     expected_action: u32,
     expected_market: Pubkey,
@@ -342,13 +343,23 @@ pub fn invoke_delegated_approval_callback<'info>(
     require!(delegated_program.executable, ErrorCode::InvalidLeverageDelegation);
     buffers.instruction.program_id = delegated_program.key();
     buffers.instruction.accounts.clear();
+    let mut duplicate_payout_available = shared_payout;
     for (index, account) in accounts.iter().enumerate() {
+        let is_shared_payout = shared_payout && account.key == &expected_recipient_token_account;
         for prior in accounts.iter().take(index) {
-            require_keys_neq!(account.key(), prior.key(), ErrorCode::InvalidLeverageDelegation);
+            if account.key == prior.key {
+                // A shared owner/treasury token account fills two callback roles.
+                // Both references are read-only and all other keys remain unique.
+                require!(
+                    is_shared_payout && duplicate_payout_available,
+                    ErrorCode::InvalidLeverageDelegation
+                );
+                duplicate_payout_available = false;
+            }
         }
         let is_protected = protected_accounts.contains(account.key);
         let is_writable_protected = writable_protected_accounts.contains(account.key);
-        let meta = if is_protected && !is_writable_protected {
+        let meta = if is_shared_payout || (is_protected && !is_writable_protected) {
             AccountMeta::new_readonly(account.key(), false)
         } else {
             AccountMeta {
@@ -581,6 +592,7 @@ pub fn record_interest_paid<'info>(
     referral_accrual: Option<&mut Account<'info, ReferralAccrual>>,
     interest_paid: u64,
     protocol_paid: u64,
+    earned_protocol_q64: u128,
 ) -> Result<ReferralInterestAccrualReceipt> {
     let referral_receipt = crate::instructions::referral::accounting::accrue_referral_interest_with_protocol(
         expected_referral_partner,
@@ -592,6 +604,7 @@ pub fn record_interest_paid<'info>(
         debt_mint,
         interest_paid,
         protocol_paid,
+        earned_protocol_q64,
     )?;
     market.book_paid_protocol_interest(
         debt_asset,

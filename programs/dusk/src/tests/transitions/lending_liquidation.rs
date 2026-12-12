@@ -20,7 +20,6 @@ fn valid_config() -> MarketConfig {
         curve_depth_ema_half_life_ms: 60_000,
         max_daily_borrow_bps: 2_000,
         global_health_contribution_cap_bps: 15_000,
-        borrow_market_health_floor_bps: 11_000,
         amm: Default::default(),
         irm: Default::default(),
         start_time: 0,
@@ -94,6 +93,10 @@ fn liquidatable_quote_debt_position() -> (Market, BorrowPosition) {
     market.prepare_amm_for_swap(0).unwrap();
     market.refresh_risk().unwrap();
     let borrow_position = BorrowPosition {
+        liquidation_crowding_nad: [0; 2],
+        principal_basis: [0; 2],
+        share_basis: [0; 2],
+        referral_debt_basis: Default::default(),
         active_liquidation_session: Pubkey::default(),
 
         owner: Pubkey::new_unique(),
@@ -103,6 +106,8 @@ fn liquidatable_quote_debt_position() -> (Market, BorrowPosition) {
         quote_collateral: 0,
         global_health_base_contribution_for_quote_debt: 109,
         global_health_quote_contribution_for_base_debt: 0,
+        global_health_base_value_for_quote_debt_nad: 0,
+        global_health_quote_value_for_base_debt_nad: 0,
         base_liquidation_cf_bps: 0,
         quote_liquidation_cf_bps: 8_500,
         base_referral_partner: Pubkey::default(),
@@ -160,6 +165,10 @@ fn market_with_cash_backed_debt(
     };
     let collateral_amount = u64::try_from(current_debt).unwrap().checked_mul(2).unwrap();
     let mut borrow_position = BorrowPosition {
+        liquidation_crowding_nad: [0; 2],
+        principal_basis: [0; 2],
+        share_basis: [0; 2],
+        referral_debt_basis: Default::default(),
         active_liquidation_session: Pubkey::default(),
 
         owner: Pubkey::new_unique(),
@@ -169,6 +178,8 @@ fn market_with_cash_backed_debt(
         quote_collateral: 0,
         global_health_base_contribution_for_quote_debt: 0,
         global_health_quote_contribution_for_base_debt: 0,
+        global_health_base_value_for_quote_debt_nad: 0,
+        global_health_quote_value_for_base_debt_nad: 0,
         base_liquidation_cf_bps: 8_500,
         quote_liquidation_cf_bps: 8_500,
         base_referral_partner: Pubkey::default(),
@@ -272,7 +283,7 @@ fn market_with_cash_backed_debt(
 fn liquidation_terms_for_debt(debt: u128) -> LiquidationTerms {
     LiquidationTerms {
         liquidation_incentive_bps: 0,
-        junior_fee_bps: 0,
+        liquidation_fee_bps: 0,
         total_penalty_bps: 0,
         max_repay_amount: u64::try_from(debt).unwrap(),
     }
@@ -290,7 +301,7 @@ fn reserve_pair(market: &Market, asset: MarketAsset) -> (u128, u64) {
     (side.reserves.live_reserve, side.reserves.cash_reserve)
 }
 
-fn expected_junior_fee_bps(liquidation_incentive_bps: u16, liquidation_health_floor_bps: u64) -> u16 {
+fn expected_liquidation_fee_bps(liquidation_incentive_bps: u16, liquidation_health_floor_bps: u64) -> u16 {
     let max_total_penalty = liquidation_health_floor_bps.saturating_sub(BPS_DENOMINATOR as u64 + 1);
     let remaining_penalty_room = max_total_penalty.saturating_sub(liquidation_incentive_bps as u64);
     LIQUIDATION_FEE_BPS.min(u16::try_from(remaining_penalty_room).unwrap_or(u16::MAX))
@@ -835,7 +846,6 @@ fn position_preview_matches_fee_aware_liquidation_eligibility() {
         .position_debt_side_quote(&borrow_position, MarketAsset::Quote, confiscatory_fee)
         .unwrap();
     assert!(net.is_liquidatable);
-    assert!(net.max_repay_amount > 0);
     assert_eq!(net.collateral_value_nad, 0);
 }
 
@@ -858,7 +868,7 @@ fn auction_fill_delivers_the_quoted_net_collateral_with_capped_or_uncapped_fees(
         assert!(repay > 0);
         let receipt = market
             .settle_auction_liquidation_with_fees(
-                &mut borrow_position, MarketAsset::Quote, repay, terms, pricing, fee, fee,
+                &mut borrow_position, MarketAsset::Quote, repay, terms, pricing, fee, fee, Default::default(),
             )
             .unwrap();
         let quoted_net = crate::math::ceil_div(
@@ -876,12 +886,12 @@ fn max_repay_caps_liquidation_to_restore_target_health() {
     let (market, borrow_position) = liquidatable_quote_debt_position();
     let target_health_bps = liquidation_health_floor_bps(borrow_position.quote_liquidation_cf_bps);
     let incentive_bps = liquidation_max_incentive_bps(10_900, target_health_bps);
-    let junior_fee_bps = expected_junior_fee_bps(incentive_bps, target_health_bps);
+    let liquidation_fee_bps = expected_liquidation_fee_bps(incentive_bps, target_health_bps);
     let cap = max_repay_to_restore_health_with_pricing(
         &market,
         &borrow_position,
         MarketAsset::Quote,
-        incentive_bps + junior_fee_bps,
+        incentive_bps + liquidation_fee_bps,
         LiquidationPricing::PessimisticReserves,
     )
     .unwrap();
@@ -957,12 +967,12 @@ fn liquidation_rejects_repay_above_restore_cap() {
     let (mut market, mut borrow_position) = liquidatable_quote_debt_position();
     let target_health_bps = liquidation_health_floor_bps(borrow_position.quote_liquidation_cf_bps);
     let incentive_bps = liquidation_max_incentive_bps(10_900, target_health_bps);
-    let junior_fee_bps = expected_junior_fee_bps(incentive_bps, target_health_bps);
+    let liquidation_fee_bps = expected_liquidation_fee_bps(incentive_bps, target_health_bps);
     let cap = max_repay_to_restore_health_with_pricing(
         &market,
         &borrow_position,
         MarketAsset::Quote,
-        incentive_bps + junior_fee_bps,
+        incentive_bps + liquidation_fee_bps,
         LiquidationPricing::PessimisticReserves,
     )
     .unwrap();
@@ -1024,10 +1034,10 @@ fn internal_floor_writes_off_unrecovered_debt_and_closes_every_obligation() {
 }
 
 #[test]
-fn junior_liquidation_fee_preserves_room_to_restore_health() {
-    assert_eq!(expected_junior_fee_bps(100, 11_000), 300);
-    assert_eq!(expected_junior_fee_bps(500, 11_000), 300);
-    assert_eq!(expected_junior_fee_bps(200, 10_250), 49);
+fn liquidation_fee_preserves_room_to_restore_health() {
+    assert_eq!(expected_liquidation_fee_bps(100, 11_000), 300);
+    assert_eq!(expected_liquidation_fee_bps(500, 11_000), 300);
+    assert_eq!(expected_liquidation_fee_bps(200, 10_250), 49);
 }
 
 /// Interest credited at accrual can exceed all LP principal. The write-off

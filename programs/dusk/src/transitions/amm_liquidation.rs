@@ -1,7 +1,6 @@
 use anchor_lang::prelude::*;
 
 use crate::{
-    constants::NAD,
     errors::ErrorCode,
     math::mul_div_u128,
     state::*,
@@ -18,7 +17,8 @@ use crate::{
 pub struct EmergencyLiquidationQuote {
     /// Symmetric collateral-price EMA (debt per collateral, NAD), not live spot.
     pub reference_price_nad: u64,
-    /// Smoothed total active curve depth used only for settlement sizing.
+    /// Total active curve depth used only for settlement sizing: the depth
+    /// EMA, but never more than the live depth.
     pub reference_depth_nad: u128,
     pub full: bool,
     pub collateral_debit: u64,
@@ -28,9 +28,7 @@ pub struct EmergencyLiquidationQuote {
     pub shares_to_burn: u128,
     pub reward_credit: u64,
     pub reward_debit: u64,
-    pub fee: LiquidationFeeAllocation,
-    pub junior_fee_debit: u64,
-    pub revenue_fee_debit: u64,
+    pub fee: u64,
     pub owner_debit: u64,
     pub owner_credit: u64,
     pub loss: LiquidationLossAllocation,
@@ -44,12 +42,6 @@ pub(crate) struct PreparedEmergencyLiquidation {
     pub swap: Option<Box<PreparedSwap>>,
     pub allocation: LiquidationDebtAllocation,
     pub policy: SwapCashPolicy,
-}
-
-/// Junior and protocol liquidation fees stay in the reserve vault, so their
-/// debit from the sale output equals their credit.
-fn fee_debits(fee: LiquidationFeeAllocation) -> (u64, u64) {
-    (fee.junior, fee.protocol)
 }
 
 impl Market {
@@ -69,29 +61,16 @@ impl Market {
         slot: u64,
         protocol_fee_bps: u16,
     ) -> Result<PreparedEmergencyLiquidation> {
-        // Prove the bound against the unchanged market before preparation.
-        // Copying the entire market solely for this read exhausted SBF heap.
-        // The proof and the quote share one reference copy for the same reason.
-        // They also share every repeated read: health, risk and the EMA curve.
+        // Advance the clock, any due concentration-ramp step and any earlier
+        // center target first, so the quote reads the curve it executes on.
+        // Swap preparation repeats these idempotently at the same slot.
+        self.prepare_amm_for_swap(slot)?;
+        self.advance_one_amm_controller_target(slot)?;
+        // Copying the entire market for a reference read exhausted SBF heap,
+        // so the quote keeps one reference copy and shares every repeated
+        // read: risk and the EMA curve.
         let mut scratch = None;
         let mut reads = LiquidationReads::default();
-        if !full && collateral_debit > 1 {
-            require!(
-                self.proves_partial_bound(
-                    position,
-                    asset,
-                    collateral_fee,
-                    eligibility_fee,
-                    debt_fee,
-                    now,
-                    slot,
-                    Some(collateral_debit),
-                    &mut scratch,
-                    &mut reads,
-                )?,
-                ErrorCode::LiquidationRepayTooLarge
-            );
-        }
         let prepared = self.prepare_emergency_candidate(
             position,
             asset,
@@ -110,7 +89,7 @@ impl Market {
     }
 
     // Keep the prepared swap and candidate calculation out of the outer
-    // recovery-proof frame on SBF.
+    // instruction frame on SBF.
     #[inline(never)]
     pub(crate) fn prepare_emergency_candidate(
         &mut self,
@@ -128,41 +107,26 @@ impl Market {
         reads: &mut LiquidationReads,
     ) -> Result<PreparedEmergencyLiquidation> {
         position.require_idle()?;
-        let health_before = reads.health(self, position, asset, eligibility_fee)?;
-        require!(health_before.emergency_allowed()?, ErrorCode::PositionNotLiquidatable);
+        let health_before =
+            self.flash_liquidation_health_with(position, asset, eligibility_fee, || reads.current_risk(self))?;
+        // Emergency settlement writes off a position the EMA prices as
+        // insolvent, whole. It needs no outside liquidity, so bad debt always
+        // has a path; solvent positions liquidate through flash routes at the
+        // EMA price (Nemesis R2-LEV-01).
+        require!(
+            health_before.debt > 0 && health_before.debt >= health_before.collateral_value,
+            ErrorCode::PositionNotLiquidatable
+        );
+        require!(full, ErrorCode::InvalidArgument);
         let available = position.collateral(asset);
         require!(
             collateral_debit > 0 && collateral_debit <= available,
             ErrorCode::InsufficientAmount
         );
-        // A full sale clears the live collateral. The argument is the amount
-        // the caller priced and only a floor, so collateral credited to the
-        // position first cannot make the fallback revert; min_swap_output and
-        // min_reward_credit bound the outcome.
-        let collateral_debit = if full { available } else { collateral_debit };
-        if full {
-            require!(
-                health_before.debt >= health_before.collateral_value
-                    // Full AMM fallback depends on whether a smaller AMM sale
-                    // can restore MM + buffer, not whether an external buyer or
-                    // a tiny below-target partial could improve health.
-                    || self.proves_partial_bound(
-                        position,
-                        asset,
-                        collateral_fee,
-                        eligibility_fee,
-                        debt_fee,
-                        now,
-                        slot,
-                        Some(available),
-                        scratch,
-                        reads,
-                    )?,
-                ErrorCode::LiquidationRepayTooLarge
-            );
-        } else {
-            require!(collateral_debit < available, ErrorCode::LiquidationRepayTooLarge);
-        }
+        // The argument is the amount the caller priced and only a floor, so
+        // collateral credited to the position first cannot make the write-off
+        // revert; min_swap_output and min_reward_credit bound the outcome.
+        let collateral_debit = available;
         let rates = health_before.rates()?;
         let collateral_credit = collateral_fee.unwind_credit(collateral_debit)?;
         let mut swap = if collateral_credit == 0 {
@@ -188,49 +152,32 @@ impl Market {
         .map_err(|_| ErrorCode::MarketMathOverflow)?;
         let reward_debit = debt_fee.effective_gross_for_credit(reward_credit)?;
         let budget = output.checked_sub(reward_debit).ok_or(ErrorCode::InsufficientAmount)?;
-        let (allocation, repayment, fee) = if full {
-            let allocation = self.liquidation_debt_allocation(position, asset, position.shares(asset))?;
-            let repayment = allocation.debt.min(budget);
-            let surplus = budget - repayment;
-            let (mut low, mut high) = (0, LiquidationFeeAllocation::quote(repayment, surplus).total);
-            while low < high {
-                let cap = low + (high - low).div_ceil(2);
-                let fee = LiquidationFeeAllocation::quote(repayment, cap);
-                let (junior, revenue) = fee_debits(fee);
-                if u128::from(junior) + u128::from(revenue) <= u128::from(surplus) {
-                    low = cap;
-                } else {
-                    high = cap - 1;
-                }
-            }
-            (allocation, repayment, LiquidationFeeAllocation::quote(repayment, low))
-        } else {
-            let (allocation, fee) = self.quote_emergency_partial_repayment(position, asset, budget)?;
-            (allocation, allocation.debt, fee)
-        };
-        let remaining = available - collateral_debit;
+        let allocation = self.liquidation_debt_allocation(position, asset, position.shares(asset))?;
+        let repayment = allocation.debt.min(budget);
+        // The fee stays in the reserve vault, so its debit from the sale
+        // output equals its credit and the surplus caps it directly.
+        let fee = liquidation_fee(repayment, budget - repayment);
+        // Junior absorbs first only what the collateral leaves unpaid at the
+        // EMA price, with the caller reward. The collateral enters the pool at
+        // that value, so the part of the write-off the reference curve's
+        // impact adds is matched by the pool's inventory and shared pro rata.
+        // Settlement deducts the protocol's share of the written-off interest
+        // from this cap (Nemesis R3-LEV-01).
+        let collateral_value = self.liquidation_value_at(asset, collateral_credit, &reads.current_risk(self)?)?;
+        let junior_loss_cap = allocation
+            .debt
+            .saturating_add(reward_debit)
+            .saturating_sub(collateral_value);
         let health_after = LiquidationHealth {
-            collateral_value: self.liquidation_value_at(
-                asset,
-                eligibility_fee.unwind_credit(remaining)?,
-                &reads.current_risk(self)?,
-            )?,
+            collateral_value: self.liquidation_value_at(asset, 0, &reads.current_risk(self)?)?,
             debt: allocation.remaining_debt,
-            maintenance_bps: position.maintenance(asset, remaining.max(1))?,
+            maintenance_bps: position.maintenance(asset, 1)?,
         };
-        if !full {
-            require!(
-                health_before.improves(health_after)?,
-                ErrorCode::LiquidationDoesNotImproveHealth
-            );
-        }
         let loss =
             LiquidationLossAllocation::quote(allocation.principal.min(allocation.debt), allocation.debt, repayment)?;
-        let (junior_fee_debit, revenue_fee_debit) = fee_debits(fee);
         let owner_debit = budget
             .checked_sub(repayment)
-            .and_then(|v| v.checked_sub(junior_fee_debit))
-            .and_then(|v| v.checked_sub(revenue_fee_debit))
+            .and_then(|v| v.checked_sub(fee))
             .ok_or(ErrorCode::BrokenInvariant)?;
         let policy = SwapCashPolicy::SettleLiquidation {
             debt_asset: asset,
@@ -240,6 +187,7 @@ impl Market {
             principal_removed: allocation.principal,
             debt_reduced: allocation.debt,
             repayment,
+            junior_loss_cap: Some(junior_loss_cap),
         };
         if let Some(swap) = &mut swap {
             swap.bind_liquidation(self, policy)?;
@@ -247,7 +195,7 @@ impl Market {
         let reference = reads.current_risk(self)?;
         let quote = EmergencyLiquidationQuote {
             reference_price_nad: self.pessimistic_collateral_price_nad(asset.opposite(), &reference, false),
-            reference_depth_nad: reference.curve_depth_ema_nad,
+            reference_depth_nad: reference.settlement_depth_nad(),
             full,
             collateral_debit,
             collateral_credit,
@@ -257,8 +205,6 @@ impl Market {
             reward_credit,
             reward_debit,
             fee,
-            junior_fee_debit,
-            revenue_fee_debit,
             owner_debit,
             owner_credit: debt_fee.unwind_credit(owner_debit)?,
             loss,
@@ -272,44 +218,6 @@ impl Market {
             allocation,
             policy,
         })
-    }
-
-    // The full-close certificate and actual AMM execution must use identical
-    // integer share burns. This calculation does not materialize a swap,
-    // allocate account clones, or mutate any state.
-    pub(crate) fn quote_emergency_partial_repayment(
-        &self,
-        position: &LiquidationPositionRef<'_>,
-        asset: MarketAsset,
-        budget: u64,
-    ) -> Result<(LiquidationDebtAllocation, LiquidationFeeAllocation)> {
-        let maximum = position
-            .shares(asset)
-            .checked_sub(1)
-            .ok_or(ErrorCode::InsufficientDebt)?;
-        let (mut low, mut high) = (
-            0,
-            maximum.min(mul_div_u128(
-                u128::from(budget),
-                u128::from(NAD),
-                self.debt.borrow_index(asset),
-            )?),
-        );
-        while low < high {
-            let shares = low + (high - low).div_ceil(2);
-            let allocation = self.liquidation_debt_allocation(position, asset, shares)?;
-            let fee = LiquidationFeeAllocation::quote(allocation.debt, u64::MAX);
-            let (junior, revenue) = fee_debits(fee);
-            if u128::from(allocation.debt) + u128::from(junior) + u128::from(revenue) <= u128::from(budget) {
-                low = shares;
-            } else {
-                high = shares - 1;
-            }
-        }
-        require_gt!(low, 0, ErrorCode::InsufficientAmount);
-        let allocation = self.liquidation_debt_allocation(position, asset, low)?;
-        let fee = LiquidationFeeAllocation::quote(allocation.debt, u64::MAX);
-        Ok((allocation, fee))
     }
 
     pub(crate) fn apply_emergency_liquidation(

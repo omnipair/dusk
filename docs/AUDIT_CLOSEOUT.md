@@ -45,10 +45,10 @@ Later decisions supersede earlier proposals in the conversation.
 | Predictable entry terms | Stored bands/requirements do not passively change with unrelated activity; new risk rechecks them. Price, interest and the position's own size still affect health. |
 | Position actions | Debt-asset opening/add-to funding; increase size, decrease size, repay debt as increase margin, proportional remove-from-position; lower leverage/1x; no standalone margin withdrawal. SDK sizing, builders and previews exist. UI zaps remain separate work. |
 | Borrowing/leverage liquidation | Symmetric linear EMA eligibility; atomic begin/payment/settle; owner account safety; position locks and fresh shared accounting. Arbitrary external route or buyer funds; internal Dusk payment adapter. [Contract](FLASH_LIQUIDATION_CONTRACT.md). |
-| Partial/full permission | Useful partials; MM+2 recovery cap; affordable 0.5%-to-ramp-ceiling discount; no minimum remaining debt or launch-time dust setting. Emergency at 70% MM; full at EMA insolvency or certified absence of a smaller internal settlement reaching recovery. Failed proof/search is not permission. |
-| Incentives | Ordinary ceiling 0.5%→5% over 2 minutes; health can accelerate it. Emergency 0.3%→1%; bounded even when insolvent. No mandatory time unlock or fixed insurance cleanup bonus. |
+| Partial/full permission | Superseded 2026-12-08 by the [close factor](LIQUIDATION_CLOSE_FACTOR.md): partials take at most half at the ramp discount and must improve health; full close at EMA insolvency or when the half cannot improve health. No minimum remaining debt or launch-time dust setting. Emergency settlement writes off EMA-insolvent positions only, whole (Nemesis R2-LEV-01, 2026-12-09). |
+| Incentives | Ordinary ceiling 0.5%→5% over 2 minutes; health can accelerate it. Emergency write-off reward 1% (it opens only at insolvency). No mandatory time unlock or fixed insurance cleanup bonus. |
 | Fees/insurance/losses | 1% solvent charge on net debt repaid: 0.2% protocol and 0.8% insurance/LP, with target taper. Principal-first recovery; 75% principal-loss coverage bounded by a 50%-per-nominal-day fund budget; unpaid interest canceled; uncovered principal socialized. hLP target allowance retained. |
-| Internal emergency settlement | EMA price and smoothed depth with configured concentration/full fees; real collateral and hLP accounting; cash-funded payouts. Depth withdrawal alone does not change healthy EMA eligibility. [Current economic evidence](calibration/EMA_SETTLEMENT_CLOSEOUT.md). |
+| Internal emergency settlement | EMA price and the depth EMA capped at live depth (Nemesis LEND-01, 2026-12-09) with configured concentration/full fees; real collateral and hLP accounting; cash-funded payouts. Depth withdrawal alone does not change healthy EMA eligibility. [Current economic evidence](calibration/EMA_SETTLEMENT_CLOSEOUT.md). |
 | LP governance delegation | Reusable market balance, one delegate, creation/support rights, partial support withdrawal before queue for direct/delegated support, owner principal/yield control and revocation. Queued support remains locked. Governance Nemesis review and CI correction completed. |
 | Original admission/identity remedies | Freeze authorities and external asset hooks rejected; mutable fees supported; owner-scoped multiple position IDs; canonical atomic LP metadata with ALT launch helpers; owner-owned delegated residuals. [Ledger](audit/V12_FINDINGS.md). |
 | SDK / ABI / events | Margin, action, governance, flash/emergency, hLP recovery, interest-funding and transfer-fee helpers; regenerated IDLs/types; accounting events documented. Any further interface change requires fresh builds and generated SDK interfaces. |
@@ -89,6 +89,175 @@ The surviving economic concern is documented under #287652, closed after the
 2026-10-17 risk acceptance; the scoped review's evidence is unchanged. The [tracked review report](audit/EMA_NEMESIS_CLOSEOUT.md) includes the dependency
 map, rejected hypotheses and convergence result. Local logs remain in
 `.audit/findings/pr45-closeout-20261016/`.
+
+## Nemesis round 2 on #120 (2026-12-09)
+
+A second blind Nemesis audit of the consolidated branch at `56e9db6e` found no
+Critical or High finding. Resolved:
+
+| ID | Severity | Resolution |
+| --- | --- | --- |
+| R2-LEND-01 | Medium | Health contributions record their value at the symmetric EMA, so a third-party write at a same-slot pushed price cannot depress a record. |
+| R2-LEND-02 | Low | The read-time contribution cap uses the same symmetric EMA, so a same-slot push cannot raise the counted collateral new borrowers' terms are priced on. (The withdrawal floor and the borrow floor it also protected were removed; N5-LEND-01 and 2026-12-11.) |
+| R2-LEND-03 | Low | Capacity previews in a wiped market quote no new credit and no withdrawal for a position that owes either asset, as execution enforces. |
+| R2-LEND-04 | Low | The hLP deposit-capacity preview reports `NoFundingCapacity` while market health is under the floor. Superseded: the market health floor was removed (2026-12-11). |
+| R2-LEND-05 | Info | Documented: preview and event health amounts exclude the transfer-fee haircut admission applies. |
+| R2-AMM-03 | Info | Documented: against a leader holding consecutive slots, the AMM-02 rule relies on dynamic fees. |
+| R2-AMM-04 | Info | With a mutable-fee mint, only instructions that bind the live mint fees attempt a ramp step; others skip without spending the slot. Superseded: ramp steps no longer check market health, so no mint fees are bound (2026-12-11). |
+| R2-AMM-05 | Info | A decided slot no longer clears an older pending controller target. |
+| R2-REV-03 | Info | REV-04 text corrected: the interest setting is an additive borrow-rate markup, not a cut to junior interest. |
+| R2-REV-04 | Info | At a zero staking share, settlement accepts any accepted-mint account as the staking payment account. |
+| R2-REV-05 | Info | Misleading vault-share bound comment corrected; no behaviour change. |
+| R2-LEV-01 | Medium | Decided with the user: emergency settlement writes off EMA-insolvent positions only, whole, and junior absorbs first only the shortfall at the EMA price; the impact part is shared pro rata ([decision](LIQUIDATION_DECISIONS.md#2026-12-09-emergency-settlement-writes-off-insolvent-positions-only-nemesis-r2-lev-01)). |
+| R2-LEV-03 | Low | Closed by R2-LEV-01: emergency settlement has no partials, so same-slot partials cannot reset the reference impact. |
+| R2-AMM-01 | Low | Accepted with the user and documented (CONCENTRATION.md): after the last LP exits, the first swap can take the bucket; no holder loses it. |
+| R2-AMM-02 | Low | Accepted with the user and documented: a one-sided bucket release lets arbitrage take 0.1–4.4% of it. |
+| R2-REV-02 | Low | Accepted with the user and documented (CREDIT_LOSS_WATERFALL.md): a quiet-market block can let an exit window lapse; the holder can request again. |
+| R2-REV-06 | Info | Accepted with the user and documented: the operator-change margin does not grow during a junior block (REV-04 trust). |
+| R2-REV-01 | Low | Design assumption, documented in AGENTS.md and CREDIT_LOSS_WATERFALL.md: junior is first-loss only until its exit notice ends, so a holder with an open window can convert before a pending write-off. |
+| R2-LEV-02 | Low | Trade-off for fast liquidation, documented in AGENTS.md and LIQUIDATION_CLOSE_FACTOR.md: below about 3% equity the keeper discount exceeds equity and junior pays the gap, at most 4.5% of the position. |
+
+Every round-2 finding is now fixed or accepted with the user.
+
+## Nemesis round 3 on #120 (2026-12-09)
+
+A third blind Nemesis audit of the consolidated branch at `a8afc538` found
+one High and one Medium. Resolved:
+
+| ID | Severity | Resolution |
+| --- | --- | --- |
+| R3-AMM-01 | High | When the hLP split cannot place a retained recenter bucket (ordinary srLP too thin to carry the vaults' pro-rata share), the controller values the move without the bucket instead of reverting every operation. |
+| R3-LEV-01 | Medium | The emergency junior cap is net of the protocol's written-off interest share, which the protocol absorbs itself. |
+| R3-LEND-01 | Low | The withdrawal floor test sizes its shadow curve at the depth EMA, so an srLP exit in the same transaction cannot switch the rule off. Superseded: the withdrawal floor rule was removed (N5-LEND-01). |
+| R3-REV-02 | Low | `ConvertExit` without a usable oracle report judges the block at the committed marks instead of reverting. |
+| R3-LEV-02 | Low | Decided with the user: the leverage reference takes principal repaid within the slot off each side's cash (in-slot borrows are added to the slot's starting principal, so they cannot cancel a repayment), so a repay, open and re-borrow in one transaction cannot raise it. Deposits stay with depth admission. |
+| R3-REV-01 | Low | Decided with the user: credit losses and the funded pool they are absorbed from are valued at the symmetric risk EMA, not the lagging center EMA. |
+| R3-AMM-02 | Low | Accepted with the user and documented: in hLP-dominated pools, unpaid funding above cash pauses swaps and full hLP exits until liquidity is added or the vault is frozen; no funds are lost. |
+| R3-LEND-02 | Low | Decided with the user: `borrow` records the crowding its CF was issued at; a withdrawal re-issues the CF at no more than that crowding and never above the stored CF, so later debt and LP exits can lower a withdrawal's CF only by raising crowding back toward the recorded level (NM-001); the collateral is still valued at the admission depth (R4-LEND-02). |
+| R3-LEV-03 | Info | The R2-LEV-02 bound is corrected to below 5%. |
+| R3-LEND-03 | Info | The hLP deposit-capacity preview judges health after the mints' transfer-fee haircuts. Superseded: the market health floor was removed (2026-12-11). |
+| R3-LEND-04 | Info | Effective external debt beyond the pessimistic tail curve quotes no capacity instead of a curve error. |
+| R3-LEND-05 | Info | The new-position borrow preview reports the share-rounded debt the borrow records. |
+| R3-REV-04 | Info | Stale referral, protocol-share and backstop-constant docs corrected. |
+
+R3-REV-03, R3-AMM-03, R3-AMM-04 and R3-AMM-05 are accepted with the user and
+documented (README fee and hLP sections, CONCENTRATION.md). Every round-3
+finding is now fixed or accepted with the user.
+
+## Nemesis round 4 on #120 (2026-12-10)
+
+A fourth blind Nemesis audit of the consolidated branch at `d03fa086` found
+two Mediums and no High. Resolved:
+
+| ID | Severity | Resolution |
+| --- | --- | --- |
+| R4-LEV-01 | Medium | Accepted with the user and documented: the native hLP terminal close books its whole socialized loss junior first, without the emergency write-off's EMA cap. A cap was tried and reverted (see below). |
+| R4-REV-01 | Low | Not reachable: only a loss beyond LP capital records an interest deficit, and the capped caller, the emergency write-off, reverts before its loss gets there (P148-LOSS-06). A reorder was tried and reverted (see below). |
+| R4-LEV-03 | Low | Accepted with the user and documented: a repayment from a position's own sale counts as repaid within the slot, which lowers a later same-slot opening's reference (conservative). An exemption was tried and reverted (see below). |
+| R4-LEND-01 | Low | The cached existing-position capacity projection reports no capacity where the shadow curve cannot supply the external debt, as execution does. |
+| R4-LEV-04 | Low | A protection payment requested at exactly `max_payment_per_execution` spends the cap when its debit is within `ceil(borrow index) + 1` atoms of it. |
+| R4-LEND-02 | Info | Docs corrected: an LP exit lowers the admission depth the remaining collateral is valued at, so it can lower or stop what a withdrawal may take. |
+| R4-LEND-03 | Info | The borrow capacity preview reports none before the market's start time. |
+| R4-REV-02 | Info | The credit-loss doc states that the risk EMA's half-life is also operator-set. |
+| R4-REV-03 | Info | MARKET_OPERATOR.md's policy table gives the operator's share as 0–100% of base interest, as the code allows. |
+| R4-LEV-05 | Info | protection-orders.md states that the entry-order protocol fee is required in full. |
+| R4-LEV-02 | Low | Accepted with the user and documented: a swap round trip around an opening raises its stored reference; the opener pays the two swap fees, and lenders carry the thinner buffer as for DUSK-117. |
+
+R4-AMM-01 (Medium; hLP deposits wrapped around a swap took most of the LP fee,
+accepted earlier as DUSK-078) is fixed without a fee or a block, in its own PR:
+each hLP vault settles swap fees once per slot. Within a slot its srLP earns
+only for the lowest receipt supply it had in the slot, and the fees reach its
+holders at its first activity in a later slot. A same-slot round trip earns
+none of the slot's swap fees. The audit of that PR found that an entry after a
+swap, held into the next slot, shared the waiting fee (R150-01), so an entry
+now also pays for its receipts' share of fees still waiting and gets it back
+at the payout. The accepted residuals, including an entry ahead of a swap
+held into the next slot, are in programs/dusk/README.md, "Swap-fee
+eligibility".
+
+### Nemesis skill run on the R150-01 entry pricing (2026-12-12)
+
+The full `nemesis-auditor` skill on the entry pricing (`721a8f9a`) found it
+exact to 2 to 4 atoms, rounded against the entrant, when no receipts were
+burned directly. The payment returns through later exits, swaps, harvests,
+transfers, retirement, the last-exit drain and the terminal waterfall. Every
+hLP mint goes through `deposit_single_sided`, and only the dust restart skips
+the payment. The webapp's quote simulates the deposit itself. Two Lows and two Infos, all accepted and
+documented in programs/dusk/README.md, "Swap-fee eligibility":
+
+| ID | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| R150FIX-01 | Low | The entry's payment joins the vault's value, which directly burned receipts share without earning fees, so their part goes to the protocol at cohort close. The entrant overpays by up to about the waiting fee times the ratio of burned to live receipts (live 50,000 and burned 50,000: 34 atoms; live 10 and burned 99,990: a quarter of a 1,000,000 deposit). | Accepted: no caller profits, and it is large only when burned receipts far outnumber live ones. |
+| R150FIX-02 | Low | A same-slot round trip entering ahead of a swap pays nothing and takes part of a later same-slot entry's payment when it exits (11 of a 37-atom fee in the PoC). | Accepted: bounded by the vault's fee for that slot, and needs ordering ahead of the swap. |
+| R150FIX-I1 | Info | While fees wait in a vault with very few live and many burned receipts, a small entry can round to zero receipts and revert. | Documented; it succeeds after the next payout. |
+| R150FIX-I2 | Info | The dust restart prices as a first deposit and pays nothing for the dust cohort's waiting fee. | Documented; at most that cohort's fee from one slot. |
+
+### Audit of the round-4 fixes (#148)
+
+A Nemesis audit of the round-4 fix branch found that three of the fixes
+opened new findings, so they were reverted and their findings documented
+instead:
+
+| ID | Severity | What the fix caused | Outcome |
+| --- | --- | --- | --- |
+| P148-LOSS-01 | Regression | The R4-REV-01 reorder moved loss from senior to junior on the native hLP close (senior +202,161 on a 900k vault). | R4-REV-01 reverted. |
+| P148-LEV-01 | Regression | The R4-LEV-03 exemption let a zero-borrow increase and a decrease pass outside cash off as an own sale (reference +15% at about 0.6% cost). | R4-LEV-03 reverted. |
+| P148-LOSS-02, 03, 05 | Low, Info | Edge gaps in the R4-LEV-01 cap: the forfeited protocol share, stored against refreshed EMA, held-interest sizing. | R4-LEV-01 reverted. |
+| P148-LOSS-04 | Low | The R4-LEV-01 cap and the emergency cap value quote claims at the quote EMA, which is not the base EMA's reciprocal. | The native cap is reverted; the emergency cap's split is documented in LIQUIDATION_DECISIONS.md. |
+| P148-LEV-03 | Info | The R4-LEV-04 slack is not grossed up for the payment mint's transfer fee, so a high fee at a high borrow index falls outside it. | Documented in protection-orders.md; liveness only. |
+
+P148-LEV-02 (a README line about write-offs) is true again after the
+R4-LEV-03 revert. P148-LOSS-06 (Info, pre-existing) is accepted with the
+user and documented: an emergency write-off whose debt plus caller reward
+reaches the debt side's whole curve reserve reverts, leaving the flash full
+close.
+
+### Nemesis skill run on #148 (2026-12-10)
+
+The full `nemesis-auditor` skill, run on the branch at `a7d8d4dd`, found no
+code finding: R4-LEND-01, R4-LEND-03 and R4-LEV-04 hold, and it skipped every
+trade-off this file and AGENTS.md record as accepted. It found four doc claims
+that overstated the code, all corrected:
+
+| ID | Severity | Correction |
+| --- | --- | --- |
+| NM-001 | Low | Other borrowers' debt and LP exits can lower a withdrawal's re-issued CF by raising crowding back toward the recorded level; they never change a stored CF without a withdrawal. |
+| NM-002 | Low | The emergency cap's EMA gap is on base debt (quote collateral), not quote debt, and moved 100,000 at a 12.5% gap in the audit's example; the credit-loss doc no longer calls the valuation consistent for both sides. |
+| NM-003 | Low | A swap round trip within a slot costs the two swap fees only; the swap back recovers the price impact. |
+| NM-004 | Info | The protection slack is `ceil(borrow index) + 1` atoms, and the transfer fee that falls outside it depends on the borrow index (none up to 50% at index 2 or below; 41% at 2.5, 29% at 5). |
+
+## Nemesis skill run on #120 (2026-12-10)
+
+Four auditors ran the full `nemesis-auditor` skill on the consolidated branch at
+`b0a064c3`, one per area. They found one High and seven Lows, and skipped
+every trade-off this file and AGENTS.md record as accepted. Resolved:
+
+| ID | Severity | Resolution |
+| --- | --- | --- |
+| N5-LEV-01 | High | Fixed by removing code: liquidation no longer requires the owner's associated token account, which a legacy SPL Token owner could reassign to block every liquidation of its own position. Any debt-token account the owner holds receives the surplus (LEV-03 is now accepted and documented). |
+| N5-LEV-02 | Low | Fixed by the same change: an owner can no longer block partial liquidations by requiring memos on its associated token account, since the liquidator can pass another account the owner holds. |
+| N5-AMM-01 | Low | Fixed: the hLP flash recovery prices its keeper discount on the funding gap net of the part an external write-off opened, as the swap recovery bonus already does (DUSK-073). A recorded write-off gap a flash settle closes stays recorded until the next swap clears it, which can only lower that swap's bonus. |
+| N5-LEND-01 | Low | Fixed by removing code, decided with the user: collateral withdrawals are no longer gated on market health, only on the position's own CF. The floor-crossing rule protected no funds, a small own repayment switched it off, and it had already produced LEND-02, R3-LEND-01 and N5-LEND-02. The cost is documented: withdrawals can lower total cover under the floor, which pauses new borrowing. |
+| N5-LEND-02 | Low | No longer applies: the withdrawal floor rule was removed (N5-LEND-01). |
+| N5-AMM-02 | Low | Accepted and documented: an hLP entrant that exits through a bucket deployment can recover slightly more than its entry premium (at most about 0.04%). |
+| N5-LEND-03 | Low | Documented: `preview_market` needs a live curve and reverts in a wiped market. |
+| N5-REV-02 | Info | Doc corrected: hLP exits and terminal closes pay the protocol share as cash allows (DUSK-077). |
+| N5-REV-03 | Info | Doc corrected: three accrual paths do not adopt a new protocol markup. |
+| N5-REV-04 | Info | Doc corrected: accrual holds back time it cannot represent; no interest is forgone (DUSK-016). |
+| N5-REV-01 | Low | Fixed, decided with the user on 2026-12-11: a hollow generation (backing per receipt at most 0.1% of opening, or a receipt price the whole pool could not enter within the `u64` supply) is archived while it still holds capital; the 1,000-share limit is removed. The residual is redeemed to its holders' claims without the exit notice, only with no pending hLP loss and spot within `settlement_divergence_bps` of the EMA (`docs/CREDIT_LOSS_WATERFALL.md`, DUSK-097). |
+
+### Market health floor removed (2026-12-11)
+
+Decided with the user: no action is gated on market health. The floor
+(`borrow_market_health_floor_bps`, 110% by default) no longer gates borrowing,
+hLP deposits, operator parameter changes, interest-share increases or
+concentration ramp steps, and the setting is gone. Market-wide risk is priced
+by crowding, the borrow rate and junior instead (`programs/dusk/README.md`,
+"Market health is priced, not gated"). The removal deletes code only: the
+floor checks, the ramp's stored fee haircuts and live-fee binding, and the two
+mint accounts operator execution read for them. Market health remains as a
+reported indicator and as the crowding input to new borrowers' terms.
+R2-LEND-04, R2-AMM-04 and R3-LEND-03 no longer apply.
 
 ## Validation
 

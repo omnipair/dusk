@@ -4,7 +4,6 @@ import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAd
 import { address, type AddressLike } from "./address.js";
 import { deriveJuniorMintAddress, deriveJuniorCohortAddress, deriveJuniorExitAddress, deriveYieldAccountAddress, deriveTokenMetadataAddress, TOKEN_METADATA_PROGRAM_ID } from "./constants.js";
 import { integerBN, type IntegerLike } from "./parameters.js";
-import { assertLpTokenMetadata, type LpTokenMetadataInput } from "./lp-naming.js";
 import { oracleComputeBudgetInstructions, oracleReadAccounts } from "./oracle.js";
 import { DuskWrite } from "./write.js";
 import { assertCurrentMarketLayout } from "./market-layout.js";
@@ -69,26 +68,34 @@ export class DuskTranches {
     };
   }
 
-  async initialize(params: { market: AddressLike; payer: AddressLike; metadata: LpTokenMetadataInput }) {
+  /** Junior receipt metadata is derived on-chain from the market's srLP
+   * metadata (name + " Junior", "j" + symbol, same URI). */
+  async initialize(params: { market: AddressLike; payer: AddressLike }) {
     const market = address(params.market), payer = address(params.payer);
-    assertLpTokenMetadata(params.metadata);
     const state = await this.marketState(market);
     const first = state.juniorMint.equals(PublicKey.default);
-    if (!first && !state.tranches.juniorReserveShares.isZero()) throw new Error("Current junior capital is not wiped out");
+    const backing = BigInt(state.tranches.juniorReserveShares.toString());
+    const receipts = BigInt(state.tranches.juniorReceiptSupply.toString());
+    const openingBacking = 1_000n - BigInt(state.tranches.openingReceiptPadding);
+    if (!first && (receipts === 0n || backing > 1_000n || backing * 1_000_000n > receipts * openingBacking)) {
+      throw new Error("Current junior capital exceeds the archive threshold");
+    }
     const generation = BigInt(state.tranches.generation.toString()) + (first ? 0n : 1n);
     const juniorMint = deriveJuniorMintAddress(market, generation, this.program.programId)[0];
     const cohort = deriveJuniorCohortAddress(market, juniorMint, this.program.programId)[0];
+    const policy = first ? undefined : state.oracle.policy;
     const initialize = await this.write.instruction("initializeJunior", {
       generation: integerBN(generation, "generation"),
-      metadata: params.metadata,
     }, { accounts: {
       payer, market, juniorMint, cohort,
-      tokenMetadata: deriveTokenMetadataAddress(juniorMint)[0], sysvarInstructions: SYSVAR_INSTRUCTIONS_PUBKEY, tokenMetadataProgram: TOKEN_METADATA_PROGRAM_ID,
+      tokenMetadata: deriveTokenMetadataAddress(juniorMint)[0],
+      srlpTokenMetadata: deriveTokenMetadataAddress(state.srlpMint)[0], sysvarInstructions: SYSVAR_INSTRUCTIONS_PUBKEY, tokenMetadataProgram: TOKEN_METADATA_PROGRAM_ID,
       previousCohort: first ? null : deriveJuniorCohortAddress(market, state.juniorMint, this.program.programId)[0],
       token2022Program: TOKEN_2022_PROGRAM_ID, systemProgram: SystemProgram.programId,
-    } });
+    }, oraclePolicy: policy });
     const hook = await this.write.initializeLpTransferHookInstruction({ payer, market, lpMint: juniorMint, tokenKind: "junior" });
-    return { juniorMint, cohort, generation, instructions: [initialize, hook], transaction: new Transaction().add(initialize, hook) };
+    const instructions = [...oracleComputeBudgetInstructions(policy), initialize, hook];
+    return { juniorMint, cohort, generation, instructions, transaction: new Transaction().add(...instructions) };
   }
 
   async convert(params: { market: AddressLike; owner: AddressLike; action: TrancheAction }) {
@@ -106,6 +113,7 @@ export class DuskTranches {
         : params.action.kind === "convertExit"
           ? { convertExit: { minimumSenior: integerBN(params.action.minimumSenior, "minimumSenior") } }
           : { cancelExit: {} };
+    const policy = params.action.kind === "convertExit" ? state.oracle.policy : undefined;
     const ix = await this.write.instruction("convertTranche", action, { accounts: {
       owner, market, seniorMint, juniorMint, ownerSenior, ownerJunior, exit,
       seniorBaseYield: deriveYieldAccountAddress(market, owner, seniorMint, state.baseSide.assetMint, "srlp", this.program.programId)[0],
@@ -113,8 +121,9 @@ export class DuskTranches {
       juniorBaseYield: deriveYieldAccountAddress(market, owner, juniorMint, state.baseSide.assetMint, "junior", this.program.programId)[0],
       juniorQuoteYield: deriveYieldAccountAddress(market, owner, juniorMint, state.quoteSide.assetMint, "junior", this.program.programId)[0],
       token2022Program: TOKEN_2022_PROGRAM_ID, systemProgram: SystemProgram.programId,
-    } });
+    }, oraclePolicy: policy });
     const instructions = [
+      ...oracleComputeBudgetInstructions(policy),
       createAssociatedTokenAccountIdempotentInstruction(owner, ownerSenior, owner, seniorMint, TOKEN_2022_PROGRAM_ID),
       createAssociatedTokenAccountIdempotentInstruction(owner, ownerJunior, owner, juniorMint, TOKEN_2022_PROGRAM_ID), ix,
     ];

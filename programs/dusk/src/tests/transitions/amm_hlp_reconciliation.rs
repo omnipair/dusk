@@ -40,7 +40,71 @@ fn native_hlp_first_deposit_prices_backing_before_receipt_mint() {
     }
 }
 
+/// Nemesis AMM-03. Once a recenter bucket reaches its cap (the side's live
+/// LP reserve), what it cannot hold enters LP principal. That credit lands
+/// after an operation priced its hLP transition, so both a swap that retains
+/// surcharge and an hLP deposit that pays a bucket premium must include it,
+/// or the final reserve identity fails with `BrokenInvariant`.
+#[test]
+fn native_hlp_operations_settle_past_a_full_bucket() {
+    let mut market = hlp_market();
+    market.config.amm.swap_fee_collect_mode = crate::state::SWAP_FEE_COLLECT_QUOTE_ONLY;
+    // Leave room under the aggregate fee cap for the divergence share.
+    market.config.divergence_fee_share_cap_bps =
+        crate::constants::MAX_PARAMETER_FEE_BPS - market.config.swap_fee_bps - market.config.volatility_fee_share_cap_bps;
+    market.config.amm.divergence_fee_coefficient_nad = 10 * NAD;
+    // Spot falls 1% below the center with the EMA following it. The empty
+    // bucket cannot fund that move, so the next slot defers it and retains
+    // dynamic surcharge.
+    let center = market.amm.center_price_nad;
+    market = sale(&market, MarketAsset::Base, 1_000 * CALIBRATION_UNIT, 2).unwrap().0;
+    let spot = market.current_concentrated_spot_price_nad().unwrap().unwrap();
+    assert!(spot < center - center / 100, "spot={spot} center={center}");
+    market.amm.price_ema_nad = spot;
+    market.amm.last_trade_price_nad = spot;
+    market = sale(&market, MarketAsset::Base, 10 * CALIBRATION_UNIT, 3).unwrap().0;
+    assert!(market.amm.deferred_controller_target.is_active());
+    assert!(market.amm.retain_dynamic_surcharge);
+
+    // Both buckets at their caps, as a reserve drop after funding can leave them.
+    for asset in [MarketAsset::Base, MarketAsset::Quote] {
+        let reserves = &market.side(asset).reserves;
+        let room = u64::try_from(reserves.live_reserve).unwrap() - reserves.protected_recenter_reserve;
+        assert_eq!(market.credit_protected_recenter_reserve(asset, room).unwrap(), 0);
+    }
+    let full = market.clone();
+
+    // Same slot, so the controller does not act on the full bucket first.
+    // Selling base with quote-only fee collection takes the fee from the
+    // output side, whose reserve the trade shrinks, so the surcharge overflows.
+    let mut probe = full.clone();
+    let quote = SwapRequest {
+        current_slot: 3,
+        current_unix_timestamp: (3 * crate::constants::TARGET_MS_PER_SLOT / 1_000) as i64,
+        asset_in: MarketAsset::Base,
+        reserve_credit: 10 * CALIBRATION_UNIT,
+        protocol_fee_bps: 0,
+    }
+    .prepare(&mut probe)
+    .unwrap()
+    .quote;
+    assert_eq!(quote.fee.fee_asset, MarketAsset::Quote.code());
+    assert!(quote.fee.retained_surcharge > 0);
+    let (swapped, _) = sale(&full, MarketAsset::Base, 10 * CALIBRATION_UNIT, 3).unwrap();
+    swapped.assert_market_invariants().unwrap();
+    for asset in [MarketAsset::Base, MarketAsset::Quote] {
+        let mut deposited = full.clone();
+        deposited.deposit_single_sided(asset, 100 * CALIBRATION_UNIT, 3).unwrap();
+        deposited.assert_market_invariants().unwrap();
+    }
+}
+
 fn fund_recenter(market: &mut Market) {
+    // The controller follows the EMA only toward executable spot, so a sale
+    // first moves spot below the center, toward the EMA set below.
+    let center = market.amm.center_price_nad;
+    *market = sale(market, MarketAsset::Base, 1_000 * CALIBRATION_UNIT, 2).unwrap().0;
+    assert!(market.current_concentrated_spot_price_nad().unwrap().unwrap() < center - center / 200);
     market
         .credit_protected_recenter_reserve(MarketAsset::Base, 1_000 * CALIBRATION_UNIT)
         .unwrap();
@@ -48,7 +112,9 @@ fn fund_recenter(market: &mut Market) {
         .credit_protected_recenter_reserve(MarketAsset::Quote, 2_000 * CALIBRATION_UNIT)
         .unwrap();
     market.amm.price_ema_nad = NAD * 9 / 10;
-    assert!(market.advance_one_amm_controller_target(2).unwrap());
+    // The sale's slot already made its one controller decision (AMM-02), so
+    // the funded move lands in the next slot.
+    assert!(market.advance_one_amm_controller_target(3).unwrap());
     assert_eq!(market.base_side.reserves.protected_recenter_reserve, 0);
     assert_eq!(market.quote_side.reserves.protected_recenter_reserve, 0);
 }
@@ -57,14 +123,21 @@ fn fund_recenter(market: &mut Market) {
 fn native_hlp_swap_after_funded_recenter() {
     let mut market = hlp_market();
     fund_recenter(&mut market);
-    // Before the fix the quote inferred 10,333 / 10,667 tokens of hLP debt
-    // from changed claims while the ledger still recorded 10,000 each.
+    // Before the fix the quote inferred hLP debt from changed claims (10,333
+    // / 10,667 tokens against 10,000 recorded). It must read the ledger.
     let state = market.integrated_curve_state_nad().unwrap();
-    let ten_thousand_tokens_nad = market
-        .normalize_amount(u128::from(10_000 * CALIBRATION_UNIT), market.quote_side.asset_decimals)
-        .unwrap();
-    assert_eq!(state.base_hlp_quote_debt, ten_thousand_tokens_nad);
-    assert_eq!(state.quote_hlp_base_debt, state.base_hlp_quote_debt);
+    let base_debt =
+        Debt::shares_to_debt(market.base_hlp_vault.debt_shares, market.debt.quote_borrow_index_nad).unwrap();
+    let quote_debt =
+        Debt::shares_to_debt(market.quote_hlp_vault.debt_shares, market.debt.base_borrow_index_nad).unwrap();
+    assert_eq!(
+        state.base_hlp_quote_debt,
+        market.normalize_amount(base_debt, market.quote_side.asset_decimals).unwrap()
+    );
+    assert_eq!(
+        state.quote_hlp_base_debt,
+        market.normalize_amount(quote_debt, market.base_side.asset_decimals).unwrap()
+    );
     // The funding proof and committed cache must use the point which will
     // actually be quoted, including hLP's share of the deployed inventory.
     assert_eq!(

@@ -30,6 +30,9 @@ use crate::{
 pub struct BeginFlashLiquidationArgs {
     pub position: Pubkey,
     pub debt_asset: u8,
+    /// Most debt a partial repays. The program clamps it to half the
+    /// position's debt shares (`LIQUIDATION_CLOSE_FACTOR_BPS`); a full close
+    /// ignores it.
     pub max_repayment: u64,
     pub max_payment: u64,
     pub min_collateral_credit: u64,
@@ -73,6 +76,28 @@ pub struct FlashLiquidationAccounts<'info> {
 }
 
 impl FlashLiquidationAccounts<'_> {
+    pub(crate) fn realized_referral_protocol(
+        &mut self,
+        asset: MarketAsset,
+        burned: u128,
+        loss: crate::state::LiquidationLossAllocation,
+    ) -> Result<u128> {
+        let basis = match (&mut self.borrow_position, &mut self.leverage_position) {
+            (Some(p), None) => &mut p.referral_debt_basis[asset.code() as usize],
+            (None, Some(p)) => &mut p.referral_debt_basis,
+            _ => return err!(ErrorCode::InvalidLiquidationSession),
+        };
+        let earned = basis.realize(burned, self.market.side(asset).fees.ledger.protocol_borrow_index_q64)?;
+        if loss.interest_canceled == 0 {
+            return Ok(earned);
+        }
+        crate::math::mul_div_u128(
+            earned,
+            u128::from(loss.interest_paid),
+            u128::from(loss.interest_paid) + u128::from(loss.interest_canceled),
+        )
+    }
+
     pub(super) fn position(&self) -> Result<LiquidationPositionRef<'_>> {
         match (&self.borrow_position, &self.leverage_position) {
             (Some(p), None) => Ok(LiquidationPositionRef::Borrow(p)),
@@ -226,6 +251,10 @@ impl FlashLiquidationAccounts<'_> {
             require_keys_eq!(account.owner, owner, ErrorCode::InvalidTokenAccount);
             require_keys_eq!(account.mint, mint, ErrorCode::InvalidMint);
         }
+        // Any debt-token account the owner holds may receive the owner's
+        // surplus. Requiring the canonical one let an owner block its own
+        // liquidation by reassigning it (legacy SPL Token allows that) or by
+        // requiring memos on it (Nemesis N5-LEV-01, N5-LEV-02).
         let (partner, share) = self.referral(asset)?;
         crate::instructions::referral::accounting::validate_referral_binding(
             None,
@@ -387,8 +416,6 @@ impl<'info> BeginFlashLiquidation<'info> {
             leverage_collateral_fee(&a.collateral_mint, clock.epoch)?,
             eligibility_fee,
             leverage_collateral_fee(&a.debt_mint, clock.epoch)?,
-            clock.unix_timestamp,
-            clock.slot,
         )?;
         require_gte!(args.max_payment, quote.payment, ErrorCode::SlippageExceeded);
         require_gte!(
@@ -501,7 +528,7 @@ pub struct FlashLiquidationSettled {
     pub collateral_debit: u64,
     pub debt_repaid: u64,
     pub owner_surplus: u64,
-    pub fee: LiquidationFeeAllocation,
+    pub fee: u64,
     pub loss: LiquidationLossAllocation,
     pub remaining_collateral: u64,
     pub remaining_debt: u64,
@@ -639,12 +666,9 @@ impl<'info> SettleFlashLiquidation<'info> {
         let payment_seeds: &[&[u8]] = &[LIQUIDATION_SESSION_SEED, session.position.as_ref(), &[session.bump]];
         // Repayment custody is unique to this position/debt mint. Only its
         // spendable increase is accepted; unrelated reserve transfers never
-        // satisfy the buyer's obligation. The repayment and both liquidation
-        // fees reach the reserve vault in one transfer.
-        let reserve_credit = repaid
-            .checked_add(fee.junior)
-            .and_then(|value| value.checked_add(fee.protocol))
-            .ok_or(ErrorCode::MarketMathOverflow)?;
+        // satisfy the buyer's obligation. The repayment and the liquidation
+        // fee reach the reserve vault in one transfer.
+        let reserve_credit = repaid.checked_add(fee).ok_or(ErrorCode::MarketMathOverflow)?;
         for (destination, net) in [
             (a.reserve_vault.to_account_info(), reserve_credit),
             (a.owner_debt_account.to_account_info(), owner_surplus),
@@ -698,12 +722,11 @@ impl<'info> SettleFlashLiquidation<'info> {
                 clock.slot,
             )?
         };
-        // New underwriting income follows loss settlement; it cannot fund
-        // this liquidation's preexisting coverage budget.
-        a.market.record_junior_liquidation_credit(asset, fee.junior)?;
+        // The protocol fee is booked after loss settlement, so it never
+        // offsets this liquidation's loss.
         a.market
-            .side_mut(asset)
-            .record_liquidation_protocol_credit(fee.protocol, a.futarchy_authority.protocol_auction_split)?;
+            .record_liquidation_fee(asset, fee, a.futarchy_authority.protocol_auction_split)?;
+        let earned_protocol_q64 = a.realized_referral_protocol(asset, allocation.shares, loss)?;
         let referral_receipt = crate::instructions::leverage::settlement::record_interest_paid(
             &mut a.market,
             asset,
@@ -715,6 +738,7 @@ impl<'info> SettleFlashLiquidation<'info> {
             a.referral_accrual.as_deref_mut(),
             loss.interest_paid,
             protocol_paid,
+            earned_protocol_q64,
         )?;
         emit_liquidation_interest(
             a,
@@ -740,6 +764,15 @@ impl<'info> SettleFlashLiquidation<'info> {
                 ctx.remaining_accounts,
             )?;
         }
+        // The vault's job ends with the session; the next one recreates it.
+        crate::token::close_settled_payment_vault(
+            &ctx.accounts.repayment_vault.to_account_info(),
+            &a.debt_mint.to_account_info(),
+            &a.buyer.to_account_info(),
+            &session.to_account_info(),
+            &a.debt_token_program.to_account_info(),
+            payment_seeds,
+        )?;
         a.reserve_vault.reload()?;
         require_reserve_custody(a.reserve_vault.amount, a.market.side(asset))?;
         match (&mut a.borrow_position, &mut a.leverage_position) {

@@ -14,6 +14,9 @@ export interface ProtocolAuctionCurveInput {
   soldRatePerDay: IntegerLike;
   lastUpdateSlot: IntegerLike;
   streamRemainder: IntegerLike;
+  /** The curve's carried staking fraction (`staking_remainder_bps`). It moves
+   * at most one atom between staking and treasury, never the payment amount. */
+  stakingRemainderBps?: IntegerLike;
 }
 
 function integer(input: IntegerLike, max: bigint): bigint {
@@ -45,6 +48,7 @@ export function quoteProtocolAuction(input: {
   const slot = integer(input.currentSlot, U64);
   const remainder = integer(auction.streamRemainder, PROTOCOL_AUCTION_SLOTS_PER_DAY - 1n);
   const amount = integer(input.soldNetAmount, U64);
+  const stakingCarry = integer(auction.stakingRemainderBps ?? 0, 9_999n);
   const bps = input.stakingVaultBps ?? 0;
   if (!Number.isInteger(bps) || bps < 0 || bps > 10_000) throw new Error("Invalid auction distribution");
   if (sold === 0n || payment === 0n || amount === 0n) throw new Error("Auction reserves and output must be positive");
@@ -55,7 +59,9 @@ export function quoteProtocolAuction(input: {
   if (amount >= virtualSold) throw new Error("Insufficient virtual auction inventory");
   const remainingSold = virtualSold - amount;
   const paymentAmount = integer(ceilDiv(virtualPayment * amount, remainingSold), U64);
-  const stakingVaultAmount = paymentAmount * BigInt(bps) / 10_000n;
+  // The staking fraction carries to the next settlement, as on chain (DUSK-110).
+  const stakingScaled = paymentAmount * BigInt(bps) + stakingCarry;
+  const stakingVaultAmount = stakingScaled / 10_000n;
   return {
     paymentAmount, stakingVaultAmount, treasuryAmount: paymentAmount - stakingVaultAmount,
     nextState: {
@@ -63,6 +69,7 @@ export function quoteProtocolAuction(input: {
       virtualPaymentReserve: integer(virtualPayment + paymentAmount, U128),
       soldRatePerDay: rate, lastUpdateSlot: slot,
       streamRemainder: streamed % PROTOCOL_AUCTION_SLOTS_PER_DAY,
+      stakingRemainderBps: stakingScaled % 10_000n,
     },
   };
 }

@@ -140,8 +140,13 @@ export class DuskLiquidations {
     return this.program.coder.types.decode("liquidationHealth", previewReturnDataBytes(returned)) as LiquidationHealth;
   }
 
-  /** Returns the executable discount after partial-health affordability checks.
-   * The health-based ceiling alone must not be used to construct a payment or route.
+  /** Quote a flash liquidation. A partial burns at most half the position's
+   * debt shares (a larger `maxRepayment` is clamped; pass the u64 maximum for
+   * the largest partial), executes at the ramp discount and must improve
+   * health, else it rejects with `LiquidationDoesNotImproveHealth`. `full: true`
+   * is allowed only when the position is EMA-insolvent or that largest partial
+   * cannot improve health; otherwise it rejects with `LiquidationRepayTooLarge`.
+   * Build payments and routes from this quote, not from the incentive helper.
    */
   async preview(params: LiquidationPositionParams & { maxRepayment: IntegerLike; full?: boolean }): Promise<FlashLiquidationQuote> {
     const resolved = await this.resolve(params);
@@ -165,26 +170,25 @@ export class DuskLiquidations {
     return this.program.coder.types.decode("flashAmmLiquidationQuote", previewReturnDataBytes(returned)) as FlashAmmLiquidationQuote;
   }
 
-  /** Emergency inventory settlement uses the symmetric price EMA and smoothed
-   * curve depth, including the configured concentration and full fee schedule.
+  /** Emergency inventory settlement uses the symmetric price EMA and the depth
+   * EMA capped at the live depth, including the configured concentration and full fee schedule.
    * referencePriceNad is debt per collateral (1e9); referenceDepthNad is curve depth,
    * not token atoms or TVL. swapOutput is credited settlement value, not a
    * live-spot trade quote. Eligibility remains linear symmetric-EMA health.
-   * Full settlement requires either EMA insolvency or proof that no smaller
-   * reference-priced settlement can restore MM + 2 points.
-   * A useful below-target partial or external flash quote does not block it.
-   * Proof failure remains a rejection; a failed requested slice is not evidence.
+   * It writes off an EMA-insolvent position whole (`full` defaults to true;
+   * a partial is rejected). Junior absorbs first only the shortfall at the
+   * EMA price; the rest of the write-off is shared by every LP.
    */
   async previewEmergency(params: LiquidationPositionParams & { collateralDebit: IntegerLike; full?: boolean }): Promise<EmergencyLiquidationQuote> {
     const r = await this.resolve(params);
     const instruction = await this.write.instruction("previewEmergencyLiquidation", {
-      debtAsset: r.debtAsset, collateralDebit: integerBN(params.collateralDebit, "collateralDebit"), full: params.full ?? false,
+      debtAsset: r.debtAsset, collateralDebit: integerBN(params.collateralDebit, "collateralDebit"), full: params.full ?? true,
     }, { accounts: { preview: r.readAccounts, futarchyAuthority: deriveFutarchyAuthorityAddress(this.program.programId)[0] } });
     const returned = await this.get.simulateReturnData(instruction);
     return this.program.coder.types.decode("emergencyLiquidationQuote", previewReturnDataBytes(returned)) as EmergencyLiquidationQuote;
   }
 
-  /** EMA inventory liquidation with partial recovery or the approved full fallback.
+  /** EMA inventory write-off of an insolvent position, whole.
    * Uses the on-chain preview for sizing, full fees and loss allocation.
    * The program nets principal, pays only funded cash amounts, reconciles real
    * hLP balances and verifies the gates again during execution. The reference
@@ -222,7 +226,7 @@ export class DuskLiquidations {
       referralAccrual: referralPartner ? deriveReferralAccrualAddress(referralPartner, r.market, r.debtSide.assetMint, this.program.programId)[0] : null,
       tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID, debtTokenProgram };
     const instruction = await this.write.instruction("emergencyLiquidation", {
-      debtAsset: r.debtAsset, collateralDebit: integerBN(params.collateralDebit, "collateralDebit"), full: params.full ?? false,
+      debtAsset: r.debtAsset, collateralDebit: integerBN(params.collateralDebit, "collateralDebit"), full: params.full ?? true,
       minRewardCredit: integerBN(params.minRewardCredit ?? BigInt(quote.rewardCredit.toString()), "minRewardCredit"),
       minSwapOutput: integerBN(params.minSwapOutput ?? BigInt(quote.swapOutput.toString()), "minSwapOutput"),
     }, { accounts: { accounts, collateralReserveVault: r.collateralSide.reserveVault, instructions: SYSVAR_INSTRUCTIONS_PUBKEY }, remainingAccounts });

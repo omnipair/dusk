@@ -65,14 +65,17 @@ impl Market {
             ErrorCode::HlpNotLiquidatable
         );
         let current_slot = self.amm.last_observation_slot;
-        let ema_collateral = self.hlp_ema_collateral_value_in_borrowed(target, target_claim, opposite, current_slot)?;
+        let ema_collateral =
+            self.hlp_ema_collateral_value_in_borrowed(target, target_claim, opposite, Some(current_slot))?;
         let full = wind_down || ema_collateral <= debt;
         // Reuse the native recovery incentive's health bands. Payment is frozen
         // against the symmetric EMA, independently of the route's execution.
+        // A gap an external write-off opened earns no discount, as it earns no
+        // swap recovery bonus (DUSK-073, Nemesis N5-AMM-01).
         let discount = if opposite == 0 {
             recovery::HLP_RECOVERY_MAX_DISCOUNT_BPS
         } else {
-            (u128::from(gap)
+            (u128::from(gap.saturating_sub(vault.write_off_recovery_exempt))
                 * recovery::HLP_RECOVERY_SAFE_DENOMINATOR
                 * u128::from(recovery::HLP_RECOVERY_MAX_DISCOUNT_BPS)
                 / u128::from(opposite))

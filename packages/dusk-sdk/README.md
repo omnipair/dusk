@@ -11,8 +11,7 @@ collections with the same source attribution. Typed events and their
 `SwapOrigin`/`DebtSource` discriminants are exported from this package.
 
 TypeScript SDK for Dusk, the Omnipair V2 protocol architecture. This package
-targets Dusk market layout 11, including bounded oracle policies, aggregate leverage exposure and stored
-position margin terms. Regenerate clients and use matching account layouts.
+targets Dusk market layout 23. Decode market accounts with the packaged IDL and check their version against the exported `MARKET_LAYOUT_VERSION`.
 
 ## Bounded oracle markets
 
@@ -122,11 +121,10 @@ market reference but do not execute an hLP hedge by themselves.
 
 `DEFAULT_PROTOCOL_REVENUE_SHARE_BPS` is exported from the generated program IDL.
 Its initial value is 2,000 bps (20%). It initializes the protocol share of base
-swap fees and the separate additive borrower interest markup, and sets the
-protocol share of liquidation fees. Dynamic swap
-surcharges remain excluded. Liquidation's total charge is fixed at 3% of net debt
-repaid, subject to available surplus; the shared constant sets the protocol's
-share of that charge.
+swap fees and the separate additive borrower interest markup. Dynamic swap
+surcharges remain excluded. Liquidation's charge is fixed at 3% of net debt
+repaid, subject to available surplus, and all of it is protocol revenue
+(`liquidationFee`); none of it goes to junior.
 
 `initFutarchyAuthority` now accepts nullable `swapBps` and `interestBps`. Pass
 `null` for the program default, or a number for an explicit override, including
@@ -226,10 +224,13 @@ instruction defaults to the current market's hLP accounts (none while no hLP is
 active). If the route changes active hLP accounts, pass the complete final-state
 account list through `settleRemainingAccounts`.
 
-`previewEmergency()` and `buildEmergency()` accept `collateralDebit` and `full`.
+`previewEmergency()` and `buildEmergency()` accept `collateralDebit` and `full`
+(default `true`).
 
-Emergency internal settlement uses **symmetric EMA price and smoothed curve depth**,
-with the market's concentration. Both preview and settlement report
+Emergency internal settlement uses **symmetric EMA price and the depth EMA capped
+at the live depth** (since 3.1.2, Nemesis LEND-01), with the market's
+concentration. Depth that leaves lowers the settlement at once; depth that
+arrives counts only as the EMA follows it. Both preview and settlement report
 `referencePriceNad` (debt per collateral at 1e9 scale) and `referenceDepthNad` (normalized
 curve depth, not TVL). `buildEmergency()` also returns these as bigint
 `reference.priceNad` / `reference.depthNad`. `swapOutput` is the debt value credited
@@ -241,24 +242,67 @@ their venue's executable quotes.
 The full fee schedule remains: launch price and divergence use the reference
 curve; volatility uses the existing accumulator and decay. Thus changed fee
 history can change net proceeds even when price/depth EMAs are unchanged. Live
-spot/depth are not substituted into reference sizing or its full-close proof.
+spot is not substituted into reference sizing or the full-sale check; live
+depth only caps the depth EMA.
 Use a fresh preview and simulate the complete transaction. The returned reference
 is not a lock; the builder's minimum-output/reward arguments still apply.
 
-They enforce the emergency EMA-health gate (equity at or below 70% of MM).
-A full reference-priced settlement needs nonpositive EMA equity or the program's conservative proof
-that no smaller reference-priced settlement can restore MM +2 percentage points after all costs.
-A useful below-target partial or an external flash opportunity does not veto
-this fallback. Full normal swap fees, rewards and loss accounting still apply.
-Failure to certify, including proof-budget exhaustion, rejects full closure.
-Smaller improving fills remain available. Preview and simulate the intended
-operation: a failed slice is not full-close permission. There is no configurable
-minimum remaining debt.
+Since 3.1.4 (Nemesis R2-LEV-01) emergency settlement is the write-off path for
+bad debt: it opens only when the position is insolvent at the EMA price
+(collateral value at most the debt) and settles the whole position; a partial
+(`full: false`) is rejected with `InvalidArgument`, a solvent position with
+`PositionNotLiquidatable`. It needs no outside liquidity, and anyone can call it
+for the caller reward. Junior absorbs first only what the collateral leaves
+unpaid at the EMA price, with that reward; the rest of the write-off, the
+reference curve's impact, is matched by the collateral the pool takes in and is
+shared by every LP. Solvent positions liquidate through flash routes only.
 
-Ordinary `preview({ full: true })` / `buildFlash({ full: true })` retain the
-stricter no-improving-partial certificate. An accepted full `previewEmergency`
-quote does not authorize a full ordinary flash fill. Both builders use their
-respective on-chain previews; do not infer permission from the incentive helper.
+### Close factor (keepers)
+
+Flash liquidation runs in partials of at most half, and closes in full only
+when a half cannot help. There is no recovery target and no proof over fill
+sizes.
+
+| Path | Partial | Full close allowed when |
+|---|---|---|
+| Flash | burns at most half the debt shares; a larger `maxRepayment` is clamped | EMA-insolvent, or the half-debt partial at the ramp discount cannot improve health |
+| Emergency write-off (EMA-insolvent) | none | always, whole position |
+
+Keeper loop for one position:
+
+1. `preview({ maxRepayment: U64_MAX, full: false })` quotes the largest flash partial.
+2. If it rejects for any reason (`LiquidationDoesNotImproveHealth`, or
+   `LiquidationRepayTooLarge` on a one-share position), `preview({ full: true })`
+   quotes the full close. If no flash route can pay for an EMA-insolvent
+   position, `buildEmergency()` writes it off.
+3. Execute, then read health again: one partial may leave the position still
+   liquidatable but healthier, so repeat until `previewHealth` is no longer eligible.
+
+"Improves health" means debt per unit of collateral value falls, with
+maintenance held at the starting rate: a leverage position's lower tier after
+a fill does not count. `health_after` in a quote still shows the real rate.
+
+A partial executes at exactly the ramp discount
+(`liquidationIncentives(...).maximumBuyerDiscountBps`). It improves health only
+while equity exceeds about (3% + discount) / 1.03 of collateral value: about
+4.8% at 7% maintenance. Below that, a partial would lower health, so the full
+close opens. Near that line a sequence of partials can take most of the
+position; that is the price of a fixed cap at thin margins. The full close is
+judged at the half fill alone: on positions of a few dozen atoms, rounding can
+refuse the half while a slightly smaller fill would still improve health, and
+the full close is then allowed. See `docs/LIQUIDATION_CLOSE_FACTOR.md` in the
+program repository for the rationale and the audit history.
+
+Both builders use their respective on-chain previews; do not infer permission
+from the incentive helper. An accepted full `previewEmergency` quote does not
+authorize a full ordinary flash fill, or the reverse.
+
+`previewBorrowPosition` reports `maxRepayAmount` per debt side: the repayment
+of the flash liquidation the position allows now. It is the full close's
+repayment when a full close is allowed, otherwise the close-factor partial's,
+and zero when the position cannot be liquidated. Since 3.1.1 (program fix for
+Nemesis CF-05); before, it reported the legacy lending rule, which the program
+no longer executes.
 
 Builders return unsigned instructions and owner-owned payout accounts. Prefix
 instructions belong in the builder request: inserting instructions afterwards
@@ -269,26 +313,23 @@ The session closes at settle. Its payment token account persists for reuse,
 including withheld Token-2022 fees. Preexisting token donations do not count as
 payment; settlement refunds the account's whole balance to the buyer.
 
-The 0.5%–5% ramp sets a maximum buyer discount. Partial quotes choose the highest
-whole-basis-point discount within that range that improves health after the
-3% repayment charge and collateral transfer costs. If none works, the partial
-rejects. Read the actual rate from `quote.rates.buyerDiscountBps`; use
-`liquidationIncentives(...).maximumBuyerDiscountBps` only for the ceiling. The
-legacy helper field `buyerDiscountBps` remains a deprecated alias for that ceiling.
-Position-health previews also report the ceiling, not an executable purchase.
+The 0.5%–5% ramp sets the buyer discount from current health. Flash partials
+and full closes both execute at exactly that discount; read it from
+`quote.rates.buyerDiscountBps`. The legacy helper field `buyerDiscountBps`
+remains a deprecated alias for `maximumBuyerDiscountBps`.
 
 Market creation has no minimum remaining-debt setting. Partial `maxRepayment`
-requests retain at least one debt share; small remainders are allowed when the
-fill improves health. A request beyond the first MM+2 recovery crossing rejects;
-request a smaller amount. Emergency collateral slices also respect health
-improvement and a conservative recovery cap. The bound includes base swap fees and
-checks surviving AMM amounts against actual execution costs. A bounded search
-can still refuse a target crossing when it cannot certify the result;
-useful below-target slices remain permitted. Preview acceptance does not reserve
-liquidity or guarantee keeper profitability. Simulate the complete transaction.
+requests retain at least one debt share and are clamped to the close factor;
+small remainders are allowed when the fill improves health. Preview acceptance
+does not reserve liquidity or guarantee keeper profitability. Simulate the
+complete transaction.
 
-`liquidationHealth`, `liquidationIncentives`, `liquidationFeeAllocation`,
-and `liquidationLossAllocation` use integer atoms
+`LIQUIDATION_POLICY.recoveryBufferBps` and `liquidationHealth(...).recoveryTargetReached`
+were removed with the recovery target; use `closeFactorBps` and
+`liquidationCloseFactorCap`.
+
+`liquidationHealth`, `liquidationIncentives`, `liquidationFee`,
+`liquidationCloseFactorCap` and `liquidationLossAllocation` use integer atoms
 and mirror the policy arithmetic. They do not replace the on-chain execution
 preview. Incentives depend only on current health; there is no time ramp or
 stored distress episode. `liquidationIncentives` takes only the health input.
@@ -536,10 +577,12 @@ the last event's post-swap spot as the next trade's starting price.
 
 `LpTransferred` reports each srLP or hLP transfer through the Dusk transfer
 hook as an ordinary CPI event. `buildLpTransferHookAccountMetas` includes the
-event authority the hook needs; Token-2022 ignores it for mints initialized
-with the earlier seven-entry list, which transfer without a receipt.
+event authority the hook needs. The program accepts only the current lists
+(ten entries for srLP, eleven for hLP and junior) and rejects a hook call with
+fewer than 15 accounts.
 `buildLpTransferHookValidationAccountData({ ..., legacyLayout: true })`
-encodes that earlier list.
+still encodes the earlier seven-entry list for inspecting old fixtures; the
+program does not accept it.
 
 ### Market operator
 
@@ -575,7 +618,9 @@ To transfer authority, announce `nextOperator`; execution also requires
 `acceptingOperator` to sign. A governance program accepts through CPI using its
 PDA. An explicit all-zero next authority permanently renounces control; there
 is no LP election or automatic deployer fallback. The monotonically increasing
-nonce prevents reusing a closed announcement address.
+nonce prevents reusing a closed announcement address. `announce` picks the
+signer's domain: the owner's `nextNonce`, or `MANAGER_NONCE_FLAG |
+nextManagerNonce` when the market manager signs.
 
 Use `feeParameterUpdate`, `concentrationParameterUpdate`, `irmParameterUpdate`,
 `emaHalfLivesParameterUpdate`, `dailyBorrowLimitParameterUpdate`,
@@ -696,10 +741,30 @@ const claimTx = await dusk.write.claimReferralInterestTransaction({
 ```
 
 `referralBindingInterestShareBps(...)` computes the admission-time capped share.
-Pass that stored share and the payment's protocol share
-(`quoteProtocolInterestShare(...)`) to `quoteReferralInterestShare(...)` to
-mirror the on-chain floor rounding for realized interest. Referral claims are
-paid from the asset's reserve vault.
+For a bound partner, `quoteReferralInterestShareWithCarry` quotes the commission
+credited by a payment. Use the position's stored share and the
+`pendingCommission` from the partner's accrual account for this market and debt
+mint. For an ordinary repayment, the historical protocol earnings in Q64 are
+the number of shares burned times the difference between the debt side's
+`protocolBorrowIndexQ64` and the position's referral basis `indexQ64`, plus
+the smaller of the basis's `extra` and the number of shares burned. Use the
+basis immediately before repayment and the market index after interest accrual.
+For a liquidation that cancels interest, scale those earnings by
+`interestPaid / (interestPaid + interestCanceled)`, rounding down after multiplication.
+
+```typescript
+const { referralAmount, nextPendingCommission } = quoteReferralInterestShareWithCarry({
+  interestPaid, protocolInterestRevenue, interestShareBps, earnedProtocolQ64,
+  pendingCommission: referralAccrual.pendingCommission,
+});
+```
+
+`protocolInterestRevenue` is the protocol revenue collected on this payment.
+It caps how much the partner can receive now. For consecutive simulated payments
+on the same accrual account, pass `nextPendingCommission` to the next quote to
+carry both unpaid whole atoms and fractional commission. The legacy
+`quoteReferralInterestShare` estimates commission from one payment's protocol revenue alone.
+Referral claims are paid from the asset's reserve vault.
 
 ## Get On-Chain State
 
@@ -1089,8 +1154,9 @@ holder, seed and operator interest), `protocolUnpaid`, `operatorClaimable`,
 `interestGrowthIndexQ64({ market, kind, asset })` returns the index a holder
 checkpoints against (pass the decoded cohort for a retired junior generation
 or hLP cohort). `claimableInterest({ yieldAccount, lpBalance, growthIndexQ64 })`
-mirrors `YieldAccount::accrue`, including junior escrow receipts, and
-`harvestableInterest` caps it by reserve cash. The index covers interest up to
+returns the full `u128` entitlement, including junior escrow receipts.
+`harvestableInterest` caps a single payout by the asset's `u64` reserve cash.
+Any excess stays claimable after that harvest. The index covers interest up to
 the market's last accrual; harvest accrues first, so the paid amount can be
 slightly higher. `accrueGrowthQ64` is the underlying fixed-point step.
 
@@ -1123,7 +1189,7 @@ quote asset mint, base reserve vault, quote reserve vault]`. The program reads
 the first three; the leverage delegate recognizes all seven. Everything after
 the first three is read as hook or callback accounts, so a raw
 `delegatedCloseLeverage` must place only the three-account prefix before its
-callback accounts. The Market layout is version 19; use the regenerated IDL.
+callback accounts. Market layout 23 includes the forfeited hLP principal units, the forfeited srLP units on each reserve side and the five fractional price EMA fields. Use the regenerated IDL.
 Older snapshots are incompatible.
 
 ### Vault-wide hLP flash recovery
@@ -1180,7 +1246,7 @@ Only that vault's automatic hedge is frozen; the opposite vault remains active.
 The frozen vault cannot make an ordinary withdrawal that leaves its deficit to
 the other holders. A terminal close requires insolvency at the current-slot
 symmetric EMA, so a spot-only price move cannot write off the vault. Native
-recovery is then valued on the EMA-price, smoothed-depth concentrated reference
+recovery is then valued on the EMA-price, settlement-depth concentrated reference
 curve with the configured fees; it does not use live spot reserves.
 
 An eligible holder can build `hlpLiquidations.buildNativeCloseAndExit({ market,
@@ -1251,15 +1317,20 @@ const request = await dusk.tranches.convert({
 Exit requests escrow receipts. They continue earning junior income and taking
 losses during notice and the exercise window. After notice, `convertExit` burns
 the escrowed jrLP and mints srLP at its current value. It does not withdraw cash.
-Read the returned `exit` account for its actual `readyAt` and `expiresAt` slots;
-the configured crowding rule determines the notice. Cancel at any time to return
+The standard notice is ten protocol days for every request, followed by a two-day
+exercise window. Read the returned `exit` account for its `readyAt` and `expiresAt`
+slots. Cancel at any time to return
 the queued claim to jrLP, without refunding the request fee or ending junior
 exposure. To change an exit amount or restart an expired request, cancel first
 and request a nonzero `juniorAmount` with a fresh full notice and request fee.
 An existing request cannot be increased or renewed in place. Cancellation and
 the new request can be instructions in one atomic transaction. Conversion can
 also be blocked by an unsettled insolvent
-liquidation. A failed transaction does not silently extend a window.
+liquidation. On oracle-priced markets, the `convertExit` builder includes the
+configured feeds and compute budget so the program can check funded hLP vaults
+at the current slot. Entering junior, requesting an exit and cancelling a
+ticket work during a feed outage. A failed transaction does not silently
+extend a window.
 
 Interest credited before an ordinary LP transfers or converts remains with that
 holder: the transfer hook, deposits, withdrawals, conversions and harvest
@@ -1268,7 +1339,10 @@ transaction exists. Interest credited to a junior generation before a wipe stays
 claimable from its retired cohort's frozen index; harvest it with
 `retiredJuniorMint`. Wiped receipts have no principal but may still own
 earnings. `burnRetired` removes those receipts without giving them
-new-generation capital.
+new-generation capital. When a replacement redeems residual reserve shares,
+the outgoing cohort receives the proceeds through its final income indexes.
+On oracle-priced markets the replacement transaction includes the configured
+feeds and compute budget. A fully wiped cohort can retire during a feed outage.
 
 The permanent junior seed receives income even without external jrLP holders.
 `fundSeed` moves its credited interest, as reserve cash allows, into seed-owned
@@ -1279,7 +1353,11 @@ balances do not count as productive junior coverage until reinvested.
 
 Rate defaults are exported as `RISK_RATE_DEFAULTS`; the market configuration and
 creation helpers can override initial terms; the operator can tune future dynamics after notice. `riskCoverageSignalNad` uses one junior
-capital budget across both debt assets, with each asset's own utilization.
+capital budget across both debt assets. Pass the side's `totalDebt`, `cashReserve`,
+and `hlpFundingDebt` from the market preview as its final three arguments.
+Only omit the funding argument when the side has zero hLP funding. Public loans
+and isolated leverage determine `utilizationBps`. An hLP-only side has zero
+public utilization and participates in the shared junior-coverage signal.
 
 The operator can appoint a parameter manager using a timed announcement with
 `nextManager`. Managers cannot change ownership, manager appointments, revenue

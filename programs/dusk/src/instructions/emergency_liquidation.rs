@@ -23,9 +23,9 @@ use crate::{
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
 pub struct EmergencyLiquidationArgs {
     pub debt_asset: u8,
-    /// Collateral the caller priced. A partial sale debits exactly this
-    /// amount; a full sale debits all live collateral, which must be at least
-    /// this amount.
+    /// Collateral the caller priced: a floor on the live collateral, all of
+    /// which the write-off debits. Emergency settlement writes off an
+    /// EMA-insolvent position whole, so `full` must be true.
     pub collateral_debit: u64,
     pub full: bool,
     pub min_reward_credit: u64,
@@ -227,13 +227,11 @@ impl<'info> EmergencyLiquidation<'info> {
                 ErrorCode::BrokenInvariant
             );
         }
-        // The sale output left cash whole; the junior fee returns to cash as
-        // credited junior interest and the protocol fee is booked as
-        // liabilities held in the reserve vault outside cash.
-        a.market.record_junior_liquidation_credit(asset, q.fee.junior)?;
+        // The sale output left cash whole; the liquidation fee is booked as
+        // protocol liabilities held in the reserve vault outside cash.
         a.market
-            .side_mut(asset)
-            .record_liquidation_protocol_credit(q.fee.protocol, a.futarchy_authority.protocol_auction_split)?;
+            .record_liquidation_fee(asset, q.fee, a.futarchy_authority.protocol_auction_split)?;
+        let earned_protocol_q64 = a.realized_referral_protocol(asset, prepared.allocation.shares, q.loss)?;
         let referral_receipt = record_interest_paid(
             &mut a.market,
             asset,
@@ -245,6 +243,7 @@ impl<'info> EmergencyLiquidation<'info> {
             a.referral_accrual.as_deref_mut(),
             q.loss.interest_paid,
             protocol_paid,
+            earned_protocol_q64,
         )?;
         super::flash_liquidation::emit_liquidation_interest(
             a,

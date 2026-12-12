@@ -1,15 +1,94 @@
 use crate::{
-    constants::NAD,
+    constants::{BPS_DENOMINATOR, NAD},
     errors::ErrorCode,
     math::{
         borrow_controller::{coverage_signal_nad, RiskRateInput},
-        mul_div_u128, utilization_bps,
+        mul_div_u128,
     },
-    state::{Debt, Market, MarketAsset},
+    state::{Market, MarketAsset},
+    transitions::lending::total_cash_backed_borrowed,
 };
 use anchor_lang::prelude::*;
 
 impl Market {
+    /// A frozen hLP vault with outstanding funding debt has a recorded loss
+    /// that the terminal waterfall has not realized yet.
+    fn frozen_hlp_debt_outstanding(&self) -> bool {
+        (self.hlp_frozen(MarketAsset::Base) && self.base_hlp_vault.debt_shares > 0)
+            || (self.hlp_frozen(MarketAsset::Quote) && self.quote_hlp_vault.debt_shares > 0)
+    }
+
+    /// Checkpoint the outstanding tickets' loss restriction at this transition.
+    pub(crate) fn sync_junior_restriction(&mut self, slot: u64) -> Result<()> {
+        // Use the last committed symmetric marks for the persistent clock.
+        // Oracle-independent instructions may also realize or clear this loss.
+        let active = if self.tranches.queued_receipts > 0 {
+            self.junior_conversion_blocked(None)?
+        } else {
+            self.frozen_hlp_debt_outstanding()
+        };
+        let tranches = &mut self.tranches;
+        match (active, tranches.restricted_since) {
+            (true, 0) => tranches.restricted_since = slot.checked_add(1).ok_or(ErrorCode::MarketMathOverflow)?,
+            (false, since) if since > 0 => {
+                tranches.restricted_slots = tranches.restricted_slots_at(slot)?;
+                tranches.restricted_since = 0;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Junior exit conversion would hand a holder senior receipts ahead of a
+    /// loss: an open flash recovery, a frozen vault with funding debt, or a
+    /// vault the terminal close would accept (EMA collateral no longer
+    /// covering its debt).
+    pub(crate) fn junior_conversion_blocked(&mut self, observation: Option<(u64, &[AccountInfo])>) -> Result<bool> {
+        if self.base_side.reserves.flash_receivable > 0
+            || self.quote_side.reserves.flash_receivable > 0
+            || self.base_hlp_vault.flash_collateral_debit > 0
+            || self.quote_hlp_vault.flash_collateral_debit > 0
+            || self.frozen_hlp_debt_outstanding()
+        {
+            return Ok(true);
+        }
+        let mut slot = observation.map(|(slot, _)| slot);
+        let mut oracle_accounts = observation.map(|(_, accounts)| accounts);
+        for target in [MarketAsset::Base, MarketAsset::Quote] {
+            let vault = match target {
+                MarketAsset::Base => self.base_hlp_vault,
+                MarketAsset::Quote => self.quote_hlp_vault,
+            };
+            if vault.hlp_supply > 0 && vault.srlp_shares > 0 && vault.debt_shares > 0 {
+                // Both vaults use the same report. A wiped curve uses its last risk marks.
+                // Without a usable report (an outage, a wide confidence
+                // band) judge at the committed marks, as the recorded
+                // restriction does, so an outage cannot lapse an exit window
+                // (Nemesis R3-REV-02). A failed bind writes nothing. A missing
+                // or unauthenticated account is the caller's to correct, so it
+                // still reverts.
+                if let Some(accounts) = oracle_accounts.take() {
+                    if !self.curve_wiped() {
+                        if let Err(error) = self.bind_current_oracle(accounts) {
+                            let caller_error = matches!(&error, anchor_lang::error::Error::AnchorError(e)
+                                if e.error_code_number == u32::from(ErrorCode::OracleAccountMissing)
+                                    || e.error_code_number == u32::from(ErrorCode::OracleAuthenticationFailed));
+                            if caller_error {
+                                return Err(error);
+                            }
+                            slot = None;
+                        }
+                    }
+                }
+                let (_, _, value, debt) = self.hlp_terminal_marks(target, slot)?;
+                if debt >= value {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     /// Direct Token-2022 burns donate future ownership to the permanent seed.
     /// They cannot recreate the sender's abandoned, uncheckpointed interest.
     pub fn reconcile_junior_receipts(&mut self, live_mint_supply: u64) -> Result<()> {
@@ -29,6 +108,71 @@ impl Market {
                 .ok_or(ErrorCode::MarketMathOverflow)?;
         }
         Ok(())
+    }
+
+    /// Redeem a hollow generation's residual common shares at the ordinary
+    /// withdrawal price (see `TrancheCapital::archivable`). The old mint's
+    /// final growth indexes preserve the asset claims.
+    ///
+    /// The residual leaves first-loss without the junior exit notice, so it is
+    /// redeemed only when a queued junior exit could convert too (no pending
+    /// hLP loss), and only while spot is within `settlement_divergence_bps` of
+    /// the symmetric EMA: the payout takes the pool's current reserve mix, and
+    /// anyone may call this (Nemesis N5-REV-01).
+    pub fn settle_junior_archive_residual(&mut self, observation: Option<(u64, &[AccountInfo])>) -> Result<u64> {
+        require!(
+            self.tranches.archivable(self.base_side.shares.srlp_supply)?,
+            ErrorCode::InvalidArgument
+        );
+        let residual = self.tranches.junior_reserve_shares;
+        let receipts = self.tranches.junior_receipt_supply;
+        if residual == 0 {
+            return Ok(0);
+        }
+        require!(
+            !self.junior_conversion_blocked(observation)?,
+            ErrorCode::HlpSettlementUnavailable
+        );
+        if !self.curve_wiped() {
+            let spot = self
+                .current_concentrated_spot_price_nad()?
+                .ok_or(ErrorCode::BrokenInvariant)?;
+            let ema = self.current_risk()?.base_price_ema_nad;
+            require!(
+                u128::from(spot.abs_diff(ema)) * u128::from(BPS_DENOMINATOR)
+                    <= u128::from(ema) * u128::from(self.config.settlement_divergence_bps),
+                ErrorCode::InvalidSettlementPrice
+            );
+        }
+        self.checkpoint_junior_seed()?;
+        self.base_side.carry_forward_swap_fees()?;
+        self.quote_side.carry_forward_swap_fees()?;
+        self.tranches.junior_reserve_shares = 0;
+        self.tranches.overburned_loss_value = 0;
+        let redemption = self.remove_liquidity(residual)?;
+        for (side, amount) in [
+            (&mut self.base_side, redemption.base_amount_out),
+            (&mut self.quote_side, redemption.quote_amount_out),
+        ] {
+            let fees = &mut side.fees;
+            let (growth, remainder) = crate::math::distribute_growth_q64(amount, receipts, fees.junior.swap_remainder)?;
+            fees.junior.swap_growth_q64 = fees
+                .junior
+                .swap_growth_q64
+                .checked_add(growth)
+                .ok_or(ErrorCode::MarketMathOverflow)?;
+            fees.junior.swap_remainder = remainder;
+            fees.swap_fee_liability = fees
+                .swap_fee_liability
+                .checked_add(amount)
+                .ok_or(ErrorCode::MarketMathOverflow)?;
+            fees.swap_fee_custody_balance = fees
+                .swap_fee_custody_balance
+                .checked_add(amount)
+                .ok_or(ErrorCode::MarketMathOverflow)?;
+            fees.assert_backed()?;
+        }
+        Ok(residual)
     }
 
     pub fn checkpoint_junior_seed(&mut self) -> Result<()> {
@@ -63,10 +207,16 @@ impl Market {
         }
         self.checkpoint_junior_seed()?;
         let normalized = self.normalize_amount(loss as u128, self.side(asset).asset_decimals)?;
-        let mark = if self.amm.price_ema_nad > 0 {
-            self.amm.price_ema_nad
-        } else if self.risk.base_price_ema_nad > 0 {
+        // The loss and the funded pool it is absorbed from are valued at the
+        // symmetric risk EMA, which also prices eligibility and the emergency
+        // junior cap, then the center EMA, then the launch price. The center
+        // EMA follows the operator's controller half-life (up to 12 hours),
+        // so valuing a loss at it during a sharp move let senior carry part of
+        // a loss junior could cover (Nemesis R3-REV-01).
+        let mark = if self.risk.base_price_ema_nad > 0 {
             self.risk.base_price_ema_nad
+        } else if self.amm.price_ema_nad > 0 {
+            self.amm.price_ema_nad
         } else {
             self.amm.launch_reference_price_nad
         };
@@ -76,7 +226,7 @@ impl Market {
             normalized
         };
         let before = self
-            .funded_reserve_value()?
+            .funded_reserve_value_at(mark)?
             .checked_add(value)
             .ok_or(ErrorCode::MarketMathOverflow)?;
         let mut supply = self.base_side.shares.srlp_supply;
@@ -94,23 +244,14 @@ impl Market {
     }
     /// Consolidated borrower exposure, including opposite-vault hLP funding.
     pub fn covered_debt(&self, asset: MarketAsset) -> Result<u128> {
-        let public = match asset {
-            MarketAsset::Base => self.debt.fixed_base_debt()?,
-            MarketAsset::Quote => self.debt.fixed_quote_debt()?,
-        }
-        .checked_add(self.debt.isolated_debt(asset)?)
-        .ok_or(ErrorCode::MarketMathOverflow)?;
-        let hlp = match asset {
-            MarketAsset::Base => self.quote_hlp_vault.debt_shares,
-            MarketAsset::Quote => self.base_hlp_vault.debt_shares,
-        };
-        public
-            .checked_add(Debt::shares_to_debt(hlp, self.debt.borrow_index(asset))?)
+        total_cash_backed_borrowed(self, asset, self.debt.borrow_index(asset))?
+            .checked_add(self.hlp_funding_debt(asset)?)
             .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
     }
 
     /// Quote-denominated LP principal backing (`curve_reserve` of both assets)
-    /// at the mark. Credited interest belongs to holders and is excluded.
+    /// at the center EMA mark. Credited interest belongs to holders and is
+    /// excluded.
     pub fn funded_reserve_value(&self) -> Result<u128> {
         let mark = if self.amm.price_ema_nad > 0 {
             self.amm.price_ema_nad
@@ -122,6 +263,10 @@ impl Market {
         } else {
             mark
         };
+        self.funded_reserve_value_at(mark)
+    }
+
+    fn funded_reserve_value_at(&self, mark: u64) -> Result<u128> {
         require!(mark > 0, ErrorCode::InvalidSettlementPrice);
         let mut values = [0_u128; 2];
         for asset in [MarketAsset::Base, MarketAsset::Quote] {
@@ -137,17 +282,12 @@ impl Market {
     /// Freeze both utilization inputs and the single junior/debt coverage factor
     /// before either debt index changes. No debt on an asset holds its APR.
     pub fn tranche_rate_inputs(&self) -> Result<[RiskRateInput; 2]> {
-        let debts = [
-            self.covered_debt(MarketAsset::Base)?,
-            self.covered_debt(MarketAsset::Quote)?,
-        ];
-        let utilization = [
-            utilization_bps(debts[0], self.base_side.reserves.cash_reserve as u128)?,
-            utilization_bps(debts[1], self.quote_side.reserves.cash_reserve as u128)?,
-        ];
+        let mut debts = [0; 2];
         let mut inputs = [RiskRateInput::default(); 2];
-        for i in 0..2 {
-            inputs[i].utilization_bps = utilization[i];
+        for asset in [MarketAsset::Base, MarketAsset::Quote] {
+            let i = asset.code() as usize;
+            debts[i] = self.covered_debt(asset)?;
+            inputs[i].utilization_bps = self.lending_utilization_bps(asset)?;
         }
         if self.tranches.junior_reserve_shares == 0 {
             for i in 0..2 {
@@ -180,7 +320,7 @@ impl Market {
         for asset in [MarketAsset::Base, MarketAsset::Quote] {
             let i = asset.code() as usize;
             if debts[i] > 0 {
-                inputs[i].signal_nad = coverage_signal_nad(junior_value, total_debt_value, utilization[i])?;
+                inputs[i].signal_nad = coverage_signal_nad(junior_value, total_debt_value, inputs[i].utilization_bps)?;
             }
         }
         Ok(inputs)

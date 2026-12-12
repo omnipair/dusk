@@ -232,13 +232,18 @@ impl PreparedSwap {
         market.base_side.assert_share_backing()?;
         market.quote_side.assert_share_backing()?;
         market.side(fee_asset).fees.assert_backed()?;
-        // The fee index belongs to the shares held at the start of this swap.
-        // Settle that interval before the hLP transition replaces ownership.
-        market
-            .checkpoint_hlp_yield_from_srlp_shares(MarketAsset::Base, self.interest_eligibility.base_hlp_srlp_shares)?;
+        // The fee index belongs to the shares held at the start of this swap,
+        // each vault's counted as `swap_fee_eligibility` set them. Settle
+        // that interval before the hLP transition replaces ownership.
+        market.checkpoint_hlp_yield_from_srlp_shares(
+            MarketAsset::Base,
+            self.interest_eligibility.base_hlp_srlp_shares,
+            current_slot,
+        )?;
         market.checkpoint_hlp_yield_from_srlp_shares(
             MarketAsset::Quote,
             self.interest_eligibility.quote_hlp_srlp_shares,
+            current_slot,
         )?;
         let debt_asset = quote.asset_in.opposite();
         consume_hlp_tracking_unrealized_interest(
@@ -257,11 +262,17 @@ impl PreparedSwap {
             rebase_hlp_tracking_for_socialized_loss(&mut self.base_pre_rebalance, 0, rebase.base_nav_delta_nad)?;
             rebase_hlp_tracking_for_socialized_loss(&mut self.quote_pre_rebalance, 0, rebase.quote_nav_delta_nad)?;
         }
-        if quote.fee.retained_surcharge > 0 {
-            market.credit_protected_recenter_reserve(fee_asset, quote.fee.retained_surcharge)?;
-        }
+        let bucket_overflow = if quote.fee.retained_surcharge > 0 {
+            market.credit_protected_recenter_reserve(fee_asset, quote.fee.retained_surcharge)?
+        } else {
+            0
+        };
+        // Surcharge past a full bucket entered LP principal after the quote
+        // prepared its transition and curve, so rebuild both from the settled
+        // reserves, as after a loss (Nemesis AMM-03).
+        let reserves_moved = socialized_loss || bucket_overflow > 0;
         let fresh_transition;
-        let transition = if socialized_loss || inventory.is_some() {
+        let transition = if reserves_moved || inventory.is_some() {
             fresh_transition = if quote.fee.compounded_fee_debit > 0 {
                 market.prepare_post_settlement_compounding(fee_asset, quote.fee.compounded_fee_debit)?
             } else {
@@ -284,6 +295,17 @@ impl PreparedSwap {
         // what it can and the rest stays in LP principal.
         let (base_rebalance, quote_rebalance) =
             transition.consume(market, crate::transitions::ProtocolCash::IfCashAllows)?;
+        // The transition rebuilt every unfrozen vault, closing any gap a prior
+        // external write-off left.
+        for target in [MarketAsset::Base, MarketAsset::Quote] {
+            if !market.hlp_frozen(target) {
+                match target {
+                    MarketAsset::Base => market.base_hlp_vault.write_off_recovery_exempt = 0,
+                    MarketAsset::Quote => market.quote_hlp_vault.write_off_recovery_exempt = 0,
+                }
+            }
+        }
+        market.amm.bucket_price_anchor = false;
         if inventory.is_some() {
             require!(prepared_cache.is_none(), ErrorCode::BrokenInvariant);
             // Reference pricing can change real invariant depth even without
@@ -294,7 +316,7 @@ impl PreparedSwap {
                 inventory_before.ok_or(ErrorCode::BrokenInvariant)?,
             )?;
         } else if prepared_cache.is_some() {
-            let cache = if socialized_loss {
+            let cache = if reserves_moved {
                 None
             } else {
                 Some(*prepared_cache.ok_or(ErrorCode::BrokenInvariant)?)
@@ -302,7 +324,7 @@ impl PreparedSwap {
             market.checkpoint_amm_neutral_inventory_raw(current_slot, cache)?;
         } else {
             require_eq!(quote.fee.compounded_fee_debit, 0, ErrorCode::BrokenInvariant);
-            if rebuild_for_funding {
+            if rebuild_for_funding || bucket_overflow > 0 {
                 market.checkpoint_amm_neutral_inventory_raw(current_slot, None)?;
             }
         }
@@ -329,7 +351,7 @@ impl PreparedSwap {
                     .current_concentrated_spot_price_nad()?
                     .ok_or(ErrorCode::BrokenInvariant)?
             }
-        } else if socialized_loss || inventory.is_some() || rebuild_for_funding {
+        } else if reserves_moved || inventory.is_some() || rebuild_for_funding {
             market
                 .current_concentrated_spot_price_nad()?
                 .ok_or(ErrorCode::BrokenInvariant)?
@@ -393,11 +415,7 @@ impl SwapRequest {
             market.base_side.fees.ledger.deficit == 0 && market.quote_side.fees.ledger.deficit == 0,
             ErrorCode::InsufficientLiquidity
         );
-        let interest_eligibility = HlpYieldEligibility {
-            srlp_supply: market.base_side.shares.srlp_supply,
-            base_hlp_srlp_shares: market.base_hlp_vault.srlp_shares,
-            quote_hlp_srlp_shares: market.quote_hlp_vault.srlp_shares,
-        };
+        let (interest_eligibility, fee_left_out_srlp) = market.swap_fee_eligibility(self.current_slot)?;
         if market.base_side.reserves.live_reserve > 0 && market.quote_side.reserves.live_reserve > 0 {
             market.prepare_amm_for_swap(self.current_slot)?;
         }
@@ -507,9 +525,9 @@ impl SwapRequest {
                 ..HlpRebalanceReceipt::default()
             },
             fee_eligible_srlp_supply: market
-                .side(MarketAsset::try_from_code(quote.fee.fee_asset)?)
-                .shares
-                .srlp_supply,
+                .yield_eligible_srlp_supply()?
+                .checked_sub(fee_left_out_srlp)
+                .ok_or(ErrorCode::SupplyUnderflow)?,
             interest_eligibility,
             cash_policy,
             post_fee_curve_cache,

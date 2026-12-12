@@ -48,10 +48,12 @@ pub struct ExecuteProtectionOrder<'info> {
     #[account(mut)]
     pub quote_yield_account: Box<Account<'info, YieldAccount>>,
     #[account(mut, constraint = owner_base_account.owner == order.owner @ LeverageDelegateError::InvalidTokenAccount,
-        constraint = owner_base_account.mint == base_mint.key() @ LeverageDelegateError::InvalidTokenAccount)]
+        constraint = owner_base_account.mint == base_mint.key() @ LeverageDelegateError::InvalidTokenAccount,
+        constraint = owner_base_account.key() == canonical_token_account(&order.owner, &base_mint.to_account_info()) @ LeverageDelegateError::InvalidTokenAccount)]
     pub owner_base_account: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(mut, constraint = owner_quote_account.owner == order.owner @ LeverageDelegateError::InvalidTokenAccount,
-        constraint = owner_quote_account.mint == quote_mint.key() @ LeverageDelegateError::InvalidTokenAccount)]
+        constraint = owner_quote_account.mint == quote_mint.key() @ LeverageDelegateError::InvalidTokenAccount,
+        constraint = owner_quote_account.key() == canonical_token_account(&order.owner, &quote_mint.to_account_info()) @ LeverageDelegateError::InvalidTokenAccount)]
     pub owner_quote_account: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(mut, constraint = keeper_payment_account.owner == keeper.key() @ LeverageDelegateError::InvalidTokenAccount)]
     pub keeper_payment_account: Box<InterfaceAccount<'info, TokenAccount>>,
@@ -166,6 +168,22 @@ impl<'info> ExecuteProtectionOrder<'info> {
             before <= a.order.trigger_health_bps,
             LeverageDelegateError::TriggerNotMet
         );
+        // A repayment burns whole debt shares, so repaying the whole allowance
+        // can debit up to one share less than it. Only a request for the whole
+        // allowance gets that slack; a donation is exact (Nemesis R4-LEV-04).
+        let payment_slack =
+            if a.order.action == 1 || args.payment_amount != a.order.max_payment_per_execution {
+                0
+            } else {
+                u64::try_from(
+                    a.market
+                        .debt
+                        .borrow_index(asset)
+                        .div_ceil(dusk::constants::NAD as u128),
+                )
+                .unwrap_or(u64::MAX)
+                .saturating_add(1)
+            };
         let keeper_before = a.keeper_payment_account.amount;
         a.make_payment(
             args.payment_amount,
@@ -373,7 +391,7 @@ impl<'info> ExecuteProtectionOrder<'info> {
         };
         require!(
             a.order
-                .accepts_health(before, after, args.lp_amount, args.payment_amount),
+                .accepts_health(before, after, args.lp_amount, paid, payment_slack),
             LeverageDelegateError::InvalidOrder
         );
 

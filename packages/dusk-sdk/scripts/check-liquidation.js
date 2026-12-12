@@ -4,9 +4,9 @@ import anchor from "@coral-xyz/anchor";
 import { Keypair, ComputeBudgetProgram, PublicKey, SystemProgram, AddressLookupTableAccount, TransactionMessage, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, TransferFeeConfigLayout, createTransferCheckedInstruction, calculateFee } from "@solana/spl-token";
 import IDL from "../dist/idl_v2.js";
-import { DEFAULT_PROTOCOL_REVENUE_SHARE_BPS, MARKET_LAYOUT_VERSION } from "../dist/constants.js";
+import { MARKET_LAYOUT_VERSION } from "../dist/constants.js";
 import { DuskLiquidations } from "../dist/liquidation-client.js";
-import { LIQUIDATION_POLICY, liquidationHealth, liquidationIncentives, liquidationFeeAllocation, liquidationLossAllocation, grossLiquidationPayment, deriveLiquidationSessionAddress, deriveLiquidationPaymentAddress } from "../dist/liquidation.js";
+import { LIQUIDATION_POLICY, liquidationCloseFactorCap, liquidationHealth, liquidationIncentives, liquidationFee, liquidationLossAllocation, grossLiquidationPayment, deriveLiquidationSessionAddress, deriveLiquidationPaymentAddress } from "../dist/liquidation.js";
 
 test("health alone determines bounded incentives and exact eligibility", () => {
   for (const maintenanceBps of [1, 700, 1200, 1700, 9999]) {
@@ -16,10 +16,12 @@ test("health alone determines bounded incentives and exact eligibility", () => {
     assert.equal(liquidationIncentives(h).maximumBuyerDiscountBps, 50);
     assert.equal(liquidationIncentives(h).emergencyRewardBps, 0);
     assert.throws(() => liquidationIncentives({ ...h, debt: h.debt - 1n }));
-    const emergency = { ...h, debt: collateralValue - required * 70n / 100n };
-    assert.equal(liquidationIncentives(emergency).emergencyAllowed, true);
-    assert.equal(liquidationIncentives(emergency).emergencyRewardBps, 30);
-    assert.equal(liquidationHealth({ ...emergency, debt: emergency.debt - 1n }).emergencyAllowed, false);
+    // Emergency settlement opens at EMA insolvency only.
+    const thin = { ...h, debt: collateralValue - required * 70n / 100n };
+    assert.equal(liquidationIncentives(thin).emergencyAllowed, false);
+    assert.equal(liquidationIncentives(thin).emergencyRewardBps, 30);
+    assert.equal(liquidationHealth({ ...h, debt: collateralValue - 1n }).emergencyAllowed, false);
+    assert.equal(liquidationHealth({ ...h, debt: collateralValue }).emergencyAllowed, true);
     assert.equal(liquidationIncentives({ ...h, debt: collateralValue - required / 2n }).maximumBuyerDiscountBps, 275);
     for (const debt of [collateralValue, collateralValue + 1n, (1n << 64n) - 1n]) {
       assert.equal(liquidationIncentives({ ...h, debt }).maximumBuyerDiscountBps, 500);
@@ -32,12 +34,23 @@ test("health alone determines bounded incentives and exact eligibility", () => {
   assert.throws(() => liquidationIncentives({ collateralValue: 0n, debt: 0n, maintenanceBps: 700 }));
 });
 
-test("fixed three percent liquidation fee allocates all underwriting income to junior", () => {
-  assert.deepEqual(liquidationFeeAllocation(100_000n), { total: 3_000n, protocol: 600n, junior: 2_400n });
-  assert.deepEqual(liquidationFeeAllocation(100_000n, 50n), { total: 50n, protocol: 10n, junior: 40n });
+test("close-factor cap mirrors the program: half, rounded down, never everything", () => {
+  assert.equal(LIQUIDATION_POLICY.closeFactorBps, Number(IDL.constants.find(c => c.name === "LIQUIDATION_CLOSE_FACTOR_BPS").value));
+  assert.equal("recoveryBufferBps" in LIQUIDATION_POLICY, false);
+  for (const [amount, cap] of [[0n, 0n], [1n, 0n], [2n, 1n], [3n, 1n], [4n, 2n], [1_000_001n, 500_000n]]) {
+    assert.equal(liquidationCloseFactorCap(amount), cap);
+  }
+  const u128Max = (1n << 128n) - 1n;
+  assert.equal(liquidationCloseFactorCap(u128Max), u128Max / 2n);
+  assert.throws(() => liquidationCloseFactorCap(-1n));
+  assert.equal("recoveryTargetReached" in liquidationHealth({ collateralValue: 1_000n, debt: 950n, maintenanceBps: 700 }), false);
+});
+
+test("fixed three percent liquidation fee rounds up and is capped by surplus", () => {
+  assert.equal(liquidationFee(100_000n), 3_000n);
+  assert.equal(liquidationFee(100_000n, 50n), 50n);
   for (const repayment of [0n, 99n, 100n, (1n << 64n) - 1n]) {
-    const fee = liquidationFeeAllocation(repayment);
-    assert.equal(fee.protocol + fee.junior, fee.total);
+    assert.equal(liquidationFee(repayment), (repayment * 300n + 9_999n) / 10_000n);
   }
 });
 

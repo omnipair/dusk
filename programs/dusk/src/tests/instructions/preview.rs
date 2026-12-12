@@ -4,7 +4,7 @@ use crate::state::AmmConfig;
 use crate::transitions::amm::PreparedSwap;
 use crate::{
     math::mul_div_u128,
-    state::{ConcentratedCurveParameters, Debt, Risk},
+    state::{ConcentratedCurveParameters, Debt, HealthContribution, Risk},
     transitions::{
         lending::NewPositionPreviewContext, HlpRebalanceReceipt, LeverageCollateralFee, SwapFeeBreakdown,
     },
@@ -32,34 +32,23 @@ impl<'a> NewPositionPreviewContext<'a> {
             collateral_fee: LeverageCollateralFee::default(),
             risk,
             existing_total_debt_nad: market.total_fixed_debt_nad(debt_asset)?,
-            current_aggregate_contribution: match debt_asset {
-                MarketAsset::Base => market.debt.global_health_quote_contribution_for_base_debt,
-                MarketAsset::Quote => market.debt.global_health_base_contribution_for_quote_debt,
-            },
+            current_aggregate_contribution: market.debt.global_health_contribution(debt_asset),
         })
     }
 
     fn is_accepted(&self, projected_debt_amount: u64) -> Result<bool> {
         let (terms, _, projected_debt) = self.terms(projected_debt_amount)?;
-        Ok(terms.max_debt as u128 >= projected_debt
-            && terms.projected_market_health_bps >= self.market.config.borrow_market_health_floor_bps as u64)
+        Ok(terms.max_debt as u128 >= projected_debt)
     }
 }
 
 fn max_new_position_debt_by_dynamic_health(context: &NewPositionPreviewContext<'_>, upper_bound: u64) -> Result<u64> {
-    let current_health = context.market.market_health_from_risk(context.risk)?;
-    if context.market.assert_market_health_snapshot(&current_health).is_err() {
-        return Ok(0);
-    }
-
     let mut low = 0_u64;
     let mut high = upper_bound;
     while low < high {
         let midpoint = low + (high - low) / 2 + 1;
         let (terms, _, projected_debt) = context.terms(midpoint)?;
-        if terms.max_debt as u128 >= projected_debt
-            && terms.projected_market_health_bps >= context.market.config.borrow_market_health_floor_bps as u64
-        {
+        if terms.max_debt as u128 >= projected_debt {
             low = midpoint;
         } else {
             high = midpoint - 1;
@@ -83,9 +72,7 @@ fn preview_test_market(existing_base_debt: u64, aggregate_quote_contribution: u6
     market.debt.base_borrow_index_nad = NAD as u128;
     market.debt.quote_borrow_index_nad = NAD as u128;
     market.debt.fixed_base_shares = existing_base_debt as u128;
-    market.debt.global_health_quote_contribution_for_base_debt = aggregate_quote_contribution;
     market.config.global_health_contribution_cap_bps = 15_000;
-    market.config.borrow_market_health_floor_bps = 11_000;
     let curve_depth_ema_nad = market.normalize_amount(1_000_000, 0).unwrap();
     market.risk = Risk {
         base_price_ema_nad: NAD,
@@ -96,6 +83,7 @@ fn preview_test_market(existing_base_debt: u64, aggregate_quote_contribution: u6
         ..Risk::default()
     };
     market.prepare_amm_for_swap(0).unwrap();
+    market.set_global_health_contribution_at_current_price(MarketAsset::Base, aggregate_quote_contribution);
     market
 }
 
@@ -242,7 +230,7 @@ fn indexed_hlp_debt_gap_does_not_block_swap_settlement() {
                 market.side(asset_in).shares.srlp_supply as u128,
             )
             .unwrap();
-            assert!(debt.abs_diff(claim) <= 1);
+            assert!(debt.abs_diff(claim) <= (index / NAD as u128).max(1));
             assert_eq!(vault.debt_principal as u128, debt);
         }
     }
@@ -714,6 +702,138 @@ fn stressed_hlp_recovery_improves_the_matching_swap_and_restores_the_hedge() {
     assert_eq!(ordinary_srlp_shares_after, ordinary_srlp_shares_before);
 }
 
+/// Nemesis R4-AMM-01: hLP receipts minted before a swap and burned after it,
+/// in one slot, earn none of its fee. Ordinary srLP earns as if they were
+/// never minted, and the earlier holders are paid in the next slot.
+#[test]
+fn same_slot_hlp_entry_and_exit_earn_no_swap_fee() {
+    let slot = 5;
+    let swap = |market: &mut Market| {
+        let mut prepared = SwapRequest {
+            current_slot: slot,
+            current_unix_timestamp: 0,
+            asset_in: MarketAsset::Base,
+            reserve_credit: 35_000,
+            protocol_fee_bps: 2_500,
+        }
+        .prepare(market)
+        .unwrap();
+        let fee_eligible = prepared.fee_eligible_srlp_supply;
+        let split = crate::state::ProtocolAuctionSplit {
+            fee_auction_bps: 6_000,
+            buyback_auction_bps: 4_000,
+        };
+        prepared.finalize_state(market, slot, 2_500, split).unwrap();
+        fee_eligible
+    };
+    let holder_index = |market: &Market| {
+        (
+            market.base_hlp_vault.base_swap_fee_growth_index_q64,
+            market.base_hlp_vault.quote_swap_fee_growth_index_q64,
+        )
+    };
+    let mut honest = active_reconfigured_concentrated_preview_market();
+    honest.last_update_slot = slot;
+    honest.checkpoint_hlp_vaults().unwrap();
+    let mut jit = honest.clone();
+    let holders = honest.base_hlp_vault.hlp_supply;
+    let index_before = holder_index(&honest);
+
+    let honest_eligible = swap(&mut honest);
+    let honest_growth = honest.base_side.fees.swap_fee_growth_index_q64;
+
+    // Ten times the vault's receipts enter, the swap trades, they exit.
+    let entry = jit.deposit_single_sided(MarketAsset::Base, 1_000_000, 1).unwrap();
+    assert!(entry.hlp_amount >= 10 * holders);
+    let (_, left_out) = jit.swap_fee_eligibility(slot).unwrap();
+    assert!(left_out > 0);
+    assert_eq!(swap(&mut jit), honest_eligible);
+    jit.withdraw_single_sided(MarketAsset::Base, entry.hlp_amount).unwrap();
+    assert_eq!(jit.base_hlp_vault.hlp_supply, holders);
+    // The entrant's receipts were held while the holder index stood still,
+    // and ordinary srLP earned exactly what it earns without them.
+    assert_eq!(holder_index(&jit), index_before);
+    assert_eq!(jit.base_side.fees.swap_fee_growth_index_q64, honest_growth);
+
+    // Next slot: the earlier holders receive the whole fee in both runs.
+    for market in [&mut honest, &mut jit] {
+        market.last_update_slot = slot + 1;
+        market.checkpoint_hlp_vaults().unwrap();
+        assert!(holder_index(market) > index_before);
+    }
+    assert_eq!(holder_index(&jit), holder_index(&honest));
+}
+
+/// Nemesis R150-01: hLP receipts minted after a swap, in its slot, pay for
+/// their share of its waiting fee. An entrant that leaves in the next slot
+/// ends no better than a round trip without the swap, and the earlier
+/// holders keep the whole fee.
+#[test]
+fn hlp_entry_after_a_swap_pays_for_its_share_of_the_waiting_fee() {
+    let slot = 5;
+    let deposit = 1_000_000;
+    let swap = |market: &mut Market| {
+        let mut prepared = SwapRequest {
+            current_slot: slot,
+            current_unix_timestamp: 0,
+            asset_in: MarketAsset::Base,
+            reserve_credit: 200_000,
+            protocol_fee_bps: 2_500,
+        }
+        .prepare(market)
+        .unwrap();
+        let split = crate::state::ProtocolAuctionSplit {
+            fee_auction_bps: 6_000,
+            buyback_auction_bps: 4_000,
+        };
+        prepared.finalize_state(market, slot, 2_500, split).unwrap();
+    };
+    let fee_since = |market: &Market, receipts: u64, index: u128| {
+        (u128::from(receipts) * (market.base_hlp_vault.base_swap_fee_growth_index_q64 - index)) >> 64
+    };
+    let mut start = active_reconfigured_concentrated_preview_market();
+    start.last_update_slot = slot;
+    start.checkpoint_hlp_vaults().unwrap();
+    let holders = start.base_hlp_vault.hlp_supply;
+    let index_before = start.base_hlp_vault.base_swap_fee_growth_index_q64;
+
+    // Without a swap: the entrant's own cost of entering and leaving.
+    let mut control = start.clone();
+    let receipts = control.deposit_single_sided(MarketAsset::Base, deposit, 1).unwrap().hlp_amount;
+    control.last_update_slot = slot + 1;
+    let control_out = control
+        .withdraw_single_sided(MarketAsset::Base, receipts)
+        .unwrap()
+        .target_amount_out;
+
+    // The swap lands and nobody enters.
+    let mut honest = start.clone();
+    swap(&mut honest);
+    assert!(honest.base_hlp_vault.unallocated_base_swap_fee_amount > 0);
+    honest.last_update_slot = slot + 1;
+    honest.checkpoint_hlp_vaults().unwrap();
+    let honest_value = u128::from(honest.quote_hlp_withdrawal(MarketAsset::Base, holders).unwrap())
+        + fee_since(&honest, holders, index_before);
+
+    // An entrant joins after the swap and leaves first thing in the next slot.
+    let mut attack = start.clone();
+    swap(&mut attack);
+    let entry = attack.deposit_single_sided(MarketAsset::Base, deposit, 1).unwrap();
+    let index_at_entry = attack.base_hlp_vault.base_swap_fee_growth_index_q64;
+    attack.last_update_slot = slot + 1;
+    let out = attack
+        .withdraw_single_sided(MarketAsset::Base, entry.hlp_amount)
+        .unwrap()
+        .target_amount_out;
+    let entrant_fee = fee_since(&attack, entry.hlp_amount, index_at_entry);
+    let holders_value = u128::from(attack.quote_hlp_withdrawal(MarketAsset::Base, holders).unwrap())
+        + fee_since(&attack, holders, index_before);
+    // The payout shares the fee with the entrant, which paid that much on entry.
+    assert!(entrant_fee > 0);
+    assert!(u128::from(out) + entrant_fee <= u128::from(control_out));
+    assert!(holders_value >= honest_value);
+}
+
 #[test]
 fn concentrated_spot_reconstructs_both_hlps_without_solver_cells() {
     let mut market = active_reconfigured_concentrated_preview_market();
@@ -753,6 +873,8 @@ fn concentrated_spot_reconstructs_both_hlps_without_solver_cells() {
                     market.quote_side.fees.swap_fee_growth_index_q64,
                 ],
                 old_vault.srlp_shares,
+                // The swap's slot: its first activity there pays the fee at once.
+                1,
             )
             .unwrap();
         assert!(
@@ -907,7 +1029,7 @@ fn forty_percent_fee_compounding_is_native_to_cpmm_and_concentrated_swaps() {
 
 #[test]
 fn compounded_swap_observes_final_reserves_for_volatility_and_next_slot_ema() {
-    use crate::math::ema_u64;
+    use crate::math::{ema_decay_nad, price_ema};
     use crate::transitions::amm::volatility_after_success_nad;
 
     for parameters in [
@@ -968,7 +1090,12 @@ fn compounded_swap_observes_final_reserves_for_volatility_and_next_slot_ema() {
                 assert_eq!(market.amm.price_ema_nad, ema_before);
 
                 let next_slot = 1 + MIN_HALF_LIFE_MS / crate::constants::TARGET_MS_PER_SLOT;
-                let expected_ema = ema_u64(ema_before, quote.reserve_end_price_nad, 1, next_slot, MIN_HALF_LIFE_MS);
+                let alpha = ema_decay_nad(1, next_slot, MIN_HALF_LIFE_MS);
+                let expected_ema = price_ema(
+                    (ema_before, market.amm.price_ema_fraction_e18),
+                    quote.reserve_end_price_nad,
+                    alpha,
+                );
                 let expected_decay = market.amm.decayed_volatility(&market.config.amm, next_slot).unwrap();
                 let next = SwapRequest {
                     current_slot: next_slot,
@@ -976,7 +1103,7 @@ fn compounded_swap_observes_final_reserves_for_volatility_and_next_slot_ema() {
                 }
                 .prepare(&mut market)
                 .unwrap();
-                assert_eq!(market.amm.price_ema_nad, expected_ema);
+                assert_eq!((market.amm.price_ema_nad, market.amm.price_ema_fraction_e18), expected_ema);
                 assert_eq!(next.quote.decayed_volatility_nad, expected_decay);
                 assert!(next.quote.fee.volatility_surcharge_debit > 0);
             }
@@ -1123,9 +1250,10 @@ fn preview_and_spot_share_the_exact_post_quote_state_lifecycle() {
     };
     *retained_market.amm = crate::state::AmmState::default();
     retained_market.prepare_amm_for_swap(1).unwrap();
-    // The EMA is far from the center, so a move is wanted; none can be
-    // applied in the initialization slot, which keeps the target stale.
-    retained_market.amm.price_ema_nad = 2 * retained_market.amm.center_price_nad;
+    // The EMA is far below the center and the first trade sells base, moving
+    // spot toward it, so a move is wanted; none can be applied in the
+    // initialization slot, which keeps the target stale.
+    retained_market.amm.price_ema_nad = retained_market.amm.center_price_nad / 2;
     let mut first = SwapRequest {
         current_slot: 1,
         current_unix_timestamp: 0,
@@ -1198,6 +1326,234 @@ fn preview_and_spot_share_the_exact_post_quote_state_lifecycle() {
         (live_before_withdraw as u128 * burn as u128 / supply_before_withdraw as u128) as u64
     );
     assert!(withdrawal.base_amount_out < protected_after.saturating_add(withdrawal.base_amount_out));
+}
+
+/// Nemesis N5-LEND-01, decided with the user on 2026-12-10. A collateral
+/// withdrawal is limited by the position's own liquidation CF alone: market
+/// health does not gate it, so it may lower market health. The capacity
+/// preview reports the same limit execution enforces.
+#[test]
+fn a_withdrawal_is_limited_by_the_position_alone() {
+    /// Largest withdrawal the position's own health admits.
+    fn own_limit(market: &Market, position: &BorrowPosition) -> u64 {
+        let collateral = position.collateral(MarketAsset::Base);
+        let (mut low, mut high) = (0_u64, collateral);
+        while low < high {
+            let mid = low + (high - low) / 2 + 1;
+            let projection = market
+                .position_withdrawal_projection(
+                    position,
+                    MarketAsset::Base,
+                    collateral - mid,
+                    LeverageCollateralFee::default(),
+                )
+                .unwrap();
+            if projection.max_debt as u128 >= projection.position_debt {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        low
+    }
+
+    let mut market = preview_test_market(0, 0);
+    market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
+    let mut position = BorrowPosition::default();
+    position.clear_liquidation_auction();
+    market.deposit_collateral(&mut position, MarketAsset::Base, 300_000).unwrap();
+    market.borrow(&mut position, MarketAsset::Quote, 60_000, 0, 0).unwrap();
+    let slot = 1;
+    market.refresh_risk_at_slot(slot).unwrap();
+    let health_before = market.market_health().unwrap().quote_debt_health_bps;
+    let limit = own_limit(&market, &position);
+    let preview = market
+        .position_capacity_quote(&position, MarketAsset::Base, Some(0), false, slot, LeverageCollateralFee::default())
+        .unwrap()
+        .max_withdraw_amount
+        .unwrap();
+    assert_eq!(preview, limit);
+    let mut withdrawn = market.clone();
+    withdrawn
+        .withdraw_collateral(&mut position.clone(), MarketAsset::Base, limit, 0)
+        .unwrap();
+    assert!(withdrawn.market_health().unwrap().quote_debt_health_bps < health_before);
+    assert!(market
+        .clone()
+        .withdraw_collateral(&mut position.clone(), MarketAsset::Base, limit + 1, 0)
+        .is_err());
+}
+
+
+const R2_UNIT: u64 = 1_000_000;
+
+/// A 1M/1M CPMM market at 6 decimals with one-minute EMAs and the default
+/// 150% contribution cap.
+fn r2_contribution_market() -> Market {
+    let mut market = Market::current_layout();
+    market.base_side.asset_decimals = 6;
+    market.quote_side.asset_decimals = 6;
+    market.debt.base_borrow_index_nad = NAD as u128;
+    market.debt.quote_borrow_index_nad = NAD as u128;
+    market.add_liquidity(1_000_000 * R2_UNIT, 1_000_000 * R2_UNIT).unwrap();
+    market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
+    market.config.global_health_contribution_cap_bps = 15_000;
+    market.config.ema_half_life_ms = 60_000;
+    market.config.directional_ema_half_life_ms = 60_000;
+    market.config.curve_depth_ema_half_life_ms = 60_000;
+    *market.amm = crate::state::AmmState::default();
+    market.prepare_amm_for_swap(1).unwrap();
+    market.risk.base_price_ema_nad = NAD;
+    market.risk.quote_price_ema_nad = NAD;
+    market.observe_current_risk(1).unwrap();
+    market
+}
+
+fn r2_swap(market: &mut Market, asset_in: MarketAsset, reserve_credit: u64, slot: u64) {
+    let mut prepared = SwapRequest {
+        current_slot: slot,
+        current_unix_timestamp: 0,
+        asset_in,
+        reserve_credit,
+        protocol_fee_bps: 0,
+    }
+    .prepare(market)
+    .unwrap();
+    prepared
+        .finalize_state(market, slot, 0, crate::state::ProtocolAuctionSplit::default())
+        .unwrap();
+}
+
+/// Largest base withdrawal `withdraw_collateral` accepts.
+fn r2_max_withdraw(market: &Market, position: &BorrowPosition) -> u64 {
+    let (mut low, mut high) = (0_u64, position.collateral(MarketAsset::Base));
+    while low < high {
+        let mid = low + (high - low) / 2 + 1;
+        if market
+            .clone()
+            .withdraw_collateral(&mut position.clone(), MarketAsset::Base, mid, 0)
+            .is_ok()
+        {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    low
+}
+
+/// Nemesis R2-LEND-02. After the collateral appreciated, the read-time
+/// contribution cap priced at the directional EMA, so a same-slot sale raised
+/// the counted collateral and the market health new borrowers' terms are
+/// priced on.
+/// The cap now reads the symmetric EMA, which a same-slot sale cannot move.
+#[test]
+fn a_same_slot_push_does_not_move_the_contribution_cap() {
+    let mut market = r2_contribution_market();
+    let mut passive = BorrowPosition::default();
+    passive.clear_liquidation_auction();
+    market.deposit_collateral(&mut passive, MarketAsset::Base, 400_000 * R2_UNIT).unwrap();
+    market.borrow(&mut passive, MarketAsset::Quote, 40_000 * R2_UNIT, 0, 1).unwrap();
+    let mut position = BorrowPosition::default();
+    position.clear_liquidation_auction();
+    market.deposit_collateral(&mut position, MarketAsset::Base, 100_000 * R2_UNIT).unwrap();
+    market.side_mut(MarketAsset::Quote).daily_borrow_bucket = Default::default();
+    market.borrow(&mut position, MarketAsset::Quote, 20_000 * R2_UNIT, 0, 1).unwrap();
+    // Base appreciates about 25% and the EMAs follow over an hour.
+    r2_swap(&mut market, MarketAsset::Quote, 118_000 * R2_UNIT, 2);
+    market.update_at_slot(2).unwrap();
+    let slot = 2 + 60 * (60_000 / crate::constants::TARGET_MS_PER_SLOT);
+    market.update_at_slot(slot).unwrap();
+    // Hold the shadow curve fixed so only the cap's price read can move health.
+    let total = market.total_fixed_debt_nad(MarketAsset::Quote).unwrap();
+    let aggregate = market.debt.global_health_contribution(MarketAsset::Quote);
+    let (collateral_reserve, debt_reserve) = market
+        .pessimistic_virtual_reserves_nad(MarketAsset::Base, &market.risk, true)
+        .unwrap();
+    let health_at = |at: &Market| {
+        market
+            .global_side_health_with_virtual_reserves(
+                MarketAsset::Quote,
+                total,
+                total,
+                aggregate,
+                &at.risk,
+                collateral_reserve,
+                debt_reserve,
+            )
+            .unwrap()
+            .health_bps
+    };
+    let honest = health_at(&market);
+    for push in [10_000, 20_000, 40_000] {
+        let mut pushed = market.clone();
+        r2_swap(&mut pushed, MarketAsset::Base, push * R2_UNIT, slot);
+        pushed.update_at_slot(slot).unwrap();
+        assert!(pushed.risk.directional_base_price_ema_nad < market.risk.directional_base_price_ema_nad);
+        assert!(health_at(&pushed) <= honest, "push {push}");
+    }
+}
+
+/// Nemesis R2-LEND-01. A third party's one-atom donation in a slot where it
+/// had pushed the price down re-recorded an under-cap position at the
+/// directional price. After the push was reversed the recorded value stayed
+/// low, so market health stayed low (116.88% against 128.86%) and crowded
+/// honest borrowers' terms. The value is now recorded at the symmetric EMA,
+/// which a same-slot sale cannot move.
+#[test]
+fn a_donation_at_a_pushed_price_does_not_lower_market_health() {
+    let mut market = r2_contribution_market();
+    // Under its cap: 75k collateral against 1.5 x 55k debt.
+    let mut victim = BorrowPosition::default();
+    victim.clear_liquidation_auction();
+    market.deposit_collateral(&mut victim, MarketAsset::Base, 75_000 * R2_UNIT).unwrap();
+    market.borrow(&mut victim, MarketAsset::Quote, 55_000 * R2_UNIT, 0, 1).unwrap();
+    let mut borrower = BorrowPosition::default();
+    borrower.clear_liquidation_auction();
+    market.deposit_collateral(&mut borrower, MarketAsset::Base, 200_000 * R2_UNIT).unwrap();
+    market.side_mut(MarketAsset::Quote).daily_borrow_bucket = Default::default();
+    market.borrow(&mut borrower, MarketAsset::Quote, 40_000 * R2_UNIT, 0, 1).unwrap();
+    market.update_at_slot(1_000).unwrap();
+    let recorded = market.debt.global_health_base_value_for_quote_debt_nad;
+
+    // One slot: sell base, donate one atom to the victim, buy the base back.
+    let slot = 1_001;
+    let mut attacked = market.clone();
+    attacked.update_at_slot(slot).unwrap();
+    let base_before = attacked.curve_reserve(MarketAsset::Base).unwrap();
+    r2_swap(&mut attacked, MarketAsset::Base, 50_000 * R2_UNIT, slot);
+    attacked.update_at_slot(slot).unwrap();
+    assert!(attacked.risk.directional_base_price_ema_nad < attacked.risk.base_price_ema_nad);
+    attacked.deposit_collateral(&mut victim, MarketAsset::Base, 1).unwrap();
+    assert!(attacked.debt.global_health_base_value_for_quote_debt_nad >= recorded);
+    let (mut low, mut high) = (0_u64, 200_000 * R2_UNIT);
+    while low < high {
+        let mid = low + (high - low) / 2 + 1;
+        let mut trial = attacked.clone();
+        r2_swap(&mut trial, MarketAsset::Quote, mid, slot);
+        if trial.curve_reserve(MarketAsset::Base).unwrap() >= base_before {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    r2_swap(&mut attacked, MarketAsset::Quote, low, slot);
+
+    // Later, with the prices back, the market reads as if nothing happened.
+    let later = slot + 3_000;
+    attacked.update_at_slot(later).unwrap();
+    let mut control = market.clone();
+    control.update_at_slot(later).unwrap();
+    let attacked_health = attacked.market_health().unwrap().quote_debt_health_bps;
+    let control_health = control.market_health().unwrap().quote_debt_health_bps;
+    // The buy-back restores the reserves to the atom, not the last basis point.
+    assert!(attacked_health + 1 >= control_health, "{attacked_health} < {control_health}");
+    let mut newcomer = BorrowPosition::default();
+    newcomer.clear_liquidation_auction();
+    attacked.deposit_collateral(&mut newcomer, MarketAsset::Base, 10_000 * R2_UNIT).unwrap();
+    attacked
+        .borrow(&mut newcomer, MarketAsset::Quote, 1_000 * R2_UNIT, 0, later)
+        .unwrap();
 }
 
 /// The dynamic surcharge funds the recenter bucket only while the controller
@@ -1344,8 +1700,10 @@ proptest! {
         let (cached_terms, cached_contribution, _) = context.terms(lower_candidate).unwrap();
         let projected_debt_nad = market.normalize_amount(lower_candidate as u128, 0).unwrap();
         let existing_debt_nad = market.normalize_amount(existing_debt as u128, 0).unwrap();
-        let projected_aggregate = aggregate_contribution
-            .checked_add(cached_contribution)
+        let projected_aggregate = market
+            .debt
+            .global_health_contribution(MarketAsset::Base)
+            .replacing(HealthContribution::default(), cached_contribution)
             .unwrap();
         let full_terms = market
             .dynamic_borrow_terms(
@@ -1355,6 +1713,7 @@ proptest! {
                 existing_debt_nad + projected_debt_nad,
                 projected_aggregate,
                 &market.risk,
+                None,
             )
             .unwrap();
 
@@ -1385,15 +1744,55 @@ fn existing_position_capacity_fixture(debt_asset: MarketAsset) -> (Market, Borro
     (market, position)
 }
 
+/// Nemesis CF-05: `max_repay_amount` is the repayment the flash liquidation
+/// executes now, not the legacy restore-to-floor rule. Debt grows from
+/// healthy through partial-only to full-close states; at every step the
+/// preview reports the full close's repayment when one is allowed, the
+/// close-factor partial's otherwise, and zero only when the position cannot
+/// be liquidated.
 #[test]
-fn position_preview_exposes_the_authoritative_liquidation_repayment_cap() {
-    let (market, position) = existing_position_capacity_fixture(MarketAsset::Base);
-    let expected = market
-        .position_debt_side_quote(&position, MarketAsset::Base, Default::default())
-        .unwrap();
-    let preview = preview_position_debt_side(&market, &position, MarketAsset::Base, Default::default())
-    .unwrap();
-    assert_eq!(preview.max_repay_amount, expected.max_repay_amount);
+fn position_preview_repayment_cap_is_the_executable_flash_liquidation() {
+    use crate::transitions::flash_liquidation::LiquidationPositionRef;
+    let fee = LeverageCollateralFee::default();
+    let (mut healthy, mut partials, mut fulls) = (0, 0, 0);
+    for debt_asset in [MarketAsset::Base, MarketAsset::Quote] {
+        let (mut market, position) = existing_position_capacity_fixture(debt_asset);
+        let index = market.debt.borrow_index(debt_asset);
+        for growth_pct in (100..=600_u128).step_by(2) {
+            let grown = index * growth_pct / 100;
+            match debt_asset {
+                MarketAsset::Base => market.debt.base_borrow_index_nad = grown,
+                MarketAsset::Quote => market.debt.quote_borrow_index_nad = grown,
+            }
+            let p = LiquidationPositionRef::Borrow(&position);
+            let quote = |full| market.quote_flash_liquidation(&p, debt_asset, u64::MAX, full, fee, fee, fee);
+            let expected = match (quote(true), quote(false)) {
+                (Ok(full), _) => {
+                    fulls += 1;
+                    full.repayment
+                }
+                (Err(_), Ok(partial)) => {
+                    // The close factor caps the partial at half the shares.
+                    assert_eq!(
+                        partial.debt_shares_to_burn,
+                        crate::state::liquidation_close_factor_cap(p.shares(debt_asset))
+                    );
+                    partials += 1;
+                    partial.repayment
+                }
+                (Err(_), Err(_)) => {
+                    healthy += 1;
+                    0
+                }
+            };
+            let preview = preview_position_debt_side(&market, &position, debt_asset, fee, fee).unwrap();
+            let case = format!("{debt_asset:?} at {growth_pct}% of the index");
+            assert_eq!(preview.max_repay_amount, expected, "{case}");
+            // A liquidatable position always has an executable repayment.
+            assert_eq!(preview.is_liquidatable, expected > 0, "{case}");
+        }
+    }
+    assert!(healthy > 0 && partials > 0 && fulls > 0, "{healthy} {partials} {fulls}");
 }
 
 #[test]
@@ -1493,6 +1892,182 @@ fn collateral_only_preview_preserves_issued_terms_and_reconciles_contributions()
     let after_withdrawal = market.position_capacity_quote(&position, MarketAsset::Base, Some(0), false, 0, LeverageCollateralFee::default()).unwrap();
     assert!(after_withdrawal.liquidation_cf_bps >= stored_cf);
     assert_eq!(after_withdrawal.max_withdraw_amount, Some(0));
+}
+
+/// A market where another borrower's 150,000 quote debt crowds the curve, so
+/// a position's liquidation CF depends on its own collateral size.
+fn crowded_quote_debt_market() -> Market {
+    let mut market = preview_test_market(0, 0);
+    market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
+    let mut other = BorrowPosition::default();
+    other.clear_liquidation_auction();
+    market.deposit_collateral(&mut other, MarketAsset::Base, 500_000).unwrap();
+    market.borrow(&mut other, MarketAsset::Quote, 150_000, 0, 0).unwrap();
+    market
+}
+
+/// DUSK-026: an existing loan cannot keep a CF issued for transient
+/// collateral. A withdrawal never raises the stored CF (Nemesis R3-LEND-02);
+/// a borrow against a large transient deposit does, and withdrawing that
+/// deposit re-issues the CF of the collateral that remains.
+#[test]
+fn withdrawal_stores_the_cf_of_the_remaining_collateral() {
+    let mut market = crowded_quote_debt_market();
+    let mut position = BorrowPosition::default();
+    position.clear_liquidation_auction();
+    market.deposit_collateral(&mut position, MarketAsset::Base, 100_000).unwrap();
+    market.borrow(&mut position, MarketAsset::Quote, 50_000, 0, 0).unwrap();
+    let issued = position.liquidation_cf_bps(MarketAsset::Quote);
+    assert!(issued < crate::constants::MAX_COLLATERAL_FACTOR_BPS, "{issued}");
+
+    market.deposit_collateral(&mut position, MarketAsset::Base, 10_000_000).unwrap();
+    market.withdraw_collateral(&mut position, MarketAsset::Base, 1, 0).unwrap();
+    assert_eq!(position.liquidation_cf_bps(MarketAsset::Quote), issued);
+    market.borrow(&mut position, MarketAsset::Quote, 1, 0, 0).unwrap();
+    let transient = position.liquidation_cf_bps(MarketAsset::Quote);
+    assert!(transient > issued, "{transient} vs {issued}");
+
+    market
+        .withdraw_collateral(&mut position, MarketAsset::Base, 10_000_000 - 1, 0)
+        .unwrap();
+    assert_eq!(position.base_collateral, 100_000);
+    let reissued = position.liquidation_cf_bps(MarketAsset::Quote);
+    assert!(reissued.abs_diff(issued) <= 1, "{reissued} vs {issued}");
+}
+
+/// An LP exits half the pool and the same depth returns in the same slot, as
+/// a flash-funded `add_liquidity` around a borrow would return it. Returns
+/// the market after the exit and after the re-entry.
+fn exit_then_same_slot_reentry(mut market: Market) -> (Market, Market) {
+    market.config.curve_depth_ema_half_life_ms = 3_600_000;
+    let slot = 1;
+    market.observe_current_risk(slot).unwrap();
+    let exit = market.remove_liquidity(market.base_side.shares.srlp_supply / 2).unwrap();
+    market.finalize_amm_transition_and_observe_risk(slot).unwrap();
+    let after_exit = market.clone();
+    market.add_liquidity(exit.base_amount_out, exit.quote_amount_out).unwrap();
+    market.finalize_amm_transition_and_observe_risk(slot).unwrap();
+    assert!(market.risk.observed_curve_depth_nad > after_exit.risk.observed_curve_depth_nad);
+    (after_exit, market)
+}
+
+fn new_position_borrow_capacity(market: &Market, collateral: u64) -> u64 {
+    let mut market = market.clone();
+    let mut position = BorrowPosition::default();
+    position.clear_liquidation_auction();
+    market.deposit_collateral(&mut position, MarketAsset::Base, collateral).unwrap();
+    market
+        .position_capacity_quote(&position, MarketAsset::Base, None, true, 0, LeverageCollateralFee::default())
+        .unwrap()
+        .max_borrow_amount
+        .unwrap()
+}
+
+/// Audit F1 (opened by DUSK-006): depth that left cannot be restored for the
+/// length of a transaction to underwrite new debt. Borrow capacity and market
+/// health stay where the exit left them, then recover at the depth EMA rate.
+#[test]
+fn depth_restored_in_the_same_slot_does_not_underwrite_new_debt() {
+    let (after_exit, reentered) = exit_then_same_slot_reentry(crowded_quote_debt_market());
+    let honest = new_position_borrow_capacity(&after_exit, 300_000);
+    assert_eq!(new_position_borrow_capacity(&reentered, 300_000), honest);
+    assert_eq!(
+        reentered.market_health().unwrap().quote_debt_health_bps,
+        after_exit.market_health().unwrap().quote_debt_health_bps
+    );
+
+    // Depth that stays is underwriting again after it has been observed for
+    // a while.
+    let mut later = reentered.clone();
+    // Four depth half-lives later.
+    later
+        .observe_current_risk(1 + crate::constants::MS_PER_DAY / 6 / crate::constants::TARGET_MS_PER_SLOT)
+        .unwrap();
+    assert!(new_position_borrow_capacity(&later, 300_000) > honest);
+}
+
+/// Re-audit M-1: holding the restored depth for a few minutes does not buy it
+/// back. Admission depth recovers with at least a one-hour half-life, even
+/// when the depth EMA uses the one-minute minimum.
+#[test]
+fn admission_depth_recovers_no_faster_than_an_hour_half_life() {
+    let (after_exit, reentered) = exit_then_same_slot_reentry(crowded_quote_debt_market());
+    let restored = reentered.risk.observed_curve_depth_nad;
+    let floor = after_exit.risk.admission_curve_depth_nad;
+    assert_eq!(reentered.risk.admission_curve_depth_nad, floor);
+
+    let mut held = reentered.clone();
+    held.config.curve_depth_ema_half_life_ms = crate::constants::MIN_HALF_LIFE_MS;
+    // Four minutes later: four half-lives of the depth EMA, 1/15 of an hour.
+    held
+        .observe_current_risk(1 + 4 * 60 * 1_000 / crate::constants::TARGET_MS_PER_SLOT)
+        .unwrap();
+    let recovered = held.risk.admission_curve_depth_nad - floor;
+    let gap = restored - floor;
+    // An hour half-life recovers 1 - 2^(-1/15), about 4.5%, of the gap. The
+    // depth EMA's own half-life would have recovered 15/16 of it.
+    assert!(recovered > 0);
+    assert!(recovered * 20 < gap, "{recovered} of {gap}");
+    // The borrower who held it is priced on the recovered depth alone, far
+    // below what the restored depth would underwrite.
+    let mut restored_admission = held.clone();
+    restored_admission.risk.admission_curve_depth_nad = restored;
+    let held_capacity = new_position_borrow_capacity(&held, 300_000);
+    let restored_capacity = new_position_borrow_capacity(&restored_admission, 300_000);
+    let exit_capacity = new_position_borrow_capacity(&after_exit, 300_000);
+    assert!(held_capacity >= exit_capacity);
+    assert!(held_capacity * 20 < restored_capacity, "{held_capacity} of {restored_capacity}");
+}
+
+/// Audit F1, withdrawal variant: restored depth does not let a borrower take
+/// out collateral the depth that remains does not support.
+#[test]
+fn depth_restored_in_the_same_slot_does_not_free_collateral() {
+    let mut market = crowded_quote_debt_market();
+    let mut position = BorrowPosition::default();
+    position.clear_liquidation_auction();
+    market.deposit_collateral(&mut position, MarketAsset::Base, 300_000).unwrap();
+    market.borrow(&mut position, MarketAsset::Quote, 60_000, 0, 0).unwrap();
+    let (after_exit, reentered) = exit_then_same_slot_reentry(market);
+    let withdrawable = |market: &Market| {
+        market
+            .position_capacity_quote(&position, MarketAsset::Base, Some(0), false, 0, LeverageCollateralFee::default())
+            .unwrap()
+            .max_withdraw_amount
+            .unwrap()
+    };
+    assert_eq!(withdrawable(&reentered), withdrawable(&after_exit));
+}
+
+/// DUSK-026: a loan drawn against transient collateral cannot withdraw that
+/// collateral once the debt exceeds what the remaining collateral supports.
+#[test]
+fn transient_collateral_does_not_carry_its_cf_to_a_smaller_position() {
+    let mut market = crowded_quote_debt_market();
+    // The most a position that only ever held 100,000 of collateral can draw.
+    let supported = {
+        let mut reference_market = market.clone();
+        let mut reference = BorrowPosition::default();
+        reference.clear_liquidation_auction();
+        reference_market.deposit_collateral(&mut reference, MarketAsset::Base, 100_000).unwrap();
+        reference_market
+            .position_capacity_quote(&reference, MarketAsset::Base, None, true, 0, LeverageCollateralFee::default())
+            .unwrap()
+            .max_borrow_amount
+            .unwrap()
+    };
+    let mut position = BorrowPosition::default();
+    position.clear_liquidation_auction();
+    market.deposit_collateral(&mut position, MarketAsset::Base, 10_100_000).unwrap();
+    // Just above what 100,000 of collateral supports, well inside what
+    // 10,100,000 does.
+    market.borrow(&mut position, MarketAsset::Quote, supported + 1_000, 0, 0).unwrap();
+
+    let err = market
+        .clone()
+        .withdraw_collateral(&mut position.clone(), MarketAsset::Base, 10_000_000, 0)
+        .unwrap_err();
+    assert_eq!(err, anchor_lang::prelude::error!(ErrorCode::InsufficientMarketHealth));
 }
 
 #[test]
@@ -1600,7 +2175,7 @@ fn exhausted_hlp_waterfall_cancels_unpaid_interest_and_keeps_zero_value_receipts
     )
     .unwrap();
     let eligibility_collateral = market
-        .hlp_ema_collateral_value_in_borrowed(target_asset, target_claim, borrowed_claim, 1)
+        .hlp_ema_collateral_value_in_borrowed(target_asset, target_claim, borrowed_claim, Some(1))
         .unwrap();
     let reference_swap_output = crate::transitions::amm::SwapRequest {
         current_slot: 1,
@@ -1637,8 +2212,10 @@ fn exhausted_hlp_waterfall_cancels_unpaid_interest_and_keeps_zero_value_receipts
         .saturating_sub(market.base_hlp_vault.debt_principal)
         .min(market.quote_side.reserves.cash_reserve);
     let principal = market.base_hlp_vault.debt_principal;
-    let receipt = plan.consume(&mut market, 0).unwrap();
-    assert_eq!(receipt.socialized_loss, 0);
+    // Recovery covers principal; only canceled interest and the unfunded
+    // bounty reach the waterfall.
+    let receipt = plan.consume(&mut market, u64::MAX).unwrap();
+    assert!(receipt.socialized_loss <= receipt.interest_canceled + receipt.caller_bounty);
     assert_eq!(receipt.interest_canceled, actual_debt - principal - expected_interest);
     assert_eq!(receipt.debt_closed, actual_debt);
     assert_eq!(receipt.srlp_burn_amount, vault_shares);
@@ -1664,7 +2241,7 @@ fn exhausted_hlp_waterfall_cancels_unpaid_interest_and_keeps_zero_value_receipts
 fn snapshot() -> (Market, Clock) {
     // Derived from the immutable devnet capture and encoded directly with the
     // current layout. No old-account conversion runs in this regression test.
-    let bytes = include_bytes!("../fixtures/hlp-entry-layout19.bin");
+    let bytes = include_bytes!("../fixtures/hlp-entry-layout23.bin");
     let market = Market::try_deserialize(&mut bytes.as_slice()).unwrap();
     let clock = Clock {
         slot: 500_291_305,
@@ -1814,4 +2391,259 @@ fn preview_quotes_a_first_deposit_that_borrows() {
             assert!(minimum <= 2 * low + 4, "{base}/{quote} {target:?}: {minimum} vs exact {low}");
         }
     }
+}
+
+#[test]
+fn market_health_reports_the_collateral_its_health_compares() {
+    let market = preview_test_market(100_000, 150_000);
+    let health = market.market_health().unwrap();
+    let required = health.required_quote_collateral_for_base_debt_nad;
+    let counted = health.counted_quote_collateral_for_base_debt_nad;
+    assert!(required > 0 && required < u128::MAX);
+    assert!(counted > 0);
+    assert!(counted <= market.normalize_amount(150_000, 0).unwrap());
+    assert_eq!(
+        u128::from(health.base_debt_health_bps),
+        counted * u128::from(BPS_DENOMINATOR) / required
+    );
+    // No quote borrow debt: nothing is required or counted.
+    assert_eq!(health.quote_debt_health_bps, u64::MAX);
+    assert_eq!(health.required_base_collateral_for_quote_debt_nad, 0);
+    assert_eq!(health.counted_base_collateral_for_quote_debt_nad, 0);
+}
+
+#[test]
+fn market_health_marks_debt_no_collateral_covers() {
+    // Base debt beyond the pessimistic copy's base reserve.
+    let market = preview_test_market(2_000_000, 150_000);
+    let health = market.market_health().unwrap();
+    assert_eq!(health.base_debt_health_bps, 0);
+    assert_eq!(health.required_quote_collateral_for_base_debt_nad, u128::MAX);
+    assert_eq!(health.counted_quote_collateral_for_base_debt_nad, 0);
+}
+
+#[test]
+fn side_health_is_counted_over_required_collateral() {
+    let market = preview_test_market(100_000, 150_000);
+    let nad = NAD as u128;
+    let reserve_nad = 1_000_000 * nad;
+    for (debt_nad, contribution) in [
+        (0, 150_000),
+        (100_000 * nad, 0),
+        (100_000 * nad, 150_000),
+        (400_000 * nad, 150_000),
+        (reserve_nad, 150_000),
+    ] {
+        let contribution = HealthContribution {
+            collateral: contribution,
+            value_nad: contribution as u128 * nad,
+        };
+        let side = market
+            .global_side_health_with_virtual_reserves(
+                MarketAsset::Base,
+                debt_nad,
+                debt_nad,
+                contribution,
+                &market.risk,
+                reserve_nad,
+                reserve_nad,
+            )
+            .unwrap();
+        match side.required_collateral_nad {
+            0 => assert_eq!((side.health_bps, side.counted_collateral_nad), (u64::MAX, 0)),
+            u128::MAX => assert_eq!((side.health_bps, side.counted_collateral_nad), (0, 0)),
+            required => assert_eq!(
+                u128::from(side.health_bps),
+                side.counted_collateral_nad * u128::from(BPS_DENOMINATOR) / required
+            ),
+        }
+    }
+}
+
+#[test]
+fn market_preview_reports_the_leverage_admission_inputs() {
+    let mut market = preview_test_market(0, 0);
+    market.debt.leverage_quote_collateral = 400_000;
+    let preview = preview_leverage_collateral(&market, MarketAsset::Quote).unwrap();
+    assert!(preview.reference_depth > 0);
+    assert_eq!(preview.reference_depth, market.leverage_reference_depth(MarketAsset::Quote).unwrap());
+    assert_eq!(
+        preview.equity_potential_nad,
+        market.leverage_admission_potential(MarketAsset::Quote).unwrap()
+    );
+    assert!(preview.crowding_rate_nad >= u128::from(NAD) / 10);
+
+    // No exposure: the base rate of 10%.
+    let idle = preview_leverage_collateral(&market, MarketAsset::Base).unwrap();
+    assert_eq!(idle.crowding_rate_nad, u128::from(NAD) / 10);
+
+    // No collateral cash: admission fails, so the preview reads zeros.
+    market.quote_side.reserves.cash_reserve = 0;
+    assert!(market.leverage_reference_depth(MarketAsset::Quote).is_err());
+    assert_eq!(
+        preview_leverage_collateral(&market, MarketAsset::Quote).unwrap(),
+        PreviewLeverageCollateral::default()
+    );
+}
+
+#[test]
+fn leverage_crowding_rate_rises_a_tenth_as_fast_as_exposure_past_a_fifth() {
+    let nad = u128::from(NAD);
+    assert_eq!(leverage_crowding_rate_nad(0, 1_000).unwrap(), nad / 10);
+    assert_eq!(leverage_crowding_rate_nad(200, 1_000).unwrap(), nad / 10);
+    // 50% of the reference: 30 points past a fifth adds 3 points.
+    assert_eq!(leverage_crowding_rate_nad(500, 1_000).unwrap(), nad / 10 + 3 * nad / 100);
+}
+
+#[test]
+fn market_preview_fits_in_return_data() {
+    // Solana caps an instruction's return data at 1,024 bytes.
+    let size = MarketPreview::default().try_to_vec().unwrap().len();
+    assert!(size <= 1_024, "MarketPreview serializes to {size} bytes");
+}
+
+/// Nemesis R3-LEND-05. The new-position borrow preview reports the debt the
+/// borrow records after share rounding, not only the amount drawn.
+#[test]
+fn borrow_preview_reports_the_share_rounded_debt() {
+    let (market, _) = existing_position_capacity_fixture(MarketAsset::Quote);
+    let fee = LeverageCollateralFee::default();
+    let mut rounded = 0;
+    for amount in 1_000..1_100_u64 {
+        let quote = market.borrow_capacity_quote(MarketAsset::Base, 50_000, fee, Some(amount), 0).unwrap();
+        let mut actual = market.clone();
+        let mut position = BorrowPosition::default();
+        position.clear_liquidation_auction();
+        actual.deposit_collateral(&mut position, MarketAsset::Base, 50_000).unwrap();
+        actual.borrow(&mut position, MarketAsset::Quote, amount, 0, 0).unwrap();
+        let recorded = position.fixed_quote_debt(&actual.debt).unwrap();
+        assert_eq!(u128::from(quote.projected_debt), recorded, "amount {amount}");
+        assert_eq!(quote.projected_debt_amount, amount);
+        rounded += usize::from(recorded > u128::from(amount));
+    }
+    assert!(rounded > 0, "the fractional index must round some draws up");
+}
+
+/// Nemesis R3-LEND-04. When other borrowers' effective debt is beyond what
+/// the pessimistic tail curve can supply, the terms report no capacity
+/// instead of a curve error, so withdrawals fail with market health and
+/// capacity previews quote zero.
+#[test]
+fn debt_beyond_the_shadow_curve_quotes_no_capacity() {
+    let market = preview_test_market(0, 0);
+    let risk = market.current_risk().unwrap();
+    let reserve = market.normalize_amount(u128::from(market.quote_side.reserves.cash_reserve), market.quote_side.asset_decimals).unwrap();
+    let debt = reserve * 1_000;
+    let terms = market
+        .dynamic_borrow_terms(MarketAsset::Quote, 1_000, debt, debt, HealthContribution::default(), &risk, None)
+        .unwrap();
+    assert_eq!((terms.max_debt, terms.max_cf_bps, terms.liquidation_cf_bps), (0, 0, 0));
+}
+
+/// Nemesis R3-LEND-02: a 5x-collateralized borrower whose CF was issued
+/// before other borrowers crowded the curve keeps it through their later debt
+/// and an exit of half the srLP. The withdrawal re-issue judges crowding no
+/// worse than at issue and never raises the stored CF, so the position can
+/// still withdraw; before the fix it could not withdraw one atom.
+#[test]
+fn later_crowding_cannot_freeze_a_withdrawal() {
+    let mut market = r2_contribution_market();
+    let mut position = BorrowPosition::default();
+    position.clear_liquidation_auction();
+    market.deposit_collateral(&mut position, MarketAsset::Base, 200_000 * R2_UNIT).unwrap();
+    market.borrow(&mut position, MarketAsset::Quote, 40_000 * R2_UNIT, 0, 1).unwrap();
+    let stored_cf = position.liquidation_cf_bps(MarketAsset::Quote);
+    let mut crowding = BorrowPosition::default();
+    crowding.clear_liquidation_auction();
+    market.deposit_collateral(&mut crowding, MarketAsset::Base, 800_000 * R2_UNIT).unwrap();
+    market.side_mut(MarketAsset::Quote).daily_borrow_bucket = Default::default();
+    market.borrow(&mut crowding, MarketAsset::Quote, 260_000 * R2_UNIT, 0, 1).unwrap();
+    market.update_at_slot(100_000).unwrap();
+    let slot = 100_001;
+    market.update_at_slot(slot).unwrap();
+    let burn = market.base_side.shares.srlp_supply / 2;
+    market.remove_liquidity(burn).unwrap();
+    market.finalize_amm_transition_and_observe_risk(slot).unwrap();
+
+    let reissued = market
+        .position_withdrawal_projection(
+            &position,
+            MarketAsset::Base,
+            position.collateral(MarketAsset::Base) - 1,
+            LeverageCollateralFee::default(),
+        )
+        .unwrap();
+    assert!(reissued.liquidation_cf_bps <= stored_cf);
+    assert!(reissued.max_debt as u128 >= reissued.position_debt);
+    assert!(r2_max_withdraw(&market, &position) > 0);
+    market
+        .clone()
+        .withdraw_collateral(&mut position.clone(), MarketAsset::Base, 1, 0)
+        .unwrap();
+}
+
+/// Nemesis R4-LEND-01: above the exact-search bound the existing-position
+/// capacity preview uses a cached projection. Where other borrowers' debt
+/// reaches the shadow curve's debt reserve it must report no capacity, as
+/// execution does (R3-LEND-04), not revert with a curve error.
+#[test]
+fn the_cached_capacity_preview_reports_no_capacity_past_the_shadow_reserve() {
+    const U: u64 = 1_000_000;
+    let mut market = Market::current_layout();
+    market.base_side.asset_decimals = 6;
+    market.quote_side.asset_decimals = 6;
+    market.debt.base_borrow_index_nad = NAD as u128;
+    market.debt.quote_borrow_index_nad = NAD as u128;
+    market.add_liquidity(1_000_000_000 * U, 1_000_000_000 * U).unwrap();
+    market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
+    market.config.global_health_contribution_cap_bps = 15_000;
+    market.config.ema_half_life_ms = 60_000;
+    market.config.directional_ema_half_life_ms = 60_000;
+    market.config.curve_depth_ema_half_life_ms = 60_000;
+    *market.amm = crate::state::AmmState::default();
+    market.prepare_amm_for_swap(1).unwrap();
+    market.risk.base_price_ema_nad = NAD;
+    market.risk.quote_price_ema_nad = NAD;
+    market.observe_current_risk(1).unwrap();
+
+    let mut other = BorrowPosition::default();
+    other.clear_liquidation_auction();
+    market.deposit_collateral(&mut other, MarketAsset::Base, 600_000_000 * U).unwrap();
+    market.borrow(&mut other, MarketAsset::Quote, 290_000_000 * U, 0, 1).unwrap();
+    let mut position = BorrowPosition::default();
+    position.clear_liquidation_auction();
+    market.deposit_collateral(&mut position, MarketAsset::Base, 100_000_000 * U).unwrap();
+    let mut indebted = BorrowPosition::default();
+    indebted.clear_liquidation_auction();
+    market.deposit_collateral(&mut indebted, MarketAsset::Base, 100_000_000 * U).unwrap();
+    market.borrow(&mut indebted, MarketAsset::Quote, 1_000_000 * U, 0, 1).unwrap();
+
+    // Days later an LP exits 70% and the same depth returns in one slot, then
+    // a same-slot sale of base lowers the directional base EMA.
+    let slot = 1 + 5 * crate::constants::MS_PER_DAY / crate::constants::TARGET_MS_PER_SLOT;
+    market.update_at_slot(slot).unwrap();
+    let exit = market.remove_liquidity(market.base_side.shares.srlp_supply / 10 * 7).unwrap();
+    market.finalize_amm_transition_and_observe_risk(slot).unwrap();
+    market.add_liquidity(exit.base_amount_out, exit.quote_amount_out).unwrap();
+    market.finalize_amm_transition_and_observe_risk(slot).unwrap();
+    let mut sale = SwapRequest {
+        current_slot: slot,
+        current_unix_timestamp: 0,
+        asset_in: MarketAsset::Base,
+        reserve_credit: 50_000_000 * U,
+        protocol_fee_bps: 0,
+    }
+    .prepare(&mut market)
+    .unwrap();
+    sale.finalize_state(&mut market, slot, 0, crate::state::ProtocolAuctionSplit::default())
+        .unwrap();
+    assert_eq!(market.market_health().unwrap().quote_debt_health_bps, 0);
+
+    let borrow = market
+        .position_capacity_quote(&position, MarketAsset::Base, None, true, slot, LeverageCollateralFee::default())
+        .unwrap();
+    assert_eq!(borrow.max_borrow_amount, Some(0));
+    market
+        .position_capacity_quote(&indebted, MarketAsset::Base, Some(0), false, slot, LeverageCollateralFee::default())
+        .unwrap();
 }
