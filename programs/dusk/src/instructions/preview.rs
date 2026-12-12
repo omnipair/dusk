@@ -296,10 +296,6 @@ pub struct PreviewAmm {
     pub executable_quote_reserve: u64,
     pub center_price_e18: u128,
     pub price_ema_e18: u128,
-    /// Historical last-trade print (the price EMA's input), not a current
-    /// mark; nontrade curve changes leave it unchanged. Use the sides'
-    /// `spot_price_e18` for the executable price.
-    pub last_trade_price_e18: u128,
     pub last_observation_slot: u64,
     pub last_adjustment_slot: u64,
     pub volatility_accumulator_nad: u64,
@@ -633,7 +629,6 @@ impl<'info> PreviewMarket<'info> {
                 executable_quote_reserve: metrics.executable_quote_reserve,
                 center_price_e18: state.center_price_e18,
                 price_ema_e18: state.price_ema_e18,
-                last_trade_price_e18: state.last_trade_price_e18,
                 last_observation_slot: state.last_observation_slot,
                 last_adjustment_slot: state.last_adjustment_slot,
                 volatility_accumulator_nad: state.volatility_accumulator_nad,
