@@ -11,7 +11,7 @@ use anchor_lang::prelude::*;
 use crate::{
     constants::{NAD, PRICE_SCALE},
     errors::ErrorCode,
-    math::{isqrt, mul_div_rem_u128},
+    math::{div_rem_native, isqrt, mul_div_rem_u128},
 };
 
 /// Direction to round a price conversion. Each caller picks the direction
@@ -63,12 +63,10 @@ impl<const SCALE: u128> PriceMath<SCALE> {
         if price == 0 {
             return err!(ErrorCode::MarketMathOverflow);
         }
-        let quotient = square / price;
-        let inverse = match rounding {
-            Rounding::Down => quotient,
-            Rounding::Up => quotient + u128::from(square % price != 0),
-        };
-        Ok(inverse.max(1))
+        // Risk observes this on every swap: SCALE² and a u64 price take the
+        // native divide, as the whole-nad reciprocal did.
+        let (quotient, remainder) = div_rem_native(square, price);
+        Ok(round(quotient, remainder, rounding)?.max(1))
     }
 
     /// Concentrated-curve coordinate of a price: `sqrt(price / SCALE) * NAD`,
