@@ -1,5 +1,6 @@
 import { MAX_LAUNCH_PRICE_E18, MIN_AMOUNT_DECIMALS, MIN_LAUNCH_PRICE_E18, PRICE_SCALE } from "./constants.js";
 import { assertCurrentMarketLayout } from "./market-layout.js";
+import { transferInverseFee, type TransferFeeNotice } from "./transfer-fees.js";
 import type { Market } from "./type-aliases.js";
 
 /** Decimal precision of normalized quantities in this market (curve depth,
@@ -25,13 +26,16 @@ export function assertSupportedLaunchPrice(priceE18: bigint, label = "launch pri
     throw new RangeError(`${label} must be from 1e-12 to 1e12 quote per whole base token (${MIN_LAUNCH_PRICE_E18}-${MAX_LAUNCH_PRICE_E18} at PRICE_SCALE)`);
 }
 
-/** Quote atoms a first deposit of `baseAmount` base atoms pays at the market's
- * launch price (`amm.launchReferencePriceE18`), as the program computes it:
- * `ceil(base * price / PRICE_SCALE)` on amounts at the market amount scale,
- * rounded up to whole quote atoms. Pass this as the quote of the first
- * `addLiquidity`; the program also accepts one atom less, and nothing lower.
- * A market without a launch price takes its price from the first deposit. */
-export function firstDepositQuoteAmount(
+/** The quote reserve credit a first deposit of `baseAmount` base atoms needs
+ * at the market's launch price (`amm.launchReferencePriceE18`), as the
+ * program computes it: `ceil(base * price / PRICE_SCALE)` on amounts at the
+ * market amount scale, rounded up to whole quote atoms. The program also
+ * accepts one atom less, and nothing lower, and the price the deposit seeds
+ * must lie within 10 bps of the launch price. This is the credit after any
+ * Token-2022 transfer fee, not the `quoteDepositAmount` to send: for that use
+ * `firstDepositQuoteDeposit`. A market without a launch price takes its price
+ * from the first deposit. */
+export function firstDepositQuoteCredit(
   market: Pick<Market, "version" | "baseSide" | "quoteSide" | "amm">,
   baseAmount: bigint
 ): bigint {
@@ -42,6 +46,20 @@ export function firstDepositQuoteAmount(
   const base = baseAmount * 10n ** BigInt(decimals - market.baseSide.assetDecimals);
   const quote = ceilDiv(base * price, PRICE_SCALE);
   return ceilDiv(quote, 10n ** BigInt(decimals - market.quoteSide.assetDecimals));
+}
+
+/** The `quoteDepositAmount` for the first `addLiquidity` of `baseAmount` base
+ * atoms: the credit `firstDepositQuoteCredit` grossed up by the quote mint's
+ * transfer fee, as the program grosses it up, or the credit itself without a
+ * fee. The program clamps a larger amount to that same transfer, so pass more
+ * when a scheduled fee change may take effect before the deposit lands. */
+export function firstDepositQuoteDeposit(
+  market: Pick<Market, "version" | "baseSide" | "quoteSide" | "amm">,
+  baseAmount: bigint,
+  quoteTransferFee?: TransferFeeNotice
+): bigint {
+  const credit = firstDepositQuoteCredit(market, baseAmount);
+  return quoteTransferFee ? credit + transferInverseFee(credit, quoteTransferFee) : credit;
 }
 
 function ceilDiv(numerator: bigint, denominator: bigint): bigint {

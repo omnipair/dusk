@@ -52,12 +52,17 @@ A market launches at a price from 1e-12 to 1e12 quote per whole base token
 nonzero `bootstrapPriceE18` outside that range, and the first deposit rejects
 the price it would seed (the oracle price on a guided market) with
 `LaunchPriceOutOfRange`. Later trades may move the price anywhere. With a
-bootstrap price, the first deposit pays `firstDepositQuoteAmount(market,
-baseAmount)` quote atoms, the cost of the base at that price rounded up, or
-one atom less; `previewAddLiquidity` returns that amount when the quote cap
-allows it. The price the deposit seeds must also lie within 10 bps of the
-bootstrap price, so a deposit whose cost is only a few quote atoms is refused
-with `InvalidSettlementPrice`.
+bootstrap price, the first deposit's quote reserve credit must be
+`firstDepositQuoteCredit(market, baseAmount)`, the cost of the base at that
+price rounded up to a whole atom, or one atom less; `previewAddLiquidity`
+returns that credit when the quote cap allows it. The credit is what the
+reserve receives after any Token-2022 transfer fee: send
+`firstDepositQuoteDeposit(market, baseAmount, quoteTransferFee)` as the
+`quoteDepositAmount`, the credit grossed up by the quote mint's fee as the
+program grosses it up. A larger amount is clamped to the same transfer, so
+pass more if a scheduled fee change may land first. The price the deposit
+seeds must also lie within 10 bps of the bootstrap price, so a deposit whose
+cost is only a few quote atoms is refused with `InvalidSettlementPrice`.
 Add and remove liquidity first apply a due, funded recenter on concentrated
 markets, which costs about as much as a recentering swap (about 327k compute
 units measured). `addLiquidityTransaction` and `removeLiquidityTransaction`

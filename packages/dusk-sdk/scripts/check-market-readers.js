@@ -6,7 +6,10 @@ import {
   assertSupportedLaunchPrice,
   Dusk,
   DuskUnsupportedMarketLayoutError,
-  firstDepositQuoteAmount,
+  firstDepositQuoteCredit,
+  firstDepositQuoteDeposit,
+  transferFeeCredit,
+  transferFeeNotice,
   MARKET_LAYOUT_VERSION,
   MAX_LAUNCH_PRICE_E18,
   MIN_LAUNCH_PRICE_E18,
@@ -133,14 +136,33 @@ test("a first deposit pays the rounded-up quote at the launch price", () => {
     amm: { launchReferencePriceE18: priceE18.toString() },
   });
   // One whole base token at a third of a quote token: 33_333_333.33 atoms.
-  assert.equal(firstDepositQuoteAmount(market([6, 8], PRICE_SCALE / 3n), 1_000_000n), 33_333_334n);
-  assert.equal(firstDepositQuoteAmount(market([6, 8], 2n * PRICE_SCALE), 1_000_000n), 200_000_000n);
+  assert.equal(firstDepositQuoteCredit(market([6, 8], PRICE_SCALE / 3n), 1_000_000n), 33_333_334n);
+  assert.equal(firstDepositQuoteCredit(market([6, 8], 2n * PRICE_SCALE), 1_000_000n), 200_000_000n);
   // 0.5e-9 SOL per token: 2e9 tokens of a six-decimal mint cost one SOL.
-  assert.equal(firstDepositQuoteAmount(market([6, 9], 500_000_000n), 2n * 10n ** 15n), 10n ** 9n);
+  assert.equal(firstDepositQuoteCredit(market([6, 9], 500_000_000n), 2n * 10n ** 15n), 10n ** 9n);
   // Beyond the twelve-decimal amount scale, the amount scale is the larger mint's.
-  assert.equal(firstDepositQuoteAmount(market([18, 6], 3_000n * PRICE_SCALE), 10n ** 18n), 3_000_000_000n);
-  assert.equal(firstDepositQuoteAmount(market([6, 6], 1n), 1n), 1n);
-  assert.throws(() => firstDepositQuoteAmount(market([6, 6], 0n), 1n), /no launch price/);
-  assert.throws(() => firstDepositQuoteAmount(market([6, 6], PRICE_SCALE), 0n), RangeError);
-  assert.throws(() => firstDepositQuoteAmount({ ...market([6, 6], PRICE_SCALE), version: 23 }, 1n), DuskUnsupportedMarketLayoutError);
+  assert.equal(firstDepositQuoteCredit(market([18, 6], 3_000n * PRICE_SCALE), 10n ** 18n), 3_000_000_000n);
+  assert.equal(firstDepositQuoteCredit(market([6, 6], 1n), 1n), 1n);
+  assert.throws(() => firstDepositQuoteCredit(market([6, 6], 0n), 1n), /no launch price/);
+  assert.throws(() => firstDepositQuoteCredit(market([6, 6], PRICE_SCALE), 0n), RangeError);
+  assert.throws(() => firstDepositQuoteCredit({ ...market([6, 6], PRICE_SCALE), version: 23 }, 1n), DuskUnsupportedMarketLayoutError);
+});
+
+test("a first deposit sends its quote credit grossed up by the quote transfer fee", () => {
+  const market = {
+    version: MARKET_LAYOUT_VERSION,
+    baseSide: { assetDecimals: 6 },
+    quoteSide: { assetDecimals: 8 },
+    amm: { launchReferencePriceE18: (PRICE_SCALE / 3n).toString() },
+  };
+  // Without a fee the deposit is the credit.
+  assert.equal(firstDepositQuoteDeposit(market, 1_000_000n), 33_333_334n);
+  // A 1% fee: 33_333_334 credit needs 33_670_035 sent, which credits it back.
+  const fee = transferFeeNotice({
+    olderTransferFee: { epoch: 0n, transferFeeBasisPoints: 100, maximumFee: 10n ** 12n },
+    newerTransferFee: { epoch: 0n, transferFeeBasisPoints: 100, maximumFee: 10n ** 12n },
+  }, 1n);
+  const gross = firstDepositQuoteDeposit(market, 1_000_000n, fee);
+  assert.equal(gross, 33_670_035n);
+  assert.equal(transferFeeCredit(gross, fee), 33_333_334n);
 });

@@ -52,7 +52,11 @@ export function entryOrderProtocolFeeDeposit(marginAmount: RawAmount, multiplier
 }
 
 /** Average execution price in whole debt tokens per whole collateral token, at
- * `PRICE_SCALE`. A u128, like the order triggers and limits it sets. */
+ * `PRICE_SCALE`, floored. A u128, like the order triggers and limits it sets.
+ * The arithmetic is exact bigint; only the price must fit a u128, and a
+ * nonzero value must price at one unit or more. At 1e18 a
+ * collateral with many more decimals than its debt makes the intermediate
+ * product far exceed u128 at ordinary prices (Nemesis P154-IF-02). */
 export function calculateLeverageCloseoutPrice(value: RawAmount, collateral: RawAmount,
   debtDecimals: number, collateralDecimals: number): bigint {
   const output = BigInt(integerBN(value, "closeoutValue").toString());
@@ -63,13 +67,13 @@ export function calculateLeverageCloseoutPrice(value: RawAmount, collateral: Raw
   }
   const difference = collateralDecimals - debtDecimals;
   const scale = 10n ** BigInt(Math.abs(difference));
-  const factor = PRICE_SCALE * (difference >= 0 ? scale : 1n);
-  const numerator = output * factor;
+  const numerator = output * PRICE_SCALE * (difference >= 0 ? scale : 1n);
   const denominator = input * (difference < 0 ? scale : 1n);
-  const maximum = (1n << 128n) - 1n;
-  if (scale > maximum || factor > maximum || numerator > maximum || denominator > maximum)
-    throw new RangeError("Closeout price arithmetic exceeds u128");
-  return numerator / denominator;
+  const price = numerator / denominator;
+  if (price > (1n << 128n) - 1n) throw new RangeError("Closeout price exceeds u128");
+  // A zero trigger or limit means none; a real closeout must not read as one.
+  if (price === 0n && output > 0n) throw new RangeError("Closeout price is below one unit at PRICE_SCALE");
+  return price;
 }
 
 /** Supply under `protocolFee` when executing any built-in order. Create this

@@ -767,9 +767,12 @@ outside the range, and the market keeps trading.
 With a bootstrap price, the first deposit's quote must buy its base at that
 price: `ceil(base * price / PRICE_SCALE)` on amounts at the market amount
 scale, rounded up to whole quote atoms, or one atom less. The preview and
-`add_liquidity` credit that amount when the quote cap allows it; a lower cap
-fails with `InvalidSettlementPrice`. The SDK's `firstDepositQuoteAmount`
-computes it. The price the deposit seeds must also lie within 10 bps of the
+`add_liquidity` credit that amount when the quote cap allows it, and a cap of
+one atom less as it is; a lower cap fails with `InvalidSettlementPrice`. The
+cap and the credit are net of any Token-2022 transfer fee: `add_liquidity`
+takes `quote_deposit_amount` less the fee as the cap and transfers the credit
+grossed up. The SDK's `firstDepositQuoteCredit` computes the credit and
+`firstDepositQuoteDeposit` the `quote_deposit_amount` that delivers it. The price the deposit seeds must also lie within 10 bps of the
 bootstrap price (`FIRST_DEPOSIT_PRICE_TOLERANCE_BPS`): one atom is a large
 share of a dust deposit's cost, and seeding far from the bootstrap price would
 start a base-only-fee market with launch-fee progress already counted. Such a
