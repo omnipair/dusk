@@ -259,6 +259,33 @@ mint accounts operator execution read for them. Market health remains as a
 reported indicator and as the crowding input to new borrowers' terms.
 R2-LEND-04, R2-AMM-04 and R3-LEND-03 no longer apply.
 
+## Nemesis skill run on 1e18 prices (#154, 2026-12-13)
+
+Prices moved from whole nad (1e9) to 1e18 so low-priced markets value
+correctly (layout 24, launch range 1e-12 to 1e12). Four area runs of the
+full `nemesis-auditor` skill (AMM and price core, lending and leverage, hLP,
+interface) on `5832c865` found one High, three Medium, eight Low and two
+Info. The fixes were decided with the user on 2026-12-13:
+
+| ID | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| P154-AMM-01 | High | The curve's √price coordinate stayed at √p·1e9, about 1,000 units at the 1e-12 floor, so narrow bands rounded onto each other. A 1 bp / 1 bp market near 1e-10 could lock every swap and srLP exit after one large sale. | Fixed (`731439a5`): the coordinate is √p·1e18; every shape builds and trades at centres from 1e-15 to 7e12. |
+| P154-LEND-04 | Medium | Same root: emergency write-offs and the hLP terminal close could not build their EMA reference curve on narrow bands near the floor. | Fixed with P154-AMM-01. |
+| P154-AMM-02 | Medium | The forced one-unit EMA step was a fixed speed: at 1e-12 a 12-hour risk EMA tracked a pushed spot 16 times faster than configured. | Fixed (`8e082fe7`): each price EMA carries a sub-unit remainder, so the half-life holds at every price. |
+| P154-IF-01 | Medium | `anchor build` could not build the IDL: two u128 `#[constant]` literals overflowed i32. | Fixed (`5832c865`): `_u128` suffixes. |
+| P154-AMM-04 | Low | The one-atom first-deposit rule let a dust seed sit 48.7% below the launch price. | Fixed (`45ec13e4`): the seeded price must also be within 10 bps of the launch price. |
+| P154-LEND-01 | Low | The flash debit multiplied price by the discount factor, overflowing above a collateral price of about 3.4e16. | Fixed (`56f65a04`): nested ceilings, no price product. |
+| P154-LEND-02 | Low | The quote risk price was the reciprocal of the floored base spot, high by up to 0.6% at 1.5e-16. | Fixed (`56f65a04`): both spots are floored from the same reserves. |
+| P154-AMM-03, P154-HLP-01, P154-LEND-03 | Low / Info | Extra software u128 divisions on swaps above a price of about 18, hLP quotes and leverage entry. | Fixed (`56f65a04`); LiteSVM measures swaps and a leverage opening at a price of 150 and on an 18/6-decimal market (`23666232`). |
+| P154-IF-02 | Low | `calculateLeverageCloseoutPrice` overflowed its intermediate on wide decimal gaps. | Fixed (`702c6898`): exact bigint, only the price bounded to u128. |
+| P154-IF-03 | Low | `firstDepositQuoteAmount` returned the reserve credit but was documented as the deposit amount. | Fixed (`702c6898`): renamed `firstDepositQuoteCredit`; `firstDepositQuoteDeposit` adds the transfer fee. |
+| P154-IF-04 | Low | Delegate order accounts change layout with no version gate; an old order decodes into wrong values. | Operational, devnet only: cancel open delegate orders before the devnet upgrade. Mainnet deploys a new program. |
+| P154-IF-05 | Info | Doc nits. | Fixed (`702c6898`). |
+
+The LiteSVM run of `5832c865` also hit a 4 KiB stack-frame overflow in the
+leverage delegate's `settle_hlp_order_yield`, from a whole-market reload after
+its CPIs. Fixed (`b0a0128e`): it reads both sides' cash from the account bytes.
+
 ## Validation
 
 The 2026-10-16 closeout passed the complete mandatory local CI sequence:
