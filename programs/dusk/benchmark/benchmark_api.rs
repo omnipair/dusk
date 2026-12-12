@@ -13,7 +13,7 @@ use crate::{
     },
     math::{ceil_div, health_bps},
     state::{
-        BorrowPosition, CollateralReceipt, Debt, LeveragePosition, Market, MarketAsset, MarketConfig, MarketSide,
+        BorrowPosition, CollateralReceipt, Debt, LeveragePosition, LiquidationAuctionPrices, Market, MarketAsset, MarketConfig, MarketSide,
         ProtocolAuctionSplit, ReferralAccrual, ReferralInterestQuote, ReferralPartner, Risk, YieldAccount,
         YieldTokenKind,
     },
@@ -994,6 +994,8 @@ fn transfer_fee_index(asset: MarketAsset) -> usize {
 /// transaction-wide rollback boundary of the on-chain instruction.
 pub struct BenchmarkBorrowPosition {
     position: Box<BorrowPosition>,
+    /// Prices of the active simulated auction; zero while none is active.
+    auction: LiquidationAuctionPrices,
 }
 
 /// Forkable account-level state for one hLP mint and holder.
@@ -1407,23 +1409,29 @@ impl BenchmarkBorrowPosition {
             fixed_quote_principal: 0,
             auction_debt_asset: u8::MAX,
             auction_start_time: 0,
-            auction_start_price_nad: 0,
-            auction_floor_price_nad: 0,
             bump: 0,
         });
         position.initialize(owner, market, position_id, bump);
-        Ok(Self { position })
+        Ok(Self {
+            position,
+            auction: LiquidationAuctionPrices::default(),
+        })
     }
 
     pub fn from_position_state(position: BorrowPosition) -> Result<Self> {
         require!(position.is_initialized(), ErrorCode::InvalidPositionMarket);
         Ok(Self {
             position: Box::new(position),
+            auction: LiquidationAuctionPrices::default(),
         })
     }
 
     pub fn position(&self) -> &BorrowPosition {
         &self.position
+    }
+
+    pub fn auction(&self) -> LiquidationAuctionPrices {
+        self.auction
     }
 
     pub fn into_position(self) -> BorrowPosition {
@@ -1433,6 +1441,7 @@ impl BenchmarkBorrowPosition {
     pub fn try_fork(&self) -> Result<Self> {
         Ok(Self {
             position: Box::new(clone_borrow_position(&self.position)?),
+            auction: self.auction,
         })
     }
 
@@ -1440,18 +1449,14 @@ impl BenchmarkBorrowPosition {
         let market_key = market.require_market_key()?;
         require!(self.position.is_initialized(), ErrorCode::InvalidPositionMarket);
         self.position.assert_position(self.position.owner, market_key)?;
-        borrow_position_checkpoint(&self.position, &market.market.debt)
+        borrow_position_checkpoint(&self.position, self.auction, &market.market.debt)
     }
 
     pub fn first_liquidation_floor_unix_timestamp(&self) -> Result<i64> {
         self.position
             .active_liquidation_auction_asset()?
             .ok_or(ErrorCode::PositionNotLiquidatable)?;
-        first_liquidation_floor_timestamp(
-            self.position.auction_start_time,
-            self.position.auction_start_price_nad,
-            self.position.auction_floor_price_nad,
-        )
+        first_liquidation_floor_timestamp(self.position.auction_start_time, self.auction)
     }
 }
 
@@ -2930,6 +2935,7 @@ impl BenchmarkMarket {
             position,
             next_market,
             next_position,
+            None,
             request.clock,
             revenue_before,
             cash,
@@ -2981,6 +2987,7 @@ impl BenchmarkMarket {
             position,
             next_market,
             next_position,
+            None,
             request.clock,
             revenue_before,
             cash,
@@ -3073,6 +3080,7 @@ impl BenchmarkMarket {
             position,
             next_market,
             next_position,
+            None,
             request.clock,
             revenue_before,
             cash,
@@ -3143,6 +3151,7 @@ impl BenchmarkMarket {
             position,
             next_market,
             next_position,
+            None,
             request.clock,
             revenue_before,
             cash,
@@ -3190,28 +3199,24 @@ impl BenchmarkMarket {
             .checked_mul(BENCHMARK_LIQUIDATION_START_PREMIUM_NUMERATOR)
             .and_then(|value| value.checked_div(BENCHMARK_LIQUIDATION_START_PREMIUM_DENOMINATOR))
             .ok_or(ErrorCode::MarketMathOverflow)?;
-        next_position.start_liquidation_auction(
-            request.debt_asset,
-            request.clock.unix_timestamp,
+        next_position.start_liquidation_auction(request.debt_asset, request.clock.unix_timestamp);
+        let auction = LiquidationAuctionPrices {
             start_price_nad,
-            reference_price_nad,
-        );
+            floor_price_nad: reference_price_nad,
+        };
         let receipt = BenchmarkLiquidationAuctionReceipt {
             debt_asset: request.debt_asset,
             reference_price_nad,
             start_price_nad,
             floor_price_nad: reference_price_nad,
             start_time: request.clock.unix_timestamp,
-            first_floor_unix_timestamp: first_liquidation_floor_timestamp(
-                request.clock.unix_timestamp,
-                start_price_nad,
-                reference_price_nad,
-            )?,
+            first_floor_unix_timestamp: first_liquidation_floor_timestamp(request.clock.unix_timestamp, auction)?,
         };
         self.commit_position_execution(
             position,
             next_market,
             next_position,
+            Some(auction),
             request.clock,
             revenue_before,
             BenchmarkCashFlow::default(),
@@ -3233,7 +3238,7 @@ impl BenchmarkMarket {
         let mut next_position = clone_borrow_position(&position.position)?;
         advance_market_to_slot(&mut next_market, request.clock.slot)?;
         next_market.assert_started_at(request.clock.unix_timestamp)?;
-        liquidation_plan(&mut next_market, &mut next_position, request, self.transfer_fees)
+        liquidation_plan(&mut next_market, &mut next_position, position.auction, request, self.transfer_fees)
     }
 
     /// Constructs the exact minimum token-account state consistent with the
@@ -3272,7 +3277,13 @@ impl BenchmarkMarket {
         let mut next_position = clone_borrow_position(&position.position)?;
         advance_market_to_slot(&mut next_market, request.plan.clock.slot)?;
         next_market.assert_started_at(request.plan.clock.unix_timestamp)?;
-        preview_liquidation_on_state(&mut next_market, &mut next_position, request, self.transfer_fees)
+        preview_liquidation_on_state(
+            &mut next_market,
+            &mut next_position,
+            position.auction,
+            request,
+            self.transfer_fees,
+        )
     }
 
     /// Executes bid or floor settlement with the same account-wide rollback
@@ -3305,6 +3316,7 @@ impl BenchmarkMarket {
         let preview = preview_liquidation_on_state(
             &mut next_market,
             &mut next_position,
+            position.auction,
             request.preview,
             self.transfer_fees,
         )?;
@@ -3533,7 +3545,8 @@ impl BenchmarkMarket {
         collateral_cash.collateral_vault_debit = preview.native.collateral_seized;
         collateral_cash.recipient_credit = request.collateral_transfer.destination_credit;
 
-        let position_after = borrow_position_checkpoint(&next_position, &next_market.debt)?;
+        let auction = active_auction_prices(&next_position, position.auction);
+        let position_after = borrow_position_checkpoint(&next_position, auction, &next_market.debt)?;
         let receipt = BenchmarkLiquidationExecutionReceipt {
             plan: preview.plan,
             native: preview.native,
@@ -3545,6 +3558,7 @@ impl BenchmarkMarket {
         };
         let market = self.commit_market_execution(next_market, clock, revenue_before, cash, receipt)?;
         *position.position = next_position;
+        position.auction = auction;
         *token_balances = next_balances;
         if let Some((current, next)) = referral.zip(next_referral) {
             *current = next;
@@ -3599,22 +3613,34 @@ impl BenchmarkMarket {
         position: &mut BenchmarkBorrowPosition,
         next_market: Market,
         next_position: BorrowPosition,
+        started_auction: Option<LiquidationAuctionPrices>,
         clock: BenchmarkClock,
         revenue_before: BenchmarkRevenueCheckpoint,
         cash: BenchmarkCashFlow,
         receipt: T,
     ) -> Result<BenchmarkPositionExecution<T>> {
-        let position_after = borrow_position_checkpoint(&next_position, &next_market.debt)?;
+        let auction = active_auction_prices(&next_position, started_auction.unwrap_or(position.auction));
+        let position_after = borrow_position_checkpoint(&next_position, auction, &next_market.debt)?;
         let market = self.commit_market_execution(next_market, clock, revenue_before, cash, receipt)?;
         *position.position = next_position;
+        position.auction = auction;
         Ok(BenchmarkPositionExecution { market, position_after })
     }
 }
 
-fn first_liquidation_floor_timestamp(start_time: i64, start_price_nad: u64, floor_price_nad: u64) -> Result<i64> {
+/// An auction a transition cleared keeps no prices.
+fn active_auction_prices(position: &BorrowPosition, prices: LiquidationAuctionPrices) -> LiquidationAuctionPrices {
+    if position.has_active_liquidation_auction() {
+        prices
+    } else {
+        LiquidationAuctionPrices::default()
+    }
+}
+
+fn first_liquidation_floor_timestamp(start_time: i64, auction: LiquidationAuctionPrices) -> Result<i64> {
     require!(start_time > 0, ErrorCode::InvalidArgument);
     require!(
-        start_price_nad >= floor_price_nad && floor_price_nad > 0,
+        auction.start_price_nad >= auction.floor_price_nad && auction.floor_price_nad > 0,
         ErrorCode::InvalidSettlementPrice
     );
     start_time
@@ -3625,11 +3651,12 @@ fn first_liquidation_floor_timestamp(start_time: i64, start_price_nad: u64, floo
 fn liquidation_plan(
     market: &mut Market,
     position: &mut BorrowPosition,
+    auction: LiquidationAuctionPrices,
     request: BenchmarkLiquidationPlanRequest,
     transfer_fees: [BenchmarkMintTransferFee; 2],
 ) -> Result<BenchmarkLiquidationPlan> {
     if request.phase == BenchmarkLiquidationPhase::Floor {
-        return prepare_floor_liquidation_plan(market, position, request, transfer_fees).map(|(plan, _)| plan);
+        return prepare_floor_liquidation_plan(market, position, auction, request, transfer_fees).map(|(plan, _)| plan);
     }
     require!(request.max_repay_credit > 0, ErrorCode::AmountZero);
     require_eq!(request.collateral_reserve_credit, 0, ErrorCode::InvalidArgument);
@@ -3644,7 +3671,7 @@ fn liquidation_plan(
     );
     let current_reference_price_nad = market.liquidation_reference_price_nad(position, request.debt_asset)?;
     let auction_price_nad =
-        position.liquidation_auction_bid_price_nad(request.clock.unix_timestamp, current_reference_price_nad)?;
+        position.liquidation_auction_bid_price_nad(auction, request.clock.unix_timestamp, current_reference_price_nad)?;
     let pricing = LiquidationPricing::ReferencePrice {
         debt_per_collateral_price_nad: auction_price_nad,
     };
@@ -3666,11 +3693,7 @@ fn liquidation_plan(
         phase: BenchmarkLiquidationPhase::Bid,
         debt_asset: request.debt_asset,
         auction_price_nad,
-        first_floor_unix_timestamp: first_liquidation_floor_timestamp(
-            position.auction_start_time,
-            position.auction_start_price_nad,
-            position.auction_floor_price_nad,
-        )?,
+        first_floor_unix_timestamp: first_liquidation_floor_timestamp(position.auction_start_time, auction)?,
         terms,
         repay_credit,
         collateral_consumed: 0,
@@ -3684,6 +3707,7 @@ fn liquidation_plan(
 fn prepare_floor_liquidation_plan(
     market: &mut Market,
     position: &mut BorrowPosition,
+    auction: LiquidationAuctionPrices,
     request: BenchmarkLiquidationPlanRequest,
     transfer_fees: [BenchmarkMintTransferFee; 2],
 ) -> Result<(BenchmarkLiquidationPlan, Option<Box<PreparedSwap>>)> {
@@ -3750,12 +3774,8 @@ fn prepare_floor_liquidation_plan(
     let plan = BenchmarkLiquidationPlan {
         phase: BenchmarkLiquidationPhase::Floor,
         debt_asset: request.debt_asset,
-        auction_price_nad: position.auction_floor_price_nad,
-        first_floor_unix_timestamp: first_liquidation_floor_timestamp(
-            position.auction_start_time,
-            position.auction_start_price_nad,
-            position.auction_floor_price_nad,
-        )?,
+        auction_price_nad: auction.floor_price_nad,
+        first_floor_unix_timestamp: first_liquidation_floor_timestamp(position.auction_start_time, auction)?,
         terms: LiquidationTerms {
             liquidation_incentive_bps: LIQUIDATION_BACKSTOP_CALLER_BPS,
             liquidation_fee_bps: 0,
@@ -3775,11 +3795,12 @@ fn prepare_floor_liquidation_plan(
 fn preview_liquidation_on_state(
     market: &mut Market,
     position: &mut BorrowPosition,
+    auction: LiquidationAuctionPrices,
     request: BenchmarkLiquidationPreviewRequest,
     transfer_fees: [BenchmarkMintTransferFee; 2],
 ) -> Result<BenchmarkLiquidationPreview> {
     if request.plan.phase == BenchmarkLiquidationPhase::Floor {
-        let (plan, mut prepared) = prepare_floor_liquidation_plan(market, position, request.plan, transfer_fees)?;
+        let (plan, mut prepared) = prepare_floor_liquidation_plan(market, position, auction, request.plan, transfer_fees)?;
         let (finalized, internal) = market.settle_backstop_swap(
             prepared.as_deref_mut(),
             crate::transitions::amm::LendingSwapSettlement {
@@ -3809,7 +3830,7 @@ fn preview_liquidation_on_state(
             owner_residual: internal.owner_residual,
         });
     }
-    let plan = liquidation_plan(market, position, request.plan, transfer_fees)?;
+    let plan = liquidation_plan(market, position, auction, request.plan, transfer_fees)?;
     let fee_schedule = transfer_fees[transfer_fee_index(plan.debt_asset.opposite())];
     let native = market.settle_auction_liquidation_with_fees(
         position,
@@ -4716,7 +4737,11 @@ fn market_checkpoint(
     })
 }
 
-fn borrow_position_checkpoint(position: &BorrowPosition, debt: &Debt) -> Result<BenchmarkBorrowPositionCheckpoint> {
+fn borrow_position_checkpoint(
+    position: &BorrowPosition,
+    auction: LiquidationAuctionPrices,
+    debt: &Debt,
+) -> Result<BenchmarkBorrowPositionCheckpoint> {
     Ok(BenchmarkBorrowPositionCheckpoint {
         owner: position.owner,
         market: position.market,
@@ -4737,8 +4762,8 @@ fn borrow_position_checkpoint(position: &BorrowPosition, debt: &Debt) -> Result<
         quote_referral_interest_share_bps: position.quote_referral_interest_share_bps,
         auction_debt_asset: position.auction_debt_asset,
         auction_start_time: position.auction_start_time,
-        auction_start_price_nad: position.auction_start_price_nad,
-        auction_floor_price_nad: position.auction_floor_price_nad,
+        auction_start_price_nad: auction.start_price_nad,
+        auction_floor_price_nad: auction.floor_price_nad,
         bump: position.bump,
     })
 }

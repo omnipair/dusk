@@ -216,8 +216,6 @@ fn borrow_position_for_debt(debt_asset: MarketAsset, collateral_amount: u64) -> 
         fixed_quote_principal: 0,
         auction_debt_asset: u8::MAX,
         auction_start_time: 0,
-        auction_start_price_nad: 0,
-        auction_floor_price_nad: 0,
         bump: 255,
     };
     match debt_asset {
@@ -286,8 +284,6 @@ fn borrow_preserves_virtual_reserve_as_cash_plus_debt() {
         fixed_quote_principal: 0,
         auction_debt_asset: u8::MAX,
         auction_start_time: 0,
-        auction_start_price_nad: 0,
-        auction_floor_price_nad: 0,
         bump: 255,
     };
 
@@ -1357,8 +1353,6 @@ fn repay_keeps_interest_cash_in_reserve_without_breaking_virtual_reserve_invaria
         fixed_quote_principal: 0,
         auction_debt_asset: u8::MAX,
         auction_start_time: 0,
-        auction_start_price_nad: 0,
-        auction_floor_price_nad: 0,
         bump: 255,
     };
 

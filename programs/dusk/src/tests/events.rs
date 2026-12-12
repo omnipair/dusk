@@ -222,15 +222,6 @@ fn junior_cohort_receipt_names_every_indexer_identity() {
 
 #[test]
 fn liquidation_auction_receipts_stay_compact() {
-    let started = LiquidationAuctionStarted {
-        market: Pubkey::new_unique(),
-        position: Pubkey::new_unique(),
-        owner: Pubkey::new_unique(),
-        auction_debt_asset: 1,
-        auction_start_time: 2,
-        auction_start_price_nad: 3,
-        auction_floor_price_nad: 4,
-    };
     let cancelled = LiquidationAuctionCancelled {
         market: Pubkey::new_unique(),
         position: Pubkey::new_unique(),
@@ -238,10 +229,6 @@ fn liquidation_auction_receipts_stay_compact() {
         debt_asset_side: 1,
     };
 
-    assert_eq!(
-        LiquidationAuctionStarted::DISCRIMINATOR.len() + started.try_to_vec().unwrap().len(),
-        129
-    );
     assert_eq!(
         LiquidationAuctionCancelled::DISCRIMINATOR.len() + cancelled.try_to_vec().unwrap().len(),
         105

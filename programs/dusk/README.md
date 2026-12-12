@@ -568,7 +568,7 @@ Indexers should consume Dusk events from the standalone Dusk IDL:
 - `YieldRecipientUpdated`, `HarvestAuthorityUpdated`, `YieldClaimed`
 - `SwapExecuted`
 - `MarketCollateralDeposited`, `MarketCollateralWithdrawn`, `MarketDebtUpdated`
-- `BorrowPositionLiquidated`, `LiquidationAuctionStarted`, `LiquidationAuctionCancelled`
+- `BorrowPositionLiquidated`, `LiquidationAuctionCancelled`
 - `HlpOpened`, `HlpClosed`, `HlpTerminalLiquidated`
 - `LeveragePositionOpened`, `LeveragePositionClosed`, `LeveragePositionUpdated`, `LeveragePositionLiquidated`
 - `LeverageDelegationUpdated`

@@ -159,14 +159,14 @@ The auction rows below describe historical data only:
 | `deposit_collateral`, `donate_collateral` | `MarketCollateralDeposited` | `position`, `position_id`, `owner`, collateral, health contributions, liquidation CFs, `auction_debt_asset` |
 | `withdraw_collateral` | `MarketCollateralWithdrawn` | `position`, collateral, health contributions, liquidation CFs, `closed` |
 | `borrow`, `repay` | `MarketDebtUpdated` | `position`, fixed debt shares, health contributions, liquidation CFs, `auction_debt_asset` |
-| `start_liquidation_auction` | `LiquidationAuctionStarted` | auction side, start time, start and floor prices |
+| `start_liquidation_auction` | `LiquidationAuctionStarted` (no longer in the IDL) | auction side, start time, start and floor prices |
 | `fill_liquidation_auction`, `backstop_liquidation_auction` | `BorrowPositionLiquidated` | collateral, fixed debt shares, health contributions, liquidation CFs, `auction_debt_asset`, `closed` |
 | `fill_liquidation_auction`, `backstop_liquidation_auction` on a recovered position | `LiquidationAuctionCancelled` | auction cleared |
 | `withdraw_all_collateral` | `DebtFreePositionClosed` with `leverage = false` | position closed |
 
 The first deposit creates the position with no debt, zero liquidation CFs, no
 referral binding, and no auction. `auction_debt_asset` is `255` when no auction
-is active; current positions retain this inactive sentinel and zero auction
+is active; current positions retain this inactive sentinel and store no auction
 prices. Earlier deployments emitted the historical auction lifecycle above.
 Liquidation incentives use current health without a stored episode or observation event. A side's referral binding is set by `ReferralBound` and clears
 whenever that side's fixed debt shares reach zero. `MarketDebtUpdated`'s

@@ -225,8 +225,6 @@ pub struct BorrowPosition {
 
     pub auction_debt_asset: u8,
     pub auction_start_time: i64,
-    pub auction_start_price_nad: u64,
-    pub auction_floor_price_nad: u64,
     pub bump: u8,
 }
 
@@ -275,8 +273,6 @@ impl BorrowPosition {
             && self.active_liquidation_session == Pubkey::default()
             && !self.has_active_liquidation_auction()
             && self.auction_start_time == 0
-            && self.auction_start_price_nad == 0
-            && self.auction_floor_price_nad == 0
     }
 
     pub fn assert_position(&self, owner: Pubkey, market: Pubkey) -> Result<()> {
@@ -436,8 +432,6 @@ impl BorrowPosition {
     pub fn clear_liquidation_auction(&mut self) {
         self.auction_debt_asset = u8::MAX;
         self.auction_start_time = 0;
-        self.auction_start_price_nad = 0;
-        self.auction_floor_price_nad = 0;
     }
 }
 

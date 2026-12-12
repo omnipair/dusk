@@ -107,6 +107,7 @@ fn borrow_position_replay_rejects_default_owner_and_market() {
     assert!(BenchmarkBorrowPosition::from_position_state(decoded.clone()).is_err());
     let invalid = BenchmarkBorrowPosition {
         position: Box::new(decoded),
+        auction: Default::default(),
     };
     assert!(invalid.checkpoint(&market).is_err());
 
@@ -187,8 +188,6 @@ fn borrow_position_with_collateral(collateral_asset: MarketAsset, collateral_amo
         fixed_quote_principal: 0,
         auction_debt_asset: u8::MAX,
         auction_start_time: 0,
-        auction_start_price_nad: 0,
-        auction_floor_price_nad: 0,
         bump: 255,
     };
     match collateral_asset {
@@ -1729,7 +1728,7 @@ fn liquidation_bid_matches_native_transition_and_keeps_partial_collateral() {
             },
         )
         .unwrap();
-    let opening_reference = position.position().auction_floor_price_nad;
+    let opening_reference = position.auction().floor_price_nad;
     benchmark
         .execute_swap(BenchmarkSwapRequest {
             asset_in: MarketAsset::Quote,
@@ -1771,7 +1770,7 @@ fn liquidation_bid_matches_native_transition_and_keeps_partial_collateral() {
         preview.plan.auction_price_nad,
         position
             .position()
-            .liquidation_auction_bid_price_nad(clock.unix_timestamp, current_reference)
+            .liquidation_auction_bid_price_nad(position.auction(), clock.unix_timestamp, current_reference)
             .unwrap()
     );
     assert_eq!(preview.native.socialized_loss, 0);
@@ -1783,6 +1782,7 @@ fn liquidation_bid_matches_native_transition_and_keeps_partial_collateral() {
     let native_plan = liquidation_plan(
         &mut native_market,
         &mut native_position,
+        position.auction(),
         plan_request,
         Default::default(),
     )

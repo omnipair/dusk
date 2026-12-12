@@ -894,19 +894,6 @@ pub struct BorrowPositionLiquidated {
     pub closed: bool,
 }
 
-/// A liquidation auction opened on a borrow position.
-#[event]
-pub struct LiquidationAuctionStarted {
-    pub market: Pubkey,
-    pub position: Pubkey,
-    pub owner: Pubkey,
-    /// `0` for base debt and `1` for quote debt.
-    pub auction_debt_asset: u8,
-    pub auction_start_time: i64,
-    pub auction_start_price_nad: u64,
-    pub auction_floor_price_nad: u64,
-}
-
 /// A fill or backstop found the position healthy again and cleared its
 /// auction without liquidating anything.
 #[event]

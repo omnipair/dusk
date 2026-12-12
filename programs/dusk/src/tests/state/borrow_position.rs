@@ -18,7 +18,7 @@ fn empty_position_requires_every_terminal_field_to_be_clear() {
     assert!(!position.is_empty());
     position.clear_referral_binding(MarketAsset::Quote);
 
-    position.start_liquidation_auction(MarketAsset::Quote, 1, 2, 1);
+    position.start_liquidation_auction(MarketAsset::Quote, 1);
     assert!(!position.is_empty());
     position.clear_liquidation_auction();
 

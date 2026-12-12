@@ -120,8 +120,6 @@ fn liquidatable_quote_debt_position() -> (Market, BorrowPosition) {
         fixed_quote_principal: 100,
         auction_debt_asset: u8::MAX,
         auction_start_time: 0,
-        auction_start_price_nad: 0,
-        auction_floor_price_nad: 0,
         bump: 255,
     };
     (market, borrow_position)
@@ -192,8 +190,6 @@ fn market_with_cash_backed_debt(
         fixed_quote_principal: 0,
         auction_debt_asset: u8::MAX,
         auction_start_time: 0,
-        auction_start_price_nad: 0,
-        auction_floor_price_nad: 0,
         bump: 255,
     };
 
@@ -703,7 +699,7 @@ fn auction_floor_uses_pessimistic_average_unwind_price() {
 #[test]
 fn liquidation_auction_is_bound_to_one_debt_asset() {
     let (_, mut borrow_position) = liquidatable_quote_debt_position();
-    borrow_position.start_liquidation_auction(MarketAsset::Quote, 1, NAD, NAD);
+    borrow_position.start_liquidation_auction(MarketAsset::Quote, 1);
 
     borrow_position.assert_liquidation_auction(MarketAsset::Quote).unwrap();
     assert_eq!(
@@ -721,12 +717,13 @@ fn liquidation_auction_is_bound_to_one_debt_asset() {
 fn liquidation_auction_reaches_floor_only_at_explicit_expiry() {
     let (_, mut borrow_position) = liquidatable_quote_debt_position();
     let start_time = 10;
-    borrow_position.start_liquidation_auction(MarketAsset::Quote, start_time, 105, 100);
+    borrow_position.start_liquidation_auction(MarketAsset::Quote, start_time);
+    let auction = crate::state::LiquidationAuctionPrices { start_price_nad: 105, floor_price_nad: 100 };
 
-    assert_eq!(borrow_position.liquidation_auction_price_nad(start_time, 100).unwrap(), 105);
+    assert_eq!(borrow_position.liquidation_auction_price_nad(auction, start_time, 100).unwrap(), 105);
     assert_eq!(
         borrow_position
-            .liquidation_auction_price_nad(start_time + LIQUIDATION_AUCTION_DURATION_SECONDS - 1, 100)
+            .liquidation_auction_price_nad(auction, start_time + LIQUIDATION_AUCTION_DURATION_SECONDS - 1, 100)
             .unwrap(),
         101
     );
@@ -735,7 +732,7 @@ fn liquidation_auction_reaches_floor_only_at_explicit_expiry() {
         .unwrap());
     assert_eq!(
         borrow_position
-            .liquidation_auction_price_nad(start_time + LIQUIDATION_AUCTION_DURATION_SECONDS, 100)
+            .liquidation_auction_price_nad(auction, start_time + LIQUIDATION_AUCTION_DURATION_SECONDS, 100)
             .unwrap(),
         100
     );
@@ -744,18 +741,18 @@ fn liquidation_auction_reaches_floor_only_at_explicit_expiry() {
         .unwrap());
 
     let midpoint = start_time + LIQUIDATION_AUCTION_DURATION_SECONDS / 2;
-    assert_eq!(borrow_position.liquidation_auction_price_nad(midpoint, 130).unwrap(), 134);
-    assert_eq!(borrow_position.liquidation_auction_price_nad(midpoint, 70).unwrap(), 72);
-    assert_eq!(borrow_position.liquidation_auction_price_nad(start_time, 130).unwrap(), 137);
+    assert_eq!(borrow_position.liquidation_auction_price_nad(auction, midpoint, 130).unwrap(), 134);
+    assert_eq!(borrow_position.liquidation_auction_price_nad(auction, midpoint, 70).unwrap(), 72);
+    assert_eq!(borrow_position.liquidation_auction_price_nad(auction, start_time, 130).unwrap(), 137);
     assert_eq!(
         borrow_position
-            .liquidation_auction_price_nad(start_time + LIQUIDATION_AUCTION_DURATION_SECONDS, 130)
+            .liquidation_auction_price_nad(auction, start_time + LIQUIDATION_AUCTION_DURATION_SECONDS, 130)
             .unwrap(),
         130
     );
     assert_eq!(
         borrow_position
-            .liquidation_auction_bid_price_nad(start_time, u64::MAX)
+            .liquidation_auction_bid_price_nad(auction, start_time, u64::MAX)
             .unwrap(),
         u64::MAX
     );
@@ -764,7 +761,7 @@ fn liquidation_auction_reaches_floor_only_at_explicit_expiry() {
 #[test]
 fn recovered_position_cancels_active_auction_before_settlement() {
     let (market, mut borrow_position) = liquidatable_quote_debt_position();
-    borrow_position.start_liquidation_auction(MarketAsset::Quote, 1, NAD, NAD);
+    borrow_position.start_liquidation_auction(MarketAsset::Quote, 1);
     assert!(market
         .is_position_liquidatable(&borrow_position, MarketAsset::Quote)
         .unwrap());
@@ -797,7 +794,7 @@ fn fee_increase_keeps_auction_active_until_net_collateral_recovers() {
         .is_position_liquidatable_with_credit(&borrow_position, MarketAsset::Quote, 0)
         .unwrap());
 
-    borrow_position.start_liquidation_auction(MarketAsset::Quote, 1, NAD, NAD);
+    borrow_position.start_liquidation_auction(MarketAsset::Quote, 1);
     market.reconcile_liquidation_auction(&mut borrow_position).unwrap();
     assert!(borrow_position.has_active_liquidation_auction());
     market
@@ -1006,7 +1003,7 @@ fn internal_floor_writes_off_unrecovered_debt_and_closes_every_obligation() {
     )
     .unwrap();
     let swap_output = full_repayment / 2;
-    borrow_position.start_liquidation_auction(MarketAsset::Quote, 1, NAD, NAD);
+    borrow_position.start_liquidation_auction(MarketAsset::Quote, 1);
 
     let receipt = market
         .settle_internal_liquidation(
