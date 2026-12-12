@@ -63,12 +63,7 @@ const ALL_COMPUTE_SCENARIOS: readonly ComputeScenario[] = [
  * fully successful CI run prints its candidate, add that line to
  * COMPUTE_SCENARIO_BASELINES and remove the name here.
  */
-const PENDING_BASELINE_SCENARIOS: readonly ComputeScenario[] = [
-  "cpmm_sol_usdc_150",
-  "concentrated_sol_usdc_150",
-  "open_leverage_sol_usdc_150",
-  "cpmm_eth_usdc_18_6_decimals",
-];
+const PENDING_BASELINE_SCENARIOS: readonly ComputeScenario[] = [];
 
 type ComputeScenarioBaseline = {
   measuredMaximum: bigint;
@@ -119,6 +114,10 @@ const COMPUTE_SCENARIO_BASELINES: Partial<
   public_interest_hlp_cpmm: { measuredMaximum: 214_887n, ceiling: 225_632n },
   public_interest_hlp_concentrated: { measuredMaximum: 383_603n, ceiling: 402_784n },
   hlp_cash_carry: { measuredMaximum: 398_456n, ceiling: 418_379n },
+  cpmm_sol_usdc_150: { measuredMaximum: 125_951n, ceiling: 132_249n },
+  concentrated_sol_usdc_150: { measuredMaximum: 181_267n, ceiling: 190_331n },
+  open_leverage_sol_usdc_150: { measuredMaximum: 218_499n, ceiling: 229_424n },
+  cpmm_eth_usdc_18_6_decimals: { measuredMaximum: 140_469n, ceiling: 147_493n },
 };
 
 Object.entries(COMPUTE_SCENARIO_BASELINES).forEach(([scenario, baseline]) => {
