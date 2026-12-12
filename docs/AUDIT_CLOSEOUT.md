@@ -202,6 +202,14 @@ A proposed docs note (#152) would have accepted that an opening never sells its 
 | P152-02 | Low | LP share prices carry such debt at face value while it waits. | No longer created at entry; later depth loss is accepted and documented in programs/dusk/README.md, "Isolated Leverage". |
 | P152-03 | Info | A per-position check is bypassed by splitting into several positions. | The fix sells the side's other leverage collateral first, so splits add up to one position. |
 
+A Nemesis skill run on the fix found:
+
+| ID | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| P153 NM-001 | Low | A wallet-only add at 1x to a fully repaid position reverted: its collateral is not in the side's exposure. | Fixed: a debt-free position skips the sale check. |
+| P153 NM-002 | Medium | The sale was priced at the settlement depth (a one-minute EMA). Liquidity deposited ten minutes earlier and withdrawn after opening underwrote the debt: shortfall 137,542 on the audit's pool. | Fixed: the sale is priced at the admission depth, as the closeout check is. |
+| P153 NM-003 | Low | A near-unlevered position's collateral counts in full as the side's other collateral, lowering later entrants' leverage. | Accepted and documented in programs/dusk/README.md, "Isolated Leverage". |
+
 ### Audit of the round-4 fixes (#148)
 
 A Nemesis audit of the round-4 fix branch found that three of the fixes

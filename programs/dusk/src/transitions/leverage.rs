@@ -2000,29 +2000,49 @@ impl Market {
         // collateral's main market, debt above that sale could not be
         // liquidated before insolvency and would be written off onto LPs
         // (Nemesis P152-01). Selling the side's other collateral first makes
-        // split positions add up to the whole (P152-03).
-        let exposure = self.leverage_collateral_exposure(collateral_asset);
-        let others = exposure
-            .checked_sub(position.collateral_amount)
-            .ok_or(ErrorCode::BrokenInvariant)?;
-        let (mut scratch, mut reads) = (None, LiquidationReads::default());
-        let mut ema_curve_sale = |collateral: u64| -> Result<u64> {
-            let reserve_credit = collateral_fee.unwind_credit(collateral)?;
-            if reserve_credit == 0 {
-                return Ok(0);
-            }
-            Ok(SwapRequest {
-                current_slot,
-                current_unix_timestamp,
-                asset_in: collateral_asset,
-                reserve_credit,
-                protocol_fee_bps,
-            }
-            .quote_ema_liquidation(self, &mut scratch, &mut reads)?
-            .amount_out)
-        };
-        let marginal_sale = ema_curve_sale(exposure)?.saturating_sub(ema_curve_sale(others)?);
-        require_gt!(marginal_sale, debt_amount, ErrorCode::LeverageInitialMarginTooLow);
+        // split positions add up to the whole (P152-03). A debt-free position
+        // has nothing to repay, and its collateral is not in the side's
+        // exposure (P153 NM-001).
+        if debt_amount > 0 {
+            let exposure = self.leverage_collateral_exposure(collateral_asset);
+            let others = exposure
+                .checked_sub(position.collateral_amount)
+                .ok_or(ErrorCode::BrokenInvariant)?;
+            let (mut scratch, mut reads) = (None, LiquidationReads::default());
+            // New debt is priced at the admission depth, as the closeout check
+            // is, so depth the admission EMA has not yet admitted cannot
+            // underwrite it (P153 NM-002). Scaling the reference curve's
+            // liquidity by admitted / settlement keeps its prices, and a sale
+            // of x then returns k * out(x / k).
+            let risk = reads.risk_at_slot(self, current_slot)?;
+            let (admitted_depth, settlement_depth) = (risk.pessimistic_depth_nad(), risk.settlement_depth_nad());
+            require_gt!(admitted_depth, 0, ErrorCode::InsufficientLiquidity);
+            let mut ema_curve_sale = |collateral: u64| -> Result<u64> {
+                let reserve_credit = collateral_fee.unwind_credit(collateral)?;
+                if reserve_credit == 0 {
+                    return Ok(0);
+                }
+                let scaled_credit = u64::try_from(mul_div_ceil_u128(
+                    u128::from(reserve_credit),
+                    settlement_depth,
+                    admitted_depth,
+                )?)
+                .map_err(|_| ErrorCode::InsufficientLiquidity)?;
+                let output = SwapRequest {
+                    current_slot,
+                    current_unix_timestamp,
+                    asset_in: collateral_asset,
+                    reserve_credit: scaled_credit,
+                    protocol_fee_bps,
+                }
+                .quote_ema_liquidation(self, &mut scratch, &mut reads)?
+                .amount_out;
+                u64::try_from(mul_div_u128(u128::from(output), admitted_depth, settlement_depth)?)
+                    .map_err(|_| ErrorCode::MarketMathOverflow.into())
+            };
+            let marginal_sale = ema_curve_sale(exposure)?.saturating_sub(ema_curve_sale(others)?);
+            require_gt!(marginal_sale, debt_amount, ErrorCode::LeverageInitialMarginTooLow);
+        }
         Ok(closeout_value)
     }
 
