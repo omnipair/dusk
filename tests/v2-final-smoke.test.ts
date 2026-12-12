@@ -8590,10 +8590,12 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         [payer]
       );
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
       const afterRevocation = (await getAccount(connection as any, keeperAssetAccount, undefined, assetTokenProgram)).amount;
       await connection.sendTransaction(await buildClaim(keeperAssetAccount, payer), [payer]);
       expect((await getAccount(connection as any, keeperAssetAccount, undefined, assetTokenProgram)).amount > afterRevocation).to.equal(true);
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
       await connection.sendTransaction(await buildClaim(keeperAssetAccount, keeper), [keeper]);
     });
   }
