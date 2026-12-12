@@ -9,7 +9,7 @@ use anchor_lang::prelude::*;
 pub use crate::state::ConcentratedCurveParameters;
 use crate::{errors::ErrorCode, state::ConcentratedCurveCache};
 
-use crate::constants::NAD;
+use crate::constants::{NAD, PRICE_SCALE};
 use crate::math::{
     div_rem_native, isqrt, mul_div_ceil_u128, mul_div_u128, ratio_lte_full_width, sqrt_ratio_nad, widening_mul_u64,
     Price, Rounding,
@@ -36,6 +36,12 @@ mod wide {
 use wide::U512;
 
 const CONCENTRATED_SQRT_MAX_ITERS: usize = 16;
+
+/// Scale of the curve's square-root price coordinate, `Price::sqrt`: the
+/// band bounds are `sqrt(price) * SQRT_PRICE_SCALE`, and a layer of
+/// liquidity `L` holds `L * SQRT_PRICE_SCALE / s` base and
+/// `L * s / SQRT_PRICE_SCALE` quote at coordinate `s`.
+const SQRT_PRICE_SCALE: u128 = PRICE_SCALE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ConcentratedCurveDirection {
@@ -97,7 +103,7 @@ impl ConcentratedCurveCache {
             CONCENTRATED_CURVE_MATH_REVISION,
             ErrorCode::BrokenInvariant
         );
-        let sqrt_price_scale = NAD as u128;
+        let sqrt_price_scale = SQRT_PRICE_SCALE;
         if self.fade_width_bps == 0 {
             if self.concentrated_liquidity == 0 {
                 require!(self.tail_liquidity > 0, ErrorCode::InsufficientLiquidity);
@@ -105,35 +111,35 @@ impl ConcentratedCurveCache {
             }
             require!(
                 self.tail_liquidity > 0
-                    && self.core_lower_sqrt_price_nad > 0
-                    && self.core_lower_sqrt_price_nad < self.core_upper_sqrt_price_nad,
+                    && self.core_lower_sqrt_price_e18 > 0
+                    && self.core_lower_sqrt_price_e18 < self.core_upper_sqrt_price_e18,
                 ErrorCode::InvalidMarketConfig
             );
             let inner_base_amplification_offset = mul_div_u128(
                 self.concentrated_liquidity,
                 sqrt_price_scale,
-                self.core_upper_sqrt_price_nad,
+                self.core_upper_sqrt_price_e18,
             )?;
             let inner_quote_amplification_offset = mul_div_u128(
                 self.concentrated_liquidity,
-                self.core_lower_sqrt_price_nad,
+                self.core_lower_sqrt_price_e18,
                 sqrt_price_scale,
             )?;
             let lower_tail_base_inventory = mul_div_u128(
                 self.concentrated_liquidity,
                 sqrt_price_scale,
-                self.core_lower_sqrt_price_nad,
+                self.core_lower_sqrt_price_e18,
             )?
             .checked_sub(inner_base_amplification_offset)
             .ok_or(ErrorCode::BrokenInvariant)?;
             let lower_boundary = ConcentratedCurvePoint {
-                base_reserve: mul_div_u128(self.tail_liquidity, sqrt_price_scale, self.core_lower_sqrt_price_nad)?
+                base_reserve: mul_div_u128(self.tail_liquidity, sqrt_price_scale, self.core_lower_sqrt_price_e18)?
                     .checked_add(lower_tail_base_inventory)
                     .ok_or(ErrorCode::MarketMathOverflow)?,
-                quote_reserve: mul_div_u128(self.tail_liquidity, self.core_lower_sqrt_price_nad, sqrt_price_scale)?,
+                quote_reserve: mul_div_u128(self.tail_liquidity, self.core_lower_sqrt_price_e18, sqrt_price_scale)?,
             };
             let upper_base_reserve =
-                mul_div_u128(self.tail_liquidity, sqrt_price_scale, self.core_upper_sqrt_price_nad)?;
+                mul_div_u128(self.tail_liquidity, sqrt_price_scale, self.core_upper_sqrt_price_e18)?;
             let lower_inner_base = lower_boundary
                 .base_reserve
                 .checked_add(inner_base_amplification_offset)
@@ -176,9 +182,9 @@ impl ConcentratedCurveCache {
             require!(
                 self.tail_liquidity > 0
                     && self.concentrated_liquidity >= 2
-                    && self.outer_lower_sqrt_price_nad < self.core_lower_sqrt_price_nad
-                    && self.core_lower_sqrt_price_nad < self.core_upper_sqrt_price_nad
-                    && self.core_upper_sqrt_price_nad < self.outer_upper_sqrt_price_nad,
+                    && self.outer_lower_sqrt_price_e18 < self.core_lower_sqrt_price_e18
+                    && self.core_lower_sqrt_price_e18 < self.core_upper_sqrt_price_e18
+                    && self.core_upper_sqrt_price_e18 < self.outer_upper_sqrt_price_e18,
                 ErrorCode::InvalidMarketConfig
             );
             let core_liquidity = self.concentrated_liquidity.div_ceil(2);
@@ -189,13 +195,13 @@ impl ConcentratedCurveCache {
             let layers = [
                 ConcentratedCurveLayer {
                     liquidity: core_liquidity,
-                    lower_sqrt_price: self.core_lower_sqrt_price_nad,
-                    upper_sqrt_price: self.core_upper_sqrt_price_nad,
+                    lower_sqrt_price: self.core_lower_sqrt_price_e18,
+                    upper_sqrt_price: self.core_upper_sqrt_price_e18,
                 },
                 ConcentratedCurveLayer {
                     liquidity: shoulder_liquidity,
-                    lower_sqrt_price: self.outer_lower_sqrt_price_nad,
-                    upper_sqrt_price: self.outer_upper_sqrt_price_nad,
+                    lower_sqrt_price: self.outer_lower_sqrt_price_e18,
+                    upper_sqrt_price: self.outer_upper_sqrt_price_e18,
                 },
             ];
             // Every boundary and region uses the same four floored values
@@ -211,25 +217,25 @@ impl ConcentratedCurveCache {
                 nested_point_at_sqrt_price(
                     self.tail_liquidity,
                     prepared_layers,
-                    self.outer_upper_sqrt_price_nad,
+                    self.outer_upper_sqrt_price_e18,
                     sqrt_price_scale,
                 )?,
                 nested_point_at_sqrt_price(
                     self.tail_liquidity,
                     prepared_layers,
-                    self.core_upper_sqrt_price_nad,
+                    self.core_upper_sqrt_price_e18,
                     sqrt_price_scale,
                 )?,
                 nested_point_at_sqrt_price(
                     self.tail_liquidity,
                     prepared_layers,
-                    self.core_lower_sqrt_price_nad,
+                    self.core_lower_sqrt_price_e18,
                     sqrt_price_scale,
                 )?,
                 nested_point_at_sqrt_price(
                     self.tail_liquidity,
                     prepared_layers,
-                    self.outer_lower_sqrt_price_nad,
+                    self.outer_lower_sqrt_price_e18,
                     sqrt_price_scale,
                 )?,
             ];
@@ -301,11 +307,10 @@ fn complete_concentrated_cache(
     parameters: ConcentratedCurveParameters,
     tail_liquidity: u128,
     concentrated_liquidity: u128,
-    core_lower_sqrt_price_nad: u128,
-    core_upper_sqrt_price_nad: u128,
-    outer_lower_sqrt_price_nad: u128,
-    outer_upper_sqrt_price_nad: u128,
-    _sqrt_center_nad: u128,
+    core_lower_sqrt_price_e18: u128,
+    core_upper_sqrt_price_e18: u128,
+    outer_lower_sqrt_price_e18: u128,
+    outer_upper_sqrt_price_e18: u128,
 ) -> Result<(ConcentratedCurveCache, ConcentratedCurveGeometry)> {
     let cache = ConcentratedCurveCache {
         math_revision: CONCENTRATED_CURVE_MATH_REVISION,
@@ -314,10 +319,10 @@ fn complete_concentrated_cache(
         fade_width_bps: parameters.fade_width_bps,
         tail_liquidity,
         concentrated_liquidity,
-        core_lower_sqrt_price_nad,
-        core_upper_sqrt_price_nad,
-        outer_lower_sqrt_price_nad,
-        outer_upper_sqrt_price_nad,
+        core_lower_sqrt_price_e18,
+        core_upper_sqrt_price_e18,
+        outer_lower_sqrt_price_e18,
+        outer_upper_sqrt_price_e18,
     };
     let geometry = cache.geometry()?;
     Ok((cache, geometry))
@@ -423,7 +428,7 @@ pub(crate) fn prepare_concentrated_cache_and_geometry_at_depth(
 ) -> Result<(ConcentratedCurveCache, ConcentratedCurveGeometry)> {
     parameters.validate(u64::MAX)?;
     require!(center_price_e18 > 0 && depth_nad > 0, ErrorCode::InvalidSettlementPrice);
-    let sqrt_center = Price::sqrt(center_price_e18)?;
+    let sqrt_center = Price::sqrt(center_price_e18);
     let (core_width, outer_width) = parameters.sqrt_widths_nad()?;
     let (_, concentrated_share) = parameters.liquidity_shares_nad()?;
     let concentrated = mul_div_u128(depth_nad, concentrated_share, u128::from(NAD))?;
@@ -435,7 +440,6 @@ pub(crate) fn prepare_concentrated_cache_and_geometry_at_depth(
         mul_div_u128(sqrt_center, core_width, u128::from(NAD))?,
         mul_div_u128(sqrt_center, u128::from(NAD), outer_width)?,
         mul_div_u128(sqrt_center, outer_width, u128::from(NAD))?,
-        sqrt_center,
     )
 }
 
@@ -486,8 +490,7 @@ pub(crate) fn prepare_concentrated_cache_and_geometry_at_point(
     if parameters.is_cpmm() {
         let tail_liquidity = geometric_mean_floor(base_reserve, quote_reserve)?;
         require!(tail_liquidity > 0, ErrorCode::InsufficientLiquidity);
-        let sqrt_center_nad = Price::sqrt(center_price_e18)?;
-        return complete_concentrated_cache(parameters, tail_liquidity, 0, 0, 0, 0, 0, sqrt_center_nad);
+        return complete_concentrated_cache(parameters, tail_liquidity, 0, 0, 0, 0, 0);
     }
 
     let solver = match solver {
@@ -584,8 +587,8 @@ pub(crate) fn prepare_concentrated_cache_and_geometry_at_point(
             concentrated_total_liquidity_root(
                 point,
                 solver.concentrated_share,
-                solver.core_lower_sqrt_price_nad,
-                solver.core_upper_sqrt_price_nad,
+                solver.core_lower_sqrt_price_e18,
+                solver.core_upper_sqrt_price_e18,
                 branch,
             )?
         } else {
@@ -606,11 +609,10 @@ pub(crate) fn prepare_concentrated_cache_and_geometry_at_point(
             parameters,
             tail_liquidity,
             concentrated_liquidity,
-            solver.core_lower_sqrt_price_nad,
-            solver.core_upper_sqrt_price_nad,
-            solver.outer_lower_sqrt_price_nad,
-            solver.outer_upper_sqrt_price_nad,
-            solver.sqrt_center_nad,
+            solver.core_lower_sqrt_price_e18,
+            solver.core_upper_sqrt_price_e18,
+            solver.outer_lower_sqrt_price_e18,
+            solver.outer_upper_sqrt_price_e18,
         )?;
         let region = nested_region_from_branch(branch);
         let point_region = nested_region_from_branch(geometry.branch(point));
@@ -637,11 +639,10 @@ pub(crate) fn prepare_concentrated_cache_and_geometry_at_point(
                 parameters,
                 neighbour_tail,
                 neighbour_concentrated,
-                solver.core_lower_sqrt_price_nad,
-                solver.core_upper_sqrt_price_nad,
-                solver.outer_lower_sqrt_price_nad,
-                solver.outer_upper_sqrt_price_nad,
-                solver.sqrt_center_nad,
+                solver.core_lower_sqrt_price_e18,
+                solver.core_upper_sqrt_price_e18,
+                solver.outer_lower_sqrt_price_e18,
+                solver.outer_upper_sqrt_price_e18,
             );
         }
         misplaced.push((region, total_liquidity, point_region));
@@ -657,11 +658,10 @@ pub(crate) fn prepare_concentrated_cache_and_geometry_at_point(
 pub(crate) struct ConcentratedCurveSolver {
     center_price_e18: u128,
     parameters: ConcentratedCurveParameters,
-    sqrt_center_nad: u128,
-    core_lower_sqrt_price_nad: u128,
-    core_upper_sqrt_price_nad: u128,
-    outer_lower_sqrt_price_nad: u128,
-    outer_upper_sqrt_price_nad: u128,
+    core_lower_sqrt_price_e18: u128,
+    core_upper_sqrt_price_e18: u128,
+    outer_lower_sqrt_price_e18: u128,
+    outer_upper_sqrt_price_e18: u128,
     concentrated_share: u128,
     shape: ConcentratedCurveGeometry,
 }
@@ -675,12 +675,12 @@ impl ConcentratedCurveSolver {
         center_price_e18: u128,
         parameters: ConcentratedCurveParameters,
     ) -> Result<&Self> {
-        let sqrt_center_nad = Price::sqrt(center_price_e18)?;
+        let sqrt_center_e18 = Price::sqrt(center_price_e18);
         let (core_sqrt_width, outer_sqrt_width) = parameters.sqrt_widths_nad()?;
-        let core_lower_sqrt_price_nad = mul_div_u128(sqrt_center_nad, NAD as u128, core_sqrt_width)?;
-        let core_upper_sqrt_price_nad = mul_div_u128(sqrt_center_nad, core_sqrt_width, NAD as u128)?;
-        let outer_lower_sqrt_price_nad = mul_div_u128(sqrt_center_nad, NAD as u128, outer_sqrt_width)?;
-        let outer_upper_sqrt_price_nad = mul_div_u128(sqrt_center_nad, outer_sqrt_width, NAD as u128)?;
+        let core_lower_sqrt_price_e18 = mul_div_u128(sqrt_center_e18, NAD as u128, core_sqrt_width)?;
+        let core_upper_sqrt_price_e18 = mul_div_u128(sqrt_center_e18, core_sqrt_width, NAD as u128)?;
+        let outer_lower_sqrt_price_e18 = mul_div_u128(sqrt_center_e18, NAD as u128, outer_sqrt_width)?;
+        let outer_upper_sqrt_price_e18 = mul_div_u128(sqrt_center_e18, outer_sqrt_width, NAD as u128)?;
         let (_, concentrated_share) = parameters.liquidity_shares_nad()?;
         let shape_concentrated_liquidity = mul_div_u128(NESTED_SHAPE_SCALE, concentrated_share, NAD as u128)?;
         let shape_tail_liquidity = NESTED_SHAPE_SCALE
@@ -693,20 +693,19 @@ impl ConcentratedCurveSolver {
             fade_width_bps: parameters.fade_width_bps,
             tail_liquidity: shape_tail_liquidity,
             concentrated_liquidity: shape_concentrated_liquidity,
-            core_lower_sqrt_price_nad,
-            core_upper_sqrt_price_nad,
-            outer_lower_sqrt_price_nad,
-            outer_upper_sqrt_price_nad,
+            core_lower_sqrt_price_e18,
+            core_upper_sqrt_price_e18,
+            outer_lower_sqrt_price_e18,
+            outer_upper_sqrt_price_e18,
         }
         .geometry()?;
         Ok(slot.insert(Self {
             center_price_e18,
             parameters,
-            sqrt_center_nad,
-            core_lower_sqrt_price_nad,
-            core_upper_sqrt_price_nad,
-            outer_lower_sqrt_price_nad,
-            outer_upper_sqrt_price_nad,
+            core_lower_sqrt_price_e18,
+            core_upper_sqrt_price_e18,
+            outer_lower_sqrt_price_e18,
+            outer_upper_sqrt_price_e18,
             concentrated_share,
             shape,
         }))
@@ -803,60 +802,76 @@ impl ConcentratedCurveSolver {
 fn concentrated_total_liquidity_root(
     point: ConcentratedCurvePoint,
     share_nad: u128,
-    lower_sqrt_price_nad: u128,
-    upper_sqrt_price_nad: u128,
+    lower_sqrt_price_e18: u128,
+    upper_sqrt_price_e18: u128,
     branch: ConcentratedCurveBranch,
 ) -> Result<u128> {
-    let scale = NAD as u128;
-    // NAD^2 = 10^18 fits a u128 constant.
-    let scale_squared = U512::from(NAD as u128 * NAD as u128);
+    // The share is at NAD (N) and the sqrt bounds at SQRT_PRICE_SCALE (S),
+    // with S = k N. Each branch's quadratic is cleared of both scales and
+    // divided by their common factor N; at S = N it is the NAD form. All
+    // four constants fit a u128.
+    let share_scale = NAD as u128;
+    let share_squared = U512::from(share_scale * share_scale);
+    let sqrt_squared = U512::from(SQRT_PRICE_SCALE * SQRT_PRICE_SCALE);
+    let share_times_sqrt = U512::from(share_scale * SQRT_PRICE_SCALE);
+    let sqrt_over_share = U512::from(SQRT_PRICE_SCALE / share_scale);
     let x = U512::from(point.base_reserve);
     let y = U512::from(point.quote_reserve);
     let rho = U512::from(share_nad);
-    let tail_share = U512::from(scale.checked_sub(share_nad).ok_or(ErrorCode::InvalidMarketConfig)?);
-    let lower = U512::from(lower_sqrt_price_nad);
-    let upper = U512::from(upper_sqrt_price_nad);
+    let tail_share = U512::from(
+        share_scale
+            .checked_sub(share_nad)
+            .ok_or(ErrorCode::InvalidMarketConfig)?,
+    );
+    let lower = U512::from(lower_sqrt_price_e18);
+    let upper = U512::from(upper_sqrt_price_e18);
     let width = upper.checked_sub(lower).ok_or(ErrorCode::InvalidMarketConfig)?;
 
     let (a, b, c, negative_linear) = match branch {
         ConcentratedCurveBranch::Inner => {
-            let a = mul_u512(&upper, &scale_squared)
+            // (x N u + r T S)(y N S + r T l) = T² N² u S, over N.
+            let a = mul_u512(&upper, &share_squared)
                 .and_then(|value| value.checked_sub(mul_u512(&mul_u512(&rho, &rho)?, &lower)?))
+                .and_then(|value| mul_u512(&value, &sqrt_over_share))
                 .ok_or(ErrorCode::InvariantOverflow)?;
             let linear_shape = mul_u512(&x, &lower)
                 .and_then(|value| mul_u512(&value, &upper))
-                .and_then(|value| value.checked_add(mul_u512(&y, &scale_squared)?))
+                .and_then(|value| value.checked_add(mul_u512(&y, &sqrt_squared)?))
                 .ok_or(ErrorCode::InvariantOverflow)?;
             let b = mul_u512(&rho, &linear_shape).ok_or(ErrorCode::InvariantOverflow)?;
             let c = mul_u512(&x, &y)
                 .and_then(|value| mul_u512(&value, &upper))
-                .and_then(|value| mul_u512(&value, &scale_squared))
+                .and_then(|value| mul_u512(&value, &share_times_sqrt))
                 .ok_or(ErrorCode::InvariantOverflow)?;
             (a, b, c, true)
         }
         ConcentratedCurveBranch::LowerTail => {
+            // (x - r T S (u - l) / (N l u)) y = (t T / N)², times N² l u.
             let a = mul_u512(&tail_share, &tail_share)
                 .and_then(|value| mul_u512(&value, &lower))
                 .and_then(|value| mul_u512(&value, &upper))
                 .ok_or(ErrorCode::InvariantOverflow)?;
             let b = mul_u512(&rho, &width)
                 .and_then(|value| mul_u512(&value, &y))
-                .and_then(|value| mul_u512(&value, &scale_squared))
+                .and_then(|value| mul_u512(&value, &share_times_sqrt))
                 .ok_or(ErrorCode::InvariantOverflow)?;
             let c = mul_u512(&x, &y)
-                .and_then(|value| mul_u512(&value, &scale_squared))
+                .and_then(|value| mul_u512(&value, &share_squared))
                 .and_then(|value| mul_u512(&value, &lower))
                 .and_then(|value| mul_u512(&value, &upper))
                 .ok_or(ErrorCode::InvariantOverflow)?;
             (a, b, c, false)
         }
         ConcentratedCurveBranch::UpperTail => {
-            let a = mul_u512(&tail_share, &tail_share).ok_or(ErrorCode::InvariantOverflow)?;
+            // x (y - r T (u - l) / (N S)) = (t T / N)², times N S, over N.
+            let a = mul_u512(&tail_share, &tail_share)
+                .and_then(|value| mul_u512(&value, &sqrt_over_share))
+                .ok_or(ErrorCode::InvariantOverflow)?;
             let b = mul_u512(&x, &rho)
                 .and_then(|value| mul_u512(&value, &width))
                 .ok_or(ErrorCode::InvariantOverflow)?;
             let c = mul_u512(&x, &y)
-                .and_then(|value| mul_u512(&value, &scale_squared))
+                .and_then(|value| mul_u512(&value, &share_times_sqrt))
                 .ok_or(ErrorCode::InvariantOverflow)?;
             (a, b, c, false)
         }
@@ -1025,14 +1040,34 @@ fn approximate_quotient(numerator: &U512, denominator: &U512) -> Option<U512> {
 /// `q l^2 + b l <= c`. A closed-form estimate is therefore accepted exactly
 /// when `l` meets that bound and `l + 1` does not. Overflow and error results
 /// are those of the fallback, which runs whenever no estimate is confirmed.
+/// When D itself needs more than 512 bits, as the single-band quadratics
+/// with sqrt bounds at 1e18 can on deep curves, there is no fallback: the
+/// estimate reads all three coefficients scaled down by one power of two,
+/// which keeps the root, and the confirmation still evaluates the exact
+/// polynomial. Only an unconfirmed estimate then overflows.
 #[inline(never)]
 fn quadratic_root_floor(quadratic: U512, linear: U512, negative_linear: bool, constant: U512) -> Result<U512> {
-    let discriminant = mul_u512(&quadratic, &constant)
-        .and_then(|value| value.checked_add(value))
-        .and_then(|value| value.checked_add(value))
-        .and_then(|value| value.checked_add(mul_u512(&linear, &linear)?))
-        .ok_or(ErrorCode::InvariantOverflow)?;
-    if let Some(root) = confirmed_quadratic_root(&quadratic, &linear, negative_linear, &constant, &discriminant) {
+    let Some(discriminant) = quadratic_discriminant(&quadratic, &linear, &constant) else {
+        // The scaled linear term squares below 2^510 and four times the
+        // scaled product stays below 2^511.
+        let shift = linear
+            .bits()
+            .saturating_sub(255)
+            .max((quadratic.bits() + constant.bits()).saturating_sub(509).div_ceil(2));
+        let scaled_discriminant =
+            quadratic_discriminant(&(quadratic >> shift), &(linear >> shift), &(constant >> shift))
+                .ok_or(ErrorCode::InvariantOverflow)?;
+        return confirmed_quadratic_root(
+            &quadratic,
+            &linear,
+            negative_linear,
+            &constant,
+            &scaled_discriminant,
+            shift,
+        )
+        .ok_or_else(|| ErrorCode::InvariantOverflow.into());
+    };
+    if let Some(root) = confirmed_quadratic_root(&quadratic, &linear, negative_linear, &constant, &discriminant, 0) {
         return Ok(root);
     }
     let root = sqrt_floor_u512(discriminant)?;
@@ -1045,28 +1080,52 @@ fn quadratic_root_floor(quadratic: U512, linear: U512, negative_linear: bool, co
     div_floor_u512(numerator, denominator)
 }
 
+/// `linear^2 + 4 q c`, or `None` when it needs more than 512 bits.
+fn quadratic_discriminant(quadratic: &U512, linear: &U512, constant: &U512) -> Option<U512> {
+    mul_u512(quadratic, constant)
+        .and_then(|value| value.checked_add(value))
+        .and_then(|value| value.checked_add(value))
+        .and_then(|value| value.checked_add(mul_u512(linear, linear)?))
+}
+
 /// The root `quadratic_root_floor` returns, estimated in closed form and
 /// confirmed with exact arithmetic. `None` leaves it to the exact fallback.
+/// The estimate reads the coefficients shifted right by `scale_shift`, and
+/// `discriminant` is theirs; the confirmation reads them unshifted.
 fn confirmed_quadratic_root(
     quadratic: &U512,
     linear: &U512,
     negative_linear: bool,
     constant: &U512,
     discriminant: &U512,
+    scale_shift: usize,
 ) -> Option<U512> {
+    let scaled;
+    let (estimate_quadratic, estimate_linear, estimate_constant) = if scale_shift == 0 {
+        (quadratic, linear, constant)
+    } else {
+        scaled = (
+            *quadratic >> scale_shift,
+            *linear >> scale_shift,
+            *constant >> scale_shift,
+        );
+        (&scaled.0, &scaled.1, &scaled.2)
+    };
     // sqrt(D) to about 62 bits, as the fallback's Newton seed.
     let shift = discriminant.bits().saturating_sub(128).div_ceil(2) * 2;
     let root = U512::from(isqrt(shifted_low_u128(discriminant, shift))) << (shift / 2);
     // Cancellation-free forms of the same root.
-    let sum = linear.checked_add(root)?;
+    let sum = estimate_linear.checked_add(root)?;
     let mut candidate = if negative_linear {
-        approximate_quotient(&sum, &quadratic.checked_add(*quadratic)?)?
+        approximate_quotient(&sum, &estimate_quadratic.checked_add(*estimate_quadratic)?)?
     } else {
-        approximate_quotient(&constant.checked_add(*constant)?, &sum)?
+        approximate_quotient(&estimate_constant.checked_add(*estimate_constant)?, &sum)?
     };
     // Before flooring, the estimate is within 2^-60 of the root, or within
     // one when D has at most 128 bits and its square root is exact to the
-    // integer below. Below 2^58 the floored candidate is then within two of
+    // integer below. Scaled coefficients keep over 120 significant bits
+    // whenever the root fits a u128, so scaling moves the estimate by far
+    // less. Below 2^58 the floored candidate is then within two of
     // the root. Above, one Newton step on the exact polynomial leaves it
     // within two while the root is below 2^118. Without a positive slope the
     // candidate is near zero and is kept for the search below.
@@ -1391,7 +1450,7 @@ struct PreparedCurveLayer {
 
 impl ConcentratedCurveLayer {
     fn prepare(self) -> Result<PreparedCurveLayer> {
-        let scale = NAD as u128;
+        let scale = SQRT_PRICE_SCALE;
         Ok(PreparedCurveLayer {
             layer: self,
             lower: ConcentratedCurvePoint {
@@ -1685,8 +1744,8 @@ impl ConcentratedCurveGeometry {
     pub(crate) fn point_at_price_e18(self, price_e18: u128, tail_liquidity: u128) -> Result<ConcentratedCurvePoint> {
         self.validate()?;
         require!(price_e18 > 0 && tail_liquidity > 0, ErrorCode::InvalidSettlementPrice);
-        let sqrt_price_nad = Price::sqrt(price_e18)?;
-        require!(sqrt_price_nad > 0, ErrorCode::InvalidSettlementPrice);
+        let sqrt_price_e18 = Price::sqrt(price_e18);
+        require!(sqrt_price_e18 > 0, ErrorCode::InvalidSettlementPrice);
         if self.is_nested() {
             let mut region = self.nested_boundary_count as usize;
             for index in 0..self.nested_boundary_count as usize {
@@ -1714,8 +1773,8 @@ impl ConcentratedCurveGeometry {
             let liquidity = tail_liquidity
                 .checked_add(active_concentrated)
                 .ok_or(ErrorCode::InvariantOverflow)?;
-            let effective_base = mul_div_u128(liquidity, NAD as u128, sqrt_price_nad)?;
-            let effective_quote = mul_div_u128(liquidity, sqrt_price_nad, NAD as u128)?;
+            let effective_base = mul_div_u128(liquidity, SQRT_PRICE_SCALE, sqrt_price_e18)?;
+            let effective_quote = mul_div_u128(liquidity, sqrt_price_e18, SQRT_PRICE_SCALE)?;
             return Ok(ConcentratedCurvePoint {
                 base_reserve: self.nested_base_constants[region].add_to(effective_base)?,
                 quote_reserve: self.nested_quote_constants[region].add_to(effective_quote)?,
@@ -1743,8 +1802,8 @@ impl ConcentratedCurveGeometry {
             }
         };
         let (effective_base, effective_quote) = (
-            mul_div_u128(liquidity, NAD as u128, sqrt_price_nad)?,
-            mul_div_u128(liquidity, sqrt_price_nad, NAD as u128)?,
+            mul_div_u128(liquidity, SQRT_PRICE_SCALE, sqrt_price_e18)?,
+            mul_div_u128(liquidity, sqrt_price_e18, SQRT_PRICE_SCALE)?,
         );
         match branch {
             ConcentratedCurveBranch::LowerTail => Ok(ConcentratedCurvePoint {

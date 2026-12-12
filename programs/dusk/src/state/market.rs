@@ -363,10 +363,14 @@ pub struct ConcentratedCurveCache {
     pub fade_width_bps: u16,
     pub tail_liquidity: u128,
     pub concentrated_liquidity: u128,
-    pub core_lower_sqrt_price_nad: u128,
-    pub core_upper_sqrt_price_nad: u128,
-    pub outer_lower_sqrt_price_nad: u128,
-    pub outer_upper_sqrt_price_nad: u128,
+    /// Band bounds on the curve's square-root price coordinate,
+    /// `sqrt(price) * 1e18` floored, the price in quote per base at the
+    /// market amount scale: the core's lower and upper bound, then the
+    /// shoulder's.
+    pub core_lower_sqrt_price_e18: u128,
+    pub core_upper_sqrt_price_e18: u128,
+    pub outer_lower_sqrt_price_e18: u128,
+    pub outer_upper_sqrt_price_e18: u128,
 }
 
 /// Embedded mutable state for the concentrated curve, internal signals, and

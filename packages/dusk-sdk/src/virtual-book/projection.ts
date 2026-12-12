@@ -25,7 +25,9 @@ export interface VirtualBookView {
   concentrated: boolean;
 }
 
-const NAD = 1_000_000_000n;
+/** Scale of the curve square-root price coordinate: the cached band bounds
+ * are sqrt(price) * SQRT_SCALE, the price itself at `PRICE_SCALE`. */
+const SQRT_SCALE = PRICE_SCALE;
 /** A top band narrower than this share of one grid step merges into the next
  * row, so a price resting just inside a grid line never draws a sliver. */
 const MIN_TOP_BAND = 0.1;
@@ -38,13 +40,13 @@ type Layer = { liquidity: bigint; lower: bigint; upper: bigint };
  */
 export function virtualCurvePoint(tail: bigint, layers: readonly Layer[], sqrt: bigint) {
   if (tail <= 0n || sqrt <= 0n) throw new Error("Invalid depth curve");
-  let base = (tail * NAD) / sqrt,
-    quote = (tail * sqrt) / NAD;
+  let base = (tail * SQRT_SCALE) / sqrt,
+    quote = (tail * sqrt) / SQRT_SCALE;
   for (const { liquidity: l, lower, upper } of layers) {
     if (l < 0n || lower <= 0n || upper <= lower) throw new Error("Invalid depth range");
     const s = sqrt < lower ? lower : sqrt > upper ? upper : sqrt;
-    base += (l * NAD) / s - (l * NAD) / upper;
-    quote += (l * s) / NAD - (l * lower) / NAD;
+    base += (l * SQRT_SCALE) / s - (l * SQRT_SCALE) / upper;
+    quote += (l * s) / SQRT_SCALE - (l * lower) / SQRT_SCALE;
   }
   return { base, quote };
 }
@@ -92,27 +94,27 @@ export function projectDuskVirtualBookCurve(
         ? [
             {
               liquidity: concentrated,
-              lower: n(c.coreLowerSqrtPriceNad),
-              upper: n(c.coreUpperSqrtPriceNad),
+              lower: n(c.coreLowerSqrtPriceE18),
+              upper: n(c.coreUpperSqrtPriceE18),
             },
           ]
         : [
             {
               liquidity: (concentrated + 1n) / 2n,
-              lower: n(c.coreLowerSqrtPriceNad),
-              upper: n(c.coreUpperSqrtPriceNad),
+              lower: n(c.coreLowerSqrtPriceE18),
+              upper: n(c.coreUpperSqrtPriceE18),
             },
             {
               liquidity: concentrated / 2n,
-              lower: n(c.outerLowerSqrtPriceNad),
-              upper: n(c.outerUpperSqrtPriceNad),
+              lower: n(c.outerLowerSqrtPriceE18),
+              upper: n(c.outerUpperSqrtPriceE18),
             },
           ];
   const point = (sqrt: bigint) => virtualCurvePoint(tail, layers, sqrt);
   // Invert the current ordinary base inventory. Lending EMA / last fill are
   // not the current AMM marginal price and cannot anchor this book.
   let lo = 1n,
-    hi = NAD;
+    hi = SQRT_SCALE;
   for (let i = 0; point(hi).base > base; i++) {
     if (i > 128) throw new Error("Depth curve is outside supported domain");
     hi *= 2n;
@@ -124,15 +126,15 @@ export function projectDuskVirtualBookCurve(
   }
   const anchor = point(hi);
   // A different curve implementation must fail closed, not draw plausible depth.
-  // The reserves sit between two adjacent whole-nad square-root prices, lo and
-  // hi, so their quote must lie between those two points' quotes. One step
-  // moves quote by a share 1/sqrt of it: under 10 ppm above a 10 nad price, but
-  // 23 ppm at 1.94 nad (sqrt 44,062), where a fixed tolerance around hi alone
-  // refused a correct curve. Keep the 10 ppm tolerance on both ends.
+  // The reserves sit between two adjacent square-root coordinates, lo and hi,
+  // so their quote must lie between those two points' quotes. One step moves
+  // quote by a share 1/sqrt of it, below 1e-9 at every price since the
+  // coordinate is at least 1e9; the 10 ppm tolerance on both ends covers
+  // rounding.
   const tolerance = quote / 100_000n + 100n;
   if (quote + tolerance < point(lo).quote || quote > anchor.quote + tolerance)
     throw new Error("Depth curve does not match the current reserves");
-  const mid = (Number(hi) / 1e9) ** 2;
+  const mid = (Number(hi) / Number(SQRT_SCALE)) ** 2;
   // Nominal row width at the mid. Rows themselves follow the grid below.
   const step = (mid * groupingBps) / 10_000;
   // Rows are bands of a fixed geometric price grid through the sticky
@@ -163,7 +165,7 @@ export function projectDuskVirtualBookCurve(
     for (let i = 1; i <= count; i++) {
       let price = gridPrice(direction === 1 ? firstAsk + i - 1 : firstBid - i + 1);
       if (!(price > 0) || !Number.isFinite(price)) break;
-      let targetSqrt = BigInt(Math.max(1, Math.floor(Math.sqrt(price) * 1e9)));
+      let targetSqrt = BigInt(Math.max(1, Math.floor(Math.sqrt(price) * Number(SQRT_SCALE))));
       const exceedsCash = (s: bigint) => {
         const p = point(s);
         return direction === 1
@@ -182,7 +184,7 @@ export function projectDuskVirtualBookCurve(
           else lower = middle;
         }
         targetSqrt = direction === 1 ? lower : upper;
-        price = (Number(targetSqrt) / 1e9) ** 2;
+        price = (Number(targetSqrt) / Number(SQRT_SCALE)) ** 2;
       }
       const target = point(targetSqrt);
       const total =

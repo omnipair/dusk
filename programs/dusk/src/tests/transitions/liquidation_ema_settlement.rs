@@ -353,6 +353,9 @@ fn native_geometry_memo_returns_each_cache_its_own_geometry() {
     for amp in [1, 4, 10] { for hlp in [false, true] {
         let mut m = market(amp, hlp);
         seeded_position(&mut m, MarketAsset::Quote, 1_100_000, 1_000_000);
+        // At the seeded center the EMA curve would match the live one
+        // exactly; a lower depth EMA gives it its own cache.
+        m.risk.curve_depth_ema_nad -= m.risk.curve_depth_ema_nad / 100;
         let live = m.amm.concentrated_curve_cache;
         let mut scratch = None;
         let (reference, _, _) = m.ema_liquidation_curve(MarketAsset::Base, 1, &mut scratch, &mut Default::default()).unwrap();

@@ -3285,19 +3285,25 @@ export type LeverageDelegate = {
             "type": "u128"
           },
           {
-            "name": "coreLowerSqrtPriceNad",
+            "name": "coreLowerSqrtPriceE18",
+            "docs": [
+              "Band bounds on the curve's square-root price coordinate,",
+              "`sqrt(price) * 1e18` floored, the price in quote per base at the",
+              "market amount scale: the core's lower and upper bound, then the",
+              "shoulder's."
+            ],
             "type": "u128"
           },
           {
-            "name": "coreUpperSqrtPriceNad",
+            "name": "coreUpperSqrtPriceE18",
             "type": "u128"
           },
           {
-            "name": "outerLowerSqrtPriceNad",
+            "name": "outerLowerSqrtPriceE18",
             "type": "u128"
           },
           {
-            "name": "outerUpperSqrtPriceNad",
+            "name": "outerUpperSqrtPriceE18",
             "type": "u128"
           }
         ]

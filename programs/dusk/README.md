@@ -722,9 +722,12 @@ Every conversion goes through `math::price`: a price from reserves
 (`quote * PRICE_SCALE / base`), the value of an amount at a price, the amount
 worth a value, and the reciprocal `PRICE_SCALE² / price`, which never falls
 below one unit. Each caller picks the rounding that is conservative for it. The
-concentrated curve keeps its square-root coordinates at NAD
-(`sqrt(price) * 1e9`, `*_sqrt_price_nad`), so its geometry does not depend on
-the price scale.
+concentrated curve's square-root coordinate uses the same scale: its band
+bounds are `sqrt(price) * 1e18` floored (`*_sqrt_price_e18`). The lowest
+representable price still has a coordinate of 1e9, so a one-basis-point band
+builds at every price; a coordinate at 1e9 left narrow bands rounded shut
+near the 1e-12 launch floor (Nemesis P154-AMM-01). See `CONCENTRATION.md`,
+"Square-root price coordinate".
 
 The four risk price EMAs and the AMM center EMA are single eighteen-decimal
 values. Each update moves the EMA toward its observation by `1 - alpha` of

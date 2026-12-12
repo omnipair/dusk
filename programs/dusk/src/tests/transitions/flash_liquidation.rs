@@ -839,3 +839,41 @@ fn a_write_off_gap_earns_no_flash_recovery_discount() {
         assert!(collateral_value <= u128::from(flash.reserve_credit) + 1, "{asset:?}");
     }
 }
+
+/// P154-LEND-04: emergency settlement rebuilds its reference curve at the
+/// EMA. With the sqrt coordinate floored at 1e9 a 10 bps band was about 1,000
+/// coordinate units wide at the 1e-12 launch floor and rounded shut, so the
+/// write-off reverted with `InvalidMarketConfig` and bad debt waited for a
+/// keeper's flash close. At 1e18 it builds down to 1e-15, for the narrowest
+/// shape too.
+#[test]
+fn emergency_write_off_builds_its_reference_curve_at_the_launch_floor_and_below() {
+    let fee = LeverageCollateralFee::default();
+    for (amplification, core, fade) in [(10, 10_u16, 10_u16), (2, 1, 1)] {
+        // Ten base atoms (0 decimals) per quote at 12 decimals: 1e-11.
+        let mut market = test_market(1_000_000_000, 10_000_000_000);
+        market.base_side.asset_decimals = 0;
+        market.quote_side.asset_decimals = 12;
+        market.config.amm.peak_amplification_nad = amplification * NAD;
+        market.config.amm.core_half_width_bps = core;
+        market.config.amm.fade_width_bps = fade;
+        *market.amm = AmmState::default();
+        market.risk = Risk::default();
+        market.prepare_amm_for_swap(1).unwrap();
+        market.refresh_risk().unwrap();
+        // Long base: 1,000 base atoms against quote debt of half their value.
+        let position = seeded_position(&mut market, MarketAsset::Quote, 5_000, 1_000);
+        for ema in [1_000_000_u128, 1_000] {
+            let mut m = market.clone();
+            m.risk.base_price_ema_e18 = ema;
+            m.risk.directional_base_price_ema_e18 = ema;
+            m.risk.quote_price_ema_e18 = Price::invert(ema, Rounding::Down).unwrap();
+            m.risk.directional_quote_price_ema_e18 = m.risk.quote_price_ema_e18;
+            let p = LiquidationPositionRef::Leverage(&position);
+            let health = m.flash_liquidation_health(&p, MarketAsset::Quote, fee).unwrap();
+            assert!(health.debt >= health.collateral_value, "{core}/{fade} at {ema}: {health:?}");
+            m.prepare_emergency_liquidation(&p, MarketAsset::Quote, 1_000, true, fee, fee, fee, 120, 1, 0)
+                .unwrap_or_else(|error| panic!("{core}/{fade} at {ema}: {error:?}"));
+        }
+    }
+}

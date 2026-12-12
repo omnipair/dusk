@@ -49,6 +49,12 @@ const MARKET_PRICES=[
   ['risk','directional_base_price_ema_e18'],['risk','directional_quote_price_ema_e18'],
   ['risk','cached_spot_base_price_e18'],['risk','cached_spot_quote_price_e18'],
   ['base_hlp_vault','cached_settlement_price_e18'],['quote_hlp_vault','cached_settlement_price_e18'],
+  // The curve's square-root coordinates move from sqrt(price) * 1e9 to
+  // sqrt(price) * 1e18: the same factor, PRICE_SCALE / 1e9.
+  ['amm','concentrated_curve_cache','core_lower_sqrt_price_e18'],
+  ['amm','concentrated_curve_cache','core_upper_sqrt_price_e18'],
+  ['amm','concentrated_curve_cache','outer_lower_sqrt_price_e18'],
+  ['amm','concentrated_curve_cache','outer_upper_sqrt_price_e18'],
 ];
 const PREVIEW_PRICES=[
   ['start_price_e18'],['trade_end_price_e18'],['reserve_end_price_e18'],['center_price_e18'],

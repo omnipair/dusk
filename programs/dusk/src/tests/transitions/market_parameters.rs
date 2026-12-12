@@ -848,9 +848,12 @@ fn daily_borrow_bucket_respect_mixed_token_decimals() {
     market.prepare_amm_for_swap(0).unwrap();
     market.refresh_risk().unwrap();
 
+    // The base depth at price 2 is floor(sqrt(xy)) / sqrt(2), 1e15 - 0.03
+    // units, so a tenth of it floors one atom below 1e8. A sqrt coordinate
+    // floored at 1e9 read sqrt(2) low and the depth one unit high.
     assert_eq!(
         market.daily_limit_for_side(MarketAsset::Base, 1_000).unwrap(),
-        100_000_000
+        99_999_999
     );
     assert!(
         market

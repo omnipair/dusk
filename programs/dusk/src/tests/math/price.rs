@@ -22,9 +22,9 @@ fn reference(a: u128, b: u128, d: u128, rounding: Rounding) -> Option<u128> {
     (quotient <= U256::from(u128::MAX)).then(|| quotient.as_u128())
 }
 
-fn reference_sqrt(price: u128, scale: u128) -> Option<u128> {
-    let scaled = U256::from(price) * U256::from(E18) / U256::from(scale);
-    (scaled <= U256::from(u128::MAX)).then(|| U256::integer_sqrt(&scaled).as_u128())
+/// `isqrt(price * 1e18)`, the curve coordinate at the program price scale.
+fn reference_sqrt(price: u128) -> u128 {
+    U256::integer_sqrt(&(U256::from(price) * U256::from(E18))).as_u128()
 }
 
 fn reference_invert(price: u128, scale: u128, rounding: Rounding) -> u128 {
@@ -50,7 +50,6 @@ macro_rules! assert_scale_matches_reference {
             assert_eq!(<$math>::invert(b, rounding).unwrap(), reference_invert(b, $scale, rounding));
         }
         assert_eq!(<$math>::value_at(a, b, rounding).ok(), reference(a, b, $scale, rounding));
-        assert_eq!(<$math>::sqrt(a).ok(), reference_sqrt(a, $scale));
     }};
 }
 
@@ -116,6 +115,7 @@ fn price_math_matches_wide_reference_at_the_edges() {
                 assert_scale_matches_reference!(AtE18, E18, a, b, rounding);
             }
         }
+        assert_eq!(Price::sqrt(a), reference_sqrt(a));
     }
 }
 
@@ -151,18 +151,27 @@ fn reciprocal_has_one_clamp_for_every_rounding() {
 }
 
 #[test]
-fn sqrt_coordinate_does_not_depend_on_the_price_scale() {
-    // The same real price, 2.25, has the same sqrt coordinate, 1.5 * NAD.
-    assert_eq!(AtE9::sqrt(9 * E9 / 4).unwrap(), 3 * E9 / 2);
-    assert_eq!(AtE18::sqrt(9 * E18 / 4).unwrap(), 3 * E9 / 2);
-    // It is the coordinate the curve built from a NAD ratio.
-    assert_eq!(AtE9::sqrt(9 * E9 / 4).unwrap(), crate::math::sqrt_ratio_nad(9 * E9 / 4).unwrap());
-    // Every u128 price has a coordinate at 1e18; at 1e9 the scaled price can overflow.
-    assert_eq!(AtE18::sqrt(u128::MAX).unwrap(), u64::MAX as u128);
-    assert_eq!(
-        AtE9::sqrt(u128::MAX).unwrap_err(),
-        error!(ErrorCode::MarketMathOverflow)
-    );
+fn sqrt_coordinate_carries_the_price_scale() {
+    // A real price of 2.25 has the coordinate 1.5 at 1e18.
+    assert_eq!(Price::sqrt(9 * E18 / 4), 3 * E18 / 2);
+    // The launch floor, 1e-12, has 1e12 units of coordinate, and the lowest
+    // representable price, one unit, has 1e9: a one-basis-point band is
+    // about 5e4 units wide even there.
+    assert_eq!(Price::sqrt(1_000_000), 1_000_000_000_000);
+    assert_eq!(Price::sqrt(1), E9);
+    assert_eq!(Price::sqrt(0), 0);
+    // Across the switch to the wide form, at a real price of about 340, and
+    // at the largest price, the coordinate is the exact floor.
+    let switch = u128::MAX / E18;
+    for price in [switch - 1, switch, switch + 1, switch + 2, 340 * E18, 1_000_000 * E18, E18 * E18, u128::MAX - 1, u128::MAX] {
+        assert_eq!(Price::sqrt(price), reference_sqrt(price), "price {price}");
+    }
+    // Squares and their neighbours on both sides of the switch.
+    for root in [18_446_744_073_u128, 18_446_744_074, 100_000_000_000, 1_000_000_000_000_000, u64::MAX as u128] {
+        for price in [root * root - 1, root * root, root * root + 1, root * root + 2 * root] {
+            assert_eq!(Price::sqrt(price), reference_sqrt(price), "price {price}");
+        }
+    }
 }
 
 #[test]
@@ -181,6 +190,7 @@ proptest! {
     fn price_math_matches_wide_reference(a in wide(), b in wide(), rounding in rounding()) {
         assert_scale_matches_reference!(AtE9, E9, a, b, rounding);
         assert_scale_matches_reference!(AtE18, E18, a, b, rounding);
+        prop_assert_eq!(Price::sqrt(a), reference_sqrt(a));
     }
 
     // Reserves and amounts at token scale with prices across the band.
@@ -192,5 +202,6 @@ proptest! {
     ) {
         assert_scale_matches_reference!(AtE9, E9, amount, price, rounding);
         assert_scale_matches_reference!(AtE18, E18, amount, price, rounding);
+        prop_assert_eq!(Price::sqrt(price), reference_sqrt(price));
     }
 }

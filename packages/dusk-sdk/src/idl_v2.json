@@ -14484,19 +14484,25 @@
             "type": "u128"
           },
           {
-            "name": "core_lower_sqrt_price_nad",
+            "name": "core_lower_sqrt_price_e18",
+            "docs": [
+              "Band bounds on the curve's square-root price coordinate,",
+              "`sqrt(price) * 1e18` floored, the price in quote per base at the",
+              "market amount scale: the core's lower and upper bound, then the",
+              "shoulder's."
+            ],
             "type": "u128"
           },
           {
-            "name": "core_upper_sqrt_price_nad",
+            "name": "core_upper_sqrt_price_e18",
             "type": "u128"
           },
           {
-            "name": "outer_lower_sqrt_price_nad",
+            "name": "outer_lower_sqrt_price_e18",
             "type": "u128"
           },
           {
-            "name": "outer_upper_sqrt_price_nad",
+            "name": "outer_upper_sqrt_price_e18",
             "type": "u128"
           }
         ]

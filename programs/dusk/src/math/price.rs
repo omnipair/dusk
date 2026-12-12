@@ -85,15 +85,38 @@ impl<const SCALE: u128> PriceMath<SCALE> {
         // native divisions for every u64 price above about 5e-11.
         Ok(Self::scaled_quotient(SCALE, price, rounding)?.max(1))
     }
+}
 
-    /// Concentrated-curve coordinate of a price: `sqrt(price / SCALE) * NAD`,
-    /// floored. The curve keeps this coordinate at NAD whatever the price
-    /// scale, so its geometry does not change with it.
-    pub(crate) fn sqrt(price: u128) -> Result<u128> {
-        // NAD² / SCALE re-expresses the price at NAD²; SCALE divides NAD².
-        let to_nad_squared = u128::from(NAD) * u128::from(NAD) / SCALE;
-        let scaled = price.checked_mul(to_nad_squared).ok_or(ErrorCode::MarketMathOverflow)?;
-        Ok(isqrt(scaled))
+impl PriceMath<PRICE_SCALE> {
+    /// Concentrated-curve coordinate of a price: `sqrt(price / SCALE) * SCALE`,
+    /// that is `isqrt(price * SCALE)`, floored. The coordinate carries the
+    /// price scale, so the lowest representable price, one unit, still has a
+    /// coordinate of 1e9, and a one-basis-point band stays about 5e4
+    /// coordinate units wide at every price.
+    pub(crate) fn sqrt(price: u128) -> u128 {
+        // The scaled price fits a u128 up to a real price of about 340.
+        if let Some(scaled) = price.checked_mul(PRICE_SCALE) {
+            return isqrt(scaled);
+        }
+        // Above it, the root is isqrt(price) * NAD + d, since SCALE = NAD².
+        // With r = isqrt(price), e = price - r², b = 2 r NAD and
+        // c = e * SCALE, d is the largest integer with d² + b d <= c. Every
+        // term fits a u128: e <= 2r and r < 2^64. The real root of that
+        // quadratic is below NAD and r exceeds 1.8e10 here, so c / b exceeds
+        // it by under 0.03: floor(c / b) is d or d + 1. c / b reduces to
+        // e * NAD / 2r, one native division below a real price of about 8e19.
+        let nad = u128::from(NAD);
+        let root = isqrt(price);
+        let excess = price - root * root;
+        let linear = 2 * root * nad;
+        let constant = excess * PRICE_SCALE;
+        let (estimate, _) = div_rem_native(excess * nad, 2 * root);
+        let delta = if estimate * estimate + linear * estimate > constant {
+            estimate - 1
+        } else {
+            estimate
+        };
+        root * nad + delta
     }
 }
 
@@ -106,9 +129,9 @@ fn round(quotient: u128, remainder: u128, rounding: Rounding) -> Result<u128> {
     Ok(quotient)
 }
 
-// The square-root coordinate assumes the scale divides NAD², and the
+// The square-root coordinate assumes the scale is NAD², and the
 // two-quotient split assumes NAD divides the scale.
-const _: () = assert!((NAD as u128 * NAD as u128).is_multiple_of(PRICE_SCALE));
+const _: () = assert!(NAD as u128 * NAD as u128 == PRICE_SCALE);
 const _: () = assert!(PRICE_SCALE.is_multiple_of(NAD as u128));
 
 #[cfg(test)]

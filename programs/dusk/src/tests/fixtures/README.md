@@ -79,7 +79,10 @@ field times `PRICE_SCALE / 1e9`, so every price keeps its real value. The
 fourteen u64 prices widen by 8 bytes each, and the price EMAs carry no
 separate fractions (the five i32 fraction fields of the earlier layout-24
 draft are gone). The SDK batch's swap-preview returns are re-encoded the same
-way. The fixtures were renamed from `*-layout23` to `*-layout24`.
+way. The fixtures were renamed from `*-layout23` to `*-layout24`. The curve
+cache's four square-root bounds, renamed `*_sqrt_price_e18`, move from
+`sqrt(price) * 1e9` to `sqrt(price) * 1e18` by the same factor; every captured
+cache is a CPMM with zero bounds, so their bytes do not change.
 
 Historical reserve, debt, price and observation inputs otherwise remain
 unchanged. These are test-data conversions, not deployed-account migrations.

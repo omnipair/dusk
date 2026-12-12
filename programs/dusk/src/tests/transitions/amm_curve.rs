@@ -111,10 +111,10 @@ fn liquidity_range_constructor_matches_closed_form_geometry() {
             fade_width_bps: 0,
             tail_liquidity: 1_000,
             concentrated_liquidity: 4_000,
-            core_lower_sqrt_price_nad: 10 * NAD as u128,
-            core_upper_sqrt_price_nad: 20 * NAD as u128,
-            outer_lower_sqrt_price_nad: 10 * NAD as u128,
-            outer_upper_sqrt_price_nad: 20 * NAD as u128,
+            core_lower_sqrt_price_e18: 10 * PRICE_SCALE,
+            core_upper_sqrt_price_e18: 20 * PRICE_SCALE,
+            outer_lower_sqrt_price_e18: 10 * PRICE_SCALE,
+            outer_upper_sqrt_price_e18: 20 * PRICE_SCALE,
         }
         .geometry()
         .unwrap(),
@@ -942,12 +942,12 @@ proptest! {
         let curve = cache.geometry().unwrap();
         let regions = nested_region_liquidities(cache);
         let sqrt_prices = [
-            cache.outer_upper_sqrt_price_nad,
-            cache.core_upper_sqrt_price_nad,
-            cache.core_lower_sqrt_price_nad,
-            cache.outer_lower_sqrt_price_nad,
+            cache.outer_upper_sqrt_price_e18,
+            cache.core_upper_sqrt_price_e18,
+            cache.core_lower_sqrt_price_e18,
+            cache.outer_lower_sqrt_price_e18,
         ];
-        let scale = BigUint::from(NAD);
+        let scale = BigUint::from(PRICE_SCALE);
         for (boundary_index, boundary) in curve.nested_boundaries.into_iter().enumerate() {
             let sqrt_price = BigUint::from(sqrt_prices[boundary_index]);
             for region in [boundary_index, boundary_index + 1] {
@@ -955,8 +955,9 @@ proptest! {
                 let layers = BigUint::from(regions[region].len());
                 let liquidity: BigUint = regions[region].iter().map(|&value| BigUint::from(value)).sum();
                 let (effective_base, effective_quote) = curve.nested_effective_reserves(boundary, region).unwrap();
-                // Exact base is liquidity * NAD / sqrt_price; exact quote is
-                // liquidity * sqrt_price / NAD. Both must lie in [v, v + k).
+                // Exact base is liquidity * S / sqrt_price; exact quote is
+                // liquidity * sqrt_price / S, at the sqrt scale S = 1e18.
+                // Both must lie in [v, v + k).
                 let base_numerator = &liquidity * &scale;
                 let effective_base = BigUint::from(effective_base);
                 prop_assert!(&effective_base * &sqrt_price <= base_numerator);
@@ -1258,29 +1259,33 @@ fn wide_value(bits: usize, limbs: [u64; 8]) -> U512 {
 
 /// floor((floor(sqrt(D)) -+ linear) / (2q)) with D = linear^2 + 4qc in
 /// arbitrary precision: the closed form the root solve evaluated before any
-/// estimate. `None` when D needs more than 512 bits.
-fn reference_quadratic_root(quadratic: U512, linear: U512, negative_linear: bool, constant: U512) -> Option<BigUint> {
+/// estimate, and whether D fits 512 bits.
+fn reference_quadratic_root(quadratic: U512, linear: U512, negative_linear: bool, constant: U512) -> (BigUint, bool) {
     let (q, s, c) = (big(quadratic), big(linear), big(constant));
     let discriminant = &s * &s + BigUint::from(4_u8) * &q * &c;
-    if discriminant.bits() > 512 {
-        return None;
-    }
+    let fits = discriminant.bits() <= 512;
     let root = discriminant.sqrt();
     let numerator = if negative_linear { root + s } else { root - s };
-    Some(numerator / (BigUint::from(2_u8) * q))
+    (numerator / (BigUint::from(2_u8) * q), fits)
 }
 
+/// A discriminant within 512 bits always solves. Beyond it the solve
+/// estimates from scaled coefficients and confirms on the exact polynomial:
+/// it returns the exact root, and must whenever that root is below 2^118 and
+/// the polynomial two past it still fits 512 bits; otherwise it may overflow.
 fn assert_quadratic_root(quadratic: U512, linear: U512, negative_linear: bool, constant: U512) {
     let solved = quadratic_root_floor(quadratic, linear, negative_linear, constant);
-    match reference_quadratic_root(quadratic, linear, negative_linear, constant) {
-        Some(expected) => {
-            assert_eq!(
-                big(solved.unwrap()),
-                expected,
-                "q={quadratic} linear={linear} negative={negative_linear} c={constant}"
-            );
+    let (expected, discriminant_fits) = reference_quadratic_root(quadratic, linear, negative_linear, constant);
+    let context = format!("q={quadratic} linear={linear} negative={negative_linear} c={constant}");
+    let beyond = &expected + BigUint::from(2_u8);
+    let confirmable = expected.bits() <= 118
+        && (big(quadratic) * &beyond * &beyond + big(linear) * &beyond + big(constant)).bits() <= 511;
+    match solved {
+        Ok(root) => assert_eq!(big(root), expected, "{context}"),
+        Err(_) => {
+            assert!(is_error(&solved, ErrorCode::InvariantOverflow), "{context}");
+            assert!(!discriminant_fits && !confirmable, "{context}: expected root {expected}");
         }
-        None => assert!(is_error(&solved, ErrorCode::InvariantOverflow)),
     }
 }
 
@@ -1368,13 +1373,14 @@ proptest! {
         let constant = wide_value(constant_bits, limbs.2);
         assert_quadratic_root(quadratic, linear, negative_linear, constant);
         // A confirmed estimate is the exact root; anything else falls back.
-        if let Some(expected) = reference_quadratic_root(quadratic, linear, negative_linear, constant) {
+        let (expected, discriminant_fits) = reference_quadratic_root(quadratic, linear, negative_linear, constant);
+        if discriminant_fits {
             let discriminant = mul_u512(&linear, &linear)
                 .unwrap()
                 .checked_add(mul_u512(&quadratic, &constant).unwrap() << 2)
                 .unwrap();
             if let Some(confirmed) =
-                confirmed_quadratic_root(&quadratic, &linear, negative_linear, &constant, &discriminant)
+                confirmed_quadratic_root(&quadratic, &linear, negative_linear, &constant, &discriminant, 0)
             {
                 prop_assert_eq!(big(confirmed), expected);
             } else {
@@ -1382,6 +1388,31 @@ proptest! {
                 prop_assert!(expected.bits() > 118, "unconfirmed root {expected}");
             }
         }
+    }
+
+    // Sqrt bounds at 1e18 give single-band quadratics whose discriminant
+    // needs more than 512 bits on deep curves. Each case puts the floor root
+    // at a chosen value; the solve must return it.
+    #[test]
+    fn quadratic_roots_beyond_a_512_bit_discriminant_are_exact(
+        quadratic_bits in 120_usize..=300,
+        root_bits in 1_usize..=118,
+        linear_bits in 0_usize..=380,
+        limbs in any::<([u64; 8], [u64; 8], [u64; 8])>(),
+        negative_linear in any::<bool>(),
+    ) {
+        let quadratic = wide_value(quadratic_bits, limbs.0);
+        let root = wide_value(root_bits, limbs.1);
+        let linear = wide_value(linear_bits, limbs.2);
+        let quadratic_term = mul_u512(&root, &root).and_then(|square| mul_u512(&quadratic, &square));
+        let linear_term = mul_u512(&linear, &root);
+        let constant = match (quadratic_term, linear_term) {
+            (Some(quadratic_term), Some(linear_term)) if negative_linear => quadratic_term.checked_sub(linear_term),
+            (Some(quadratic_term), Some(linear_term)) => quadratic_term.checked_add(linear_term),
+            _ => None,
+        };
+        prop_assume!(constant.is_some_and(|constant| !constant.is_zero() && constant.bits() <= 500));
+        assert_quadratic_root(quadratic, linear, negative_linear, constant.unwrap());
     }
 }
 
@@ -1425,6 +1456,50 @@ proptest! {
                 &mut solver, other_base, other_quote, center_price_e18, parameters,
             );
             prop_assert!(same(&kept, &fresh(other_base, other_quote, center_price_e18, parameters)));
+        }
+    }
+}
+
+/// With sqrt bounds at 1e18 the single-band quadratics carry the sqrt scale
+/// squared where the NAD form carried NAD², so deep curves need a
+/// discriminant above 512 bits; without the scaled estimate these
+/// reconstructions overflowed from a depth of 1e24 at a price of 1 and 1e12
+/// at 1e12. They reconstruct as deep as with a 1e9 coordinate, onto the
+/// curve they traded on.
+#[test]
+fn single_band_curves_reconstruct_beyond_a_512_bit_discriminant() {
+    let parameters = ConcentratedCurveParameters {
+        peak_amplification_nad: 20 * NAD,
+        core_half_width_bps: 100,
+        fade_width_bps: 0,
+    };
+    for (center, depth) in [
+        (PRICE_SCALE, 10_u128.pow(38)),
+        (100_000 * PRICE_SCALE, 10_u128.pow(36)),
+        (10_u128.pow(30), 10_u128.pow(32)),
+    ] {
+        let (cache, geometry) = prepare_concentrated_cache_and_geometry_at_depth(center, depth, parameters).unwrap();
+        let point = cache.center_point_with_geometry(center, geometry).unwrap();
+        for (direction, reserve) in [
+            (ConcentratedCurveDirection::BaseToQuote, point.base_reserve),
+            (ConcentratedCurveDirection::QuoteToBase, point.quote_reserve),
+        ] {
+            for share in [100, 2, 1] {
+                let forward = geometry.quote_exact_in(point, reserve / share, direction).unwrap();
+                let (rebuilt, _) = prepare_concentrated_cache_and_geometry_at_point(
+                    &mut None,
+                    forward.end.base_reserve,
+                    forward.end.quote_reserve,
+                    center,
+                    parameters,
+                )
+                .unwrap();
+                let total = rebuilt.tail_liquidity + rebuilt.concentrated_liquidity;
+                assert!(
+                    total.abs_diff(depth) <= depth / 1_000_000_000_000,
+                    "center {center} depth {depth} {direction:?} 1/{share}: rebuilt {total}"
+                );
+            }
         }
     }
 }

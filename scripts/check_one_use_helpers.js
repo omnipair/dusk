@@ -476,11 +476,11 @@ const acceptedOneUseHelpers = new Map([
     new Set(["concentrated_total_liquidity_root", "prepare_concentrated_cache_and_geometry_at_depth",
       // A nested branch's wide quadratic needs its own SBF frame: inlined into
       // the reconstruction loop it overflows the 4 KiB frame by 320 bytes.
-      // The confirmed root estimate and the exact Newton square root behind it
-      // are independent algorithms: the estimate may decline at any step with
+      // The exact Newton square root behind the confirmed root estimate is an
+      // independent algorithm: the estimate may decline at any step with
       // `None`, and the fallback alone owns the closed form's error codes.
       // Built by value in the reconstruction's frame, the solver overflows it.
-      "nested_total_liquidity_root", "confirmed_quadratic_root", "sqrt_floor_u512", "build_in"]),
+      "nested_total_liquidity_root", "sqrt_floor_u512", "build_in"]),
   ],
   [
     "programs/dusk/src/transitions/amm/fees.rs",

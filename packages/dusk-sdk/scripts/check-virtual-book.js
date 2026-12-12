@@ -388,17 +388,17 @@ test("asks use net base received and refuse fabricated positive extra depth", ()
 });
 function curve(concentrated = false) {
   // Liquidity is a market amount, counted at the twelve-decimal minimum;
-  // square-root prices stay at NAD; prices are at PRICE_SCALE (1e18).
-  const NAD = 1_000_000_000n,
+  // prices and square-root prices are both at PRICE_SCALE (1e18).
+  const SQRT_SCALE = 1_000_000_000_000_000_000n,
     UNIT = 1_000_000_000_000n,
     tail = 100n * UNIT;
   const layers = concentrated
     ? [
-        { liquidity: 450n * UNIT, lower: 950_000_000n, upper: 1_050_000_000n },
-        { liquidity: 450n * UNIT, lower: 800_000_000n, upper: 1_200_000_000n },
+        { liquidity: 450n * UNIT, lower: 950_000_000_000_000_000n, upper: 1_050_000_000_000_000_000n },
+        { liquidity: 450n * UNIT, lower: 800_000_000_000_000_000n, upper: 1_200_000_000_000_000_000n },
       ]
     : [];
-  const point = virtualCurvePoint(tail, layers, NAD);
+  const point = virtualCurvePoint(tail, layers, SQRT_SCALE);
   const snapshot = setup().snapshot;
   snapshot.account.baseSide.assetDecimals = 6;
   snapshot.account.quoteSide.assetDecimals = 9;
@@ -407,10 +407,10 @@ function curve(concentrated = false) {
     tailLiquidity: new BN(tail.toString()),
     concentratedLiquidity: new BN((concentrated ? 900n * UNIT : 0n).toString()),
     fadeWidthBps: concentrated ? 1500 : 0,
-    coreLowerSqrtPriceNad: new BN(950_000_000),
-    coreUpperSqrtPriceNad: new BN(1_050_000_000),
-    outerLowerSqrtPriceNad: new BN(800_000_000),
-    outerUpperSqrtPriceNad: new BN(1_200_000_000),
+    coreLowerSqrtPriceE18: new BN("950000000000000000"),
+    coreUpperSqrtPriceE18: new BN("1050000000000000000"),
+    outerLowerSqrtPriceE18: new BN("800000000000000000"),
+    outerUpperSqrtPriceE18: new BN("1200000000000000000"),
   };
   snapshot.preview = {
     amm: {
@@ -504,9 +504,10 @@ test("CPMM samples current reserves after accumulated rounding changes the cache
 test("a low-price CPMM matches its reserves within one square-root step", () => {
   // Mainnet market Bruf5jNidVgj6PffZjQFDj31qhNPs5fBT39kt6Thww7V (SELAT/SOL),
   // previewMarket simulation at slot 477629561, captured 2026-12-05, when the
-  // center was stored as 2 whole nad. At 1.94e-9 the square root is 44,062.04
-  // nad, so the anchor at 44,063 sits 22 ppm of quote above the reserves:
-  // past a 10 ppm tolerance around it alone.
+  // center was stored as 2 whole nad. At 1.94e-9 the square root was 44,062.04
+  // on a 1e9 coordinate, so the anchor at 44,063 sat 22 ppm of quote above the
+  // reserves: past a 10 ppm tolerance around it alone. On the 1e18 coordinate
+  // one step is under a billionth.
   const snapshot = curve();
   snapshot.account.baseSide.assetDecimals = 9;
   snapshot.account.quoteSide.assetDecimals = 9;
@@ -554,10 +555,10 @@ test("the native start price sets the mid, below one nad as well", () => {
 function traded(ratio) {
   const UNIT = 1_000_000_000_000n;
   const layers = [
-    { liquidity: 450n * UNIT, lower: 950_000_000n, upper: 1_050_000_000n },
-    { liquidity: 450n * UNIT, lower: 800_000_000n, upper: 1_200_000_000n },
+    { liquidity: 450n * UNIT, lower: 950_000_000_000_000_000n, upper: 1_050_000_000_000_000_000n },
+    { liquidity: 450n * UNIT, lower: 800_000_000_000_000_000n, upper: 1_200_000_000_000_000_000n },
   ];
-  const end = virtualCurvePoint(100n * UNIT, layers, BigInt(Math.round(Math.sqrt(ratio) * 1e9)));
+  const end = virtualCurvePoint(100n * UNIT, layers, BigInt(Math.round(Math.sqrt(ratio) * 1e18)));
   const snapshot = curve(true);
   snapshot.preview.amm.ordinaryBaseReserveNad = new BN(end.base.toString());
   snapshot.preview.amm.ordinaryQuoteReserveNad = new BN(end.quote.toString());

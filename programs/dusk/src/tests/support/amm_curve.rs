@@ -35,12 +35,12 @@ pub(crate) fn prepare_centered_concentrated_cache(
         ErrorCode::InvalidMarketConfig
     );
 
-    let sqrt_center_nad = crate::math::Price::sqrt(center_price_e18)?;
+    let sqrt_center_e18 = crate::math::Price::sqrt(center_price_e18);
     let (core_sqrt_width, outer_sqrt_width) = parameters.sqrt_widths_nad()?;
-    let core_lower_sqrt_price_nad = mul_div_u128(sqrt_center_nad, NAD as u128, core_sqrt_width)?;
-    let core_upper_sqrt_price_nad = mul_div_u128(sqrt_center_nad, core_sqrt_width, NAD as u128)?;
-    let outer_lower_sqrt_price_nad = mul_div_u128(sqrt_center_nad, NAD as u128, outer_sqrt_width)?;
-    let outer_upper_sqrt_price_nad = mul_div_u128(sqrt_center_nad, outer_sqrt_width, NAD as u128)?;
+    let core_lower_sqrt_price_e18 = mul_div_u128(sqrt_center_e18, NAD as u128, core_sqrt_width)?;
+    let core_upper_sqrt_price_e18 = mul_div_u128(sqrt_center_e18, core_sqrt_width, NAD as u128)?;
+    let outer_lower_sqrt_price_e18 = mul_div_u128(sqrt_center_e18, NAD as u128, outer_sqrt_width)?;
+    let outer_upper_sqrt_price_e18 = mul_div_u128(sqrt_center_e18, outer_sqrt_width, NAD as u128)?;
     let (_, concentrated_share) = parameters.liquidity_shares_nad()?;
     let core_share = if parameters.fade_width_bps == 0 {
         concentrated_share
@@ -70,11 +70,10 @@ pub(crate) fn prepare_centered_concentrated_cache(
         parameters,
         tail_liquidity,
         concentrated_liquidity,
-        core_lower_sqrt_price_nad,
-        core_upper_sqrt_price_nad,
-        outer_lower_sqrt_price_nad,
-        outer_upper_sqrt_price_nad,
-        sqrt_center_nad,
+        core_lower_sqrt_price_e18,
+        core_upper_sqrt_price_e18,
+        outer_lower_sqrt_price_e18,
+        outer_upper_sqrt_price_e18,
     )
     .map(|(cache, _)| cache)
 }
