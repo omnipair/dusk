@@ -11,7 +11,7 @@ collections with the same source attribution. Typed events and their
 `SwapOrigin`/`DebtSource` discriminants are exported from this package.
 
 TypeScript SDK for Dusk, the Omnipair V2 protocol architecture. This package
-targets Dusk market layout 23. Decode market accounts with the packaged IDL and check their version against the exported `MARKET_LAYOUT_VERSION`.
+targets Dusk market layout 24. Decode market accounts with the packaged IDL and check their version against the exported `MARKET_LAYOUT_VERSION`.
 
 ## Bounded oracle markets
 
@@ -33,7 +33,7 @@ account. First liquidity and subsequent price-sensitive operations authenticate
 a current report when λ is positive. An invalid initial policy rolls back market
 creation and the treasury creation charge.
 
-Guided creation has no independent opening price: omit `bootstrapPriceNad` or
+Guided creation has no independent opening price: omit `bootstrapPriceE18` or
 pass zero. The SDK and program reject a nonzero value when λ is positive.
 Add and remove liquidity first apply a due, funded recenter on concentrated
 markets, which costs about as much as a recentering swap (about 327k compute
@@ -231,9 +231,9 @@ Emergency internal settlement uses **symmetric EMA price and the depth EMA cappe
 at the live depth** (since 3.1.2, Nemesis LEND-01), with the market's
 concentration. Depth that leaves lowers the settlement at once; depth that
 arrives counts only as the EMA follows it. Both preview and settlement report
-`referencePriceNad` (debt per collateral at 1e9 scale) and `referenceDepthNad` (normalized
+`referencePriceE18` (debt per collateral at `PRICE_SCALE`) and `referenceDepthNad` (normalized
 curve depth, not TVL). `buildEmergency()` also returns these as bigint
-`reference.priceNad` / `reference.depthNad`. `swapOutput` is the debt value credited
+`reference.priceE18` / `reference.depthNad`. `swapOutput` is the debt value credited
 by this inventory settlement; it is not a live-spot execution quote. The pool
 receives real collateral and reduces the loan, with funded cash payouts and real
 hLP reconciliation. Normal flash routes, including `settlement: "duskAmm"`, retain
@@ -463,8 +463,8 @@ instruction through the same generic path as `dusk.write`:
 `orders.method(...)`, `orders.builder(...)`, `orders.instruction(...)`,
 `orders.transaction(...)` and `orders.rpc(...)`.
 
-For leverage TP/SL, set `triggerPriceNad` to the symmetric EMA threshold in
-whole debt tokens per collateral token, scaled by 1e9. Set `minOwnerPayout`
+For leverage TP/SL, set `triggerPriceE18` to the symmetric EMA threshold in
+whole debt tokens per collateral token, at `PRICE_SCALE`. Set `minOwnerPayout`
 to the minimum net credit in raw debt-token units after repayment and fees.
 The selected slice still fills on the live AMM. An owner-signed
 `updateLeverageOrder` can revise both limits.
@@ -481,7 +481,7 @@ const ix = await dusk.orders.instruction(
     minMarginAmount,
     executorBounty,
     multiplierBps: 30_000n,
-    limitPriceNad,
+    limitPriceE18,
     minCollateralOut,
     expiryUnixTimestamp,
   },
@@ -568,7 +568,7 @@ the actual action's wallet flows come from its simulated settlement events.
 `SwapExecuted` records the market immediately after a completed trade: the
 internal srLP supply and, per side, a `MarketSideSnapshot` with the spot price
 and price EMA exactly as `preview_market` reports them for the same state and
-slot, plus the swap-fee and interest growth indexes. `start_price_nad` is the
+slot, plus the swap-fee and interest growth indexes. `start_price_e18` is the
 Base price actually used to quote that trade, after any pending controller
 step. Swap events provide historical execution and post-swap observations;
 they are not a continuous live-price feed. For a prospective quote, use
@@ -988,8 +988,9 @@ changes take effect. Keep raw amounts as integers throughout transaction
 construction; token-program UI conversion uses floating-point arithmetic and
 must not be used as a lossless accounting round trip.
 
-Dusk prices and price limits use fixed mint-decimal units, with nine-decimal NAD
-precision, independently of UI multipliers. Convert UI prices at the client
+Dusk prices and price limits use fixed mint-decimal units at `PRICE_SCALE`
+(exported by the SDK and read from the IDL), independently of UI multipliers.
+Prices are u128: keep them in bigint or BN, never a JavaScript number. Convert UI prices at the client
 boundary as well: if raw-decimal price is quote per base, displayed price is
 `price * quote_display_multiplier / base_display_multiplier`. Interest-bearing
 mints have a time-dependent display factor. Existing orders keep their original
@@ -1189,7 +1190,7 @@ quote asset mint, base reserve vault, quote reserve vault]`. The program reads
 the first three; the leverage delegate recognizes all seven. Everything after
 the first three is read as hook or callback accounts, so a raw
 `delegatedCloseLeverage` must place only the three-account prefix before its
-callback accounts. Market layout 23 includes the forfeited hLP principal units, the forfeited srLP units on each reserve side and the five fractional price EMA fields. Use the regenerated IDL.
+callback accounts. Market layout 24 stores every price as a `u128` `*_e18` field at `PRICE_SCALE`, and includes the forfeited hLP principal units, the forfeited srLP units on each reserve side and the five fractional price EMA fields. Use the regenerated IDL.
 Older snapshots are incompatible.
 
 ### Vault-wide hLP flash recovery

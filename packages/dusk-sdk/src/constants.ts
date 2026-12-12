@@ -23,7 +23,8 @@ export const DUSK_PROGRAM_ID = new PublicKey(getProgramIdFromEnv(DEFAULT_PROGRAM
 
 export const PROGRAM_ID = DUSK_PROGRAM_ID;
 /** Fewest decimals a market counts token amounts in (curve depth, hLP NAV and
- * debt/collateral values). Prices, rates and ratios stay at nine decimals. */
+ * debt/collateral values). Rates and ratios stay at nine decimals; prices use
+ * `PRICE_SCALE`. */
 export const MIN_AMOUNT_DECIMALS = Number(
   IDL.constants.find(({ name }) => name === "MIN_AMOUNT_DECIMALS")!.value
 );
@@ -32,6 +33,13 @@ export const MIN_AMOUNT_DECIMALS = Number(
 export const MARKET_LAYOUT_VERSION = Number(
   IDL.constants.find(({ name }) => name === "MARKET_LAYOUT_VERSION")!.value
 );
+/** Fixed-point scale of every Dusk price (the `*_e18` fields and arguments):
+ * quote units per base unit, both at the market amount scale. Prices are u128
+ * and can exceed `Number.MAX_SAFE_INTEGER`; keep them in bigint or BN. Read
+ * from the program IDL, so a scale change needs no SDK edit. */
+export const PRICE_SCALE = BigInt(IDL.constants.find(({ name }) => name === "PRICE_SCALE")!.value);
+/** Decimal places of `PRICE_SCALE`. */
+export const PRICE_DECIMALS = Number(IDL.constants.find(({ name }) => name === "PRICE_DECIMALS")!.value);
 export const TOKEN_METADATA_PROGRAM_ID = new PublicKey(MPL_TOKEN_METADATA_PROGRAM_ID);
 
 /** Immutable Dusk operator and metadata limits. */

@@ -608,7 +608,7 @@ fee components and retained surcharge, and records the final live reserves
 after every inline state change. It also records the market immediately
 after the swap: the internal srLP supply and, for each side, the spot price and
 price EMA exactly as `preview_market` reports them for the same state and slot,
-plus the swap-fee and interest growth indexes. `start_price_nad` records the
+plus the swap-fee and interest growth indexes. `start_price_e18` records the
 Base price used to quote this execution after any pending controller step. The
 post-swap spot is not guaranteed to be a later trade's starting price; use
 `preview_swap` for a prospective executable quote. A concentrated curve's

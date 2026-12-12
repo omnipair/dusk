@@ -25,7 +25,7 @@ import {
 } from "../dist/index.js";
 const BN = Reflect.get(anchor, "BN") ?? Reflect.get(anchor, "default").BN;
 const fixture = JSON.parse(
-  readFileSync(new URL("./fixtures/virtual-book-batch-layout23.json", import.meta.url))
+  readFileSync(new URL("./fixtures/virtual-book-batch-layout24.json", import.meta.url))
 );
 // The derived fixture is already encoded with the current account/return schema.
 // Its original network capture remains a separate provenance artifact.
@@ -211,7 +211,7 @@ for (const kind of ["state", "epoch", "slot spread", "old slot", "start price"])
     if (kind === "epoch") second.epoch++;
     if (kind === "slot spread") second.slot += 9;
     if (kind === "old slot") second.slot--;
-    if (kind === "start price") second.quotes[0].preview.startPriceNad = new BN(1);
+    if (kind === "start price") second.quotes[0].preview.startPriceE18 = new BN(1);
     assert.throws(() => combineVirtualBookBatches(h.snapshot, 10, 1, [first, second]), /changed/);
   });
 test("combining decoded batches accepts identical clocks", () => {
@@ -304,19 +304,19 @@ test("combining refuses moved timestamps inside a launch fee or size window", ()
 test("combining bounds Clock-driven start price drift at one part per million", () => {
   const h = setup();
   const first = h.decode();
-  const start = BigInt(first.quotes[0].preview.startPriceNad.toString());
+  const start = BigInt(first.quotes[0].preview.startPriceE18.toString());
   const tolerance = start / 1_000_000n;
   assert.ok(tolerance > 0n);
   const later = laterClock(h, { slots: 2, seconds: 1 });
-  setQuotes(later, "startPriceNad", (start + tolerance).toString());
+  setQuotes(later, "startPriceE18", (start + tolerance).toString());
   assert.equal(combine(h, [first, later]).mid, Number(start) / 1e9);
-  setQuotes(later, "startPriceNad", (start + tolerance + 1n).toString());
+  setQuotes(later, "startPriceE18", (start + tolerance + 1n).toString());
   assert.throws(() => combine(h, [first, later]), /price changed/);
 });
 test("combining refuses a recentre between batches", () => {
   const h = setup();
   const later = laterClock(h, { slots: 1 });
-  setQuotes(later, "centerPriceNad", "1000000001");
+  setQuotes(later, "centerPriceE18", "1000000001");
   assert.throws(() => combine(h, [h.decode(), later]), /price changed/);
 });
 test("combining bounds volatility surcharge drift at one part per million", () => {
@@ -416,7 +416,7 @@ function curve(concentrated = false) {
     amm: {
       ordinaryBaseReserveNad: new BN(point.base.toString()),
       ordinaryQuoteReserveNad: new BN(point.quote.toString()),
-      centerPriceNad: new BN(1_000_000_000),
+      centerPriceE18: new BN(1_000_000_000),
     },
     base: { cashReserve: new BN(1_000_000_000) },
     quote: { cashReserve: new BN("1000000000000") },
@@ -512,7 +512,7 @@ test("a low-price CPMM matches its reserves within one square-root step", () => 
   snapshot.account.amm.concentratedCurveCache.tailLiquidity = new BN("9252228357177457");
   snapshot.preview.amm.ordinaryBaseReserveNad = new BN("209981845009287947000");
   snapshot.preview.amm.ordinaryQuoteReserveNad = new BN("407672068000");
-  snapshot.preview.amm.centerPriceNad = new BN(2);
+  snapshot.preview.amm.centerPriceE18 = new BN(2);
   snapshot.preview.base.cashReserve = new BN("196351395548269863");
   snapshot.preview.quote.cashReserve = new BN("397632308");
   const price = 407672068000 / 209981845009287947000;
@@ -540,12 +540,12 @@ test("a whole-nad start price below a million nad defers to the sampled mid it a
   // starts at 1, which drew the mid 48% low and every row near 95% impact.
   const h = setup(),
     batch = h.decode();
-  setQuotes(batch, "startPriceNad", "1");
+  setQuotes(batch, "startPriceE18", "1");
   assert.equal(combineVirtualBookBatches(h.snapshot, 10, 1.94e-9, [batch]).mid, 1.94e-9);
   // A sampled mid that disagrees by more than the rounding keeps the native price.
   assert.equal(combineVirtualBookBatches(h.snapshot, 10, 2.5e-9, [batch]).mid, 1e-9);
   // From a million nad the native start price is precise to one part per million.
-  setQuotes(batch, "startPriceNad", "1000000");
+  setQuotes(batch, "startPriceE18", "1000000");
   assert.equal(combineVirtualBookBatches(h.snapshot, 10, 1.0000005e-3, [batch]).mid, 1e-3);
 });
 
@@ -592,11 +592,11 @@ test("a price just inside a grid line folds the sliver into the next row", () =>
 });
 test("a centre move rebuilds every row on the new grid", () => {
   const snapshot = curve(true);
-  snapshot.preview.amm.centerPriceNad = new BN(1_000_500_000);
+  snapshot.preview.amm.centerPriceE18 = new BN(1_000_500_000);
   const book = projectDuskVirtualBookCurve(snapshot, 10);
   for (const [i, row] of book.bids.entries()) close(row.price, 1.0005 * 1.001 ** (-1 - i), 1e-9);
   for (const [i, row] of book.asks.entries()) close(row.price, 1.0005 * 1.001 ** i, 1e-9);
-  snapshot.preview.amm.centerPriceNad = new BN(0);
+  snapshot.preview.amm.centerPriceE18 = new BN(0);
   assert.throws(() => projectDuskVirtualBookCurve(snapshot, 10), /centre/);
 });
 
@@ -622,7 +622,7 @@ test("full curve sampling batches both directions and retains original observati
           amountOut: new BN(((amount * 997n) / 1000n).toString()),
           assetIn: fromBase ? { base: {} } : { quote: {} },
           assetOut: fromBase ? { quote: {} } : { base: {} },
-          startPriceNad: new BN(1_000_000_000),
+          startPriceE18: new BN(1_000_000_000),
         })
         .toString("base64");
     });

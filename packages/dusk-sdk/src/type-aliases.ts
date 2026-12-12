@@ -123,7 +123,6 @@ type DuskEventTypes = [
   TypeNamed<"leveragePositionUpdated">,
   TypeNamed<"leverageSwapReceipt">,
   TypeNamed<"liquidationAuctionCancelled">,
-  TypeNamed<"liquidationAuctionStarted">,
   TypeNamed<"liquidityAdded">,
   TypeNamed<"liquidityRemoved">,
   TypeNamed<"lpTransferred">,
@@ -211,7 +210,6 @@ export type HlpRebalanced = IdlTypes<DuskEventIdl>["hlpRebalanced"];
 export type HlpRetiredReceiptBurned = IdlTypes<DuskEventIdl>["hlpRetiredReceiptBurned"];
 export type OrphanedHlpClosed = IdlTypes<DuskEventIdl>["orphanedHlpClosed"];
 export type LiquidationAuctionCancelled = IdlTypes<DuskEventIdl>["liquidationAuctionCancelled"];
-export type LiquidationAuctionStarted = IdlTypes<DuskEventIdl>["liquidationAuctionStarted"];
 export type LiquidityAdded = IdlTypes<DuskEventIdl>["liquidityAdded"];
 export type LiquidityRemoved = IdlTypes<DuskEventIdl>["liquidityRemoved"];
 export type LpTransferred = IdlTypes<DuskEventIdl>["lpTransferred"];

@@ -234,7 +234,9 @@ test("leverage trigger prices normalize token decimals and retain checked arithm
   assert.throws(() => calculateLeverageCloseoutPrice(1, 0, 6, 6));
   assert.throws(() => calculateLeverageCloseoutPrice(1, 1, 0, 255), /u128/);
   assert.throws(() => calculateLeverageCloseoutPrice(1, 1, 255, 0), /u128/);
-  assert.throws(() => calculateLeverageCloseoutPrice(0xffffffffffffffffn, 1, 6, 6));
+  // Triggers and limits are u128, so a price past u64 is returned; the amounts stay u64.
+  assert.equal(calculateLeverageCloseoutPrice(0xffffffffffffffffn, 1, 6, 6), 0xffffffffffffffffn * 1_000_000_000n);
+  assert.throws(() => calculateLeverageCloseoutPrice(0x10000000000000000n, 1, 6, 6));
   assert.throws(() => calculateLeverageCloseoutPrice(1, 1, -1, 6));
 });
 

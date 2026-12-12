@@ -1,4 +1,5 @@
 import { marketAmountDecimals } from "../amounts.js";
+import { PRICE_SCALE } from "../constants.js";
 import type { DuskVirtualBookSnapshot } from "./market.js";
 
 export interface VirtualBookLevel {
@@ -137,7 +138,7 @@ export function projectDuskVirtualBookCurve(
   // Rows are bands of a fixed geometric price grid through the sticky
   // centre, centre * (1 + grouping)^k. A trade inside the top band only trims
   // that row: every deeper row keeps its boundaries until the centre moves.
-  const centre = Number(preview.amm.centerPriceNad.toString()) / 1e9;
+  const centre = Number(preview.amm.centerPriceE18.toString()) / Number(PRICE_SCALE);
   if (!(centre > 0) || !Number.isFinite(centre)) throw new Error("Invalid depth centre");
   const ratio = 1 + groupingBps / 10_000;
   const position = Math.log(mid / centre) / Math.log(ratio);

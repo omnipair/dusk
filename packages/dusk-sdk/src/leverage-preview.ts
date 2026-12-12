@@ -1,6 +1,7 @@
 import { utils, type Program } from "@coral-xyz/anchor";
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { address, type AddressLike } from "./address.js";
+import { PRICE_SCALE } from "./constants.js";
 import { leverageActionMetrics } from "./leverage-actions.js";
 import { getStoredLeverageMargins } from "./leverage-margins.js";
 import { assertCurrentMarketLayout } from "./market-layout.js";
@@ -75,11 +76,11 @@ export async function previewLeverageAction(program: Program<Dusk>, params: Prev
     const debtIsBase = position.debtAsset === 0;
     const heldSide = debtIsBase ? market.quoteSide : market.baseSide;
     const debtSide = debtIsBase ? market.baseSide : market.quoteSide;
-    const price = BigInt((debtIsBase ? market.risk.quotePriceEmaNad : market.risk.basePriceEmaNad).toString());
+    const price = BigInt((debtIsBase ? market.risk.quotePriceEmaE18 : market.risk.basePriceEmaE18).toString());
     const index = BigInt((debtIsBase ? market.debt.baseBorrowIndexNad : market.debt.quoteBorrowIndexNad).toString());
     const collateralAmount = BigInt(position.collateralAmount.toString());
     const collateralValue = collateralAmount * price * 10n ** BigInt(debtSide.assetDecimals)
-      / (1_000_000_000n * 10n ** BigInt(heldSide.assetDecimals));
+      / (PRICE_SCALE * 10n ** BigInt(heldSide.assetDecimals));
     metrics = leverageActionMetrics({ collateralAmount, collateralValue,
       debtAmount: BigInt(position.debtShares.toString()) * index / 1_000_000_000n });
   }

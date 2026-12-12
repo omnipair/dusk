@@ -34,7 +34,7 @@ import type { Coder } from "@coral-xyz/anchor";
 
 import { address, type AddressLike } from "./address.js";
 import { sha256 } from "./hash.js";
-import { integerBN, type IntegerLike } from "./parameters.js";
+import { integerU128BN, type IntegerLike } from "./parameters.js";
 
 /** Every LP mint a market needs, in the order `initialize_market` takes them. */
 export const MARKET_LP_MINT_KINDS = ["srlp", "baseHlp", "quoteHlp"] as const;
@@ -48,10 +48,11 @@ export const MARKET_PARAMS_HASH_DOMAIN = "dusk:market-params:v1";
  * The `params_hash` that `initialize_market` requires, and so the market
  * address: SHA-256 over the domain tag, the creator (the payer, who becomes
  * operator and initial liquidity authority), and the Borsh encoding of the
- * config, operator interest share, oracle policy, bootstrap price and launch
- * fee offset. LP metadata is cosmetic and not hashed. Binding the creator and
- * configuration stops anyone else from creating a market at the address a
- * creator prepared LP mints for.
+ * config, operator interest share, oracle policy, bootstrap price (a u128 at
+ * `PRICE_SCALE`, so 16 little-endian bytes) and launch fee offset. LP
+ * metadata is cosmetic and not hashed. Binding the creator and configuration
+ * stops anyone else from creating a market at the address a creator prepared
+ * LP mints for.
  *
  * `coder` is a Dusk program's coder (`program.coder`). `config` and `oracle`
  * take the same shape as the `initializeMarket` instruction arguments.
@@ -63,7 +64,7 @@ export async function marketParamsHash(
     config: unknown;
     operatorInterestShareBps: number;
     oracle: unknown | null;
-    bootstrapPriceNad: IntegerLike;
+    bootstrapPriceE18: IntegerLike;
     launchFeeProgressOffset: number;
   }
 ): Promise<Uint8Array> {
@@ -84,7 +85,7 @@ export async function marketParamsHash(
       coder.types.encode("marketConfig", params.config),
       u16(params.operatorInterestShareBps, "operatorInterestShareBps"),
       oracle,
-      integerBN(params.bootstrapPriceNad, "bootstrapPriceNad").toArrayLike(Buffer, "le", 8),
+      integerU128BN(params.bootstrapPriceE18, "bootstrapPriceE18").toArrayLike(Buffer, "le", 16),
       u16(params.launchFeeProgressOffset, "launchFeeProgressOffset"),
     ])
   );

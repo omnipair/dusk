@@ -137,7 +137,7 @@ test("actual-action preview reads one bank and reports net wallet flow from CPI 
   const [programId, marketKey, positionKey, owner, mint, otherMint] = Array.from({ length: 6 }, () => Keypair.generate().publicKey);
   const market = { version: MARKET_LAYOUT_VERSION,
     baseSide: { assetMint: otherMint, assetDecimals: 6 }, quoteSide: { assetMint: mint, assetDecimals: 6 },
-    risk: { basePriceEmaNad: 1_000_000_000n }, debt: { quoteBorrowIndexNad: 1_000_000_000n } };
+    risk: { basePriceEmaE18: 1_000_000_000n }, debt: { quoteBorrowIndexNad: 1_000_000_000n } };
   const position = { market: marketKey, debtAsset: 1, collateralAmount: 900n, debtShares: 600n,
     marginTerms: { referenceCollateral: 100_000n, admissionEquityCollateralNad: 0n,
       maintenanceBoundariesBps: [500, 1500], maintenanceRatesBps: [700, 1200, 1700], entryBufferBps: 300 } };

@@ -11825,19 +11825,6 @@ export type Dusk = {
       ]
     },
     {
-      "name": "liquidationAuctionStarted",
-      "discriminator": [
-        137,
-        151,
-        231,
-        92,
-        108,
-        13,
-        215,
-        59
-      ]
-    },
-    {
       "name": "liquidityAdded",
       "discriminator": [
         154,
@@ -13297,12 +13284,12 @@ export type Dusk = {
             "type": "i128"
           },
           {
-            "name": "centerPriceNad",
-            "type": "u64"
+            "name": "centerPriceE18",
+            "type": "u128"
           },
           {
-            "name": "priceEmaNad",
-            "type": "u64"
+            "name": "priceEmaE18",
+            "type": "u128"
           },
           {
             "name": "priceEmaFractionE18",
@@ -13312,15 +13299,15 @@ export type Dusk = {
             "type": "i32"
           },
           {
-            "name": "lastTradePriceNad",
+            "name": "lastTradePriceE18",
             "docs": [
               "Price printed by the last executed trade: the input to the AMM price EMA.",
               "It is historical by design; controller commits, ramp steps, loss rebases",
               "and bucket releases change the curve without a trade and leave it as is.",
               "Readers that need the current executable mark use the curve spot",
-              "(`PreviewSide::spot_price_nad`), not this field."
+              "(`PreviewSide::spot_price_e18`), not this field."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "lastObservationSlot",
@@ -13331,12 +13318,12 @@ export type Dusk = {
             "type": "u64"
           },
           {
-            "name": "launchReferencePriceNad",
+            "name": "launchReferencePriceE18",
             "docs": [
               "Immutable launch price reference bound by the first fully-backed",
               "liquidity seed. Zero is allowed only before that seed."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "launchFeeProgressOffset",
@@ -13723,8 +13710,8 @@ export type Dusk = {
             "type": "u16"
           },
           {
-            "name": "liquidationDebtPerCollateralPriceNad",
-            "type": "u64"
+            "name": "liquidationDebtPerCollateralPriceE18",
+            "type": "u128"
           },
           {
             "name": "reduceOnly",
@@ -14041,14 +14028,6 @@ export type Dusk = {
             "type": "i64"
           },
           {
-            "name": "auctionStartPriceNad",
-            "type": "u64"
-          },
-          {
-            "name": "auctionFloorPriceNad",
-            "type": "u64"
-          },
-          {
             "name": "bump",
             "type": "u8"
           }
@@ -14147,8 +14126,8 @@ export type Dusk = {
             "type": "u16"
           },
           {
-            "name": "liquidationDebtPerCollateralPriceNad",
-            "type": "u64"
+            "name": "liquidationDebtPerCollateralPriceE18",
+            "type": "u128"
           },
           {
             "name": "borrowAllowed",
@@ -15037,8 +15016,8 @@ export type Dusk = {
             "type": "u8"
           },
           {
-            "name": "centerPriceNad",
-            "type": "u64"
+            "name": "centerPriceE18",
+            "type": "u128"
           },
           {
             "name": "requiredNad",
@@ -15198,11 +15177,11 @@ export type Dusk = {
         "kind": "struct",
         "fields": [
           {
-            "name": "referencePriceNad",
+            "name": "referencePriceE18",
             "docs": [
-              "Symmetric collateral-price EMA (debt per collateral, NAD), not live spot."
+              "Symmetric collateral-price EMA (debt per collateral, at `PRICE_SCALE`), not live spot."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "referenceDepthNad",
@@ -16794,9 +16773,9 @@ export type Dusk = {
             "type": "u128"
           },
           {
-            "name": "cachedSettlementPriceNad",
+            "name": "cachedSettlementPriceE18",
             "docs": [
-              "Base quoted in quote NAD units for either target asset; zero means unset."
+              "Base price in quote at `PRICE_SCALE`, for either target asset; zero means unset."
             ],
             "type": "u128"
           },
@@ -17035,12 +17014,12 @@ export type Dusk = {
             }
           },
           {
-            "name": "bootstrapPriceNad",
+            "name": "bootstrapPriceE18",
             "docs": [
               "Optional final bootstrap price imported by a permissionless launch",
               "adapter. Zero binds the reference to the first fully-backed seed."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "launchFeeProgressOffset",
@@ -18128,48 +18107,6 @@ export type Dusk = {
       }
     },
     {
-      "name": "liquidationAuctionStarted",
-      "docs": [
-        "A liquidation auction opened on a borrow position."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "market",
-            "type": "pubkey"
-          },
-          {
-            "name": "position",
-            "type": "pubkey"
-          },
-          {
-            "name": "owner",
-            "type": "pubkey"
-          },
-          {
-            "name": "auctionDebtAsset",
-            "docs": [
-              "`0` for base debt and `1` for quote debt."
-            ],
-            "type": "u8"
-          },
-          {
-            "name": "auctionStartTime",
-            "type": "i64"
-          },
-          {
-            "name": "auctionStartPriceNad",
-            "type": "u64"
-          },
-          {
-            "name": "auctionFloorPriceNad",
-            "type": "u64"
-          }
-        ]
-      }
-    },
-    {
       "name": "liquidationHealth",
       "docs": [
         "Linear symmetric-EMA collateral value and actual indexed debt, both in debt",
@@ -18591,9 +18528,9 @@ export type Dusk = {
         "Internal curve quantities, risk depths, hLP NAV/exposure, and normalized",
         "debt/collateral values use `max(MIN_AMOUNT_DECIMALS, base_side.asset_decimals,",
         "quote_side.asset_decimals)` decimal places, twelve or more, including",
-        "quantity fields with the historical `_nad` suffix. Prices, rates, and",
-        "per-share ratios always retain nine-decimal NAD scaling. The quantity scale",
-        "is immutable per market."
+        "quantity fields with the historical `_nad` suffix. Prices (`*_e18`) are",
+        "`u128` at `PRICE_SCALE`; rates and per-share ratios retain nine-decimal",
+        "NAD scaling. The quantity scale is immutable per market."
       ],
       "type": {
         "kind": "struct",
@@ -18758,11 +18695,11 @@ export type Dusk = {
             }
           },
           {
-            "name": "lastMarginalObservationNad",
+            "name": "lastMarginalObservationE18",
             "docs": [
               "Latest trader-visible marginal price committed by a curve mutation."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "curveRevision",
@@ -19115,8 +19052,8 @@ export type Dusk = {
             "type": "pubkey"
           },
           {
-            "name": "launchReferencePriceNad",
-            "type": "u64"
+            "name": "launchReferencePriceE18",
+            "type": "u128"
           },
           {
             "name": "launchFeeProgressOffset",
@@ -19631,19 +19568,19 @@ export type Dusk = {
         "kind": "struct",
         "fields": [
           {
-            "name": "spotPriceNad",
+            "name": "spotPriceE18",
             "docs": [
               "Marginal price at this post-swap state. A later controller step or",
               "market update can change it before another trade is quoted."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
-            "name": "priceEmaNad",
+            "name": "priceEmaE18",
             "docs": [
               "Symmetric risk EMA of the spot price."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "swapFeeGrowthIndexQ64",
@@ -19705,12 +19642,12 @@ export type Dusk = {
             }
           },
           {
-            "name": "limitPriceNad",
+            "name": "limitPriceE18",
             "docs": [
-              "All-in average execution limit in Quote-per-Base NAD. Zero disables the",
+              "All-in average execution limit in Quote per Base at `PRICE_SCALE`. Zero disables the",
               "limit. Long Base requires price <= limit; long Quote requires >= limit."
             ],
-            "type": "u64"
+            "type": "u128"
           }
         ]
       }
@@ -20116,12 +20053,12 @@ export type Dusk = {
         "kind": "struct",
         "fields": [
           {
-            "name": "priceNad",
-            "type": "u64"
+            "name": "priceE18",
+            "type": "u128"
           },
           {
-            "name": "confidenceNad",
-            "type": "u64"
+            "name": "confidenceE18",
+            "type": "u128"
           },
           {
             "name": "publishTime",
@@ -20416,8 +20353,8 @@ export type Dusk = {
             "type": "u16"
           },
           {
-            "name": "liquidationReferencePriceNad",
-            "type": "u64"
+            "name": "liquidationReferencePriceE18",
+            "type": "u128"
           },
           {
             "name": "liquidationHealthBps",
@@ -20492,21 +20429,12 @@ export type Dusk = {
             "type": "u64"
           },
           {
-            "name": "centerPriceNad",
-            "type": "u64"
+            "name": "centerPriceE18",
+            "type": "u128"
           },
           {
-            "name": "priceEmaNad",
-            "type": "u64"
-          },
-          {
-            "name": "lastTradePriceNad",
-            "docs": [
-              "Historical last-trade print (the price EMA's input), not a current",
-              "mark; nontrade curve changes leave it unchanged. Use the sides'",
-              "`spot_price_nad` for the executable price."
-            ],
-            "type": "u64"
+            "name": "priceEmaE18",
+            "type": "u128"
           },
           {
             "name": "lastObservationSlot",
@@ -20585,12 +20513,12 @@ export type Dusk = {
             "type": "u16"
           },
           {
-            "name": "lowerRangePriceNad",
-            "type": "u64"
+            "name": "lowerRangePriceE18",
+            "type": "u128"
           },
           {
-            "name": "upperRangePriceNad",
-            "type": "u64"
+            "name": "upperRangePriceE18",
+            "type": "u128"
           },
           {
             "name": "concentratedCurveBranch",
@@ -20829,16 +20757,16 @@ export type Dusk = {
             "type": "u128"
           },
           {
-            "name": "spotPriceNad",
-            "type": "u64"
+            "name": "spotPriceE18",
+            "type": "u128"
           },
           {
-            "name": "priceEmaNad",
-            "type": "u64"
+            "name": "priceEmaE18",
+            "type": "u128"
           },
           {
-            "name": "directionalPriceEmaNad",
-            "type": "u64"
+            "name": "directionalPriceEmaE18",
+            "type": "u128"
           },
           {
             "name": "conservativeDepthNad",
@@ -21885,25 +21813,25 @@ export type Dusk = {
         "kind": "struct",
         "fields": [
           {
-            "name": "basePriceEmaNad",
-            "type": "u64"
+            "name": "basePriceEmaE18",
+            "type": "u128"
           },
           {
-            "name": "quotePriceEmaNad",
-            "type": "u64"
+            "name": "quotePriceEmaE18",
+            "type": "u128"
           },
           {
-            "name": "directionalBasePriceEmaNad",
-            "type": "u64"
+            "name": "directionalBasePriceEmaE18",
+            "type": "u128"
           },
           {
-            "name": "directionalQuotePriceEmaNad",
-            "type": "u64"
+            "name": "directionalQuotePriceEmaE18",
+            "type": "u128"
           },
           {
             "name": "basePriceEmaFractionE18",
             "docs": [
-              "Signed e18 remainders relative to the four rounded NAD price EMAs."
+              "Signed remainders (at NAD per price unit) of the four rounded price EMAs."
             ],
             "type": "i32"
           },
@@ -21920,12 +21848,12 @@ export type Dusk = {
             "type": "i32"
           },
           {
-            "name": "cachedSpotBasePriceNad",
-            "type": "u64"
+            "name": "cachedSpotBasePriceE18",
+            "type": "u128"
           },
           {
-            "name": "cachedSpotQuotePriceNad",
-            "type": "u64"
+            "name": "cachedSpotQuotePriceE18",
+            "type": "u128"
           },
           {
             "name": "observedCurveDepthNad",
@@ -22327,11 +22255,11 @@ export type Dusk = {
             "type": "u64"
           },
           {
-            "name": "startPriceNad",
+            "name": "startPriceE18",
             "docs": [
               "Base price used to quote this execution, after any deferred controller step."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "base",
@@ -22534,31 +22462,31 @@ export type Dusk = {
             "type": "u64"
           },
           {
-            "name": "startPriceNad",
-            "type": "u64"
+            "name": "startPriceE18",
+            "type": "u128"
           },
           {
-            "name": "tradeEndPriceNad",
+            "name": "tradeEndPriceE18",
             "docs": [
               "Invariant-preserving executable trade endpoint."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
-            "name": "reserveEndPriceNad",
+            "name": "reserveEndPriceE18",
             "docs": [
               "Final executable marginal price. A protected retained surcharge is",
               "non-quoteable, so it does not change this value."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
-            "name": "centerPriceNad",
-            "type": "u64"
+            "name": "centerPriceE18",
+            "type": "u128"
           },
           {
-            "name": "priceEmaNad",
-            "type": "u64"
+            "name": "priceEmaE18",
+            "type": "u128"
           },
           {
             "name": "decayedVolatilityNad",
@@ -22605,16 +22533,16 @@ export type Dusk = {
             "type": "u128"
           },
           {
-            "name": "lowerRangePriceNad",
+            "name": "lowerRangePriceE18",
             "docs": [
               "Concentrated range metadata. Zeroes mean the curve has no concentrated",
               "ranges: a CPMM curve, or an AMM that is not yet initialized."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
-            "name": "upperRangePriceNad",
-            "type": "u64"
+            "name": "upperRangePriceE18",
+            "type": "u128"
           },
           {
             "name": "concentratedCurveBranch",
@@ -22633,8 +22561,8 @@ export type Dusk = {
             "type": "u128"
           },
           {
-            "name": "finalSpotPriceNad",
-            "type": "u64"
+            "name": "finalSpotPriceE18",
+            "type": "u128"
           },
           {
             "name": "baseHlpQuoteDebtDelta",
@@ -23580,10 +23508,11 @@ export type Dusk = {
         "Interest is credited at accrual through a per-asset interest ledger and",
         "per-lane growth indexes. Price EMAs carry signed e18 fractions between updates.",
         "Directly burned srLP is tracked as forfeited supply on each reserve side,",
-        "and junior carries the value of rounded-up loss burns."
+        "and junior carries the value of rounded-up loss burns. Every stored price,",
+        "the oracle observation included, is a `u128` at `PRICE_SCALE`."
       ],
       "type": "u8",
-      "value": "23"
+      "value": "24"
     },
     {
       "name": "marketParamsHashDomain",
@@ -23663,7 +23592,7 @@ export type Dusk = {
         "decimals beyond NAD give each atom of a nine-decimal token 1,000 internal",
         "units, so payouts, which floor to whole atoms, absorb the few units of",
         "rounding that rebuilding a concentrated curve from reserves can leave.",
-        "Prices, rates and ratios remain NAD."
+        "Rates and ratios remain NAD; prices use `PRICE_SCALE`."
       ],
       "type": "u8",
       "value": "12"
@@ -23735,6 +23664,23 @@ export type Dusk = {
       "name": "parameterExecutionMaxUtilizationBps",
       "type": "u64",
       "value": "8000"
+    },
+    {
+      "name": "priceDecimals",
+      "type": "u8",
+      "value": "9"
+    },
+    {
+      "name": "priceScale",
+      "docs": [
+        "Fixed-point scale of every price: quote units per base unit, both at the",
+        "market amount scale. Prices are `u128` and named `*_e18` for the scale",
+        "they are moving to: the scale is still NAD, and a later change raises it",
+        "to 1e18. Every price conversion (`math::price`) reads it from here.",
+        "Rates, ratios and weights stay NAD."
+      ],
+      "type": "u128",
+      "value": "1000000000"
     },
     {
       "name": "referralAccrualSeedPrefix",

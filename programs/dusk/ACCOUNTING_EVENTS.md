@@ -181,7 +181,7 @@ Every `SwapExecuted` records the market immediately after that execution.
 `srlp_supply` is the internal srLP share supply. `base` and `quote` each report
 the side's spot price and symmetric price EMA, quoting that side's asset in the
 opposite asset exactly as `preview_market` reports them for the same state and
-slot, plus its swap-fee and interest growth indexes. `start_price_nad` is the
+slot, plus its swap-fee and interest growth indexes. `start_price_e18` is the
 Base price used to quote this execution, after any deferred center adjustment.
 A concentrated curve's price is not a function of reserves alone, so both
 prices come from the program. `MarketCreated` carries both assets' mints and
@@ -193,7 +193,7 @@ markets authenticate a current report when the first liquidity is added.
 These are observations at completed swaps, not a continuous market-price feed.
 The post-swap spot is not a promise about a future trade's starting price:
 interest, parameter changes, or a controller step applied before that trade can
-change it. Use the later trade's `start_price_nad` for historical execution
+change it. Use the later trade's `start_price_e18` for historical execution
 pricing. For a live executable quote at a specified input and slot, call
 `preview_swap`; the most recent event alone cannot quote a future trade.
 
