@@ -380,7 +380,7 @@ fn run(scenario: Scenario) -> Outcome {
         }
         // Follow the same exogenous price target in both directions with real
         // countertrades. This supplies arbitrage capital after liquidation too.
-        let result = if price(&market, asset) >= target {
+        let result = if price(&market, asset) >= u128::from(target) {
             stress_to(&mut market, asset, target, slot)
         } else {
             stress_to(

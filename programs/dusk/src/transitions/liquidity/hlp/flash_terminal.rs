@@ -121,7 +121,7 @@ impl Market {
         v.flash_collateral_debit = 0;
         v.residual_exposure = 0;
         v.last_nav_nad = 0;
-        v.cached_settlement_price_nad = 0;
+        v.cached_settlement_price_e18 = 0;
         v.funding_apr_ema_nad = 0;
         v.funding_apr_ema_last_slot = 0;
         v.terminal_settled = true;

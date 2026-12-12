@@ -35,8 +35,8 @@ fn funding_market_with_shape(vaults: u8, above: bool, shape: ConcentratedCurvePa
         let amount = low + (high - low) / 2;
         let mut candidate = market.clone();
         swap(&mut candidate, asset, amount, 2).unwrap();
-        let price = candidate.current_concentrated_spot_price_nad().unwrap().unwrap();
-        if if above { price >= target } else { price <= target } {
+        let price = candidate.current_concentrated_spot_price_e18().unwrap().unwrap();
+        if if above { price >= u128::from(target) } else { price <= u128::from(target) } {
             high = amount;
         } else {
             low = amount + 1;
@@ -77,7 +77,7 @@ fn idle_hlp_funding_outside_band_preserves_pricing_inventory() {
                     let mut market = funding_market_with_shape(vaults, above, shape);
                     let point = market.ordinary_curve_point_nad().unwrap();
                     let cache = market.amm.concentrated_curve_cache;
-                    let price = market.current_concentrated_spot_price_nad().unwrap();
+                    let price = market.current_concentrated_spot_price_e18().unwrap();
                     let reserves = market.curve_reserves_nad().unwrap();
                     let cash = (
                         market.base_side.reserves.cash_reserve,
@@ -102,8 +102,8 @@ fn idle_hlp_funding_outside_band_preserves_pricing_inventory() {
                     );
                     market.update_at_slot(slot).unwrap();
                     assert_eq!(market.amm.concentrated_curve_cache, cache);
-                    assert_eq!(market.current_concentrated_spot_price_nad().unwrap(), price);
-                    assert_eq!(market.risk.cached_spot_base_price_nad, price.unwrap());
+                    assert_eq!(market.current_concentrated_spot_price_e18().unwrap(), price);
+                    assert_eq!(market.risk.cached_spot_base_price_e18, price.unwrap());
                     market.assert_market_invariants().unwrap();
                 }
             }
@@ -118,7 +118,7 @@ fn both_hlp_vaults_settle_idle_funding_once_without_losing_nav_or_hedges() {
         for asset_in in [MarketAsset::Base, MarketAsset::Quote] {
             let mut market = funding_tail_market(3, above);
             let prices = current_hlp_curve_prices(&market).unwrap();
-            let price = market.current_concentrated_spot_price_nad().unwrap().unwrap() as u128;
+            let price = market.current_concentrated_spot_price_e18().unwrap().unwrap() as u128;
             let before_accrual = current_hlp_signed_navs_with_prices(&market, prices).unwrap();
             let slot = 2 + crate::constants::MS_PER_DAY / crate::constants::TARGET_MS_PER_SLOT;
             market.update_at_slot(slot).unwrap();
@@ -152,7 +152,7 @@ fn both_hlp_vaults_settle_idle_funding_once_without_losing_nav_or_hedges() {
             .unwrap();
             let state = before.integrated_curve_state_nad().unwrap();
             let quote = prepared.quote;
-            assert_eq!(quote.start_price_nad, before.risk.cached_spot_base_price_nad);
+            assert_eq!(quote.start_price_e18, before.risk.cached_spot_base_price_e18);
             let receipt = prepared
                 .finalize_state(&mut market, slot, 0, ProtocolAuctionSplit::default())
                 .unwrap();
@@ -211,11 +211,11 @@ fn both_hlp_vaults_settle_idle_funding_once_without_losing_nav_or_hedges() {
             market.assert_market_invariants().unwrap();
             assert!(
                 market
-                    .current_concentrated_spot_price_nad()
+                    .current_concentrated_spot_price_e18()
                     .unwrap()
                     .unwrap()
-                    .abs_diff(quote.reserve_end_price_nad)
-                    <= quote.reserve_end_price_nad.div_ceil(NAD)
+                    .abs_diff(quote.reserve_end_price_e18)
+                    <= quote.reserve_end_price_e18.div_ceil(u128::from(NAD))
             );
             let mut next = SwapRequest {
                 current_slot: slot,
@@ -230,9 +230,9 @@ fn both_hlp_vaults_settle_idle_funding_once_without_losing_nav_or_hedges() {
             // price units. Bound the discrepancy to one part per billion.
             assert!(
                 next.quote
-                    .start_price_nad
-                    .abs_diff(market.risk.cached_spot_base_price_nad)
-                    <= market.risk.cached_spot_base_price_nad.div_ceil(NAD)
+                    .start_price_e18
+                    .abs_diff(market.risk.cached_spot_base_price_e18)
+                    <= market.risk.cached_spot_base_price_e18.div_ceil(u128::from(NAD))
             );
             let second = next
                 .finalize_state(&mut market, slot, 0, ProtocolAuctionSplit::default())
@@ -254,7 +254,7 @@ fn funding_payment_alone_preserves_the_price_within_inventory() {
             let slot = 2 + crate::constants::MS_PER_DAY / crate::constants::TARGET_MS_PER_SLOT;
             market.update_at_slot(slot).unwrap();
             let point = market.ordinary_curve_point_nad().unwrap();
-            let price = market.current_concentrated_spot_price_nad().unwrap();
+            let price = market.current_concentrated_spot_price_e18().unwrap();
             let cache = market.amm.concentrated_curve_cache;
             let state = market.integrated_curve_state_nad().unwrap();
             assert_eq!(
@@ -287,11 +287,11 @@ fn funding_payment_alone_preserves_the_price_within_inventory() {
             let _ = cache;
             // The payment instruction rebuilds the curve through the point.
             market.finalize_amm_transition_and_observe_risk(slot).unwrap();
-            let after = market.current_concentrated_spot_price_nad().unwrap().unwrap();
+            let after = market.current_concentrated_spot_price_e18().unwrap().unwrap();
             let before = price.unwrap();
             assert!(after.abs_diff(before) <= before / 1_000_000_000 + 2, "vaults={vaults} above={above}: {before} -> {after}");
             market.update_at_slot(slot).unwrap();
-            assert!(market.risk.cached_spot_base_price_nad.abs_diff(before) <= before / 1_000_000_000 + 2);
+            assert!(market.risk.cached_spot_base_price_e18.abs_diff(before) <= before / 1_000_000_000 + 2);
             market.assert_market_invariants().unwrap();
         }
     }
@@ -305,7 +305,7 @@ fn funding_payment_on_partial_and_full_hlp_exit_keeps_pricing_principal() {
             let slot = 2 + crate::constants::MS_PER_DAY / crate::constants::TARGET_MS_PER_SLOT;
             market.update_at_slot(slot).unwrap();
             let point = market.ordinary_curve_point_nad().unwrap();
-            let price = market.current_concentrated_spot_price_nad().unwrap();
+            let price = market.current_concentrated_spot_price_e18().unwrap();
             let supply = if target == MarketAsset::Base {
                 market.base_hlp_vault.hlp_supply
             } else {
@@ -319,7 +319,7 @@ fn funding_payment_on_partial_and_full_hlp_exit_keeps_pricing_principal() {
                 assert!(priced.base_reserve <= point.base_reserve && priced.quote_reserve <= point.quote_reserve);
                 assert!(priced.base_reserve <= inventory.base_reserve && priced.quote_reserve <= inventory.quote_reserve);
                 market.finalize_amm_transition_and_observe_risk(slot).unwrap();
-                let after = market.current_concentrated_spot_price_nad().unwrap().unwrap();
+                let after = market.current_concentrated_spot_price_e18().unwrap().unwrap();
                 let before = price.unwrap();
                 assert!(after.abs_diff(before) <= before / 1_000_000_000 + 2, "{before} -> {after}");
                 market.assert_market_invariants().unwrap();
@@ -492,7 +492,7 @@ fn concentration_ramps_complete_off_center_with_both_hlp_vaults() {
         }
         let amount = reserve_raw(&market, asset_in) / 1_000;
         swap(&mut market, asset_in, amount, 2).unwrap();
-        let center = market.amm.center_price_nad;
+        let center = market.amm.center_price_e18;
         let target = ConcentratedCurveParameters {
             peak_amplification_nad: 200 * NAD,
             core_half_width_bps: 25,
@@ -519,7 +519,7 @@ fn concentration_ramps_complete_off_center_with_both_hlp_vaults() {
                 market.advance_concentration_ramp(slot).unwrap(),
                 "asset={asset_in:?} slot={slot}"
             );
-            assert_eq!(market.amm.center_price_nad, center);
+            assert_eq!(market.amm.center_price_e18, center);
             assert_eq!(
                 market.base_side.reserves.try_to_vec().unwrap(),
                 before.base_side.reserves.try_to_vec().unwrap()
@@ -656,7 +656,7 @@ fn cash_constrained_both_hlp_vaults_pay_funding_and_keep_nav() {
             );
         }
         let after = current_hlp_signed_navs_with_prices(&market, prices).unwrap();
-        let price = before.current_concentrated_spot_price_nad().unwrap().unwrap() as u128;
+        let price = before.current_concentrated_spot_price_e18().unwrap().unwrap() as u128;
         let base_bound =
             4 * (atom_nad(&market, MarketAsset::Base) + atom_nad(&market, MarketAsset::Quote) * NAD as u128 / price);
         let quote_bound =
@@ -698,7 +698,7 @@ fn retained_surcharge_entry_pricing_holds_with_paid_funding_offsets() {
             let bucket = market.curve_reserve(asset).unwrap() / 100;
             market.credit_protected_recenter_reserve(asset, bucket).unwrap();
         }
-        let price = u128::from(market.current_concentrated_spot_price_nad().unwrap().unwrap());
+        let price = u128::from(market.current_concentrated_spot_price_e18().unwrap().unwrap());
         let value = |market: &Market, base: u64, quote: u64| {
             market.normalize_amount(u128::from(base), market.base_side.asset_decimals).unwrap() * price / NAD as u128
                 + market.normalize_amount(u128::from(quote), market.quote_side.asset_decimals).unwrap()
@@ -761,7 +761,7 @@ fn sell_base_until_exhausted(market: &mut Market, slot: u64) -> f64 {
             chunk /= 2;
         }
     }
-    market.current_concentrated_spot_price_nad().unwrap().unwrap() as f64 / market.amm.center_price_nad as f64
+    market.current_concentrated_spot_price_e18().unwrap().unwrap() as f64 / market.amm.center_price_e18 as f64
 }
 
 /// Paid hLP funding is a real reserve change. The curve never prices quote
@@ -787,11 +787,11 @@ fn paid_funding_never_sets_a_sell_floor() {
             for _ in 0..days {
                 slot += slots_per_day;
                 market.update_at_slot(slot).unwrap();
-                let before = market.current_concentrated_spot_price_nad().unwrap().unwrap();
+                let before = market.current_concentrated_spot_price_e18().unwrap().unwrap();
                 let (_, paid, _) = swap_booking_funding(&mut market, MarketAsset::Quote, 1_000, slot).unwrap();
                 paid_total += paid;
                 // The cached curve always matches actual reserves.
-                let after = market.current_concentrated_spot_price_nad().unwrap().unwrap();
+                let after = market.current_concentrated_spot_price_e18().unwrap().unwrap();
                 assert!(after.abs_diff(before) <= before / 100, "{label} days={days}: {before} -> {after}");
                 market.assert_market_invariants().unwrap();
             }
@@ -861,7 +861,7 @@ fn loss_rebase_bounds_only_an_unpriceable_funding_remainder() {
     assert!(priced.base_reserve >= inventory.base_reserve / 2);
 }
 
-fn bind_oracle_curve(market: &mut Market, lambda: u16, reference: u64) {
+fn bind_oracle_curve(market: &mut Market, lambda: u16, reference: u128) {
     market.oracle.policy = crate::state::OraclePolicy {
         lambda_bps: lambda,
         adjustment_cap_nad: 2 * NAD,
@@ -869,7 +869,7 @@ fn bind_oracle_curve(market: &mut Market, lambda: u16, reference: u64) {
     };
     market.oracle.runtime = crate::state::RuntimePricing::bind(
         market.oracle.policy,
-        crate::state::OracleObservation { price_nad: reference, ..crate::state::OracleObservation::default() },
+        crate::state::OracleObservation { price_e18: reference, ..crate::state::OracleObservation::default() },
     );
     market.checkpoint_oracle_risk_depth().unwrap();
 }
@@ -895,7 +895,7 @@ fn oracle_swap_paying_funding_matches_a_prepaid_market() {
                 let mut market = seeded_market(PAIRS[1], 1_000_000.0, shape).unwrap();
                 let deposit = reserve_raw(&market, MarketAsset::Base) / 20;
                 market.deposit_single_sided(MarketAsset::Base, deposit, 1).unwrap();
-                let spot = market.current_concentrated_spot_price_nad().unwrap().unwrap();
+                let spot = market.current_concentrated_spot_price_e18().unwrap().unwrap();
                 bind_oracle_curve(&mut market, lambda, spot);
                 let slot = 2 + days * slots_per_day;
                 market.update_at_slot(slot).unwrap();
@@ -941,10 +941,10 @@ fn zero_loss_checkpoint_never_moves_spot_through_the_funding_remainder() {
         let inventory = market.ordinary_inventory_point_nad().unwrap();
         let priced = market.ordinary_curve_point_nad().unwrap();
         largest = largest.max((inventory.base_reserve - priced.base_reserve) as f64 / inventory.base_reserve as f64);
-        let before = market.current_concentrated_spot_price_nad().unwrap().unwrap();
+        let before = market.current_concentrated_spot_price_e18().unwrap().unwrap();
         let inventory = market.ordinary_inventory_point_nad().unwrap();
         market.finalize_amm_socialized_loss_and_observe_risk(slot, inventory).unwrap();
-        let after = market.current_concentrated_spot_price_nad().unwrap().unwrap();
+        let after = market.current_concentrated_spot_price_e18().unwrap().unwrap();
         assert!(after.abs_diff(before) <= before / 1_000_000_000 + 2, "push={push}: {before} -> {after}");
     }
     // The scenario does reach a remainder above half the base inventory.

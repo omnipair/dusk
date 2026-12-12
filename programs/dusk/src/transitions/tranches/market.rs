@@ -1,9 +1,9 @@
 use crate::{
-    constants::{BPS_DENOMINATOR, NAD},
+    constants::BPS_DENOMINATOR,
     errors::ErrorCode,
     math::{
         borrow_controller::{coverage_signal_nad, RiskRateInput},
-        mul_div_u128,
+        mul_div_u128, Price, Rounding,
     },
     state::{Market, MarketAsset},
     transitions::lending::total_cash_backed_borrowed,
@@ -135,12 +135,17 @@ impl Market {
         );
         if !self.curve_wiped() {
             let spot = self
-                .current_concentrated_spot_price_nad()?
+                .current_concentrated_spot_price_e18()?
                 .ok_or(ErrorCode::BrokenInvariant)?;
-            let ema = self.current_risk()?.base_price_ema_nad;
+            let ema = self.current_risk()?.base_price_ema_e18;
+            // `|spot - ema| * 10_000 <= ema * bps`, exact without a wide product.
             require!(
-                u128::from(spot.abs_diff(ema)) * u128::from(BPS_DENOMINATOR)
-                    <= u128::from(ema) * u128::from(self.config.settlement_divergence_bps),
+                spot.abs_diff(ema)
+                    <= mul_div_u128(
+                        ema,
+                        u128::from(self.config.settlement_divergence_bps),
+                        u128::from(BPS_DENOMINATOR)
+                    )?,
                 ErrorCode::InvalidSettlementPrice
             );
         }
@@ -213,15 +218,15 @@ impl Market {
         // EMA follows the operator's controller half-life (up to 12 hours),
         // so valuing a loss at it during a sharp move let senior carry part of
         // a loss junior could cover (Nemesis R3-REV-01).
-        let mark = if self.risk.base_price_ema_nad > 0 {
-            self.risk.base_price_ema_nad
-        } else if self.amm.price_ema_nad > 0 {
-            self.amm.price_ema_nad
+        let mark = if self.risk.base_price_ema_e18 > 0 {
+            self.risk.base_price_ema_e18
+        } else if self.amm.price_ema_e18 > 0 {
+            self.amm.price_ema_e18
         } else {
-            self.amm.launch_reference_price_nad
+            self.amm.launch_reference_price_e18
         };
         let value = if asset == MarketAsset::Base {
-            mul_div_u128(normalized, mark as u128, NAD as u128)?
+            Price::value_at(normalized, mark, Rounding::Down)?
         } else {
             normalized
         };
@@ -253,20 +258,20 @@ impl Market {
     /// at the center EMA mark. Credited interest belongs to holders and is
     /// excluded.
     pub fn funded_reserve_value(&self) -> Result<u128> {
-        let mark = if self.amm.price_ema_nad > 0 {
-            self.amm.price_ema_nad
+        let mark = if self.amm.price_ema_e18 > 0 {
+            self.amm.price_ema_e18
         } else {
-            self.risk.base_price_ema_nad
+            self.risk.base_price_ema_e18
         };
         let mark = if mark == 0 {
-            self.amm.launch_reference_price_nad
+            self.amm.launch_reference_price_e18
         } else {
             mark
         };
         self.funded_reserve_value_at(mark)
     }
 
-    fn funded_reserve_value_at(&self, mark: u64) -> Result<u128> {
+    fn funded_reserve_value_at(&self, mark: u128) -> Result<u128> {
         require!(mark > 0, ErrorCode::InvalidSettlementPrice);
         let mut values = [0_u128; 2];
         for asset in [MarketAsset::Base, MarketAsset::Quote] {
@@ -274,7 +279,7 @@ impl Market {
             values[asset.code() as usize] =
                 self.normalize_amount(u128::from(side.curve_reserve()?), side.asset_decimals)?;
         }
-        mul_div_u128(values[0], mark as u128, NAD as u128)?
+        Price::value_at(values[0], mark, Rounding::Down)?
             .checked_add(values[1])
             .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
     }
@@ -298,20 +303,20 @@ impl Market {
         if debts == [0, 0] {
             return Ok(inputs);
         }
-        let mark = if self.amm.price_ema_nad > 0 {
-            self.amm.price_ema_nad
+        let mark = if self.amm.price_ema_e18 > 0 {
+            self.amm.price_ema_e18
         } else {
-            self.risk.base_price_ema_nad
+            self.risk.base_price_ema_e18
         };
         let mark = if mark == 0 {
-            self.amm.launch_reference_price_nad
+            self.amm.launch_reference_price_e18
         } else {
             mark
         };
         require!(mark > 0, ErrorCode::InvalidSettlementPrice);
         let base_debt = self.normalize_amount(debts[0], self.base_side.asset_decimals)?;
         let quote_debt = self.normalize_amount(debts[1], self.quote_side.asset_decimals)?;
-        let total_debt_value = mul_div_u128(base_debt, mark as u128, NAD as u128)?
+        let total_debt_value = Price::value_at(base_debt, mark, Rounding::Down)?
             .checked_add(quote_debt)
             .ok_or(ErrorCode::MarketMathOverflow)?;
         let junior_value = self

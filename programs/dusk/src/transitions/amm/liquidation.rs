@@ -5,7 +5,7 @@ use crate::{
     transitions::{
         amm::{ConcentratedCurveGeometry, PreparedSwap, SwapRequest},
         flash_liquidation::LiquidationReads,
-        lending::collateral_curve_base_price_nad,
+        lending::collateral_curve_base_price_e18,
         liquidity::{prepare_concentrated_hlp_transition_at_current_state, IntegratedCurveState, SwapCashPolicy},
         AmmSwapQuote, HlpRebalanceReceipt,
     },
@@ -30,14 +30,13 @@ impl Market {
         reads: &mut LiquidationReads,
     ) -> Result<(&'s Market, IntegratedCurveState, ConcentratedCurveGeometry)> {
         let risk = reads.risk_at_slot(self, current_slot)?;
-        let collateral_price = self.pessimistic_collateral_price_nad(collateral_asset, &risk, false);
+        let collateral_price = self.pessimistic_collateral_price_e18(collateral_asset, &risk, false);
         require_gt!(collateral_price, 0, ErrorCode::InvalidSettlementPrice);
         // The two symmetric EMAs are averaged independently; they are not
         // generally reciprocals. Use the same collateral direction as health,
         // and the lending curve's rounded-up reciprocal, so quote collateral
         // never executes above its health mark.
-        let price = u64::try_from(collateral_curve_base_price_nad(collateral_asset, collateral_price)?)
-            .map_err(|_| ErrorCode::MarketMathOverflow)?;
+        let price = collateral_curve_base_price_e18(collateral_asset, collateral_price)?;
         let curve = reads.ema_curve(
             price,
             risk.settlement_depth_nad(),
@@ -48,7 +47,7 @@ impl Market {
         reference.oracle.policy.lambda_bps = 0;
         reference.oracle.runtime = RuntimePricing::default();
         reference.amm.initialized = true;
-        reference.amm.center_price_nad = price;
+        reference.amm.center_price_e18 = price;
         reference.amm.concentrated_curve_cache = cache;
         // These shares only affect the discarded virtual fee-compounding end.
         // The real prepared swap separately captures all fee/yield ownership.
@@ -84,7 +83,7 @@ impl SwapRequest {
             self.current_slot,
             self.current_unix_timestamp,
             reference.dynamic_fee_pre_state(self.current_slot)?,
-            reference.amm.center_price_nad,
+            reference.amm.center_price_e18,
         )?;
         reference
             .quote_concentrated_integrated_with_fee_from_state(
@@ -133,8 +132,8 @@ impl SwapRequest {
             concentrated_transition: Some(Box::new(prepare_concentrated_hlp_transition_at_current_state(market)?)),
             inventory_settlement: Some(InventorySettlement {
                 curve_revision: market.curve_revision,
-                actual_start_price_nad: market
-                    .current_concentrated_spot_price_nad()?
+                actual_start_price_e18: market
+                    .current_concentrated_spot_price_e18()?
                     .ok_or(ErrorCode::BrokenInvariant)?,
             }),
         }))

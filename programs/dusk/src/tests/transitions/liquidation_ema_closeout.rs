@@ -62,7 +62,7 @@ fn cmp_arb(m: &Market, v: &CmpVenue, debt: MarketAsset, f: LeverageCollateralFee
 
 // The old stress helper caps a shock at one side's cash. Extend only the
 // test's exogenous price-path search; every candidate remains a native swap.
-fn native_stress(m: &mut Market, asset: MarketAsset, target: u64, slot: u64) {
+fn native_stress(m: &mut Market, asset: MarketAsset, target: u128, slot: u64) {
     let mut high = m.side(asset).reserves.cash_reserve.max(1);
     let mut upper = None;
     for _ in 0..10 {
@@ -114,7 +114,7 @@ fn ema_admitted_settlement_preserves_reference_and_resource_delta() {
                     let p = audit_open(&mut m, side, 15_000_000, 5000, f).unwrap();
                     let mark = NAD / 2;
                     no_accrual(&mut m, 3);
-                    native_stress(&mut m, side.opposite(), mark, 3);
+                    native_stress(&mut m, side.opposite(), u128::from(mark), 3);
                     no_accrual(&mut m, 1000);
                     m.observe_current_risk(1000).unwrap();
                     let health = m.flash_liquidation_health(&Ref::Leverage(&p), side, f).unwrap();
@@ -122,7 +122,7 @@ fn ema_admitted_settlement_preserves_reference_and_resource_delta() {
                         health.debt >= health.collateral_value,
                         "non-insolvent: {amp} {hlp} {side:?} {tbps}"
                     );
-                    let price = m.pessimistic_collateral_price_nad(side.opposite(), &m.current_risk().unwrap(), false);
+                    let price = m.pessimistic_collateral_price_e18(side.opposite(), &m.current_risk().unwrap(), false);
                     // Nemesis LEND-01: the depth EMA, never above the live depth.
                     let depth = m.current_risk().unwrap().settlement_depth_nad();
                     let ema_depth = m.current_risk().unwrap().curve_depth_ema_nad;
@@ -172,7 +172,7 @@ fn ema_admitted_settlement_preserves_reference_and_resource_delta() {
                                     baseline_quote = Some(q);
                                 }
                                 let resources_before = custody_resources(&t);
-                                assert_eq!(q.reference_price_nad, price);
+                                assert_eq!(q.reference_price_e18, price);
                                 let ownership = prep.swap.as_ref().unwrap().interest_eligibility;
                                 t.apply_emergency_liquidation(&mut Mut::Leverage(&mut next), side, &mut prep, 1000, 2000, ProtocolAuctionSplit::default())
                                 .unwrap();

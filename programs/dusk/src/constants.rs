@@ -6,12 +6,22 @@ use anchor_lang::{prelude::*, solana_program::pubkey};
 pub const NAD: u64 = 1_000_000_000;
 #[constant]
 pub const NAD_DECIMALS: u8 = 9;
+/// Fixed-point scale of every price: quote units per base unit, both at the
+/// market amount scale. Prices are `u128` and named `*_e18` for the scale
+/// they are moving to: the scale is still NAD, and a later change raises it
+/// to 1e18. Every price conversion (`math::price`) reads it from here.
+/// Rates, ratios and weights stay NAD.
+#[constant]
+pub const PRICE_SCALE: u128 = 1_000_000_000;
+#[constant]
+pub const PRICE_DECIMALS: u8 = 9;
+const _: () = assert!(10_u128.pow(PRICE_DECIMALS as u32) == PRICE_SCALE);
 /// Fewest decimals a market counts token amounts in. A market's amount scale
 /// is the largest of this, its base decimals and its quote decimals. Three
 /// decimals beyond NAD give each atom of a nine-decimal token 1,000 internal
 /// units, so payouts, which floor to whole atoms, absorb the few units of
 /// rounding that rebuilding a concentrated curve from reserves can leave.
-/// Prices, rates and ratios remain NAD.
+/// Rates and ratios remain NAD; prices use `PRICE_SCALE`.
 #[constant]
 pub const MIN_AMOUNT_DECIMALS: u8 = 12;
 const _: () = assert!(MIN_AMOUNT_DECIMALS >= NAD_DECIMALS);
@@ -172,9 +182,10 @@ pub const LEVERAGE_MAX_MULTIPLIER_BPS: u64 = 200_000; // 20x circuit breaker
 /// Interest is credited at accrual through a per-asset interest ledger and
 /// per-lane growth indexes. Price EMAs carry signed e18 fractions between updates.
 /// Directly burned srLP is tracked as forfeited supply on each reserve side,
-/// and junior carries the value of rounded-up loss burns.
+/// and junior carries the value of rounded-up loss burns. Every stored price,
+/// the oracle observation included, is a `u128` at `PRICE_SCALE`.
 #[constant]
-pub const MARKET_LAYOUT_VERSION: u8 = 23;
+pub const MARKET_LAYOUT_VERSION: u8 = 24;
 
 /// Emergency signer authorized to toggle reduce-only mode.
 pub const REDUCE_ONLY_EMERGENCY_AUTHORITY: Pubkey = pubkey!("3YL87sTCrHMB6DYKorE9CCN4dL45kZPahoREcMLDY6QV");

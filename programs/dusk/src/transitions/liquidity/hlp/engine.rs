@@ -423,11 +423,11 @@ pub(crate) fn apply_concentrated_hlp_recovery(
     // of the swap. On a concentrated curve the reserve ratio is not the price;
     // off centre it overstated the target paid per unit of input. The
     // opposite-side equivalent rounds up, so the bonus never rounds up.
-    let (target_per_opposite_num, target_per_opposite_den) = match market.current_concentrated_spot_price_nad()? {
+    let (target_per_opposite_num, target_per_opposite_den) = match market.current_concentrated_spot_price_e18()? {
         Some(price) if price > 0 && target_reserve > 0 => {
             let opposite_nad = match target_asset {
-                MarketAsset::Base => mul_div_ceil_u128(target_reserve_nad, price as u128, NAD as u128)?,
-                MarketAsset::Quote => mul_div_ceil_u128(target_reserve_nad, NAD as u128, price as u128)?,
+                MarketAsset::Base => Price::value_at(target_reserve_nad, price, Rounding::Up)?,
+                MarketAsset::Quote => Price::amount_for(target_reserve_nad, price, Rounding::Up)?,
             };
             let opposite = market.denormalize_amount_ceil(opposite_nad, market.side(asset_in).asset_decimals)?;
             (target_reserve, opposite)
@@ -670,7 +670,7 @@ impl HlpTerminalWaterfallPlan {
         vault.debt_principal = 0;
         vault.residual_exposure = 0;
         vault.last_nav_nad = 0;
-        vault.cached_settlement_price_nad = 0;
+        vault.cached_settlement_price_e18 = 0;
         vault.funding_apr_ema_nad = 0;
         vault.funding_apr_ema_last_slot = 0;
         vault.terminal_settled = true;
@@ -733,13 +733,13 @@ impl Market {
             None => self.risk,
         };
         let ema = match target_asset {
-            MarketAsset::Base => risk.base_price_ema_nad,
-            MarketAsset::Quote => risk.quote_price_ema_nad,
+            MarketAsset::Base => risk.base_price_ema_e18,
+            MarketAsset::Quote => risk.quote_price_ema_e18,
         };
         require!(ema > 0, ErrorCode::InvalidSettlementPrice);
         let normalized_target =
             self.normalize_amount(u128::from(target_claim), self.side(target_asset).asset_decimals)?;
-        let target_value = mul_div_u128(normalized_target, u128::from(ema), u128::from(NAD))?;
+        let target_value = Price::value_at(normalized_target, ema, Rounding::Down)?;
         let target_value_in_borrowed =
             self.denormalize_amount_floor(target_value, self.side(borrowed_asset).asset_decimals)?;
         borrowed_claim
@@ -1664,7 +1664,7 @@ impl Market {
             }
             before[asset.code() as usize] = Some((
                 vault.principal_supply()?,
-                vault.cached_settlement_price_nad,
+                vault.cached_settlement_price_e18,
                 current_hlp_entry_state_with_prices(market, asset, pre_prices)?,
             ));
         }
@@ -1899,8 +1899,8 @@ impl Market {
             };
             vault.last_nav_nad = post_entry.nav_nad;
             vault.residual_exposure = post_entry.residual_exposure;
-            vault.cached_settlement_price_nad = if old_supply == 0 || post_entry.residual_exposure == 0 {
-                post_prices.base_in_quote_nad()
+            vault.cached_settlement_price_e18 = if old_supply == 0 || post_entry.residual_exposure == 0 {
+                post_prices.base_in_quote_e18()
             } else {
                 reference
             };
@@ -1981,7 +1981,7 @@ impl Market {
             vault.burn_hlp(hlp_amount)?;
             if vault.hlp_supply == 0 {
                 vault.last_nav_nad = 0;
-                vault.cached_settlement_price_nad = 0;
+                vault.cached_settlement_price_e18 = 0;
             }
             return Ok(SingleSidedLiquidityReceipt {
                 hlp_amount,
@@ -2001,8 +2001,8 @@ impl Market {
             MarketAsset::Quote => market.quote_hlp_vault.residual_exposure,
         };
         let settlement_reference_before = match target_asset {
-            MarketAsset::Base => market.base_hlp_vault.cached_settlement_price_nad,
-            MarketAsset::Quote => market.quote_hlp_vault.cached_settlement_price_nad,
+            MarketAsset::Base => market.base_hlp_vault.cached_settlement_price_e18,
+            MarketAsset::Quote => market.quote_hlp_vault.cached_settlement_price_e18,
         };
         // An exit burns the proportional hLP/srLP ownership and debt at the
         // current curve quote. A cached price from the last settlement must
@@ -2010,7 +2010,7 @@ impl Market {
         // owner's token minimum and post-state cash/health checks still bind.
         checkpoint_hlp_yield_from_srlp(market, target_asset)?;
         let pricing_point_before = market.ordinary_curve_point_nad()?;
-        let mut final_price_nad = None;
+        let mut final_price_e18 = None;
         let vault = match target_asset {
             MarketAsset::Base => &market.base_hlp_vault,
             MarketAsset::Quote => &market.quote_hlp_vault,
@@ -2081,16 +2081,16 @@ impl Market {
                         ErrorCode::BrokenInvariant
                     );
                     market.base_hlp_vault.last_nav_nad = 0;
-                    market.base_hlp_vault.cached_settlement_price_nad = 0;
+                    market.base_hlp_vault.cached_settlement_price_e18 = 0;
                 } else {
                     let current_prices = current_hlp_curve_prices(market)?;
-                    final_price_nad = Some(current_prices.base_in_quote_nad() as u64);
+                    final_price_e18 = Some(current_prices.base_in_quote_e18());
                     market.base_hlp_vault.last_nav_nad =
                         hlp_nav_nad_with_prices(market, MarketAsset::Base, current_prices)?;
                     if residual_exposure == 0 {
-                        market.base_hlp_vault.cached_settlement_price_nad = current_prices.base_in_quote_nad();
+                        market.base_hlp_vault.cached_settlement_price_e18 = current_prices.base_in_quote_e18();
                     } else {
-                        market.base_hlp_vault.cached_settlement_price_nad = settlement_reference_before;
+                        market.base_hlp_vault.cached_settlement_price_e18 = settlement_reference_before;
                     }
                 }
                 SingleSidedLiquidityReceipt {
@@ -2169,16 +2169,16 @@ impl Market {
                         ErrorCode::BrokenInvariant
                     );
                     market.quote_hlp_vault.last_nav_nad = 0;
-                    market.quote_hlp_vault.cached_settlement_price_nad = 0;
+                    market.quote_hlp_vault.cached_settlement_price_e18 = 0;
                 } else {
                     let current_prices = current_hlp_curve_prices(market)?;
-                    final_price_nad = Some(current_prices.base_in_quote_nad() as u64);
+                    final_price_e18 = Some(current_prices.base_in_quote_e18());
                     market.quote_hlp_vault.last_nav_nad =
                         hlp_nav_nad_with_prices(market, MarketAsset::Quote, current_prices)?;
                     if residual_exposure == 0 {
-                        market.quote_hlp_vault.cached_settlement_price_nad = current_prices.base_in_quote_nad();
+                        market.quote_hlp_vault.cached_settlement_price_e18 = current_prices.base_in_quote_e18();
                     } else {
-                        market.quote_hlp_vault.cached_settlement_price_nad = settlement_reference_before;
+                        market.quote_hlp_vault.cached_settlement_price_e18 = settlement_reference_before;
                     }
                 }
                 SingleSidedLiquidityReceipt {
@@ -2201,7 +2201,7 @@ impl Market {
         // Share-burn rounding in the debt clearance can leave an atom of
         // funding drift; recognition settles it.
         market.recognize_interest(target_asset.opposite())?;
-        if let Some(price_nad) = final_price_nad {
+        if let Some(price_e18) = final_price_e18 {
             // NAV checkpointing changes no curve inputs. Share its exact price
             // with risk rather than evaluating the identical geometry twice.
             let slot = Clock::get().map(|clock| clock.slot).unwrap_or(market.last_update_slot);
@@ -2211,7 +2211,7 @@ impl Market {
                 .tail_liquidity
                 .checked_add(market.amm.concentrated_curve_cache.concentrated_liquidity)
                 .ok_or(ErrorCode::InvariantOverflow)?;
-            market.observe_risk_from_concentrated_curve(price_nad, curve_depth_nad, slot)?;
+            market.observe_risk_from_concentrated_curve(price_e18, curve_depth_nad, slot)?;
             market.risk_revision = market.curve_revision;
         } else {
             market.refresh_risk()?;
@@ -2295,7 +2295,7 @@ fn settled_close_target_amount(
     // the bounded mark caps it in the pool's favour, so an exit never converts
     // its imbalance at a better price than either one.
     let bounds = match market.bounded_curve()? {
-        Some(curve) => Some(curve.price_bounds_nad(start)?),
+        Some(curve) => Some(curve.price_bounds_e18(start)?),
         None => None,
     };
     let borrowed_asset = target_asset.opposite();
@@ -2314,8 +2314,8 @@ fn settled_close_target_amount(
         if let Some((low, high)) = bounds {
             // Selling the surplus: the bound that yields less target.
             let bounded = match borrowed_asset {
-                MarketAsset::Base => mul_div_u128(surplus_nad, low as u128, NAD as u128)?,
-                MarketAsset::Quote => mul_div_u128(surplus_nad, NAD as u128, high as u128)?,
+                MarketAsset::Base => Price::value_at(surplus_nad, low, Rounding::Down)?,
+                MarketAsset::Quote => Price::amount_for(surplus_nad, high, Rounding::Down)?,
             };
             target_nad = target_nad.min(bounded);
         }
@@ -2340,8 +2340,8 @@ fn settled_close_target_amount(
     if let Some((low, high)) = bounds {
         // Covering the shortfall: the bound that retains more target.
         let bounded = match target_asset {
-            MarketAsset::Base => mul_div_ceil_u128(shortfall_nad, NAD as u128, low as u128)?,
-            MarketAsset::Quote => mul_div_ceil_u128(shortfall_nad, high as u128, NAD as u128)?,
+            MarketAsset::Base => Price::amount_for(shortfall_nad, low, Rounding::Up)?,
+            MarketAsset::Quote => Price::value_at(shortfall_nad, high, Rounding::Up)?,
         };
         target_nad = target_nad.max(bounded);
     }
@@ -2354,12 +2354,12 @@ fn settled_close_target_amount(
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct HlpCurvePrices {
-    base_in_quote_nad: u128,
+    base_in_quote_e18: u128,
 }
 
 impl HlpCurvePrices {
-    pub(super) const fn base_in_quote_nad(self) -> u128 {
-        self.base_in_quote_nad
+    pub(super) const fn base_in_quote_e18(self) -> u128 {
+        self.base_in_quote_e18
     }
 }
 
@@ -2701,16 +2701,15 @@ pub(crate) fn checkpoint_hlp_yield_from_srlp_shares(
 /// multiplication or division. Re-evaluating the curve for every inventory and
 /// debt leg would exhaust Solana's non-freeing 32 KiB heap on composite swaps.
 pub(crate) fn current_hlp_curve_prices(market: &Market) -> Result<HlpCurvePrices> {
-    let price_nad = market
-        .current_concentrated_spot_price_nad()?
+    let price_e18 = market
+        .current_concentrated_spot_price_e18()?
         .ok_or(ErrorCode::BrokenInvariant)?;
-    hlp_curve_prices_from_base_price_nad(price_nad as u128)
+    hlp_curve_prices_from_base_price_e18(price_e18)
 }
 
-pub(crate) fn hlp_curve_prices_from_base_price_nad(base_in_quote_nad: u128) -> Result<HlpCurvePrices> {
-    require!(base_in_quote_nad > 0, ErrorCode::InvalidSettlementPrice);
-    let base_in_quote_nad = u64::try_from(base_in_quote_nad).map_err(|_| ErrorCode::MarketMathOverflow)? as u128;
-    Ok(HlpCurvePrices { base_in_quote_nad })
+pub(crate) fn hlp_curve_prices_from_base_price_e18(base_in_quote_e18: u128) -> Result<HlpCurvePrices> {
+    require!(base_in_quote_e18 > 0, ErrorCode::InvalidSettlementPrice);
+    Ok(HlpCurvePrices { base_in_quote_e18 })
 }
 
 /// Economic value of an hLP share, including the srLP claim on public interest
@@ -2822,8 +2821,8 @@ pub(super) fn asset_value_in_target_nad_with_prices(
         return Ok(amount_nad);
     }
     match asset {
-        MarketAsset::Base => mul_div_u128(amount_nad, prices.base_in_quote_nad(), NAD as u128),
-        MarketAsset::Quote => mul_div_u128(amount_nad, NAD as u128, prices.base_in_quote_nad()),
+        MarketAsset::Base => Price::value_at(amount_nad, prices.base_in_quote_e18(), Rounding::Down),
+        MarketAsset::Quote => Price::amount_for(amount_nad, prices.base_in_quote_e18(), Rounding::Down),
     }
 }
 
@@ -2900,8 +2899,8 @@ fn raw_amount_from_target_value_nad_with_prices(
         value_nad
     } else {
         match asset {
-            MarketAsset::Base => mul_div_u128(value_nad, NAD as u128, prices.base_in_quote_nad())?,
-            MarketAsset::Quote => mul_div_u128(value_nad, prices.base_in_quote_nad(), NAD as u128)?,
+            MarketAsset::Base => Price::amount_for(value_nad, prices.base_in_quote_e18(), Rounding::Down)?,
+            MarketAsset::Quote => Price::value_at(value_nad, prices.base_in_quote_e18(), Rounding::Down)?,
         }
     };
     market.denormalize_amount_floor(amount_nad, market.side(asset).asset_decimals)

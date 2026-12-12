@@ -42,7 +42,7 @@ pub struct InitializeMarketArgs {
     pub oracle: Option<OraclePolicy>,
     /// Optional final bootstrap price imported by a permissionless launch
     /// adapter. Zero binds the reference to the first fully-backed seed.
-    pub bootstrap_price_nad: u64,
+    pub bootstrap_price_e18: u128,
     /// Number of price-fee periods already completed before graduation.
     pub launch_fee_progress_offset: u16,
     /// Metadata for the three LP mints, created atomically with the market.
@@ -67,7 +67,7 @@ impl InitializeMarketArgs {
             &config,
             &self.operator_interest_share_bps.to_le_bytes(),
             &oracle,
-            &self.bootstrap_price_nad.to_le_bytes(),
+            &self.bootstrap_price_e18.to_le_bytes(),
             &self.launch_fee_progress_offset.to_le_bytes(),
         ])
         .to_bytes())
@@ -269,7 +269,7 @@ impl<'info> InitializeMarket<'info> {
         );
         args.oracle.unwrap_or_default().validate()?;
         require!(
-            args.oracle.unwrap_or_default().lambda_bps == 0 || args.bootstrap_price_nad == 0,
+            args.oracle.unwrap_or_default().lambda_bps == 0 || args.bootstrap_price_e18 == 0,
             ErrorCode::InvalidMarketConfig
         );
         require!(
@@ -398,7 +398,7 @@ impl<'info> InitializeMarket<'info> {
             quote_hlp_srlp_vault,
             args.params_hash,
             payer_key,
-            args.bootstrap_price_nad,
+            args.bootstrap_price_e18,
             args.launch_fee_progress_offset,
             current_slot,
             ctx.bumps.market,
@@ -468,7 +468,7 @@ impl<'info> InitializeMarket<'info> {
             oracle: ctx.accounts.market.oracle.policy,
             params_hash: args.params_hash,
             initial_liquidity_authority: payer_key,
-            launch_reference_price_nad: args.bootstrap_price_nad,
+            launch_reference_price_e18: args.bootstrap_price_e18,
             launch_fee_progress_offset: args.launch_fee_progress_offset,
             version: MARKET_LAYOUT_VERSION,
             metadata: MarketEventMetadata::new(payer_key, market_key)?,

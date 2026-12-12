@@ -4,12 +4,12 @@ impl Market {
     #[cfg(test)]
     pub(crate) fn finalize_amm_trade(
         &mut self,
-        trade_start_price_nad: u64,
-        final_price_nad: u64,
+        trade_start_price_e18: u128,
+        final_price_e18: u128,
         current_slot: u64,
     ) -> Result<()> {
         self.checkpoint_amm_neutral_inventory_raw(current_slot, None)?;
-        self.finalize_amm_trade_after_inventory_checkpoint(trade_start_price_nad, final_price_nad, current_slot)?;
+        self.finalize_amm_trade_after_inventory_checkpoint(trade_start_price_e18, final_price_e18, current_slot)?;
         Ok(())
     }
 

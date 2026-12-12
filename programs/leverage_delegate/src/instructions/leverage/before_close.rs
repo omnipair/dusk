@@ -102,8 +102,8 @@ impl<'info> BeforeLeverageOrder<'info> {
         );
         let risk = &ctx.accounts.market.risk;
         let ema_price_nad = match collateral_asset {
-            MarketAsset::Base => risk.base_price_ema_nad,
-            MarketAsset::Quote => risk.quote_price_ema_nad,
+            MarketAsset::Base => risk.base_price_ema_e18,
+            MarketAsset::Quote => risk.quote_price_ema_e18,
         };
         require!(
             risk.last_snapshot_slot == current_slot && ema_price_nad > 0,
@@ -111,11 +111,11 @@ impl<'info> BeforeLeverageOrder<'info> {
         );
         match expected_kind {
             ORDER_KIND_TAKE_PROFIT => require!(
-                ema_price_nad >= order.trigger_price_nad,
+                ema_price_nad >= u128::from(order.trigger_price_nad),
                 LeverageDelegateError::TriggerNotMet
             ),
             ORDER_KIND_STOP_LOSS => require!(
-                ema_price_nad <= order.trigger_price_nad,
+                ema_price_nad <= u128::from(order.trigger_price_nad),
                 LeverageDelegateError::TriggerNotMet
             ),
             _ => return err!(LeverageDelegateError::InvalidOrder),

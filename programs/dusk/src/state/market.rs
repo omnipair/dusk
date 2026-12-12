@@ -346,7 +346,7 @@ impl Default for AmmConfig {
 pub struct DeferredControllerTarget {
     /// 0 = none, 2 = center move.
     pub kind: u8,
-    pub center_price_nad: u64,
+    pub center_price_e18: u128,
     pub required_nad: u128,
     pub evaluated_base_reserve_nad: u128,
     pub evaluated_quote_reserve_nad: u128,
@@ -383,21 +383,21 @@ pub struct AmmState {
     /// these non-redeemable offsets keep them outside trading principal.
     pub hlp_funding_base_pricing_offset_nad: i128,
     pub hlp_funding_quote_pricing_offset_nad: i128,
-    pub center_price_nad: u64,
-    pub price_ema_nad: u64,
+    pub center_price_e18: u128,
+    pub price_ema_e18: u128,
     /// Signed e18 remainder relative to the rounded AMM price EMA.
     pub price_ema_fraction_e18: i32,
     /// Price printed by the last executed trade: the input to the AMM price EMA.
     /// It is historical by design; controller commits, ramp steps, loss rebases
     /// and bucket releases change the curve without a trade and leave it as is.
     /// Readers that need the current executable mark use the curve spot
-    /// (`PreviewSide::spot_price_nad`), not this field.
-    pub last_trade_price_nad: u64,
+    /// (`PreviewSide::spot_price_e18`), not this field.
+    pub last_trade_price_e18: u128,
     pub last_observation_slot: u64,
     pub last_adjustment_slot: u64,
     /// Immutable launch price reference bound by the first fully-backed
     /// liquidity seed. Zero is allowed only before that seed.
-    pub launch_reference_price_nad: u64,
+    pub launch_reference_price_e18: u128,
     /// Fee-schedule progress already completed by a bootstrap adapter before
     /// the market graduates into GAMM.
     pub launch_fee_progress_offset: u16,
@@ -449,13 +449,13 @@ impl Default for AmmState {
             concentrated_curve_cache: ConcentratedCurveCache::default(),
             hlp_funding_base_pricing_offset_nad: 0,
             hlp_funding_quote_pricing_offset_nad: 0,
-            center_price_nad: 0,
-            price_ema_nad: 0,
+            center_price_e18: 0,
+            price_ema_e18: 0,
             price_ema_fraction_e18: 0,
-            last_trade_price_nad: 0,
+            last_trade_price_e18: 0,
             last_observation_slot: 0,
             last_adjustment_slot: 0,
-            launch_reference_price_nad: 0,
+            launch_reference_price_e18: 0,
             launch_fee_progress_offset: 0,
             volatility_accumulator_nad: 0,
             curve_depth_per_share_nad: 0,
@@ -687,8 +687,8 @@ pub struct HlpVault {
     pub unallocated_quote_swap_fee_amount: u64,
     pub unallocated_quote_interest_amount: u64,
     pub last_nav_nad: u128,
-    /// Base quoted in quote NAD units for either target asset; zero means unset.
-    pub cached_settlement_price_nad: u128,
+    /// Base price in quote at `PRICE_SCALE`, for either target asset; zero means unset.
+    pub cached_settlement_price_e18: u128,
     /// Smoothed APR of the opposite asset borrowed by this target-asset hLP.
     /// The fixed twelve-hour half-life gives Stop Rate orders stable semantics.
     pub funding_apr_ema_nad: u128,
@@ -736,9 +736,9 @@ pub struct DailyBorrowBucket {
 /// Internal curve quantities, risk depths, hLP NAV/exposure, and normalized
 /// debt/collateral values use `max(MIN_AMOUNT_DECIMALS, base_side.asset_decimals,
 /// quote_side.asset_decimals)` decimal places, twelve or more, including
-/// quantity fields with the historical `_nad` suffix. Prices, rates, and
-/// per-share ratios always retain nine-decimal NAD scaling. The quantity scale
-/// is immutable per market.
+/// quantity fields with the historical `_nad` suffix. Prices (`*_e18`) are
+/// `u128` at `PRICE_SCALE`; rates and per-share ratios retain nine-decimal
+/// NAD scaling. The quantity scale is immutable per market.
 #[account]
 #[derive(InitSpace, Default)]
 pub struct Market {
@@ -770,7 +770,7 @@ pub struct Market {
     /// daily-borrow-limit, center-controller, and tranche parameter families.
     pub parameter_revisions: [u64; crate::state::PARAMETER_FAMILY_COUNT],
     /// Latest trader-visible marginal price committed by a curve mutation.
-    pub last_marginal_observation_nad: u64,
+    pub last_marginal_observation_e18: u128,
     /// Monotone revision for executable-curve mutations.
     pub curve_revision: u64,
     /// Curve revision represented by the materialized lending-risk snapshot.
@@ -817,7 +817,7 @@ impl Market {
         reload_field(&mut self.protocol_interest_markup_bps, &mut cursor)?;
 
         reload_field(&mut self.parameter_revisions, &mut cursor)?;
-        reload_field(&mut self.last_marginal_observation_nad, &mut cursor)?;
+        reload_field(&mut self.last_marginal_observation_e18, &mut cursor)?;
         reload_field(&mut self.curve_revision, &mut cursor)?;
         reload_field(&mut self.risk_revision, &mut cursor)?;
         reload_field(&mut self.last_update_slot, &mut cursor)?;
@@ -928,17 +928,17 @@ macro_rules! generate_market_seeds {
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
 pub struct Risk {
-    pub base_price_ema_nad: u64,
-    pub quote_price_ema_nad: u64,
-    pub directional_base_price_ema_nad: u64,
-    pub directional_quote_price_ema_nad: u64,
-    /// Signed e18 remainders relative to the four rounded NAD price EMAs.
+    pub base_price_ema_e18: u128,
+    pub quote_price_ema_e18: u128,
+    pub directional_base_price_ema_e18: u128,
+    pub directional_quote_price_ema_e18: u128,
+    /// Signed remainders (at NAD per price unit) of the four rounded price EMAs.
     pub base_price_ema_fraction_e18: i32,
     pub quote_price_ema_fraction_e18: i32,
     pub directional_base_price_ema_fraction_e18: i32,
     pub directional_quote_price_ema_fraction_e18: i32,
-    pub cached_spot_base_price_nad: u64,
-    pub cached_spot_quote_price_nad: u64,
+    pub cached_spot_base_price_e18: u128,
+    pub cached_spot_quote_price_e18: u128,
     /// Last observed total active curve depth in market amount units (see Market).
     pub observed_curve_depth_nad: u128,
     /// EMA of total active curve depth in market amount units (see Market).

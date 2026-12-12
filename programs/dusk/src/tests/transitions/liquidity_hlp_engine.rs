@@ -199,7 +199,7 @@ fn h_lp_entry_mints_against_current_value_even_if_cached_values_are_stale() {
             MarketAsset::Quote => &mut market.quote_hlp_vault,
         };
         vault.last_nav_nad = nav_before / 2;
-        vault.cached_settlement_price_nad = prices.base_in_quote_nad() * 2;
+        vault.cached_settlement_price_e18 = prices.base_in_quote_e18() * 2;
         market.config.settlement_divergence_bps = 1;
 
         let receipt = market.deposit_single_sided(target, 10_000, 1).unwrap();
@@ -320,10 +320,10 @@ fn h_lp_exit_survives_stale_reference_after_concentrated_swap() {
                 swap.apply(&mut market, SwapCashPolicy::Spot, fee_credit, 2, 0, ProtocolAuctionSplit::default(), None)
                     .unwrap();
                 let reference = match target {
-                    MarketAsset::Base => market.base_hlp_vault.cached_settlement_price_nad,
-                    MarketAsset::Quote => market.quote_hlp_vault.cached_settlement_price_nad,
+                    MarketAsset::Base => market.base_hlp_vault.cached_settlement_price_e18,
+                    MarketAsset::Quote => market.quote_hlp_vault.cached_settlement_price_e18,
                 };
-                assert_ne!(current_hlp_curve_prices(&market).unwrap().base_in_quote_nad(), reference);
+                assert_ne!(current_hlp_curve_prices(&market).unwrap().base_in_quote_e18(), reference);
 
                 let preview = market.quote_hlp_withdrawal(target, slice).unwrap();
                 let exit = market.withdraw_single_sided(target, slice).unwrap();
@@ -374,7 +374,7 @@ fn extreme_forward_price_values_both_hlp_numeraires_without_a_rounded_reciprocal
     market.base_side.asset_decimals = 0;
     market.quote_side.asset_decimals = 0;
     let price = (NAD as u128) * (NAD as u128) + NAD as u128;
-    let prices = hlp_curve_prices_from_base_price_nad(price).unwrap();
+    let prices = hlp_curve_prices_from_base_price_e18(price).unwrap();
     // One whole token of either asset in the market's internal amount units.
     let unit = market.normalize_amount(1, 0).unwrap();
 
@@ -805,13 +805,13 @@ fn hlp_exit_imbalance_is_capped_by_the_bounded_market_price() {
         market.oracle.runtime = RuntimePricing::bind(
             market.oracle.policy,
             OracleObservation {
-                price_nad: reference,
+                price_e18: u128::from(reference),
                 ..OracleObservation::default()
             },
         );
         market.checkpoint_oracle_risk_depth().unwrap();
         let curve = market.bounded_curve().unwrap().unwrap();
-        let (low, high) = curve.price_bounds_nad(market.ordinary_curve_point_nad().unwrap()).unwrap();
+        let (low, high) = curve.price_bounds_e18(market.ordinary_curve_point_nad().unwrap()).unwrap();
         let surplus = settled_close_target_amount(&market, MarketAsset::Quote, 0, 10_000, 0).unwrap();
         assert!(surplus <= native_surplus);
         assert!(u128::from(surplus) <= 10_000 * u128::from(low) / u128::from(NAD));
@@ -932,7 +932,7 @@ fn a_same_slot_swap_cannot_push_the_hlp_stop_nav() {
     funded.checkpoint_hlp_vaults().unwrap();
     assert!(funded.debt.base_borrow_index_nad > NAD as u128 && funded.debt.quote_borrow_index_nad > NAD as u128);
 
-    let spot = |market: &Market| market.current_concentrated_spot_price_nad().unwrap().unwrap();
+    let spot = |market: &Market| market.current_concentrated_spot_price_e18().unwrap().unwrap();
     for (initial, slot) in [(fresh, 1), (funded, funded_slot)] {
         let start_price = spot(&initial);
         for target in [MarketAsset::Base, MarketAsset::Quote] {

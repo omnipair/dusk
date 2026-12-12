@@ -52,19 +52,18 @@ impl Market {
         );
         if self.amm.initialized {
             let spot = self
-                .current_concentrated_spot_price_nad()?
+                .current_concentrated_spot_price_e18()?
                 .ok_or(ErrorCode::InvalidSettlementPrice)?;
-            let reference = self.amm.price_ema_nad;
+            let reference = self.amm.price_ema_e18;
             require!(reference > 0, ErrorCode::InvalidSettlementPrice);
-            let high = u128::from(spot.max(reference));
-            let low = u128::from(spot.min(reference));
-            let distance = crate::math::ceil_div(
-                high.checked_mul(crate::constants::NAD as u128)
-                    .ok_or(ErrorCode::MarketMathOverflow)?,
-                low,
-            )
-            .and_then(|ratio| ratio.checked_sub(crate::constants::NAD as u128))
-            .ok_or(ErrorCode::MarketMathOverflow)?;
+            let high = spot.max(reference);
+            let low = spot.min(reference);
+            // A ratio of two prices, so NAD here is the ratio scale.
+            let distance = (low > 0)
+                .then(|| crate::math::mul_div_ceil_u128(high, crate::constants::NAD as u128, low).ok())
+                .flatten()
+                .and_then(|ratio| ratio.checked_sub(crate::constants::NAD as u128))
+                .ok_or(ErrorCode::MarketMathOverflow)?;
             require!(
                 distance <= SEED_COMPOUND_MAX_PRICE_DISTANCE_NAD,
                 ErrorCode::SlippageExceeded

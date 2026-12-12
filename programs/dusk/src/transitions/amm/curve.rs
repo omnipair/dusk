@@ -12,6 +12,7 @@ use crate::{errors::ErrorCode, state::ConcentratedCurveCache};
 use crate::constants::NAD;
 use crate::math::{
     div_rem_native, isqrt, mul_div_ceil_u128, mul_div_u128, ratio_lte_full_width, sqrt_ratio_nad, widening_mul_u64,
+    Price, Rounding,
 };
 
 // uint 0.9's construct_uint! expansion uses legacy integer APIs and an
@@ -278,16 +279,16 @@ impl ConcentratedCurveCache {
 
     pub(crate) fn center_point_with_geometry(
         self,
-        center_price_nad: u64,
+        center_price_e18: u128,
         geometry: ConcentratedCurveGeometry,
     ) -> Result<ConcentratedCurvePoint> {
-        require!(center_price_nad > 0, ErrorCode::InvalidSettlementPrice);
+        require!(center_price_e18 > 0, ErrorCode::InvalidSettlementPrice);
         require_eq!(
             geometry.inner_liquidity,
             self.concentrated_liquidity,
             ErrorCode::BrokenInvariant
         );
-        let center_point = geometry.point_at_price_nad(center_price_nad as u128, self.tail_liquidity)?;
+        let center_point = geometry.point_at_price_e18(center_price_e18, self.tail_liquidity)?;
         require!(
             center_point.base_reserve > 0 && center_point.quote_reserve > 0,
             ErrorCode::BrokenInvariant
@@ -416,13 +417,13 @@ fn reserve_ratio_cmp(point: ConcentratedCurvePoint, boundary: ConcentratedCurveP
 // reconstruction at a reserve point, this never reads the live inventory.
 // The validated geometry is returned rather than rebuilt by the caller.
 pub(crate) fn prepare_concentrated_cache_and_geometry_at_depth(
-    center_price_nad: u64,
+    center_price_e18: u128,
     depth_nad: u128,
     parameters: ConcentratedCurveParameters,
 ) -> Result<(ConcentratedCurveCache, ConcentratedCurveGeometry)> {
     parameters.validate(u64::MAX)?;
-    require!(center_price_nad > 0 && depth_nad > 0, ErrorCode::InvalidSettlementPrice);
-    let sqrt_center = sqrt_ratio_nad(u128::from(center_price_nad))?;
+    require!(center_price_e18 > 0 && depth_nad > 0, ErrorCode::InvalidSettlementPrice);
+    let sqrt_center = Price::sqrt(center_price_e18)?;
     let (core_width, outer_width) = parameters.sqrt_widths_nad()?;
     let (_, concentrated_share) = parameters.liquidity_shares_nad()?;
     let concentrated = mul_div_u128(depth_nad, concentrated_share, u128::from(NAD))?;
@@ -446,14 +447,14 @@ pub(crate) fn prepare_concentrated_cache_and_geometry_at_depth(
 pub(crate) fn prepare_concentrated_cache_at_point(
     base_reserve: u128,
     quote_reserve: u128,
-    center_price_nad: u64,
+    center_price_e18: u128,
     parameters: ConcentratedCurveParameters,
 ) -> Result<ConcentratedCurveCache> {
     prepare_concentrated_cache_and_geometry_at_point(
         &mut None,
         base_reserve,
         quote_reserve,
-        center_price_nad,
+        center_price_e18,
         parameters,
     )
     .map(|(cache, _)| cache)
@@ -469,14 +470,14 @@ pub(crate) fn prepare_concentrated_cache_and_geometry_at_point(
     solver: &mut Option<ConcentratedCurveSolver>,
     base_reserve: u128,
     quote_reserve: u128,
-    center_price_nad: u64,
+    center_price_e18: u128,
     parameters: ConcentratedCurveParameters,
 ) -> Result<(ConcentratedCurveCache, ConcentratedCurveGeometry)> {
     // A kept solver was built for these inputs after this validation passed.
     // Validation is deterministic, so repeating it cannot fail.
     let reusable = solver
         .as_ref()
-        .is_some_and(|kept| kept.center_price_nad == center_price_nad && kept.parameters == parameters);
+        .is_some_and(|kept| kept.center_price_e18 == center_price_e18 && kept.parameters == parameters);
     if !reusable {
         parameters.validate(u64::MAX)?;
     }
@@ -485,13 +486,13 @@ pub(crate) fn prepare_concentrated_cache_and_geometry_at_point(
     if parameters.is_cpmm() {
         let tail_liquidity = geometric_mean_floor(base_reserve, quote_reserve)?;
         require!(tail_liquidity > 0, ErrorCode::InsufficientLiquidity);
-        let sqrt_center_nad = sqrt_ratio_nad(center_price_nad as u128)?;
+        let sqrt_center_nad = Price::sqrt(center_price_e18)?;
         return complete_concentrated_cache(parameters, tail_liquidity, 0, 0, 0, 0, 0, sqrt_center_nad);
     }
 
     let solver = match solver {
         Some(kept) if reusable => &*kept,
-        slot => ConcentratedCurveSolver::build_in(slot, center_price_nad, parameters)?,
+        slot => ConcentratedCurveSolver::build_in(slot, center_price_e18, parameters)?,
     };
     let point = ConcentratedCurvePoint {
         base_reserve,
@@ -654,7 +655,7 @@ pub(crate) fn prepare_concentrated_cache_and_geometry_at_point(
 /// `NESTED_SHAPE_SCALE`, whose boundaries select the branch and whose region
 /// constants define each branch's quadratic.
 pub(crate) struct ConcentratedCurveSolver {
-    center_price_nad: u64,
+    center_price_e18: u128,
     parameters: ConcentratedCurveParameters,
     sqrt_center_nad: u128,
     core_lower_sqrt_price_nad: u128,
@@ -671,10 +672,10 @@ impl ConcentratedCurveSolver {
     #[inline(never)]
     fn build_in(
         slot: &mut Option<Self>,
-        center_price_nad: u64,
+        center_price_e18: u128,
         parameters: ConcentratedCurveParameters,
     ) -> Result<&Self> {
-        let sqrt_center_nad = sqrt_ratio_nad(center_price_nad as u128)?;
+        let sqrt_center_nad = Price::sqrt(center_price_e18)?;
         let (core_sqrt_width, outer_sqrt_width) = parameters.sqrt_widths_nad()?;
         let core_lower_sqrt_price_nad = mul_div_u128(sqrt_center_nad, NAD as u128, core_sqrt_width)?;
         let core_upper_sqrt_price_nad = mul_div_u128(sqrt_center_nad, core_sqrt_width, NAD as u128)?;
@@ -699,7 +700,7 @@ impl ConcentratedCurveSolver {
         }
         .geometry()?;
         Ok(slot.insert(Self {
-            center_price_nad,
+            center_price_e18,
             parameters,
             sqrt_center_nad,
             core_lower_sqrt_price_nad,
@@ -1649,13 +1650,13 @@ impl ConcentratedCurveGeometry {
 
     /// Hot-path variant for geometry loaded from `ConcentratedCurveCache`, whose
     /// constructor already performed the complete geometry validation.
-    pub(crate) fn spot_price_nad_prevalidated(self, point: ConcentratedCurvePoint) -> Result<u128> {
+    pub(crate) fn spot_price_e18_prevalidated(self, point: ConcentratedCurvePoint) -> Result<u128> {
         let branch = self.branch(point);
         let (base_curve_reserve, quote_curve_reserve) = self.effective_reserves(point, branch)?;
-        mul_div_u128(quote_curve_reserve, NAD as u128, base_curve_reserve)
+        Price::from_reserves(quote_curve_reserve, base_curve_reserve, Rounding::Down)
     }
 
-    pub(crate) fn range_prices_nad(self) -> Result<Option<(u128, u128)>> {
+    pub(crate) fn range_prices_e18(self) -> Result<Option<(u128, u128)>> {
         self.validate()?;
         if self.is_cpmm() {
             return Ok(None);
@@ -1666,33 +1667,33 @@ impl ConcentratedCurveGeometry {
             let (upper_base, upper_quote) = self.nested_effective_reserves(upper_boundary, 0)?;
             let (lower_base, lower_quote) = self.nested_effective_reserves(lower_boundary, 4)?;
             return Ok(Some((
-                mul_div_u128(lower_quote, NAD as u128, lower_base)?,
-                mul_div_u128(upper_quote, NAD as u128, upper_base)?,
+                Price::from_reserves(lower_quote, lower_base, Rounding::Down)?,
+                Price::from_reserves(upper_quote, upper_base, Rounding::Down)?,
             )));
         }
         let (lower_base, lower_quote) = self.effective_reserves(self.lower_boundary, ConcentratedCurveBranch::Inner)?;
         let (upper_base, upper_quote) = self.effective_reserves(self.upper_boundary, ConcentratedCurveBranch::Inner)?;
         Ok(Some((
-            mul_div_u128(lower_quote, NAD as u128, lower_base)?,
-            mul_div_u128(upper_quote, NAD as u128, upper_base)?,
+            Price::from_reserves(lower_quote, lower_base, Rounding::Down)?,
+            Price::from_reserves(upper_quote, upper_base, Rounding::Down)?,
         )))
     }
 
     /// Closed-form reserve point at a requested marginal price. Lending and
     /// liquidation use this inverse to materialize a pessimistic executable
     /// shape without an invariant root solve.
-    pub(crate) fn point_at_price_nad(self, price_nad: u128, tail_liquidity: u128) -> Result<ConcentratedCurvePoint> {
+    pub(crate) fn point_at_price_e18(self, price_e18: u128, tail_liquidity: u128) -> Result<ConcentratedCurvePoint> {
         self.validate()?;
-        require!(price_nad > 0 && tail_liquidity > 0, ErrorCode::InvalidSettlementPrice);
-        let sqrt_price_nad = sqrt_ratio_nad(price_nad)?;
+        require!(price_e18 > 0 && tail_liquidity > 0, ErrorCode::InvalidSettlementPrice);
+        let sqrt_price_nad = Price::sqrt(price_e18)?;
         require!(sqrt_price_nad > 0, ErrorCode::InvalidSettlementPrice);
         if self.is_nested() {
             let mut region = self.nested_boundary_count as usize;
             for index in 0..self.nested_boundary_count as usize {
                 let boundary = self.nested_boundaries[index];
                 let (base, quote) = self.nested_effective_reserves(boundary, index)?;
-                let boundary_price = mul_div_u128(quote, NAD as u128, base)?;
-                if price_nad >= boundary_price {
+                let boundary_price = Price::from_reserves(quote, base, Rounding::Down)?;
+                if price_e18 >= boundary_price {
                     region = index;
                     break;
                 }
@@ -1723,10 +1724,10 @@ impl ConcentratedCurveGeometry {
         let branch = if self.is_cpmm() {
             ConcentratedCurveBranch::LowerTail
         } else {
-            let (lower_price, upper_price) = self.range_prices_nad()?.ok_or(ErrorCode::BrokenInvariant)?;
-            if price_nad <= lower_price {
+            let (lower_price, upper_price) = self.range_prices_e18()?.ok_or(ErrorCode::BrokenInvariant)?;
+            if price_e18 <= lower_price {
                 ConcentratedCurveBranch::LowerTail
-            } else if price_nad >= upper_price {
+            } else if price_e18 >= upper_price {
                 ConcentratedCurveBranch::UpperTail
             } else {
                 ConcentratedCurveBranch::Inner

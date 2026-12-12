@@ -1,7 +1,7 @@
 use anchor_lang::prelude::*;
 
 use crate::{
-    constants::{BPS_DENOMINATOR, NAD},
+    constants::{BPS_DENOMINATOR, NAD, PRICE_SCALE},
     errors::ErrorCode,
     math::{mul_div_ceil_u128, mul_div_u128},
     state::*,
@@ -89,7 +89,7 @@ pub(crate) struct LiquidationReads {
 
 /// The EMA reference curve and the price, depth and shape that determine it.
 pub(crate) struct EmaReferenceCurve {
-    price: u64,
+    price: u128,
     depth: u128,
     pub(crate) cache: ConcentratedCurveCache,
     pub(crate) geometry: ConcentratedCurveGeometry,
@@ -123,7 +123,7 @@ impl LiquidationReads {
     /// again only when one of them changes.
     pub(crate) fn ema_curve(
         &mut self,
-        price: u64,
+        price: u128,
         depth: u128,
         parameters: ConcentratedCurveParameters,
     ) -> Result<&EmaReferenceCurve> {
@@ -345,7 +345,7 @@ impl Market {
     ) -> Result<Option<(u64, LiquidationHealth)>> {
         let available = position.collateral(asset);
         let risk = self.current_risk()?;
-        let price = self.pessimistic_collateral_price_nad(asset.opposite(), &risk, false);
+        let price = self.pessimistic_collateral_price_e18(asset.opposite(), &risk, false);
         let debit =
             self.flash_collateral_debit_at_price(asset, repay.cash_repaid, fee, discount, collateral_fee, price)?;
         if debit >= available {
@@ -379,7 +379,7 @@ impl Market {
         fee: u64,
         discount: u16,
         collateral_fee: LeverageCollateralFee,
-        price: u64,
+        price: u128,
     ) -> Result<u64> {
         let obligation = repayment.checked_add(fee).ok_or(ErrorCode::MarketMathOverflow)?;
         // Combine the discount and price before rounding. Converting the resulting
@@ -388,8 +388,10 @@ impl Market {
         let normalized_obligation = self.normalize_amount(obligation as u128, self.side(asset).asset_decimals)?;
         let normalized_collateral = mul_div_ceil_u128(
             normalized_obligation,
-            10_000 * u128::from(NAD),
-            u128::from(10_000 - discount) * u128::from(price),
+            10_000 * PRICE_SCALE,
+            u128::from(10_000 - discount)
+                .checked_mul(price)
+                .ok_or(ErrorCode::MarketMathOverflow)?,
         )?;
         let credit = self.denormalize_amount_ceil(normalized_collateral, self.side(asset.opposite()).asset_decimals)?;
         collateral_fee.effective_gross_for_credit(credit)

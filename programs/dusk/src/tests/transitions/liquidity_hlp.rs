@@ -10,7 +10,7 @@ fn extreme_forward_price_does_not_block_inactive_hlp_checkpoint() {
     market.base_side.asset_decimals = 0;
     market.quote_side.asset_decimals = 0;
     market.add_liquidity(1, NAD + 1).unwrap();
-    let spot = market.current_concentrated_spot_price_nad().unwrap().unwrap();
+    let spot = market.current_concentrated_spot_price_e18().unwrap().unwrap();
     assert!(spot as u128 > (NAD as u128) * (NAD as u128));
     assert_eq!(market.base_hlp_vault.hlp_supply, 0);
     assert_eq!(market.quote_hlp_vault.hlp_supply, 0);

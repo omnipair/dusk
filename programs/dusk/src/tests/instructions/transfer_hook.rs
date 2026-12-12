@@ -160,7 +160,7 @@ fn virtual_hlp_context_checkpoints_pending_yield_before_transfer() {
 
 
         parameter_revisions: [0; crate::state::PARAMETER_FAMILY_COUNT],
-        last_marginal_observation_nad: 0,
+        last_marginal_observation_e18: 0,
         curve_revision: 0,
         risk_revision: 0,
         last_update_slot: 0,

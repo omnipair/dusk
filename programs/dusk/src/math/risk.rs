@@ -3,7 +3,7 @@ use anchor_lang::prelude::*;
 use crate::{
     constants::{BPS_DENOMINATOR, NAD, NATURAL_LOG_OF_TWO_NAD, TAYLOR_TERMS},
     errors::ErrorCode,
-    math::{mul_div_u128, slots_to_ms, taylor_exp},
+    math::{div_rem_native, mul_div_u128, slots_to_ms, taylor_exp},
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -44,28 +44,55 @@ pub(crate) fn ema_decay_nad(last_slot: u64, current_slot: u64, half_life_ms: u64
     taylor_exp(-x, NAD, TAYLOR_TERMS)
 }
 
-// The first component is the nearest whole NAD unit. The signed remainder
-// retains the exact e18 state across serialization and subsequent updates.
-pub(crate) fn price_ema(previous: (u64, i32), observed_nad: u64, alpha_nad: u64) -> (u64, i32) {
-    let (last_nad, fraction_e18) = previous;
-    if last_nad == 0 || observed_nad == 0 {
-        return (observed_nad, 0);
+// The first component is the nearest whole price unit. The signed remainder
+// keeps the state exact at NAD times that unit across serialization and
+// subsequent updates.
+pub(crate) fn price_ema(previous: (u128, i32), observed: u128, alpha_nad: u64) -> (u128, i32) {
+    let (last, fraction) = previous;
+    if last == 0 || observed == 0 {
+        return (observed, 0);
     }
-    if alpha_nad == NAD || previous == (observed_nad, 0) {
+    if alpha_nad == NAD || previous == (observed, 0) {
         return previous;
     }
 
-    // NAD prices times NAD weights are already e18. Only the old fraction
-    // needs a division. Its magnitude is at most NAD/2, so its weighted
-    // product fits i64 even at full retention.
-    let weighted_fraction = i64::from(fraction_e18) * alpha_nad as i64;
-    let retained_fraction = (weighted_fraction + weighted_fraction.signum() * (NAD / 2) as i64) / NAD as i64;
-    let next_e18 = i128::from(last_nad) * i128::from(alpha_nad)
-        + i128::from(observed_nad) * i128::from(NAD - alpha_nad)
-        + i128::from(retained_fraction);
-    let scale = i128::from(NAD);
-    let rounded_nad = (next_e18 + scale / 2) / scale;
-    (rounded_nad as u64, (next_e18 - rounded_nad * scale) as i32)
+    // The state is V = last * NAD + fraction, with |fraction| <= NAD / 2, and
+    // V' = last * alpha + observed * (NAD - alpha) + round(fraction * alpha / NAD).
+    // Written as V' = observed * NAD + (last - observed) * alpha + retained,
+    // the weighted difference splits exactly into whole units and a remainder
+    // below NAD, so no product of a price and a weight is formed. The old
+    // fraction's weighted product fits i64 even at full retention.
+    let weighted_fraction = i64::from(fraction) * alpha_nad as i64;
+    let retained = (weighted_fraction + weighted_fraction.signum() * (NAD / 2) as i64) / NAD as i64;
+    let (units, sub_unit) = div_rem_native(last.abs_diff(observed), u128::from(NAD));
+    // `sub_unit` and `alpha_nad` are below NAD, so their product fits u64,
+    // and `units * alpha_nad` stays below the difference.
+    let weighted = sub_unit as u64 * alpha_nad;
+    let whole = units * u128::from(alpha_nad) + u128::from(weighted / NAD);
+    // `remainder < NAD` and `|retained| <= NAD / 2`, so the carried part lies
+    // in (-NAD, 2 * NAD) and rounds to -1, 0 or 1 whole units.
+    let remainder = (weighted % NAD) as i64;
+    let scale = NAD as i64;
+    let carried = if last >= observed {
+        remainder + retained + scale / 2
+    } else {
+        retained + scale / 2 - remainder
+    };
+    let carry = carried.div_euclid(scale);
+    let next_fraction = carried - carry * scale - scale / 2;
+    // V' >= min(last, observed) * NAD - NAD / 2 > 0, so the rounded unit is
+    // never negative.
+    let moved = if last >= observed {
+        observed + whole
+    } else {
+        observed - whole
+    };
+    let rounded = if carry >= 0 {
+        moved + carry as u128
+    } else {
+        moved - carry.unsigned_abs() as u128
+    };
+    (rounded, next_fraction as i32)
 }
 
 pub(crate) fn ema_u128(last_ema: u128, input: u128, last_slot: u64, current_slot: u64, half_life_ms: u64) -> u128 {

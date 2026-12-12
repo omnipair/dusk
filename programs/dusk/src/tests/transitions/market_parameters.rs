@@ -175,7 +175,7 @@ fn invariant_market(base_cash: u64, quote_cash: u64) -> Market {
         protocol_interest_markup_bps: 0,
 
         parameter_revisions: [0; crate::state::PARAMETER_FAMILY_COUNT],
-        last_marginal_observation_nad: 0,
+        last_marginal_observation_e18: 0,
         curve_revision: 0,
         risk_revision: 0,
         last_update_slot: 0,
@@ -648,10 +648,10 @@ fn virtual_reserve_sums_fixed_and_isolated_debt_ledgers_separately() {
 fn borrower_risk_valuation_uses_curve_depth_ema_cap() {
     let mut market = invariant_market(1_000_000, 1_000_000);
     market.risk = Risk {
-        base_price_ema_nad: NAD,
-        quote_price_ema_nad: NAD,
-        directional_base_price_ema_nad: NAD,
-        directional_quote_price_ema_nad: NAD,
+        base_price_ema_e18: u128::from(NAD),
+        quote_price_ema_e18: u128::from(NAD),
+        directional_base_price_ema_e18: u128::from(NAD),
+        directional_quote_price_ema_e18: u128::from(NAD),
         curve_depth_ema_nad: zero_decimal_nad(100_000),
         ..Risk::default()
     };
@@ -693,10 +693,10 @@ fn borrowing_uses_only_full_range_tail_of_concentrated_market() {
     let cache = market.amm.concentrated_curve_cache;
     let current_depth = cache.tail_liquidity + cache.concentrated_liquidity;
     let risk = Risk {
-        base_price_ema_nad: NAD,
-        quote_price_ema_nad: NAD,
-        directional_base_price_ema_nad: NAD,
-        directional_quote_price_ema_nad: NAD,
+        base_price_ema_e18: u128::from(NAD),
+        quote_price_ema_e18: u128::from(NAD),
+        directional_base_price_ema_e18: u128::from(NAD),
+        directional_quote_price_ema_e18: u128::from(NAD),
         observed_curve_depth_nad: current_depth,
         curve_depth_ema_nad: current_depth,
         ..Risk::default()
@@ -705,7 +705,7 @@ fn borrowing_uses_only_full_range_tail_of_concentrated_market() {
         .collateral_value_nad(MarketAsset::Base, collateral_amount, &risk)
         .unwrap();
     let cpmm = ConcentratedCurveGeometry::cpmm();
-    let cpmm_point = cpmm.point_at_price_nad(NAD as u128, cache.tail_liquidity).unwrap();
+    let cpmm_point = cpmm.point_at_price_e18(NAD as u128, cache.tail_liquidity).unwrap();
     let tail_only_value = cpmm
         .quote_exact_in(
             cpmm_point,
@@ -715,7 +715,7 @@ fn borrowing_uses_only_full_range_tail_of_concentrated_market() {
         .unwrap()
         .amount_out;
     let concentrated = cache.geometry().unwrap();
-    let concentrated_point = cache.center_point(NAD).unwrap();
+    let concentrated_point = cache.center_point(u128::from(NAD)).unwrap();
     let live_trade_value = concentrated
         .quote_exact_in(
             concentrated_point,
@@ -733,10 +733,10 @@ fn borrowing_uses_only_full_range_tail_of_concentrated_market() {
 fn reconstructed_risk_curve_caps_depth_by_sudden_current_drawdown() {
     let curve_depth_ema_nad = zero_decimal_nad(1_000_000);
     let high_risk = Risk {
-        base_price_ema_nad: NAD,
-        quote_price_ema_nad: NAD,
-        directional_base_price_ema_nad: NAD,
-        directional_quote_price_ema_nad: NAD,
+        base_price_ema_e18: u128::from(NAD),
+        quote_price_ema_e18: u128::from(NAD),
+        directional_base_price_ema_e18: u128::from(NAD),
+        directional_quote_price_ema_e18: u128::from(NAD),
         observed_curve_depth_nad: curve_depth_ema_nad,
         curve_depth_ema_nad,
         ..Risk::default()
@@ -910,8 +910,8 @@ fn global_health_contribution_keeps_collateral_when_its_cap_exceeds_raw_atoms() 
     // every deposit, repayment and withdrawal of such a position.
     let market = memecoin_market();
     let risk = Risk {
-        base_price_ema_nad: 60,
-        directional_base_price_ema_nad: 60,
+        base_price_ema_e18: 60,
+        directional_base_price_ema_e18: 60,
         ..market.risk
     };
     let collateral = 10_000_000_000_000_000_000;
@@ -930,9 +930,9 @@ fn borrow_depth_keeps_the_reserve_when_virtual_depth_exceeds_raw_atoms() {
     // base reserve near 3.2e19 atoms, beyond u64. The actual reserve binds;
     // converting first reverted every borrow's daily-limit check.
     let mut market = memecoin_market();
-    let spot = market.risk.base_price_ema_nad;
-    market.risk.base_price_ema_nad = spot / 1_000;
-    market.risk.directional_base_price_ema_nad = spot / 1_000;
+    let spot = market.risk.base_price_ema_e18;
+    market.risk.base_price_ema_e18 = spot / 1_000;
+    market.risk.directional_base_price_ema_e18 = spot / 1_000;
     let (base_depth, quote_depth) = market.pessimistic_borrow_reserve_depths(&market.risk).unwrap();
     assert_eq!(base_depth, market.curve_reserve(MarketAsset::Base).unwrap());
     assert!(quote_depth > 0);
@@ -952,8 +952,8 @@ fn repayment_survives_a_collateral_mark_collapse_past_raw_atoms() {
         .deposit_collateral(&mut position, MarketAsset::Base, 400_000_000_000_000_000)
         .unwrap();
     market.borrow(&mut position, MarketAsset::Quote, 100_000_000_000, 0, 0).unwrap();
-    market.risk.base_price_ema_nad = 3;
-    market.risk.directional_base_price_ema_nad = 3;
+    market.risk.base_price_ema_e18 = 3;
+    market.risk.directional_base_price_ema_e18 = 3;
     market.repay(&mut position, MarketAsset::Quote, 40_000_000_000).unwrap();
     let rest = u64::try_from(position.fixed_quote_debt(&market.debt).unwrap()).unwrap();
     market.repay(&mut position, MarketAsset::Quote, rest).unwrap();
@@ -969,10 +969,10 @@ fn global_health_cap_remains_bounded_after_collateral_appreciates() {
     market.debt.global_health_quote_contribution_for_base_debt = 150_000;
     market.debt.global_health_quote_value_for_base_debt_nad = zero_decimal_nad(150_000);
     market.risk = Risk {
-        base_price_ema_nad: NAD / 2,
-        quote_price_ema_nad: NAD * 2,
-        directional_base_price_ema_nad: NAD / 2,
-        directional_quote_price_ema_nad: NAD * 2,
+        base_price_ema_e18: u128::from(NAD / 2),
+        quote_price_ema_e18: u128::from(NAD * 2),
+        directional_base_price_ema_e18: u128::from(NAD / 2),
+        directional_quote_price_ema_e18: u128::from(NAD * 2),
         curve_depth_ema_nad: zero_decimal_nad(1_000_000),
         ..Risk::default()
     };
@@ -994,10 +994,10 @@ fn base_debt_health_after_quote_price_move(
     denominator: u64,
 ) -> (MarketHealth, MarketHealth, MarketHealth) {
     let risk = &mut market.risk;
-    risk.quote_price_ema_nad = risk.quote_price_ema_nad * numerator / denominator;
-    risk.directional_quote_price_ema_nad = risk.directional_quote_price_ema_nad * numerator / denominator;
-    risk.base_price_ema_nad = risk.base_price_ema_nad * denominator / numerator;
-    risk.directional_base_price_ema_nad = risk.directional_base_price_ema_nad * denominator / numerator;
+    risk.quote_price_ema_e18 = risk.quote_price_ema_e18 * u128::from(numerator) / u128::from(denominator);
+    risk.directional_quote_price_ema_e18 = risk.directional_quote_price_ema_e18 * u128::from(numerator) / u128::from(denominator);
+    risk.base_price_ema_e18 = risk.base_price_ema_e18 * u128::from(denominator) / u128::from(numerator);
+    risk.directional_base_price_ema_e18 = risk.directional_base_price_ema_e18 * u128::from(denominator) / u128::from(numerator);
     let stored = market.market_health().unwrap();
     let value_nad = market.debt.global_health_quote_value_for_base_debt_nad;
     market.debt.global_health_quote_value_for_base_debt_nad = u128::MAX;
@@ -1516,7 +1516,7 @@ fn fee_compounding_rate_is_configurable_from_zero_through_one_hundred_percent() 
 fn concentration_execution_schedules_guarded_intermediate_and_final_shapes() {
     let mut market = controller_market(1_000_000, 1_000_000);
     market.finalize_amm_transition_and_observe_risk(1).unwrap();
-    let old_price = market.current_concentrated_spot_price_nad().unwrap();
+    let old_price = market.current_concentrated_spot_price_e18().unwrap();
     let old_value = market.funded_reserve_value().unwrap();
     market
         .execute_parameter_updates(
@@ -1543,7 +1543,7 @@ fn concentration_execution_schedules_guarded_intermediate_and_final_shapes() {
     assert_eq!(market.try_to_vec().unwrap(), intermediate);
     assert!(
         market
-            .current_concentrated_spot_price_nad()
+            .current_concentrated_spot_price_e18()
             .unwrap()
             .unwrap()
             .abs_diff(old_price.unwrap())
@@ -2087,7 +2087,7 @@ fn high_decimal_borrow_partial_repay_and_liquidation_preserve_dust_debt() {
         market.risk = Risk::default();
         market.prepare_amm_for_swap(0).unwrap();
         market.refresh_risk().unwrap();
-        assert_eq!(market.risk.cached_spot_base_price_nad, NAD);
+        assert_eq!(market.risk.cached_spot_base_price_e18, u128::from(NAD));
         let debt_asset = if base_decimals >= quote_decimals {
             MarketAsset::Base
         } else {
@@ -2420,8 +2420,8 @@ fn daily_limit_prices_each_side_at_its_own_collateral_point() {
     // A low quote EMA moves only the quote-collateral point. That point prices
     // base debt, so base depth shrinks; quote debt, priced at the untouched
     // base-collateral point, keeps its depth.
-    stressed.risk.quote_price_ema_nad = NAD / 2;
-    stressed.risk.directional_quote_price_ema_nad = NAD / 2;
+    stressed.risk.quote_price_ema_e18 = u128::from(NAD / 2);
+    stressed.risk.directional_quote_price_ema_e18 = u128::from(NAD / 2);
     let (plain_base, plain_quote) = plain.pessimistic_borrow_reserve_depths(&plain.risk).unwrap();
     let (base, quote) = stressed.pessimistic_borrow_reserve_depths(&stressed.risk).unwrap();
     assert!(base < plain_base, "{base} vs {plain_base}");

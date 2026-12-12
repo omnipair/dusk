@@ -5,7 +5,7 @@ fn virtual_reserves_match_spot_when_pessimistic_price_matches_spot() {
     let x = 1_000 * NAD as u128;
     let y = 500 * NAD as u128;
 
-    let (x_virt, y_virt) = cpmm_virtual_reserves_at_pessimistic_price(x, y, NAD / 2, NAD / 2).unwrap();
+    let (x_virt, y_virt) = cpmm_virtual_reserves_at_pessimistic_price(x, y, u128::from(NAD / 2), u128::from(NAD / 2)).unwrap();
 
     assert_eq!(x_virt, x);
     assert_eq!(y_virt, y);
@@ -16,7 +16,7 @@ fn virtual_reserves_move_to_lower_pessimistic_price_coordinate() {
     let x = 1_000 * NAD as u128;
     let y = 1_000 * NAD as u128;
 
-    let (x_virt, y_virt) = cpmm_virtual_reserves_at_pessimistic_price(x, y, 2 * NAD, NAD / 4).unwrap();
+    let (x_virt, y_virt) = cpmm_virtual_reserves_at_pessimistic_price(x, y, u128::from(2 * NAD), u128::from(NAD / 4)).unwrap();
 
     assert_eq!(x_virt, 2_000 * NAD as u128);
     assert_eq!(y_virt, 500 * NAD as u128);

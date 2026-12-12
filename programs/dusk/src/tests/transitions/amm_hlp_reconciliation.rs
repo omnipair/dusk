@@ -26,10 +26,10 @@ fn native_hlp_first_deposit_prices_backing_before_receipt_mint() {
                 withdrawal: 0,
             });
             market.deposit_single_sided(asset, 10_000 * CALIBRATION_UNIT, 1).unwrap();
-            let current_price = market.current_concentrated_spot_price_nad().unwrap().unwrap();
+            let current_price = market.current_concentrated_spot_price_e18().unwrap().unwrap();
             let cached_price = match asset {
-                MarketAsset::Base => market.base_hlp_vault.cached_settlement_price_nad,
-                MarketAsset::Quote => market.quote_hlp_vault.cached_settlement_price_nad,
+                MarketAsset::Base => market.base_hlp_vault.cached_settlement_price_e18,
+                MarketAsset::Quote => market.quote_hlp_vault.cached_settlement_price_e18,
             };
             assert_eq!(cached_price, current_price as u128, "amp={amp} asset={asset:?}");
             // No market move occurred. A second entry must not trip the
@@ -56,12 +56,12 @@ fn native_hlp_operations_settle_past_a_full_bucket() {
     // Spot falls 1% below the center with the EMA following it. The empty
     // bucket cannot fund that move, so the next slot defers it and retains
     // dynamic surcharge.
-    let center = market.amm.center_price_nad;
+    let center = market.amm.center_price_e18;
     market = sale(&market, MarketAsset::Base, 1_000 * CALIBRATION_UNIT, 2).unwrap().0;
-    let spot = market.current_concentrated_spot_price_nad().unwrap().unwrap();
+    let spot = market.current_concentrated_spot_price_e18().unwrap().unwrap();
     assert!(spot < center - center / 100, "spot={spot} center={center}");
-    market.amm.price_ema_nad = spot;
-    market.amm.last_trade_price_nad = spot;
+    market.amm.price_ema_e18 = spot;
+    market.amm.last_trade_price_e18 = spot;
     market = sale(&market, MarketAsset::Base, 10 * CALIBRATION_UNIT, 3).unwrap().0;
     assert!(market.amm.deferred_controller_target.is_active());
     assert!(market.amm.retain_dynamic_surcharge);
@@ -102,16 +102,16 @@ fn native_hlp_operations_settle_past_a_full_bucket() {
 fn fund_recenter(market: &mut Market) {
     // The controller follows the EMA only toward executable spot, so a sale
     // first moves spot below the center, toward the EMA set below.
-    let center = market.amm.center_price_nad;
+    let center = market.amm.center_price_e18;
     *market = sale(market, MarketAsset::Base, 1_000 * CALIBRATION_UNIT, 2).unwrap().0;
-    assert!(market.current_concentrated_spot_price_nad().unwrap().unwrap() < center - center / 200);
+    assert!(market.current_concentrated_spot_price_e18().unwrap().unwrap() < center - center / 200);
     market
         .credit_protected_recenter_reserve(MarketAsset::Base, 1_000 * CALIBRATION_UNIT)
         .unwrap();
     market
         .credit_protected_recenter_reserve(MarketAsset::Quote, 2_000 * CALIBRATION_UNIT)
         .unwrap();
-    market.amm.price_ema_nad = NAD * 9 / 10;
+    market.amm.price_ema_e18 = u128::from(NAD * 9 / 10);
     // The sale's slot already made its one controller decision (AMM-02), so
     // the funded move lands in the next slot.
     assert!(market.advance_one_amm_controller_target(3).unwrap());
@@ -145,7 +145,7 @@ fn native_hlp_swap_after_funded_recenter() {
         crate::transitions::amm::prepare_concentrated_cache_at_point(
             state.ordinary_base,
             state.ordinary_quote,
-            market.current_curve_center_price_nad().unwrap(),
+            market.current_curve_center_price_e18().unwrap(),
             market.config.amm.concentrated_curve_parameters().unwrap(),
         )
         .unwrap()

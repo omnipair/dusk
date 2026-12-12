@@ -865,7 +865,7 @@ impl<'info> CloseLeverage<'info> {
                 SwapOrigin::LeverageClose,
                 current_slot,
                 swap_event,
-                receipt.swap.start_price_nad,
+                receipt.swap.start_price_e18,
                 &ctx.accounts.market,
             )?,
             ctx.accounts.event_authority.to_account_info(),

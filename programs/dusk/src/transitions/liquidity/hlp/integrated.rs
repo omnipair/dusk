@@ -11,7 +11,7 @@ use anchor_lang::prelude::*;
 use crate::errors::ErrorCode;
 
 use crate::{
-    math::mul_div_u128,
+    math::{mul_div_u128, Price, Rounding},
     transitions::amm::{
         ConcentratedCurveDirection, ConcentratedCurveGeometry, ConcentratedCurvePoint, ConcentratedCurveQuote,
     },
@@ -100,27 +100,27 @@ impl IntegratedCurveState {
     }
 
     /// Replace the endpoint carry cover without charging net NAV again.
-    pub(crate) fn with_funding_carry_cover(mut self, price_nad: u64) -> Result<Self> {
-        require!(price_nad > 0, ErrorCode::InvalidSettlementPrice);
+    pub(crate) fn with_funding_carry_cover(mut self, price_e18: u128) -> Result<Self> {
+        require!(price_e18 > 0, ErrorCode::InvalidSettlementPrice);
         let old = self.funding_carry_cover;
         let base = if self.frozen_hlp_mask & 1 == 0 {
-            crate::math::mul_div_ceil_u128(
+            Price::amount_for(
                 u128::from(self.base_hlp_quote_carry)
                     .checked_mul(self.quote_atom_nad)
                     .ok_or(ErrorCode::MarketMathOverflow)?,
-                crate::constants::NAD as u128,
-                price_nad as u128,
+                price_e18,
+                Rounding::Up,
             )?
         } else {
             0
         };
         let quote = if self.frozen_hlp_mask & 2 == 0 {
-            crate::math::mul_div_ceil_u128(
+            Price::value_at(
                 u128::from(self.quote_hlp_base_carry)
                     .checked_mul(self.base_atom_nad)
                     .ok_or(ErrorCode::MarketMathOverflow)?,
-                price_nad as u128,
-                crate::constants::NAD as u128,
+                price_e18,
+                Rounding::Up,
             )?
         } else {
             0
@@ -456,7 +456,7 @@ pub(crate) fn apply_compounded_srlp_fee_to_end(
     end: &mut IntegratedCurveState,
     fee_is_base: bool,
     compounded_fee_nad: u128,
-    endpoint_price_nad: u128,
+    endpoint_price_e18: u128,
     eligible_srlp_supply: u64,
     base_hlp_srlp_shares: u64,
     quote_hlp_srlp_shares: u64,
@@ -466,7 +466,7 @@ pub(crate) fn apply_compounded_srlp_fee_to_end(
         return Ok(());
     }
     require!(eligible_srlp_supply > 0, ErrorCode::SupplyUnderflow);
-    require!(endpoint_price_nad > 0, ErrorCode::InvalidSettlementPrice);
+    require!(endpoint_price_e18 > 0, ErrorCode::InvalidSettlementPrice);
     require_gte!(
         eligible_srlp_supply,
         base_hlp_srlp_shares
@@ -507,7 +507,7 @@ pub(crate) fn apply_compounded_srlp_fee_to_end(
         quote_hlp_fee
     };
     if fee_is_base {
-        let quote_equity_gain = mul_div_u128(quote_hlp_fee, endpoint_price_nad, crate::constants::NAD as u128)?;
+        let quote_equity_gain = Price::value_at(quote_hlp_fee, endpoint_price_e18, Rounding::Down)?;
         end.ordinary_base = end
             .ordinary_base
             .checked_add(
@@ -529,7 +529,7 @@ pub(crate) fn apply_compounded_srlp_fee_to_end(
             .checked_add(quote_equity_gain)
             .ok_or(ErrorCode::MarketMathOverflow)?;
     } else {
-        let base_equity_gain = mul_div_u128(base_hlp_fee, crate::constants::NAD as u128, endpoint_price_nad)?;
+        let base_equity_gain = Price::amount_for(base_hlp_fee, endpoint_price_e18, Rounding::Down)?;
         end.ordinary_quote = end
             .ordinary_quote
             .checked_add(

@@ -8,20 +8,20 @@ use crate::math::arithmetic::normalize_to_nad;
 pub(crate) fn prepare_centered_concentrated_geometry(
     base_reserve: u128,
     quote_reserve: u128,
-    center_price_nad: u64,
+    center_price_e18: u128,
     parameters: ConcentratedCurveParameters,
 ) -> Result<ConcentratedCurveGeometry> {
     if parameters.is_cpmm() {
         parameters.validate(u64::MAX)?;
         return Ok(ConcentratedCurveGeometry::cpmm());
     }
-    prepare_centered_concentrated_cache(base_reserve, quote_reserve, center_price_nad, parameters)?.geometry()
+    prepare_centered_concentrated_cache(base_reserve, quote_reserve, center_price_e18, parameters)?.geometry()
 }
 
 pub(crate) fn prepare_centered_concentrated_cache(
     base_reserve: u128,
     quote_reserve: u128,
-    center_price_nad: u64,
+    center_price_e18: u128,
     parameters: ConcentratedCurveParameters,
 ) -> Result<ConcentratedCurveCache> {
     parameters.validate(u64::MAX)?;
@@ -31,11 +31,11 @@ pub(crate) fn prepare_centered_concentrated_cache(
     require!(base_reserve > 0 && quote_reserve > 0, ErrorCode::InsufficientLiquidity);
     let spot = mul_div_u128(quote_reserve, NAD as u128, base_reserve)?;
     require!(
-        spot.abs_diff(center_price_nad as u128) <= 1,
+        spot.abs_diff(center_price_e18 as u128) <= 1,
         ErrorCode::InvalidMarketConfig
     );
 
-    let sqrt_center_nad = sqrt_ratio_nad(center_price_nad as u128)?;
+    let sqrt_center_nad = sqrt_ratio_nad(center_price_e18 as u128)?;
     let (core_sqrt_width, outer_sqrt_width) = parameters.sqrt_widths_nad()?;
     let core_lower_sqrt_price_nad = mul_div_u128(sqrt_center_nad, NAD as u128, core_sqrt_width)?;
     let core_upper_sqrt_price_nad = mul_div_u128(sqrt_center_nad, core_sqrt_width, NAD as u128)?;
@@ -117,15 +117,15 @@ pub(crate) fn cpmm_reserves_from_invariant_at_spot_ratio(
 pub(crate) fn cpmm_virtual_reserves_at_pessimistic_price(
     x_spot: u128,
     y_spot: u128,
-    x_price_nad: u64,
-    x_directional_price_nad: u64,
+    x_price_e18: u128,
+    x_directional_price_e18: u128,
 ) -> Result<(u128, u128)> {
     // Minimum liquidity check to prevent sqrt precision loss
     if x_spot < MIN_LIQUIDITY as u128 || y_spot < MIN_LIQUIDITY as u128 {
         return Ok((0, 0));
     }
-    let pessimistic_price_nad = x_price_nad.min(x_directional_price_nad) as u128;
-    if pessimistic_price_nad == 0 {
+    let pessimistic_price_e18 = x_price_e18.min(x_directional_price_e18) as u128;
+    if pessimistic_price_e18 == 0 {
         return Ok((x_spot, y_spot));
     }
 
@@ -136,13 +136,13 @@ pub(crate) fn cpmm_virtual_reserves_at_pessimistic_price(
     // to keep intermediates within u128 (at a small precision cost).
     let x_virt_squared = match k.checked_mul(NAD as u128) {
         Some(value) => value
-            .checked_div(pessimistic_price_nad)
+            .checked_div(pessimistic_price_e18)
             .ok_or(ErrorCode::DenominatorOverflow)?,
         None => {
             let partial = x_spot
                 .checked_mul(NAD as u128)
                 .ok_or(ErrorCode::MarketMathOverflow)?
-                .checked_div(pessimistic_price_nad)
+                .checked_div(pessimistic_price_e18)
                 .ok_or(ErrorCode::DenominatorOverflow)?;
             partial.checked_mul(y_spot).ok_or(ErrorCode::MarketMathOverflow)?
         }
@@ -152,11 +152,11 @@ pub(crate) fn cpmm_virtual_reserves_at_pessimistic_price(
 
     // k * P_pessimistic / NAD
     // Try direct multiplication first; on overflow, split as (y * P / NAD) * x.
-    let y_virt_squared = match k.checked_mul(pessimistic_price_nad) {
+    let y_virt_squared = match k.checked_mul(pessimistic_price_e18) {
         Some(value) => value.checked_div(NAD as u128).ok_or(ErrorCode::DenominatorOverflow)?,
         None => {
             let partial = y_spot
-                .checked_mul(pessimistic_price_nad)
+                .checked_mul(pessimistic_price_e18)
                 .ok_or(ErrorCode::MarketMathOverflow)?
                 .checked_div(NAD as u128)
                 .ok_or(ErrorCode::DenominatorOverflow)?;
@@ -175,8 +175,8 @@ pub(crate) fn cpmm_amount_out(x: u64, y: u64, dx: u64) -> Result<u64> {
 }
 
 impl ConcentratedCurveCache {
-    pub(crate) fn center_point(self, center_price_nad: u64) -> Result<ConcentratedCurvePoint> {
-        self.center_point_with_geometry(center_price_nad, self.geometry()?)
+    pub(crate) fn center_point(self, center_price_e18: u128) -> Result<ConcentratedCurvePoint> {
+        self.center_point_with_geometry(center_price_e18, self.geometry()?)
     }
 }
 
@@ -189,16 +189,16 @@ impl ConcentratedCurveParameters {
         }
     }
 
-    pub(crate) fn price_bounds_nad(self, center_price_nad: u64) -> Result<Option<(u128, u128)>> {
-        require!(center_price_nad > 0, ErrorCode::InvalidSettlementPrice);
+    pub(crate) fn price_bounds_nad(self, center_price_e18: u128) -> Result<Option<(u128, u128)>> {
+        require!(center_price_e18 > 0, ErrorCode::InvalidSettlementPrice);
         if self.is_cpmm() {
             return Ok(None);
         }
         let outer_width = Self::width_ratio_nad(u32::from(self.core_half_width_bps) + u32::from(self.fade_width_bps))?;
-        let lower = mul_div_u128(center_price_nad as u128, NAD as u128, outer_width)?;
-        let upper = mul_div_u128(center_price_nad as u128, outer_width, NAD as u128)?;
+        let lower = mul_div_u128(center_price_e18 as u128, NAD as u128, outer_width)?;
+        let upper = mul_div_u128(center_price_e18 as u128, outer_width, NAD as u128)?;
         require!(
-            lower > 0 && lower < center_price_nad as u128 && upper > center_price_nad as u128,
+            lower > 0 && lower < center_price_e18 as u128 && upper > center_price_e18 as u128,
             ErrorCode::InvalidMarketConfig
         );
         Ok(Some((lower, upper)))
@@ -207,8 +207,8 @@ impl ConcentratedCurveParameters {
 
 impl ConcentratedCurveGeometry {
     /// Marginal Quote-per-Base price of the active concentrated segment.
-    pub(crate) fn spot_price_nad(self, point: ConcentratedCurvePoint) -> Result<u128> {
+    pub(crate) fn spot_price_e18(self, point: ConcentratedCurvePoint) -> Result<u128> {
         self.validate()?;
-        self.spot_price_nad_prevalidated(point)
+        self.spot_price_e18_prevalidated(point)
     }
 }

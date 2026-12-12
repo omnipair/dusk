@@ -319,8 +319,8 @@ impl Market {
             // No curve remains to observe; risk keeps its last prices.
             return Ok(self.risk);
         }
-        let price_nad = self
-            .current_concentrated_spot_price_nad()?
+        let price_e18 = self
+            .current_concentrated_spot_price_e18()?
             .ok_or(ErrorCode::BrokenInvariant)?;
         let curve_depth_nad = self
             .amm
@@ -329,10 +329,9 @@ impl Market {
             .checked_add(self.amm.concentrated_curve_cache.concentrated_liquidity)
             .ok_or(ErrorCode::InvariantOverflow)?;
         let curve_depth_nad = self.recognized_oracle_depth(curve_depth_nad)?;
-        // NAD² fits u64, so the exact reciprocal avoids a costly wide divide.
-        let quote_price_nad = quote_price_from_base_nad(price_nad)?;
+        let quote_price_e18 = Price::invert(price_e18, Rounding::Down)?;
         self.risk
-            .refreshed(price_nad, quote_price_nad, curve_depth_nad, &self.config, current_slot)
+            .refreshed(price_e18, quote_price_e18, curve_depth_nad, &self.config, current_slot)
     }
 
     /// O(1) risk observation for the concentrated tail+band curve. The quote has
@@ -341,25 +340,24 @@ impl Market {
     #[inline(always)]
     pub(crate) fn observe_risk_from_concentrated_curve(
         &mut self,
-        current_base_price_nad: u64,
+        current_base_price_e18: u128,
         current_curve_depth_nad: u128,
         current_slot: u64,
     ) -> Result<()> {
         let current_curve_depth_nad = self.recognized_oracle_depth(current_curve_depth_nad)?;
         require!(
-            current_base_price_nad > 0 && current_curve_depth_nad > 0,
+            current_base_price_e18 > 0 && current_curve_depth_nad > 0,
             ErrorCode::InsufficientLiquidity
         );
-        // NAD² fits u64; keep this exact reciprocal on the swap hot path.
-        let current_quote_price_nad = quote_price_from_base_nad(current_base_price_nad)?;
+        let current_quote_price_e18 = Price::invert(current_base_price_e18, Rounding::Down)?;
         self.risk = self.risk.refreshed(
-            current_base_price_nad,
-            current_quote_price_nad,
+            current_base_price_e18,
+            current_quote_price_e18,
             current_curve_depth_nad,
             &self.config,
             current_slot,
         )?;
-        self.last_marginal_observation_nad = current_base_price_nad;
+        self.last_marginal_observation_e18 = current_base_price_e18;
         self.last_update_slot = current_slot;
         Ok(())
     }
@@ -369,7 +367,7 @@ impl Market {
     /// scalar snapshot and the current curve parameters.
     pub(crate) fn observe_current_risk(&mut self, current_slot: u64) -> Result<()> {
         let price_nad = self
-            .current_concentrated_spot_price_nad()?
+            .current_concentrated_spot_price_e18()?
             .ok_or(ErrorCode::BrokenInvariant)?;
         let curve_depth_nad = self
             .amm
@@ -403,14 +401,14 @@ impl Market {
             self.risk.observed_curve_depth_nad = 0;
             self.risk.last_snapshot_slot = current_slot;
             self.amm.concentrated_curve_cache = Default::default();
-            self.last_marginal_observation_nad = 0;
+            self.last_marginal_observation_e18 = 0;
             self.risk_revision = self.curve_revision;
             self.last_update_slot = current_slot;
             return Ok(());
         }
 
         let price_nad = self
-            .current_concentrated_spot_price_nad()?
+            .current_concentrated_spot_price_e18()?
             .ok_or(ErrorCode::BrokenInvariant)?;
         let curve_depth_nad = self
             .amm
@@ -429,15 +427,15 @@ impl Market {
         risk: &Risk,
         include_directional_ema: bool,
     ) -> Result<(u128, ConcentratedCurveDirection)> {
-        let collateral_price_nad =
-            self.pessimistic_collateral_price_nad(collateral_asset, risk, include_directional_ema);
-        require!(collateral_price_nad > 0, ErrorCode::InvalidSettlementPrice);
-        let base_price_nad = collateral_curve_base_price_nad(collateral_asset, collateral_price_nad)?;
+        let collateral_price_e18 =
+            self.pessimistic_collateral_price_e18(collateral_asset, risk, include_directional_ema);
+        require!(collateral_price_e18 > 0, ErrorCode::InvalidSettlementPrice);
+        let base_price_e18 = collateral_curve_base_price_e18(collateral_asset, collateral_price_e18)?;
         let direction = match collateral_asset {
             MarketAsset::Base => ConcentratedCurveDirection::BaseToQuote,
             MarketAsset::Quote => ConcentratedCurveDirection::QuoteToBase,
         };
-        Ok((base_price_nad, direction))
+        Ok((base_price_e18, direction))
     }
 
     /// Rebuilds the full concentrated curve at the pessimistic price and
@@ -454,7 +452,7 @@ impl Market {
             ConcentratedCurveDirection,
         )>,
     > {
-        let (base_price_nad, direction) =
+        let (base_price_e18, direction) =
             self.pessimistic_curve_price_and_direction(collateral_asset, risk, include_directional_ema)?;
         let mut cache = self.amm.concentrated_curve_cache;
         let current_total_liquidity = cache
@@ -482,7 +480,7 @@ impl Market {
             require!(cache.concentrated_liquidity >= 2, ErrorCode::InsufficientLiquidity);
         }
         let geometry = cache.geometry()?;
-        let point = geometry.point_at_price_nad(base_price_nad, cache.tail_liquidity)?;
+        let point = geometry.point_at_price_e18(base_price_e18, cache.tail_liquidity)?;
         Ok(Some((geometry, point, direction)))
     }
 
@@ -500,7 +498,7 @@ impl Market {
             ConcentratedCurveDirection,
         )>,
     > {
-        let (base_price_nad, direction) =
+        let (base_price_e18, direction) =
             self.pessimistic_curve_price_and_direction(collateral_asset, risk, include_directional_ema)?;
         let cache = self.amm.concentrated_curve_cache;
         let current_total_liquidity = cache
@@ -518,7 +516,7 @@ impl Market {
             mul_div_u128(cache.tail_liquidity, target_total_liquidity, current_total_liquidity)?;
         require!(target_tail_liquidity > 0, ErrorCode::InsufficientLiquidity);
         let geometry = ConcentratedCurveGeometry::cpmm();
-        let point = geometry.point_at_price_nad(base_price_nad, target_tail_liquidity)?;
+        let point = geometry.point_at_price_e18(base_price_e18, target_tail_liquidity)?;
         Ok(Some((geometry, point, direction)))
     }
 
@@ -681,22 +679,22 @@ impl Market {
             .checked_mul(self.config.global_health_contribution_cap_bps as u128)
             .and_then(|value| value.checked_div(BPS_DENOMINATOR as u128))
             .ok_or(ErrorCode::MarketMathOverflow)?;
-        let price_nad = self.pessimistic_collateral_price_nad(collateral_asset, risk, false) as u128;
-        if price_nad == 0 {
+        let price_e18 = self.pessimistic_collateral_price_e18(collateral_asset, risk, false);
+        if price_e18 == 0 {
             return Ok(HealthContribution::default());
         }
         let collateral_decimals = self.side(collateral_asset).asset_decimals;
         // A cap beyond u128 or beyond a token account cannot bind the
         // position's own collateral, so it saturates instead of reverting the
         // deposit, repayment or withdrawal that recomputes it.
-        let collateral_cap_nad = mul_div_u128(value_cap_nad, NAD as u128, price_nad).unwrap_or(u128::MAX);
+        let collateral_cap_nad = Price::amount_for(value_cap_nad, price_e18, Rounding::Down).unwrap_or(u128::MAX);
         let collateral = total_collateral.min(saturating_raw_atoms(self, collateral_cap_nad, collateral_decimals)?);
         // The floored value of floored collateral never exceeds the cap; the
         // bound also stands in for a product too wide for u128.
-        let value_nad = mul_div_u128(
+        let value_nad = Price::value_at(
             self.normalize_amount(collateral as u128, collateral_decimals)?,
-            price_nad,
-            NAD as u128,
+            price_e18,
+            Rounding::Down,
         )
         .unwrap_or(value_cap_nad)
         .min(value_cap_nad);
@@ -843,9 +841,9 @@ impl Market {
     ) -> Result<u128> {
         let collateral_amount_nad =
             self.normalize_amount(collateral_amount as u128, self.side(collateral_asset).asset_decimals)?;
-        let price_nad = self.pessimistic_collateral_price_nad(collateral_asset, risk, false);
-        require!(price_nad > 0, ErrorCode::InvalidSettlementPrice);
-        mul_div_u128(collateral_amount_nad, price_nad as u128, NAD as u128)
+        let price_e18 = self.pessimistic_collateral_price_e18(collateral_asset, risk, false);
+        require!(price_e18 > 0, ErrorCode::InvalidSettlementPrice);
+        Price::value_at(collateral_amount_nad, price_e18, Rounding::Down)
     }
 
     fn global_side_health(
@@ -939,12 +937,12 @@ impl Market {
         // written. Today's price is the symmetric EMA, as at recording, so a
         // same-slot sale cannot move the cap (Nemesis R2-LEND-02).
         let counted_value_nad = aggregate_contribution.value_nad.min(contribution_value_cap_nad);
-        let collateral_price_nad = self.pessimistic_collateral_price_nad(collateral_asset, risk, false) as u128;
-        let current_contribution_cap_nad = if collateral_price_nad == 0 {
+        let collateral_price_e18 = self.pessimistic_collateral_price_e18(collateral_asset, risk, false);
+        let current_contribution_cap_nad = if collateral_price_e18 == 0 {
             0
         } else {
             // A cap beyond u128 cannot bind the stored contribution below.
-            mul_div_u128(counted_value_nad, NAD as u128, collateral_price_nad).unwrap_or(u128::MAX)
+            Price::amount_for(counted_value_nad, collateral_price_e18, Rounding::Down).unwrap_or(u128::MAX)
         };
         let contribution_nad = stored_contribution_nad.min(current_contribution_cap_nad);
         if contribution_nad == 0 {
@@ -990,15 +988,15 @@ impl Market {
         })
     }
 
-    pub(crate) fn pessimistic_collateral_price_nad(
+    pub(crate) fn pessimistic_collateral_price_e18(
         &self,
         collateral_asset: MarketAsset,
         risk: &Risk,
         include_directional_ema: bool,
-    ) -> u64 {
+    ) -> u128 {
         let (symmetric, directional) = match collateral_asset {
-            MarketAsset::Base => (risk.base_price_ema_nad, risk.directional_base_price_ema_nad),
-            MarketAsset::Quote => (risk.quote_price_ema_nad, risk.directional_quote_price_ema_nad),
+            MarketAsset::Base => (risk.base_price_ema_e18, risk.directional_base_price_ema_e18),
+            MarketAsset::Quote => (risk.quote_price_ema_e18, risk.directional_quote_price_ema_e18),
         };
         if include_directional_ema {
             symmetric.min(directional)
@@ -1419,14 +1417,14 @@ impl Market {
             // otherwise price the mint against a stale NAV basis.
             self.advance_amm_clock(current_slot)?;
             self.freeze_negative_hlp_vaults()?;
-            let (_, _, price_nad) = self.checkpoint_hlp_vaults_with_price()?;
+            let (_, _, price_e18) = self.checkpoint_hlp_vaults_with_price()?;
             let curve_depth_nad = self
                 .amm
                 .concentrated_curve_cache
                 .tail_liquidity
                 .checked_add(self.amm.concentrated_curve_cache.concentrated_liquidity)
                 .ok_or(ErrorCode::InvariantOverflow)?;
-            self.observe_risk_from_concentrated_curve(price_nad, curve_depth_nad, current_slot)?;
+            self.observe_risk_from_concentrated_curve(price_e18, curve_depth_nad, current_slot)?;
             self.risk_revision = self.curve_revision;
         }
         Ok(())
@@ -2055,34 +2053,16 @@ mod market_interest_tests {
 #[cfg(test)]
 include!("../../tests/support/lending.rs");
 
-/// Base-price curve coordinate of a collateral mark, both in NAD. Quote
-/// collateral is executed quote-to-base, so its reciprocal is rounded up:
-/// a higher base price values the quote collateral lower, never above the
-/// mark health uses. Shared by lending admission and the EMA liquidation curve.
-pub(crate) fn collateral_curve_base_price_nad(
+/// Base-price curve coordinate of a collateral mark. Quote collateral is
+/// executed quote-to-base, so its reciprocal is rounded up: a higher base
+/// price values the quote collateral lower, never above the mark health uses.
+/// Shared by lending admission and the EMA liquidation curve.
+pub(crate) fn collateral_curve_base_price_e18(
     collateral_asset: MarketAsset,
-    collateral_price_nad: u64,
+    collateral_price_e18: u128,
 ) -> Result<u128> {
     match collateral_asset {
-        MarketAsset::Base => Ok(u128::from(collateral_price_nad)),
-        MarketAsset::Quote => ceil_div(
-            u128::from(NAD)
-                .checked_mul(u128::from(NAD))
-                .ok_or(ErrorCode::MarketMathOverflow)?,
-            u128::from(collateral_price_nad),
-        )
-        .ok_or_else(|| ErrorCode::MarketMathOverflow.into()),
+        MarketAsset::Base => Ok(collateral_price_e18),
+        MarketAsset::Quote => Price::invert(collateral_price_e18, Rounding::Up),
     }
-}
-
-/// Quote price as the reciprocal of a base price, both in NAD. A base mark
-/// above NAD² is representable, but its floored reciprocal is zero, which
-/// risk observation rejects and which would freeze the market. Such a quote
-/// price is below one NAD unit, so it is clamped to the smallest unit.
-#[inline(always)]
-pub(crate) fn quote_price_from_base_nad(base_price_nad: u64) -> Result<u64> {
-    NAD.checked_mul(NAD)
-        .and_then(|value| value.checked_div(base_price_nad))
-        .map(|value| value.max(1))
-        .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
 }

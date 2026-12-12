@@ -570,7 +570,7 @@ proptest! {
         let mut market = Market::current_layout();
         market.debt.base_borrow_index_nad = NAD as u128;
         market.debt.quote_borrow_index_nad = NAD as u128;
-        market.amm.launch_reference_price_nad = NAD;
+        market.amm.launch_reference_price_e18 = u128::from(NAD);
         market.protocol_interest_markup_bps = markup;
         market.operator.interest_share_bps = operator_share;
         market.add_liquidity(100_000, 100_000).unwrap();
@@ -667,8 +667,8 @@ proptest! {
         market.config.swap_fee_bps = 30;
         *market.amm = AmmState::default();
         market.prepare_amm_for_swap(1).unwrap();
-        market.risk.base_price_ema_nad = NAD;
-        market.risk.quote_price_ema_nad = NAD;
+        market.risk.base_price_ema_e18 = u128::from(NAD);
+        market.risk.quote_price_ema_e18 = u128::from(NAD);
         market.observe_current_risk(1).unwrap();
         let asset_in = if base_in { MarketAsset::Base } else { MarketAsset::Quote };
         let out_asset = asset_in.opposite();

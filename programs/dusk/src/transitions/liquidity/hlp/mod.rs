@@ -382,7 +382,7 @@ impl Market {
         Ok((base_delta, quote_delta))
     }
 
-    pub(crate) fn checkpoint_hlp_vaults_with_price(&mut self) -> Result<(i128, i128, u64)> {
+    pub(crate) fn checkpoint_hlp_vaults_with_price(&mut self) -> Result<(i128, i128, u128)> {
         let prices = current_hlp_curve_prices(self)?;
         checkpoint_hlp_yield_from_srlp(self, MarketAsset::Base)?;
         checkpoint_hlp_yield_from_srlp(self, MarketAsset::Quote)?;
@@ -398,7 +398,7 @@ impl Market {
         } else {
             0
         };
-        Ok((base_delta, quote_delta, prices.base_in_quote_nad() as u64))
+        Ok((base_delta, quote_delta, prices.base_in_quote_e18()))
     }
 
     pub fn checkpoint_hlp_yield_from_srlp(&mut self, target_asset: MarketAsset) -> Result<()> {

@@ -51,7 +51,7 @@ fn initialized_market() -> BenchmarkMarket {
             quote_hlp_srlp_vault: Pubkey::new_unique(),
             params_hash: [7; 32],
             initial_liquidity_authority: Pubkey::new_unique(),
-            bootstrap_price_nad: 0,
+            bootstrap_price_e18: 0,
             launch_fee_progress_offset: 0,
             bump: 255,
         },
@@ -1521,7 +1521,7 @@ fn prepared_leverage_open_and_full_unwind_match_native_transitions_exactly() {
         },
         multiplier_bps: 20_000,
         min_collateral_out: 1,
-        limit_price_nad: 0,
+        limit_price_e18: 0,
         requested_referrer: Some(referrer),
         policy,
     };
@@ -1670,7 +1670,7 @@ fn failed_prepared_leverage_execution_rolls_back_every_owned_account() {
         },
         multiplier_bps: 20_000,
         min_collateral_out: 1,
-        limit_price_nad: 0,
+        limit_price_e18: 0,
         requested_referrer: None,
         policy: BenchmarkLeveragePolicy {
             protocol_swap_fee_bps: 0,
@@ -1728,7 +1728,7 @@ fn liquidation_bid_matches_native_transition_and_keeps_partial_collateral() {
             },
         )
         .unwrap();
-    let opening_reference = position.auction().floor_price_nad;
+    let opening_reference = position.auction().floor_price_e18;
     benchmark
         .execute_swap(BenchmarkSwapRequest {
             asset_in: MarketAsset::Quote,
@@ -1744,7 +1744,7 @@ fn liquidation_bid_matches_native_transition_and_keeps_partial_collateral() {
     benchmark.advance_to(clock).unwrap();
     let current_reference = benchmark
         .market()
-        .liquidation_reference_price_nad(position.position(), MarketAsset::Base)
+        .liquidation_reference_price_e18(position.position(), MarketAsset::Base)
         .unwrap();
     assert_ne!(current_reference, opening_reference);
     let plan_request = BenchmarkLiquidationPlanRequest {
@@ -1767,10 +1767,10 @@ fn liquidation_bid_matches_native_transition_and_keeps_partial_collateral() {
     let preview = benchmark.preview_liquidation(&position, preview_request).unwrap();
     assert_eq!(plan, preview.plan);
     assert_eq!(
-        preview.plan.auction_price_nad,
+        preview.plan.auction_price_e18,
         position
             .position()
-            .liquidation_auction_bid_price_nad(position.auction(), clock.unix_timestamp, current_reference)
+            .liquidation_auction_bid_price_e18(position.auction(), clock.unix_timestamp, current_reference)
             .unwrap()
     );
     assert_eq!(preview.native.socialized_loss, 0);
@@ -1795,7 +1795,7 @@ fn liquidation_bid_matches_native_transition_and_keeps_partial_collateral() {
             0,
             native_plan.terms,
             LiquidationPricing::ReferencePrice {
-                debt_per_collateral_price_nad: native_plan.auction_price_nad,
+                debt_per_collateral_price_e18: native_plan.auction_price_e18,
             },
         )
         .unwrap();
@@ -1913,10 +1913,10 @@ fn floor_shortfall_closes_automatically_and_late_failure_rolls_back() {
     assert_eq!(execution.position_after.quote_collateral, 0);
     assert_eq!(execution.position_after.auction_debt_asset, u8::MAX);
     let settled = benchmark.market();
-    let final_price = settled.current_concentrated_spot_price_nad().unwrap().unwrap();
-    assert_eq!(settled.amm.last_trade_price_nad, final_price);
-    assert_eq!(settled.risk.cached_spot_base_price_nad, final_price);
-    assert_eq!(settled.last_marginal_observation_nad, final_price);
+    let final_price = settled.current_concentrated_spot_price_e18().unwrap().unwrap();
+    assert_eq!(settled.amm.last_trade_price_e18, final_price);
+    assert_eq!(settled.risk.cached_spot_base_price_e18, final_price);
+    assert_eq!(settled.last_marginal_observation_e18, final_price);
 }
 
 #[test]

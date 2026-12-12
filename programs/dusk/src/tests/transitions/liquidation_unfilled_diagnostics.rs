@@ -62,7 +62,7 @@ fn diagnose_unfilled(
                     swap.quote.fee.base_fee_rate_nad,
                     swap.quote.fee.divergence_fee_rate_nad,
                     swap.quote.fee.volatility_fee_rate_nad,
-                    trial.amm.center_price_nad
+                    trial.amm.center_price_e18
                 );
             }
         }

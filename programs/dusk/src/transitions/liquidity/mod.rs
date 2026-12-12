@@ -3,9 +3,9 @@ mod hlp;
 pub use hlp::*;
 
 use crate::{
-    constants::{MIN_LIQUIDITY, NAD},
+    constants::{MIN_LIQUIDITY, PRICE_SCALE},
     errors::ErrorCode,
-    math::{ceil_div, mul_div_ceil_u128, mul_div_u128, SqrtU128},
+    math::{ceil_div, mul_div_ceil_u128, mul_div_u128, Price, Rounding, SqrtU128},
     state::{Market, MarketAsset},
 };
 use anchor_lang::prelude::*;
@@ -139,18 +139,17 @@ impl Market {
             .srlp_supply
             .checked_sub(supply_before)
             .ok_or(ErrorCode::SupplyUnderflow)?;
-        let seeded_price_nad = if supply_before == 0 {
+        let seeded_price_e18 = if supply_before == 0 {
             let base_nad =
                 self.normalize_amount(u128::from(receipt.base_reserve_credit), self.base_side.asset_decimals)?;
             let quote_nad =
                 self.normalize_amount(u128::from(receipt.quote_reserve_credit), self.quote_side.asset_decimals)?;
-            let price = mul_div_u128(quote_nad, u128::from(NAD), base_nad)?;
-            let price = u64::try_from(price).map_err(|_| ErrorCode::MarketMathOverflow)?;
+            let price = Price::from_reserves(quote_nad, base_nad, Rounding::Down)?;
             require!(price > 0, ErrorCode::InvalidSettlementPrice);
-            if self.amm.launch_reference_price_nad > 0 {
+            if self.amm.launch_reference_price_e18 > 0 {
                 require_eq!(
                     price,
-                    self.amm.launch_reference_price_nad,
+                    self.amm.launch_reference_price_e18,
                     ErrorCode::InvalidSettlementPrice
                 );
             }
@@ -177,9 +176,9 @@ impl Market {
             self.synchronize_tranche_income();
             require_eq!(creator_gross - seed, receipt.srlp_amount, ErrorCode::BrokenInvariant);
         }
-        if let Some(seeded_price_nad) = seeded_price_nad {
-            if self.amm.launch_reference_price_nad == 0 {
-                self.amm.launch_reference_price_nad = seeded_price_nad;
+        if let Some(seeded_price_e18) = seeded_price_e18 {
+            if self.amm.launch_reference_price_e18 == 0 {
+                self.amm.launch_reference_price_e18 = seeded_price_e18;
             }
             self.initial_liquidity_authority = Pubkey::default();
         }
@@ -212,17 +211,17 @@ impl Market {
         // authenticated observation fixes the ratio; both arguments are caps.
         // Round the base down and the required quote up to whole token atoms.
         if self.base_side.shares.srlp_supply == 0 && self.oracle.policy.lambda_bps > 0 {
-            let price = u128::from(self.oracle.runtime.observation()?.price_nad);
+            let price = self.oracle.runtime.observation()?.price_e18;
             require!(price > 0, ErrorCode::InvalidSettlementPrice);
             let quote = self.normalize_amount(u128::from(max_quote_reserve_credit), self.quote_side.asset_decimals)?;
             // A limit beyond u128 leaves the caller's base cap binding.
-            let base_limit = mul_div_u128(quote, u128::from(NAD), price).unwrap_or(u128::MAX);
+            let base_limit = Price::amount_for(quote, price, Rounding::Down).unwrap_or(u128::MAX);
             let base_cap = self.normalize_amount(u128::from(max_base_reserve_credit), self.base_side.asset_decimals)?;
             max_base_reserve_credit =
                 self.denormalize_amount_floor(base_limit.min(base_cap), self.base_side.asset_decimals)?;
             let base = self.normalize_amount(u128::from(max_base_reserve_credit), self.base_side.asset_decimals)?;
             max_quote_reserve_credit = self.denormalize_amount_ceil(
-                mul_div_ceil_u128(base, price, u128::from(NAD))?,
+                Price::value_at(base, price, Rounding::Up)?,
                 self.quote_side.asset_decimals,
             )?;
             require!(
@@ -435,9 +434,9 @@ impl Market {
             reserves.base > 0 && reserves.quote > 0,
             ErrorCode::InsufficientLiquidity
         );
-        let price = match self.current_concentrated_spot_price_nad()? {
-            Some(price) => u128::from(price),
-            None => mul_div_u128(reserves.quote, u128::from(NAD), reserves.base)?,
+        let price = match self.current_concentrated_spot_price_e18()? {
+            Some(price) => price,
+            None => Price::from_reserves(reserves.quote, reserves.base, Rounding::Down)?,
         };
         require!(price > 0, ErrorCode::InvalidSettlementPrice);
         let base_bucket = self.normalize_amount(u128::from(base_bucket), self.base_side.asset_decimals)?;
@@ -449,7 +448,7 @@ impl Market {
                 reserves.quote,
                 base_bucket,
                 quote_bucket,
-                u128::from(NAD),
+                PRICE_SCALE,
                 price,
             ),
             MarketAsset::Quote => (
@@ -458,7 +457,7 @@ impl Market {
                 quote_bucket,
                 base_bucket,
                 price,
-                u128::from(NAD),
+                PRICE_SCALE,
             ),
         };
         let reserve_value = if both_sides {

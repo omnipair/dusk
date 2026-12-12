@@ -2,7 +2,7 @@
 //! separate from the bounded market price; a provider report never values a
 //! loan independently of executable market pricing.
 use crate::{
-    constants::{NAD, ORACLE_FUTURE_TIMESTAMP_TOLERANCE_SECONDS},
+    constants::{BPS_DENOMINATOR, NAD, ORACLE_FUTURE_TIMESTAMP_TOLERANCE_SECONDS, PRICE_SCALE},
     errors::ErrorCode,
     math::{mul_div_ceil_u128, mul_div_u128},
 };
@@ -116,8 +116,8 @@ impl OraclePolicy {
         let denominator = quote.map_or(1, |q| q.price);
         let denominator_confidence = quote.map_or(0, |q| q.confidence);
         let exponent = base.exponent - quote.map_or(0, |q| q.exponent);
-        let price = ratio_nad(base.price, denominator, exponent, false)?;
-        let lower = ratio_nad(
+        let price = ratio_price(base.price, denominator, exponent, false)?;
+        let lower = ratio_price(
             base.price - base.confidence,
             denominator
                 .checked_add(denominator_confidence)
@@ -125,7 +125,7 @@ impl OraclePolicy {
             exponent,
             false,
         )?;
-        let upper = ratio_nad(
+        let upper = ratio_price(
             base.price
                 .checked_add(base.confidence)
                 .ok_or(ErrorCode::MarketMathOverflow)?,
@@ -135,13 +135,14 @@ impl OraclePolicy {
         )?;
         let confidence = price.abs_diff(lower).max(price.abs_diff(upper));
         require!(price > 0 && confidence < price, ErrorCode::OracleInvalidObservation);
+        // `confidence * 10_000 <= price * bps`, exact without a wide product.
         require!(
-            u128::from(confidence) * 10_000 <= u128::from(price) * u128::from(self.max_confidence_bps),
+            confidence <= mul_div_u128(price, u128::from(self.max_confidence_bps), u128::from(BPS_DENOMINATOR))?,
             ErrorCode::OracleInvalidObservation
         );
         Ok(OracleObservation {
-            price_nad: price,
-            confidence_nad: confidence,
+            price_e18: price,
+            confidence_e18: confidence,
             publish_time: quote.map_or(base.publish_time, |q| base.publish_time.min(q.publish_time)),
             posted_slot: quote.map_or(base.posted_slot, |q| base.posted_slot.min(q.posted_slot)),
             sequence: quote.map_or(base.sequence, |q| base.sequence.min(q.sequence)),
@@ -286,8 +287,8 @@ pub struct NormalizedOracleV1 {
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
 pub struct OracleObservation {
-    pub price_nad: u64,
-    pub confidence_nad: u64,
+    pub price_e18: u128,
+    pub confidence_e18: u128,
     pub publish_time: i64,
     pub posted_slot: u64,
     pub sequence: u64,
@@ -324,23 +325,25 @@ impl OracleObservation {
     }
 }
 
-fn ratio_nad(base: u64, quote: u64, exponent: i32, up: bool) -> Result<u64> {
+/// `base / quote * 10^exponent` as a price at `PRICE_SCALE`. A
+/// normalized report's `price_nad` reaches here as a raw value with exponent
+/// -9, so the provider ABI keeps its scale whatever the price scale.
+fn ratio_price(base: u64, quote: u64, exponent: i32, up: bool) -> Result<u128> {
     require!(quote > 0, ErrorCode::OracleInvalidObservation);
     let scale = 10_u128
         .checked_pow(exponent.unsigned_abs())
         .ok_or(ErrorCode::MarketMathOverflow)?;
     let divide = if up { mul_div_ceil_u128 } else { mul_div_u128 };
-    let value = if exponent >= 0 {
-        divide(u128::from(base) * u128::from(NAD), scale, u128::from(quote))?
+    Ok(if exponent >= 0 {
+        divide(u128::from(base) * PRICE_SCALE, scale, u128::from(quote))?
     } else {
-        let unscaled = divide(u128::from(base), u128::from(NAD), u128::from(quote))?;
+        let unscaled = divide(u128::from(base), PRICE_SCALE, u128::from(quote))?;
         if up {
             unscaled.div_ceil(scale)
         } else {
             unscaled / scale
         }
-    };
-    u64::try_from(value).map_err(|_| ErrorCode::MarketMathOverflow.into())
+    })
 }
 
 /// Persisted policy and replay protection. `runtime` occupies zero wire bytes
@@ -389,7 +392,7 @@ struct RuntimeOracleContext {
 #[derive(Clone)]
 struct RuntimeCurve {
     parameters: crate::transitions::amm::ConcentratedCurveParameters,
-    center: u64,
+    center: u128,
     policy: OraclePolicy,
     curve: std::rc::Rc<crate::math::op_gamm::BoundedOracleCurve>,
 }
@@ -484,7 +487,7 @@ impl RuntimePricing {
     pub(crate) fn curve(
         &self,
         parameters: crate::transitions::amm::ConcentratedCurveParameters,
-        center: u64,
+        center: u128,
         policy: OraclePolicy,
     ) -> Result<std::rc::Rc<crate::math::op_gamm::BoundedOracleCurve>> {
         let bound = self.bound.as_ref().ok_or(ErrorCode::OracleAccountMissing)?;
@@ -506,7 +509,7 @@ impl RuntimePricing {
                     if let Err(error) = curve.reconfigure(
                         parameters,
                         center,
-                        observation.price_nad,
+                        observation.price_e18,
                         policy.lambda_bps,
                         policy.adjustment_cap_nad,
                     ) {
@@ -525,7 +528,7 @@ impl RuntimePricing {
         let curve = std::rc::Rc::new(crate::math::op_gamm::BoundedOracleCurve::new(
             parameters,
             center,
-            observation.price_nad,
+            observation.price_e18,
             policy.lambda_bps,
             policy.adjustment_cap_nad,
         )?);

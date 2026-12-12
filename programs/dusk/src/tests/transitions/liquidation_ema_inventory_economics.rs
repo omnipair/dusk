@@ -1,5 +1,5 @@
 // Audit-only counterfactual: no production implementation or policy selection.
-use crate::transitions::liquidity::{current_hlp_signed_navs_with_prices, hlp_curve_prices_from_base_price_nad};
+use crate::transitions::liquidity::{current_hlp_signed_navs_with_prices, hlp_curve_prices_from_base_price_e18};
 
 fn cmp_trade(m: &Market, a: MarketAsset, gross: u64, f: LeverageCollateralFee) -> Result<(Market, u64)> {
     let mut t = m.clone();
@@ -45,7 +45,7 @@ fn cmp_nav(m: &Market, debt: MarketAsset, mark: u64) -> Result<[f64; 6]> {
     } else {
         u128::from(NAD).pow(2) / u128::from(mark)
     };
-    let (base, quote) = current_hlp_signed_navs_with_prices(&t, hlp_curve_prices_from_base_price_nad(p)?)?;
+    let (base, quote) = current_hlp_signed_navs_with_prices(&t, hlp_curve_prices_from_base_price_e18(p)?)?;
     let bv = if debt == MarketAsset::Base {
         1.0
     } else {
@@ -179,9 +179,9 @@ fn cmp_v1_inventory(
     require_eq!(a.principal, a.debt, ErrorCode::InvalidArgument); // experiment has no accrued interest
     let collateral = debt.opposite();
     let ema = if collateral == MarketAsset::Base {
-        m.risk.base_price_ema_nad
+        m.risk.base_price_ema_e18
     } else {
-        m.risk.quote_price_ema_nad
+        m.risk.quote_price_ema_e18
     };
     let x = u128::from(m.curve_reserve(collateral)?);
     let y = u128::from(m.curve_reserve(debt)?);

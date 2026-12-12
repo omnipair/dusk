@@ -71,7 +71,7 @@ fn recovered_price_gives_same_liquidation_eligibility_across_refresh_schedules()
     let mut market = seeded_market(PAIRS[0], 1e8, Shape::Cpmm).unwrap();
     market.config.ema_half_life_ms = 300_000;
     market.update_at_slot(1).unwrap();
-    assert_eq!(market.risk.cached_spot_quote_price_nad, 10_000);
+    assert_eq!(market.risk.cached_spot_quote_price_e18, 10_000);
     let mut position = BorrowPosition::default();
     position.clear_liquidation_auction();
     market
@@ -84,7 +84,7 @@ fn recovered_price_gives_same_liquidation_eligibility_across_refresh_schedules()
         .borrow(&mut position, MarketAsset::Base, capacity.max_borrow_amount.unwrap(), 0, 1)
         .unwrap();
     // Start with a lower EMA and a recovered spot that holds throughout the interval.
-    market.risk.quote_price_ema_nad = 9_400;
+    market.risk.quote_price_ema_e18 = 9_400;
     market.risk.quote_price_ema_fraction_e18 = 0;
     let position = LiquidationPositionRef::Borrow(&position);
     let health = |market: &Market| {
@@ -100,8 +100,8 @@ fn recovered_price_gives_same_liquidation_eligibility_across_refresh_schedules()
     }
     market.update_at_slot(end_slot).unwrap();
 
-    assert_eq!(market.risk.quote_price_ema_nad, 9_700);
-    assert_eq!(frequent.risk.quote_price_ema_nad, market.risk.quote_price_ema_nad);
+    assert_eq!(market.risk.quote_price_ema_e18, 9_700);
+    assert_eq!(frequent.risk.quote_price_ema_e18, market.risk.quote_price_ema_e18);
     let sparse_health = health(&market);
     let frequent_health = health(&frequent);
     assert_eq!(frequent_health.collateral_value, sparse_health.collateral_value);

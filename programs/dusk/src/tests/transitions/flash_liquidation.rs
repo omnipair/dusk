@@ -719,14 +719,14 @@ fn external_write_off_gap_earns_no_bonus_and_quotes_from_the_published_point() {
         let gap_after = crate::transitions::liquidity::hlp_recovery_gaps(&market).unwrap()[target.code() as usize];
         assert_eq!(vault.write_off_recovery_exempt, gap_after - gap_before);
         // Until a rebuild, quotes start from the published point.
-        let published = market.current_concentrated_spot_price_nad().unwrap();
+        let published = market.current_concentrated_spot_price_e18().unwrap();
         let quote = market.quote_leverage_swap(MarketAsset::Base, 1_000, 1).unwrap();
         let mut book = market.clone();
         book.base_hlp_vault.write_off_recovery_exempt = 0;
         book.quote_hlp_vault.write_off_recovery_exempt = 0;
         let unanchored = book.quote_leverage_swap(MarketAsset::Base, 1_000, 1).unwrap();
-        assert_eq!(Some(quote.start_price_nad), published, "{asset:?}");
-        assert_ne!(Some(unanchored.start_price_nad), published, "{asset:?}");
+        assert_eq!(Some(quote.start_price_e18), published, "{asset:?}");
+        assert_ne!(Some(unanchored.start_price_e18), published, "{asset:?}");
     }
 }
 
@@ -741,7 +741,7 @@ fn flash_collateral_debit_rounds_up_by_at_most_one_atom() {
             for discount in [50_u16, 333, 500] {
                 for repayment in [1_u64, 7, 999, 12_345] {
                     let debit = market
-                        .flash_collateral_debit_at_price(asset, repayment, 0, discount, fee, price)
+                        .flash_collateral_debit_at_price(asset, repayment, 0, discount, fee, u128::from(price))
                         .unwrap();
                     // Value of `amount` collateral atoms in debt atoms, scaled by
                     // 10,000 - discount, against the obligation scaled by 10,000.
@@ -765,7 +765,7 @@ fn flash_collateral_quotes_at_low_prices_round_only_the_final_raw_atom() {
         market.base_side.asset_decimals = crate::constants::MIN_AMOUNT_DECIMALS;
         market.quote_side.asset_decimals = crate::constants::MIN_AMOUNT_DECIMALS;
         let price = NAD / 10;
-        let debit = market.flash_collateral_debit_at_price(asset, 1, 0, 100, LeverageCollateralFee::default(), price).unwrap();
+        let debit = market.flash_collateral_debit_at_price(asset, 1, 0, 100, LeverageCollateralFee::default(), u128::from(price)).unwrap();
         assert_eq!(debit, 11);
     }
 }
@@ -779,12 +779,12 @@ fn same_slot_hlp_quote_uses_published_price_after_bucket_release() {
     assert_eq!(crate::transitions::liquidity::hlp_recovery_gaps(&market).unwrap(), initial_gap);
     market.release_protected_recenter_reserves().unwrap();
     assert_eq!(market.base_side.reserves.protected_recenter_reserve, 0);
-    let published = market.current_concentrated_spot_price_nad().unwrap().unwrap();
+    let published = market.current_concentrated_spot_price_e18().unwrap().unwrap();
     let quote = market.quote_leverage_swap(MarketAsset::Base, 1_000, 1).unwrap();
-    assert_eq!(quote.start_price_nad, published);
+    assert_eq!(quote.start_price_e18, published);
     market.amm.bucket_price_anchor = false;
     let without_anchor = market.quote_leverage_swap(MarketAsset::Base, 1_000, 1).unwrap();
-    assert_ne!(without_anchor.start_price_nad, published);
+    assert_ne!(without_anchor.start_price_e18, published);
 }
 
 /// A write-off that opens an hLP funding gap without rebuilding the vault
@@ -832,8 +832,8 @@ fn a_write_off_gap_earns_no_flash_recovery_discount() {
         // the quote's symmetric EMA, up to the release's one-atom rounding.
         let risk = market.current_risk_at_slot(market.amm.last_observation_slot).unwrap();
         let ema = u128::from(match target {
-            MarketAsset::Base => risk.base_price_ema_nad,
-            MarketAsset::Quote => risk.quote_price_ema_nad,
+            MarketAsset::Base => risk.base_price_ema_e18,
+            MarketAsset::Quote => risk.quote_price_ema_e18,
         });
         let collateral_value = u128::from(flash.collateral_credit) * ema / u128::from(NAD);
         assert!(collateral_value <= u128::from(flash.reserve_credit) + 1, "{asset:?}");

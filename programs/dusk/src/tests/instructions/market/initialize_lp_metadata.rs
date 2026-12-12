@@ -24,7 +24,7 @@ fn market_creation_seed_prefix_precedes_optional_oracle_and_metadata() {
             config: valid_config(),
             operator_interest_share_bps: 0,
             oracle,
-            bootstrap_price_nad: 0,
+            bootstrap_price_e18: 0,
             launch_fee_progress_offset: 0,
             srlp_metadata: valid_metadata(),
             base_hlp_metadata: valid_metadata(),
@@ -43,7 +43,7 @@ fn market_params_hash_binds_the_creator_and_every_economic_argument() {
         config: valid_config(),
         operator_interest_share_bps: 100,
         oracle: None,
-        bootstrap_price_nad: 0,
+        bootstrap_price_e18: 0,
         launch_fee_progress_offset: 0,
         srlp_metadata: valid_metadata(),
         base_hlp_metadata: valid_metadata(),
@@ -64,7 +64,7 @@ fn market_params_hash_binds_the_creator_and_every_economic_argument() {
     changed.oracle = Some(OraclePolicy::default());
     assert_ne!(changed.params_hash_for(&creator).unwrap(), hash);
     let mut changed = args.clone();
-    changed.bootstrap_price_nad = NAD;
+    changed.bootstrap_price_e18 = u128::from(NAD);
     assert_ne!(changed.params_hash_for(&creator).unwrap(), hash);
     let mut changed = args.clone();
     changed.launch_fee_progress_offset = 1;
@@ -161,11 +161,11 @@ fn first_liquidity_seed_is_authorized_price_bound_and_then_permissionless() {
         .require_initial_liquidity_authority(fixture.initial_liquidity_authority)
         .unwrap();
 
-    fixture.market.amm.launch_reference_price_nad = NAD;
+    fixture.market.amm.launch_reference_price_e18 = u128::from(NAD);
     let receipt = fixture.market.add_liquidity(1_000_000, 100_000_000).unwrap();
     assert_eq!(receipt.base_reserve_credit, 1_000_000);
     assert_eq!(receipt.quote_reserve_credit, 100_000_000);
-    assert_eq!(fixture.market.amm.launch_reference_price_nad, NAD);
+    assert_eq!(fixture.market.amm.launch_reference_price_e18, u128::from(NAD));
     assert_eq!(fixture.market.initial_liquidity_authority, Pubkey::default());
     fixture
         .market
@@ -176,7 +176,7 @@ fn first_liquidity_seed_is_authorized_price_bound_and_then_permissionless() {
 #[test]
 fn first_liquidity_seed_rejects_a_mismatched_graduation_price_without_mutation() {
     let mut fixture = metadata_market();
-    fixture.market.amm.launch_reference_price_nad = 2 * NAD;
+    fixture.market.amm.launch_reference_price_e18 = u128::from(2 * NAD);
     assert!(fixture.market.add_liquidity(1_000_000, 100_000_000).is_err());
     assert_eq!(fixture.market.base_side.reserves.live_reserve, 0);
     assert_eq!(fixture.market.base_side.reserves.cash_reserve, 0);

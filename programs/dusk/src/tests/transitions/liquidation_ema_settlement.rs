@@ -23,11 +23,11 @@ fn ema_emergency_quote_ignores_same_slot_spot_and_observed_depth_in_both_directi
         let quote = |m: &Market| m.clone().prepare_emergency_liquidation(&Ref::Leverage(&p), asset,
             p.collateral_amount, true, fee, fee, fee, 120, 1, 2_000).unwrap().quote;
         let before = quote(&m);
-        let spot_before = m.current_concentrated_spot_price_nad().unwrap().unwrap();
+        let spot_before = m.current_concentrated_spot_price_e18().unwrap().unwrap();
         let mut trade = SwapRequest { current_slot: 1, current_unix_timestamp: 120, asset_in: asset.opposite(),
             reserve_credit: 5_000_000, protocol_fee_bps: 2_000 }.prepare(&mut m).unwrap();
         trade.finalize_state(&mut m, 1, 2_000, ProtocolAuctionSplit::default()).unwrap();
-        assert_ne!(spot_before, m.current_concentrated_spot_price_nad().unwrap().unwrap());
+        assert_ne!(spot_before, m.current_concentrated_spot_price_e18().unwrap().unwrap());
         m.risk.observed_curve_depth_nad /= 2;
         let after = quote(&m);
         assert_eq!(before, after, "amp={amp} hlp={hlp} side={asset:?}");
@@ -87,9 +87,9 @@ fn ema_emergency_concentration_hlp_fees_and_real_cash_settle_without_virtual_res
         assert_eq!(m.side(asset.opposite()).reserves.cash_reserve,
             cash[asset.opposite().code() as usize] + q.collateral_credit - collateral_fee);
         assert_ne!(cache, m.amm.concentrated_curve_cache);
-        assert_eq!(m.amm.center_price_nad, NAD);
+        assert_eq!(m.amm.center_price_e18, u128::from(NAD));
         assert!(m.amm.spendable_protected_profit_nad() <= protected_before);
-        assert_eq!(m.risk.cached_spot_base_price_nad, m.current_concentrated_spot_price_nad().unwrap().unwrap());
+        assert_eq!(m.risk.cached_spot_base_price_e18, m.current_concentrated_spot_price_e18().unwrap().unwrap());
         m.assert_market_invariants().unwrap();
         // A prepared reference plan is consumable exactly once.
         assert!(m.apply_emergency_liquidation(&mut Mut::Leverage(&mut p), asset, &mut prepared, 1, 2_000, ProtocolAuctionSplit::default()).is_err());
@@ -186,8 +186,8 @@ fn a_deposit_in_the_settlement_slot_does_not_deepen_it() {
 fn ema_reference_uses_collateral_direction_even_when_price_emas_are_not_reciprocals() {
     for amp in [1, 4, 10] {
         let mut m = market(amp, false);
-        m.risk.base_price_ema_nad = 2 * NAD;
-        m.risk.quote_price_ema_nad = NAD;
+        m.risk.base_price_ema_e18 = u128::from(2 * NAD);
+        m.risk.quote_price_ema_e18 = u128::from(NAD);
         // Keep this fixture's deliberately non-reciprocal EMA values at the
         // same initialized snapshot slot used by the liquidation reference.
         m.risk.last_snapshot_slot = 1;
@@ -197,7 +197,7 @@ fn ema_reference_uses_collateral_direction_even_when_price_emas_are_not_reciproc
             let point = crate::transitions::amm::ConcentratedCurvePoint {
                 base_reserve: state.ordinary_base, quote_reserve: state.ordinary_quote,
             };
-            let base_price = view.current_concentrated_curve_geometry().unwrap().unwrap().spot_price_nad_prevalidated(point).unwrap();
+            let base_price = view.current_concentrated_curve_geometry().unwrap().unwrap().spot_price_e18_prevalidated(point).unwrap();
             let directional = if collateral == MarketAsset::Base { base_price } else { u128::from(NAD).pow(2) / base_price };
             assert!(directional.abs_diff(u128::from(price)) <= 2);
         }
@@ -211,11 +211,11 @@ fn ema_reference_rounds_a_non_dividing_quote_mark_against_the_collateral() {
     // its health mark. Low coordinates make that gap large (10 instead of 11).
     for (quote_mark, base_price) in [(95_454_545_527_272_727, 11), (3 * NAD, NAD / 3 + 1)] {
         let mut m = market(4, false);
-        m.risk.quote_price_ema_nad = quote_mark;
+        m.risk.quote_price_ema_e18 = u128::from(quote_mark);
         m.risk.last_snapshot_slot = 1;
         let mut scratch = None;
         let (view, _, _) = m.ema_liquidation_curve(MarketAsset::Quote, 1, &mut scratch, &mut Default::default()).unwrap();
-        assert_eq!(view.amm.center_price_nad, base_price);
+        assert_eq!(view.amm.center_price_e18, u128::from(base_price));
         assert!(u128::from(NAD).pow(2) <= u128::from(quote_mark) * u128::from(base_price));
     }
 }
@@ -254,7 +254,7 @@ fn ema_emergency_pays_accrued_hlp_funding_from_real_cash_and_cancels_unpaid_loan
     } }
 }
 
-fn bind_oracle(m: &mut Market, reference_price_nad: u64) {
+fn bind_oracle(m: &mut Market, reference_price_e18: u128) {
     m.oracle.policy = crate::state::OraclePolicy {
         lambda_bps: 2_500,
         adjustment_cap_nad: 2 * NAD,
@@ -262,7 +262,7 @@ fn bind_oracle(m: &mut Market, reference_price_nad: u64) {
     };
     m.oracle.runtime = crate::state::RuntimePricing::bind(
         m.oracle.policy,
-        crate::state::OracleObservation { price_nad: reference_price_nad, ..Default::default() },
+        crate::state::OracleObservation { price_e18: u128::from(reference_price_e18), ..Default::default() },
     );
 }
 
@@ -273,7 +273,7 @@ fn ema_emergency_reference_is_native_on_oracle_markets() {
         let mut native = market(amp, hlp);
         let p = seeded_position(&mut native, asset, 1_100_000, 1_000_000);
         let mut oracle = native.clone();
-        bind_oracle(&mut oracle, reference);
+        bind_oracle(&mut oracle, u128::from(reference));
         let fee = LeverageCollateralFee::default();
         let prepare = |m: &mut Market| m.prepare_emergency_liquidation(&Ref::Leverage(&p), asset,
             p.collateral_amount, true, fee, fee, fee, 120, 1, 2_000).unwrap();
@@ -296,11 +296,11 @@ fn ema_emergency_reference_is_native_on_oracle_markets() {
 fn kept_emergency_reference_matches_a_fresh_copy() {
     let mut other = market(10, true);
     seeded_position(&mut other, MarketAsset::Quote, 1_100_000, 1_000_000);
-    other.risk.base_price_ema_nad = 3 * NAD;
+    other.risk.base_price_ema_e18 = u128::from(3 * NAD);
     for amp in [1, 4] { for hlp in [false, true] { for collateral in [MarketAsset::Base, MarketAsset::Quote] {
         let mut m = market(amp, hlp);
         seeded_position(&mut m, collateral.opposite(), 900_000, 1_000_000);
-        bind_oracle(&mut m, 3 * NAD / 2);
+        bind_oracle(&mut m, u128::from(3 * NAD / 2));
         let mut kept = None;
         other.ema_liquidation_curve(collateral, 1, &mut kept, &mut Default::default()).unwrap();
         let mut fresh = None;

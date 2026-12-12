@@ -5,7 +5,7 @@ pub(super) struct CompoundedTrancheFee {
     pub asset: MarketAsset,
     pub amount: u64,
     pub claimable_lp: u64,
-    pub price: u64,
+    pub price: u128,
 }
 
 impl Market {
@@ -21,7 +21,7 @@ impl Market {
             asset: fee_asset,
             amount: compounded_fee_debit,
             claimable_lp: claimable_lp_fee,
-            price: end_price_nad,
+            price: end_price_e18,
         } = input;
         if !self.side(fee_asset).fees.junior.initialized {
             let amount = self.normalize_amount(compounded_fee_debit as u128, self.side(fee_asset).asset_decimals)?;
@@ -30,7 +30,7 @@ impl Market {
                 end,
                 fee_asset == MarketAsset::Base,
                 amount,
-                end_price_nad as u128,
+                end_price_e18,
                 self.base_side.shares.srlp_supply,
                 self.base_hlp_vault.srlp_shares,
                 self.quote_hlp_vault.srlp_shares,
@@ -73,7 +73,7 @@ impl Market {
                 .ok_or(ErrorCode::SupplyUnderflow)?;
             let value = |state: &IntegratedCurveState| -> Result<u128> {
                 let (base, quote) = state.book_ordinary()?;
-                mul_div_u128(base, end_price_nad as u128, NAD as u128)?
+                Price::value_at(base, end_price_e18, Rounding::Down)?
                     .checked_add(quote)
                     .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
             };
@@ -83,7 +83,7 @@ impl Market {
                 end,
                 fee_asset == MarketAsset::Base,
                 self.normalize_amount(capitalized_fee as u128, self.side(fee_asset).asset_decimals)?,
-                end_price_nad as u128,
+                end_price_e18,
                 senior,
                 self.base_hlp_vault.srlp_shares,
                 self.quote_hlp_vault.srlp_shares,
@@ -92,7 +92,7 @@ impl Market {
             let after = value(end)?;
             let senior_fee = self.normalize_amount(allocation.senior as u128, self.side(fee_asset).asset_decimals)?;
             let senior_fee_value = if fee_asset == MarketAsset::Base {
-                mul_div_u128(senior_fee, end_price_nad as u128, NAD as u128)?
+                Price::value_at(senior_fee, end_price_e18, Rounding::Down)?
             } else {
                 senior_fee
             };
@@ -162,7 +162,7 @@ impl Market {
         let state = self.integrated_curve_state_nad()?;
         let mut end = state;
         let price = self
-            .current_concentrated_spot_price_nad()?
+            .current_concentrated_spot_price_e18()?
             .ok_or(ErrorCode::BrokenInvariant)?;
         self.apply_compounded_tranche_fee(
             &state,

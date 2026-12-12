@@ -167,7 +167,7 @@ fn compounded_fee_reconstructs_perfect_hedges_for_cpmm_and_concentration() {
         let base_equity_before = quote.executable.end.base_hlp_equity;
         let quote_equity_before = quote.executable.end.quote_hlp_equity;
 
-        let mark = geometry.spot_price_nad_prevalidated(quote.executable.curve.end).unwrap();
+        let mark = geometry.spot_price_e18_prevalidated(quote.executable.curve.end).unwrap();
         apply_compounded_srlp_fee_to_end(state, &mut quote.executable.end, true, 1_000, mark, 1_000, 200, 300, 1_000).unwrap();
         quote.refresh_hlp_endpoint(&state).unwrap();
         assert_eq!(quote.executable.end.quote_hlp_equity - quote_equity_before, mul_div_u128(300, mark, crate::constants::NAD as u128).unwrap());
@@ -215,9 +215,9 @@ fn oracle_carry_cover_replaces_backing_without_recharging_net_nav() {
     let mut state=original;
     for _ in 0..32 {
         for price in [6,600,60,3,1200] {
-            state=state.with_funding_carry_cover(price*crate::constants::NAD).unwrap();
-            assert_eq!(state,original.with_funding_carry_cover(price*crate::constants::NAD).unwrap());
-            assert_eq!(state,state.with_funding_carry_cover(price*crate::constants::NAD).unwrap());
+            state=state.with_funding_carry_cover(u128::from(price*crate::constants::NAD)).unwrap();
+            assert_eq!(state,original.with_funding_carry_cover(u128::from(price*crate::constants::NAD)).unwrap());
+            assert_eq!(state,state.with_funding_carry_cover(u128::from(price*crate::constants::NAD)).unwrap());
             assert_eq!((state.base_hlp_equity,state.quote_hlp_equity),net);
             let covered_book=state.book_ordinary().unwrap();
             let backing=state.backing_equities().unwrap();

@@ -21,7 +21,7 @@ fn default_config() -> DynamicFeeConfig {
 
 fn pre(center: u64, volatility: u64, slot: u64) -> DynamicFeePreState {
     DynamicFeePreState {
-        center_price_nad: center,
+        center_price_e18: u128::from(center),
         volatility_accumulator_nad: volatility,
         volatility_last_update_slot: slot,
     }
@@ -30,8 +30,8 @@ fn pre(center: u64, volatility: u64, slot: u64) -> DynamicFeePreState {
 fn path(amount: u64, start: u64, end: u64, slot: u64, divergence_surcharge_amount: u64) -> DynamicFeePath {
     DynamicFeePath {
         amount_in: amount,
-        start_price_nad: start,
-        end_price_nad: end,
+        start_price_e18: u128::from(start),
+        end_price_e18: u128::from(end),
         current_slot: slot,
         divergence_surcharge_amount,
     }
@@ -326,11 +326,11 @@ fn volatility_decays_by_half_after_one_half_life() {
 
 #[test]
 fn shock_and_accumulator_caps_bound_repeated_moves() {
-    let after_first = volatility_after_success_nad(0, price(100), price(200), NAD / 20, NAD / 10).unwrap();
+    let after_first = volatility_after_success_nad(0, u128::from(price(100)), u128::from(price(200)), NAD / 20, NAD / 10).unwrap();
     assert_eq!(after_first, NAD / 20);
-    let after_second = volatility_after_success_nad(after_first, price(200), price(100), NAD / 20, NAD / 10).unwrap();
+    let after_second = volatility_after_success_nad(after_first, u128::from(price(200)), u128::from(price(100)), NAD / 20, NAD / 10).unwrap();
     assert_eq!(after_second, NAD / 10);
-    let after_third = volatility_after_success_nad(after_second, price(100), price(200), NAD / 20, NAD / 10).unwrap();
+    let after_third = volatility_after_success_nad(after_second, u128::from(price(100)), u128::from(price(200)), NAD / 20, NAD / 10).unwrap();
     assert_eq!(after_third, NAD / 10);
 }
 

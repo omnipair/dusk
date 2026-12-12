@@ -30,7 +30,7 @@ impl Market {
         let risk = self.risk;
         let curve_revision = self.curve_revision;
         let risk_revision = self.risk_revision;
-        let observation = self.last_marginal_observation_nad;
+        let observation = self.last_marginal_observation_e18;
         let last_update_slot = self.last_update_slot;
         let attempt: Result<ConcentratedCurveParameters> = (|| {
             self.assert_parameter_execution_utilization()?;
@@ -57,7 +57,7 @@ impl Market {
             self.risk = risk;
             self.curve_revision = curve_revision;
             self.risk_revision = risk_revision;
-            self.last_marginal_observation_nad = observation;
+            self.last_marginal_observation_e18 = observation;
             self.last_update_slot = last_update_slot;
             // A later quote in this slot sees the same scheduled candidate.
             // Do not repeat its full guard work inside a composed operation.

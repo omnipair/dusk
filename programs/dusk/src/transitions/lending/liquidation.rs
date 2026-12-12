@@ -8,7 +8,7 @@ pub(crate) fn max_cf_bps_from_liquidation_cf(liquidation_cf_bps: u16) -> u16 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LiquidationPricing {
     PessimisticReserves,
-    ReferencePrice { debt_per_collateral_price_nad: u64 },
+    ReferencePrice { debt_per_collateral_price_e18: u128 },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -85,27 +85,23 @@ fn position_collateral_value_with_pricing_amount(
             market.linear_liquidation_collateral_value_nad(debt_asset.opposite(), collateral_amount, &risk)
         }
         LiquidationPricing::ReferencePrice {
-            debt_per_collateral_price_nad,
+            debt_per_collateral_price_e18,
         } => {
             let collateral_asset = debt_asset.opposite();
-            require!(debt_per_collateral_price_nad > 0, ErrorCode::InvalidSettlementPrice);
+            require!(debt_per_collateral_price_e18 > 0, ErrorCode::InvalidSettlementPrice);
             let collateral_amount_nad =
                 market.normalize_amount(collateral_amount as u128, market.side(collateral_asset).asset_decimals)?;
-            mul_div_u128(
-                collateral_amount_nad,
-                debt_per_collateral_price_nad as u128,
-                NAD as u128,
-            )
+            Price::value_at(collateral_amount_nad, debt_per_collateral_price_e18, Rounding::Down)
         }
     }
 }
 
 impl Market {
-    pub fn liquidation_reference_price_nad(
+    pub fn liquidation_reference_price_e18(
         &self,
         borrow_position: &BorrowPosition,
         debt_asset: MarketAsset,
-    ) -> Result<u64> {
+    ) -> Result<u128> {
         let risk = self.current_risk()?;
         let collateral_asset = debt_asset.opposite();
         let collateral_amount = position_collateral(borrow_position, debt_asset);
@@ -118,10 +114,10 @@ impl Market {
         let collateral_value_nad = geometry
             .quote_exact_in(point, collateral_amount_nad, direction)?
             .amount_out;
-        let price_nad = mul_div_u128(collateral_value_nad, NAD as u128, collateral_amount_nad)?;
-        let price_nad = u64::try_from(price_nad).map_err(|_| ErrorCode::MarketMathOverflow)?;
-        require!(price_nad > 0, ErrorCode::InvalidSettlementPrice);
-        Ok(price_nad)
+        // An average fill: the value the collateral would sell for, per unit.
+        let price_e18 = Price::from_reserves(collateral_value_nad, collateral_amount_nad, Rounding::Down)?;
+        require!(price_e18 > 0, ErrorCode::InvalidSettlementPrice);
+        Ok(price_e18)
     }
 
     pub fn liquidation_terms_with_pricing_and_credit(

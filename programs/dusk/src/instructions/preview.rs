@@ -233,9 +233,9 @@ pub struct PreviewSide {
     pub quote_hlp_backing_inventory: u64,
     pub srlp_supply: u64,
     pub srlp_exchange_rate_nad: u128,
-    pub spot_price_nad: u64,
-    pub price_ema_nad: u64,
-    pub directional_price_ema_nad: u64,
+    pub spot_price_e18: u128,
+    pub price_ema_e18: u128,
+    pub directional_price_ema_e18: u128,
     pub conservative_depth_nad: u128,
     pub borrow_index_nad: u128,
     pub borrow_apr_nad: u128,
@@ -294,12 +294,12 @@ pub struct PreviewAmm {
     pub initialized: bool,
     pub executable_base_reserve: u64,
     pub executable_quote_reserve: u64,
-    pub center_price_nad: u64,
-    pub price_ema_nad: u64,
+    pub center_price_e18: u128,
+    pub price_ema_e18: u128,
     /// Historical last-trade print (the price EMA's input), not a current
     /// mark; nontrade curve changes leave it unchanged. Use the sides'
-    /// `spot_price_nad` for the executable price.
-    pub last_trade_price_nad: u64,
+    /// `spot_price_e18` for the executable price.
+    pub last_trade_price_e18: u128,
     pub last_observation_slot: u64,
     pub last_adjustment_slot: u64,
     pub volatility_accumulator_nad: u64,
@@ -319,8 +319,8 @@ pub struct PreviewAmm {
     pub peak_amplification_nad: u64,
     pub core_half_width_bps: u16,
     pub fade_width_bps: u16,
-    pub lower_range_price_nad: u64,
-    pub upper_range_price_nad: u64,
+    pub lower_range_price_e18: u128,
+    pub upper_range_price_e18: u128,
     pub concentrated_curve_branch: u8,
     pub ordinary_base_reserve_nad: u128,
     pub ordinary_quote_reserve_nad: u128,
@@ -379,14 +379,14 @@ pub struct SwapPreview {
     pub divergence_fee_rate_nad: u64,
     pub volatility_fee_rate_nad: u64,
     pub total_fee_rate_nad: u64,
-    pub start_price_nad: u64,
+    pub start_price_e18: u128,
     /// Invariant-preserving executable trade endpoint.
-    pub trade_end_price_nad: u64,
+    pub trade_end_price_e18: u128,
     /// Final executable marginal price. A protected retained surcharge is
     /// non-quoteable, so it does not change this value.
-    pub reserve_end_price_nad: u64,
-    pub center_price_nad: u64,
-    pub price_ema_nad: u64,
+    pub reserve_end_price_e18: u128,
+    pub center_price_e18: u128,
+    pub price_ema_e18: u128,
     pub decayed_volatility_nad: u64,
     pub post_success_volatility_nad: u64,
     pub retention_active: bool,
@@ -400,14 +400,14 @@ pub struct SwapPreview {
     pub retention_hard_cap_nad: u128,
     /// Concentrated range metadata. Zeroes mean the curve has no concentrated
     /// ranges: a CPMM curve, or an AMM that is not yet initialized.
-    pub lower_range_price_nad: u64,
-    pub upper_range_price_nad: u64,
+    pub lower_range_price_e18: u128,
+    pub upper_range_price_e18: u128,
     /// 0=lower tail, 1=lower shoulder, 2=inner band,
     /// 3=upper shoulder, 4=upper tail.
     pub concentrated_curve_branch: u8,
     pub ordinary_base_reserve_nad: u128,
     pub ordinary_quote_reserve_nad: u128,
-    pub final_spot_price_nad: u64,
+    pub final_spot_price_e18: u128,
     pub base_hlp_quote_debt_delta: i128,
     pub quote_hlp_base_debt_delta: i128,
     /// Funding recovery funded exclusively by the stressed hLP.
@@ -443,7 +443,7 @@ pub struct BorrowCapacityPreview {
     pub projected_effective_existing_debt_nad: u128,
     pub max_cf_bps: u16,
     pub liquidation_cf_bps: u16,
-    pub liquidation_debt_per_collateral_price_nad: u64,
+    pub liquidation_debt_per_collateral_price_e18: u128,
     /// Global or market reduce-only mode: `max_debt` and `max_borrow_amount`
     /// are zero because every borrow would revert.
     pub reduce_only: bool,
@@ -460,7 +460,7 @@ pub struct PositionDebtSidePreview {
     pub health_bps: u64,
     pub max_cf_bps: u16,
     pub liquidation_cf_bps: u16,
-    pub liquidation_reference_price_nad: u64,
+    pub liquidation_reference_price_e18: u128,
     pub liquidation_health_bps: u64,
     pub is_liquidatable: bool,
     /// Debt-token repayment of the flash liquidation this position allows
@@ -506,7 +506,7 @@ pub struct BorrowPositionCapacityPreview {
     pub collateral_value_nad: u128,
     pub max_cf_bps: u16,
     pub liquidation_cf_bps: u16,
-    pub liquidation_debt_per_collateral_price_nad: u64,
+    pub liquidation_debt_per_collateral_price_e18: u128,
     pub borrow_allowed: bool,
     /// Global or market reduce-only mode: borrowing is disabled, and
     /// collateral can leave only once the position has no debt.
@@ -609,7 +609,7 @@ impl<'info> PreviewBorrowPositionCapacity<'info> {
             collateral_value_nad: quote.collateral_value_nad,
             max_cf_bps: quote.max_cf_bps,
             liquidation_cf_bps: quote.liquidation_cf_bps,
-            liquidation_debt_per_collateral_price_nad: quote.liquidation_price_nad,
+            liquidation_debt_per_collateral_price_e18: quote.liquidation_price_e18,
             borrow_allowed,
             reduce_only,
         })
@@ -631,9 +631,9 @@ impl<'info> PreviewMarket<'info> {
                 initialized: state.initialized,
                 executable_base_reserve: metrics.executable_base_reserve,
                 executable_quote_reserve: metrics.executable_quote_reserve,
-                center_price_nad: state.center_price_nad,
-                price_ema_nad: state.price_ema_nad,
-                last_trade_price_nad: state.last_trade_price_nad,
+                center_price_e18: state.center_price_e18,
+                price_ema_e18: state.price_ema_e18,
+                last_trade_price_e18: state.last_trade_price_e18,
                 last_observation_slot: state.last_observation_slot,
                 last_adjustment_slot: state.last_adjustment_slot,
                 volatility_accumulator_nad: state.volatility_accumulator_nad,
@@ -657,8 +657,8 @@ impl<'info> PreviewMarket<'info> {
                 peak_amplification_nad: concentrated_parameters.peak_amplification_nad,
                 core_half_width_bps: concentrated_parameters.core_half_width_bps,
                 fade_width_bps: concentrated_parameters.fade_width_bps,
-                lower_range_price_nad: metrics.lower_range_price_nad,
-                upper_range_price_nad: metrics.upper_range_price_nad,
+                lower_range_price_e18: metrics.lower_range_price_e18,
+                upper_range_price_e18: metrics.upper_range_price_e18,
                 concentrated_curve_branch: metrics.concentrated_curve_branch,
                 ordinary_base_reserve_nad: metrics.ordinary_base_reserve_nad,
                 ordinary_quote_reserve_nad: metrics.ordinary_quote_reserve_nad,
@@ -851,7 +851,7 @@ impl<'info> PreviewSwap<'info> {
         )?;
         let projected_protected_profit_per_share_nad = quote_market.amm.spendable_protected_profit_nad();
         let market: &Market = quote_market;
-        let concentrated_metadata = market.amm_preview_metrics(quote.reserve_end_price_nad)?;
+        let concentrated_metadata = market.amm_preview_metrics(quote.reserve_end_price_e18)?;
         let (market_side_in, market_side_out) = market.swap_sides(asset_in);
         Ok(SwapPreview {
             asset_in,
@@ -883,11 +883,11 @@ impl<'info> PreviewSwap<'info> {
             divergence_fee_rate_nad: quote.fee.divergence_fee_rate_nad,
             volatility_fee_rate_nad: quote.fee.volatility_fee_rate_nad,
             total_fee_rate_nad: quote.fee.total_fee_rate_nad,
-            start_price_nad: quote.start_price_nad,
-            trade_end_price_nad: quote.end_price_nad,
-            reserve_end_price_nad: quote.reserve_end_price_nad,
-            center_price_nad: market.amm.center_price_nad,
-            price_ema_nad: market.amm.price_ema_nad,
+            start_price_e18: quote.start_price_e18,
+            trade_end_price_e18: quote.end_price_e18,
+            reserve_end_price_e18: quote.reserve_end_price_e18,
+            center_price_e18: market.amm.center_price_e18,
+            price_ema_e18: market.amm.price_ema_e18,
             decayed_volatility_nad: quote.decayed_volatility_nad,
             post_success_volatility_nad: quote.post_success_volatility_nad,
             retention_active: market.amm.retain_dynamic_surcharge,
@@ -899,12 +899,12 @@ impl<'info> PreviewSwap<'info> {
             retention_required_nad: market.amm.retention_required_nad,
             retention_stop_nad: market.amm.retention_stop_nad,
             retention_hard_cap_nad: market.amm.retention_hard_cap_nad,
-            lower_range_price_nad: concentrated_metadata.lower_range_price_nad,
-            upper_range_price_nad: concentrated_metadata.upper_range_price_nad,
+            lower_range_price_e18: concentrated_metadata.lower_range_price_e18,
+            upper_range_price_e18: concentrated_metadata.upper_range_price_e18,
             concentrated_curve_branch: concentrated_metadata.concentrated_curve_branch,
             ordinary_base_reserve_nad: concentrated_metadata.ordinary_base_reserve_nad,
             ordinary_quote_reserve_nad: concentrated_metadata.ordinary_quote_reserve_nad,
-            final_spot_price_nad: concentrated_metadata.final_spot_price_nad,
+            final_spot_price_e18: concentrated_metadata.final_spot_price_e18,
             base_hlp_quote_debt_delta: concentrated_debt_deltas.0,
             quote_hlp_base_debt_delta: concentrated_debt_deltas.1,
             hlp_recovery_target_asset: quote.recovery.target_asset,
@@ -975,7 +975,7 @@ impl<'info> PreviewBorrowCapacity<'info> {
             projected_effective_existing_debt_nad: quote.projected_terms.effective_existing_debt_nad,
             max_cf_bps: quote.projected_terms.max_cf_bps,
             liquidation_cf_bps: quote.projected_terms.liquidation_cf_bps,
-            liquidation_debt_per_collateral_price_nad: quote.liquidation_debt_per_collateral_price_nad,
+            liquidation_debt_per_collateral_price_e18: quote.liquidation_debt_per_collateral_price_e18,
             reduce_only,
         })
     }
@@ -1023,13 +1023,13 @@ impl<'info> PreviewBorrowPosition<'info> {
 
 fn preview_side(market: &Market, asset: MarketAsset, slot: u64) -> Result<PreviewSide> {
     let side = market.side(asset);
-    let price_ema_nad = match asset {
-        MarketAsset::Base => market.risk.base_price_ema_nad,
-        MarketAsset::Quote => market.risk.quote_price_ema_nad,
+    let price_ema_e18 = match asset {
+        MarketAsset::Base => market.risk.base_price_ema_e18,
+        MarketAsset::Quote => market.risk.quote_price_ema_e18,
     };
-    let directional_price_ema_nad = match asset {
-        MarketAsset::Base => market.risk.directional_base_price_ema_nad,
-        MarketAsset::Quote => market.risk.directional_quote_price_ema_nad,
+    let directional_price_ema_e18 = match asset {
+        MarketAsset::Base => market.risk.directional_base_price_ema_e18,
+        MarketAsset::Quote => market.risk.directional_quote_price_ema_e18,
     };
     if !market.amm.initialized
         && market.base_side.shares.srlp_supply == market.quote_side.shares.srlp_supply
@@ -1049,13 +1049,13 @@ fn preview_side(market: &Market, asset: MarketAsset, slot: u64) -> Result<Previe
                 MarketAsset::Base => market.debt.base_borrow_apr_nad,
                 MarketAsset::Quote => market.debt.quote_borrow_apr_nad,
             },
-            price_ema_nad,
-            directional_price_ema_nad,
+            price_ema_e18,
+            directional_price_ema_e18,
             ..PreviewSide::default()
         });
     }
     let lending = market.lending_side_preview(asset, slot)?;
-    let prices = market.side_prices_at(asset, market.current_base_price_nad()?)?;
+    let prices = market.side_prices_at(asset, market.current_base_price_e18()?)?;
 
     Ok(PreviewSide {
         live_reserve: side.reserves.live_reserve,
@@ -1064,9 +1064,9 @@ fn preview_side(market: &Market, asset: MarketAsset, slot: u64) -> Result<Previe
         quote_hlp_backing_inventory: side.reserves.quote_hlp_backing_inventory,
         srlp_supply: side.shares.srlp_supply,
         srlp_exchange_rate_nad: side.srlp_exchange_rate_nad()?,
-        spot_price_nad: prices.spot_price_nad,
-        price_ema_nad: prices.price_ema_nad,
-        directional_price_ema_nad,
+        spot_price_e18: prices.spot_price_e18,
+        price_ema_e18: prices.price_ema_e18,
+        directional_price_ema_e18,
         conservative_depth_nad: lending.conservative_depth_nad,
         borrow_index_nad: lending.borrow_index_nad,
         borrow_apr_nad: lending.borrow_apr_nad,
@@ -1125,7 +1125,7 @@ fn preview_position_debt_side(
         health_bps: quote.health_bps,
         max_cf_bps: quote.max_cf_bps,
         liquidation_cf_bps: quote.liquidation_cf_bps,
-        liquidation_reference_price_nad: quote.liquidation_reference_price_nad,
+        liquidation_reference_price_e18: quote.liquidation_reference_price_e18,
         liquidation_health_bps: quote.liquidation_health_bps,
         is_liquidatable: eligible,
         max_repay_amount,

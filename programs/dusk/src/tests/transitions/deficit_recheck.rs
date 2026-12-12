@@ -18,8 +18,8 @@ fn amm_market(markup: u16, operator_share: u16) -> Market {
     market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
     *market.amm = AmmState::default();
     market.prepare_amm_for_swap(1).unwrap();
-    market.risk.base_price_ema_nad = NAD;
-    market.risk.quote_price_ema_nad = NAD;
+    market.risk.base_price_ema_e18 = u128::from(NAD);
+    market.risk.quote_price_ema_e18 = u128::from(NAD);
     market.observe_current_risk(1).unwrap();
     market
 }
@@ -170,8 +170,8 @@ fn recheck_held_interest_never_overpays_the_terminal_close() {
             market.side_mut(asset).reserves.cash_reserve -= borrowed;
         }
         accrue(&mut market, MarketAsset::Quote, 20_000);
-        market.risk.base_price_ema_nad = NAD;
-        market.risk.quote_price_ema_nad = NAD;
+        market.risk.base_price_ema_e18 = u128::from(NAD);
+        market.risk.quote_price_ema_e18 = u128::from(NAD);
         market.prepare_amm_for_swap(2).unwrap();
         market.freeze_negative_hlp_vaults().unwrap();
         assert_eq!(market.amm.frozen_hlp_mask & 1, 1);
@@ -250,8 +250,8 @@ fn solvent_vault_in_wiped_market() -> Market {
     let mut market = amm_market(2_000, 0);
     market.deposit_single_sided(MarketAsset::Base, 20_000 * UNIT, 1).unwrap();
     wipe_quote(&mut market);
-    market.risk.base_price_ema_nad = 3 * NAD;
-    market.risk.quote_price_ema_nad = NAD / 3;
+    market.risk.base_price_ema_e18 = u128::from(3 * NAD);
+    market.risk.quote_price_ema_e18 = u128::from(NAD / 3);
     market.update_at_slot(2).unwrap();
     assert!(!market.hlp_frozen(MarketAsset::Base));
     market
@@ -494,11 +494,11 @@ fn queued_exit_pauses_on_recorded_insolvency_before_a_freeze() {
     crate::state::JuniorExitTicket::default().request(&mut market.tranches, &config, receipts, 10).unwrap();
     let index = market.debt.quote_borrow_index_nad;
     market.debt.quote_borrow_index_nad = index * 2;
-    market.risk.base_price_ema_nad = NAD / 10;
+    market.risk.base_price_ema_e18 = u128::from(NAD / 10);
     assert!(!market.hlp_frozen(MarketAsset::Base));
     market.sync_junior_restriction(30).unwrap();
     assert_eq!(market.tranches.restricted_slots_at(45).unwrap(), 15);
-    market.risk.base_price_ema_nad = 4 * NAD;
+    market.risk.base_price_ema_e18 = u128::from(4 * NAD);
     market.sync_junior_restriction(50).unwrap();
     assert_eq!(market.tranches.restricted_slots_at(80).unwrap(), 20);
 }
