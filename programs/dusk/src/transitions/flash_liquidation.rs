@@ -1,9 +1,9 @@
 use anchor_lang::prelude::*;
 
 use crate::{
-    constants::{BPS_DENOMINATOR, NAD},
+    constants::{BPS_DENOMINATOR, NAD, PRICE_SCALE},
     errors::ErrorCode,
-    math::{mul_div_ceil_u128, mul_div_u128, Price, Rounding},
+    math::{mul_div_ceil_u128, mul_div_u128},
     state::*,
     transitions::{
         amm::{prepare_concentrated_cache_and_geometry_at_depth, ConcentratedCurveGeometry, ConcentratedCurvePoint},
@@ -388,18 +388,17 @@ impl Market {
         let normalized_obligation = self.normalize_amount(obligation as u128, self.side(asset).asset_decimals)?;
         // ceil(obligation * 10_000 * PRICE_SCALE / ((10_000 - discount) * price)):
         // the base amount worth the scaled obligation at the discounted price.
-        // Nested ceilings give the same integer, ceil(ceil(a / b) / c) =
-        // ceil(a / (b c)), without the product of the price and the discount
-        // factor, which overflowed above a price of about 3.4e16 (Nemesis
-        // P154-LEND-01).
-        let at_price = Price::amount_for(
-            normalized_obligation
-                .checked_mul(10_000)
-                .ok_or(ErrorCode::MarketMathOverflow)?,
-            price,
-            Rounding::Up,
-        )?;
-        let normalized_collateral = mul_div_ceil_u128(at_price, 1, u128::from(10_000 - discount))?;
+        // The product of the price and the discount factor overflows above a
+        // price of about 3.4e34 (Nemesis P154-LEND-01); there nested ceilings
+        // give the same integer, ceil(ceil(a / b) / c) = ceil(a / (b c)). Both
+        // forms take the wide numerator through `mul_div_ceil_u128`, so neither
+        // overflows where the debit fits (Nemesis R154-LEND-01).
+        let numerator = 10_000 * PRICE_SCALE;
+        let factor = u128::from(10_000 - discount);
+        let normalized_collateral = match price.checked_mul(factor) {
+            Some(denominator) => mul_div_ceil_u128(normalized_obligation, numerator, denominator)?,
+            None => mul_div_ceil_u128(mul_div_ceil_u128(normalized_obligation, numerator, price)?, 1, factor)?,
+        };
         let credit = self.denormalize_amount_ceil(normalized_collateral, self.side(asset.opposite()).asset_decimals)?;
         collateral_fee.effective_gross_for_credit(credit)
     }

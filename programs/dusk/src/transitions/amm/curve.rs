@@ -418,6 +418,13 @@ fn reserve_ratio_cmp(point: ConcentratedCurvePoint, boundary: ConcentratedCurveP
         .cmp(&wide_product(boundary.quote_reserve, point.base_reserve))
 }
 
+/// Orders a price at `PRICE_SCALE` against the exact reserve ratio `quote / base`,
+/// not its floor, so a band narrower than one price unit cannot round a
+/// boundary onto the price (Nemesis R154-AMM-01).
+fn compare_price_to_reserves(price_e18: u128, base: u128, quote: u128) -> core::cmp::Ordering {
+    wide_product(price_e18, base).cmp(&wide_product(quote, PRICE_SCALE))
+}
+
 // Build the same tail/band geometry from independent oracle inputs. Unlike
 // reconstruction at a reserve point, this never reads the live inventory.
 // The validated geometry is returned rather than rebuilt by the caller.
@@ -1796,8 +1803,7 @@ impl ConcentratedCurveGeometry {
             for index in 0..self.nested_boundary_count as usize {
                 let boundary = self.nested_boundaries[index];
                 let (base, quote) = self.nested_effective_reserves(boundary, index)?;
-                let boundary_price = Price::from_reserves(quote, base, Rounding::Down)?;
-                if price_e18 >= boundary_price {
+                if compare_price_to_reserves(price_e18, base, quote) != core::cmp::Ordering::Less {
                     region = index;
                     break;
                 }
@@ -1828,10 +1834,13 @@ impl ConcentratedCurveGeometry {
         let branch = if self.is_cpmm() {
             ConcentratedCurveBranch::LowerTail
         } else {
-            let (lower_price, upper_price) = self.range_prices_e18()?.ok_or(ErrorCode::BrokenInvariant)?;
-            if price_e18 <= lower_price {
+            let (lower_base, lower_quote) =
+                self.effective_reserves(self.lower_boundary, ConcentratedCurveBranch::Inner)?;
+            let (upper_base, upper_quote) =
+                self.effective_reserves(self.upper_boundary, ConcentratedCurveBranch::Inner)?;
+            if compare_price_to_reserves(price_e18, lower_base, lower_quote) != core::cmp::Ordering::Greater {
                 ConcentratedCurveBranch::LowerTail
-            } else if price_e18 >= upper_price {
+            } else if compare_price_to_reserves(price_e18, upper_base, upper_quote) != core::cmp::Ordering::Less {
                 ConcentratedCurveBranch::UpperTail
             } else {
                 ConcentratedCurveBranch::Inner

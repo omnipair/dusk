@@ -1503,3 +1503,38 @@ fn single_band_curves_reconstruct_beyond_a_512_bit_discriminant() {
         }
     }
 }
+
+/// Nemesis R154-AMM-01: a band narrower than one price unit (1e-18) around its
+/// center still places the center's point in the band, at the center's spot.
+/// Comparing the price with floored boundary prices rounded a boundary onto
+/// the center and chose a tail formula.
+#[test]
+fn a_point_at_a_sub_unit_band_center_stays_in_the_band() {
+    let mut checked = 0;
+    for (core, fade) in [(1_u16, 0_u16), (100, 0), (1, 1), (5, 10), (25, 50), (250, 500)] {
+        let parameters = ConcentratedCurveParameters {
+            peak_amplification_nad: 2 * NAD,
+            core_half_width_bps: core,
+            fade_width_bps: fade,
+        };
+        if parameters.validate(MAX_AMM_AMPLIFICATION_NAD).is_err() {
+            continue;
+        }
+        for center in 2_u128..=2_000 {
+            let Ok((cache, geometry)) = prepare_concentrated_cache_and_geometry_at_depth(center, 1_u128 << 100, parameters)
+            else {
+                continue;
+            };
+            let point = geometry.point_at_price_e18(center, cache.tail_liquidity).unwrap();
+            let region = geometry.branch(point);
+            let (base, quote) = geometry.effective_reserves(point, region).unwrap();
+            let spot = quote as f64 * 1e18 / base as f64;
+            assert!(
+                region == ConcentratedCurveBranch::Inner && (spot - center as f64).abs() / (center as f64) < 1e-6,
+                "{core}/{fade} at {center}: spot {spot} in {region:?}"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 5_000, "{checked}");
+}

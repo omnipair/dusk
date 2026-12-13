@@ -757,6 +757,29 @@ fn flash_collateral_debit_rounds_up_by_at_most_one_atom() {
     }
 }
 
+/// Nemesis R154-LEND-01: on a 0/18-decimal market about 1,900x outside the
+/// launch range, the nested debit's intermediates exceeded u128 although the
+/// debit fits. Both regions now quote the exact ceiling (checked in BigInt).
+#[test]
+fn flash_collateral_debit_fits_wherever_its_result_fits() {
+    let mut market = test_market(1_000_000, 1_000_000);
+    market.base_side.asset_decimals = 0;
+    market.quote_side.asset_decimals = 18;
+    let fee = LeverageCollateralFee::default();
+    // Quote debt against base at 1e-16 (100 at PRICE_SCALE): the obligation
+    // over the price exceeded u128 before the discount.
+    let long = market
+        .flash_collateral_debit_at_price(MarketAsset::Quote, 4_230_000_000_000_000_000, 0, 500, fee, 100)
+        .unwrap();
+    assert_eq!(long, 44_526_315_789_473_685);
+    // Base debt against quote at 1e16: the normalized obligation times 10,000
+    // exceeded u128.
+    let short = market
+        .flash_collateral_debit_at_price(MarketAsset::Base, 47_000_000_000_000_000, 0, 500, fee, 10_u128.pow(34))
+        .unwrap();
+    assert_eq!(short, 4_947_368_421_052_631_579);
+}
+
 #[test]
 fn flash_collateral_quotes_at_low_prices_round_only_the_final_raw_atom() {
     let market = test_market(1_000_000, 1_000_000);
@@ -861,10 +884,13 @@ fn emergency_write_off_builds_its_reference_curve_at_the_launch_floor_and_below(
         market.risk = Risk::default();
         market.prepare_amm_for_swap(1).unwrap();
         market.refresh_risk().unwrap();
-        // Long base: 1,000 base atoms against quote debt of half their value.
-        let position = seeded_position(&mut market, MarketAsset::Quote, 5_000, 1_000);
-        for ema in [1_000_000_u128, 1_000] {
+        // Long base against 5,000 quote atoms of debt, insolvent at each EMA.
+        // At 1e-15 a thousand base atoms are worth one quote atom, so that
+        // case holds a million: a one-atom sale floors to nothing once the
+        // reference curve starts at its mark (Nemesis R154-AMM-01).
+        for (ema, collateral) in [(1_000_000_u128, 1_000_u64), (1_000, 1_000_000)] {
             let mut m = market.clone();
+            let position = seeded_position(&mut m, MarketAsset::Quote, 5_000, collateral);
             m.risk.base_price_ema_e18 = ema;
             m.risk.directional_base_price_ema_e18 = ema;
             m.risk.quote_price_ema_e18 = Price::invert(ema, Rounding::Down).unwrap();
@@ -872,7 +898,7 @@ fn emergency_write_off_builds_its_reference_curve_at_the_launch_floor_and_below(
             let p = LiquidationPositionRef::Leverage(&position);
             let health = m.flash_liquidation_health(&p, MarketAsset::Quote, fee).unwrap();
             assert!(health.debt >= health.collateral_value, "{core}/{fade} at {ema}: {health:?}");
-            m.prepare_emergency_liquidation(&p, MarketAsset::Quote, 1_000, true, fee, fee, fee, 120, 1, 0)
+            m.prepare_emergency_liquidation(&p, MarketAsset::Quote, collateral, true, fee, fee, fee, 120, 1, 0)
                 .unwrap_or_else(|error| panic!("{core}/{fade} at {ema}: {error:?}"));
         }
     }
