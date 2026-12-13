@@ -463,8 +463,8 @@ A partial close pays its residual to the owner, so what it leaves open must clea
 
 - After a real LP addition, leverage capacity grows as the admission depth recovers (half-life of at least one hour), not at once, as borrow capacity does.
 - In that window a position near maintenance cannot decrease or partially close. Repayment (`add_leverage_margin`) and a full close stay open.
-- Receipts and events still report the live executable closeout, which can be higher than the value the check used.
-- While admitted depth is below current depth, each check runs one extra closeout quote.
+- Receipts and events report the closeout the check used, at the admitted depth. It is below the live quote only in that window.
+- Each check runs one closeout quote: at the admitted depth while it is below current depth, otherwise the live quote.
 
 **Repaid cash counts from the next slot (Nemesis R3-LEV-02).** Each side records its outstanding principal at the slot's first interest accrual and adds every in-slot borrow to it (`Debt::slot_base_principal`, `slot_quote_principal`). The excess over current principal is the principal repaid within the slot, and the reference takes it off cash; an in-slot borrow, the opening's own included, cannot cancel a repayment. A borrower repaying public debt, opening a position and re-borrowing the debt in one transaction therefore stores the reference the pool had before the repayment, not the raised one. Deposits are unaffected: depth admission already holds them back. Residual costs:
 

@@ -751,8 +751,10 @@ pub struct LeveragePositionUpdated {
     pub debt_shares: u128,
     pub collateral_amount: u64,
     pub margin_terms: crate::state::LeverageMarginTerms,
-    /// Executable closeout quote, or zero when unquoted by repayment or an
-    /// operation leaving debt-free collateral. Zero is not a collateral valuation.
+    /// Closeout at the admitted depth (the value the risk check used) after an
+    /// increase, decrease or partial close; the live quote after added margin;
+    /// zero when unquoted by repayment or an operation leaving debt-free
+    /// collateral. Zero is not a collateral valuation.
     pub closeout_value: u64,
     /// Net tokens paid to the owner by this update, if any.
     pub owner_credit: u64,
