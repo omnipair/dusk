@@ -1499,6 +1499,32 @@ fn typed_parameter_execution_changes_only_one_family_and_revision() {
 }
 
 #[test]
+fn an_ema_update_caps_price_half_lives_at_three_hours_and_depth_at_twelve() {
+    let market = invariant_market(1_000_000, 1_000_000);
+    let update = |price_ms, directional_price_ms, curve_depth_ms, center_price_ms| {
+        market.validate_operator_updates(&[MarketParameterUpdate::EmaHalfLives {
+            price_ms,
+            directional_price_ms,
+            curve_depth_ms,
+            center_price_ms,
+        }])
+    };
+    let (price_max, depth_max) = (MAX_PRICE_EMA_HALF_LIFE_MS, MAX_HALF_LIFE_MS);
+    update(price_max, price_max, depth_max, price_max).unwrap();
+    for rejected in [
+        update(price_max + 1, price_max, depth_max, price_max),
+        update(price_max, price_max + 1, depth_max, price_max),
+        update(price_max, price_max, depth_max + 1, price_max),
+        update(price_max, price_max, depth_max, price_max + 1),
+    ] {
+        assert_eq!(
+            rejected.unwrap_err(),
+            anchor_lang::prelude::error!(ErrorCode::InvalidHalfLife)
+        );
+    }
+}
+
+#[test]
 fn fee_compounding_rate_is_configurable_from_zero_through_one_hundred_percent() {
     let config = invariant_market(1_000_000, 1_000_000).config;
     for compounding_fee_bps in [0, 4_000, BPS_DENOMINATOR] {

@@ -2963,7 +2963,7 @@ impl AmmConfig {
             ErrorCode::InvalidMarketConfig
         );
         require!(
-            (MIN_HALF_LIFE_MS..=MAX_HALF_LIFE_MS).contains(&self.center_ema_half_life_ms)
+            (MIN_HALF_LIFE_MS..=MAX_PRICE_EMA_HALF_LIFE_MS).contains(&self.center_ema_half_life_ms)
                 && (MIN_HALF_LIFE_MS..=MAX_HALF_LIFE_MS).contains(&self.volatility_half_life_ms),
             ErrorCode::InvalidHalfLife
         );

@@ -38,12 +38,12 @@ fn principal_rounds_down_so_interest_is_never_underfunded() {
 
 #[test]
 fn price_ema_reaches_one_nad_observation_at_longest_half_life() {
-    use crate::constants::{MAX_HALF_LIFE_MS, TARGET_MS_PER_SLOT};
-    let alpha = ema_decay_nad(0, 1, MAX_HALF_LIFE_MS);
+    use crate::constants::{MAX_PRICE_EMA_HALF_LIFE_MS, TARGET_MS_PER_SLOT};
+    let alpha = ema_decay_nad(0, 1, MAX_PRICE_EMA_HALF_LIFE_MS);
     for start in [1, u64::MAX] {
         let observed = if start == 1 { 2 } else { u64::MAX - 1 };
         let mut price = (start, 0);
-        for _ in 0..2 * MAX_HALF_LIFE_MS / TARGET_MS_PER_SLOT {
+        for _ in 0..2 * MAX_PRICE_EMA_HALF_LIFE_MS / TARGET_MS_PER_SLOT {
             price = price_ema(price, observed, alpha);
         }
         assert_eq!(price.0, observed);
