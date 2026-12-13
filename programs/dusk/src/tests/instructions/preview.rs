@@ -1987,10 +1987,10 @@ fn depth_restored_in_the_same_slot_does_not_underwrite_new_debt() {
 }
 
 /// Re-audit M-1: holding the restored depth for a few minutes does not buy it
-/// back. Admission depth recovers with at least a one-hour half-life, even
-/// when the depth EMA uses the one-minute minimum.
+/// back. Admission depth recovers with at least a six-hour half-life, even
+/// when the depth EMA uses the one-minute minimum (Nemesis P153 NM-004).
 #[test]
-fn admission_depth_recovers_no_faster_than_an_hour_half_life() {
+fn admission_depth_recovers_no_faster_than_a_six_hour_half_life() {
     let (after_exit, reentered) = exit_then_same_slot_reentry(crowded_quote_debt_market());
     let restored = reentered.risk.observed_curve_depth_nad;
     let floor = after_exit.risk.admission_curve_depth_nad;
@@ -1998,16 +1998,27 @@ fn admission_depth_recovers_no_faster_than_an_hour_half_life() {
 
     let mut held = reentered.clone();
     held.config.curve_depth_ema_half_life_ms = crate::constants::MIN_HALF_LIFE_MS;
-    // Four minutes later: four half-lives of the depth EMA, 1/15 of an hour.
+    // Four minutes later: four half-lives of the depth EMA, 1/90 of six hours.
     held
         .observe_current_risk(1 + 4 * 60 * 1_000 / crate::constants::TARGET_MS_PER_SLOT)
         .unwrap();
     let recovered = held.risk.admission_curve_depth_nad - floor;
     let gap = restored - floor;
-    // An hour half-life recovers 1 - 2^(-1/15), about 4.5%, of the gap. The
-    // depth EMA's own half-life would have recovered 15/16 of it.
+    // A six-hour half-life recovers 1 - 2^(-1/90), about 0.8%, of the gap.
+    // The depth EMA's own half-life would have recovered 15/16 of it.
     assert!(recovered > 0);
-    assert!(recovered * 20 < gap, "{recovered} of {gap}");
+    assert!(recovered * 100 < gap, "{recovered} of {gap}");
+    // An hour of holding recovers 1 - 2^(-1/6), about 10.9%, where a one-hour
+    // floor recovered half.
+    let mut hour = reentered.clone();
+    hour.config.curve_depth_ema_half_life_ms = crate::constants::MIN_HALF_LIFE_MS;
+    hour.observe_current_risk(1 + 60 * 60 * 1_000 / crate::constants::TARGET_MS_PER_SLOT)
+        .unwrap();
+    let recovered_hour = hour.risk.admission_curve_depth_nad - floor;
+    assert!(
+        recovered_hour * 100 > gap * 10 && recovered_hour * 100 < gap * 12,
+        "{recovered_hour} of {gap}"
+    );
     // The borrower who held it is priced on the recovered depth alone, far
     // below what the restored depth would underwrite.
     let mut restored_admission = held.clone();
