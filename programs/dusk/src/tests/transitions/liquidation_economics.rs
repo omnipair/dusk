@@ -41,20 +41,20 @@ fn publish_audit_fee(m: &mut Market, side: MarketAsset, fee: u64, _interest: u64
 // External venue: a deterministic $100k debt-side CPMM depth at the exogenous
 // path price, 30bps venue fee, plus both token transfer fees. This is an explicit
 // liquidity assumption, not a Jupiter quote or evidence that a route exists.
-fn external_receipt(credit: u64, mark: u64, f: LeverageCollateralFee) -> Result<u64> {
+fn external_receipt(credit: u64, mark: u128, f: LeverageCollateralFee) -> Result<u64> {
     let input = f.unwind_credit(credit)?;
-    let fair = u128::from(input) * u128::from(mark) / u128::from(NAD);
+    let fair = Price::value_at(u128::from(input), mark, Rounding::Down)?;
     let depth = 100_000 * u128::from(CALIBRATION_UNIT);
     f.unwind_credit((fair * depth / (depth + fair) * 9_970 / 10_000) as u64)
 }
 
 fn audit_fill(m: &mut Market, p: &mut LeveragePosition, side: MarketAsset, f: LeverageCollateralFee,
-    now: i64, slot: u64, external: bool, mark: u64, t: &mut AuditTotals) -> Result<bool> {
+    now: i64, slot: u64, external: bool, mark: u128, t: &mut AuditTotals) -> Result<bool> {
     audit_fill_sizes(m,p,side,f,now,slot,external,mark,t,&[5_000,2_000,1_000,500,100,10])
 }
 
 fn audit_fill_sizes(m: &mut Market, p: &mut LeveragePosition, side: MarketAsset, f: LeverageCollateralFee,
-    now: i64, slot: u64, external: bool, mark: u64, t: &mut AuditTotals, sizes: &[u64]) -> Result<bool> {
+    now: i64, slot: u64, external: bool, mark: u128, t: &mut AuditTotals, sizes: &[u64]) -> Result<bool> {
     let health = m.flash_liquidation_health(&Ref::Leverage(p), side, f)?;
     if !health.eligible()? { return Ok(false); }
     let debt = p.debt_amount(&m.debt)?;
@@ -153,7 +153,7 @@ fn final_economic_policy_paths() {
                     }
                 }
                 let shock_step = step.min(18);
-                let mark=match path {0=>NAD*(100-shock_step*3)/100,1=>NAD*55/100,_=>NAD*80/100};
+                let mark=match path {0=>PRICE_SCALE*u128::from(100-shock_step*3)/100,1=>PRICE_SCALE*55/100,_=>PRICE_SCALE*80/100};
                 // Existing stress helper uses real curve swaps and preserves the
                 // accrued indices; its no_accrual only pins the already-accrued slot.
                 if let Err(e)=stress_to(&mut m,side.opposite(),mark,slot) {t.path_error=e;break;}

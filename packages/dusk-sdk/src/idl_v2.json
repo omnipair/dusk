@@ -11819,19 +11819,6 @@
       ]
     },
     {
-      "name": "LiquidationAuctionStarted",
-      "discriminator": [
-        137,
-        151,
-        231,
-        92,
-        108,
-        13,
-        215,
-        59
-      ]
-    },
-    {
       "name": "LiquidityAdded",
       "discriminator": [
         154,
@@ -13003,6 +12990,11 @@
       "code": 6150,
       "name": "MultisigOwnerUnsupported",
       "msg": "Multisig LP owners are not supported for yield; hold LP under a single-key owner"
+    },
+    {
+      "code": 6151,
+      "name": "LaunchPriceOutOfRange",
+      "msg": "A market must launch at a price from 1e-12 to 1e12 quote per whole base token"
     }
   ],
   "types": [
@@ -13291,30 +13283,32 @@
             "type": "i128"
           },
           {
-            "name": "center_price_nad",
-            "type": "u64"
+            "name": "center_price_e18",
+            "type": "u128"
           },
           {
-            "name": "price_ema_nad",
-            "type": "u64"
+            "name": "price_ema_e18",
+            "type": "u128"
           },
           {
-            "name": "price_ema_fraction_e18",
+            "name": "price_ema_remainder_nad",
             "docs": [
-              "Signed e18 remainder relative to the rounded AMM price EMA."
+              "Signed remainder of `price_ema_e18`, which is the nearest whole unit,",
+              "in billionths of a unit within [-NAD/2, NAD/2): the EMA is",
+              "`price_ema_e18 + price_ema_remainder_nad / NAD`."
             ],
             "type": "i32"
           },
           {
-            "name": "last_trade_price_nad",
+            "name": "last_trade_price_e18",
             "docs": [
               "Price printed by the last executed trade: the input to the AMM price EMA.",
               "It is historical by design; controller commits, ramp steps, loss rebases",
               "and bucket releases change the curve without a trade and leave it as is.",
               "Readers that need the current executable mark use the curve spot",
-              "(`PreviewSide::spot_price_nad`), not this field."
+              "(`PreviewSide::spot_price_e18`), not this field."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "last_observation_slot",
@@ -13325,12 +13319,12 @@
             "type": "u64"
           },
           {
-            "name": "launch_reference_price_nad",
+            "name": "launch_reference_price_e18",
             "docs": [
               "Immutable launch price reference bound by the first fully-backed",
               "liquidity seed. Zero is allowed only before that seed."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "launch_fee_progress_offset",
@@ -13717,8 +13711,8 @@
             "type": "u16"
           },
           {
-            "name": "liquidation_debt_per_collateral_price_nad",
-            "type": "u64"
+            "name": "liquidation_debt_per_collateral_price_e18",
+            "type": "u128"
           },
           {
             "name": "reduce_only",
@@ -14035,14 +14029,6 @@
             "type": "i64"
           },
           {
-            "name": "auction_start_price_nad",
-            "type": "u64"
-          },
-          {
-            "name": "auction_floor_price_nad",
-            "type": "u64"
-          },
-          {
             "name": "bump",
             "type": "u8"
           }
@@ -14141,8 +14127,8 @@
             "type": "u16"
           },
           {
-            "name": "liquidation_debt_per_collateral_price_nad",
-            "type": "u64"
+            "name": "liquidation_debt_per_collateral_price_e18",
+            "type": "u128"
           },
           {
             "name": "borrow_allowed",
@@ -14507,19 +14493,25 @@
             "type": "u128"
           },
           {
-            "name": "core_lower_sqrt_price_nad",
+            "name": "core_lower_sqrt_price_e18",
+            "docs": [
+              "Band bounds on the curve's square-root price coordinate,",
+              "`sqrt(price) * 1e18` floored, the price in quote per base at the",
+              "market amount scale: the core's lower and upper bound, then the",
+              "shoulder's."
+            ],
             "type": "u128"
           },
           {
-            "name": "core_upper_sqrt_price_nad",
+            "name": "core_upper_sqrt_price_e18",
             "type": "u128"
           },
           {
-            "name": "outer_lower_sqrt_price_nad",
+            "name": "outer_lower_sqrt_price_e18",
             "type": "u128"
           },
           {
-            "name": "outer_upper_sqrt_price_nad",
+            "name": "outer_upper_sqrt_price_e18",
             "type": "u128"
           }
         ]
@@ -15031,8 +15023,8 @@
             "type": "u8"
           },
           {
-            "name": "center_price_nad",
-            "type": "u64"
+            "name": "center_price_e18",
+            "type": "u128"
           },
           {
             "name": "required_nad",
@@ -15192,11 +15184,11 @@
         "kind": "struct",
         "fields": [
           {
-            "name": "reference_price_nad",
+            "name": "reference_price_e18",
             "docs": [
-              "Symmetric collateral-price EMA (debt per collateral, NAD), not live spot."
+              "Symmetric collateral-price EMA (debt per collateral, at `PRICE_SCALE`), not live spot."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "reference_depth_nad",
@@ -16788,9 +16780,9 @@
             "type": "u128"
           },
           {
-            "name": "cached_settlement_price_nad",
+            "name": "cached_settlement_price_e18",
             "docs": [
-              "Base quoted in quote NAD units for either target asset; zero means unset."
+              "Base price in quote at `PRICE_SCALE`, for either target asset; zero means unset."
             ],
             "type": "u128"
           },
@@ -17029,12 +17021,12 @@
             }
           },
           {
-            "name": "bootstrap_price_nad",
+            "name": "bootstrap_price_e18",
             "docs": [
               "Optional final bootstrap price imported by a permissionless launch",
               "adapter. Zero binds the reference to the first fully-backed seed."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "launch_fee_progress_offset",
@@ -18124,48 +18116,6 @@
       }
     },
     {
-      "name": "LiquidationAuctionStarted",
-      "docs": [
-        "A liquidation auction opened on a borrow position."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "market",
-            "type": "pubkey"
-          },
-          {
-            "name": "position",
-            "type": "pubkey"
-          },
-          {
-            "name": "owner",
-            "type": "pubkey"
-          },
-          {
-            "name": "auction_debt_asset",
-            "docs": [
-              "`0` for base debt and `1` for quote debt."
-            ],
-            "type": "u8"
-          },
-          {
-            "name": "auction_start_time",
-            "type": "i64"
-          },
-          {
-            "name": "auction_start_price_nad",
-            "type": "u64"
-          },
-          {
-            "name": "auction_floor_price_nad",
-            "type": "u64"
-          }
-        ]
-      }
-    },
-    {
       "name": "LiquidationHealth",
       "docs": [
         "Linear symmetric-EMA collateral value and actual indexed debt, both in debt",
@@ -18587,9 +18537,9 @@
         "Internal curve quantities, risk depths, hLP NAV/exposure, and normalized",
         "debt/collateral values use `max(MIN_AMOUNT_DECIMALS, base_side.asset_decimals,",
         "quote_side.asset_decimals)` decimal places, twelve or more, including",
-        "quantity fields with the historical `_nad` suffix. Prices, rates, and",
-        "per-share ratios always retain nine-decimal NAD scaling. The quantity scale",
-        "is immutable per market."
+        "quantity fields with the historical `_nad` suffix. Prices (`*_e18`) are",
+        "`u128` at `PRICE_SCALE`; rates and per-share ratios retain nine-decimal",
+        "NAD scaling. The quantity scale is immutable per market."
       ],
       "type": {
         "kind": "struct",
@@ -18754,11 +18704,11 @@
             }
           },
           {
-            "name": "last_marginal_observation_nad",
+            "name": "last_marginal_observation_e18",
             "docs": [
               "Latest trader-visible marginal price committed by a curve mutation."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "curve_revision",
@@ -19111,8 +19061,8 @@
             "type": "pubkey"
           },
           {
-            "name": "launch_reference_price_nad",
-            "type": "u64"
+            "name": "launch_reference_price_e18",
+            "type": "u128"
           },
           {
             "name": "launch_fee_progress_offset",
@@ -19627,19 +19577,19 @@
         "kind": "struct",
         "fields": [
           {
-            "name": "spot_price_nad",
+            "name": "spot_price_e18",
             "docs": [
               "Marginal price at this post-swap state. A later controller step or",
               "market update can change it before another trade is quoted."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
-            "name": "price_ema_nad",
+            "name": "price_ema_e18",
             "docs": [
               "Symmetric risk EMA of the spot price."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "swap_fee_growth_index_q64",
@@ -19701,12 +19651,12 @@
             }
           },
           {
-            "name": "limit_price_nad",
+            "name": "limit_price_e18",
             "docs": [
-              "All-in average execution limit in Quote-per-Base NAD. Zero disables the",
+              "All-in average execution limit in Quote per Base at `PRICE_SCALE`. Zero disables the",
               "limit. Long Base requires price <= limit; long Quote requires >= limit."
             ],
-            "type": "u64"
+            "type": "u128"
           }
         ]
       }
@@ -20112,12 +20062,12 @@
         "kind": "struct",
         "fields": [
           {
-            "name": "price_nad",
-            "type": "u64"
+            "name": "price_e18",
+            "type": "u128"
           },
           {
-            "name": "confidence_nad",
-            "type": "u64"
+            "name": "confidence_e18",
+            "type": "u128"
           },
           {
             "name": "publish_time",
@@ -20412,8 +20362,8 @@
             "type": "u16"
           },
           {
-            "name": "liquidation_reference_price_nad",
-            "type": "u64"
+            "name": "liquidation_reference_price_e18",
+            "type": "u128"
           },
           {
             "name": "liquidation_health_bps",
@@ -20488,21 +20438,12 @@
             "type": "u64"
           },
           {
-            "name": "center_price_nad",
-            "type": "u64"
+            "name": "center_price_e18",
+            "type": "u128"
           },
           {
-            "name": "price_ema_nad",
-            "type": "u64"
-          },
-          {
-            "name": "last_trade_price_nad",
-            "docs": [
-              "Historical last-trade print (the price EMA's input), not a current",
-              "mark; nontrade curve changes leave it unchanged. Use the sides'",
-              "`spot_price_nad` for the executable price."
-            ],
-            "type": "u64"
+            "name": "price_ema_e18",
+            "type": "u128"
           },
           {
             "name": "last_observation_slot",
@@ -20581,12 +20522,12 @@
             "type": "u16"
           },
           {
-            "name": "lower_range_price_nad",
-            "type": "u64"
+            "name": "lower_range_price_e18",
+            "type": "u128"
           },
           {
-            "name": "upper_range_price_nad",
-            "type": "u64"
+            "name": "upper_range_price_e18",
+            "type": "u128"
           },
           {
             "name": "concentrated_curve_branch",
@@ -20825,16 +20766,16 @@
             "type": "u128"
           },
           {
-            "name": "spot_price_nad",
-            "type": "u64"
+            "name": "spot_price_e18",
+            "type": "u128"
           },
           {
-            "name": "price_ema_nad",
-            "type": "u64"
+            "name": "price_ema_e18",
+            "type": "u128"
           },
           {
-            "name": "directional_price_ema_nad",
-            "type": "u64"
+            "name": "directional_price_ema_e18",
+            "type": "u128"
           },
           {
             "name": "conservative_depth_nad",
@@ -21881,47 +21822,48 @@
         "kind": "struct",
         "fields": [
           {
-            "name": "base_price_ema_nad",
-            "type": "u64"
+            "name": "base_price_ema_e18",
+            "type": "u128"
           },
           {
-            "name": "quote_price_ema_nad",
-            "type": "u64"
+            "name": "quote_price_ema_e18",
+            "type": "u128"
           },
           {
-            "name": "directional_base_price_ema_nad",
-            "type": "u64"
+            "name": "directional_base_price_ema_e18",
+            "type": "u128"
           },
           {
-            "name": "directional_quote_price_ema_nad",
-            "type": "u64"
+            "name": "directional_quote_price_ema_e18",
+            "type": "u128"
           },
           {
-            "name": "base_price_ema_fraction_e18",
+            "name": "base_price_ema_remainder_nad",
             "docs": [
-              "Signed e18 remainders relative to the four rounded NAD price EMAs."
+              "Signed remainders of the four price EMAs above, each the nearest whole",
+              "unit, in billionths of a unit within [-NAD/2, NAD/2)."
             ],
             "type": "i32"
           },
           {
-            "name": "quote_price_ema_fraction_e18",
+            "name": "quote_price_ema_remainder_nad",
             "type": "i32"
           },
           {
-            "name": "directional_base_price_ema_fraction_e18",
+            "name": "directional_base_price_ema_remainder_nad",
             "type": "i32"
           },
           {
-            "name": "directional_quote_price_ema_fraction_e18",
+            "name": "directional_quote_price_ema_remainder_nad",
             "type": "i32"
           },
           {
-            "name": "cached_spot_base_price_nad",
-            "type": "u64"
+            "name": "cached_spot_base_price_e18",
+            "type": "u128"
           },
           {
-            "name": "cached_spot_quote_price_nad",
-            "type": "u64"
+            "name": "cached_spot_quote_price_e18",
+            "type": "u128"
           },
           {
             "name": "observed_curve_depth_nad",
@@ -22323,11 +22265,11 @@
             "type": "u64"
           },
           {
-            "name": "start_price_nad",
+            "name": "start_price_e18",
             "docs": [
               "Base price used to quote this execution, after any deferred controller step."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "base",
@@ -22530,31 +22472,31 @@
             "type": "u64"
           },
           {
-            "name": "start_price_nad",
-            "type": "u64"
+            "name": "start_price_e18",
+            "type": "u128"
           },
           {
-            "name": "trade_end_price_nad",
+            "name": "trade_end_price_e18",
             "docs": [
               "Invariant-preserving executable trade endpoint."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
-            "name": "reserve_end_price_nad",
+            "name": "reserve_end_price_e18",
             "docs": [
               "Final executable marginal price. A protected retained surcharge is",
               "non-quoteable, so it does not change this value."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
-            "name": "center_price_nad",
-            "type": "u64"
+            "name": "center_price_e18",
+            "type": "u128"
           },
           {
-            "name": "price_ema_nad",
-            "type": "u64"
+            "name": "price_ema_e18",
+            "type": "u128"
           },
           {
             "name": "decayed_volatility_nad",
@@ -22601,16 +22543,16 @@
             "type": "u128"
           },
           {
-            "name": "lower_range_price_nad",
+            "name": "lower_range_price_e18",
             "docs": [
               "Concentrated range metadata. Zeroes mean the curve has no concentrated",
               "ranges: a CPMM curve, or an AMM that is not yet initialized."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
-            "name": "upper_range_price_nad",
-            "type": "u64"
+            "name": "upper_range_price_e18",
+            "type": "u128"
           },
           {
             "name": "concentrated_curve_branch",
@@ -22629,8 +22571,8 @@
             "type": "u128"
           },
           {
-            "name": "final_spot_price_nad",
-            "type": "u64"
+            "name": "final_spot_price_e18",
+            "type": "u128"
           },
           {
             "name": "base_hlp_quote_debt_delta",
@@ -23574,12 +23516,13 @@
         "Aggregate virtual reserves use u128; physical token amounts remain u64.",
         "Separate hLP funding offsets preserve pricing principal through payment.",
         "Interest is credited at accrual through a per-asset interest ledger and",
-        "per-lane growth indexes. Price EMAs carry signed e18 fractions between updates.",
-        "Directly burned srLP is tracked as forfeited supply on each reserve side,",
-        "and junior carries the value of rounded-up loss burns."
+        "per-lane growth indexes. Directly burned srLP is tracked as forfeited",
+        "supply on each reserve side, and junior carries the value of rounded-up",
+        "loss burns. Every stored price, the price EMAs and the oracle observation",
+        "included, is a `u128` with eighteen decimals (`PRICE_SCALE`)."
       ],
       "type": "u8",
-      "value": "23"
+      "value": "24"
     },
     {
       "name": "MARKET_PARAMS_HASH_DOMAIN",
@@ -23613,6 +23556,16 @@
       "name": "MAX_JUNIOR_INCOME_SHARE_BPS",
       "type": "u16",
       "value": "9000"
+    },
+    {
+      "name": "MAX_LAUNCH_PRICE_E18",
+      "docs": [
+        "Highest price a market may launch at: 1e12 quote per whole base token, at",
+        "`PRICE_SCALE`. Reciprocals of every launch price keep at least six",
+        "significant digits."
+      ],
+      "type": "u128",
+      "value": "1000000000000000000000000000000"
     },
     {
       "name": "MAX_OPERATOR_INTEREST_SHARE_BPS",
@@ -23659,7 +23612,7 @@
         "decimals beyond NAD give each atom of a nine-decimal token 1,000 internal",
         "units, so payouts, which floor to whole atoms, absorb the few units of",
         "rounding that rebuilding a concentrated curve from reserves can leave.",
-        "Prices, rates and ratios remain NAD."
+        "Rates and ratios remain NAD; prices use `PRICE_SCALE`."
       ],
       "type": "u8",
       "value": "12"
@@ -23687,6 +23640,16 @@
       "name": "MIN_JUNIOR_INCOME_SHARE_BPS",
       "type": "u16",
       "value": "1000"
+    },
+    {
+      "name": "MIN_LAUNCH_PRICE_E18",
+      "docs": [
+        "Lowest price a market may launch at: 1e-12 quote per whole base token, at",
+        "`PRICE_SCALE`. Market creation checks a bootstrap price and the first",
+        "deposit checks the price it seeds; later trades may leave this range."
+      ],
+      "type": "u128",
+      "value": "1000000"
     },
     {
       "name": "NAD",
@@ -23731,6 +23694,22 @@
       "name": "PARAMETER_EXECUTION_MAX_UTILIZATION_BPS",
       "type": "u64",
       "value": "8000"
+    },
+    {
+      "name": "PRICE_DECIMALS",
+      "type": "u8",
+      "value": "18"
+    },
+    {
+      "name": "PRICE_SCALE",
+      "docs": [
+        "Fixed-point scale of every price: quote units per base unit, both at the",
+        "market amount scale, as a `u128` with eighteen decimals (`*_e18`). Every",
+        "price conversion (`math::price`) reads it from here. Rates, ratios and",
+        "weights stay NAD."
+      ],
+      "type": "u128",
+      "value": "1000000000000000000"
     },
     {
       "name": "REFERRAL_ACCRUAL_SEED_PREFIX",

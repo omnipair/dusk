@@ -577,7 +577,7 @@ Indexers should consume Dusk events from the standalone Dusk IDL:
 - `YieldRecipientUpdated`, `HarvestAuthorityUpdated`, `YieldClaimed`
 - `SwapExecuted`
 - `MarketCollateralDeposited`, `MarketCollateralWithdrawn`, `MarketDebtUpdated`
-- `BorrowPositionLiquidated`, `LiquidationAuctionStarted`, `LiquidationAuctionCancelled`
+- `BorrowPositionLiquidated`, `LiquidationAuctionCancelled`
 - `HlpOpened`, `HlpClosed`, `HlpTerminalLiquidated`
 - `LeveragePositionOpened`, `LeveragePositionClosed`, `LeveragePositionUpdated`, `LeveragePositionLiquidated`
 - `LeverageDelegationUpdated`
@@ -617,7 +617,7 @@ fee components and retained surcharge, and records the final live reserves
 after every inline state change. It also records the market immediately
 after the swap: the internal srLP supply and, for each side, the spot price and
 price EMA exactly as `preview_market` reports them for the same state and slot,
-plus the swap-fee and interest growth indexes. `start_price_nad` records the
+plus the swap-fee and interest growth indexes. `start_price_e18` records the
 Base price used to quote this execution after any pending controller step. The
 post-swap spot is not guaranteed to be a later trade's starting price; use
 `preview_swap` for a prospective executable quote. A concentrated curve's
@@ -701,8 +701,8 @@ precision as `max(MIN_AMOUNT_DECIMALS, base_mint.decimals, quote_mint.decimals)`
 with `MIN_AMOUNT_DECIMALS = 12`. Both assets are
 scaled upward into this precision, preserving every atom, before curve and risk
 math. Conversion back rounds withdrawals/output down and required inputs up.
-Prices, rates, per-share ratios, and configured launch buy-size references
-continue to use nine-decimal NAD.
+Rates, per-share ratios, and configured launch buy-size references continue to
+use nine-decimal NAD; prices use eighteen decimals (see "Prices" below).
 
 Curve-cache liquidity, risk depths, hLP NAV/exposure, and normalized debt and
 collateral values use the common amount precision. Existing quantity fields
@@ -719,6 +719,93 @@ the market. Each mint's own decimals are not capped: equal-precision mints
 need no decimal multiplication, even above 18 decimals. Checked integer bounds
 still apply: quantities that exceed the math representation return an
 arithmetic error.
+
+## Prices
+
+Every price is a `u128` with eighteen decimals, `PRICE_SCALE` = 1e18
+(`PRICE_DECIMALS` = 18): quote units per base unit, both at the market amount
+scale, so a price is quote per whole base token. Stored prices, events,
+previews, instruction arguments (`bootstrap_price_e18`, `limit_price_e18`) and
+the leverage delegate's triggers and limits all use it and end in `_e18`.
+Every conversion goes through `math::price`: a price from reserves
+(`quote * PRICE_SCALE / base`), the value of an amount at a price, the amount
+worth a value, and the reciprocal `PRICE_SCALE² / price`, which never falls
+below one unit. Each caller picks the rounding that is conservative for it.
+Risk, previews and swap events read a curve's quote spot (base per quote) from
+the same effective reserves as its base spot, `base * PRICE_SCALE / quote`:
+the reciprocal of the floored base spot reads it high, by up to one part in
+the base spot's units (0.6% at 1.5e-16), and above a base price of about 18 it
+costs a software division (Nemesis P154-LEND-02, P154-AMM-03). Only the
+bounded oracle curve, whose mark has no reserve ratio behind it, inverts. The
+concentrated curve's square-root coordinate uses the same scale: its band
+bounds are `sqrt(price) * 1e18` floored (`*_sqrt_price_e18`). The lowest
+representable price still has a coordinate of 1e9, so a one-basis-point band
+builds at every price; a coordinate at 1e9 left narrow bands rounded shut
+near the 1e-12 launch floor (Nemesis P154-AMM-01). See `CONCENTRATION.md`,
+"Square-root price coordinate".
+
+The four risk price EMAs and the AMM center EMA are eighteen-decimal values,
+each the nearest whole unit, with a signed remainder in billionths of a unit
+(`*_price_ema_remainder_nad`, within ±NAD/2). Each update moves the EMA
+toward its observation by `1 - alpha` of the distance, rounded to a
+billionth of a unit, so a step far below one unit accumulates in the
+remainder: the EMA keeps its configured half-life at every price, and
+frequent refreshes cannot hold it short of a steady observation (DUSK-001).
+A forced one-unit step did the second but not the first: one unit is a
+millionth of a 1e-12 price, so a 12-hour EMA refreshed every slot tracked a
+spot held 2% away 16 times faster than configured (Nemesis P154-AMM-02).
+Zero is the uninitialised sentinel, and the directional EMAs are capped at
+the current spot, remainder included.
+
+Whole-nad prices floored markets priced below about 1e-6 quote per base: a
+pair at 1.94e-9 read as 1e-9, which valued its base collateral 48% low and its
+quote collateral 94% high, a first deposit below 1e-9 had a zero price, and a
+sale ending below 1e-9 reverted. At eighteen decimals a price keeps at least
+six significant digits from 1e-12 up.
+
+A market launches at a price from 1e-12 to 1e12 quote per whole base token
+(`MIN_LAUNCH_PRICE_E18` = 1e6 to `MAX_LAUNCH_PRICE_E18` = 1e30). Inside it
+both the price and its reciprocal resolve one part in a million. Market
+creation rejects a nonzero bootstrap price outside the range, and the first
+deposit rejects its launch price outside it, with `LaunchPriceOutOfRange`.
+The launch price is the bootstrap price when one was given, the oracle price
+on a guided market, and otherwise the price the deposit seeds. Only the launch
+is checked: trades, oracle reports and recenters may later move the price
+outside the range, and the market keeps trading.
+
+With a bootstrap price, the first deposit's quote must buy its base at that
+price: `ceil(base * price / PRICE_SCALE)` on amounts at the market amount
+scale, rounded up to whole quote atoms, or one atom less. The preview and
+`add_liquidity` credit that amount when the quote cap allows it, and a cap of
+one atom less as it is; a lower cap fails with `InvalidSettlementPrice`. The
+cap and the credit are net of any Token-2022 transfer fee: `add_liquidity`
+takes `quote_deposit_amount` less the fee as the cap and transfers the credit
+grossed up. The SDK's `firstDepositQuoteCredit` computes the credit and
+`firstDepositQuoteDeposit` the `quote_deposit_amount` that delivers it. The price the deposit seeds must also lie within 10 bps of the
+bootstrap price (`FIRST_DEPOSIT_PRICE_TOLERANCE_BPS`): one atom is a large
+share of a dust deposit's cost, and seeding far from the bootstrap price would
+start a base-only-fee market with launch-fee progress already counted. Such a
+deposit fails with `InvalidSettlementPrice`, in the preview too (Nemesis
+P154-AMM-04).
+
+The 10 bps bound means a bootstrapped first deposit must cost about 1,000
+quote atoms or more. Creation admits any price in the launch range, so a
+market whose whole base supply cannot buy that much (an 18-decimal base and a
+6-decimal quote at 1e-6, for example) can never be seeded and has to be
+recreated at another price; no funds are at risk (Nemesis R154-AMM-03).
+
+A guided first deposit is sized at the oracle price: the preview takes the
+base the quote cap buys, at most the base cap, and charges its rounded-up cost
+in whole quote atoms. The price it seeds must lie within 1% of the oracle price
+(`GUIDED_FIRST_DEPOSIT_PRICE_TOLERANCE_BPS`), or it fails with
+`InvalidSettlementPrice`, in the preview too. Only that rounding moves the
+seeded price, so a deposit costing 100 quote atoms or more always passes; a
+dust deposit's single atom could otherwise seed the market about 1e8 times the
+oracle price (Nemesis R154-AMM-02). A guided market whose whole base supply
+(`u64::MAX` atoms) costs less than about one quote atom at the oracle price
+cannot be seeded until that price rises: a base eight or more decimals above
+the quote at a low price, for example 18/6 below 5.4e-8 or 9/0 below 5.4e-11.
+The deposit reverts and no funds are at risk (Nemesis R154FIX-INFO-01).
 
 ## Token-2022 asset extensions
 

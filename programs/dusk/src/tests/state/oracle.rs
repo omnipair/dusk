@@ -81,7 +81,7 @@ fn normalized_reports_require_identity_source_age_and_confidence() {
     let policy=market.oracle.policy;
     policy.validate().unwrap();
     let read=|account:AccountInfo|policy.read(&[account],&clock(),market.base_side.asset_mint,market.quote_side.asset_mint);
-    assert_eq!(read(fixture.info()).unwrap().price_nad,60*NAD);
+    assert_eq!(read(fixture.info()).unwrap().price_e18,60*PRICE_SCALE);
     for case in 0..13 {
         let mut bad=feed;
         match case {
@@ -115,7 +115,7 @@ fn normalized_reports_require_identity_source_age_and_confidence() {
 fn replay_and_deserialization_cannot_reuse_execution_authority() {
     let (mut market,mut feed,mut fixture)=normalized();
     market.bind_oracle(&[fixture.info()],&clock()).unwrap();
-    assert_eq!(market.oracle.runtime.observation().unwrap().price_nad,60*NAD);
+    assert_eq!(market.oracle.runtime.observation().unwrap().price_e18,60*PRICE_SCALE);
     assert_eq!(market.curve_revision,1);
     market.bind_oracle(&[fixture.info()],&clock()).unwrap();
     assert_eq!(market.curve_revision,1);
@@ -171,7 +171,7 @@ fn pyth_ratio_reads_both_assets_and_requires_full_verification() {
     let mut quote=FeedAccount {key:quote_key,owner:PYTH_RECEIVER,lamports:1,data:pyth([2;32],101_000_000,Verification::Full,996,96)};
     fn read<'a>(policy:OraclePolicy,a:AccountInfo<'a>,b:AccountInfo<'a>)->Result<OracleObservation> {policy.read(&[a,b],&clock(),Pubkey::default(),Pubkey::default())}
     let observed=read(policy,base.info(),quote.info()).unwrap();
-    assert_eq!(observed.price_nad,19_801_980_198);
+    assert_eq!(observed.price_e18,19_801_980_198_019_801_980);
     assert_eq!(observed.source_times,[995,996]);
     assert_eq!(observed.source_slots,[95,96]);
     for signatures in [0,1,13,255] {
@@ -192,16 +192,34 @@ fn pyth_ratio_reads_both_assets_and_requires_full_verification() {
 
 #[test]
 fn ratio_rounding_handles_different_exponents_without_a_quote_peg() {
+    let mut rejected=0;
     for exponent in -18_i32..=18 {
         let scale=10_u128.pow(exponent.unsigned_abs());
         for (a,b) in [(1_u64,3_u64),(100,101),(u32::MAX as u64,998_413)] {
-            let (n,d)=if exponent>=0 {(u128::from(a)*u128::from(NAD)*scale,u128::from(b))}
-                else {(u128::from(a)*u128::from(NAD),u128::from(b)*scale)};
-            let low=n/d;let high=n.div_ceil(d);
-            if high>u64::MAX as u128 {assert!(ratio_nad(a,b,exponent,true).is_err());}
-            else {assert_eq!(ratio_nad(a,b,exponent,false).unwrap() as u128,low);assert_eq!(ratio_nad(a,b,exponent,true).unwrap() as u128,high);}
+            // Exact floor and ceiling of a * PRICE_SCALE * 10^exponent / b, or
+            // None above u128. A positive exponent scales the quotient and its
+            // remainder separately, so the reference itself cannot overflow.
+            let (low,high)=if exponent>=0 {
+                let (n,d)=(u128::from(a)*PRICE_SCALE,u128::from(b));
+                let tail=n%d*scale;
+                let low=(n/d).checked_mul(scale).and_then(|whole|whole.checked_add(tail/d));
+                (low,low.and_then(|low|low.checked_add(u128::from(tail%d!=0))))
+            } else {
+                let (n,d)=(u128::from(a)*PRICE_SCALE,u128::from(b)*scale);
+                (Some(n/d),Some(n.div_ceil(d)))
+            };
+            // Prices are u128 at PRICE_SCALE: a ratio above about 3.4e20 is
+            // rejected, never truncated.
+            for (up,expected) in [(false,low),(true,high)] {
+                match expected {
+                    Some(expected)=>assert_eq!(ratio_price(a,b,exponent,up).unwrap(),expected,"{a}/{b}e{exponent} up={up}"),
+                    None=>{assert!(ratio_price(a,b,exponent,up).is_err(),"{a}/{b}e{exponent} up={up}");rejected+=1;}
+                }
+            }
         }
     }
+    // Only u32::MAX / 998_413 at exponents 17 and 18 exceeds u128.
+    assert_eq!(rejected,4);
 }
 
 #[test]
@@ -214,8 +232,8 @@ fn pyth_direct_prices_the_selected_pair_with_one_verified_account() {
         max_confidence_bps:100,..Default::default()};
     policy.validate().unwrap();
     let observed=policy.read(&[fixture.info()],&clock(),Pubkey::new_unique(),Pubkey::new_unique()).unwrap();
-    assert_eq!(observed.price_nad,1_234_567_890);
-    assert_eq!(observed.confidence_nad,0);
+    assert_eq!(observed.price_e18,1_234_567_890_000_000_000);
+    assert_eq!(observed.confidence_e18,0);
     assert_eq!(observed.source_times,[995,0]);
     for offset in [40,41] {let saved=fixture.data[offset];fixture.data[offset]^=1;
         assert!(policy.read(&[fixture.info()],&clock(),Pubkey::default(),Pubkey::default()).is_err());
@@ -239,8 +257,9 @@ fn normalized_ratio_authenticates_both_assets_denomination_and_uncertainty() {
         max_publish_skew_seconds:5,..market.oracle.policy};
     policy.validate().unwrap();market.oracle.policy=policy;a.data=base.try_to_vec().unwrap();
     let observation=policy.read(&[a.info(),b.info()],&clock(),market.base_side.asset_mint,market.quote_side.asset_mint).unwrap();
-    assert_eq!(observation.price_nad,20*NAD);
-    assert!(observation.confidence_nad>=30_000_000 && observation.confidence_nad<=30_031_000);
+    assert_eq!(observation.price_e18,20*PRICE_SCALE);
+    let nad=u128::from(NAD);
+    assert!(observation.confidence_e18>=30_000_000*nad && observation.confidence_e18<=30_031_000*nad);
     market.bind_oracle(&[a.info(),b.info()],&clock()).unwrap();
     // Independent updates do not require synchronized counters, and the idle
     // leg must still be immutable at its previously observed counter.
@@ -285,25 +304,27 @@ fn runtime_shape_reconfiguration_preserves_outstanding_quotes_and_reuses_exclusi
     use crate::transitions::amm::ConcentratedCurvePoint;
     let (_, feed, _) = normalized();
     let policy = OraclePolicy { lambda_bps: 2500, adjustment_cap_nad: 2 * NAD, ..Default::default() };
-    let runtime = RuntimePricing::bind(policy, OracleObservation { price_nad: feed.price_nad, ..Default::default() });
+    // The report carries its price at NAD; the observation at PRICE_SCALE.
+    let reference = u128::from(feed.price_nad) * (PRICE_SCALE / u128::from(NAD));
+    let runtime = RuntimePricing::bind(policy, OracleObservation { price_e18: reference, ..Default::default() });
     let point = ConcentratedCurvePoint { base_reserve: 1_000_000, quote_reserve: 2_300_000 };
     let shape = |peak| ConcentratedCurveParameters { peak_amplification_nad: peak * NAD, core_half_width_bps: 1000, fade_width_bps: 4000 };
-    let original = runtime.curve(shape(4), 2 * NAD, policy).unwrap();
-    let original_price = original.spot_price_nad(point).unwrap();
-    let replacement = runtime.curve(shape(8), 2 * NAD, policy).unwrap();
+    let original = runtime.curve(shape(4), 2 * PRICE_SCALE, policy).unwrap();
+    let original_price = original.spot_price_e18(point).unwrap();
+    let replacement = runtime.curve(shape(8), 2 * PRICE_SCALE, policy).unwrap();
     assert!(!std::rc::Rc::ptr_eq(&original, &replacement));
-    assert_eq!(original.spot_price_nad(point).unwrap(), original_price);
+    assert_eq!(original.spot_price_e18(point).unwrap(), original_price);
     let allocation = std::rc::Rc::as_ptr(&replacement);
     drop(original);
     drop(replacement);
-    let reused = runtime.curve(shape(6), 2 * NAD, policy).unwrap();
+    let reused = runtime.curve(shape(6), 2 * PRICE_SCALE, policy).unwrap();
     assert_eq!(std::rc::Rc::as_ptr(&reused), allocation);
-    let fresh = crate::math::op_gamm::BoundedOracleCurve::new(shape(6), 2 * NAD, feed.price_nad, 2500, 2 * NAD).unwrap();
-    assert_eq!(reused.spot_price_nad(point).unwrap(), fresh.spot_price_nad(point).unwrap());
+    let fresh = crate::math::op_gamm::BoundedOracleCurve::new(shape(6), 2 * PRICE_SCALE, reference, 2500, 2 * NAD).unwrap();
+    assert_eq!(reused.spot_price_e18(point).unwrap(), fresh.spot_price_e18(point).unwrap());
     drop(reused);
-    assert!(runtime.curve(shape(0), 2 * NAD, policy).is_err());
-    let restored = runtime.curve(shape(6), 2 * NAD, policy).unwrap();
-    assert_eq!(restored.spot_price_nad(point).unwrap(), fresh.spot_price_nad(point).unwrap());
+    assert!(runtime.curve(shape(0), 2 * PRICE_SCALE, policy).is_err());
+    let restored = runtime.curve(shape(6), 2 * PRICE_SCALE, policy).unwrap();
+    assert_eq!(restored.spot_price_e18(point).unwrap(), fresh.spot_price_e18(point).unwrap());
 }
 
 #[test]
@@ -315,6 +336,6 @@ fn publish_time_within_the_skew_tolerance_is_accepted_at_zero_age() {
         skewed.publish_time=clock().unix_timestamp+ahead;
         fixture.data=skewed.try_to_vec().unwrap();
         let observed=policy.read(&[fixture.info()],&clock(),market.base_side.asset_mint,market.quote_side.asset_mint).unwrap();
-        assert_eq!(observed.price_nad,60*NAD);
+        assert_eq!(observed.price_e18,60*PRICE_SCALE);
     }
 }

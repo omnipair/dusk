@@ -719,14 +719,14 @@ fn external_write_off_gap_earns_no_bonus_and_quotes_from_the_published_point() {
         let gap_after = crate::transitions::liquidity::hlp_recovery_gaps(&market).unwrap()[target.code() as usize];
         assert_eq!(vault.write_off_recovery_exempt, gap_after - gap_before);
         // Until a rebuild, quotes start from the published point.
-        let published = market.current_concentrated_spot_price_nad().unwrap();
+        let published = market.current_concentrated_spot_price_e18().unwrap();
         let quote = market.quote_leverage_swap(MarketAsset::Base, 1_000, 1).unwrap();
         let mut book = market.clone();
         book.base_hlp_vault.write_off_recovery_exempt = 0;
         book.quote_hlp_vault.write_off_recovery_exempt = 0;
         let unanchored = book.quote_leverage_swap(MarketAsset::Base, 1_000, 1).unwrap();
-        assert_eq!(Some(quote.start_price_nad), published, "{asset:?}");
-        assert_ne!(Some(unanchored.start_price_nad), published, "{asset:?}");
+        assert_eq!(Some(quote.start_price_e18), published, "{asset:?}");
+        assert_ne!(Some(unanchored.start_price_e18), published, "{asset:?}");
     }
 }
 
@@ -737,7 +737,7 @@ fn flash_collateral_debit_rounds_up_by_at_most_one_atom() {
     let market = test_market(1_000_000, 1_000_000);
     let fee = LeverageCollateralFee::default();
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
-        for price in [NAD / 3, NAD, 7 * NAD / 5, 3 * NAD] {
+        for price in [PRICE_SCALE / 3, PRICE_SCALE, 7 * PRICE_SCALE / 5, 3 * PRICE_SCALE] {
             for discount in [50_u16, 333, 500] {
                 for repayment in [1_u64, 7, 999, 12_345] {
                     let debit = market
@@ -746,8 +746,8 @@ fn flash_collateral_debit_rounds_up_by_at_most_one_atom() {
                     // Value of `amount` collateral atoms in debt atoms, scaled by
                     // 10,000 - discount, against the obligation scaled by 10,000.
                     let covers = |amount: u64| {
-                        u128::from(amount) * u128::from(price) * u128::from(10_000 - discount)
-                            >= u128::from(repayment) * 10_000 * u128::from(NAD)
+                        u128::from(amount) * price * u128::from(10_000 - discount)
+                            >= u128::from(repayment) * 10_000 * PRICE_SCALE
                     };
                     assert!(covers(debit), "{asset:?} price={price} d={discount} r={repayment}");
                     assert!(!covers(debit - 1), "{asset:?} price={price} d={discount} r={repayment}");
@@ -757,6 +757,29 @@ fn flash_collateral_debit_rounds_up_by_at_most_one_atom() {
     }
 }
 
+/// Nemesis R154-LEND-01: on a 0/18-decimal market about 1,900x outside the
+/// launch range, the nested debit's intermediates exceeded u128 although the
+/// debit fits. Both regions now quote the exact ceiling (checked in BigInt).
+#[test]
+fn flash_collateral_debit_fits_wherever_its_result_fits() {
+    let mut market = test_market(1_000_000, 1_000_000);
+    market.base_side.asset_decimals = 0;
+    market.quote_side.asset_decimals = 18;
+    let fee = LeverageCollateralFee::default();
+    // Quote debt against base at 1e-16 (100 at PRICE_SCALE): the obligation
+    // over the price exceeded u128 before the discount.
+    let long = market
+        .flash_collateral_debit_at_price(MarketAsset::Quote, 4_230_000_000_000_000_000, 0, 500, fee, 100)
+        .unwrap();
+    assert_eq!(long, 44_526_315_789_473_685);
+    // Base debt against quote at 1e16: the normalized obligation times 10,000
+    // exceeded u128.
+    let short = market
+        .flash_collateral_debit_at_price(MarketAsset::Base, 47_000_000_000_000_000, 0, 500, fee, 10_u128.pow(34))
+        .unwrap();
+    assert_eq!(short, 4_947_368_421_052_631_579);
+}
+
 #[test]
 fn flash_collateral_quotes_at_low_prices_round_only_the_final_raw_atom() {
     let market = test_market(1_000_000, 1_000_000);
@@ -764,7 +787,7 @@ fn flash_collateral_quotes_at_low_prices_round_only_the_final_raw_atom() {
         let mut market = market.clone();
         market.base_side.asset_decimals = crate::constants::MIN_AMOUNT_DECIMALS;
         market.quote_side.asset_decimals = crate::constants::MIN_AMOUNT_DECIMALS;
-        let price = NAD / 10;
+        let price = PRICE_SCALE / 10;
         let debit = market.flash_collateral_debit_at_price(asset, 1, 0, 100, LeverageCollateralFee::default(), price).unwrap();
         assert_eq!(debit, 11);
     }
@@ -779,12 +802,12 @@ fn same_slot_hlp_quote_uses_published_price_after_bucket_release() {
     assert_eq!(crate::transitions::liquidity::hlp_recovery_gaps(&market).unwrap(), initial_gap);
     market.release_protected_recenter_reserves().unwrap();
     assert_eq!(market.base_side.reserves.protected_recenter_reserve, 0);
-    let published = market.current_concentrated_spot_price_nad().unwrap().unwrap();
+    let published = market.current_concentrated_spot_price_e18().unwrap().unwrap();
     let quote = market.quote_leverage_swap(MarketAsset::Base, 1_000, 1).unwrap();
-    assert_eq!(quote.start_price_nad, published);
+    assert_eq!(quote.start_price_e18, published);
     market.amm.bucket_price_anchor = false;
     let without_anchor = market.quote_leverage_swap(MarketAsset::Base, 1_000, 1).unwrap();
-    assert_ne!(without_anchor.start_price_nad, published);
+    assert_ne!(without_anchor.start_price_e18, published);
 }
 
 /// A write-off that opens an hLP funding gap without rebuilding the vault
@@ -832,10 +855,100 @@ fn a_write_off_gap_earns_no_flash_recovery_discount() {
         // the quote's symmetric EMA, up to the release's one-atom rounding.
         let risk = market.current_risk_at_slot(market.amm.last_observation_slot).unwrap();
         let ema = u128::from(match target {
-            MarketAsset::Base => risk.base_price_ema_nad,
-            MarketAsset::Quote => risk.quote_price_ema_nad,
+            MarketAsset::Base => risk.base_price_ema_e18,
+            MarketAsset::Quote => risk.quote_price_ema_e18,
         });
-        let collateral_value = u128::from(flash.collateral_credit) * ema / u128::from(NAD);
+        let collateral_value = Price::value_at(u128::from(flash.collateral_credit), ema, Rounding::Down).unwrap();
         assert!(collateral_value <= u128::from(flash.reserve_credit) + 1, "{asset:?}");
+    }
+}
+
+/// P154-LEND-04: emergency settlement rebuilds its reference curve at the
+/// EMA. With the sqrt coordinate floored at 1e9 a 10 bps band was about 1,000
+/// coordinate units wide at the 1e-12 launch floor and rounded shut, so the
+/// write-off reverted with `InvalidMarketConfig` and bad debt waited for a
+/// keeper's flash close. At 1e18 it builds down to 1e-15, for the narrowest
+/// shape too.
+#[test]
+fn emergency_write_off_builds_its_reference_curve_at_the_launch_floor_and_below() {
+    let fee = LeverageCollateralFee::default();
+    for (amplification, core, fade) in [(10, 10_u16, 10_u16), (2, 1, 1)] {
+        // Ten base atoms (0 decimals) per quote at 12 decimals: 1e-11.
+        let mut market = test_market(1_000_000_000, 10_000_000_000);
+        market.base_side.asset_decimals = 0;
+        market.quote_side.asset_decimals = 12;
+        market.config.amm.peak_amplification_nad = amplification * NAD;
+        market.config.amm.core_half_width_bps = core;
+        market.config.amm.fade_width_bps = fade;
+        *market.amm = AmmState::default();
+        market.risk = Risk::default();
+        market.prepare_amm_for_swap(1).unwrap();
+        market.refresh_risk().unwrap();
+        // Long base against 5,000 quote atoms of debt, insolvent at each EMA.
+        // At 1e-15 a thousand base atoms are worth one quote atom, so that
+        // case holds a million: a one-atom sale floors to nothing once the
+        // reference curve starts at its mark (Nemesis R154-AMM-01).
+        for (ema, collateral) in [(1_000_000_u128, 1_000_u64), (1_000, 1_000_000)] {
+            let mut m = market.clone();
+            let position = seeded_position(&mut m, MarketAsset::Quote, 5_000, collateral);
+            m.risk.base_price_ema_e18 = ema;
+            m.risk.directional_base_price_ema_e18 = ema;
+            m.risk.quote_price_ema_e18 = Price::invert(ema, Rounding::Down).unwrap();
+            m.risk.directional_quote_price_ema_e18 = m.risk.quote_price_ema_e18;
+            let p = LiquidationPositionRef::Leverage(&position);
+            let health = m.flash_liquidation_health(&p, MarketAsset::Quote, fee).unwrap();
+            assert!(health.debt >= health.collateral_value, "{core}/{fade} at {ema}: {health:?}");
+            m.prepare_emergency_liquidation(&p, MarketAsset::Quote, collateral, true, fee, fee, fee, 120, 1, 0)
+                .unwrap_or_else(|error| panic!("{core}/{fade} at {ema}: {error:?}"));
+        }
+    }
+}
+
+/// Nemesis P154-LEND-01: the flash debit multiplied the price by the
+/// discount factor before dividing, which overflowed above a collateral price
+/// of about 3.4e16 (here 4e16, a base atom at 12 decimals worth 40,000 whole
+/// quote tokens) and left an eligible, solvent position without a flash
+/// route. Nested ceilings give the same debit without that product.
+#[test]
+fn flash_debit_takes_no_product_of_the_price_and_the_discount() {
+    use num_bigint::BigUint;
+    let fee = LeverageCollateralFee::default();
+    for quote_per_base_atom in [30_000_u64, 40_000] {
+        let base_cash = 1_000_000_000_u64;
+        let mut market = test_market(base_cash, base_cash * quote_per_base_atom);
+        market.base_side.asset_decimals = 12;
+        market.quote_side.asset_decimals = 0;
+        *market.amm = AmmState::default();
+        market.risk = Risk::default();
+        market.prepare_amm_for_swap(1).unwrap();
+        market.refresh_risk().unwrap();
+        let price = market.risk.base_price_ema_e18;
+        assert_eq!(price, u128::from(quote_per_base_atom) * 1_000_000_000_000 * PRICE_SCALE);
+        // Long base, quote debt at 94% of the collateral's value.
+        let collateral = 1_000_000_u64;
+        let debt = collateral * quote_per_base_atom / 1_000 * 940;
+        let position = seeded_position(&mut market, MarketAsset::Quote, debt, collateral);
+        let p = LiquidationPositionRef::Leverage(&position);
+        assert!(market.flash_liquidation_health(&p, MarketAsset::Quote, fee).unwrap().eligible().unwrap());
+        // The close-factor partial quotes, and the full close is refused for
+        // the reason it should be: the partial improves health.
+        market.quote_flash_liquidation(&p, MarketAsset::Quote, u64::MAX, false, fee, fee, fee).unwrap();
+        assert_eq!(
+            market.quote_flash_liquidation(&p, MarketAsset::Quote, 0, true, fee, fee, fee).err().unwrap(),
+            error!(ErrorCode::LiquidationRepayTooLarge)
+        );
+        // The debit is the one ceiling of the whole quotient, on quote
+        // normalized from 0 to 12 decimals.
+        let repayment = debt / 10;
+        for discount in [0_u16, 50, 500, 9_999] {
+            let debit = market
+                .flash_collateral_debit_at_price(MarketAsset::Quote, repayment, 0, discount, fee, price)
+                .unwrap();
+            let numerator =
+                BigUint::from(repayment) * 1_000_000_000_000_u64 * 10_000_u64 * BigUint::from(PRICE_SCALE);
+            let denominator = BigUint::from(10_000 - discount) * BigUint::from(price);
+            let expected = (numerator + &denominator - 1_u8) / denominator;
+            assert_eq!(BigUint::from(debit), expected, "price {price} discount {discount}");
+        }
     }
 }

@@ -22,7 +22,8 @@ impl Market {
     }
 
     // Both assets use one immutable quantity scale. Raising it to the more
-    // precise mint preserves every token atom; ratios and prices remain NAD.
+    // precise mint preserves every token atom; ratios remain NAD and prices
+    // use `PRICE_SCALE`.
     // Only the current layout stores amounts at this scale, so an account at
     // any other layout is rejected here, before a quantity is read at it.
     pub(crate) fn amount_decimals(&self) -> Result<u8> {

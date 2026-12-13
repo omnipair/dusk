@@ -281,7 +281,7 @@ impl<'info> EmergencyLiquidation<'info> {
                     },
                     clock.slot,
                     receipt,
-                    swap.start_price_nad,
+                    swap.start_price_e18,
                     &a.market,
                 )?,
                 ctx.accounts.event_authority.to_account_info(),

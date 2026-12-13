@@ -172,7 +172,7 @@ export class DuskLiquidations {
 
   /** Emergency inventory settlement uses the symmetric price EMA and the depth
    * EMA capped at the live depth, including the configured concentration and full fee schedule.
-   * referencePriceNad is debt per collateral (1e9); referenceDepthNad is curve depth,
+   * referencePriceE18 is debt per collateral at PRICE_SCALE; referenceDepthNad is curve depth,
    * not token atoms or TVL. swapOutput is credited settlement value, not a
    * live-spot trade quote. Eligibility remains linear symmetric-EMA health.
    * It writes off an EMA-insolvent position whole (`full` defaults to true;
@@ -233,7 +233,7 @@ export class DuskLiquidations {
     return {
       quote, instruction, instructions: [...prefix, instruction],
       reference: {
-        priceNad: BigInt(quote.referencePriceNad.toString()),
+        priceE18: BigInt(quote.referencePriceE18.toString()),
         depthNad: BigInt(quote.referenceDepthNad.toString()),
       },
       callerDebtAccount: buyerRefundAccount, ownerDebtAccount,

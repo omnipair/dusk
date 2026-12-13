@@ -433,4 +433,6 @@ pub enum ErrorCode {
     RecipientSignatureRequired,
     #[msg("Multisig LP owners are not supported for yield; hold LP under a single-key owner")]
     MultisigOwnerUnsupported,
+    #[msg("A market must launch at a price from 1e-12 to 1e12 quote per whole base token")]
+    LaunchPriceOutOfRange,
 }

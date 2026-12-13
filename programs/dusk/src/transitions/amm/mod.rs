@@ -25,25 +25,25 @@ pub(crate) struct AmmPreviewMetrics {
     pub executable_base_reserve: u64,
     pub executable_quote_reserve: u64,
     pub curve_depth_nad: u128,
-    pub lower_range_price_nad: u64,
-    pub upper_range_price_nad: u64,
+    pub lower_range_price_e18: u128,
+    pub upper_range_price_e18: u128,
     pub concentrated_curve_branch: u8,
     pub ordinary_base_reserve_nad: u128,
     pub ordinary_quote_reserve_nad: u128,
-    pub final_spot_price_nad: u64,
+    pub final_spot_price_e18: u128,
 }
 
 impl Market {
-    pub(crate) fn amm_preview_metrics(&self, fallback_final_spot_price_nad: u64) -> Result<AmmPreviewMetrics> {
+    pub(crate) fn amm_preview_metrics(&self, fallback_final_spot_price_e18: u128) -> Result<AmmPreviewMetrics> {
         if !self.amm.initialized {
             return Ok(AmmPreviewMetrics {
-                final_spot_price_nad: fallback_final_spot_price_nad,
+                final_spot_price_e18: fallback_final_spot_price_e18,
                 ..Default::default()
             });
         }
         let geometry = self.oracle.runtime.geometry(self.amm.concentrated_curve_cache)?;
         let ordinary = self.ordinary_curve_point_nad()?;
-        let (lower, upper) = geometry.range_prices_nad()?.unwrap_or((0, 0));
+        let (lower, upper) = geometry.range_prices_e18()?.unwrap_or((0, 0));
         Ok(AmmPreviewMetrics {
             executable_base_reserve: self.curve_reserve(MarketAsset::Base)?,
             executable_quote_reserve: self.curve_reserve(MarketAsset::Quote)?,
@@ -53,8 +53,8 @@ impl Market {
                 .tail_liquidity
                 .checked_add(self.amm.concentrated_curve_cache.concentrated_liquidity)
                 .ok_or(ErrorCode::InvariantOverflow)?,
-            lower_range_price_nad: u64::try_from(lower).map_err(|_| ErrorCode::MarketMathOverflow)?,
-            upper_range_price_nad: u64::try_from(upper).map_err(|_| ErrorCode::MarketMathOverflow)?,
+            lower_range_price_e18: lower,
+            upper_range_price_e18: upper,
             concentrated_curve_branch: geometry
                 .branch(ConcentratedCurvePoint {
                     base_reserve: ordinary.base_reserve,
@@ -63,8 +63,7 @@ impl Market {
                 .code(),
             ordinary_base_reserve_nad: ordinary.base_reserve,
             ordinary_quote_reserve_nad: ordinary.quote_reserve,
-            final_spot_price_nad: u64::try_from(self.execution_spot_at(&geometry, ordinary)?)
-                .map_err(|_| ErrorCode::MarketMathOverflow)?,
+            final_spot_price_e18: self.execution_spot_at(&geometry, ordinary)?,
         })
     }
 }
@@ -185,13 +184,13 @@ impl Market {
         );
         require!(self.base_side.shares.srlp_supply > 0, ErrorCode::SupplyUnderflow);
 
-        let center_price_nad = self.current_curve_center_price_nad()?;
+        let center_price_e18 = self.current_curve_center_price_e18()?;
         let parameters = self.config.amm.concentrated_curve_parameters()?;
         let ordinary = self.ordinary_curve_point_nad()?;
         let concentrated_curve_cache = prepare_concentrated_cache_at_point(
             ordinary.base_reserve,
             ordinary.quote_reserve,
-            center_price_nad,
+            center_price_e18,
             parameters,
         )?;
         let curve_depth_nad = concentrated_curve_cache
@@ -199,18 +198,18 @@ impl Market {
             .checked_add(concentrated_curve_cache.concentrated_liquidity)
             .ok_or(ErrorCode::InvariantOverflow)?;
         let curve_depth_per_share_nad = self.curve_depth_per_share_nad(curve_depth_nad)?;
-        let launch_reference_price_nad = self.amm.launch_reference_price_nad;
+        let launch_reference_price_e18 = self.amm.launch_reference_price_e18;
         let launch_fee_progress_offset = self.amm.launch_fee_progress_offset;
         let concentration_ramp = self.amm.concentration_ramp;
         let base_pricing_offset = self.amm.hlp_funding_base_pricing_offset_nad;
         let quote_pricing_offset = self.amm.hlp_funding_quote_pricing_offset_nad;
         let mut state = AmmState::initialize(
             &self.config.amm,
-            center_price_nad,
+            center_price_e18,
             curve_depth_per_share_nad,
             current_slot,
         )?;
-        state.launch_reference_price_nad = launch_reference_price_nad;
+        state.launch_reference_price_e18 = launch_reference_price_e18;
         state.launch_fee_progress_offset = launch_fee_progress_offset;
         state.concentration_ramp = concentration_ramp;
         state.hlp_funding_base_pricing_offset_nad = base_pricing_offset;
@@ -222,12 +221,12 @@ impl Market {
         Ok(true)
     }
 
-    fn refresh_concentrated_curve_cache(&mut self, current_slot: u64, loss: bool) -> Result<(u64, u128)> {
+    fn refresh_concentrated_curve_cache(&mut self, current_slot: u64, loss: bool) -> Result<(SpotPrices, u128)> {
         let curve_depth_nad = self.checkpoint_concentrated_curve_cache(current_slot, loss)?;
-        let price_nad = self
-            .current_concentrated_spot_price_nad()?
+        let spot = self
+            .current_concentrated_spot_prices_e18()?
             .ok_or(ErrorCode::BrokenInvariant)?;
-        Ok((price_nad, curve_depth_nad))
+        Ok((spot, curve_depth_nad))
     }
 
     fn checkpoint_concentrated_curve_cache(&mut self, current_slot: u64, loss: bool) -> Result<u128> {
@@ -240,7 +239,7 @@ impl Market {
         let cache = prepare_concentrated_cache_at_point(
             ordinary.base_reserve,
             ordinary.quote_reserve,
-            self.current_curve_center_price_nad()?,
+            self.current_curve_center_price_e18()?,
             self.config.amm.concentrated_curve_parameters()?,
         )?;
         let curve_depth_nad = cache
@@ -305,7 +304,7 @@ impl Market {
         &mut self,
         current_slot: u64,
         before: ConcentratedCurvePoint,
-    ) -> Result<(u64, u128)> {
+    ) -> Result<(SpotPrices, u128)> {
         self.rescale_unpriced_funding_inventory(before)?;
         self.refresh_concentrated_curve_cache(current_slot, true)
     }
@@ -325,10 +324,10 @@ impl Market {
         if self.curve_wiped() {
             return self.finalize_wiped_curve(current_slot);
         }
-        let (price_nad, curve_depth_nad) = self.checkpoint_amm_socialized_loss_raw(current_slot, before)?;
+        let (spot, curve_depth_nad) = self.checkpoint_amm_socialized_loss_raw(current_slot, before)?;
         self.defer_amm_retention_target()?;
         self.advance_curve_revision()?;
-        self.observe_risk_from_concentrated_curve(price_nad, curve_depth_nad, current_slot)?;
+        self.observe_risk_from_concentrated_curve(spot, curve_depth_nad, current_slot)?;
         self.risk_revision = self.curve_revision;
         Ok(())
     }
@@ -358,7 +357,10 @@ impl Market {
             self.advance_curve_revision()?;
             if risk_current && prior_cache == self.amm.concentrated_curve_cache {
                 self.observe_risk_from_concentrated_curve(
-                    self.risk.cached_spot_base_price_nad,
+                    SpotPrices {
+                        base_e18: self.risk.cached_spot_base_price_e18,
+                        quote_e18: self.risk.cached_spot_quote_price_e18,
+                    },
                     curve_depth_nad,
                     current_slot,
                 )?;
@@ -476,10 +478,10 @@ impl Market {
             .tail_liquidity
             .checked_add(self.amm.concentrated_curve_cache.concentrated_liquidity)
             .ok_or(ErrorCode::InvariantOverflow)?;
-        let price_nad = self
-            .current_concentrated_spot_price_nad()?
+        let spot = self
+            .current_concentrated_spot_prices_e18()?
             .ok_or(ErrorCode::BrokenInvariant)?;
-        self.observe_risk_from_concentrated_curve(price_nad, curve_depth_nad, current_slot)?;
+        self.observe_risk_from_concentrated_curve(spot, curve_depth_nad, current_slot)?;
         self.risk_revision = self.curve_revision;
         Ok(())
     }
@@ -545,7 +547,7 @@ impl Market {
         // recenter from the bucket and trade back against the deeper curve.
         let repeated_slot = current_slot <= self.amm.last_adjustment_slot;
         let ordinary = self.ordinary_curve_point_nad()?;
-        let mut candidate_center = 0_u64;
+        let mut candidate_center = 0_u128;
         let mut pending = self.amm.deferred_controller_target;
         if pending.is_active() {
             require_eq!(
@@ -563,13 +565,13 @@ impl Market {
             if repeated_slot {
                 return Ok(false);
             }
-            let center = self.amm.center_price_nad;
-            let target = self.concentrated_recenter_target_nad(ordinary)?;
-            let distance = mul_div_u128(center.abs_diff(target) as u128, NAD as u128, center as u128)?;
-            let reachable = if pending.center_price_nad > center {
-                target >= pending.center_price_nad
+            let center = self.amm.center_price_e18;
+            let target = self.concentrated_recenter_target_e18(ordinary)?;
+            let distance = mul_div_u128(center.abs_diff(target), NAD as u128, center)?;
+            let reachable = if pending.center_price_e18 > center {
+                target >= pending.center_price_e18
             } else {
-                target <= pending.center_price_nad
+                target <= pending.center_price_e18
             };
             if distance <= self.config.amm.adjustment_step_nad as u128 || !reachable {
                 self.amm.deferred_controller_target.clear();
@@ -583,14 +585,14 @@ impl Market {
                 self.amm.last_adjustment_slot = current_slot;
                 return Ok(false);
             } else {
-                candidate_center = pending.center_price_nad;
+                candidate_center = pending.center_price_e18;
             }
         }
 
         if candidate_center == 0 {
-            let center = self.amm.center_price_nad;
-            let target = self.concentrated_recenter_target_nad(ordinary)?;
-            let distance = mul_div_u128(center.abs_diff(target) as u128, NAD as u128, center as u128)?;
+            let center = self.amm.center_price_e18;
+            let target = self.concentrated_recenter_target_e18(ordinary)?;
+            let distance = mul_div_u128(center.abs_diff(target), NAD as u128, center)?;
             let step = (self.config.amm.adjustment_step_nad as u128).max(distance / 5);
             // No move is pending. Value the target now so the dynamic
             // surcharge is distributed instead of retained for a recenter
@@ -608,12 +610,16 @@ impl Market {
             }
             // Curve-style adaptive step toward the EMA. Existing funded-profit
             // admission remains mandatory for the complete candidate move.
-            let candidate = (center as u128)
-                .checked_mul(distance - step)
-                .and_then(|a| (target as u128).checked_mul(step).and_then(|b| a.checked_add(b)))
-                .and_then(|sum| sum.checked_div(distance))
-                .ok_or(ErrorCode::MarketMathOverflow)?;
-            candidate_center = u64::try_from(candidate).map_err(|_| ErrorCode::MarketMathOverflow)?;
+            // floor((center * (distance - step) + target * step) / distance),
+            // written as a move from the center so no price is multiplied by
+            // a NAD-scaled distance.
+            candidate_center = if target >= center {
+                center
+                    .checked_add(mul_div_u128(target - center, step, distance)?)
+                    .ok_or(ErrorCode::MarketMathOverflow)?
+            } else {
+                center - mul_div_ceil_u128(center - target, step, distance)?
+            };
             if candidate_center == center {
                 self.amm
                     .refresh_retention_target(self.amm.curve_depth_per_share_nad, 0)?;
@@ -774,7 +780,7 @@ impl Market {
             .refresh_retention_target(self.amm.curve_depth_per_share_nad, impairment)?;
         self.amm.deferred_controller_target = DeferredControllerTarget {
             kind: DeferredControllerTarget::RECENTER,
-            center_price_nad: candidate_center,
+            center_price_e18: candidate_center,
             required_nad: target.required_nad,
             evaluated_base_reserve_nad: ordinary.base_reserve,
             evaluated_quote_reserve_nad: ordinary.quote_reserve,
@@ -791,24 +797,20 @@ impl Market {
     /// share, so the funding check would admit it at no cost while it
     /// reprices unchanged inventory for arbitrage. Clamping only shortens a
     /// move, so spot is not priced while the EMA is within one step.
-    fn concentrated_recenter_target_nad(&self, ordinary: ConcentratedCurvePoint) -> Result<u64> {
-        let center = self.amm.center_price_nad;
-        let ema = self.amm.price_ema_nad;
-        if mul_div_u128(center.abs_diff(ema) as u128, NAD as u128, center as u128)?
-            <= self.config.amm.adjustment_step_nad as u128
-        {
+    fn concentrated_recenter_target_e18(&self, ordinary: ConcentratedCurvePoint) -> Result<u128> {
+        let center = self.amm.center_price_e18;
+        let ema = self.amm.price_ema_e18;
+        if mul_div_u128(center.abs_diff(ema), NAD as u128, center)? <= self.config.amm.adjustment_step_nad as u128 {
             return Ok(ema);
         }
-        // Same mark as `current_concentrated_spot_price_nad`, at the point the
+        // Same mark as `current_concentrated_spot_price_e18`, at the point the
         // caller already reconstructed.
         let spot = match self.bounded_curve()? {
-            Some(curve) => curve.spot_price_nad(ordinary)?,
-            None => u64::try_from(
-                self.current_concentrated_curve_geometry()?
-                    .ok_or(ErrorCode::BrokenInvariant)?
-                    .spot_price_nad_prevalidated(ordinary)?,
-            )
-            .map_err(|_| ErrorCode::MarketMathOverflow)?,
+            Some(curve) => curve.spot_price_e18(ordinary)?,
+            None => self
+                .current_concentrated_curve_geometry()?
+                .ok_or(ErrorCode::BrokenInvariant)?
+                .spot_price_e18_prevalidated(ordinary)?,
         };
         Ok(ema.clamp(center.min(spot), center.max(spot)))
     }
@@ -834,12 +836,12 @@ impl Market {
         let cache = prepare_concentrated_cache_at_point(
             ordinary.base_reserve,
             ordinary.quote_reserve,
-            self.amm.center_price_nad,
+            self.amm.center_price_e18,
             parameters,
         )?;
         self.amm.concentrated_curve_cache = cache;
-        let price_nad = self
-            .current_concentrated_spot_price_nad()?
+        let spot = self
+            .current_concentrated_spot_prices_e18()?
             .ok_or(ErrorCode::BrokenInvariant)?;
         let curve_depth_nad = cache
             .tail_liquidity
@@ -879,7 +881,7 @@ impl Market {
         self.amm.deferred_controller_target.clear();
         self.defer_amm_retention_target()?;
         self.advance_curve_revision()?;
-        self.observe_risk_from_concentrated_curve(price_nad, curve_depth_nad, current_slot)?;
+        self.observe_risk_from_concentrated_curve(spot, curve_depth_nad, current_slot)?;
         self.risk_revision = self.curve_revision;
         Ok(())
     }
@@ -892,15 +894,15 @@ impl Market {
     /// its prepared price unless a subsequent loss changed the reserve point.
     pub(crate) fn finalize_amm_trade_after_inventory_checkpoint(
         &mut self,
-        trade_start_price_nad: u64,
-        final_price_nad: u64,
+        trade_start_price_e18: u128,
+        final_price_e18: u128,
         current_slot: u64,
     ) -> Result<()> {
         if !self.amm.initialized {
             return Ok(());
         }
         self.amm
-            .checkpoint_trade(&self.config.amm, trade_start_price_nad, final_price_nad, current_slot)?;
+            .checkpoint_trade(&self.config.amm, trade_start_price_e18, final_price_e18, current_slot)?;
         self.defer_amm_retention_target()?;
         self.advance_curve_revision()
     }
@@ -1491,7 +1493,7 @@ impl Market {
                 prepare_concentrated_cache_at_point(
                     ordinary.base_reserve,
                     ordinary.quote_reserve,
-                    self.current_curve_center_price_nad()?,
+                    self.current_curve_center_price_e18()?,
                     self.config.amm.concentrated_curve_parameters()?,
                 )?
                 .geometry()?
@@ -1500,12 +1502,13 @@ impl Market {
         } else {
             None
         };
-        let price = mark.map(|(_, price)| price).unwrap_or(NAD as u128);
+        // Without an opposite residual the mark is unused; one unit is a placeholder.
+        let price = mark.map(|(_, price)| price).unwrap_or(PRICE_SCALE);
         let full_base_equity = as_signed(base_book_claim)?
-            .checked_add(signed_value(base_opposite_book_net, NAD as u128, price)?)
+            .checked_add(signed_value(base_opposite_book_net, PRICE_SCALE, price)?)
             .ok_or(ErrorCode::MarketMathOverflow)?;
         let full_quote_equity = as_signed(quote_book_claim)?
-            .checked_add(signed_value(quote_opposite_book_net, price, NAD as u128)?)
+            .checked_add(signed_value(quote_opposite_book_net, price, PRICE_SCALE)?)
             .ok_or(ErrorCode::MarketMathOverflow)?;
         require!(
             (full_base_equity >= 0 || self.hlp_frozen(MarketAsset::Base))
@@ -1786,7 +1789,7 @@ impl Market {
             let cache = prepare_concentrated_cache_at_point(
                 ordinary.base_reserve,
                 ordinary.quote_reserve,
-                self.current_curve_center_price_nad()?,
+                self.current_curve_center_price_e18()?,
                 parameters,
             )?;
             return Ok(Some(cache.geometry()?));
@@ -1798,11 +1801,11 @@ impl Market {
         Ok(Some(self.oracle.runtime.geometry(self.amm.concentrated_curve_cache)?))
     }
 
-    pub(crate) fn current_concentrated_spot_price_nad(&self) -> Result<Option<u64>> {
+    pub(crate) fn current_concentrated_spot_price_e18(&self) -> Result<Option<u128>> {
         // The bounded family derives its mark from the inventory ratio and
         // fixed shape. Building the native reserve cache cannot affect it.
         if let Some(curve) = self.bounded_curve()? {
-            return curve.spot_price_nad(self.ordinary_curve_point_nad()?).map(Some);
+            return curve.spot_price_e18(self.ordinary_curve_point_nad()?).map(Some);
         }
         let parameters = self.config.amm.concentrated_curve_parameters()?;
         if self.amm.initialized && parameters.is_cpmm() {
@@ -1813,21 +1816,37 @@ impl Market {
             );
             require!(cache.tail_liquidity > 0, ErrorCode::InsufficientLiquidity);
             let ordinary = self.ordinary_curve_point_nad()?;
-            return u64::try_from(crate::math::mul_div_u128(
-                ordinary.quote_reserve,
-                NAD as u128,
-                ordinary.base_reserve,
-            )?)
-            .map(Some)
-            .map_err(|_| ErrorCode::MarketMathOverflow.into());
+            return Price::from_reserves(ordinary.quote_reserve, ordinary.base_reserve, Rounding::Down).map(Some);
         }
         let Some(geometry) = self.current_concentrated_curve_geometry()? else {
             return Ok(None);
         };
         let ordinary = self.ordinary_curve_point_nad()?;
-        u64::try_from(geometry.spot_price_nad_prevalidated(ordinary)?)
-            .map(Some)
-            .map_err(|_| ErrorCode::MarketMathOverflow.into())
+        geometry.spot_price_e18_prevalidated(ordinary).map(Some)
+    }
+
+    /// `current_concentrated_spot_price_e18` with the quote price from the
+    /// same reserves, for the risk observation and the side snapshots.
+    pub(crate) fn current_concentrated_spot_prices_e18(&self) -> Result<Option<SpotPrices>> {
+        if let Some(curve) = self.bounded_curve()? {
+            return SpotPrices::from_base_mark(curve.spot_price_e18(self.ordinary_curve_point_nad()?)?).map(Some);
+        }
+        let parameters = self.config.amm.concentrated_curve_parameters()?;
+        if self.amm.initialized && parameters.is_cpmm() {
+            let cache = &self.amm.concentrated_curve_cache;
+            require!(
+                cache.parameters() == parameters && cache.math_revision == curve::CONCENTRATED_CURVE_MATH_REVISION,
+                ErrorCode::BrokenInvariant
+            );
+            require!(cache.tail_liquidity > 0, ErrorCode::InsufficientLiquidity);
+            let ordinary = self.ordinary_curve_point_nad()?;
+            return SpotPrices::from_reserves(ordinary.base_reserve, ordinary.quote_reserve).map(Some);
+        }
+        let Some(geometry) = self.current_concentrated_curve_geometry()? else {
+            return Ok(None);
+        };
+        let ordinary = self.ordinary_curve_point_nad()?;
+        geometry.spot_prices_e18_prevalidated(ordinary).map(Some)
     }
 
     pub(crate) fn quote_concentrated_integrated_with_fee_from_state(
@@ -1887,9 +1906,9 @@ impl Market {
                         .map_err(|_| ErrorCode::DebtMathOverflow)?;
             }
             let funding_mark = match mark {
-                Some((_, price)) => u64::try_from(price).map_err(|_| ErrorCode::MarketMathOverflow)?,
+                Some((_, price)) => price,
                 None => self
-                    .current_concentrated_spot_price_nad()?
+                    .current_concentrated_spot_price_e18()?
                     .ok_or(ErrorCode::BrokenInvariant)?,
             };
             // Carry retains the entire liability. Its cover is a gross
@@ -1964,12 +1983,12 @@ impl Market {
                     solver,
                     point.base_reserve,
                     point.quote_reserve,
-                    self.current_curve_center_price_nad()?,
+                    self.current_curve_center_price_e18()?,
                     self.config.amm.concentrated_curve_parameters()?,
                 )?,
             }
         };
-        let center = cache.center_point_with_geometry(self.current_curve_center_price_nad()?, geometry)?;
+        let center = cache.center_point_with_geometry(self.current_curve_center_price_e18()?, geometry)?;
         *mark = Some((geometry, self.execution_spot_at(&geometry, point)?));
         Ok(center)
     }
@@ -2025,7 +2044,7 @@ impl Market {
             None => self
                 .amm
                 .concentrated_curve_cache
-                .center_point_with_geometry(self.current_curve_center_price_nad()?, geometry)?,
+                .center_point_with_geometry(self.current_curve_center_price_e18()?, geometry)?,
         };
         let (start_input_nad, center_input_nad) = match asset_in {
             MarketAsset::Base => (state.ordinary_base, center.base_reserve),
@@ -2186,7 +2205,7 @@ impl Market {
                 .checked_sub(dynamic.total_fee_amount)
                 .ok_or(ErrorCode::FeeMathOverflow)?
         };
-        let start_price_nad = u64::try_from(match start_mark {
+        let start_price_e18 = match start_mark {
             Some(price) => price,
             None => self.execution_spot_at(
                 geometry,
@@ -2195,12 +2214,11 @@ impl Market {
                     quote_reserve: state.ordinary_quote,
                 },
             )?,
-        })
-        .map_err(|_| ErrorCode::MarketMathOverflow)?;
-        let end_price_nad = u64::try_from(self.execution_spot_at(geometry, integrated.executable.pricing_end)?)
-            .map_err(|_| ErrorCode::MarketMathOverflow)?;
+        };
+        let end_prices = self.execution_spot_prices_at(geometry, integrated.executable.pricing_end)?;
+        let end_price_e18 = end_prices.base_e18;
         require!(
-            start_price_nad > 0 && end_price_nad > 0,
+            start_price_e18 > 0 && end_price_e18 > 0,
             ErrorCode::InvalidSettlementPrice
         );
         let (retained_surcharge, distributed_surcharge_debit) = if self.amm.retain_dynamic_surcharge {
@@ -2238,7 +2256,7 @@ impl Market {
                     asset: fee_asset,
                     amount: compounded_fee_debit,
                     claimable_lp: claimable_fee_debit - fee_bps_floor(dynamic.base_fee_amount, protocol_fee_bps)?,
-                    price: end_price_nad,
+                    price: end_price_e18,
                 },
             )?;
             integrated.refresh_hlp_endpoint(state)?;
@@ -2277,29 +2295,28 @@ impl Market {
         // endpoint below. An intermediate cash-only cache would be discarded
         // before it can authorize a quote or update any market state.
         let finalizes_ownership = state.uses_book_hedge() || self.oracle.policy.lambda_bps > 0;
-        let (reserve_end_price_nad, post_fee_curve_cache) = if compounded_fee_debit == 0 || finalizes_ownership {
-            (end_price_nad, None)
+        let (reserve_end_prices, post_fee_curve_cache) = if compounded_fee_debit == 0 || finalizes_ownership {
+            (end_prices, None)
         } else {
             let compounded_cache = prepare_concentrated_cache_at_point(
                 integrated.executable.end.ordinary_base,
                 integrated.executable.end.ordinary_quote,
-                self.current_curve_center_price_nad()?,
+                self.current_curve_center_price_e18()?,
                 self.config.amm.concentrated_curve_parameters()?,
             )?;
-            let reserve_end_price_nad = u64::try_from(self.execution_spot_at(
+            let reserve_end_prices = self.execution_spot_prices_at(
                 &compounded_cache.geometry()?,
                 ConcentratedCurvePoint {
                     base_reserve: integrated.executable.end.ordinary_base,
                     quote_reserve: integrated.executable.end.ordinary_quote,
                 },
-            )?)
-            .map_err(|_| ErrorCode::MarketMathOverflow)?;
-            (reserve_end_price_nad, Some(compounded_cache))
+            )?;
+            (reserve_end_prices, Some(compounded_cache))
         };
         let post_success_volatility_nad = volatility_after_success_nad(
             dynamic.decayed_volatility_nad,
-            start_price_nad,
-            reserve_end_price_nad,
+            start_price_e18,
+            reserve_end_prices.base_e18,
             self.config.amm.volatility_shock_cap_nad,
             self.config.amm.volatility_cap_nad,
         )?;
@@ -2307,9 +2324,10 @@ impl Market {
             integrated,
             amount_out,
             gross_amount_out,
-            start_price_nad,
-            end_price_nad,
-            reserve_end_price_nad,
+            start_price_e18,
+            end_price_e18,
+            reserve_end_price_e18: reserve_end_prices.base_e18,
+            reserve_end_quote_price_e18: reserve_end_prices.quote_e18,
             post_fee_curve_cache,
             decayed_volatility_nad: dynamic.decayed_volatility_nad,
             post_success_volatility_nad,
@@ -2380,7 +2398,7 @@ impl Market {
         if certified_point.is_none() {
             if let Some(curve) = self.bounded_curve()? {
                 let (end, point) =
-                    self.reprice_oracle_endpoint(&curve, quote.integrated.executable.end, quote.end_price_nad)?;
+                    self.reprice_oracle_endpoint(&curve, quote.integrated.executable.end, quote.end_price_e18)?;
                 let movement = curve
                     .invariant_delta_bounds(quote.integrated.executable.pricing_end, point)?
                     .0;
@@ -2426,17 +2444,18 @@ impl Market {
                 solver,
                 point.base_reserve,
                 point.quote_reserve,
-                self.current_curve_center_price_nad()?,
+                self.current_curve_center_price_e18()?,
                 self.config.amm.concentrated_curve_parameters()?,
             )?;
-            quote.reserve_end_price_nad =
-                u64::try_from(self.execution_spot_at(&geometry, point)?).map_err(|_| ErrorCode::MarketMathOverflow)?;
+            let reserve_end_prices = self.execution_spot_prices_at(&geometry, point)?;
+            quote.reserve_end_price_e18 = reserve_end_prices.base_e18;
+            quote.reserve_end_quote_price_e18 = reserve_end_prices.quote_e18;
             self.oracle.runtime.remember_geometry(cache, geometry);
             quote.post_fee_curve_cache = Some(cache);
             quote.post_success_volatility_nad = volatility_after_success_nad(
                 quote.decayed_volatility_nad,
-                quote.start_price_nad,
-                quote.reserve_end_price_nad,
+                quote.start_price_e18,
+                quote.reserve_end_price_e18,
                 self.config.amm.volatility_shock_cap_nad,
                 self.config.amm.volatility_cap_nad,
             )?;
@@ -2447,18 +2466,17 @@ impl Market {
     /// Until first liquidity initializes AMM state, the reserve ratio is the
     /// only meaningful center. This makes a configured concentrated pool begin
     /// balanced without any external price input.
-    pub(crate) fn current_curve_center_price_nad(&self) -> Result<u64> {
+    pub(crate) fn current_curve_center_price_e18(&self) -> Result<u128> {
         if self.amm.initialized {
-            require!(self.amm.center_price_nad > 0, ErrorCode::BrokenInvariant);
-            return Ok(self.amm.center_price_nad);
+            require!(self.amm.center_price_e18 > 0, ErrorCode::BrokenInvariant);
+            return Ok(self.amm.center_price_e18);
         }
         let reserves = self.curve_reserves_nad()?;
         require!(
             reserves.base > 0 && reserves.quote > 0,
             ErrorCode::InsufficientLiquidity
         );
-        let center = mul_div_u128(reserves.quote, NAD as u128, reserves.base)?;
-        u64::try_from(center).map_err(|_| ErrorCode::MarketMathOverflow.into())
+        Price::from_reserves(reserves.quote, reserves.base, Rounding::Down)
     }
 
     pub(crate) fn curve_depth_per_share_nad(&self, curve_depth_nad: u128) -> Result<u128> {
@@ -2666,14 +2684,16 @@ pub struct AmmSwapQuote {
     pub amount_out: u64,
     /// Curve output before an output-denominated fee is withheld.
     pub gross_amount_out: u64,
-    pub start_price_nad: u64,
+    pub start_price_e18: u128,
     /// Marginal price at the invariant-preserving trader endpoint, before
     /// compounded fees change executable inventory.
-    pub end_price_nad: u64,
+    pub end_price_e18: u128,
     /// Final executable marginal price after fee compounding. This endpoint
     /// drives trade observations, risk, and the next quote. Protected retained
     /// surcharge remains outside executable inventory.
-    pub reserve_end_price_nad: u64,
+    pub reserve_end_price_e18: u128,
+    /// Base per quote at the same endpoint, from the same reserves.
+    pub reserve_end_quote_price_e18: u128,
     pub decayed_volatility_nad: u64,
     pub post_success_volatility_nad: u64,
     pub fee: SwapFeeBreakdown,
@@ -2687,9 +2707,10 @@ pub(crate) struct ConcentratedIntegratedAmmQuote {
     pub integrated: Box<IntegratedFrozenFeeQuote>,
     pub amount_out: u64,
     pub gross_amount_out: u64,
-    pub start_price_nad: u64,
-    pub end_price_nad: u64,
-    pub reserve_end_price_nad: u64,
+    pub start_price_e18: u128,
+    pub end_price_e18: u128,
+    pub reserve_end_price_e18: u128,
+    pub reserve_end_quote_price_e18: u128,
     /// Exact cache rebased through the compounded-fee endpoint. Preparation
     /// carries this to finalization so the same root is never solved twice.
     pub post_fee_curve_cache: Option<ConcentratedCurveCache>,
@@ -2705,9 +2726,10 @@ impl ConcentratedIntegratedAmmQuote {
             asset_in,
             amount_out: self.amount_out,
             gross_amount_out: self.gross_amount_out,
-            start_price_nad: self.start_price_nad,
-            end_price_nad: self.end_price_nad,
-            reserve_end_price_nad: self.reserve_end_price_nad,
+            start_price_e18: self.start_price_e18,
+            end_price_e18: self.end_price_e18,
+            reserve_end_price_e18: self.reserve_end_price_e18,
+            reserve_end_quote_price_e18: self.reserve_end_quote_price_e18,
             decayed_volatility_nad: self.decayed_volatility_nad,
             post_success_volatility_nad: self.post_success_volatility_nad,
             fee: self.fee,
@@ -2740,7 +2762,7 @@ impl Market {
         pre_state: DynamicFeePreState,
     ) -> Result<PreliminarySwapInputs> {
         let price = self
-            .current_concentrated_spot_price_nad()?
+            .current_concentrated_spot_price_e18()?
             .ok_or(ErrorCode::InsufficientLiquidity)?;
         self.preliminary_swap_inputs_at_reference_price(
             asset_in,
@@ -2759,7 +2781,7 @@ impl Market {
         current_slot: u64,
         current_unix_timestamp: i64,
         pre_state: DynamicFeePreState,
-        current_base_price_nad: u64,
+        current_base_price_e18: u128,
     ) -> Result<PreliminarySwapInputs> {
         require!(reserve_credit > 0, ErrorCode::AmountZero);
         let mut config = self.dynamic_fee_config()?;
@@ -2777,8 +2799,8 @@ impl Market {
             asset_in,
             gross_input_nad,
             current_unix_timestamp,
-            current_base_price_nad,
-            self.amm.launch_reference_price_nad,
+            current_base_price_e18,
+            self.amm.launch_reference_price_e18,
             self.amm.launch_fee_progress_offset,
         )?;
         validate_fee_share_caps(
@@ -2903,7 +2925,7 @@ impl Market {
     #[inline(always)]
     pub(crate) fn dynamic_fee_pre_state(&self, current_slot: u64) -> Result<DynamicFeePreState> {
         Ok(DynamicFeePreState {
-            center_price_nad: self.current_curve_center_price_nad()?,
+            center_price_e18: self.current_curve_center_price_e18()?,
             volatility_accumulator_nad: if self.amm.initialized {
                 self.amm.volatility_accumulator_nad
             } else {
@@ -3011,12 +3033,12 @@ impl DeferredControllerTarget {
 impl AmmState {
     pub fn initialize(
         config: &AmmConfig,
-        initial_price_nad: u64,
+        initial_price_e18: u128,
         initial_curve_depth_per_share_nad: u128,
         current_slot: u64,
     ) -> Result<Self> {
         config.validate()?;
-        require!(initial_price_nad > 0, ErrorCode::InvalidSettlementPrice);
+        require!(initial_price_e18 > 0, ErrorCode::InvalidSettlementPrice);
         Ok(Self {
             bucket_price_anchor: false,
             initialized: true,
@@ -3024,13 +3046,13 @@ impl AmmState {
             concentrated_curve_cache: ConcentratedCurveCache::default(),
             hlp_funding_base_pricing_offset_nad: 0,
             hlp_funding_quote_pricing_offset_nad: 0,
-            center_price_nad: initial_price_nad,
-            price_ema_nad: initial_price_nad,
-            price_ema_fraction_e18: 0,
-            last_trade_price_nad: initial_price_nad,
+            center_price_e18: initial_price_e18,
+            price_ema_e18: initial_price_e18,
+            price_ema_remainder_nad: 0,
+            last_trade_price_e18: initial_price_e18,
             last_observation_slot: current_slot,
             last_adjustment_slot: current_slot,
-            launch_reference_price_nad: 0,
+            launch_reference_price_e18: 0,
             launch_fee_progress_offset: 0,
             volatility_accumulator_nad: 0,
             curve_depth_per_share_nad: initial_curve_depth_per_share_nad,
@@ -3073,9 +3095,9 @@ impl AmmState {
         }
 
         let alpha = ema_decay_nad(self.last_observation_slot, current_slot, config.center_ema_half_life_ms);
-        let (price_ema_nad, price_ema_fraction_e18) = price_ema(
-            (self.price_ema_nad, self.price_ema_fraction_e18),
-            self.last_trade_price_nad,
+        let (price_ema_e18, price_ema_remainder_nad) = price_ema(
+            (self.price_ema_e18, self.price_ema_remainder_nad),
+            self.last_trade_price_e18,
             alpha,
         );
         let volatility_accumulator_nad = decay_volatility_nad(
@@ -3084,8 +3106,8 @@ impl AmmState {
             current_slot,
             config.volatility_half_life_ms,
         )?;
-        self.price_ema_nad = price_ema_nad;
-        self.price_ema_fraction_e18 = price_ema_fraction_e18;
+        self.price_ema_e18 = price_ema_e18;
+        self.price_ema_remainder_nad = price_ema_remainder_nad;
         self.volatility_accumulator_nad = volatility_accumulator_nad;
         self.last_observation_slot = current_slot;
         Ok(())
@@ -3093,7 +3115,7 @@ impl AmmState {
 
     /// Commits the price movement of one fully settled AMM swap.
     ///
-    /// `end_price_nad` is the final executable price after fee compounding and
+    /// `end_price_e18` is the final executable price after fee compounding and
     /// hLP settlement. Volatility and the EMA anchor use that same endpoint
     /// as risk and the next quote. The start price is frozen after any earlier
     /// controller move, so that prior move is not charged again as swap movement.
@@ -3104,25 +3126,25 @@ impl AmmState {
     pub fn checkpoint_trade(
         &mut self,
         config: &AmmConfig,
-        start_price_nad: u64,
-        end_price_nad: u64,
+        start_price_e18: u128,
+        end_price_e18: u128,
         current_slot: u64,
     ) -> Result<()> {
         config.validate()?;
         require!(
-            self.initialized && start_price_nad > 0 && end_price_nad > 0,
+            self.initialized && start_price_e18 > 0 && end_price_e18 > 0,
             ErrorCode::InvalidSettlementPrice
         );
         self.observe_slot_from_validated_config(config, current_slot)?;
 
         self.volatility_accumulator_nad = volatility_after_success_nad(
             self.volatility_accumulator_nad,
-            start_price_nad,
-            end_price_nad,
+            start_price_e18,
+            end_price_e18,
             config.volatility_shock_cap_nad,
             config.volatility_cap_nad,
         )?;
-        self.last_trade_price_nad = end_price_nad;
+        self.last_trade_price_e18 = end_price_e18;
         Ok(())
     }
 
@@ -3209,14 +3231,14 @@ impl AmmState {
     pub(crate) fn commit_concentrated_recenter(
         &mut self,
         config: &AmmConfig,
-        new_center_price_nad: u64,
+        new_center_price_e18: u128,
         new_cache: ConcentratedCurveCache,
         new_curve_depth_per_share_nad: u128,
         covered_actual_impairment_nad: u128,
         current_slot: u64,
     ) -> Result<()> {
         config.validate()?;
-        require!(new_center_price_nad > 0, ErrorCode::InvalidSettlementPrice);
+        require!(new_center_price_e18 > 0, ErrorCode::InvalidSettlementPrice);
         new_cache.geometry()?;
         require!(
             self.recenter_is_funded(covered_actual_impairment_nad),
@@ -3231,7 +3253,7 @@ impl AmmState {
             ErrorCode::BrokenInvariant
         );
         require!(current_slot > self.last_adjustment_slot, ErrorCode::InvalidArgument);
-        self.center_price_nad = new_center_price_nad;
+        self.center_price_e18 = new_center_price_e18;
         self.concentrated_curve_cache = new_cache;
         self.last_adjustment_slot = current_slot;
         self.checkpoint_recenter_or_loss(new_curve_depth_per_share_nad);
@@ -3311,21 +3333,20 @@ impl Risk {
     #[inline(always)]
     pub fn refreshed(
         &self,
-        current_base_price_nad: u64,
-        current_quote_price_nad: u64,
+        current_base_price_e18: u128,
+        current_quote_price_e18: u128,
         current_curve_depth_nad: u128,
         config: &MarketConfig,
         current_slot: u64,
     ) -> Result<Self> {
         require!(
-            current_base_price_nad > 0 && current_quote_price_nad > 0 && current_curve_depth_nad > 0,
+            current_base_price_e18 > 0 && current_quote_price_e18 > 0 && current_curve_depth_nad > 0,
             ErrorCode::InsufficientLiquidity
         );
 
-        let cached_spot_base_price_nad =
-            observed_or_current_u64(self.cached_spot_base_price_nad, current_base_price_nad);
-        let cached_spot_quote_price_nad =
-            observed_or_current_u64(self.cached_spot_quote_price_nad, current_quote_price_nad);
+        let cached_spot_base_price_e18 = observed_or_current(self.cached_spot_base_price_e18, current_base_price_e18);
+        let cached_spot_quote_price_e18 =
+            observed_or_current(self.cached_spot_quote_price_e18, current_quote_price_e18);
         let observed_curve_depth_nad = if self.observed_curve_depth_nad == 0 {
             current_curve_depth_nad
         } else {
@@ -3338,36 +3359,37 @@ impl Risk {
             current_slot,
             config.directional_ema_half_life_ms,
         );
-        let (base_price_ema_nad, base_price_ema_fraction_e18) = price_ema(
-            (self.base_price_ema_nad, self.base_price_ema_fraction_e18),
-            cached_spot_base_price_nad,
+        let (base_price_ema_e18, base_price_ema_remainder_nad) = price_ema(
+            (self.base_price_ema_e18, self.base_price_ema_remainder_nad),
+            cached_spot_base_price_e18,
             alpha,
         );
-        let (quote_price_ema_nad, quote_price_ema_fraction_e18) = price_ema(
-            (self.quote_price_ema_nad, self.quote_price_ema_fraction_e18),
-            cached_spot_quote_price_nad,
+        let (quote_price_ema_e18, quote_price_ema_remainder_nad) = price_ema(
+            (self.quote_price_ema_e18, self.quote_price_ema_remainder_nad),
+            cached_spot_quote_price_e18,
             alpha,
         );
         // Integrate the price observed during the elapsed interval. A fresh adverse
-        // observation caps admission immediately, including the fractional mark.
-        let (directional_base_price_ema_nad, directional_base_price_ema_fraction_e18) = price_ema(
+        // observation caps admission immediately, remainder included: the
+        // pairs compare as the EMA they carry.
+        let (directional_base_price_ema_e18, directional_base_price_ema_remainder_nad) = price_ema(
             (
-                self.directional_base_price_ema_nad,
-                self.directional_base_price_ema_fraction_e18,
+                self.directional_base_price_ema_e18,
+                self.directional_base_price_ema_remainder_nad,
             ),
-            cached_spot_base_price_nad,
+            cached_spot_base_price_e18,
             directional_alpha,
         )
-        .min((current_base_price_nad, 0));
-        let (directional_quote_price_ema_nad, directional_quote_price_ema_fraction_e18) = price_ema(
+        .min((current_base_price_e18, 0));
+        let (directional_quote_price_ema_e18, directional_quote_price_ema_remainder_nad) = price_ema(
             (
-                self.directional_quote_price_ema_nad,
-                self.directional_quote_price_ema_fraction_e18,
+                self.directional_quote_price_ema_e18,
+                self.directional_quote_price_ema_remainder_nad,
             ),
-            cached_spot_quote_price_nad,
+            cached_spot_quote_price_e18,
             directional_alpha,
         )
-        .min((current_quote_price_nad, 0));
+        .min((current_quote_price_e18, 0));
         let curve_depth_ema_nad = if self.curve_depth_ema_nad == 0 {
             observed_curve_depth_nad
         } else {
@@ -3401,16 +3423,16 @@ impl Risk {
         .min(current_curve_depth_nad);
 
         Ok(Self {
-            base_price_ema_nad,
-            quote_price_ema_nad,
-            directional_base_price_ema_nad,
-            directional_quote_price_ema_nad,
-            base_price_ema_fraction_e18,
-            quote_price_ema_fraction_e18,
-            directional_base_price_ema_fraction_e18,
-            directional_quote_price_ema_fraction_e18,
-            cached_spot_base_price_nad: current_base_price_nad,
-            cached_spot_quote_price_nad: current_quote_price_nad,
+            base_price_ema_e18,
+            quote_price_ema_e18,
+            directional_base_price_ema_e18,
+            directional_quote_price_ema_e18,
+            base_price_ema_remainder_nad,
+            quote_price_ema_remainder_nad,
+            directional_base_price_ema_remainder_nad,
+            directional_quote_price_ema_remainder_nad,
+            cached_spot_base_price_e18: current_base_price_e18,
+            cached_spot_quote_price_e18: current_quote_price_e18,
             observed_curve_depth_nad: current_curve_depth_nad,
             curve_depth_ema_nad,
             admission_curve_depth_nad,

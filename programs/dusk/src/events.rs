@@ -43,7 +43,7 @@ pub struct MarketCreated {
     pub oracle: crate::state::OraclePolicy,
     pub params_hash: [u8; 32],
     pub initial_liquidity_authority: Pubkey,
-    pub launch_reference_price_nad: u64,
+    pub launch_reference_price_e18: u128,
     pub launch_fee_progress_offset: u16,
     pub version: u8,
     pub metadata: MarketEventMetadata,
@@ -458,7 +458,7 @@ pub struct SwapExecuted {
     /// Internal srLP share supply after the swap.
     pub srlp_supply: u64,
     /// Base price used to quote this execution, after any deferred controller step.
-    pub start_price_nad: u64,
+    pub start_price_e18: u128,
     /// Each side's price, price EMA, and srLP growth indexes after the swap.
     pub base: MarketSideSnapshot,
     pub quote: MarketSideSnapshot,
@@ -470,9 +470,9 @@ pub struct SwapExecuted {
 pub struct MarketSideSnapshot {
     /// Marginal price at this post-swap state. A later controller step or
     /// market update can change it before another trade is quoted.
-    pub spot_price_nad: u64,
+    pub spot_price_e18: u128,
     /// Symmetric risk EMA of the spot price.
-    pub price_ema_nad: u64,
+    pub price_ema_e18: u128,
     /// Per-srLP-share swap-fee growth, scaled by 2^64.
     pub swap_fee_growth_index_q64: u128,
     /// Per-srLP-share interest growth, scaled by 2^64.
@@ -485,13 +485,15 @@ impl MarketSideSnapshot {
     /// can differ from the executable price after the swap, so it is not reused.
     #[inline(always)]
     pub(crate) fn pair(market: &Market) -> Result<(Self, Self)> {
-        let base_price = market.current_base_price_nad()?;
+        let spot = market
+            .current_concentrated_spot_prices_e18()?
+            .ok_or(crate::errors::ErrorCode::BrokenInvariant)?;
         let side = |asset: MarketAsset| -> Result<Self> {
-            let prices: SidePrices = market.side_prices_at(asset, base_price)?;
+            let prices: SidePrices = market.side_prices_at(asset, spot)?;
             let fees = &market.side(asset).fees;
             Ok(Self {
-                spot_price_nad: prices.spot_price_nad,
-                price_ema_nad: prices.price_ema_nad,
+                spot_price_e18: prices.spot_price_e18,
+                price_ema_e18: prices.price_ema_e18,
                 swap_fee_growth_index_q64: fees.swap_fee_growth_index_q64,
                 interest_growth_index_q64: fees.interest_growth_index_q64,
             })
@@ -541,7 +543,7 @@ impl SwapExecuted {
             base_live_reserve: state.base_side.reserves.live_reserve,
             quote_live_reserve: state.quote_side.reserves.live_reserve,
             srlp_supply: state.base_side.shares.srlp_supply,
-            start_price_nad: swap.start_price_nad,
+            start_price_e18: swap.start_price_e18,
             base,
             quote,
         })
@@ -556,7 +558,7 @@ impl SwapExecuted {
         origin: SwapOrigin,
         slot: u64,
         swap: LeverageSwapReceipt,
-        start_price_nad: u64,
+        start_price_e18: u128,
         state: &Market,
     ) -> Result<Self> {
         let (base, quote) = MarketSideSnapshot::pair(state)?;
@@ -587,7 +589,7 @@ impl SwapExecuted {
             base_live_reserve: swap.base_live_reserve,
             quote_live_reserve: swap.quote_live_reserve,
             srlp_supply: state.base_side.shares.srlp_supply,
-            start_price_nad,
+            start_price_e18,
             base,
             quote,
         })
@@ -894,19 +896,6 @@ pub struct BorrowPositionLiquidated {
     pub auction_debt_asset: u8,
     /// The liquidation emptied the position and closed its account.
     pub closed: bool,
-}
-
-/// A liquidation auction opened on a borrow position.
-#[event]
-pub struct LiquidationAuctionStarted {
-    pub market: Pubkey,
-    pub position: Pubkey,
-    pub owner: Pubkey,
-    /// `0` for base debt and `1` for quote debt.
-    pub auction_debt_asset: u8,
-    pub auction_start_time: i64,
-    pub auction_start_price_nad: u64,
-    pub auction_floor_price_nad: u64,
 }
 
 /// A fill or backstop found the position healthy again and cleared its

@@ -90,6 +90,7 @@ import {
   deriveHlpCohortAddress,
   deriveTokenMetadataAddress,
   deriveOperatorProposalAddress,
+  PRICE_SCALE,
   TOKEN_METADATA_PROGRAM_ID,
 } from "../packages/dusk-sdk/src/constants.js";
 import {
@@ -124,6 +125,7 @@ import {
   getCoverageReport,
   LITESVM_COMPUTE_UNIT_LIMIT,
   recordExternalTransferHookComputeUnits,
+  recordPricedComputeScenario,
   recordSwapComputeScenario,
   recordTransactionComputeUnits,
   trackV2Instruction,
@@ -850,19 +852,6 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     return liquidated;
   }
 
-  function expectAuctionStarted(transaction: Transaction, position: PublicKey) {
-    const started = cpiEvent(transaction, "liquidationAuctionStarted");
-    expect(started.position.equals(position)).to.equal(true);
-    expect(expectPositionPostState(started, position, [
-      ["owner", "owner"],
-      ["auctionDebtAsset", "auction_debt_asset"],
-      ["auctionStartTime", "auction_start_time"],
-      ["auctionStartPriceNad", "auction_start_price_nad"],
-      ["auctionFloorPriceNad", "auction_floor_price_nad"],
-    ])).to.equal(false);
-    return started;
-  }
-
   // Exactly one LP transfer receipt, published by the hook's self-CPI.
   function expectLpTransferred(
     transaction: Transaction,
@@ -908,7 +897,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     ) as any;
     const state = accountCoder.decode("Market", Buffer.from(svm.getAccount(market)!.data)) as any;
     expect(swap.market.equals(market)).to.equal(true);
-    expect(BigInt(swap.startPriceNad.toString()) > 0n).to.equal(true);
+    expect(BigInt(swap.startPriceE18.toString()) > 0n).to.equal(true);
     expect(swap.slot.toString()).to.equal(svm.getClock().slot.toString());
     expect(preview.slot.toString()).to.equal(swap.slot.toString());
     expect(swap.srlpSupply.toString()).to.equal(state.base_side.shares.srlp_supply.toString());
@@ -923,11 +912,11 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       expect(lending.utilizationBps.toString(), `${name} public utilization`).to.equal(utilization.toString());
       expect(BigInt(lending.totalDebt.toString())).to.equal(publicDebt + BigInt(lending.hlpFundingDebt.toString()));
       const snapshot = swap[name];
-      expect(snapshot.spotPriceNad.toString(), `${name} spot price`).to.equal(
-        preview[name].spotPriceNad.toString()
+      expect(snapshot.spotPriceE18.toString(), `${name} spot price`).to.equal(
+        preview[name].spotPriceE18.toString()
       );
-      expect(snapshot.priceEmaNad.toString(), `${name} price EMA`).to.equal(
-        preview[name].priceEmaNad.toString()
+      expect(snapshot.priceEmaE18.toString(), `${name} price EMA`).to.equal(
+        preview[name].priceEmaE18.toString()
       );
       expect(snapshot.swapFeeGrowthIndexQ64.toString(), `${name} swap-fee growth`).to.equal(
         side.fees.swap_fee_growth_index_q64.toString()
@@ -1038,13 +1027,13 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
   }
 
   // The market address seed initialize_market requires from this payer.
-  async function creationParamsHash(config = marketConfig(), oracle: OraclePolicyInput | null = null, bootstrapPriceNad = 0) {
+  async function creationParamsHash(config = marketConfig(), oracle: OraclePolicyInput | null = null, bootstrapPriceE18: bigint | number = 0) {
     return Buffer.from(await marketParamsHash(program.coder, {
       creator: payer.publicKey,
       config,
       operatorInterestShareBps: 0,
       oracle,
-      bootstrapPriceNad,
+      bootstrapPriceE18,
       launchFeeProgressOffset: 0,
     }));
   }
@@ -1071,10 +1060,10 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     quoteLpDecimals = lpDecimals,
     oracle: OraclePolicyInput | null = null,
     expectedError?: string,
-    bootstrapPriceNad = 0,
+    bootstrapPriceE18: bigint | number = 0,
     paramsHashOverride?: Buffer
   ) {
-    const paramsHash = paramsHashOverride ?? await creationParamsHash(config, oracle, bootstrapPriceNad);
+    const paramsHash = paramsHashOverride ?? await creationParamsHash(config, oracle, bootstrapPriceE18);
     const [market] = deriveMarketAddress(baseMint, quoteMint, paramsHash);
     const srlpMint = lpMints.srlpMint ?? (await createHookedLpMint(market, lpDecimals, undefined, "srLP"));
     const baseHlpMint = lpMints.baseHlpMint ?? (await createHookedLpMint(market, lpDecimals));
@@ -1094,7 +1083,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         config,
         oracle,
         paramsHash: [...paramsHash],
-        bootstrapPriceNad: new anchor.BN(bootstrapPriceNad),
+        bootstrapPriceE18: new anchor.BN(bootstrapPriceE18.toString()),
         launchFeeProgressOffset: 0,
         operatorInterestShareBps: 0,
         srlpMetadata: { name: "Omnipair V2 (Dusk) srLP", symbol: "srLP", uri: "https://omnipair.fi/metadata/dusk/srlp.json" },
@@ -1612,8 +1601,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const account = svm.getAccount(fixture.market);
     expect(account).to.not.equal(null);
     const market = accountCoder.decode("Market", Buffer.from(account!.data)) as any;
-    expect(market.amm.last_trade_price_nad.eq(market.amm.center_price_nad)).to.equal(false);
-    market.amm.price_ema_nad = market.amm.last_trade_price_nad;
+    expect(market.amm.last_trade_price_e18.eq(market.amm.center_price_e18)).to.equal(false);
+    market.amm.price_ema_e18 = market.amm.last_trade_price_e18;
     // Market exceeds Anchor's generic encoder buffer; use its generated layout.
     const body = Buffer.alloc(account!.data.length - 8);
     const length = (accountCoder as any).accountLayouts.get("Market").layout.encode(market, body);
@@ -1635,8 +1624,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const market = accountCoder.decode("Market", Buffer.from(account!.data)) as any;
     const base = BigInt(market.base_side.reserves.live_reserve.toString());
     const quoteAtCenter =
-      (BigInt(market.quote_side.reserves.live_reserve.toString()) * 1_000_000_000n) /
-      BigInt(market.amm.center_price_nad.toString());
+      (BigInt(market.quote_side.reserves.live_reserve.toString()) * PRICE_SCALE) /
+      BigInt(market.amm.center_price_e18.toString());
     const sum = base + quoteAtCenter;
     const denominator = sum * sum;
     const qNumerator = 4n * base * quoteAtCenter;
@@ -1677,7 +1666,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         minCollateralOut: new BN(1),
         referrer: referral ? payer.publicKey : null,
         positionOwner: null,
-        limitPriceNad: new BN(0),
+        limitPriceE18: new BN(0),
       })
       .accounts({
         market: fixture.market,
@@ -1876,7 +1865,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       const state=accountCoder.decode("Market",Buffer.from(svm.getAccount(fixture.market)!.data)) as any;
       expect(state.oracle.policy.lambda_bps).to.equal(oracle.lambdaBps);
       expect(state.oracle.policy.base_account.equals(oracle.baseAccount)).to.equal(true);
-      expect(state.oracle.last_observation.price_nad.toString()).to.equal("0");
+      expect(state.oracle.last_observation.price_e18.toString()).to.equal("0");
       expect(state.base_side.shares.srlp_supply.toString()).to.equal("0");
     }
   });
@@ -1933,7 +1922,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       expect((await getAccount(connection as any,f.baseReserveVault)).amount).to.equal(66_666n);
       expect((await getAccount(connection as any,f.quoteReserveVault)).amount).to.equal(199_998n);
       const state=accountCoder.decode("Market",Buffer.from(svm.getAccount(f.market)!.data)) as any;
-      expect(state.oracle.last_observation.price_nad.toString()).to.equal("3000000000");
+      expect(state.oracle.last_observation.price_e18.toString()).to.equal("3000000000000000000");
     }
   });
 
@@ -1949,7 +1938,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const base=await createMint(connection as any,payer,payer.publicKey,null,6);
     const quote=await createMint(connection as any,payer,payer.publicKey,null,6);
     await initializeFinalMarketWithMints(206,base,quote,marketConfig(),6,{},6,
-      normalizedTestOracle().policy,"InvalidMarketConfig",1_000_000_000);
+      normalizedTestOracle().policy,"InvalidMarketConfig",PRICE_SCALE);
   });
 
   it("requires a valid initial report before funding an oracle-selected market", async function () {
@@ -2201,7 +2190,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       config: marketConfig(),
       operatorInterestShareBps: 0,
       oracle: null,
-      bootstrapPriceNad: 0,
+      bootstrapPriceE18: 0,
       launchFeeProgressOffset: 0,
     }));
     await initializeFinalMarketWithMints(0, baseMint, quoteMint, marketConfig(), 6, {}, 6, null,
@@ -2965,8 +2954,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(marketPreview.quote.liveReserve.toNumber()).to.equal(200_000);
     expect(marketPreview.base.srlpSupply.toNumber()).to.equal(141_421);
     expect(marketPreview.quote.srlpSupply.toNumber()).to.equal(141_421);
-    expect(marketPreview.base.spotPriceNad.toNumber()).to.equal(2_000_000_000);
-    expect(marketPreview.quote.spotPriceNad.toNumber()).to.equal(500_000_000);
+    expect(marketPreview.base.spotPriceE18.toString()).to.equal("2000000000000000000");
+    expect(marketPreview.quote.spotPriceE18.toString()).to.equal("500000000000000000");
 
     const addLiquidityPreview = decodePreviewAddLiquidityReturnData(
       await simulateReturnData(
@@ -3052,7 +3041,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(accruals[0].borrowIndexAfterNad.toString()).to.equal(state.debt.quote_borrow_index_nad.toString());
 
     // Selling base lowers its price. Only the fee asset's swap-fee index moves.
-    expect(BigInt(swap.base.spotPriceNad.toString()) < BigInt(pricesBefore.base.spotPriceNad.toString())).to.equal(
+    expect(BigInt(swap.base.spotPriceE18.toString()) < BigInt(pricesBefore.base.spotPriceE18.toString())).to.equal(
       true
     );
     const [feeSide, otherSide] = swap.feeAssetSide === 0 ? (["base", "quote"] as const) : (["quote", "base"] as const);
@@ -3090,8 +3079,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       { baseDecimals: 12, quoteDecimals: 12, base: 1, quote: 1_000_000_000, error: "InvalidMarketConfig" },
       // Nine-decimal atoms span a thousand internal units, leaving distinct curve boundaries.
       { baseDecimals: 9, quoteDecimals: 9, base: 1, quote: 1_000_000_000 },
-      // LP output alone is nonzero, but the initial price rounds to zero.
-      { baseDecimals: 6, quoteDecimals: 9, base: 10_000_000_000, quote: 1_000, error: "InvalidSettlementPrice" },
+      // LP output alone is nonzero, but the initial price, 1e-16 quote per
+      // base, is below the supported launch range of 1e-12 to 1e12.
+      { baseDecimals: 6, quoteDecimals: 9, base: 10_000_000_000_000, quote: 1, error: "LaunchPriceOutOfRange" },
     ];
     for (const [index, testCase] of cases.entries()) {
       const config = marketConfig();
@@ -4915,8 +4905,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       await program.methods.previewMarket().accounts({market:f.market}).transaction())) as any;
     expect(emptyPreview.amm.initialized).to.equal(true);
     expect(emptyPreview.base.srlpSupply.eq(empty.base_side.shares.srlp_supply)).to.equal(true);
-    expect(emptyPreview.base.spotPriceNad.gt(new BN(0))).to.equal(true);
-    expect(emptyPreview.quote.spotPriceNad.gt(new BN(0))).to.equal(true);
+    expect(emptyPreview.base.spotPriceE18.gt(new BN(0))).to.equal(true);
+    expect(emptyPreview.quote.spotPriceE18.gt(new BN(0))).to.equal(true);
     const args = {baseDepositAmount:new BN(200 * unit),quoteDepositAmount:new BN(200 * unit)};
     const previewTx = await program.methods.previewAddLiquidity(args)
       .accounts({market:f.market,baseMint:f.baseMint,quoteMint:f.quoteMint}).transaction();
@@ -5003,20 +4993,20 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     // price EMA only as far as spot (DUSK-003).
     await swapQuoteForBase(f, [], 10_000, 1);
     const spot = BigInt((decodePreviewMarketReturnData(await simulateReturnData(
-      await program.methods.previewMarket().accounts({ market: f.market }).transaction())) as any).base.spotPriceNad.toString());
+      await program.methods.previewMarket().accounts({ market: f.market }).transaction())) as any).base.spotPriceE18.toString());
     const [baseBucket, quoteBucket] = [20_000n, 40_000n];
     await mintTo(connection as any, payer, f.baseMint, f.baseReserveVault, payer, baseBucket);
     await mintTo(connection as any, payer, f.quoteMint, f.quoteReserveVault, payer, quoteBucket);
     const decode = () => accountCoder.decode("Market", Buffer.from(svm.getAccount(f.market)!.data)) as any;
     const account = svm.getAccount(f.market)!;
     const market = decode();
-    const center = BigInt(market.amm.center_price_nad.toString());
+    const center = BigInt(market.amm.center_price_e18.toString());
     expect(spot > center + center / 100n, `spot ${spot} center ${center}`).to.equal(true);
     market.base_side.reserves.protected_recenter_reserve = new BN(baseBucket.toString());
     market.quote_side.reserves.protected_recenter_reserve = new BN(quoteBucket.toString());
     // The price EMA sits beyond spot, so the next operation in a later slot
     // takes one funded controller step toward spot.
-    market.amm.price_ema_nad = new BN((center * 2n).toString());
+    market.amm.price_ema_e18 = new BN((center * 2n).toString());
     const body = Buffer.alloc(account.data.length - 8);
     const length = (accountCoder as any).accountLayouts.get("Market").layout.encode(market, body);
     svm.setAccount(f.market, { ...account, data: new Uint8Array(Buffer.concat([
@@ -5048,7 +5038,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     // The bucket reached the holders of record before the entry was priced.
     expect(after.base_side.reserves.protected_recenter_reserve.toString()).to.equal("0");
     expect(after.quote_side.reserves.protected_recenter_reserve.toString()).to.equal("0");
-    const newCenter = BigInt(after.amm.center_price_nad.toString());
+    const newCenter = BigInt(after.amm.center_price_e18.toString());
     expect(newCenter > center && newCenter <= spot, `centre ${center} -> ${newCenter}, spot ${spot}`).to.equal(true);
     const minted = (await getAccount(connection as any, f.ownerSrlpAccount, undefined, TOKEN_2022_PROGRAM_ID)).amount - srlpBefore;
     expect(minted.toString()).to.equal(preview.srlpAmount.toString());
@@ -5372,6 +5362,57 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(ownerQuoteAfterTail.amount - ownerQuoteBeforeTail.amount > 0n).to.equal(true);
     recordSwapComputeScenario("concentrated_tail", tailMeasurement);
     await expectSwapMarketState(cpiEvent(tailMeasurement.transaction, "swapExecuted"), tail.market);
+  });
+
+  it("measures swaps and a leverage opening at realistic prices", async function () {
+    // The price-2 fixtures above keep every price conversion on native u64
+    // divisions. A SOL/USDC-like market, 9-decimal base and 6-decimal quote
+    // with 1,000 SOL against 150,000 USDC, prices at 150, and each
+    // measurement runs a slot after the last so the price EMAs refresh.
+    const solUsdc = {
+      baseDeposit: 1_000_000_000_000n,
+      quoteDeposit: 150_000_000_000n,
+      minSrlp: 1,
+      baseMint: 2_000_000_000_000n,
+      quoteMint: 300_000_000_000n,
+    };
+    const cpmm = await addBalancedLiquidity(900, marketConfig(), solUsdc, { base: 9, quote: 6 });
+    svm.warpToSlot(svm.getClock().slot + 1n);
+    const cpmmSwap = await swapBaseForQuote(cpmm, [], 1_000_000_000n, 1);
+    recordPricedComputeScenario("cpmm_sol_usdc_150", cpmmSwap);
+    trackV2Instruction("swap", this.test?.title);
+    await expectSwapMarketState(cpiEvent(cpmmSwap.transaction, "swapExecuted"), cpmm.market);
+
+    const concentratedConfig = marketConfig();
+    concentratedConfig.amm.peakAmplificationNad = new BN("4000000000");
+    concentratedConfig.amm.coreHalfWidthBps = 100;
+    concentratedConfig.amm.fadeWidthBps = 400;
+    const concentrated = await addBalancedLiquidity(901, concentratedConfig, solUsdc, { base: 9, quote: 6 });
+    svm.warpToSlot(svm.getClock().slot + 1n);
+    const concentratedSwap = await swapBaseForQuote(concentrated, [], 1_000_000_000n, 1);
+    recordPricedComputeScenario("concentrated_sol_usdc_150", concentratedSwap);
+    await expectSwapMarketState(cpiEvent(concentratedSwap.transaction, "swapExecuted"), concentrated.market);
+
+    // 100 USDC of margin at 2x buys SOL on quote debt.
+    svm.warpToSlot(svm.getClock().slot + 1n);
+    const { measurement: opening } = await openQuoteDebtLeverage(cpmm, 100_000_000);
+    recordPricedComputeScenario("open_leverage_sol_usdc_150", opening);
+    trackV2Instruction("openLeverage", this.test?.title);
+    expect(opening.computeUnits < LITESVM_COMPUTE_UNIT_LIMIT).to.equal(true);
+
+    // ETH/USDC-like: an 18-decimal base and a 6-decimal quote, 10 ETH against
+    // 30,000 USDC, a price of 3,000 on an 18-decimal amount scale.
+    const ethUsdc = await addBalancedLiquidity(903, marketConfig(), {
+      baseDeposit: 10_000_000_000_000_000_000n,
+      quoteDeposit: 30_000_000_000n,
+      minSrlp: 1,
+      baseMint: 15_000_000_000_000_000_000n,
+      quoteMint: 60_000_000_000n,
+    }, { base: 18, quote: 6 });
+    svm.warpToSlot(svm.getClock().slot + 1n);
+    const ethSwap = await swapBaseForQuote(ethUsdc, [], 100_000_000_000_000_000n, 1);
+    recordPricedComputeScenario("cpmm_eth_usdc_18_6_decimals", ethSwap);
+    await expectSwapMarketState(cpiEvent(ethSwap.transaction, "swapExecuted"), ethUsdc.market);
   });
 
   it("retains a concentrated dynamic surcharge as recentering principal on SBF", async function () {
@@ -5802,7 +5843,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     config.amm.fadeWidthBps = 400;
     config.amm.divergenceFeeCoefficientNad = new BN("100000000000");
     config.amm.adjustmentStepNad = new BN("1000");
-    const grossInput = 7_000_000_000_000_000n;
+    // About 7e12 base tokens into a 100/100 pool: the mark falls below 1e-18,
+    // under one unit at PRICE_SCALE, so it is zero.
+    const grossInput = 7_000_000_000_000_000_000n;
     const fixture = await addBalancedLiquidity(93, config, {
       baseDeposit: 100_000_000n,
       quoteDeposit: 100_000_000n,
@@ -5902,7 +5945,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     // create this same protected surplus only through retained surcharge.
     funded.amm.protected_floor_per_share_nad =
       funded.amm.curve_depth_per_share_nad.sub(funded.amm.retention_hard_cap_nad);
-    funded.amm.price_ema_nad = funded.amm.last_trade_price_nad;
+    funded.amm.price_ema_e18 = funded.amm.last_trade_price_e18;
     funded.amm.retention_target_stale = true;
     // Anchor's generic account encoder allocates only 1,000 bytes internally;
     // Market is intentionally larger, so encode through its generated layout.
@@ -5923,7 +5966,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     );
     svm.warpToSlot(recenterSlot);
 
-    const oldCenter = funded.amm.center_price_nad;
+    const oldCenter = funded.amm.center_price_e18;
     const beforeRejectedProbe = svm.getAccount(fixture.market);
     expect(beforeRejectedProbe).to.not.equal(null);
     let rejectedForSlippage = false;
@@ -5956,8 +5999,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     recordSwapComputeScenario("controller_due_recenter", recenterMeasurement);
     const recenterEvent = cpiEvent(recenterMeasurement.transaction, "swapExecuted");
     await expectSwapMarketState(recenterEvent, fixture.market);
-    expect(recenterEvent.startPriceNad.toString()).to.equal(recenterPreview.startPriceNad.toString());
-    expect(recenterEvent.startPriceNad.toString()).to.not.equal(beforeRecenterSpot.base.spotPriceNad.toString());
+    expect(recenterEvent.startPriceE18.toString()).to.equal(recenterPreview.startPriceE18.toString());
+    expect(recenterEvent.startPriceE18.toString()).to.not.equal(beforeRecenterSpot.base.spotPriceE18.toString());
     trackV2Instruction("swap", this.test?.title);
 
     const accountAfter = svm.getAccount(fixture.market);
@@ -5966,11 +6009,11 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       "Market",
       Buffer.from(accountAfter!.data)
     ) as any;
-    expect(recentered.amm.center_price_nad.eq(oldCenter)).to.equal(false);
+    expect(recentered.amm.center_price_e18.eq(oldCenter)).to.equal(false);
     expect(recentered.amm.last_adjustment_slot.toString()).to.equal(
       recenterSlot.toString()
     );
-    expect(recentered.last_marginal_observation_nad.gt(new BN(0))).to.equal(true);
+    expect(recentered.last_marginal_observation_e18.gt(new BN(0))).to.equal(true);
     // Ordinary swaps deliberately do not rebuild lending risk. The executable
     // curve advances and records its marginal observation; a later
     // risk-sensitive instruction materializes the exact snapshot.
@@ -6019,7 +6062,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       funded.base_side.reserves.protected_recenter_reserve.gt(new BN(0))
     ).to.equal(true);
     expect(funded.amm.deferred_controller_target.kind).to.equal(2);
-    funded.amm.price_ema_nad = funded.amm.last_trade_price_nad;
+    funded.amm.price_ema_e18 = funded.amm.last_trade_price_e18;
     funded.amm.retention_target_stale = true;
     const marketLayout = (accountCoder as any).accountLayouts.get("Market");
     const marketBody = Buffer.alloc(accountBefore!.data.length - 8);
@@ -6040,7 +6083,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     );
     svm.warpToSlot(recenterSlot);
 
-    const oldCenter = funded.amm.center_price_nad;
+    const oldCenter = funded.amm.center_price_e18;
     const measurement = await swapBaseForQuote(fixture, hLpAccounts, 1_000_000, 1);
     await expectSwapMarketState(cpiEvent(measurement.transaction, "swapExecuted"), fixture.market);
     trackV2Instruction("swap", this.test?.title);
@@ -6051,7 +6094,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       "Market",
       Buffer.from(accountAfter!.data)
     ) as any;
-    expect(recentered.amm.center_price_nad.eq(oldCenter)).to.equal(false);
+    expect(recentered.amm.center_price_e18.eq(oldCenter)).to.equal(false);
     // The controller consumed the previously funded bucket. The triggering
     // swap may immediately retain a smaller surcharge for the next move.
     expect(
@@ -6061,7 +6104,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     ).to.equal(true);
     expect(recentered.base_hlp_vault.hlp_supply.gt(new BN(0))).to.equal(true);
     expect(recentered.quote_hlp_vault.hlp_supply.gt(new BN(0))).to.equal(true);
-    expect(recentered.last_marginal_observation_nad.gt(new BN(0))).to.equal(true);
+    expect(recentered.last_marginal_observation_e18.gt(new BN(0))).to.equal(true);
     expect(recentered.curve_revision.gt(recentered.risk_revision)).to.equal(true);
   });
 
@@ -6384,8 +6427,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const settledAccount = svm.getAccount(fixture.market);
     expect(settledAccount).to.not.equal(null);
     const settled = accountCoder.decode("Market", Buffer.from(settledAccount!.data)) as any;
-    expect(settled.amm.last_trade_price_nad.toString()).to.equal(
-      settled.risk.cached_spot_base_price_nad.toString()
+    expect(settled.amm.last_trade_price_e18.toString()).to.equal(
+      settled.risk.cached_spot_base_price_e18.toString()
     );
     trackV2Instruction("swap", this.test?.title);
   });
@@ -8149,7 +8192,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         orderId, positionId: Keypair.generate().publicKey, debtAsset: 1,
         depositAmount: new BN(2_000), protocolFeeDepositAmount: new BN(10), minOwnerRefundOut: new BN(0),
         minMarginAmount: new BN(1_000), executorBounty: new BN(50), multiplierBps: new BN(20_000),
-        limitPriceNad: new BN(100_000_000_000), minCollateralOut: new BN(1),
+        limitPriceE18: new BN((100n * PRICE_SCALE).toString()), minCollateralOut: new BN(1),
         expiryUnixTimestamp: new BN(svm.getClock().unixTimestamp.toString()).addn(3_600), referrer: null,
       }).accounts({ market: fixture.market, debtMint: fixture.quoteMint, collateralMint: fixture.baseMint, order,
         ownerFundingAccount: fixture.ownerQuoteAccount, fundingVault, owner: payer.publicKey,
@@ -8938,7 +8981,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(capacityPreview.projectedEffectiveExistingDebtNad.toString()).to.equal("0");
     expect(capacityPreview.maxCfBps).to.be.greaterThan(0);
     expect(capacityPreview.liquidationCfBps).to.be.greaterThanOrEqual(capacityPreview.maxCfBps);
-    expect(capacityPreview.liquidationDebtPerCollateralPriceNad.toNumber()).to.be.greaterThan(0);
+    expect(capacityPreview.liquidationDebtPerCollateralPriceE18.gtn(0)).to.equal(true);
 
     const borrowTx = await program.methods
       .borrow({
@@ -9765,7 +9808,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         minCollateralOut: new BN(1),
         referrer: payer.publicKey,
         positionOwner: null,
-        limitPriceNad: new BN(0),
+        limitPriceE18: new BN(0),
       })
       .accounts({
         market: fixture.market,
@@ -10359,7 +10402,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       const netDebt = (gross: bigint) => gross - (fee ? calculateEpochFee(fee, svm.getClock().epoch, gross) : 0n);
       const openArgs = { positionId, debtAsset, marginAmount: new BN(1_000_000),
         multiplierBps: new BN(20_000), minCollateralOut: new BN(1), referrer: null,
-        positionOwner: null, limitPriceNad: new BN(0) };
+        positionOwner: null, limitPriceE18: new BN(0) };
       const openTx = (funding: PublicKey) => program.methods.openLeverage(openArgs)
         .accounts({ ...common, owner: payer.publicKey, payer: payer.publicKey, ownerDebtAccount: funding })
         .remainingAccounts(remaining).transaction();
@@ -11498,32 +11541,32 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       const kind = partial ? ORDER_KIND_STOP_LOSS : ORDER_KIND_TAKE_PROFIT;
       const readRisk = () =>
         (accountCoder.decode("Market", Buffer.from(svm.getAccount(fixture.market)!.data)) as any).risk;
-      const ema = readRisk().base_price_ema_nad as anchor.BN;
+      const ema = readRisk().base_price_ema_e18 as anchor.BN;
       if (mode === "legacy") {
-        const spotBefore = readRisk().cached_spot_base_price_nad as anchor.BN;
+        const spotBefore = readRisk().cached_spot_base_price_e18 as anchor.BN;
         await swapQuoteForBase(fixture, [], 5_000, 1);
         const afterSwap = readRisk();
-        expect(afterSwap.cached_spot_base_price_nad.gt(spotBefore)).to.equal(true);
-        expect(afterSwap.cached_spot_base_price_nad.gt(ema.addn(1))).to.equal(true);
-        expect(afterSwap.base_price_ema_nad.eq(ema)).to.equal(true);
+        expect(afterSwap.cached_spot_base_price_e18.gt(spotBefore)).to.equal(true);
+        expect(afterSwap.cached_spot_base_price_e18.gt(ema.addn(1))).to.equal(true);
+        expect(afterSwap.base_price_ema_e18.eq(ema)).to.equal(true);
       }
       const checksTrigger = mode === "legacy" || mode === "partial";
       const minimum = new BN("18446744073709551615");
       const checksPayoutFloor = partial;
       let exactPayout: bigint | undefined;
-      const triggerPriceNad = checksTrigger ? (partial ? ema.subn(1) : ema.addn(1)) : ema;
+      const triggerPriceE18 = checksTrigger ? (partial ? ema.subn(1) : ema.addn(1)) : ema;
       const orderAccounts = { market: fixture.market, leveragePosition, order, owner: payer.publicKey };
       await connection.sendTransaction(await leverageDelegateProgram.methods
         .createLeverageOrder({
-          orderId, kind, triggerPriceNad, closeBps,
+          orderId, kind, triggerPriceE18, closeBps,
           minOwnerPayout: checksPayoutFloor ? minimum : new BN(1),
         })
         .accounts({ ...orderAccounts, systemProgram: SystemProgram.programId })
         .transaction(), [payer]);
 
-      const updateOrder = async (triggerPriceNad: anchor.BN, minOwnerPayout: anchor.BN) =>
+      const updateOrder = async (triggerPriceE18: anchor.BN, minOwnerPayout: anchor.BN) =>
         connection.sendTransaction(await leverageDelegateProgram.methods
-          .updateLeverageOrder({ orderId, kind, triggerPriceNad, closeBps, minOwnerPayout })
+          .updateLeverageOrder({ orderId, kind, triggerPriceE18, closeBps, minOwnerPayout })
           .accounts(orderAccounts).transaction(), [payer]);
 
       const beforeIx = await (partial
@@ -11635,7 +11678,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
             const legacyAccount = svm.getAccount(order)!;
             const coder = new anchor.BorshAccountsCoder(leverageDelegateIdl);
             const state = coder.decode("LeverageOrder", Buffer.from(legacyAccount.data));
-            state.trigger_price_nad = ema;
+            state.trigger_price_e18 = ema;
             state.min_owner_payout = new BN(0);
             svm.setAccount(order, {
               ...legacyAccount, data: new Uint8Array(await coder.encode("LeverageOrder", state)),
@@ -11707,8 +11750,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       expect(delegatedSwap.trader.equals(payer.publicKey)).to.equal(true);
       if (mode === "legacy") {
         // This same fill would have satisfied the original live-closeout trigger.
-        expect(delegatedSwap.amountOut.mul(new BN(1_000_000_000))
-          .div(openedPosition.collateral_amount).gt(triggerPriceNad)).to.equal(true);
+        expect(delegatedSwap.amountOut.mul(new BN(PRICE_SCALE.toString()))
+          .div(openedPosition.collateral_amount).gt(triggerPriceE18)).to.equal(true);
       }
       const meta = svm.getTransaction(Buffer.from(signature, "base64")) as any;
       const feeEvents = [...new anchor.EventParser(LEVERAGE_DELEGATE_PROGRAM_ID,
@@ -11777,7 +11820,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         const create = await leverageDelegateProgram.methods.createLeverageEntryOrder({
           orderId, positionId, debtAsset: 1, depositAmount: new BN(1_050), protocolFeeDepositAmount: new BN(feeDeposit), minOwnerRefundOut: new BN(0),
           minMarginAmount: new BN(1_000), executorBounty: new BN(50), multiplierBps: new BN(20_000),
-          limitPriceNad: new BN(100_000_000_000), minCollateralOut: new BN(1),
+          limitPriceE18: new BN((100n * PRICE_SCALE).toString()), minCollateralOut: new BN(1),
           expiryUnixTimestamp: new BN(svm.getClock().unixTimestamp.toString()).addn(3_600), referrer: null,
         }).accounts({ market: f.market, debtMint: f.quoteMint, collateralMint: f.baseMint, order,
           ownerFundingAccount: f.ownerQuoteAccount, fundingVault, owner: payer.publicKey,
@@ -11852,7 +11895,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       orderId, positionId: Keypair.generate().publicKey, debtAsset: 1,
       depositAmount: new BN(2_000), protocolFeeDepositAmount: new BN(10), minOwnerRefundOut: new BN(0),
       minMarginAmount: new BN(1_000), executorBounty: new BN(50), multiplierBps: new BN(20_000),
-      limitPriceNad: new BN(100_000_000_000), minCollateralOut: new BN(1),
+      limitPriceE18: new BN((100n * PRICE_SCALE).toString()), minCollateralOut: new BN(1),
       expiryUnixTimestamp: new BN(svm.getClock().unixTimestamp.toString()).addn(3_600), referrer: null,
     }).accounts({ market: fixture.market, debtMint: quoteMint, collateralMint: baseMint, order,
       ownerFundingAccount: ownerQuoteAccount, fundingVault, owner: payer.publicKey,
@@ -11900,7 +11943,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     await connection.sendTransaction(await leverageDelegateProgram.methods.createLeverageEntryOrder({
       orderId, positionId, debtAsset: 1, depositAmount: new BN(2_000), protocolFeeDepositAmount: new BN(10), minOwnerRefundOut: new BN(0),
       minMarginAmount: new BN(1_000), executorBounty: new BN(50), multiplierBps: new BN(20_000),
-      limitPriceNad: new BN(100_000_000_000), minCollateralOut: new BN(1),
+      limitPriceE18: new BN((100n * PRICE_SCALE).toString()), minCollateralOut: new BN(1),
       expiryUnixTimestamp: new BN(svm.getClock().unixTimestamp.toString()).addn(3_600), referrer: null,
     }).accounts({ market: fixture.market, debtMint: quoteMint, collateralMint: baseMint, order,
       ownerFundingAccount: fixture.ownerQuoteAccount, fundingVault, owner: payer.publicKey,
@@ -11950,7 +11993,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       await connection.sendTransaction(await leverageDelegateProgram.methods.createLeverageEntryOrder({
         orderId, positionId, debtAsset: 1, depositAmount: new BN(2_000),
         protocolFeeDepositAmount: new BN(protocolFeeDepositAmount), minOwnerRefundOut: new BN(0), minMarginAmount: new BN(minMarginAmount),
-        executorBounty: new BN(50), multiplierBps: new BN(20_000), limitPriceNad: new BN(100_000_000_000),
+        executorBounty: new BN(50), multiplierBps: new BN(20_000), limitPriceE18: new BN((100n * PRICE_SCALE).toString()),
         minCollateralOut: new BN(1), expiryUnixTimestamp: new BN(svm.getClock().unixTimestamp.toString()).addn(3_600), referrer: null,
       }).accounts({ market: fixture.market, debtMint: quoteMint, collateralMint: baseMint, order,
         ownerFundingAccount: fixture.ownerQuoteAccount, fundingVault, owner: payer.publicKey,
@@ -12111,9 +12154,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         const account = svm.getAccount(f.market)!;
         const market = accountCoder.decode("Market", Buffer.from(account.data)) as any;
         const collateral = BigInt(p.collateral_amount.toString());
-        const price = (referenceValue * 1_000_000_000n + collateral - 1n) / collateral;
-        market.risk.base_price_ema_nad = new BN(price.toString());
-        market.risk.quote_price_ema_nad = new BN((1_000_000_000_000_000_000n / price).toString());
+        const price = (referenceValue * PRICE_SCALE + collateral - 1n) / collateral;
+        market.risk.base_price_ema_e18 = new BN(price.toString());
+        market.risk.quote_price_ema_e18 = new BN((PRICE_SCALE * PRICE_SCALE / price).toString());
         market.risk.last_snapshot_slot = new BN(svm.getClock().slot.toString());
         market.last_update_slot = new BN(svm.getClock().slot.toString());
         market.risk_revision = market.curve_revision;
@@ -12403,9 +12446,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       const position = accountCoder.decode("LeveragePosition",Buffer.from(positionAccount.data)) as any;
       const debt = BigInt(position.debt_shares.toString()) * BigInt(market.debt.quote_borrow_index_nad.toString()) / 1_000_000_000n;
       const value = debt * 999n / 1_000n; // Insolvent at the EMA price: emergency settlement opens.
-      const price = value * 1_000_000_000n / BigInt(position.collateral_amount.toString());
-      market.risk.base_price_ema_nad = new BN(price.toString());
-      market.risk.quote_price_ema_nad = new BN((1_000_000_000_000_000_000n/price).toString());
+      const price = value * PRICE_SCALE / BigInt(position.collateral_amount.toString());
+      market.risk.base_price_ema_e18 = new BN(price.toString());
+      market.risk.quote_price_ema_e18 = new BN((PRICE_SCALE * PRICE_SCALE / price).toString());
       market.risk.last_snapshot_slot = new BN(svm.getClock().slot.toString());
       market.last_update_slot = new BN(svm.getClock().slot.toString());market.risk_revision=market.curve_revision;
       const body = Buffer.alloc(account.data.length-8);
@@ -12441,9 +12484,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       const p = accountCoder.decode("LeveragePosition", Buffer.from(svm.getAccount(leveragePosition)!.data)) as any;
       const account = svm.getAccount(f.market)!;
       const market = accountCoder.decode("Market", Buffer.from(account.data)) as any;
-      const price = (value * 1_000_000_000n + BigInt(p.collateral_amount.toString()) - 1n) / BigInt(p.collateral_amount.toString());
-      market.risk.base_price_ema_nad = new BN(price.toString());
-      market.risk.quote_price_ema_nad = new BN((1_000_000_000_000_000_000n / price).toString());
+      const price = (value * PRICE_SCALE + BigInt(p.collateral_amount.toString()) - 1n) / BigInt(p.collateral_amount.toString());
+      market.risk.base_price_ema_e18 = new BN(price.toString());
+      market.risk.quote_price_ema_e18 = new BN((PRICE_SCALE * PRICE_SCALE / price).toString());
       market.risk.last_snapshot_slot = new BN(svm.getClock().slot.toString());
       market.last_update_slot = new BN(svm.getClock().slot.toString()); market.risk_revision = market.curve_revision;
       const body = Buffer.alloc(account.data.length - 8);
@@ -12469,7 +12512,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const beforeSpotMove = await sdk.previewEmergency(request);
     await swapBaseForQuote(f, hlpSwapAccounts(f), 100_000_000, 1);
     const afterSpotMove = await sdk.previewEmergency(request);
-    expect(afterSpotMove.referencePriceNad.eq(beforeSpotMove.referencePriceNad)).to.equal(true);
+    expect(afterSpotMove.referencePriceE18.eq(beforeSpotMove.referencePriceE18)).to.equal(true);
     // Nemesis LEND-01: the reference depth is the depth EMA capped at the live
     // depth, so a spot swap moves it only as far as it moves the live depth,
     // never past the EMA. A swap keeps its fee in the pool, which raises the
@@ -12490,7 +12533,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     await connection.sendTransaction(transaction, [payer]);
     const quote = cpiEvent(transaction, "emergencyLiquidationSettled").quote;
     expect(quote.swapOutput.eq(plan.quote.swapOutput)).to.equal(true);
-    expect(BigInt(quote.referencePriceNad.toString())).to.equal(plan.reference.priceNad);
+    expect(BigInt(quote.referencePriceE18.toString())).to.equal(plan.reference.priceE18);
     expect(BigInt(quote.referenceDepthNad.toString())).to.equal(plan.reference.depthNad);
     expect(quote.full).to.equal(true);
     expect(quote.healthBefore.collateralValue.lte(quote.healthBefore.debt)).to.equal(true);
@@ -12524,9 +12567,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const p = accountCoder.decode("LeveragePosition", Buffer.from(svm.getAccount(leveragePosition)!.data)) as any;
     const account = svm.getAccount(f.market)!;
     const market = accountCoder.decode("Market", Buffer.from(account.data)) as any;
-    const price = (1_063_000n * 1_000_000_000n + BigInt(p.collateral_amount.toString()) - 1n) / BigInt(p.collateral_amount.toString());
-    market.risk.base_price_ema_nad = new BN(price.toString());
-    market.risk.quote_price_ema_nad = new BN((1_000_000_000_000_000_000n / price).toString());
+    const price = (1_063_000n * PRICE_SCALE + BigInt(p.collateral_amount.toString()) - 1n) / BigInt(p.collateral_amount.toString());
+    market.risk.base_price_ema_e18 = new BN(price.toString());
+    market.risk.quote_price_ema_e18 = new BN((PRICE_SCALE * PRICE_SCALE / price).toString());
     market.risk.last_snapshot_slot = new BN(svm.getClock().slot.toString());
     market.last_update_slot = new BN(svm.getClock().slot.toString()); market.risk_revision = market.curve_revision;
     const body = Buffer.alloc(account.data.length - 8);
@@ -12569,9 +12612,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const setEmaValue = async (value: bigint, depthDivisor = 1n) => {
       const account = svm.getAccount(f.market)!;
       const market = accountCoder.decode("Market", Buffer.from(account.data)) as any;
-      const price = (value * 1_000_000_000n + BigInt(p.collateral_amount.toString()) - 1n) / BigInt(p.collateral_amount.toString());
-      market.risk.base_price_ema_nad = new BN(price.toString());
-      market.risk.quote_price_ema_nad = new BN((1_000_000_000_000_000_000n / price).toString());
+      const price = (value * PRICE_SCALE + BigInt(p.collateral_amount.toString()) - 1n) / BigInt(p.collateral_amount.toString());
+      market.risk.base_price_ema_e18 = new BN(price.toString());
+      market.risk.quote_price_ema_e18 = new BN((PRICE_SCALE * PRICE_SCALE / price).toString());
       market.risk.curve_depth_ema_nad = new BN((BigInt(market.risk.curve_depth_ema_nad.toString()) / depthDivisor).toString());
       market.risk.last_snapshot_slot = new BN(svm.getClock().slot.toString());
       market.last_update_slot = new BN(svm.getClock().slot.toString());
@@ -12664,9 +12707,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       });
     }
     const debt = BigInt(p.debt_shares.toString()) * BigInt(market.debt.quote_borrow_index_nad.toString()) / 1_000_000_000n;
-    const price = debt * 999n / 1_000n * 1_000_000_000n / collateral;
-    market.risk.base_price_ema_nad = new BN(price.toString());
-    market.risk.quote_price_ema_nad = new BN((1_000_000_000_000_000_000n / price).toString());
+    const price = debt * 999n / 1_000n * PRICE_SCALE / collateral;
+    market.risk.base_price_ema_e18 = new BN(price.toString());
+    market.risk.quote_price_ema_e18 = new BN((PRICE_SCALE * PRICE_SCALE / price).toString());
     market.risk.last_snapshot_slot = new BN(now.slot.toString());
     market.last_update_slot = new BN(now.slot.toString()); market.risk_revision = market.curve_revision;
     const body = Buffer.alloc(account.data.length - 8);

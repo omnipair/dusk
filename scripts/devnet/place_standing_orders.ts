@@ -21,6 +21,7 @@ import {
   Dusk,
   DuskLeverageOrders,
   LEVERAGE_DELEGATE_PROGRAM_ID,
+  PRICE_SCALE,
   createLeverageDelegateProgram,
 } from "../../packages/dusk-sdk/dist/index.js";
 
@@ -75,14 +76,14 @@ async function main() {
 
   const orders = new DuskLeverageOrders(createLeverageDelegateProgram({ provider }));
   const base = BigInt(Date.now());
-  for (const [kind, triggerNad, closeBps, label] of [
-    ["takeProfit", 2n * 10n ** 9n, 4_000, "take profit, closes 40%"],
-    ["stopLoss", 5n * 10n ** 8n, 10_000, "stop loss, closes 100%"],
+  for (const [kind, trigger, closeBps, label] of [
+    ["takeProfit", 2n * PRICE_SCALE, 4_000, "take profit, closes 40%"],
+    ["stopLoss", PRICE_SCALE / 2n, 10_000, "stop loss, closes 100%"],
   ] as const) {
     const signature = await send([
       await orders.createOrderInstruction({
         closeBps, kind, market, orderId: base + BigInt(kind === "takeProfit" ? 1 : 2),
-        owner, positionId, minOwnerPayout: 1n, triggerPriceNad: triggerNad.toString(),
+        owner, positionId, minOwnerPayout: 1n, triggerPriceE18: trigger.toString(),
       }),
     ]);
     console.log(`${label.padEnd(24)} ${signature}`);

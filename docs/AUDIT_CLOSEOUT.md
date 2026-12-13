@@ -286,6 +286,65 @@ mint accounts operator execution read for them. Market health remains as a
 reported indicator and as the crowding input to new borrowers' terms.
 R2-LEND-04, R2-AMM-04 and R3-LEND-03 no longer apply.
 
+## Nemesis skill run on 1e18 prices (#154, 2026-12-13)
+
+Prices moved from whole nad (1e9) to 1e18 so low-priced markets value
+correctly (layout 24, launch range 1e-12 to 1e12). Four area runs of the
+full `nemesis-auditor` skill (AMM and price core, lending and leverage, hLP,
+interface) on `5832c865` found one High, three Medium, eight Low and two
+Info. The fixes were decided with the user on 2026-12-13:
+
+| ID | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| P154-AMM-01 | High | The curve's √price coordinate stayed at √p·1e9, about 1,000 units at the 1e-12 floor, so narrow bands rounded onto each other. A 1 bp / 1 bp market near 1e-10 could lock every swap and srLP exit after one large sale. | Fixed (`731439a5`): the coordinate is √p·1e18; every shape builds and trades at centres from 1e-15 to 7e12. |
+| P154-LEND-04 | Medium | Same root: emergency write-offs and the hLP terminal close could not build their EMA reference curve on narrow bands near the floor. | Fixed with P154-AMM-01. |
+| P154-AMM-02 | Medium | The forced one-unit EMA step was a fixed speed: at 1e-12 a 12-hour risk EMA tracked a pushed spot 16 times faster than configured. | Fixed (`8e082fe7`): each price EMA carries a sub-unit remainder, so the half-life holds at every price. |
+| P154-IF-01 | Medium | `anchor build` could not build the IDL: two u128 `#[constant]` literals overflowed i32. | Fixed (`5832c865`): `_u128` suffixes. |
+| P154-AMM-04 | Low | The one-atom first-deposit rule let a dust seed sit 48.7% below the launch price. | Fixed (`45ec13e4`): the seeded price must also be within 10 bps of the launch price. |
+| P154-LEND-01 | Low | The flash debit multiplied price by the discount factor, overflowing above a collateral price of about 3.4e16. | Fixed (`56f65a04`): nested ceilings, no price product. |
+| P154-LEND-02 | Low | The quote risk price was the reciprocal of the floored base spot, high by up to 0.6% at 1.5e-16. | Fixed (`56f65a04`): both spots are floored from the same reserves. |
+| P154-AMM-03, P154-HLP-01, P154-LEND-03 | Low / Info | Extra software u128 divisions on swaps above a price of about 18, hLP quotes and leverage entry. | Fixed (`56f65a04`); LiteSVM measures swaps and a leverage opening at a price of 150 and on an 18/6-decimal market (`23666232`). |
+| P154-IF-02 | Low | `calculateLeverageCloseoutPrice` overflowed its intermediate on wide decimal gaps. | Fixed (`702c6898`): exact bigint, only the price bounded to u128. |
+| P154-IF-03 | Low | `firstDepositQuoteAmount` returned the reserve credit but was documented as the deposit amount. | Fixed (`702c6898`): renamed `firstDepositQuoteCredit`; `firstDepositQuoteDeposit` adds the transfer fee. |
+| P154-IF-04 | Low | Delegate order accounts change layout with no version gate; an old order decodes into wrong values. | Operational, devnet only: cancel open delegate orders before the devnet upgrade. Mainnet deploys a new program. |
+| P154-IF-05 | Info | Doc nits. | Fixed (`702c6898`). |
+
+The LiteSVM run of `5832c865` also hit a 4 KiB stack-frame overflow in the
+leverage delegate's `settle_hlp_order_yield`, from a whole-market reload after
+its CPIs. Fixed (`b0a0128e`): it reads both sides' cash from the account bytes.
+
+### Nemesis re-audit of the #154 fixes (2026-12-13)
+
+Two area runs of the full skill (AMM and price core; lending, leverage, hLP,
+delegate and SDK) on `2296bf71`, with #153, #155 and #156 merged in, checked
+every first-audit fix and the merges at 1e18. No Critical, High or Medium
+issue. Every first-audit finding is closed; P154-AMM-04 was closed only for
+bootstrapped markets, and R154-AMM-02 closes it for guided ones.
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| R154-LEND-01 | Low | The nested flash debit still overflowed an intermediate where the debit fits, on mints 16 or more decimals apart about 1,900 times outside the launch range: a solvent eligible position had no flash route. | Fixed (`91fc62ed`): the exact one-ceiling formula wherever its product fits, nested ceilings only beyond it. |
+| R154-AMM-01 | Low | Once a band is narrower than one 1e-18 unit, `point_at_price_e18` compared the price with floored boundary prices and picked an outer region, so the EMA reference curve started up to 1.24% above its mark (100 to 25,000 times below the launch floor). | Fixed (`91fc62ed`): regions are picked by exact wide comparison of price and reserves. |
+| R154-AMM-02 | Low | A guided first deposit had no bound against the oracle: its quote rounds up to a whole atom, so a dust deposit seeded the center and launch reference 9.98e7 times the oracle price, with launch-fee progress counted. Only the initial-liquidity authority can deposit first. | Fixed: the seeded price must lie within 1% of the oracle price (user decision, 2026-12-13). |
+| R154-AMM-03 | Info | The 10 bps bound needs a first deposit of about 1,000 quote atoms, so a bootstrapped market whose whole base supply buys less can never be seeded. | Documented in `programs/dusk/README.md`; the creator recreates the market, no funds at risk. |
+| R154-INFO-01 | Info | Concentrated hLP quotes above a price of about 340 run about twice the software u128 divisions; no CI compute scenario covers it. | Accepted; worst-case CI compute keeps 23% headroom. |
+| R154-INFO-02 | Info | #153's two EMA-curve sales add about 16 software divisions to an 18/6-decimal leverage opening. | Accepted; measured in CI. |
+| R154-INFO-03 | Info | Stale comment in `flash_collateral_debit_at_price`. | Fixed with R154-LEND-01. |
+| R154-INFO-04 | Info | The borrow preview's liquidation price (`lending/preview.rs`) multiplies the normalized debt by 10,000 and fails above 3.4e34, on the same wide decimal gaps. | Accepted: preview only, no state or check reads it. |
+
+A targeted run of the full skill on the three fixes (`91fc62ed`, `20d627a0`;
+four passes) found no Critical, High, Medium or Low issue. Each fix matched an
+exact reference: 493,848 flash debits, never below the exact ceiling and
+quoted wherever the debit fits; 7.05 million sub-unit curve placements;
+187,103 guided first deposits against the exact 1% rule. It also measured
+R154-AMM-01's old error at up to about 100% at amplification 2,000 with 1 bp
+bands, not 1.24%; the fix closes that too.
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| R154FIX-INFO-01 | Info | A guided market cannot be seeded while `u64::MAX` base atoms cost under about one quote atom at the oracle price (18/6 below 5.4e-8, 9/0 below 5.4e-11). | Documented in `programs/dusk/README.md`: the deposit reverts, no funds are at risk, and the market seeds once the price rises. |
+| R154FIX-INFO-02 | Info | The exact flash debit runs more software divisions than the nested form on 18-decimal markets and on debts above about 34,000 tokens at a 12-decimal scale; results are identical. | Accepted: a few thousand CU at most, and liquidation instructions keep over 80% headroom. |
+
 ## Nemesis skill run on the one-quote closeout (#156, 2026-12-13)
 
 #156 quotes the leverage closeout once, at the admitted depth, instead of a

@@ -109,7 +109,7 @@ pub(crate) fn rescale_amount(amount: u128, from: u8, to: u8, round_up: bool) -> 
     }
 }
 
-pub(crate) fn observed_or_current_u64(cached_observation: u64, current_observation: u64) -> u64 {
+pub(crate) fn observed_or_current(cached_observation: u128, current_observation: u128) -> u128 {
     if cached_observation == 0 {
         current_observation
     } else {

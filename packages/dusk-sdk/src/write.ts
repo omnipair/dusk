@@ -31,6 +31,7 @@ import {
 import { assertLpTokenMetadata, type LpTokenMetadataInput } from "./lp-naming.js";
 import { marketParamsHash, type MarketLaunchConfig } from "./market-bootstrap.js";
 import { assertCurrentMarketLayout } from "./market-layout.js";
+import { assertSupportedLaunchPrice } from "./amounts.js";
 import type { Market } from "./type-aliases.js";
 import {
   deriveBorrowPositionAddress,
@@ -55,6 +56,7 @@ import {
 } from "./constants.js";
 import {
   integerBN,
+  integerU128BN,
   type IntegerLike,
 } from "./parameters.js";
 import {
@@ -145,8 +147,9 @@ export interface ReferredOpenLeverageParams {
   /** Leverage multiplier in basis points; 20000 is two times. */
   multiplierBps: RawAmount;
   minCollateralOut: RawAmount;
-  /** Zero, the default, means no limit price. */
-  limitPriceNad?: RawAmount;
+  /** All-in average execution limit, quote per base at `PRICE_SCALE`. Zero,
+   * the default, means no limit price. */
+  limitPriceE18?: RawAmount;
   /** Open on behalf of another owner; defaults to the signing owner. */
   positionOwner?: AddressLike | null;
 }
@@ -656,9 +659,9 @@ export class DuskWrite {
         ),
         referrer: null,
         positionOwner: null,
-        limitPriceNad: integerBN(
-          params.limitPriceNad ?? 0,
-          "limitPriceNad"
+        limitPriceE18: integerU128BN(
+          params.limitPriceE18 ?? 0,
+          "limitPriceE18"
         ),
       };
     return this.instruction(
@@ -941,7 +944,7 @@ export class DuskWrite {
     config: MarketLaunchConfig;
     operatorInterestShareBps?: number;
     oracle?: OraclePolicyInput | null;
-    bootstrapPriceNad?: IntegerLike;
+    bootstrapPriceE18?: IntegerLike;
     launchFeeProgressOffset?: number;
   }): Promise<Uint8Array> {
     return marketParamsHash(this.program.coder, {
@@ -949,7 +952,7 @@ export class DuskWrite {
       config: anchorMarketConfig(params.config),
       operatorInterestShareBps: params.operatorInterestShareBps ?? 0,
       oracle: params.oracle == null ? null : oraclePolicy(params.oracle),
-      bootstrapPriceNad: integerBN(params.bootstrapPriceNad ?? 0, "bootstrapPriceNad"),
+      bootstrapPriceE18: params.bootstrapPriceE18 ?? 0,
       launchFeeProgressOffset: params.launchFeeProgressOffset ?? 0,
     });
   }
@@ -985,8 +988,10 @@ export class DuskWrite {
     /** Installed atomically at creation. Omit or pass null for native pricing.
      * Guided first liquidity derives its ratio from the validated current feed. */
     oracle?: OraclePolicyInput | null;
-    /** Native launch-adapter price in NAD. Guided creation requires zero. */
-    bootstrapPriceNad?: IntegerLike;
+    /** Native launch-adapter price, quote per base at `PRICE_SCALE`, from
+     * `MIN_LAUNCH_PRICE_E18` to `MAX_LAUNCH_PRICE_E18`. Zero leaves the price
+     * to the first deposit; guided creation requires zero. */
+    bootstrapPriceE18?: IntegerLike;
     launchFeeProgressOffset?: number;
     lpMetadata: {
       srlp: { name: string; symbol: string; uri: string };
@@ -999,9 +1004,10 @@ export class DuskWrite {
     const baseMint = address(params.baseMint);
     const quoteMint = address(params.quoteMint);
     const oracle = params.oracle == null ? null : oraclePolicy(params.oracle);
-    const bootstrapPriceNad = integerBN(params.bootstrapPriceNad ?? 0, "bootstrapPriceNad");
-    if (oracle && oracle.lambdaBps > 0 && !bootstrapPriceNad.isZero())
-      throw new Error("Oracle-guided markets derive the initial price from the feed; omit bootstrapPriceNad");
+    const bootstrapPriceE18 = integerU128BN(params.bootstrapPriceE18 ?? 0, "bootstrapPriceE18");
+    if (oracle && oracle.lambdaBps > 0 && !bootstrapPriceE18.isZero())
+      throw new Error("Oracle-guided markets derive the initial price from the feed; omit bootstrapPriceE18");
+    if (!bootstrapPriceE18.isZero()) assertSupportedLaunchPrice(BigInt(bootstrapPriceE18.toString()), "bootstrapPriceE18");
     const config = anchorMarketConfig(params.config);
     const launchFeeProgressOffset = params.launchFeeProgressOffset ?? 0;
     const paramsHash = await this.marketParamsHashFor(params);
@@ -1017,7 +1023,7 @@ export class DuskWrite {
         config,
         oracle,
         paramsHash: [...paramsHash],
-        bootstrapPriceNad,
+        bootstrapPriceE18,
         launchFeeProgressOffset,
         srlpMetadata: params.lpMetadata.srlp,
         baseHlpMetadata: params.lpMetadata.baseHlp,
@@ -2236,8 +2242,9 @@ export interface OpenLeverageParams {
   /** Leverage multiplier in basis points; 20000 is two times. */
   multiplierBps: RawAmount;
   minCollateralOut: RawAmount;
-  /** Zero means no limit price. */
-  limitPriceNad?: RawAmount;
+  /** All-in average execution limit, quote per base at `PRICE_SCALE`. Zero
+   * means no limit price. */
+  limitPriceE18?: RawAmount;
   payer?: AddressLike;
   ownerDebtAccount?: AddressLike;
   leveragePosition?: AddressLike;
@@ -2386,7 +2393,7 @@ function openLeverageArgs(
   return {
     ...params,
     debtAsset: params.debtAsset === 0 || params.debtAsset === 1 ? params.debtAsset : marketAssetIndex(params.debtAsset),
-    limitPriceNad: params.limitPriceNad ?? 0,
+    limitPriceE18: params.limitPriceE18 ?? 0,
     positionOwner: params.positionOwner ?? null,
     referrer,
   };

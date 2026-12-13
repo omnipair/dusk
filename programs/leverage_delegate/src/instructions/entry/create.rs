@@ -55,7 +55,7 @@ impl<'info> CreateLeverageEntryOrder<'info> {
         require!(
             args.deposit_amount > 0
                 && args.min_margin_amount > 0
-                && args.limit_price_nad > 0
+                && args.limit_price_e18 > 0
                 && args.multiplier_bps > BPS_DENOMINATOR as u64
                 && args.multiplier_bps <= LEVERAGE_MAX_MULTIPLIER_BPS,
             LeverageDelegateError::InvalidOrder
@@ -186,7 +186,7 @@ impl<'info> CreateLeverageEntryOrder<'info> {
         order.min_margin_amount = args.min_margin_amount;
         order.executor_bounty = args.executor_bounty;
         order.multiplier_bps = args.multiplier_bps;
-        order.limit_price_nad = args.limit_price_nad;
+        order.limit_price_e18 = args.limit_price_e18;
         order.min_collateral_out = args.min_collateral_out;
         order.expiry_unix_timestamp = args.expiry_unix_timestamp;
         order.referrer = args.referrer;

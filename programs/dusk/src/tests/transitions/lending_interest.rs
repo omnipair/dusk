@@ -2,7 +2,7 @@ use super::*;
 
 // Market-level interest checkpoints and debt-accounting invariants.
 use crate::{
-    constants::{DEFAULT_BORROW_APR_NAD, MARKET_LAYOUT_VERSION, MS_PER_YEAR, NAD, TARGET_MS_PER_SLOT},
+    constants::{DEFAULT_BORROW_APR_NAD, MARKET_LAYOUT_VERSION, MS_PER_YEAR, NAD, PRICE_SCALE, TARGET_MS_PER_SLOT},
     state::{Debt, HlpVault, MarketConfig, MarketSide, Reserves, Risk},
 };
 use spl_token_2022::extension::transfer_fee::TransferFee;
@@ -69,7 +69,7 @@ fn test_market(base_cash: u64, quote_cash: u64) -> Market {
         protocol_interest_markup_bps: 0,
 
         parameter_revisions: [0; crate::state::PARAMETER_FAMILY_COUNT],
-        last_marginal_observation_nad: 0,
+        last_marginal_observation_e18: 0,
         curve_revision: 0,
         risk_revision: 0,
         last_update_slot: 0,
@@ -411,9 +411,9 @@ fn long_idle_uncapped_interest_saturates_without_corrupting_shared_debt() {
     market.quote_hlp_vault.debt_principal = 200 * scale;
     market.quote_hlp_vault.base_hlp_live_reserve = 200 * scale;
     market.config.irm.half_life_ms = crate::constants::MS_PER_DAY / 2;
-    market.amm.launch_reference_price_nad = NAD;
-    market.amm.price_ema_nad = NAD;
-    market.risk.base_price_ema_nad = NAD;
+    market.amm.launch_reference_price_e18 = PRICE_SCALE;
+    market.amm.price_ema_e18 = PRICE_SCALE;
+    market.risk.base_price_ema_e18 = PRICE_SCALE;
     let curve = market.curve_reserve(MarketAsset::Base).unwrap();
     let slot = slots_for_ms(60 * crate::constants::MS_PER_DAY);
     market.accrue_interest_to_slot(slot).unwrap();
@@ -447,9 +447,9 @@ fn numeric_limit_market() -> Market {
     market.config.irm.half_life_ms = crate::constants::MS_PER_DAY / 2;
     market.base_side.shares.srlp_supply = 1_000_000_000_000;
     market.quote_side.shares.srlp_supply = 1_000_000_000_000;
-    market.amm.launch_reference_price_nad = NAD;
-    market.amm.price_ema_nad = NAD;
-    market.risk.base_price_ema_nad = NAD;
+    market.amm.launch_reference_price_e18 = PRICE_SCALE;
+    market.amm.price_ema_e18 = PRICE_SCALE;
+    market.risk.base_price_ema_e18 = PRICE_SCALE;
     market.prepare_amm_for_swap(0).unwrap();
     market.refresh_risk().unwrap();
     market

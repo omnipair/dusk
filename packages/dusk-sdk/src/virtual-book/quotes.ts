@@ -20,7 +20,7 @@ import {
   TOKEN_PROGRAM_ID,
   unpackMint,
 } from "@solana/spl-token";
-import { deriveFutarchyAuthorityAddress, deriveMarketAddress, MARKET_LAYOUT_VERSION } from "../constants.js";
+import { deriveFutarchyAuthorityAddress, deriveMarketAddress, MARKET_LAYOUT_VERSION, PRICE_SCALE } from "../constants.js";
 import { decodePreviewSwapReturnData, type SwapPreview } from "../preview.js";
 import type { Market } from "../type-aliases.js";
 import type { Dusk } from "../types_v2.js";
@@ -44,6 +44,7 @@ export type DuskVirtualBookQuotes = DuskVirtualBookSnapshot & {
 const CLOCK_OWNER = "Sysvar1111111111111111111111111111111111111";
 const BATCH_SIZE = 4;
 const U64_MAX = (1n << 64n) - 1n;
+const U128_MAX = (1n << 128n) - 1n;
 const NAD = 1_000_000_000n;
 /** Matches the stream clients' first-to-last quote slot limit. */
 const MAX_CLOCK_SPREAD_SLOTS = 8;
@@ -53,6 +54,12 @@ const raw = (value: { toString(): string }) => {
   const amount = BigInt(value.toString());
   if (amount < 0n || amount > U64_MAX) throw new Error("Invalid depth amount");
   return amount;
+};
+/** Prices are u128 at `PRICE_SCALE`. */
+const price = (value: { toString(): string }) => {
+  const scaled = BigInt(value.toString());
+  if (scaled < 0n || scaled > U128_MAX) throw new Error("Invalid depth price");
+  return scaled;
 };
 const canonicalBytes = (data: string[]) => {
   if (
@@ -151,7 +158,7 @@ export function decodeDuskVirtualBookBatch(
       Object.keys(preview.assetIn).join() !== (fromBase ? "base" : "quote") ||
       Object.keys(preview.assetOut).join() !== (fromBase ? "quote" : "base") ||
       raw(preview.exactAssetIn) !== request.amount ||
-      raw(preview.startPriceNad) === 0n ||
+      price(preview.startPriceE18) === 0n ||
       raw(preview.totalFeeRateNad) > 1_000_000_000n ||
       raw(preview.divergenceFeeRateNad) + raw(preview.volatilityFeeRateNad) >
         raw(preview.totalFeeRateNad)
@@ -337,13 +344,13 @@ export function combineVirtualBookBatches(
       throw new Error("Market depth changed during native previews");
   }
   const allQuotes = results.flatMap((result) => result.quotes);
-  const start = allQuotes[0]?.preview.startPriceNad.toString();
-  const center = allQuotes[0]?.preview.centerPriceNad.toString();
+  const start = allQuotes[0]?.preview.startPriceE18.toString();
+  const center = allQuotes[0]?.preview.centerPriceE18.toString();
   const bounds = (values: bigint[]) => [
     values.reduce((a, b) => (a < b ? a : b), values[0] ?? 0n),
     values.reduce((a, b) => (a > b ? a : b), 0n),
   ];
-  const [lowStart, highStart] = bounds(allQuotes.map((quote) => raw(quote.preview.startPriceNad)));
+  const [lowStart, highStart] = bounds(allQuotes.map((quote) => price(quote.preview.startPriceE18)));
   const [lowVolatility, highVolatility] = bounds(
     allQuotes.map((quote) => raw(quote.preview.decayedVolatilityNad))
   );
@@ -354,22 +361,14 @@ export function combineVirtualBookBatches(
   // the elapsed slots. The volatility surcharge rate scales at most linearly
   // with decayed volatility. Both stay within one part per million.
   if (
-    allQuotes.some((quote) => quote.preview.centerPriceNad.toString() !== center) ||
+    allQuotes.some((quote) => quote.preview.centerPriceE18.toString() !== center) ||
     (highStart - lowStart) * NAD > MAX_CLOCK_DRIFT_NAD * lowStart ||
     volatilityRate * (highVolatility - lowVolatility) > MAX_CLOCK_DRIFT_NAD * highVolatility
   )
     throw new Error("Market depth price changed during native previews");
-  // The program reports the start price in whole nad. Below a million nad that
-  // rounding exceeds one part per million: a market at 1.94 nad starts at 1.
-  // There the mid sampled from the reserves, when it agrees with the native
-  // start price to within that rounding, is the precise one.
-  const native = start === undefined ? undefined : Number(start);
-  const mid =
-    native === undefined
-      ? emptyMid
-      : native < 1_000_000 && Math.abs(emptyMid * 1e9 - native) <= 1
-        ? emptyMid
-        : native / 1e9;
+  // The native start price has eighteen decimals: at the lowest launch price,
+  // 1e-12, it still resolves one part per million.
+  const mid = start === undefined ? emptyMid : Number(start) / Number(PRICE_SCALE);
   return {
     ...snapshot,
     account: first?.market ?? snapshot.account,

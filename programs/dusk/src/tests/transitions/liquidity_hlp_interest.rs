@@ -38,10 +38,10 @@ fn h_lp_entry_accepts_full_value_public_interest_in_both_assets_and_curves() {
                     ..AmmConfig::default()
                 };
                 *market.amm = AmmState::default();
-                market.risk.base_price_ema_nad = NAD;
-                market.risk.quote_price_ema_nad = NAD;
-                market.risk.directional_base_price_ema_nad = NAD;
-                market.risk.directional_quote_price_ema_nad = NAD;
+                market.risk.base_price_ema_e18 = PRICE_SCALE;
+                market.risk.quote_price_ema_e18 = PRICE_SCALE;
+                market.risk.directional_base_price_ema_e18 = PRICE_SCALE;
+                market.risk.directional_quote_price_ema_e18 = PRICE_SCALE;
                 market.prepare_amm_for_swap(1).unwrap();
                 market.assert_market_invariants().unwrap();
                 let before = market.clone();
@@ -109,10 +109,10 @@ fn full_value_hlp_swap_rehedges_without_losing_unpaid_interest() {
                         center_ema_half_life_ms: crate::constants::MIN_HALF_LIFE_MS,
                         ..AmmConfig::default()
                     };
-                    market.risk.base_price_ema_nad = NAD;
-                    market.risk.quote_price_ema_nad = NAD;
-                    market.risk.directional_base_price_ema_nad = NAD;
-                    market.risk.directional_quote_price_ema_nad = NAD;
+                    market.risk.base_price_ema_e18 = PRICE_SCALE;
+                    market.risk.quote_price_ema_e18 = PRICE_SCALE;
+                    market.risk.directional_base_price_ema_e18 = PRICE_SCALE;
+                    market.risk.directional_quote_price_ema_e18 = PRICE_SCALE;
                     *market.amm = AmmState::default();
                     market.prepare_amm_for_swap(1).unwrap();
                     let start = market.integrated_curve_state_nad().unwrap();
@@ -149,9 +149,9 @@ fn full_value_hlp_swap_rehedges_without_losing_unpaid_interest() {
                         )
                         .unwrap();
                     market.assert_market_invariants().unwrap();
-                    let reconstructed_price = market.current_concentrated_spot_price_nad().unwrap().unwrap();
-                    assert!(reconstructed_price.abs_diff(amm_quote.reserve_end_price_nad) <= 10,
-                        "quoted endpoint differs from settled price: amp={amplification} interest={interest_asset:?} in={asset_in:?} fee={fee_bps} compound={compounding_bps}: quote={}, settled={reconstructed_price}", amm_quote.reserve_end_price_nad);
+                    let reconstructed_price = market.current_concentrated_spot_price_e18().unwrap().unwrap();
+                    assert!(reconstructed_price.abs_diff(amm_quote.reserve_end_price_e18) <= 10 * u128::from(NAD),
+                        "quoted endpoint differs from settled price: amp={amplification} interest={interest_asset:?} in={asset_in:?} fee={fee_bps} compound={compounding_bps}: quote={}, settled={reconstructed_price}", amm_quote.reserve_end_price_e18);
                     for (side, before) in [(MarketAsset::Base, before_cash.0), (MarketAsset::Quote, before_cash.1)] {
                         let trader_flow = if side == asset_in {
                             i128::from(amm_quote.fee.amount_in_for_quote)
@@ -184,9 +184,9 @@ fn full_value_hlp_swap_rehedges_without_losing_unpaid_interest() {
                         let fee_value_nad = if target.code() == amm_quote.fee.fee_asset {
                             fee_share_nad
                         } else if target == MarketAsset::Base {
-                            fee_share_nad * u128::from(NAD) / u128::from(amm_quote.end_price_nad)
+                            Price::amount_for(fee_share_nad, amm_quote.end_price_e18, Rounding::Down).unwrap()
                         } else {
-                            fee_share_nad * u128::from(amm_quote.end_price_nad) / u128::from(NAD)
+                            Price::value_at(fee_share_nad, amm_quote.end_price_e18, Rounding::Down).unwrap()
                         };
                         let expected_nav = starting_nav + fee_value_nad;
                         let vault = match target {
@@ -264,10 +264,10 @@ fn public_repayment_and_writeoff_update_both_hlp_values_once() {
                     center_ema_half_life_ms: crate::constants::MIN_HALF_LIFE_MS,
                     ..AmmConfig::default()
                 };
-                market.risk.base_price_ema_nad = NAD;
-                market.risk.quote_price_ema_nad = NAD;
-                market.risk.directional_base_price_ema_nad = NAD;
-                market.risk.directional_quote_price_ema_nad = NAD;
+                market.risk.base_price_ema_e18 = PRICE_SCALE;
+                market.risk.quote_price_ema_e18 = PRICE_SCALE;
+                market.risk.directional_base_price_ema_e18 = PRICE_SCALE;
+                market.risk.directional_quote_price_ema_e18 = PRICE_SCALE;
                 *market.amm = AmmState::default();
                 market.prepare_amm_for_swap(1).unwrap();
                 let before = market.clone();
@@ -389,9 +389,9 @@ fn full_value_recovery_bonus_reports_the_settled_price() {
         ).unwrap();
         prepared.apply(&mut market, SwapCashPolicy::Spot, credit, 1, 0, ProtocolAuctionSplit::default(), None).unwrap();
         market.assert_market_invariants().unwrap();
-        let price = market.current_concentrated_spot_price_nad().unwrap().unwrap();
-        assert!(price.abs_diff(quote.reserve_end_price_nad) <= 10, "{target:?}: {price} vs {}", quote.reserve_end_price_nad);
-        assert!(price.abs_diff(market.risk.cached_spot_base_price_nad) <= 10);
+        let price = market.current_concentrated_spot_price_e18().unwrap().unwrap();
+        assert!(price.abs_diff(quote.reserve_end_price_e18) <= 10 * u128::from(NAD), "{target:?}: {price} vs {}", quote.reserve_end_price_e18);
+        assert!(price.abs_diff(market.risk.cached_spot_base_price_e18) <= 10 * u128::from(NAD));
     }
 }
 
@@ -434,10 +434,10 @@ fn accrued_interest_rehedging_does_not_pay_a_same_slot_round_trip() {
                     ..AmmConfig::default()
                 };
                 *market.amm = AmmState::default();
-                market.risk.base_price_ema_nad = NAD;
-                market.risk.quote_price_ema_nad = NAD;
-                market.risk.directional_base_price_ema_nad = NAD;
-                market.risk.directional_quote_price_ema_nad = NAD;
+                market.risk.base_price_ema_e18 = PRICE_SCALE;
+                market.risk.quote_price_ema_e18 = PRICE_SCALE;
+                market.risk.directional_base_price_ema_e18 = PRICE_SCALE;
+                market.risk.directional_quote_price_ema_e18 = PRICE_SCALE;
                 market.prepare_amm_for_swap(1).unwrap();
                 let initial = initial * UNIT;
                 for cycle in 0..3 {
@@ -676,7 +676,7 @@ fn frozen_hlp_new_interest_is_held_for_creditors_without_creating_unminted_srlp(
                     market.quote_hlp_vault
                 };
                 let supply_before = market.base_side.shares.srlp_supply;
-                let price_before = market.current_concentrated_spot_price_nad().unwrap();
+                let price_before = market.current_concentrated_spot_price_e18().unwrap();
                 let cash = |m: &Market| [m.base_side.reserves.cash_reserve, m.quote_side.reserves.cash_reserve];
                 let cash_before = cash(&market);
                 // Public interest accrues on a borrow the reserve already
@@ -720,7 +720,7 @@ fn frozen_hlp_new_interest_is_held_for_creditors_without_creating_unminted_srlp(
                 assert_eq!(frozen_after.debt_principal, frozen_before.debt_principal);
                 assert_eq!(market.base_side.shares.srlp_supply, supply_before);
                 assert_eq!(cash(&market), cash_before);
-                assert_eq!(market.current_concentrated_spot_price_nad().unwrap(), price_before);
+                assert_eq!(market.current_concentrated_spot_price_e18().unwrap(), price_before);
                 market.assert_market_invariants().unwrap();
             }
         }
@@ -891,7 +891,7 @@ fn frozen_hlp_reconstruction_cannot_fund_repeated_round_trips() {
             irm: IrmConfig::default(), ..MarketConfig::default()
          };
          let mut market = Market::current_layout();
-         market.initialize(Pubkey::new_unique(), Box::new(side(base_decimals)), Box::new(side(quote_decimals)), config, Pubkey::new_unique(), Pubkey::new_unique(), [0;32], Pubkey::new_unique(), 60 * NAD, 0, 2_500, 255).unwrap();
+         market.initialize(Pubkey::new_unique(), Box::new(side(base_decimals)), Box::new(side(quote_decimals)), config, Pubkey::new_unique(), Pubkey::new_unique(), [0;32], Pubkey::new_unique(), 60 * PRICE_SCALE, 0, 2_500, 255).unwrap();
          // Configuration admits a concentrated curve only with the minimum
          // base fee. Remove it after initialization so fee income cannot mask
          // a round trip funded by frozen-hLP reconstruction.
@@ -983,7 +983,7 @@ fn recovery_bonus_is_priced_at_the_executable_mark() {
         market.prepare_amm_for_swap(1).unwrap();
         // The deficit set-up leaves the ordinary point where the reserve ratio
         // and the concentrated curve's marginal price disagree.
-        let spot = market.current_concentrated_spot_price_nad().unwrap().unwrap();
+        let spot = market.current_concentrated_spot_price_e18().unwrap().unwrap();
         let prepared = SwapRequest {
             current_slot: 1,
             current_unix_timestamp: 0,
@@ -997,8 +997,8 @@ fn recovery_bonus_is_priced_at_the_executable_mark() {
         assert!(recovery.bonus_output > 0, "{target:?}: the vault must be under-funded");
         // The matched input valued at the executable mark, then d/(1-d).
         let fair = match target {
-            MarketAsset::Base => u128::from(recovery.matched_input) * u128::from(NAD) / u128::from(spot),
-            MarketAsset::Quote => u128::from(recovery.matched_input) * u128::from(spot) / u128::from(NAD),
+            MarketAsset::Base => Price::amount_for(u128::from(recovery.matched_input), spot, Rounding::Down).unwrap(),
+            MarketAsset::Quote => Price::value_at(u128::from(recovery.matched_input), spot, Rounding::Down).unwrap(),
         };
         let bound = fair * u128::from(recovery.discount_bps)
             / (u128::from(BPS_DENOMINATOR) - u128::from(recovery.discount_bps));

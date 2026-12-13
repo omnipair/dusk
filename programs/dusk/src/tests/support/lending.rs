@@ -9,8 +9,8 @@ impl Market {
         let collateral_nad = self
             .normalize_amount(collateral as u128, self.side(collateral_asset).asset_decimals)
             .unwrap();
-        let price_nad = self.pessimistic_collateral_price_nad(collateral_asset, &self.risk, false) as u128;
-        let value_nad = mul_div_u128(collateral_nad, price_nad, NAD as u128).unwrap();
+        let price_e18 = self.pessimistic_collateral_price_e18(collateral_asset, &self.risk, false);
+        let value_nad = crate::math::Price::value_at(collateral_nad, price_e18, crate::math::Rounding::Down).unwrap();
         match debt_asset {
             MarketAsset::Base => {
                 self.debt.global_health_quote_contribution_for_base_debt = collateral;

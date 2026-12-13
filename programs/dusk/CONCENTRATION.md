@@ -41,6 +41,33 @@ Exact-input and exact-output quotes are conservative integer formulas. A swap
 crosses no more than four precomputed boundaries, so it executes at most five
 closed-form segments.
 
+### Square-root price coordinate
+
+The band bounds are cached as square roots of prices (quote per base at the
+market amount scale) at 1e18: `s = isqrt(price_e18 * 1e18)`, that is
+`sqrt(price) * 1e18` floored (`Price::sqrt`, `*_sqrt_price_e18`). A layer of
+liquidity `L` holds `L * 1e18 / s` base and `L * s / 1e18` quote at `s`. Even
+the lowest representable price, one unit (1e-18), has a coordinate of 1e9, so
+the bounds of a one-basis-point band stay about 5e4 units apart and every
+shape builds at every price a market can reach. A coordinate floored at 1e9
+was only 1,000 at the 1e-12 launch floor: narrow bands rounded onto each
+other, and the live curve, the controller's candidate curve and emergency
+settlement's EMA reference curve could not be built, which locked swaps and
+srLP exits (Nemesis P154-AMM-01, P154-LEND-04).
+
+Above a real price of about 340, `price_e18 * 1e18` exceeds a `u128`; the
+root is then `isqrt(price_e18) * 1e9` plus a correction found with one native
+division. A coordinate above `u64` (the same prices) makes each
+`L * 1e18 / s` conversion a software `u128` division: a concentrated swap at
+a price of 1e5 runs about 20 more of them than with a 1e9 coordinate. Below
+that price every conversion stays on native divisions, and deep curves run
+fewer software divisions than before. The single-band reconstruction
+quadratic carries the coordinate scale squared, so on deep curves its
+discriminant can need more than 512 bits. The root is then estimated from the
+three coefficients scaled down together, which keeps the root, and confirmed
+on the exact polynomial, so reconstruction reaches the depths it did with a
+1e9 coordinate.
+
 ## Swap ordering
 
 1. Advance any previously deferred, protected center target.

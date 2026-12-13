@@ -2873,30 +2873,32 @@
             "type": "i128"
           },
           {
-            "name": "center_price_nad",
-            "type": "u64"
+            "name": "center_price_e18",
+            "type": "u128"
           },
           {
-            "name": "price_ema_nad",
-            "type": "u64"
+            "name": "price_ema_e18",
+            "type": "u128"
           },
           {
-            "name": "price_ema_fraction_e18",
+            "name": "price_ema_remainder_nad",
             "docs": [
-              "Signed e18 remainder relative to the rounded AMM price EMA."
+              "Signed remainder of `price_ema_e18`, which is the nearest whole unit,",
+              "in billionths of a unit within [-NAD/2, NAD/2): the EMA is",
+              "`price_ema_e18 + price_ema_remainder_nad / NAD`."
             ],
             "type": "i32"
           },
           {
-            "name": "last_trade_price_nad",
+            "name": "last_trade_price_e18",
             "docs": [
               "Price printed by the last executed trade: the input to the AMM price EMA.",
               "It is historical by design; controller commits, ramp steps, loss rebases",
               "and bucket releases change the curve without a trade and leave it as is.",
               "Readers that need the current executable mark use the curve spot",
-              "(`PreviewSide::spot_price_nad`), not this field."
+              "(`PreviewSide::spot_price_e18`), not this field."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "last_observation_slot",
@@ -2907,12 +2909,12 @@
             "type": "u64"
           },
           {
-            "name": "launch_reference_price_nad",
+            "name": "launch_reference_price_e18",
             "docs": [
               "Immutable launch price reference bound by the first fully-backed",
               "liquidity seed. Zero is allowed only before that seed."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "launch_fee_progress_offset",
@@ -3202,14 +3204,6 @@
             "type": "i64"
           },
           {
-            "name": "auction_start_price_nad",
-            "type": "u64"
-          },
-          {
-            "name": "auction_floor_price_nad",
-            "type": "u64"
-          },
-          {
             "name": "bump",
             "type": "u8"
           }
@@ -3294,19 +3288,25 @@
             "type": "u128"
           },
           {
-            "name": "core_lower_sqrt_price_nad",
+            "name": "core_lower_sqrt_price_e18",
+            "docs": [
+              "Band bounds on the curve's square-root price coordinate,",
+              "`sqrt(price) * 1e18` floored, the price in quote per base at the",
+              "market amount scale: the core's lower and upper bound, then the",
+              "shoulder's."
+            ],
             "type": "u128"
           },
           {
-            "name": "core_upper_sqrt_price_nad",
+            "name": "core_upper_sqrt_price_e18",
             "type": "u128"
           },
           {
-            "name": "outer_lower_sqrt_price_nad",
+            "name": "outer_lower_sqrt_price_e18",
             "type": "u128"
           },
           {
-            "name": "outer_upper_sqrt_price_nad",
+            "name": "outer_upper_sqrt_price_e18",
             "type": "u128"
           }
         ]
@@ -3464,11 +3464,11 @@
             "type": "u64"
           },
           {
-            "name": "limit_price_nad",
+            "name": "limit_price_e18",
             "docs": [
-              "Conservative all-in Quote-per-Base execution limit."
+              "Conservative all-in Quote-per-Base execution limit, at Dusk's `PRICE_SCALE`."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "min_collateral_out",
@@ -3509,11 +3509,11 @@
             "type": "u8"
           },
           {
-            "name": "trigger_price_nad",
+            "name": "trigger_price_e18",
             "docs": [
-              "Symmetric EMA threshold in whole debt tokens per collateral token, scaled by NAD."
+              "Symmetric EMA threshold in whole debt tokens per collateral token, at Dusk's `PRICE_SCALE`."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "close_bps",
@@ -3792,8 +3792,8 @@
             "type": "u8"
           },
           {
-            "name": "center_price_nad",
-            "type": "u64"
+            "name": "center_price_e18",
+            "type": "u128"
           },
           {
             "name": "required_nad",
@@ -4289,9 +4289,9 @@
             "type": "u128"
           },
           {
-            "name": "cached_settlement_price_nad",
+            "name": "cached_settlement_price_e18",
             "docs": [
-              "Base quoted in quote NAD units for either target asset; zero means unset."
+              "Base price in quote at `PRICE_SCALE`, for either target asset; zero means unset."
             ],
             "type": "u128"
           },
@@ -4597,8 +4597,8 @@
             "type": "u64"
           },
           {
-            "name": "limit_price_nad",
-            "type": "u64"
+            "name": "limit_price_e18",
+            "type": "u128"
           },
           {
             "name": "min_collateral_out",
@@ -4734,11 +4734,11 @@
             "type": "u8"
           },
           {
-            "name": "trigger_price_nad",
+            "name": "trigger_price_e18",
             "docs": [
-              "Symmetric EMA threshold in whole debt tokens per collateral token, scaled by NAD."
+              "Symmetric EMA threshold in whole debt tokens per collateral token, at Dusk's `PRICE_SCALE`."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "close_bps",
@@ -4980,9 +4980,9 @@
         "Internal curve quantities, risk depths, hLP NAV/exposure, and normalized",
         "debt/collateral values use `max(MIN_AMOUNT_DECIMALS, base_side.asset_decimals,",
         "quote_side.asset_decimals)` decimal places, twelve or more, including",
-        "quantity fields with the historical `_nad` suffix. Prices, rates, and",
-        "per-share ratios always retain nine-decimal NAD scaling. The quantity scale",
-        "is immutable per market."
+        "quantity fields with the historical `_nad` suffix. Prices (`*_e18`) are",
+        "`u128` at `PRICE_SCALE`; rates and per-share ratios retain nine-decimal",
+        "NAD scaling. The quantity scale is immutable per market."
       ],
       "type": {
         "kind": "struct",
@@ -5147,11 +5147,11 @@
             }
           },
           {
-            "name": "last_marginal_observation_nad",
+            "name": "last_marginal_observation_e18",
             "docs": [
               "Latest trader-visible marginal price committed by a curve mutation."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "curve_revision",
@@ -5383,12 +5383,12 @@
         "kind": "struct",
         "fields": [
           {
-            "name": "price_nad",
-            "type": "u64"
+            "name": "price_e18",
+            "type": "u128"
           },
           {
-            "name": "confidence_nad",
-            "type": "u64"
+            "name": "confidence_e18",
+            "type": "u128"
           },
           {
             "name": "publish_time",
@@ -6120,47 +6120,48 @@
         "kind": "struct",
         "fields": [
           {
-            "name": "base_price_ema_nad",
-            "type": "u64"
+            "name": "base_price_ema_e18",
+            "type": "u128"
           },
           {
-            "name": "quote_price_ema_nad",
-            "type": "u64"
+            "name": "quote_price_ema_e18",
+            "type": "u128"
           },
           {
-            "name": "directional_base_price_ema_nad",
-            "type": "u64"
+            "name": "directional_base_price_ema_e18",
+            "type": "u128"
           },
           {
-            "name": "directional_quote_price_ema_nad",
-            "type": "u64"
+            "name": "directional_quote_price_ema_e18",
+            "type": "u128"
           },
           {
-            "name": "base_price_ema_fraction_e18",
+            "name": "base_price_ema_remainder_nad",
             "docs": [
-              "Signed e18 remainders relative to the four rounded NAD price EMAs."
+              "Signed remainders of the four price EMAs above, each the nearest whole",
+              "unit, in billionths of a unit within [-NAD/2, NAD/2)."
             ],
             "type": "i32"
           },
           {
-            "name": "quote_price_ema_fraction_e18",
+            "name": "quote_price_ema_remainder_nad",
             "type": "i32"
           },
           {
-            "name": "directional_base_price_ema_fraction_e18",
+            "name": "directional_base_price_ema_remainder_nad",
             "type": "i32"
           },
           {
-            "name": "directional_quote_price_ema_fraction_e18",
+            "name": "directional_quote_price_ema_remainder_nad",
             "type": "i32"
           },
           {
-            "name": "cached_spot_base_price_nad",
-            "type": "u64"
+            "name": "cached_spot_base_price_e18",
+            "type": "u128"
           },
           {
-            "name": "cached_spot_quote_price_nad",
-            "type": "u64"
+            "name": "cached_spot_quote_price_e18",
+            "type": "u128"
           },
           {
             "name": "observed_curve_depth_nad",
@@ -6443,11 +6444,11 @@
             "type": "u8"
           },
           {
-            "name": "trigger_price_nad",
+            "name": "trigger_price_e18",
             "docs": [
-              "Symmetric EMA threshold in whole debt tokens per collateral token, scaled by NAD."
+              "Symmetric EMA threshold in whole debt tokens per collateral token, at Dusk's `PRICE_SCALE`."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "close_bps",

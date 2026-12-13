@@ -292,7 +292,7 @@ pub(super) fn settle_with_amm<'info>(
             a.market.base_side.reserves.live_reserve,
             a.market.quote_side.reserves.live_reserve
         )?,
-        swap_quote.start_price_nad,
+        swap_quote.start_price_e18,
         &a.market
     )?);
     emit_cpi!(FlashLiquidationSettled {

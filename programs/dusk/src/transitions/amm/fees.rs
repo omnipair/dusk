@@ -5,7 +5,7 @@ use crate::{
         BPS_DENOMINATOR, MAX_PARAMETER_FEE_BPS, NAD, NATURAL_LOG_OF_TWO_NAD, TARGET_MS_PER_SLOT, TAYLOR_TERMS,
     },
     errors::ErrorCode,
-    math::{ceil_div, taylor_exp},
+    math::{mul_div_ceil_u128, taylor_exp},
 };
 
 const Q64: u128 = 1_u128 << 64;
@@ -96,7 +96,7 @@ pub(crate) fn fee_share_cap_to_marginal_rate_nad(fee_share_cap_bps: u16) -> Resu
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DynamicFeePreState {
     /// Frozen concentration center used for every pass of the quote.
-    pub center_price_nad: u64,
+    pub center_price_e18: u128,
     /// Accumulator as committed by the last successful swap.
     pub volatility_accumulator_nad: u64,
     pub volatility_last_update_slot: u64,
@@ -408,20 +408,21 @@ pub(crate) fn decay_volatility_nad(
 /// result only after all swap checks and transfers succeed.
 pub(crate) fn volatility_after_success_nad(
     decayed_accumulator_nad: u64,
-    start_price_nad: u64,
-    end_price_nad: u64,
+    start_price_e18: u128,
+    end_price_e18: u128,
     shock_cap_nad: u64,
     accumulator_cap_nad: u64,
 ) -> Result<u64> {
     require!(shock_cap_nad <= accumulator_cap_nad, ErrorCode::InvalidArgument);
-    if start_price_nad == end_price_nad {
+    if start_price_e18 == end_price_e18 {
         return Ok(decayed_accumulator_nad.min(accumulator_cap_nad));
     }
-    require!(start_price_nad > 0 && end_price_nad > 0, ErrorCode::InvalidArgument);
-    let high = start_price_nad.max(end_price_nad) as u128;
-    let low = start_price_nad.min(end_price_nad) as u128;
-    let move_nad = ceil_div(high.checked_mul(NAD as u128).ok_or(ErrorCode::MarketMathOverflow)?, low)
-        .and_then(|ratio_nad| ratio_nad.checked_sub(NAD as u128))
+    require!(start_price_e18 > 0 && end_price_e18 > 0, ErrorCode::InvalidArgument);
+    let high = start_price_e18.max(end_price_e18);
+    let low = start_price_e18.min(end_price_e18);
+    // A ratio of two prices, so NAD here is the ratio scale.
+    let move_nad = mul_div_ceil_u128(high, NAD as u128, low)?
+        .checked_sub(NAD as u128)
         .ok_or(ErrorCode::MarketMathOverflow)?;
     let capped_shock = move_nad.min(shock_cap_nad as u128) as u64;
     Ok(decayed_accumulator_nad

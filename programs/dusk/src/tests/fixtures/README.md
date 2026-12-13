@@ -22,8 +22,9 @@ using the new IDL:
   current layout counts them at `MIN_AMOUNT_DECIMALS`, so the script multiplies
   every stored curve liquidity, oracle tail, depth average, retention target,
   controller target, frozen hLP offset, hLP residual exposure and hLP NAV by
-  `10^(max(12, decimals) - max(9, decimals))`. Raw token atoms, shares, prices,
-  rates and per-share ratios are unchanged.
+  `10^(max(12, decimals) - max(9, decimals))`. Raw token atoms, shares, rates
+  and per-share ratios are unchanged; prices are restated at `PRICE_SCALE`
+  (below).
 - The SDK batch fixture re-encodes each saved swap-preview return with the same
   schema and restates its retention and ordinary-reserve quantities the same
   way.
@@ -50,12 +51,12 @@ directly from the layout-13 inputs, together with the SDK's
 so the authority fixture stays `vob-authority-layout18.bin`. The layout-18
 Market fixtures remain as the inputs of that step; no test reads them.
 
-The layout-23 fixtures initialize both forfeited hLP principal balances, both
+The layout-24 fixtures initialize both forfeited hLP principal balances, both
 forfeited srLP balances, the junior over-burn carry, the hLP public-interest
-carries, the hLP write-off recovery exemptions, all five signed price EMA
-fractions, the operator manager-nonce counter and the one-way admission depth
-to zero, and clear both hLP terminal-settled flags. The original balances and
-whole-NAD prices are preserved in the native replays and SDK batch; the
+carries, the hLP write-off recovery exemptions, the operator manager-nonce
+counter and the one-way admission depth to zero, and clear both hLP
+terminal-settled flags. The original balances are preserved in the native
+replays and SDK batch, and so is every price, restated at `PRICE_SCALE`; the
 admission depth takes its first value at the next risk refresh.
 
 On 2026-12-11 the layout-23 Market fixtures and the SDK batch fixture dropped
@@ -67,6 +68,22 @@ The layout-23 Market fixtures and the SDK batch fixture then gained the two
 hLP vaults' `fee_slot` and `fee_slot_supply` (Nemesis R4-AMM-01; 32 bytes,
 all zero). `vob-market-layout23.bin`, which only the benchmark tests read,
 was re-encoded for both changes at once.
+
+Layout 24 stores every price as a `u128` `*_e18` field at `PRICE_SCALE`
+(1e18): the AMM center, price EMA, last-trade and launch reference prices,
+the deferred controller center, the last marginal observation, the oracle
+observation's price and confidence, the four risk price EMAs, both cached
+spots and both hLP vaults' cached settlement prices. The captures stored
+these as whole-nad `*_nad` fields; the script restates each in its `*_e18`
+field times `PRICE_SCALE / 1e9`, so every price keeps its real value. The
+fourteen u64 prices widen by 8 bytes each. The five i32 price-EMA fractions
+of layout 23 are replaced by five i32 remainders, `*_price_ema_remainder_nad`
+in billionths of an e18 unit, each beside its EMA; the captures stored
+whole-nad EMAs, so every remainder is zero. The SDK batch's swap-preview returns are re-encoded the same
+way. The fixtures were renamed from `*-layout23` to `*-layout24`. The curve
+cache's four square-root bounds, renamed `*_sqrt_price_e18`, move from
+`sqrt(price) * 1e9` to `sqrt(price) * 1e18` by the same factor; every captured
+cache is a CPMM with zero bounds, so their bytes do not change.
 
 Historical reserve, debt, price and observation inputs otherwise remain
 unchanged. These are test-data conversions, not deployed-account migrations.
@@ -80,9 +97,9 @@ unchanged. These are test-data conversions, not deployed-account migrations.
 | `hlp-entry-layout19.bin` | `e59093281c392ff5466ef0e02173b4b266f4201f9175c38e8ba11cb1b7011b1c` |
 | `vob-market-layout19.bin` | `654868b6d03cb7463a9f2e16d68800ed29718aa95745e69918f80008a95f04a7` |
 | `hlp-entry-funding-layout19.bin` | `4c82944234e92dbc8b7e5eb9b1a49791543d49b90c3f7bbffb46db04d07907df` |
-| `hlp-entry-funding-layout23.bin` | `562b17d3facd885f4d5248f406bb4cee50b62c7b5fe420a7083e81103115a099` |
-| `hlp-entry-layout23.bin` | `fda7c687de971d37ad0f1accaaef9b906bb1ea09ed70039e2a85f036a48900ad` |
-| `vob-market-layout23.bin` | `8c271989cb93f2142c6439032a40f3c5f53218c8fa912bda966878e348045b63` |
+| `hlp-entry-funding-layout24.bin` | `29c670e03203d2f059e1c1dd4bbb0567eabc07dffa3f55386d668490d523742c` |
+| `hlp-entry-layout24.bin` | `40858491a729d60db0171e26c27cbbc92624447e237114d0f6efc5f9bd72ea47` |
+| `vob-market-layout24.bin` | `3bdb31bf215f27ce439f7c12f88d3cfe3c6f0dad77735de188d984cf6591dd87` |
 
 ## Indexed-funding hLP entry snapshot
 
@@ -91,6 +108,6 @@ unchanged. These are test-data conversions, not deployed-account migrations.
 519889239 after the November 2026 operator release. It includes the account
 discriminator and contains no wallet keys. The base vault is empty; the quote
 vault has nine hLP tokens and accrued funding that requires settlement. Tests
-use the derived `hlp-entry-funding-layout23.bin`, accrue that exact slot and
+use the derived `hlp-entry-funding-layout24.bin`, accrue that exact slot and
 exercise both first and repeat deposits, credited-interest ownership, share-value
 protection and the post-entry hedge.

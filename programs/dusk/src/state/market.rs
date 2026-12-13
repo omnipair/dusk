@@ -346,7 +346,7 @@ impl Default for AmmConfig {
 pub struct DeferredControllerTarget {
     /// 0 = none, 2 = center move.
     pub kind: u8,
-    pub center_price_nad: u64,
+    pub center_price_e18: u128,
     pub required_nad: u128,
     pub evaluated_base_reserve_nad: u128,
     pub evaluated_quote_reserve_nad: u128,
@@ -363,10 +363,14 @@ pub struct ConcentratedCurveCache {
     pub fade_width_bps: u16,
     pub tail_liquidity: u128,
     pub concentrated_liquidity: u128,
-    pub core_lower_sqrt_price_nad: u128,
-    pub core_upper_sqrt_price_nad: u128,
-    pub outer_lower_sqrt_price_nad: u128,
-    pub outer_upper_sqrt_price_nad: u128,
+    /// Band bounds on the curve's square-root price coordinate,
+    /// `sqrt(price) * 1e18` floored, the price in quote per base at the
+    /// market amount scale: the core's lower and upper bound, then the
+    /// shoulder's.
+    pub core_lower_sqrt_price_e18: u128,
+    pub core_upper_sqrt_price_e18: u128,
+    pub outer_lower_sqrt_price_e18: u128,
+    pub outer_upper_sqrt_price_e18: u128,
 }
 
 /// Embedded mutable state for the concentrated curve, internal signals, and
@@ -383,21 +387,23 @@ pub struct AmmState {
     /// these non-redeemable offsets keep them outside trading principal.
     pub hlp_funding_base_pricing_offset_nad: i128,
     pub hlp_funding_quote_pricing_offset_nad: i128,
-    pub center_price_nad: u64,
-    pub price_ema_nad: u64,
-    /// Signed e18 remainder relative to the rounded AMM price EMA.
-    pub price_ema_fraction_e18: i32,
+    pub center_price_e18: u128,
+    pub price_ema_e18: u128,
+    /// Signed remainder of `price_ema_e18`, which is the nearest whole unit,
+    /// in billionths of a unit within [-NAD/2, NAD/2): the EMA is
+    /// `price_ema_e18 + price_ema_remainder_nad / NAD`.
+    pub price_ema_remainder_nad: i32,
     /// Price printed by the last executed trade: the input to the AMM price EMA.
     /// It is historical by design; controller commits, ramp steps, loss rebases
     /// and bucket releases change the curve without a trade and leave it as is.
     /// Readers that need the current executable mark use the curve spot
-    /// (`PreviewSide::spot_price_nad`), not this field.
-    pub last_trade_price_nad: u64,
+    /// (`PreviewSide::spot_price_e18`), not this field.
+    pub last_trade_price_e18: u128,
     pub last_observation_slot: u64,
     pub last_adjustment_slot: u64,
     /// Immutable launch price reference bound by the first fully-backed
     /// liquidity seed. Zero is allowed only before that seed.
-    pub launch_reference_price_nad: u64,
+    pub launch_reference_price_e18: u128,
     /// Fee-schedule progress already completed by a bootstrap adapter before
     /// the market graduates into GAMM.
     pub launch_fee_progress_offset: u16,
@@ -449,13 +455,13 @@ impl Default for AmmState {
             concentrated_curve_cache: ConcentratedCurveCache::default(),
             hlp_funding_base_pricing_offset_nad: 0,
             hlp_funding_quote_pricing_offset_nad: 0,
-            center_price_nad: 0,
-            price_ema_nad: 0,
-            price_ema_fraction_e18: 0,
-            last_trade_price_nad: 0,
+            center_price_e18: 0,
+            price_ema_e18: 0,
+            price_ema_remainder_nad: 0,
+            last_trade_price_e18: 0,
             last_observation_slot: 0,
             last_adjustment_slot: 0,
-            launch_reference_price_nad: 0,
+            launch_reference_price_e18: 0,
             launch_fee_progress_offset: 0,
             volatility_accumulator_nad: 0,
             curve_depth_per_share_nad: 0,
@@ -687,8 +693,8 @@ pub struct HlpVault {
     pub unallocated_quote_swap_fee_amount: u64,
     pub unallocated_quote_interest_amount: u64,
     pub last_nav_nad: u128,
-    /// Base quoted in quote NAD units for either target asset; zero means unset.
-    pub cached_settlement_price_nad: u128,
+    /// Base price in quote at `PRICE_SCALE`, for either target asset; zero means unset.
+    pub cached_settlement_price_e18: u128,
     /// Smoothed APR of the opposite asset borrowed by this target-asset hLP.
     /// The fixed twelve-hour half-life gives Stop Rate orders stable semantics.
     pub funding_apr_ema_nad: u128,
@@ -736,9 +742,9 @@ pub struct DailyBorrowBucket {
 /// Internal curve quantities, risk depths, hLP NAV/exposure, and normalized
 /// debt/collateral values use `max(MIN_AMOUNT_DECIMALS, base_side.asset_decimals,
 /// quote_side.asset_decimals)` decimal places, twelve or more, including
-/// quantity fields with the historical `_nad` suffix. Prices, rates, and
-/// per-share ratios always retain nine-decimal NAD scaling. The quantity scale
-/// is immutable per market.
+/// quantity fields with the historical `_nad` suffix. Prices (`*_e18`) are
+/// `u128` at `PRICE_SCALE`; rates and per-share ratios retain nine-decimal
+/// NAD scaling. The quantity scale is immutable per market.
 #[account]
 #[derive(InitSpace, Default)]
 pub struct Market {
@@ -770,7 +776,7 @@ pub struct Market {
     /// daily-borrow-limit, center-controller, and tranche parameter families.
     pub parameter_revisions: [u64; crate::state::PARAMETER_FAMILY_COUNT],
     /// Latest trader-visible marginal price committed by a curve mutation.
-    pub last_marginal_observation_nad: u64,
+    pub last_marginal_observation_e18: u128,
     /// Monotone revision for executable-curve mutations.
     pub curve_revision: u64,
     /// Curve revision represented by the materialized lending-risk snapshot.
@@ -785,6 +791,17 @@ pub struct Market {
 fn reload_field<T: AnchorDeserialize>(target: &mut T, cursor: &mut &[u8]) -> Result<()> {
     *target = T::deserialize(cursor)?;
     Ok(())
+}
+
+#[inline(never)]
+fn skip_field<T: AnchorDeserialize>(cursor: &mut &[u8]) -> Result<()> {
+    T::deserialize(cursor)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn side_cash_reserve(cursor: &mut &[u8]) -> Result<u64> {
+    Ok(MarketSide::deserialize(cursor)?.reserves.cash_reserve)
 }
 
 impl Market {
@@ -817,13 +834,33 @@ impl Market {
         reload_field(&mut self.protocol_interest_markup_bps, &mut cursor)?;
 
         reload_field(&mut self.parameter_revisions, &mut cursor)?;
-        reload_field(&mut self.last_marginal_observation_nad, &mut cursor)?;
+        reload_field(&mut self.last_marginal_observation_e18, &mut cursor)?;
         reload_field(&mut self.curve_revision, &mut cursor)?;
         reload_field(&mut self.risk_revision, &mut cursor)?;
         reload_field(&mut self.last_update_slot, &mut cursor)?;
         reload_field(&mut self.reduce_only, &mut cursor)?;
         reload_field(&mut self.bump, &mut cursor)?;
         Ok(())
+    }
+
+    /// Both sides' `cash_reserve`, read from account bytes after a CPI
+    /// without decoding the whole market: only the fields that precede them
+    /// (the oracle state, version and srLP mint), then each side, each in its
+    /// own frame. A whole decode holds the market's 2 KB inline part and its
+    /// boxed fields' temporaries at once, which overflowed a 4 KiB SBF frame
+    /// in the leverage delegate; the largest value here is one 1 KB side.
+    /// The caller must bind the account owner/key.
+    #[inline(never)]
+    pub fn cash_reserves_from_account_bytes(data: &[u8]) -> Result<(u64, u64)> {
+        use anchor_lang::Discriminator;
+        require!(data.starts_with(Self::DISCRIMINATOR), ErrorCode::BrokenInvariant);
+        let mut cursor = &data[Self::DISCRIMINATOR.len()..];
+        skip_field::<super::OracleState>(&mut cursor)?;
+        skip_field::<u8>(&mut cursor)?;
+        skip_field::<Pubkey>(&mut cursor)?;
+        let base = side_cash_reserve(&mut cursor)?;
+        let quote = side_cash_reserve(&mut cursor)?;
+        Ok((base, quote))
     }
 
     pub(crate) fn validate_mint_domain(
@@ -928,17 +965,18 @@ macro_rules! generate_market_seeds {
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
 pub struct Risk {
-    pub base_price_ema_nad: u64,
-    pub quote_price_ema_nad: u64,
-    pub directional_base_price_ema_nad: u64,
-    pub directional_quote_price_ema_nad: u64,
-    /// Signed e18 remainders relative to the four rounded NAD price EMAs.
-    pub base_price_ema_fraction_e18: i32,
-    pub quote_price_ema_fraction_e18: i32,
-    pub directional_base_price_ema_fraction_e18: i32,
-    pub directional_quote_price_ema_fraction_e18: i32,
-    pub cached_spot_base_price_nad: u64,
-    pub cached_spot_quote_price_nad: u64,
+    pub base_price_ema_e18: u128,
+    pub quote_price_ema_e18: u128,
+    pub directional_base_price_ema_e18: u128,
+    pub directional_quote_price_ema_e18: u128,
+    /// Signed remainders of the four price EMAs above, each the nearest whole
+    /// unit, in billionths of a unit within [-NAD/2, NAD/2).
+    pub base_price_ema_remainder_nad: i32,
+    pub quote_price_ema_remainder_nad: i32,
+    pub directional_base_price_ema_remainder_nad: i32,
+    pub directional_quote_price_ema_remainder_nad: i32,
+    pub cached_spot_base_price_e18: u128,
+    pub cached_spot_quote_price_e18: u128,
     /// Last observed total active curve depth in market amount units (see Market).
     pub observed_curve_depth_nad: u128,
     /// EMA of total active curve depth in market amount units (see Market).

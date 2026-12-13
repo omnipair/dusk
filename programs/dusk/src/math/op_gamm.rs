@@ -5,7 +5,7 @@
 //! zero mode is dispatched by callers before constructing this context.
 mod interval;
 use crate::{
-    constants::NAD,
+    constants::{NAD, PRICE_SCALE},
     errors::ErrorCode,
     math::{mul_div_u128, sqrt_ratio_nad},
     state::ConcentratedCurveParameters,
@@ -85,7 +85,7 @@ impl TaylorCell {
 
 #[derive(Clone, Debug)]
 pub(crate) struct BoundedOracleCurve {
-    center: u64,
+    center: u128,
     parameters: ConcentratedCurveParameters,
     book_geometry: std::cell::RefCell<
         Vec<(
@@ -111,8 +111,8 @@ pub(crate) struct BoundedOracleCurve {
 impl BoundedOracleCurve {
     pub(crate) fn new(
         parameters: ConcentratedCurveParameters,
-        center: u64,
-        reference: u64,
+        center: u128,
+        reference: u128,
         lambda_bps: u16,
         cap_nad: u64,
     ) -> Result<Self> {
@@ -142,8 +142,8 @@ impl BoundedOracleCurve {
     pub(crate) fn reconfigure(
         &mut self,
         parameters: ConcentratedCurveParameters,
-        center: u64,
-        reference: u64,
+        center: u128,
+        reference: u128,
         lambda_bps: u16,
         cap_nad: u64,
     ) -> Result<()> {
@@ -153,7 +153,7 @@ impl BoundedOracleCurve {
         );
         parameters.validate(crate::state::MAX_AMM_AMPLIFICATION_NAD)?;
         let lambda = I::ratio(u128::from(lambda_bps), 10_000)?;
-        let log_reference = I::ratio(reference as u128, center as u128)?.ln()?;
+        let log_reference = I::ratio(reference, center)?.ln()?;
         let log_cap = I::ratio(cap_nad as u128, NAD as u128)?.ln()?;
         self.layers.clear();
         self.breaks.clear();
@@ -332,7 +332,7 @@ impl BoundedOracleCurve {
             point.base_reserve > 0 && point.quote_reserve > 0,
             ErrorCode::InsufficientLiquidity
         );
-        let r = I::ratio(point.quote_reserve, point.base_reserve)?.mul(I::ratio(NAD as u128, self.center as u128)?)?;
+        let r = I::ratio(point.quote_reserve, point.base_reserve)?.mul(I::ratio(PRICE_SCALE, self.center)?)?;
         if self.layers.is_empty() {
             return r.ln()?.divide_integer(2);
         }
@@ -378,7 +378,7 @@ impl BoundedOracleCurve {
         }
         let value = self
             .normalized_price(t, self.log_reference)?
-            .mul(I::ratio(self.center as u128, NAD as u128)?)?;
+            .mul(I::ratio(self.center, PRICE_SCALE)?)?;
         let mut cache = self.prices.borrow_mut();
         if cache.len() >= 16 {
             cache.clear();
@@ -387,32 +387,28 @@ impl BoundedOracleCurve {
         Ok(value)
     }
 
-    pub(crate) fn price_bounds_nad(&self, point: ConcentratedCurvePoint) -> Result<(u64, u64)> {
+    pub(crate) fn price_bounds_e18(&self, point: ConcentratedCurvePoint) -> Result<(u128, u128)> {
         let p = self.price_at_coordinate(self.coordinate(point)?)?;
         require!(p.lo > 0, ErrorCode::InvalidSettlementPrice);
-        let lo = mul_div_u128(p.lo as u128, NAD as u128, ONE as u128)?;
-        let hi = crate::math::mul_div_ceil_u128(p.hi as u128, NAD as u128, ONE as u128)?;
-        Ok((
-            u64::try_from(lo).map_err(|_| ErrorCode::MarketMathOverflow)?,
-            u64::try_from(hi).map_err(|_| ErrorCode::MarketMathOverflow)?,
-        ))
+        let lo = mul_div_u128(p.lo as u128, PRICE_SCALE, ONE as u128)?;
+        let hi = crate::math::mul_div_ceil_u128(p.hi as u128, PRICE_SCALE, ONE as u128)?;
+        Ok((lo, hi))
     }
 
-    pub(crate) fn spot_price_nad(&self, point: ConcentratedCurvePoint) -> Result<u64> {
-        let (lower, upper) = self.price_bounds_nad(point)?;
+    pub(crate) fn spot_price_e18(&self, point: ConcentratedCurvePoint) -> Result<u128> {
+        let (lower, upper) = self.price_bounds_e18(point)?;
         Ok(lower + (upper - lower) / 2)
     }
 
     /// Historical reference is used only for volatility attribution. The
     /// authenticated curve and every executable quote retain their bound source.
-    pub(crate) fn historical_mark_nad(&self, point: ConcentratedCurvePoint, reference: u64) -> Result<u64> {
-        let log = I::ratio(reference as u128, self.center as u128)?.ln()?;
+    pub(crate) fn historical_mark_nad(&self, point: ConcentratedCurvePoint, reference: u128) -> Result<u128> {
+        let log = I::ratio(reference, self.center)?.ln()?;
         let price = self
             .normalized_price(self.coordinate(point)?, log)?
-            .mul(I::ratio(self.center as u128, NAD as u128)?)?;
+            .mul(I::ratio(self.center, PRICE_SCALE)?)?;
         let middle = price.lo + (price.hi - price.lo) / 2;
-        u64::try_from(mul_div_u128(middle as u128, NAD as u128, ONE as u128)?)
-            .map_err(|_| ErrorCode::MarketMathOverflow.into())
+        mul_div_u128(middle as u128, PRICE_SCALE, ONE as u128)
     }
 
     fn exponent(&self, region: i128) -> Result<(I, I)> {
@@ -805,10 +801,7 @@ impl BoundedOracleCurve {
         let mut accepted = None;
         let start_t = self.coordinate(start)?;
         let price = self.price_at_coordinate(start_t)?;
-        let native_price = start_t
-            .scale(2)?
-            .exp()?
-            .mul(I::ratio(self.center as u128, NAD as u128)?)?;
+        let native_price = start_t.scale(2)?.exp()?.mul(I::ratio(self.center, PRICE_SCALE)?)?;
         let factor = price.div(native_price)?;
         let factor = if base_to_quote { factor } else { I::UNIT.div(factor)? };
         let adjusted = mul_div_u128(input, factor.lo.max(0) as u128, ONE as u128)?.max(1);

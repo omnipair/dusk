@@ -1,7 +1,8 @@
 use super::*;
+use crate::constants::PRICE_SCALE;
 
-fn price(integer: u64) -> u64 {
-    integer * NAD
+fn price(integer: u64) -> u128 {
+    u128::from(integer) * PRICE_SCALE
 }
 
 const DIVERGENCE_CAP_BPS: u16 = 2_000;
@@ -19,19 +20,25 @@ fn default_config() -> DynamicFeeConfig {
     }
 }
 
-fn pre(center: u64, volatility: u64, slot: u64) -> DynamicFeePreState {
+fn pre(center_price_e18: u128, volatility: u64, slot: u64) -> DynamicFeePreState {
     DynamicFeePreState {
-        center_price_nad: center,
+        center_price_e18,
         volatility_accumulator_nad: volatility,
         volatility_last_update_slot: slot,
     }
 }
 
-fn path(amount: u64, start: u64, end: u64, slot: u64, divergence_surcharge_amount: u64) -> DynamicFeePath {
+fn path(
+    amount: u64,
+    start_price_e18: u128,
+    end_price_e18: u128,
+    slot: u64,
+    divergence_surcharge_amount: u64,
+) -> DynamicFeePath {
     DynamicFeePath {
         amount_in: amount,
-        start_price_nad: start,
-        end_price_nad: end,
+        start_price_e18,
+        end_price_e18,
         current_slot: slot,
         divergence_surcharge_amount,
     }
@@ -40,11 +47,11 @@ fn path(amount: u64, start: u64, end: u64, slot: u64, divergence_surcharge_amoun
 #[test]
 fn symmetric_distance_is_direction_independent() {
     assert_eq!(
-        symmetric_ratio_distance_nad(price(200), price(100)).unwrap(),
+        symmetric_ratio_distance_nad(200, 100).unwrap(),
         NAD as u128
     );
     assert_eq!(
-        symmetric_ratio_distance_nad(price(100), price(200)).unwrap(),
+        symmetric_ratio_distance_nad(100, 200).unwrap(),
         NAD as u128
     );
 }
@@ -500,7 +507,7 @@ fn fee_rounding_and_invalid_inputs_fail_checked() {
     assert_eq!(5 - hard_total_fee_budget_floor(5), 3);
     assert_eq!(hard_total_fee_budget_floor(6), 3);
     assert_eq!(6 - hard_total_fee_budget_floor(6), 3);
-    assert!(symmetric_ratio_distance_nad(0, NAD).is_err());
+    assert!(symmetric_ratio_distance_nad(0, 100).is_err());
     assert!(decay_volatility_nad(NAD, 2, 1, 1_000).is_err());
     assert!(decay_volatility_nad(NAD, 0, u64::MAX, 1_000).is_err());
 
@@ -617,7 +624,8 @@ fn volatility_fee_rounds_up_on_both_fee_sides_within_the_gross_caps() {
     config.base_fee_bps = 0;
     config.divergence_fee_share_cap_bps = 0;
     let charges = |gross| {
-        let input = quote_dynamic_fee(config, pre(NAD, NAD / 10, 0), path(gross, NAD, NAD, 0, 0)).unwrap();
+        let one = price(1);
+        let input = quote_dynamic_fee(config, pre(one, NAD / 10, 0), path(gross, one, one, 0, 0)).unwrap();
         let output = super::super::output_denominated_dynamic_fee(gross, gross, 0, NAD / 10, 0, config).unwrap();
         [input.volatility_surcharge_amount, output.volatility_surcharge_amount]
     };

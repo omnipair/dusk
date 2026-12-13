@@ -9,8 +9,8 @@ pub struct LeverageOrder {
     pub open_curve_revision: u64,
     pub order_id: u64,
     pub kind: u8,
-    /// Symmetric EMA threshold in whole debt tokens per collateral token, scaled by NAD.
-    pub trigger_price_nad: u64,
+    /// Symmetric EMA threshold in whole debt tokens per collateral token, at Dusk's `PRICE_SCALE`.
+    pub trigger_price_e18: u128,
     pub close_bps: u16,
     /// Minimum owner credit in debt-token atoms. Zero marks an order awaiting
     /// owner reauthorization. This occupies the former staged margin field.

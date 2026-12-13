@@ -5,8 +5,13 @@
 // can only come from rounding.
 use super::*;
 include!("hlp_funding.rs");
+include!("sub_nad_prices.rs");
 use crate::{
-    constants::{BPS_DENOMINATOR, DEFAULT_BORROW_APR_NAD, MARKET_LAYOUT_VERSION, MIN_CONCENTRATED_SWAP_FEE_BPS, MIN_HALF_LIFE_MS, NAD},
+    constants::{
+        BPS_DENOMINATOR, DEFAULT_BORROW_APR_NAD, MARKET_LAYOUT_VERSION, MIN_CONCENTRATED_SWAP_FEE_BPS, MIN_HALF_LIFE_MS, NAD,
+        PRICE_SCALE,
+    },
+    math::{Price, Rounding},
     state::{
         AmmConfig, BorrowPosition, ConcentratedCurveParameters, Debt, MarketAsset, MarketConfig, MarketParameterUpdate, ProtocolAuctionSplit,
         DEFAULT_DAILY_BORROW_BPS, MAX_AMM_AMPLIFICATION_NAD, MAX_CONCENTRATION_RAMP_STEP_SLOTS, MIN_CONCENTRATION_RAMP_SLOTS,
@@ -68,10 +73,13 @@ const SHAPES: [Shape; 4] = [Shape::Cpmm, Shape::Moderate, Shape::TailFloor, Shap
 fn recovered_price_gives_same_liquidation_eligibility_across_refresh_schedules() {
     use crate::{constants::TARGET_MS_PER_SLOT, transitions::flash_liquidation::LiquidationPositionRef};
 
+    // The quote price, 1e-5 BTC per USDC, is 10,000 nad.
+    let nad = u128::from(NAD);
+    let nearest_nad = |price: u128| (price + nad / 2) / nad;
     let mut market = seeded_market(PAIRS[0], 1e8, Shape::Cpmm).unwrap();
     market.config.ema_half_life_ms = 300_000;
     market.update_at_slot(1).unwrap();
-    assert_eq!(market.risk.cached_spot_quote_price_nad, 10_000);
+    assert_eq!(market.risk.cached_spot_quote_price_e18, 10_000 * nad);
     let mut position = BorrowPosition::default();
     position.clear_liquidation_auction();
     market
@@ -84,8 +92,7 @@ fn recovered_price_gives_same_liquidation_eligibility_across_refresh_schedules()
         .borrow(&mut position, MarketAsset::Base, capacity.max_borrow_amount.unwrap(), 0, 1)
         .unwrap();
     // Start with a lower EMA and a recovered spot that holds throughout the interval.
-    market.risk.quote_price_ema_nad = 9_400;
-    market.risk.quote_price_ema_fraction_e18 = 0;
+    market.risk.quote_price_ema_e18 = 9_400 * nad;
     let position = LiquidationPositionRef::Borrow(&position);
     let health = |market: &Market| {
         market
@@ -100,11 +107,20 @@ fn recovered_price_gives_same_liquidation_eligibility_across_refresh_schedules()
     }
     market.update_at_slot(end_slot).unwrap();
 
-    assert_eq!(market.risk.quote_price_ema_nad, 9_700);
-    assert_eq!(frequent.risk.quote_price_ema_nad, market.risk.quote_price_ema_nad);
+    // Each schedule covers half the gap in one half-life. Their exact e18
+    // EMAs differ below a nad, so they agree to the nearest nad.
+    assert_eq!(nearest_nad(market.risk.quote_price_ema_e18), 9_700);
+    assert_eq!(nearest_nad(frequent.risk.quote_price_ema_e18), nearest_nad(market.risk.quote_price_ema_e18));
     let sparse_health = health(&market);
     let frequent_health = health(&frequent);
-    assert_eq!(frequent_health.collateral_value, sparse_health.collateral_value);
+    // The collateral values differ by no more than that sub-nad EMA gap is
+    // worth on the deposit, plus one atom of flooring.
+    let ema_gap = market.risk.quote_price_ema_e18.abs_diff(frequent.risk.quote_price_ema_e18);
+    let deposit = market.normalize_amount(10_000_000_000, PAIRS[0].quote_decimals).unwrap();
+    let gap_value = market
+        .denormalize_amount_ceil(Price::value_at(deposit, ema_gap, Rounding::Up).unwrap(), PAIRS[0].base_decimals)
+        .unwrap();
+    assert!(frequent_health.collateral_value.abs_diff(sparse_health.collateral_value) <= gap_value + 1);
     assert!(!sparse_health.eligible().unwrap());
     assert!(!frequent_health.eligible().unwrap());
 }
@@ -171,18 +187,13 @@ fn raw_amount(tokens: f64, decimals: u8) -> Option<u64> {
     (raw < u64::MAX as f64).then_some(raw as u64)
 }
 
-/// A market seeded through `add_liquidity` with `pool_usd` split evenly
-/// between the sides. The configuration is one production accepts; the base
-/// fee is then zeroed so only rounding can move value. `Err` names the
-/// deliberate skip: a side below one atom, a side beyond what a token account
-/// holds, or a first deposit below the permanently locked minimum liquidity.
-/// Any other seeding error fails the test instead of shrinking its coverage.
-fn seeded_market(pair: Pair, pool_usd: f64, shape: Shape) -> std::result::Result<Market, String> {
+/// An empty market of the given mints and shape, with zero base fee.
+fn unseeded_market(base_decimals: u8, quote_decimals: u8, shape: Shape) -> Market {
     let mut market = Market { version: MARKET_LAYOUT_VERSION, ..Market::current_layout() };
     market.base_side.asset_mint = Pubkey::new_unique();
     market.quote_side.asset_mint = Pubkey::new_unique();
-    market.base_side.asset_decimals = pair.base_decimals;
-    market.quote_side.asset_decimals = pair.quote_decimals;
+    market.base_side.asset_decimals = base_decimals;
+    market.quote_side.asset_decimals = quote_decimals;
     market.debt = Debt {
         base_borrow_index_nad: NAD as u128,
         quote_borrow_index_nad: NAD as u128,
@@ -193,6 +204,17 @@ fn seeded_market(pair: Pair, pool_usd: f64, shape: Shape) -> std::result::Result
     market.config = market_config(shape);
     market.config.validate().unwrap();
     market.config.swap_fee_bps = 0;
+    market
+}
+
+/// A market seeded through `add_liquidity` with `pool_usd` split evenly
+/// between the sides. The configuration is one production accepts; the base
+/// fee is then zeroed so only rounding can move value. `Err` names the
+/// deliberate skip: a side below one atom, a side beyond what a token account
+/// holds, or a first deposit below the permanently locked minimum liquidity.
+/// Any other seeding error fails the test instead of shrinking its coverage.
+fn seeded_market(pair: Pair, pool_usd: f64, shape: Shape) -> std::result::Result<Market, String> {
+    let mut market = unseeded_market(pair.base_decimals, pair.quote_decimals, shape);
     let quote_tokens = pool_usd / 2.0 / pair.quote_usd;
     let (Some(base_raw), Some(quote_raw)) = (
         raw_amount(quote_tokens / pair.price, pair.base_decimals),

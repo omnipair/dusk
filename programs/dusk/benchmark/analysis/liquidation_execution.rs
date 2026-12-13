@@ -44,9 +44,9 @@ fn collateral_amount_for_debt_value_with_pricing(
             market.denormalize_amount_ceil(collateral_amount_nad, market.side(collateral_asset).asset_decimals)
         }
         LiquidationPricing::ReferencePrice {
-            debt_per_collateral_price_nad,
+            debt_per_collateral_price_e18,
         } => {
-            require!(debt_per_collateral_price_nad > 0, ErrorCode::InvalidSettlementPrice);
+            require!(debt_per_collateral_price_e18 > 0, ErrorCode::InvalidSettlementPrice);
             let debt_decimals = market.side(debt_asset).asset_decimals;
             let collateral_decimals = market.side(debt_asset.opposite()).asset_decimals;
             let debt_with_penalty = ceil_div(
@@ -57,13 +57,11 @@ fn collateral_amount_for_debt_value_with_pricing(
             )
             .ok_or(ErrorCode::MarketMathOverflow)?;
             let debt_value_nad = market.normalize_amount(debt_with_penalty, debt_decimals)?;
-            let collateral_amount_nad = ceil_div(
-                debt_value_nad
-                    .checked_mul(NAD as u128)
-                    .ok_or(ErrorCode::MarketMathOverflow)?,
-                debt_per_collateral_price_nad as u128,
-            )
-            .ok_or(ErrorCode::MarketMathOverflow)?;
+            let collateral_amount_nad = crate::math::Price::amount_for(
+                debt_value_nad,
+                debt_per_collateral_price_e18,
+                crate::math::Rounding::Up,
+            )?;
             market.denormalize_amount_ceil(collateral_amount_nad, collateral_decimals)
         }
     }

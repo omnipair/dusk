@@ -3,13 +3,13 @@ use spl_token_2022::extension::transfer_fee::TransferFee;
 
 use super::amm::SwapRequest;
 use super::liquidity::{
-    current_hlp_signed_navs_with_prices, hlp_curve_prices_from_base_price_nad, IntegratedCurveState, SwapCashPolicy,
+    current_hlp_signed_navs_with_prices, hlp_curve_prices_from_base_price_e18, IntegratedCurveState, SwapCashPolicy,
 };
 use super::{flash_liquidation::LiquidationReads, AmmSwapQuote, HlpRebalanceReceipt, SwapFeeBreakdown};
 use crate::{
-    constants::{BPS_DENOMINATOR, LEVERAGE_MAX_MULTIPLIER_BPS, NAD},
+    constants::{BPS_DENOMINATOR, LEVERAGE_MAX_MULTIPLIER_BPS},
     errors::ErrorCode,
-    math::{ceil_div, mul_div_ceil_u128, mul_div_u128, realized_interest_split},
+    math::{ceil_div, mul_div_ceil_u128, mul_div_u128, realized_interest_split, Price, Rounding},
     state::{Debt, LeveragePosition, Market, MarketAsset, ProtocolAuctionSplit},
 };
 
@@ -115,9 +115,9 @@ pub(crate) fn require_leverage_entry_limit(
     debt_asset: MarketAsset,
     notional_amount: u64,
     collateral_amount: u64,
-    limit_price_nad: u64,
+    limit_price_e18: u128,
 ) -> Result<()> {
-    if limit_price_nad == 0 {
+    if limit_price_e18 == 0 {
         return Ok(());
     }
     require!(notional_amount > 0 && collateral_amount > 0, ErrorCode::AmountZero);
@@ -125,41 +125,23 @@ pub(crate) fn require_leverage_entry_limit(
         MarketAsset::Base => (notional_amount, collateral_amount),
         MarketAsset::Quote => (collateral_amount, notional_amount),
     };
-    let base_decimals = market.base_side.asset_decimals;
-    let quote_decimals = market.quote_side.asset_decimals;
-    let (numerator_scale, denominator) = if base_decimals >= quote_decimals {
-        let decimal_scale = 10_u128
-            .checked_pow((base_decimals - quote_decimals) as u32)
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-        (
-            (NAD as u128)
-                .checked_mul(decimal_scale)
-                .ok_or(ErrorCode::MarketMathOverflow)?,
-            base_amount as u128,
-        )
-    } else {
-        let decimal_scale = 10_u128
-            .checked_pow((quote_decimals - base_decimals) as u32)
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-        (
-            NAD as u128,
-            (base_amount as u128)
-                .checked_mul(decimal_scale)
-                .ok_or(ErrorCode::MarketMathOverflow)?,
-        )
-    };
-    let execution_price_nad = u64::try_from(match debt_asset {
+    // A price of the two amounts at the market amount scale: the same
+    // rational as scaling one raw amount by the decimal gap, without a
+    // PRICE_SCALE * 10^gap factor that took the bit-by-bit quotient on wide
+    // gaps (Nemesis P154-LEND-03).
+    let base = market.normalize_amount(u128::from(base_amount), market.base_side.asset_decimals)?;
+    let quote = market.normalize_amount(u128::from(quote_amount), market.quote_side.asset_decimals)?;
+    let execution_price_e18 = match debt_asset {
         // Base is sold for Quote. Floor so an order cannot pass unless the
         // received Quote-per-Base is at least its lower limit.
-        MarketAsset::Base => mul_div_u128(quote_amount as u128, numerator_scale, denominator)?,
+        MarketAsset::Base => Price::from_reserves(quote, base, Rounding::Down)?,
         // Quote is sold for Base. Ceil so an order cannot pass when its true
         // Quote-per-Base cost is even one atom above its upper limit.
-        MarketAsset::Quote => mul_div_ceil_u128(quote_amount as u128, numerator_scale, denominator)?,
-    })
-    .map_err(|_| ErrorCode::MarketMathOverflow)?;
+        MarketAsset::Quote => Price::from_reserves(quote, base, Rounding::Up)?,
+    };
     let satisfied = match debt_asset {
-        MarketAsset::Base => execution_price_nad >= limit_price_nad,
-        MarketAsset::Quote => execution_price_nad <= limit_price_nad,
+        MarketAsset::Base => execution_price_e18 >= limit_price_e18,
+        MarketAsset::Quote => execution_price_e18 <= limit_price_e18,
     };
     require!(satisfied, ErrorCode::SlippageExceeded);
     Ok(())
@@ -182,11 +164,11 @@ pub struct LeverageSwapQuote {
     pub amount_out: u64,
     /// Curve reserve debit before an output-denominated fee is withheld.
     pub gross_amount_out: u64,
-    pub start_price_nad: u64,
+    pub start_price_e18: u128,
     /// Invariant-preserving trade endpoint; retained principal is excluded.
-    pub end_price_nad: u64,
+    pub end_price_e18: u128,
     /// Final executable-reserve marginal price after retained principal.
-    pub reserve_end_price_nad: u64,
+    pub reserve_end_price_e18: u128,
     pub decayed_volatility_nad: u64,
     pub post_success_volatility_nad: u64,
     /// Nominal claimable fee debit held in the reserve vault but excluded from
@@ -753,9 +735,9 @@ impl LeverageSwapQuote {
             reserve_input_credit: quote.fee.reserve_input_credit,
             amount_out: quote.amount_out,
             gross_amount_out: quote.gross_amount_out,
-            start_price_nad: quote.start_price_nad,
-            end_price_nad: quote.end_price_nad,
-            reserve_end_price_nad: quote.reserve_end_price_nad,
+            start_price_e18: quote.start_price_e18,
+            end_price_e18: quote.end_price_e18,
+            reserve_end_price_e18: quote.reserve_end_price_e18,
             decayed_volatility_nad: quote.decayed_volatility_nad,
             post_success_volatility_nad: quote.post_success_volatility_nad,
             fee_credit: quote.fee.claimable_fee_debit,
@@ -964,7 +946,7 @@ impl Market {
         self.amm.concentrated_curve_cache = prepare_concentrated_cache_at_point(
             ordinary.base_reserve,
             ordinary.quote_reserve,
-            self.current_curve_center_price_nad()?,
+            self.current_curve_center_price_e18()?,
             parameters,
         )?;
         let curve_depth_nad = self
@@ -1002,9 +984,9 @@ impl Market {
         }
         require!(self.amm.initialized, ErrorCode::BrokenInvariant);
         let start_price = self
-            .current_concentrated_spot_price_nad()?
+            .current_concentrated_spot_price_e18()?
             .ok_or(ErrorCode::BrokenInvariant)?;
-        let start_prices = hlp_curve_prices_from_base_price_nad(start_price as u128)?;
+        let start_prices = hlp_curve_prices_from_base_price_e18(start_price)?;
         let (base_before, quote_before) = current_hlp_signed_navs_with_prices(self, start_prices)?;
         let inventory_before = self.ordinary_inventory_point_nad()?;
 
@@ -1039,9 +1021,9 @@ impl Market {
         self.advance_curve_revision()?;
 
         let end_price = self
-            .current_concentrated_spot_price_nad()?
+            .current_concentrated_spot_price_e18()?
             .ok_or(ErrorCode::BrokenInvariant)?;
-        let end_prices = hlp_curve_prices_from_base_price_nad(end_price as u128)?;
+        let end_prices = hlp_curve_prices_from_base_price_e18(end_price)?;
         let (base_after, quote_after) = current_hlp_signed_navs_with_prices(self, end_prices)?;
         Ok(HlpSocializedLossRebase {
             base_nav_delta_nad: base_after
@@ -1963,16 +1945,16 @@ impl Market {
         let price = match asset {
             MarketAsset::Base => self
                 .risk
-                .directional_base_price_ema_nad
-                .min(self.risk.base_price_ema_nad),
+                .directional_base_price_ema_e18
+                .min(self.risk.base_price_ema_e18),
             MarketAsset::Quote => self
                 .risk
-                .directional_quote_price_ema_nad
-                .min(self.risk.quote_price_ema_nad),
+                .directional_quote_price_ema_e18
+                .min(self.risk.quote_price_ema_e18),
         };
         require_gt!(price, 0, ErrorCode::InvalidSettlementPrice);
         let amount = self.normalize_amount(u128::from(unwind_credit), self.side(asset).asset_decimals)?;
-        let value = mul_div_u128(amount, u128::from(price), u128::from(NAD))?;
+        let value = Price::value_at(amount, price, Rounding::Down)?;
         let debt = self.normalize_amount(
             u128::from(position.debt_amount(&self.debt)?),
             self.side(asset.opposite()).asset_decimals,
@@ -2157,7 +2139,7 @@ impl Market {
         state.base_hlp_quote_debt = endpoint.base_hlp_quote_debt;
         state.quote_hlp_base_debt = endpoint.quote_hlp_base_debt;
         let pre_state = DynamicFeePreState {
-            center_price_nad: self.current_curve_center_price_nad()?,
+            center_price_e18: self.current_curve_center_price_e18()?,
             volatility_accumulator_nad: swap.post_success_volatility_nad,
             volatility_last_update_slot: current_slot,
         };
@@ -2234,14 +2216,14 @@ impl Market {
         }
         if self.base_side.reserves.live_reserve > 0 && self.quote_side.reserves.live_reserve > 0 {
             self.advance_amm_clock(current_slot)?;
-            let (_, _, price_nad) = self.checkpoint_hlp_vaults_with_price()?;
+            let (_, _, spot) = self.checkpoint_hlp_vaults_with_price()?;
             let curve_depth_nad = self
                 .amm
                 .concentrated_curve_cache
                 .tail_liquidity
                 .checked_add(self.amm.concentrated_curve_cache.concentrated_liquidity)
                 .ok_or(ErrorCode::InvariantOverflow)?;
-            self.observe_risk_from_concentrated_curve(price_nad, curve_depth_nad, current_slot)?;
+            self.observe_risk_from_concentrated_curve(spot, curve_depth_nad, current_slot)?;
             self.risk_revision = self.curve_revision;
         }
         Ok(())

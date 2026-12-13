@@ -13,8 +13,8 @@ pub struct CreateLeverageEntryOrderArgs {
     pub min_margin_amount: u64,
     pub executor_bounty: u64,
     pub multiplier_bps: u64,
-    /// Conservative all-in Quote-per-Base execution limit.
-    pub limit_price_nad: u64,
+    /// Conservative all-in Quote-per-Base execution limit, at Dusk's `PRICE_SCALE`.
+    pub limit_price_e18: u128,
     pub min_collateral_out: u64,
     pub expiry_unix_timestamp: i64,
     pub referrer: Option<Pubkey>,

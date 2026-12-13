@@ -3,10 +3,14 @@ mod hlp;
 pub use hlp::*;
 
 use crate::{
-    constants::{MIN_LIQUIDITY, NAD},
+    constants::{
+        BPS_DENOMINATOR, FIRST_DEPOSIT_PRICE_TOLERANCE_BPS, GUIDED_FIRST_DEPOSIT_PRICE_TOLERANCE_BPS, MIN_LIQUIDITY,
+        PRICE_SCALE,
+    },
     errors::ErrorCode,
-    math::{ceil_div, mul_div_ceil_u128, mul_div_u128, SqrtU128},
+    math::{ceil_div, mul_div_ceil_u128, mul_div_u128, Price, Rounding, SqrtU128},
     state::{Market, MarketAsset},
+    transitions::market_config::require_supported_launch_price,
 };
 use anchor_lang::prelude::*;
 
@@ -139,22 +143,8 @@ impl Market {
             .srlp_supply
             .checked_sub(supply_before)
             .ok_or(ErrorCode::SupplyUnderflow)?;
-        let seeded_price_nad = if supply_before == 0 {
-            let base_nad =
-                self.normalize_amount(u128::from(receipt.base_reserve_credit), self.base_side.asset_decimals)?;
-            let quote_nad =
-                self.normalize_amount(u128::from(receipt.quote_reserve_credit), self.quote_side.asset_decimals)?;
-            let price = mul_div_u128(quote_nad, u128::from(NAD), base_nad)?;
-            let price = u64::try_from(price).map_err(|_| ErrorCode::MarketMathOverflow)?;
-            require!(price > 0, ErrorCode::InvalidSettlementPrice);
-            if self.amm.launch_reference_price_nad > 0 {
-                require_eq!(
-                    price,
-                    self.amm.launch_reference_price_nad,
-                    ErrorCode::InvalidSettlementPrice
-                );
-            }
-            Some(price)
+        let seeded_price_e18 = if supply_before == 0 {
+            Some(self.first_deposit_seed_price(receipt.base_reserve_credit, receipt.quote_reserve_credit)?)
         } else {
             None
         };
@@ -177,9 +167,9 @@ impl Market {
             self.synchronize_tranche_income();
             require_eq!(creator_gross - seed, receipt.srlp_amount, ErrorCode::BrokenInvariant);
         }
-        if let Some(seeded_price_nad) = seeded_price_nad {
-            if self.amm.launch_reference_price_nad == 0 {
-                self.amm.launch_reference_price_nad = seeded_price_nad;
+        if let Some(seeded_price_e18) = seeded_price_e18 {
+            if self.amm.launch_reference_price_e18 == 0 {
+                self.amm.launch_reference_price_e18 = seeded_price_e18;
             }
             self.initial_liquidity_authority = Pubkey::default();
         }
@@ -212,23 +202,29 @@ impl Market {
         // authenticated observation fixes the ratio; both arguments are caps.
         // Round the base down and the required quote up to whole token atoms.
         if self.base_side.shares.srlp_supply == 0 && self.oracle.policy.lambda_bps > 0 {
-            let price = u128::from(self.oracle.runtime.observation()?.price_nad);
+            let price = self.oracle.runtime.observation()?.price_e18;
             require!(price > 0, ErrorCode::InvalidSettlementPrice);
             let quote = self.normalize_amount(u128::from(max_quote_reserve_credit), self.quote_side.asset_decimals)?;
             // A limit beyond u128 leaves the caller's base cap binding.
-            let base_limit = mul_div_u128(quote, u128::from(NAD), price).unwrap_or(u128::MAX);
+            let base_limit = Price::amount_for(quote, price, Rounding::Down).unwrap_or(u128::MAX);
             let base_cap = self.normalize_amount(u128::from(max_base_reserve_credit), self.base_side.asset_decimals)?;
             max_base_reserve_credit =
                 self.denormalize_amount_floor(base_limit.min(base_cap), self.base_side.asset_decimals)?;
             let base = self.normalize_amount(u128::from(max_base_reserve_credit), self.base_side.asset_decimals)?;
             max_quote_reserve_credit = self.denormalize_amount_ceil(
-                mul_div_ceil_u128(base, price, u128::from(NAD))?,
+                Price::value_at(base, price, Rounding::Up)?,
                 self.quote_side.asset_decimals,
             )?;
             require!(
                 max_base_reserve_credit > 0 && max_quote_reserve_credit > 0,
                 ErrorCode::AmountZero
             );
+        } else if self.base_side.shares.srlp_supply == 0 && self.amm.launch_reference_price_e18 > 0 {
+            // A launch price fixes the ratio too: the base cap is deposited
+            // with its rounded-up cost in quote, unless the quote cap is
+            // lower. `add_liquidity` accepts one atom less than that cost.
+            max_quote_reserve_credit =
+                max_quote_reserve_credit.min(self.first_deposit_quote_credit(max_base_reserve_credit)?);
         }
 
         let srlp_amount = self.srlp_for_deposit(
@@ -240,6 +236,7 @@ impl Market {
         require!(srlp_amount > 0, ErrorCode::SlippageExceeded);
 
         let (base_reserve_credit, quote_reserve_credit) = if self.base_side.shares.srlp_supply == 0 {
+            self.first_deposit_seed_price(max_base_reserve_credit, max_quote_reserve_credit)?;
             (max_base_reserve_credit, max_quote_reserve_credit)
         } else {
             let supply_before = self.base_side.shares.srlp_supply;
@@ -309,6 +306,56 @@ impl Market {
             srlp_amount,
             srlp_supply,
         })
+    }
+
+    /// The price a first deposit seeds, once its launch price is checked. The
+    /// launch price is the bootstrap reference, which the quote must pay to
+    /// the atom: its rounded-up cost, or one atom less, at a price within
+    /// `FIRST_DEPOSIT_PRICE_TOLERANCE_BPS` of the reference. A guided market
+    /// launches at the oracle price, and its seeded price must lie within
+    /// `GUIDED_FIRST_DEPOSIT_PRICE_TOLERANCE_BPS` of it. Any other market
+    /// launches at the deposit's own price. Each must be a supported launch
+    /// price.
+    fn first_deposit_seed_price(&self, base_credit: u64, quote_credit: u64) -> Result<u128> {
+        let base_nad = self.normalize_amount(u128::from(base_credit), self.base_side.asset_decimals)?;
+        let quote_nad = self.normalize_amount(u128::from(quote_credit), self.quote_side.asset_decimals)?;
+        let price = Price::from_reserves(quote_nad, base_nad, Rounding::Down)?;
+        require!(price > 0, ErrorCode::InvalidSettlementPrice);
+        // One quote atom is a large share of a dust deposit's cost: it could
+        // seed the market far from its launch price, with launch fee progress
+        // already counted (Nemesis P154-AMM-04, R154-AMM-02). A deposit that
+        // sets its own price is its own reference, at zero tolerance.
+        let (launch_price_e18, tolerance_bps) = if self.amm.launch_reference_price_e18 > 0 {
+            let required = self.first_deposit_quote_credit(base_credit)?;
+            require!(
+                quote_credit <= required && quote_credit.saturating_add(1) >= required,
+                ErrorCode::InvalidSettlementPrice
+            );
+            (self.amm.launch_reference_price_e18, FIRST_DEPOSIT_PRICE_TOLERANCE_BPS)
+        } else if self.oracle.policy.lambda_bps > 0 {
+            (
+                self.oracle.runtime.observation()?.price_e18,
+                GUIDED_FIRST_DEPOSIT_PRICE_TOLERANCE_BPS,
+            )
+        } else {
+            (price, 0)
+        };
+        require_supported_launch_price(launch_price_e18)?;
+        let tolerance = mul_div_u128(launch_price_e18, u128::from(tolerance_bps), u128::from(BPS_DENOMINATOR))?;
+        require!(
+            price.abs_diff(launch_price_e18) <= tolerance,
+            ErrorCode::InvalidSettlementPrice
+        );
+        Ok(price)
+    }
+
+    /// Quote atoms that buy `base_credit` base atoms at the launch price:
+    /// `ceil(base * price / PRICE_SCALE)` on normalized amounts, rounded up
+    /// to whole quote atoms.
+    fn first_deposit_quote_credit(&self, base_credit: u64) -> Result<u64> {
+        let base = self.normalize_amount(u128::from(base_credit), self.base_side.asset_decimals)?;
+        let quote = Price::value_at(base, self.amm.launch_reference_price_e18, Rounding::Up)?;
+        self.denormalize_amount_ceil(quote, self.quote_side.asset_decimals)
     }
 
     /// srLP supply that earns swap fees and interest: total supply less
@@ -435,9 +482,9 @@ impl Market {
             reserves.base > 0 && reserves.quote > 0,
             ErrorCode::InsufficientLiquidity
         );
-        let price = match self.current_concentrated_spot_price_nad()? {
-            Some(price) => u128::from(price),
-            None => mul_div_u128(reserves.quote, u128::from(NAD), reserves.base)?,
+        let price = match self.current_concentrated_spot_price_e18()? {
+            Some(price) => price,
+            None => Price::from_reserves(reserves.quote, reserves.base, Rounding::Down)?,
         };
         require!(price > 0, ErrorCode::InvalidSettlementPrice);
         let base_bucket = self.normalize_amount(u128::from(base_bucket), self.base_side.asset_decimals)?;
@@ -449,7 +496,7 @@ impl Market {
                 reserves.quote,
                 base_bucket,
                 quote_bucket,
-                u128::from(NAD),
+                PRICE_SCALE,
                 price,
             ),
             MarketAsset::Quote => (
@@ -458,7 +505,7 @@ impl Market {
                 quote_bucket,
                 base_bucket,
                 price,
-                u128::from(NAD),
+                PRICE_SCALE,
             ),
         };
         let reserve_value = if both_sides {

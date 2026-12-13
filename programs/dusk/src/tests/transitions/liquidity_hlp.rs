@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    constants::{NAD, YIELD_GROWTH_SCALE_Q64},
+    constants::{NAD, PRICE_SCALE, YIELD_GROWTH_SCALE_Q64},
     state::YieldTokenKind,
 };
 
@@ -10,8 +10,9 @@ fn extreme_forward_price_does_not_block_inactive_hlp_checkpoint() {
     market.base_side.asset_decimals = 0;
     market.quote_side.asset_decimals = 0;
     market.add_liquidity(1, NAD + 1).unwrap();
-    let spot = market.current_concentrated_spot_price_nad().unwrap().unwrap();
-    assert!(spot as u128 > (NAD as u128) * (NAD as u128));
+    let spot = market.current_concentrated_spot_price_e18().unwrap().unwrap();
+    // A real price above 1e9 quote per base.
+    assert!(spot > u128::from(NAD) * PRICE_SCALE);
     assert_eq!(market.base_hlp_vault.hlp_supply, 0);
     assert_eq!(market.quote_hlp_vault.hlp_supply, 0);
 

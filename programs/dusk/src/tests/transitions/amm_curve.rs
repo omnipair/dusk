@@ -2,7 +2,7 @@ use num_bigint::BigUint;
 use proptest::prelude::*;
 
 use super::*;
-use crate::constants::{BPS_DENOMINATOR, MIN_CONCENTRATED_SWAP_FEE_BPS};
+use crate::constants::{BPS_DENOMINATOR, MIN_CONCENTRATED_SWAP_FEE_BPS, PRICE_SCALE};
 use crate::state::{MAX_AMM_AMPLIFICATION_NAD, MIN_AMM_TAIL_SHARE_NAD};
 
 /// Fee the first leg of a round trip pays at the minimum concentrated base
@@ -15,7 +15,7 @@ fn minimum_swap_fee(input: u128) -> u128 {
 /// `ordinary`: a nested boundary, or a single-band curve's upper or lower one.
 fn start_near_boundary(
     parameters: ConcentratedCurveParameters,
-    center_price_nad: u64,
+    center_price_e18: u128,
     ordinary: ConcentratedCurvePoint,
     boundary_index: usize,
     offset: i128,
@@ -23,7 +23,7 @@ fn start_near_boundary(
     let curve = prepare_concentrated_cache_at_point(
         ordinary.base_reserve,
         ordinary.quote_reserve,
-        center_price_nad,
+        center_price_e18,
         parameters,
     )
     .ok()?
@@ -44,7 +44,7 @@ fn start_near_boundary(
 /// Describes the first whose return exceeds its input plus the minimum fee.
 fn rebuilt_round_trip_excess(
     parameters: ConcentratedCurveParameters,
-    center_price_nad: u64,
+    center_price_e18: u128,
     start: ConcentratedCurvePoint,
     input_ppm: u128,
 ) -> Option<String> {
@@ -52,7 +52,7 @@ fn rebuilt_round_trip_excess(
         &mut None,
         start.base_reserve,
         start.quote_reserve,
-        center_price_nad,
+        center_price_e18,
         parameters,
     )
     .ok()?;
@@ -66,7 +66,7 @@ fn rebuilt_round_trip_excess(
             &mut None,
             forward.end.base_reserve,
             forward.end.quote_reserve,
-            center_price_nad,
+            center_price_e18,
             parameters,
         ) else {
             continue;
@@ -74,7 +74,7 @@ fn rebuilt_round_trip_excess(
         let Ok(back) = rebuilt.quote_exact_in(forward.end, forward.amount_out, reverse) else { continue };
         if back.amount_out > input + minimum_swap_fee(input) {
             return Some(format!(
-                "{parameters:?} center={center_price_nad} {start:?} {direction:?}: {input} -> {} -> {}",
+                "{parameters:?} center={center_price_e18} {start:?} {direction:?}: {input} -> {} -> {}",
                 forward.amount_out, back.amount_out
             ));
         }
@@ -111,10 +111,10 @@ fn liquidity_range_constructor_matches_closed_form_geometry() {
             fade_width_bps: 0,
             tail_liquidity: 1_000,
             concentrated_liquidity: 4_000,
-            core_lower_sqrt_price_nad: 10 * NAD as u128,
-            core_upper_sqrt_price_nad: 20 * NAD as u128,
-            outer_lower_sqrt_price_nad: 10 * NAD as u128,
-            outer_upper_sqrt_price_nad: 20 * NAD as u128,
+            core_lower_sqrt_price_e18: 10 * PRICE_SCALE,
+            core_upper_sqrt_price_e18: 20 * PRICE_SCALE,
+            outer_lower_sqrt_price_e18: 10 * PRICE_SCALE,
+            outer_upper_sqrt_price_e18: 20 * PRICE_SCALE,
         }
         .geometry()
         .unwrap(),
@@ -144,10 +144,10 @@ fn parameter_share_uses_existing_amplification_bound() {
         core_half_width_bps: 10_000,
         fade_width_bps: 0,
     }
-    .price_bounds_nad(200 * NAD)
+    .price_bounds_nad(200 * PRICE_SCALE)
     .unwrap()
     .unwrap();
-    assert_eq!(bounds, (100 * NAD as u128, 400 * NAD as u128));
+    assert_eq!(bounds, (100 * PRICE_SCALE, 400 * PRICE_SCALE));
 }
 
 #[test]
@@ -159,11 +159,11 @@ fn centered_geometry_uses_closed_form_positive_liquidity() {
         core_half_width_bps: 10_000,
         fade_width_bps: 0,
     };
-    let curve = prepare_centered_concentrated_geometry(base, quote, 200 * NAD, parameters).unwrap();
-    let cache = prepare_centered_concentrated_cache(base, quote, 200 * NAD, parameters).unwrap();
+    let curve = prepare_centered_concentrated_geometry(base, quote, 200 * PRICE_SCALE, parameters).unwrap();
+    let cache = prepare_centered_concentrated_cache(base, quote, 200 * PRICE_SCALE, parameters).unwrap();
     assert_eq!(cache.parameters(), parameters);
     assert_eq!(cache.geometry().unwrap(), curve);
-    let center = cache.center_point(200 * NAD).unwrap();
+    let center = cache.center_point(200 * PRICE_SCALE).unwrap();
     assert!(
         center.base_reserve.abs_diff(base) <= base / 1_000_000,
         "base={} expected={base}",
@@ -174,9 +174,9 @@ fn centered_geometry_uses_closed_form_positive_liquidity() {
         "quote={} expected={quote}",
         center.quote_reserve
     );
-    let (lower, upper) = curve.range_prices_nad().unwrap().unwrap();
-    assert!(lower.abs_diff(100 * NAD as u128) <= 1_000, "lower={lower}");
-    assert!(upper.abs_diff(400 * NAD as u128) <= 1_000, "upper={upper}");
+    let (lower, upper) = curve.range_prices_e18().unwrap().unwrap();
+    assert!(lower.abs_diff(100 * PRICE_SCALE) <= 1_000 * u128::from(NAD), "lower={lower}");
+    assert!(upper.abs_diff(400 * PRICE_SCALE) <= 1_000 * u128::from(NAD), "upper={upper}");
     assert_eq!(curve.branch(ConcentratedCurvePoint { base_reserve: base, quote_reserve: quote }), ConcentratedCurveBranch::Inner);
 }
 
@@ -190,21 +190,21 @@ fn arbitrary_point_cache_reconstructs_each_branch_without_a_root_search() {
     let centered = prepare_centered_concentrated_cache(
         1_000_000_000_000,
         200_000_000_000_000,
-        200 * NAD,
+        200 * PRICE_SCALE,
         parameters,
     )
     .unwrap();
     let geometry = centered.geometry().unwrap();
     let points = [
-        geometry.point_at_price_nad(50 * NAD as u128, centered.tail_liquidity).unwrap(),
-        geometry.point_at_price_nad(200 * NAD as u128, centered.tail_liquidity).unwrap(),
-        geometry.point_at_price_nad(800 * NAD as u128, centered.tail_liquidity).unwrap(),
+        geometry.point_at_price_e18(50 * PRICE_SCALE, centered.tail_liquidity).unwrap(),
+        geometry.point_at_price_e18(200 * PRICE_SCALE, centered.tail_liquidity).unwrap(),
+        geometry.point_at_price_e18(800 * PRICE_SCALE, centered.tail_liquidity).unwrap(),
     ];
     for point in points {
         let rebuilt = prepare_concentrated_cache_at_point(
             point.base_reserve,
             point.quote_reserve,
-            200 * NAD,
+            200 * PRICE_SCALE,
             parameters,
         )
         .unwrap();
@@ -238,21 +238,21 @@ fn reserve_ratio_selects_the_exact_rebase_branch_before_solving() {
         let centered = prepare_centered_concentrated_cache(
             1_000_000_000_000,
             1_000_000_000_000,
-            NAD,
+            PRICE_SCALE,
             parameters,
         )
         .unwrap();
         let shape = centered.geometry().unwrap();
         for target in [
-            800_000_000_u128,
-            950_000_000,
-            990_000_000,
-            NAD as u128,
-            1_008_000_000,
-            1_048_000_000,
-            1_250_000_000,
+            PRICE_SCALE * 800 / 1_000,
+            PRICE_SCALE * 950 / 1_000,
+            PRICE_SCALE * 990 / 1_000,
+            PRICE_SCALE,
+            PRICE_SCALE * 1_008 / 1_000,
+            PRICE_SCALE * 1_048 / 1_000,
+            PRICE_SCALE * 1_250 / 1_000,
         ] {
-            let curve_point = shape.point_at_price_nad(target, centered.tail_liquidity).unwrap();
+            let curve_point = shape.point_at_price_e18(target, centered.tail_liquidity).unwrap();
             for (base_fee, quote_fee) in [(1_u128, 0_u128), (0, 1), (100_000_000, 0), (0, 100_000_000)] {
                 let point = ConcentratedCurvePoint {
                     base_reserve: curve_point.base_reserve.checked_add(base_fee).unwrap(),
@@ -278,7 +278,7 @@ fn reserve_ratio_selects_the_exact_rebase_branch_before_solving() {
                 let rebuilt = prepare_concentrated_cache_at_point(
                     point.base_reserve,
                     point.quote_reserve,
-                    NAD,
+                    PRICE_SCALE,
                     parameters,
                 )
                 .unwrap();
@@ -307,23 +307,23 @@ fn cpmm_mode_matches_cpmm_helpers_exactly() {
         cpmm_amount_out_nad(start.base_reserve, start.quote_reserve, amount_in).unwrap()
     );
     assert_eq!(quote.boundary_crossings, 0);
-    assert_eq!(ConcentratedCurveGeometry::cpmm().range_prices_nad().unwrap(), None);
+    assert_eq!(ConcentratedCurveGeometry::cpmm().range_prices_e18().unwrap(), None);
 }
 
 #[test]
 fn range_and_spot_prices_are_direct_reserve_ratios() {
     let curve = geometry();
-    let (lower, upper) = curve.range_prices_nad().unwrap().unwrap();
-    assert_eq!(lower, 100 * NAD as u128);
-    assert_eq!(upper, 400 * NAD as u128);
+    let (lower, upper) = curve.range_prices_e18().unwrap().unwrap();
+    assert_eq!(lower, 100 * PRICE_SCALE);
+    assert_eq!(upper, 400 * PRICE_SCALE);
     assert_eq!(
         curve
-            .spot_price_nad(ConcentratedCurvePoint {
+            .spot_price_e18(ConcentratedCurvePoint {
                 base_reserve: 200,
                 quote_reserve: 22_500,
             })
             .unwrap(),
-        156_250_000_000
+        156_250_000_000_000_000_000
     );
 }
 
@@ -337,15 +337,15 @@ fn reserve_at_price_inverse_covers_band_and_both_tails() {
     let cache = prepare_centered_concentrated_cache(
         1_000_000_000_000,
         200_000_000_000_000,
-        200 * NAD,
+        200 * PRICE_SCALE,
         parameters,
     )
     .unwrap();
     let curve = cache.geometry().unwrap();
-    for target in [50 * NAD as u128, 200 * NAD as u128, 800 * NAD as u128] {
-        let point = curve.point_at_price_nad(target, cache.tail_liquidity).unwrap();
-        let observed = curve.spot_price_nad(point).unwrap();
-        assert!(observed.abs_diff(target) <= 2_000, "target={target} observed={observed}");
+    for target in [50 * PRICE_SCALE, 200 * PRICE_SCALE, 800 * PRICE_SCALE] {
+        let point = curve.point_at_price_e18(target, cache.tail_liquidity).unwrap();
+        let observed = curve.spot_price_e18(point).unwrap();
+        assert!(observed.abs_diff(target) <= 2_000 * u128::from(NAD), "target={target} observed={observed}");
     }
 }
 
@@ -406,14 +406,14 @@ fn product_parameters_build_and_reconstruct_the_nested_shoulder() {
     let centered = prepare_centered_concentrated_cache(
         1_000_000_000_000,
         1_000_000_000_000,
-        NAD,
+        PRICE_SCALE,
         parameters,
     )
     .unwrap();
     let geometry = centered.geometry().unwrap();
     assert!(geometry.is_nested());
     assert_eq!(geometry.nested_boundary_count, 4);
-    let center = centered.center_point(NAD).unwrap();
+    let center = centered.center_point(PRICE_SCALE).unwrap();
     assert!(center.base_reserve.abs_diff(1_000_000_000_000) <= 50_000);
     assert!(center.quote_reserve.abs_diff(1_000_000_000_000) <= 50_000);
     let peak = centered
@@ -423,14 +423,14 @@ fn product_parameters_build_and_reconstruct_the_nested_shoulder() {
     assert!(peak.abs_diff(20_000_000_000_000) <= 1_000_000);
 
     for target in [
-        900_000_000_u128,
-        970_000_000,
-        NAD as u128,
-        1_020_000_000,
-        1_100_000_000,
+        PRICE_SCALE * 900 / 1_000,
+        PRICE_SCALE * 970 / 1_000,
+        PRICE_SCALE,
+        PRICE_SCALE * 1_020 / 1_000,
+        PRICE_SCALE * 1_100 / 1_000,
     ] {
-        let point = geometry.point_at_price_nad(target, centered.tail_liquidity).unwrap();
-        let rebuilt = prepare_concentrated_cache_at_point(point.base_reserve, point.quote_reserve, NAD, parameters).unwrap();
+        let point = geometry.point_at_price_e18(target, centered.tail_liquidity).unwrap();
+        let rebuilt = prepare_concentrated_cache_at_point(point.base_reserve, point.quote_reserve, PRICE_SCALE, parameters).unwrap();
         assert_eq!(rebuilt.geometry().unwrap().branch(point), geometry.branch(point));
         assert!(
             rebuilt.tail_liquidity.abs_diff(centered.tail_liquidity) <= 100_000,
@@ -439,7 +439,7 @@ fn product_parameters_build_and_reconstruct_the_nested_shoulder() {
     }
 
     let high = geometry
-        .point_at_price_nad(1_100_000_000, centered.tail_liquidity)
+        .point_at_price_e18(PRICE_SCALE * 1_100 / 1_000, centered.tail_liquidity)
         .unwrap();
     let amount_in = geometry.nested_boundaries[3]
         .base_reserve
@@ -485,14 +485,14 @@ fn small_nested_deposits_allow_only_reserve_rounding_at_boundaries() {
     };
     // Devnet pool 2qY1kxeJNHRMhYLZ72VkBSTcMYLNPyMmTUFcuz39hzzx:
     // 0.01 base (6 decimals) and 0.1 quote (9 decimals), normalized to 9.
-    let cache = prepare_concentrated_cache_at_point(10_000_000, 100_000_000, 10 * NAD, parameters).unwrap();
+    let cache = prepare_concentrated_cache_at_point(10_000_000, 100_000_000, 10 * PRICE_SCALE, parameters).unwrap();
     let curve = cache.geometry().unwrap();
     let boundary = curve.nested_boundaries[0];
     let left = curve.nested_effective_reserves(boundary, 0).unwrap();
     let right = curve.nested_effective_reserves(boundary, 1).unwrap();
-    let left_price = mul_div_u128(left.1, NAD as u128, left.0).unwrap();
-    let right_price = mul_div_u128(right.1, NAD as u128, right.0).unwrap();
-    assert!(left_price.abs_diff(right_price) > 2, "must exercise the former false rejection");
+    let left_price = Price::from_reserves(left.1, left.0, Rounding::Down).unwrap();
+    let right_price = Price::from_reserves(right.1, right.0, Rounding::Down).unwrap();
+    assert!(left_price.abs_diff(right_price) > 2 * u128::from(NAD), "must exercise the former false rejection");
 
     // Keep positive reserves and ordered boundaries, but introduce a real
     // price discontinuity in each adjoining region. Rounding cannot hide it.
@@ -507,13 +507,13 @@ fn small_nested_deposits_allow_only_reserve_rounding_at_boundaries() {
 fn small_nested_curves_cross_all_boundaries_without_round_trip_profit() {
     for amplification in [2, 3, 20] {
         for base in [1_000_000_u128, 10_000_000, 100_000_000, 1_000_000_000_000, 10_u128.pow(24)] {
-            for price in [NAD / 10, NAD, 10 * NAD, 100 * NAD] {
+            for price in [PRICE_SCALE / 10, PRICE_SCALE, 10 * PRICE_SCALE, 100 * PRICE_SCALE] {
                 let parameters = ConcentratedCurveParameters {
                     peak_amplification_nad: amplification * NAD,
                     core_half_width_bps: 250,
                     fade_width_bps: 500,
                 };
-                let quote = mul_div_u128(base, price as u128, NAD as u128).unwrap();
+                let quote = Price::value_at(base, price, Rounding::Down).unwrap();
                 let cache = prepare_concentrated_cache_at_point(base, quote, price, parameters).unwrap();
                 let curve = cache.geometry().unwrap();
                 for direction in [ConcentratedCurveDirection::BaseToQuote, ConcentratedCurveDirection::QuoteToBase] {
@@ -521,8 +521,8 @@ fn small_nested_curves_cross_all_boundaries_without_round_trip_profit() {
                         ConcentratedCurveDirection::BaseToQuote => (price * 2, price / 2, ConcentratedCurveDirection::QuoteToBase),
                         ConcentratedCurveDirection::QuoteToBase => (price / 2, price * 2, ConcentratedCurveDirection::BaseToQuote),
                     };
-                    let start = curve.point_at_price_nad(start_price as u128, cache.tail_liquidity).unwrap();
-                    let target = curve.point_at_price_nad(target_price as u128, cache.tail_liquidity).unwrap();
+                    let start = curve.point_at_price_e18(start_price, cache.tail_liquidity).unwrap();
+                    let target = curve.point_at_price_e18(target_price, cache.tail_liquidity).unwrap();
                     let input = match direction {
                         ConcentratedCurveDirection::BaseToQuote => target.base_reserve - start.base_reserve,
                         ConcentratedCurveDirection::QuoteToBase => target.quote_reserve - start.quote_reserve,
@@ -605,7 +605,7 @@ fn feasible_nested_parameters() -> impl Strategy<Value = ConcentratedCurveParame
 /// base, and a reserve point at 0.6x to 1.6x that price whose smaller side
 /// holds 10^5 to 10^24 normalized atoms. Smaller pools may legitimately
 /// collapse and are generated separately.
-fn nested_curve_inputs() -> impl Strategy<Value = (ConcentratedCurveParameters, u128, u128, u64)> {
+fn nested_curve_inputs() -> impl Strategy<Value = (ConcentratedCurveParameters, u128, u128, u128)> {
     nested_curve_inputs_with_size_exponents(5..=23)
 }
 
@@ -613,7 +613,7 @@ fn nested_curve_inputs() -> impl Strategy<Value = (ConcentratedCurveParameters, 
 /// atoms for each exponent e in the range.
 fn nested_curve_inputs_with_size_exponents(
     size_exponents: core::ops::RangeInclusive<u32>,
-) -> impl Strategy<Value = (ConcentratedCurveParameters, u128, u128, u64)> {
+) -> impl Strategy<Value = (ConcentratedCurveParameters, u128, u128, u128)> {
     curve_inputs(feasible_nested_parameters(), size_exponents)
 }
 
@@ -648,7 +648,7 @@ fn floor_edge_parameters() -> impl Strategy<Value = ConcentratedCurveParameters>
 fn curve_inputs(
     parameters: impl Strategy<Value = ConcentratedCurveParameters>,
     size_exponents: core::ops::RangeInclusive<u32>,
-) -> impl Strategy<Value = (ConcentratedCurveParameters, u128, u128, u64)> {
+) -> impl Strategy<Value = (ConcentratedCurveParameters, u128, u128, u128)> {
     (
         parameters,
         0_u32..=12,
@@ -659,16 +659,16 @@ fn curve_inputs(
     )
         .prop_map(
             |(parameters, price_exponent, price_jitter, size_exponent, size_jitter, offset_percent)| {
-                let price_floor = NAD as u128 * 10_u128.pow(price_exponent) / 1_000_000;
-                let center_price_nad = u64::try_from(price_floor + price_floor * price_jitter / 2_000_000).unwrap();
+                let price_floor = PRICE_SCALE * 10_u128.pow(price_exponent) / 1_000_000;
+                let center_price_e18 = price_floor + price_floor * price_jitter / 2_000_000;
                 let smaller_side = 10_u128.pow(size_exponent) * (1_000_000 + 9 * size_jitter) / 1_000_000;
-                let point_price_nad = u128::from(center_price_nad) * offset_percent / 100;
-                let (base, quote) = if point_price_nad >= NAD as u128 {
-                    (smaller_side, mul_div_u128(smaller_side, point_price_nad, NAD as u128).unwrap())
+                let point_price_e18 = center_price_e18 * offset_percent / 100;
+                let (base, quote) = if point_price_e18 >= PRICE_SCALE {
+                    (smaller_side, Price::value_at(smaller_side, point_price_e18, Rounding::Down).unwrap())
                 } else {
-                    (mul_div_u128(smaller_side, NAD as u128, point_price_nad).unwrap(), smaller_side)
+                    (Price::amount_for(smaller_side, point_price_e18, Rounding::Down).unwrap(), smaller_side)
                 };
-                (parameters, base, quote, center_price_nad)
+                (parameters, base, quote, center_price_e18)
             },
         )
 }
@@ -677,16 +677,16 @@ fn curve_inputs(
 fn dust_reserves_without_curve_liquidity_report_insufficient_liquidity() {
     // Every candidate branch floors the tail or concentrated liquidity of
     // these reserves to zero. They previously surfaced as BrokenInvariant.
-    for (base, quote, center_price_nad, peak_amplification_nad, core_half_width_bps, fade_width_bps) in [
-        (3, 3, 1_238_523_730, 1_183_490_052, 3_329, 6_123),
-        (1_236, 174, 140_769_679, 1_000_601_010, 1_269, 4_054),
+    for (base, quote, center_price_e18, peak_amplification_nad, core_half_width_bps, fade_width_bps) in [
+        (3, 3, 1_238_523_730_000_000_000, 1_183_490_052, 3_329, 6_123),
+        (1_236, 174, 140_769_679_000_000_000, 1_000_601_010, 1_269, 4_054),
     ] {
         let parameters = ConcentratedCurveParameters {
             peak_amplification_nad,
             core_half_width_bps,
             fade_width_bps,
         };
-        let result = prepare_concentrated_cache_at_point(base, quote, center_price_nad, parameters);
+        let result = prepare_concentrated_cache_at_point(base, quote, center_price_e18, parameters);
         assert!(
             matches!(
                 &result,
@@ -704,12 +704,12 @@ fn points_between_neighbouring_branch_solutions_reconstruct() {
     // neighbouring branch solutions place it in each other's region. These
     // previously failed with BrokenInvariant, from dust to 10^24 atoms.
     let mut round_trips = 0;
-    for (base, quote, center_price_nad, peak_amplification_nad, core_half_width_bps, fade_width_bps) in [
-        (4, 694, 121_328_700_000, 2_276_128_474, 2_641, 6_132),
+    for (base, quote, center_price_e18, peak_amplification_nad, core_half_width_bps, fade_width_bps) in [
+        (4, 694, 121_328_700_000_000_000_000, 2_276_128_474, 2_641, 6_132),
         (
             1_275_252_399_575_852,
             377_885_106_309_528_157,
-            510_950_000_000,
+            510_950_000_000_000_000_000,
             4_834_968_260,
             1_171,
             4_141,
@@ -717,7 +717,7 @@ fn points_between_neighbouring_branch_solutions_reconstruct() {
         (
             1_261_115_701_243_678_306,
             492_217_401_632_643_200_888,
-            628_290_000_000,
+            628_290_000_000_000_000_000,
             1_269_688_543,
             4_536,
             1_817,
@@ -725,7 +725,7 @@ fn points_between_neighbouring_branch_solutions_reconstruct() {
         (
             1_598_602_032_968_647_111_992_730,
             287_453_245_656_189_156_793_041_298,
-            491_100_000_000,
+            491_100_000_000_000_000_000,
             1_454_206_388,
             3_552,
             8_197,
@@ -737,13 +737,13 @@ fn points_between_neighbouring_branch_solutions_reconstruct() {
             fade_width_bps,
         };
         let (cache, curve) =
-            prepare_concentrated_cache_and_geometry_at_point(&mut None, base, quote, center_price_nad, parameters).unwrap();
+            prepare_concentrated_cache_and_geometry_at_point(&mut None, base, quote, center_price_e18, parameters).unwrap();
         assert_eq!(cache.geometry().unwrap(), curve);
         let point = ConcentratedCurvePoint {
             base_reserve: base,
             quote_reserve: quote,
         };
-        curve.spot_price_nad(point).unwrap();
+        curve.spot_price_e18(point).unwrap();
         // Dust outputs round to zero; round trips need a real pool.
         if base.min(quote) < 1_000_000 {
             continue;
@@ -760,7 +760,7 @@ fn points_between_neighbouring_branch_solutions_reconstruct() {
                 prepare_concentrated_cache_at_point(
                     forward.end.base_reserve,
                     forward.end.quote_reserve,
-                    center_price_nad,
+                    center_price_e18,
                     parameters,
                 )
                 .unwrap();
@@ -874,7 +874,7 @@ fn boundary_round_trip_on_one_curve_returns_at_most_its_input() {
         &mut None,
         start.base_reserve,
         start.quote_reserve,
-        921_267_992_211,
+        921_267_992_211_000_000_000,
         parameters,
     )
     .unwrap();
@@ -928,26 +928,26 @@ proptest! {
 
     #[test]
     fn feasible_nested_curves_pass_boundary_validation(
-        (parameters, base, quote, center_price_nad) in nested_curve_inputs()
+        (parameters, base, quote, center_price_e18) in nested_curve_inputs()
     ) {
-        let prepared = prepare_concentrated_cache_at_point(base, quote, center_price_nad, parameters);
-        prop_assert!(prepared.is_ok(), "{parameters:?} base={base} quote={quote} center={center_price_nad}: {prepared:?}");
+        let prepared = prepare_concentrated_cache_at_point(base, quote, center_price_e18, parameters);
+        prop_assert!(prepared.is_ok(), "{parameters:?} base={base} quote={quote} center={center_price_e18}: {prepared:?}");
     }
 
     #[test]
     fn nested_boundary_rounding_stays_below_one_atom_per_active_layer(
-        (parameters, base, quote, center_price_nad) in nested_curve_inputs()
+        (parameters, base, quote, center_price_e18) in nested_curve_inputs()
     ) {
-        let cache = prepare_concentrated_cache_at_point(base, quote, center_price_nad, parameters).unwrap();
+        let cache = prepare_concentrated_cache_at_point(base, quote, center_price_e18, parameters).unwrap();
         let curve = cache.geometry().unwrap();
         let regions = nested_region_liquidities(cache);
         let sqrt_prices = [
-            cache.outer_upper_sqrt_price_nad,
-            cache.core_upper_sqrt_price_nad,
-            cache.core_lower_sqrt_price_nad,
-            cache.outer_lower_sqrt_price_nad,
+            cache.outer_upper_sqrt_price_e18,
+            cache.core_upper_sqrt_price_e18,
+            cache.core_lower_sqrt_price_e18,
+            cache.outer_lower_sqrt_price_e18,
         ];
-        let scale = BigUint::from(NAD);
+        let scale = BigUint::from(PRICE_SCALE);
         for (boundary_index, boundary) in curve.nested_boundaries.into_iter().enumerate() {
             let sqrt_price = BigUint::from(sqrt_prices[boundary_index]);
             for region in [boundary_index, boundary_index + 1] {
@@ -955,8 +955,9 @@ proptest! {
                 let layers = BigUint::from(regions[region].len());
                 let liquidity: BigUint = regions[region].iter().map(|&value| BigUint::from(value)).sum();
                 let (effective_base, effective_quote) = curve.nested_effective_reserves(boundary, region).unwrap();
-                // Exact base is liquidity * NAD / sqrt_price; exact quote is
-                // liquidity * sqrt_price / NAD. Both must lie in [v, v + k).
+                // Exact base is liquidity * S / sqrt_price; exact quote is
+                // liquidity * sqrt_price / S, at the sqrt scale S = 1e18.
+                // Both must lie in [v, v + k).
                 let base_numerator = &liquidity * &scale;
                 let effective_base = BigUint::from(effective_base);
                 prop_assert!(&effective_base * &sqrt_price <= base_numerator);
@@ -971,9 +972,9 @@ proptest! {
 
     #[test]
     fn nested_boundary_validation_rejects_one_percent_price_jumps(
-        (parameters, base, quote, center_price_nad) in nested_curve_inputs()
+        (parameters, base, quote, center_price_e18) in nested_curve_inputs()
     ) {
-        let curve = prepare_concentrated_cache_at_point(base, quote, center_price_nad, parameters)
+        let curve = prepare_concentrated_cache_at_point(base, quote, center_price_e18, parameters)
             .unwrap()
             .geometry()
             .unwrap();
@@ -1002,10 +1003,10 @@ proptest! {
     }
     #[test]
     fn points_near_nested_boundaries_reconstruct(
-        (parameters, base, quote, center_price_nad) in nested_curve_inputs(),
+        (parameters, base, quote, center_price_e18) in nested_curve_inputs(),
         offset in -16_i128..=16,
     ) {
-        let curve = prepare_concentrated_cache_at_point(base, quote, center_price_nad, parameters)
+        let curve = prepare_concentrated_cache_at_point(base, quote, center_price_e18, parameters)
             .unwrap()
             .geometry()
             .unwrap();
@@ -1015,24 +1016,24 @@ proptest! {
                     &mut None,
                     point.base_reserve,
                     point.quote_reserve,
-                    center_price_nad,
+                    center_price_e18,
                     parameters,
                 );
-                prop_assert!(prepared.is_ok(), "{parameters:?} center={center_price_nad} {point:?}: {prepared:?}");
+                prop_assert!(prepared.is_ok(), "{parameters:?} center={center_price_e18} {point:?}: {prepared:?}");
                 let (_, local) = prepared.unwrap();
-                prop_assert!(local.spot_price_nad_prevalidated(point).is_ok());
+                prop_assert!(local.spot_price_e18_prevalidated(point).is_ok());
             }
         }
     }
 
     #[test]
     fn swaps_from_nested_boundary_points_reprepare_at_their_endpoints(
-        (parameters, base, quote, center_price_nad) in nested_curve_inputs(),
+        (parameters, base, quote, center_price_e18) in nested_curve_inputs(),
         boundary_index in 0_usize..4,
         offset in -16_i128..=16,
         input_ppm in 1_u128..=100_000,
     ) {
-        let curve = prepare_concentrated_cache_at_point(base, quote, center_price_nad, parameters)
+        let curve = prepare_concentrated_cache_at_point(base, quote, center_price_e18, parameters)
             .unwrap()
             .geometry()
             .unwrap();
@@ -1043,7 +1044,7 @@ proptest! {
             &mut None,
             start.base_reserve,
             start.quote_reserve,
-            center_price_nad,
+            center_price_e18,
             parameters,
         )
         .unwrap();
@@ -1059,14 +1060,14 @@ proptest! {
             let end = prepare_concentrated_cache_at_point(
                 forward.end.base_reserve,
                 forward.end.quote_reserve,
-                center_price_nad,
+                center_price_e18,
                 parameters,
             );
             prop_assert!(
                 end.is_ok()
                     || is_error(&end, ErrorCode::InsufficientLiquidity)
                     || is_error(&end, ErrorCode::InvalidMarketConfig),
-                "{parameters:?} center={center_price_nad} {direction:?} end={:?}: {end:?}",
+                "{parameters:?} center={center_price_e18} {direction:?} end={:?}: {end:?}",
                 forward.end
             );
         }
@@ -1074,10 +1075,10 @@ proptest! {
 
     #[test]
     fn prepared_points_lie_on_their_own_region_within_the_rounding_band(
-        (parameters, base, quote, center_price_nad) in nested_curve_inputs(),
+        (parameters, base, quote, center_price_e18) in nested_curve_inputs(),
         offset in -16_i128..=16,
     ) {
-        let curve = prepare_concentrated_cache_at_point(base, quote, center_price_nad, parameters)
+        let curve = prepare_concentrated_cache_at_point(base, quote, center_price_e18, parameters)
             .unwrap()
             .geometry()
             .unwrap();
@@ -1088,26 +1089,26 @@ proptest! {
                 &mut None,
                 point.base_reserve,
                 point.quote_reserve,
-                center_price_nad,
+                center_price_e18,
                 parameters,
             )
             .unwrap();
             let offset_atoms = own_region_offset_atoms(cache, local, point);
             prop_assert!(
                 offset_atoms <= reconstruction_band_atoms(cache),
-                "{parameters:?} center={center_price_nad} {point:?}: {offset_atoms} atoms off"
+                "{parameters:?} center={center_price_e18} {point:?}: {offset_atoms} atoms off"
             );
         }
     }
 
     #[test]
     fn round_trips_from_nested_boundary_points_return_at_most_their_input(
-        (parameters, base, quote, center_price_nad) in nested_curve_inputs(),
+        (parameters, base, quote, center_price_e18) in nested_curve_inputs(),
         boundary_index in 0_usize..4,
         offset in -16_i128..=16,
         input_ppm in 1_u128..=100_000,
     ) {
-        let curve = prepare_concentrated_cache_at_point(base, quote, center_price_nad, parameters)
+        let curve = prepare_concentrated_cache_at_point(base, quote, center_price_e18, parameters)
             .unwrap()
             .geometry()
             .unwrap();
@@ -1118,7 +1119,7 @@ proptest! {
             &mut None,
             start.base_reserve,
             start.quote_reserve,
-            center_price_nad,
+            center_price_e18,
             parameters,
         )
         .unwrap();
@@ -1132,7 +1133,7 @@ proptest! {
             let Ok(back) = start_curve.quote_exact_in(forward.end, forward.amount_out, reverse) else { continue };
             prop_assert!(
                 back.amount_out <= input,
-                "{parameters:?} center={center_price_nad} {start:?} {direction:?}: {input} -> {} -> {}",
+                "{parameters:?} center={center_price_e18} {start:?} {direction:?}: {input} -> {} -> {}",
                 forward.amount_out,
                 back.amount_out
             );
@@ -1149,7 +1150,7 @@ proptest! {
     // up to a few thousand atoms per round trip.
     #[test]
     fn rebuilt_round_trips_never_gain_more_than_the_minimum_fee(
-        (parameters, base, quote, center_price_nad) in curve_inputs(
+        (parameters, base, quote, center_price_e18) in curve_inputs(
             prop_oneof![feasible_nested_parameters(), floor_edge_parameters()],
             8..=23,
         ),
@@ -1160,11 +1161,11 @@ proptest! {
     ) {
         let ordinary = ConcentratedCurvePoint { base_reserve: base, quote_reserve: quote };
         let start = if near_boundary {
-            start_near_boundary(parameters, center_price_nad, ordinary, boundary_index, offset)
+            start_near_boundary(parameters, center_price_e18, ordinary, boundary_index, offset)
         } else {
             Some(ordinary)
         };
-        if let Some(excess) = start.and_then(|start| rebuilt_round_trip_excess(parameters, center_price_nad, start, input_ppm)) {
+        if let Some(excess) = start.and_then(|start| rebuilt_round_trip_excess(parameters, center_price_e18, start, input_ppm)) {
             prop_assert!(false, "{excess}");
         }
     }
@@ -1173,27 +1174,27 @@ proptest! {
     // the smallest pools it covers, and starts within rounding of a boundary.
     #[test]
     fn rebuilt_round_trips_at_the_tail_floor_never_gain_more_than_the_minimum_fee(
-        (parameters, base, quote, center_price_nad) in curve_inputs(floor_edge_parameters(), 8..=9),
+        (parameters, base, quote, center_price_e18) in curve_inputs(floor_edge_parameters(), 8..=9),
         boundary_index in 0_usize..4,
         offset in -16_i128..=16,
         input_ppm in 1_u128..=100_000,
     ) {
         let ordinary = ConcentratedCurvePoint { base_reserve: base, quote_reserve: quote };
-        let start = start_near_boundary(parameters, center_price_nad, ordinary, boundary_index, offset);
-        if let Some(excess) = start.and_then(|start| rebuilt_round_trip_excess(parameters, center_price_nad, start, input_ppm)) {
+        let start = start_near_boundary(parameters, center_price_e18, ordinary, boundary_index, offset);
+        if let Some(excess) = start.and_then(|start| rebuilt_round_trip_excess(parameters, center_price_e18, start, input_ppm)) {
             prop_assert!(false, "{excess}");
         }
     }
 
     #[test]
     fn exact_in_output_never_falls_past_a_nested_boundary(
-        (parameters, base, quote, center_price_nad) in nested_curve_inputs(),
+        (parameters, base, quote, center_price_e18) in nested_curve_inputs(),
         boundary_index in 0_usize..4,
         offset in -16_i128..=16,
         extra_exponent in 0_u32..=7,
         extra_digit in 1_u128..=9,
     ) {
-        let curve = prepare_concentrated_cache_at_point(base, quote, center_price_nad, parameters)
+        let curve = prepare_concentrated_cache_at_point(base, quote, center_price_e18, parameters)
             .unwrap()
             .geometry()
             .unwrap();
@@ -1204,7 +1205,7 @@ proptest! {
             &mut None,
             start.base_reserve,
             start.quote_reserve,
-            center_price_nad,
+            center_price_e18,
             parameters,
         )
         .unwrap();
@@ -1220,21 +1221,21 @@ proptest! {
             let past = start_curve.quote_exact_in(start, input, direction);
             prop_assert!(
                 matches!(&past, Ok(quote) if quote.amount_out >= at_boundary.amount_out),
-                "{parameters:?} center={center_price_nad} {start:?} {direction:?} crossing={crossing} input={input}: {past:?}"
+                "{parameters:?} center={center_price_e18} {start:?} {direction:?} crossing={crossing} input={input}: {past:?}"
             );
         }
     }
 
     #[test]
     fn dust_nested_curves_fail_only_with_size_errors(
-        (parameters, base, quote, center_price_nad) in nested_curve_inputs_with_size_exponents(0..=4)
+        (parameters, base, quote, center_price_e18) in nested_curve_inputs_with_size_exponents(0..=4)
     ) {
-        let prepared = prepare_concentrated_cache_at_point(base, quote, center_price_nad, parameters);
+        let prepared = prepare_concentrated_cache_at_point(base, quote, center_price_e18, parameters);
         prop_assert!(
             prepared.is_ok()
                 || is_error(&prepared, ErrorCode::InsufficientLiquidity)
                 || is_error(&prepared, ErrorCode::InvalidMarketConfig),
-            "{parameters:?} base={base} quote={quote} center={center_price_nad}: {prepared:?}"
+            "{parameters:?} base={base} quote={quote} center={center_price_e18}: {prepared:?}"
         );
     }
 }
@@ -1258,29 +1259,33 @@ fn wide_value(bits: usize, limbs: [u64; 8]) -> U512 {
 
 /// floor((floor(sqrt(D)) -+ linear) / (2q)) with D = linear^2 + 4qc in
 /// arbitrary precision: the closed form the root solve evaluated before any
-/// estimate. `None` when D needs more than 512 bits.
-fn reference_quadratic_root(quadratic: U512, linear: U512, negative_linear: bool, constant: U512) -> Option<BigUint> {
+/// estimate, and whether D fits 512 bits.
+fn reference_quadratic_root(quadratic: U512, linear: U512, negative_linear: bool, constant: U512) -> (BigUint, bool) {
     let (q, s, c) = (big(quadratic), big(linear), big(constant));
     let discriminant = &s * &s + BigUint::from(4_u8) * &q * &c;
-    if discriminant.bits() > 512 {
-        return None;
-    }
+    let fits = discriminant.bits() <= 512;
     let root = discriminant.sqrt();
     let numerator = if negative_linear { root + s } else { root - s };
-    Some(numerator / (BigUint::from(2_u8) * q))
+    (numerator / (BigUint::from(2_u8) * q), fits)
 }
 
+/// A discriminant within 512 bits always solves. Beyond it the solve
+/// estimates from scaled coefficients and confirms on the exact polynomial:
+/// it returns the exact root, and must whenever that root is below 2^118 and
+/// the polynomial two past it still fits 512 bits; otherwise it may overflow.
 fn assert_quadratic_root(quadratic: U512, linear: U512, negative_linear: bool, constant: U512) {
     let solved = quadratic_root_floor(quadratic, linear, negative_linear, constant);
-    match reference_quadratic_root(quadratic, linear, negative_linear, constant) {
-        Some(expected) => {
-            assert_eq!(
-                big(solved.unwrap()),
-                expected,
-                "q={quadratic} linear={linear} negative={negative_linear} c={constant}"
-            );
+    let (expected, discriminant_fits) = reference_quadratic_root(quadratic, linear, negative_linear, constant);
+    let context = format!("q={quadratic} linear={linear} negative={negative_linear} c={constant}");
+    let beyond = &expected + BigUint::from(2_u8);
+    let confirmable = expected.bits() <= 118
+        && (big(quadratic) * &beyond * &beyond + big(linear) * &beyond + big(constant)).bits() <= 511;
+    match solved {
+        Ok(root) => assert_eq!(big(root), expected, "{context}"),
+        Err(_) => {
+            assert!(is_error(&solved, ErrorCode::InvariantOverflow), "{context}");
+            assert!(!discriminant_fits && !confirmable, "{context}: expected root {expected}");
         }
-        None => assert!(is_error(&solved, ErrorCode::InvariantOverflow)),
     }
 }
 
@@ -1368,13 +1373,14 @@ proptest! {
         let constant = wide_value(constant_bits, limbs.2);
         assert_quadratic_root(quadratic, linear, negative_linear, constant);
         // A confirmed estimate is the exact root; anything else falls back.
-        if let Some(expected) = reference_quadratic_root(quadratic, linear, negative_linear, constant) {
+        let (expected, discriminant_fits) = reference_quadratic_root(quadratic, linear, negative_linear, constant);
+        if discriminant_fits {
             let discriminant = mul_u512(&linear, &linear)
                 .unwrap()
                 .checked_add(mul_u512(&quadratic, &constant).unwrap() << 2)
                 .unwrap();
             if let Some(confirmed) =
-                confirmed_quadratic_root(&quadratic, &linear, negative_linear, &constant, &discriminant)
+                confirmed_quadratic_root(&quadratic, &linear, negative_linear, &constant, &discriminant, 0)
             {
                 prop_assert_eq!(big(confirmed), expected);
             } else {
@@ -1383,6 +1389,31 @@ proptest! {
             }
         }
     }
+
+    // Sqrt bounds at 1e18 give single-band quadratics whose discriminant
+    // needs more than 512 bits on deep curves. Each case puts the floor root
+    // at a chosen value; the solve must return it.
+    #[test]
+    fn quadratic_roots_beyond_a_512_bit_discriminant_are_exact(
+        quadratic_bits in 120_usize..=300,
+        root_bits in 1_usize..=118,
+        linear_bits in 0_usize..=380,
+        limbs in any::<([u64; 8], [u64; 8], [u64; 8])>(),
+        negative_linear in any::<bool>(),
+    ) {
+        let quadratic = wide_value(quadratic_bits, limbs.0);
+        let root = wide_value(root_bits, limbs.1);
+        let linear = wide_value(linear_bits, limbs.2);
+        let quadratic_term = mul_u512(&root, &root).and_then(|square| mul_u512(&quadratic, &square));
+        let linear_term = mul_u512(&linear, &root);
+        let constant = match (quadratic_term, linear_term) {
+            (Some(quadratic_term), Some(linear_term)) if negative_linear => quadratic_term.checked_sub(linear_term),
+            (Some(quadratic_term), Some(linear_term)) => quadratic_term.checked_add(linear_term),
+            _ => None,
+        };
+        prop_assume!(constant.is_some_and(|constant| !constant.is_zero() && constant.bits() <= 500));
+        assert_quadratic_root(quadratic, linear, negative_linear, constant.unwrap());
+    }
 }
 
 proptest! {
@@ -1390,12 +1421,12 @@ proptest! {
 
     #[test]
     fn kept_solvers_reconstruct_exactly_as_fresh_ones(
-        (parameters, base, quote, center_price_nad) in nested_curve_inputs(),
-        (other_parameters, other_base, other_quote, other_center_price_nad) in nested_curve_inputs(),
+        (parameters, base, quote, center_price_e18) in nested_curve_inputs(),
+        (other_parameters, other_base, other_quote, other_center_price_e18) in nested_curve_inputs(),
         next_percent in 50_u128..=200,
     ) {
-        let fresh = |base, quote, center_price_nad, parameters| {
-            prepare_concentrated_cache_and_geometry_at_point(&mut None, base, quote, center_price_nad, parameters)
+        let fresh = |base, quote, center_price_e18, parameters| {
+            prepare_concentrated_cache_and_geometry_at_point(&mut None, base, quote, center_price_e18, parameters)
         };
         let same = |kept: &Result<(ConcentratedCurveCache, ConcentratedCurveGeometry)>,
                     fresh: &Result<(ConcentratedCurveCache, ConcentratedCurveGeometry)>| match (kept, fresh) {
@@ -1411,20 +1442,99 @@ proptest! {
         let next_base = base * next_percent / 100;
         for (base, quote) in [(base, quote), (next_base.max(1), quote), (0, quote)] {
             let kept = prepare_concentrated_cache_and_geometry_at_point(
-                &mut solver, base, quote, center_price_nad, parameters,
+                &mut solver, base, quote, center_price_e18, parameters,
             );
-            prop_assert!(same(&kept, &fresh(base, quote, center_price_nad, parameters)));
+            prop_assert!(same(&kept, &fresh(base, quote, center_price_e18, parameters)));
         }
         // A solver kept for another center or policy is rebuilt.
-        for (center_price_nad, parameters) in [
-            (other_center_price_nad, parameters),
-            (other_center_price_nad, other_parameters),
-            (other_center_price_nad, ConcentratedCurveParameters { peak_amplification_nad: NAD, core_half_width_bps: 0, fade_width_bps: 0 }),
+        for (center_price_e18, parameters) in [
+            (other_center_price_e18, parameters),
+            (other_center_price_e18, other_parameters),
+            (other_center_price_e18, ConcentratedCurveParameters { peak_amplification_nad: NAD, core_half_width_bps: 0, fade_width_bps: 0 }),
         ] {
             let kept = prepare_concentrated_cache_and_geometry_at_point(
-                &mut solver, other_base, other_quote, center_price_nad, parameters,
+                &mut solver, other_base, other_quote, center_price_e18, parameters,
             );
-            prop_assert!(same(&kept, &fresh(other_base, other_quote, center_price_nad, parameters)));
+            prop_assert!(same(&kept, &fresh(other_base, other_quote, center_price_e18, parameters)));
         }
     }
+}
+
+/// With sqrt bounds at 1e18 the single-band quadratics carry the sqrt scale
+/// squared where the NAD form carried NAD², so deep curves need a
+/// discriminant above 512 bits; without the scaled estimate these
+/// reconstructions overflowed from a depth of 1e24 at a price of 1 and 1e12
+/// at 1e12. They reconstruct as deep as with a 1e9 coordinate, onto the
+/// curve they traded on.
+#[test]
+fn single_band_curves_reconstruct_beyond_a_512_bit_discriminant() {
+    let parameters = ConcentratedCurveParameters {
+        peak_amplification_nad: 20 * NAD,
+        core_half_width_bps: 100,
+        fade_width_bps: 0,
+    };
+    for (center, depth) in [
+        (PRICE_SCALE, 10_u128.pow(38)),
+        (100_000 * PRICE_SCALE, 10_u128.pow(36)),
+        (10_u128.pow(30), 10_u128.pow(32)),
+    ] {
+        let (cache, geometry) = prepare_concentrated_cache_and_geometry_at_depth(center, depth, parameters).unwrap();
+        let point = cache.center_point_with_geometry(center, geometry).unwrap();
+        for (direction, reserve) in [
+            (ConcentratedCurveDirection::BaseToQuote, point.base_reserve),
+            (ConcentratedCurveDirection::QuoteToBase, point.quote_reserve),
+        ] {
+            for share in [100, 2, 1] {
+                let forward = geometry.quote_exact_in(point, reserve / share, direction).unwrap();
+                let (rebuilt, _) = prepare_concentrated_cache_and_geometry_at_point(
+                    &mut None,
+                    forward.end.base_reserve,
+                    forward.end.quote_reserve,
+                    center,
+                    parameters,
+                )
+                .unwrap();
+                let total = rebuilt.tail_liquidity + rebuilt.concentrated_liquidity;
+                assert!(
+                    total.abs_diff(depth) <= depth / 1_000_000_000_000,
+                    "center {center} depth {depth} {direction:?} 1/{share}: rebuilt {total}"
+                );
+            }
+        }
+    }
+}
+
+/// Nemesis R154-AMM-01: a band narrower than one price unit (1e-18) around its
+/// center still places the center's point in the band, at the center's spot.
+/// Comparing the price with floored boundary prices rounded a boundary onto
+/// the center and chose a tail formula.
+#[test]
+fn a_point_at_a_sub_unit_band_center_stays_in_the_band() {
+    let mut checked = 0;
+    for (core, fade) in [(1_u16, 0_u16), (100, 0), (1, 1), (5, 10), (25, 50), (250, 500)] {
+        let parameters = ConcentratedCurveParameters {
+            peak_amplification_nad: 2 * NAD,
+            core_half_width_bps: core,
+            fade_width_bps: fade,
+        };
+        if parameters.validate(MAX_AMM_AMPLIFICATION_NAD).is_err() {
+            continue;
+        }
+        for center in 2_u128..=2_000 {
+            let Ok((cache, geometry)) = prepare_concentrated_cache_and_geometry_at_depth(center, 1_u128 << 100, parameters)
+            else {
+                continue;
+            };
+            let point = geometry.point_at_price_e18(center, cache.tail_liquidity).unwrap();
+            let region = geometry.branch(point);
+            let (base, quote) = geometry.effective_reserves(point, region).unwrap();
+            let spot = quote as f64 * 1e18 / base as f64;
+            assert!(
+                region == ConcentratedCurveBranch::Inner && (spot - center as f64).abs() / (center as f64) < 1e-6,
+                "{core}/{fade} at {center}: spot {spot} in {region:?}"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 5_000, "{checked}");
 }

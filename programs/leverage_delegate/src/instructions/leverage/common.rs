@@ -4,8 +4,8 @@ use super::*;
 pub struct CreateLeverageOrderArgs {
     pub order_id: u64,
     pub kind: u8,
-    /// Symmetric EMA threshold in whole debt tokens per collateral token, scaled by NAD.
-    pub trigger_price_nad: u64,
+    /// Symmetric EMA threshold in whole debt tokens per collateral token, at Dusk's `PRICE_SCALE`.
+    pub trigger_price_e18: u128,
     /// Portion of the current position closed when triggered. `10_000` is a
     /// full close; smaller values realize one proportional slice.
     pub close_bps: u16,
@@ -17,8 +17,8 @@ pub struct CreateLeverageOrderArgs {
 pub struct UpdateLeverageOrderArgs {
     pub order_id: u64,
     pub kind: u8,
-    /// Symmetric EMA threshold in whole debt tokens per collateral token, scaled by NAD.
-    pub trigger_price_nad: u64,
+    /// Symmetric EMA threshold in whole debt tokens per collateral token, at Dusk's `PRICE_SCALE`.
+    pub trigger_price_e18: u128,
     pub close_bps: u16,
     /// Positive minimum owner credit in debt-token atoms after debt and all fees.
     pub min_owner_payout: u64,

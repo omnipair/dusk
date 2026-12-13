@@ -1,5 +1,6 @@
 use super::*;
 use spl_token_2022::extension::transfer_fee::TransferFee;
+use crate::constants::PRICE_SCALE;
 use crate::state::AmmConfig;
 use crate::transitions::amm::PreparedSwap;
 use crate::{
@@ -75,10 +76,10 @@ fn preview_test_market(existing_base_debt: u64, aggregate_quote_contribution: u6
     market.config.global_health_contribution_cap_bps = 15_000;
     let curve_depth_ema_nad = market.normalize_amount(1_000_000, 0).unwrap();
     market.risk = Risk {
-        base_price_ema_nad: NAD,
-        quote_price_ema_nad: NAD,
-        directional_base_price_ema_nad: NAD,
-        directional_quote_price_ema_nad: NAD,
+        base_price_ema_e18: PRICE_SCALE,
+        quote_price_ema_e18: PRICE_SCALE,
+        directional_base_price_ema_e18: PRICE_SCALE,
+        directional_quote_price_ema_e18: PRICE_SCALE,
         curve_depth_ema_nad,
         ..Risk::default()
     };
@@ -93,7 +94,7 @@ fn unseeded_market_has_a_zero_spot_preview() {
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
         let side = preview_side(&market, asset, 0).unwrap();
         assert_eq!(side.srlp_supply, 0);
-        assert_eq!(side.spot_price_nad, 0);
+        assert_eq!(side.spot_price_e18, 0);
         assert_eq!(side.borrow_index_nad, market.debt.borrow_index(asset));
     }
     market.market_health().unwrap();
@@ -115,7 +116,7 @@ fn drained_market_previews_locked_dust_without_reconstructing_a_trade_curve() {
         assert_eq!(preview.srlp_supply, MIN_LIQUIDITY);
         assert_eq!(preview.live_reserve, market.side(asset).reserves.live_reserve);
         assert!(preview.srlp_exchange_rate_nad > 0);
-        assert_eq!(preview.spot_price_nad, 0);
+        assert_eq!(preview.spot_price_e18, 0);
         assert_eq!(preview.conservative_depth_nad, 0);
         assert_eq!(preview.daily_borrow_remaining, 0);
     }
@@ -1061,7 +1062,7 @@ fn compounded_swap_observes_final_reserves_for_volatility_and_next_slot_ema() {
                 market.config.amm.set_concentrated_curve_parameters(parameters).unwrap();
                 *market.amm = crate::state::AmmState::default();
                 market.prepare_amm_for_swap(1).unwrap();
-                let ema_before = market.amm.price_ema_nad;
+                let ema_before = (market.amm.price_ema_e18, market.amm.price_ema_remainder_nad);
                 let request = SwapRequest {
                     current_slot: 1,
                     current_unix_timestamp: 0,
@@ -1071,11 +1072,11 @@ fn compounded_swap_observes_final_reserves_for_volatility_and_next_slot_ema() {
                 };
                 let mut prepared = request.prepare(&mut market).unwrap();
                 let quote = prepared.quote;
-                assert_ne!(quote.end_price_nad, quote.reserve_end_price_nad);
+                assert_ne!(quote.end_price_e18, quote.reserve_end_price_e18);
                 let expected_volatility = volatility_after_success_nad(
                     quote.decayed_volatility_nad,
-                    quote.start_price_nad,
-                    quote.reserve_end_price_nad,
+                    quote.start_price_e18,
+                    quote.reserve_end_price_e18,
                     NAD,
                     NAD,
                 )
@@ -1083,19 +1084,15 @@ fn compounded_swap_observes_final_reserves_for_volatility_and_next_slot_ema() {
                 prepared
                     .finalize_state(&mut market, 1, 0, crate::state::ProtocolAuctionSplit::default())
                     .unwrap();
-                assert_eq!(market.amm.last_trade_price_nad, quote.reserve_end_price_nad);
+                assert_eq!(market.amm.last_trade_price_e18, quote.reserve_end_price_e18);
                 assert_eq!(market.amm.volatility_accumulator_nad, expected_volatility);
                 assert_eq!(quote.post_success_volatility_nad, expected_volatility);
-                assert_eq!(market.risk.cached_spot_base_price_nad, quote.reserve_end_price_nad);
-                assert_eq!(market.amm.price_ema_nad, ema_before);
+                assert_eq!(market.risk.cached_spot_base_price_e18, quote.reserve_end_price_e18);
+                assert_eq!((market.amm.price_ema_e18, market.amm.price_ema_remainder_nad), ema_before);
 
                 let next_slot = 1 + MIN_HALF_LIFE_MS / crate::constants::TARGET_MS_PER_SLOT;
                 let alpha = ema_decay_nad(1, next_slot, MIN_HALF_LIFE_MS);
-                let expected_ema = price_ema(
-                    (ema_before, market.amm.price_ema_fraction_e18),
-                    quote.reserve_end_price_nad,
-                    alpha,
-                );
+                let expected_ema = price_ema(ema_before, quote.reserve_end_price_e18, alpha);
                 let expected_decay = market.amm.decayed_volatility(&market.config.amm, next_slot).unwrap();
                 let next = SwapRequest {
                     current_slot: next_slot,
@@ -1103,7 +1100,7 @@ fn compounded_swap_observes_final_reserves_for_volatility_and_next_slot_ema() {
                 }
                 .prepare(&mut market)
                 .unwrap();
-                assert_eq!((market.amm.price_ema_nad, market.amm.price_ema_fraction_e18), expected_ema);
+                assert_eq!((market.amm.price_ema_e18, market.amm.price_ema_remainder_nad), expected_ema);
                 assert_eq!(next.quote.decayed_volatility_nad, expected_decay);
                 assert!(next.quote.fee.volatility_surcharge_debit > 0);
             }
@@ -1253,7 +1250,7 @@ fn preview_and_spot_share_the_exact_post_quote_state_lifecycle() {
     // The EMA is far below the center and the first trade sells base, moving
     // spot toward it, so a move is wanted; none can be applied in the
     // initialization slot, which keeps the target stale.
-    retained_market.amm.price_ema_nad = retained_market.amm.center_price_nad / 2;
+    retained_market.amm.price_ema_e18 = retained_market.amm.center_price_e18 / 2;
     let mut first = SwapRequest {
         current_slot: 1,
         current_unix_timestamp: 0,
@@ -1403,8 +1400,8 @@ fn r2_contribution_market() -> Market {
     market.config.curve_depth_ema_half_life_ms = 60_000;
     *market.amm = crate::state::AmmState::default();
     market.prepare_amm_for_swap(1).unwrap();
-    market.risk.base_price_ema_nad = NAD;
-    market.risk.quote_price_ema_nad = NAD;
+    market.risk.base_price_ema_e18 = PRICE_SCALE;
+    market.risk.quote_price_ema_e18 = PRICE_SCALE;
     market.observe_current_risk(1).unwrap();
     market
 }
@@ -1489,7 +1486,7 @@ fn a_same_slot_push_does_not_move_the_contribution_cap() {
         let mut pushed = market.clone();
         r2_swap(&mut pushed, MarketAsset::Base, push * R2_UNIT, slot);
         pushed.update_at_slot(slot).unwrap();
-        assert!(pushed.risk.directional_base_price_ema_nad < market.risk.directional_base_price_ema_nad);
+        assert!(pushed.risk.directional_base_price_ema_e18 < market.risk.directional_base_price_ema_e18);
         assert!(health_at(&pushed) <= honest, "push {push}");
     }
 }
@@ -1523,7 +1520,7 @@ fn a_donation_at_a_pushed_price_does_not_lower_market_health() {
     let base_before = attacked.curve_reserve(MarketAsset::Base).unwrap();
     r2_swap(&mut attacked, MarketAsset::Base, 50_000 * R2_UNIT, slot);
     attacked.update_at_slot(slot).unwrap();
-    assert!(attacked.risk.directional_base_price_ema_nad < attacked.risk.base_price_ema_nad);
+    assert!(attacked.risk.directional_base_price_ema_e18 < attacked.risk.base_price_ema_e18);
     attacked.deposit_collateral(&mut victim, MarketAsset::Base, 1).unwrap();
     assert!(attacked.debt.global_health_base_value_for_quote_debt_nad >= recorded);
     let (mut low, mut high) = (0_u64, 200_000 * R2_UNIT);
@@ -1598,7 +1595,7 @@ fn dynamic_surcharge_is_retained_only_while_a_recenter_is_pending() {
     };
     *market.amm = crate::state::AmmState::default();
     market.prepare_amm_for_swap(1).unwrap();
-    let center = market.amm.center_price_nad;
+    let center = market.amm.center_price_e18;
 
     // Two-way flow that keeps the EMA within one step of the center: every
     // surcharge is distributed and the bucket stays empty.
@@ -1616,7 +1613,7 @@ fn dynamic_surcharge_is_retained_only_while_a_recenter_is_pending() {
         }
     }
     assert!(surcharged >= 300, "only {surcharged} surcharged swaps");
-    assert_eq!(market.amm.center_price_nad, center);
+    assert_eq!(market.amm.center_price_e18, center);
     assert_eq!(market.base_side.reserves.protected_recenter_reserve, 0);
     assert_eq!(market.quote_side.reserves.protected_recenter_reserve, 0);
 
@@ -1626,10 +1623,10 @@ fn dynamic_surcharge_is_retained_only_while_a_recenter_is_pending() {
     // surcharge is retained to fund it.
     slot += 1;
     swap(&mut market, MarketAsset::Quote, 100_000, slot);
-    let spot = market.current_concentrated_spot_price_nad().unwrap().unwrap();
+    let spot = market.current_concentrated_spot_price_e18().unwrap().unwrap();
     assert!(spot > center + center / 25);
-    market.amm.price_ema_nad = spot;
-    market.amm.last_trade_price_nad = spot;
+    market.amm.price_ema_e18 = spot;
+    market.amm.last_trade_price_e18 = spot;
     slot += 1;
     let (fee, stale) = swap(&mut market, MarketAsset::Quote, 10_000, slot);
     assert!(!stale);
@@ -1639,7 +1636,7 @@ fn dynamic_surcharge_is_retained_only_while_a_recenter_is_pending() {
     assert_eq!(fee.retained_surcharge, fee.dynamic_surcharge_debit);
     assert_eq!(fee.distributed_surcharge_debit, 0);
     assert_eq!(market.quote_side.reserves.protected_recenter_reserve, fee.retained_surcharge);
-    assert_eq!(market.amm.center_price_nad, center);
+    assert_eq!(market.amm.center_price_e18, center);
 
     // Next slot the bucket funds the move: it is deployed and the center
     // steps toward the EMA. The EMA is still more than a step away, so the
@@ -1647,7 +1644,7 @@ fn dynamic_surcharge_is_retained_only_while_a_recenter_is_pending() {
     slot += 1;
     let (fee, stale) = swap(&mut market, MarketAsset::Quote, 10_000, slot);
     assert!(stale);
-    let moved_center = market.amm.center_price_nad;
+    let moved_center = market.amm.center_price_e18;
     assert!(moved_center > center);
     assert_eq!(market.amm.last_adjustment_slot, slot);
     assert!(fee.dynamic_surcharge_debit > 0);
@@ -1658,8 +1655,8 @@ fn dynamic_surcharge_is_retained_only_while_a_recenter_is_pending() {
     // The EMA settles within one step of the center: no move is pending and
     // the surcharge is distributed again. The last retained atoms stay in the
     // bucket until a later recenter deploys them.
-    market.amm.price_ema_nad = moved_center;
-    market.amm.last_trade_price_nad = moved_center;
+    market.amm.price_ema_e18 = moved_center;
+    market.amm.last_trade_price_e18 = moved_center;
     slot += 1;
     let (fee, stale) = swap(&mut market, MarketAsset::Quote, 10_000, slot);
     assert!(!stale);
@@ -1668,7 +1665,7 @@ fn dynamic_surcharge_is_retained_only_while_a_recenter_is_pending() {
     assert!(fee.dynamic_surcharge_debit > 0);
     assert_eq!(fee.retained_surcharge, 0);
     assert_eq!(fee.distributed_surcharge_debit, fee.dynamic_surcharge_debit);
-    assert_eq!(market.amm.center_price_nad, moved_center);
+    assert_eq!(market.amm.center_price_e18, moved_center);
     assert_eq!(market.quote_side.reserves.protected_recenter_reserve, retained);
     assert_eq!(market.base_side.reserves.protected_recenter_reserve, 0);
 }
@@ -2093,7 +2090,7 @@ fn debt_free_position_can_withdraw_all_and_zero_draw_remains_zero() {
     assert_eq!(quote.projected_borrow_amount, 0);
     assert_eq!(quote.existing_debt, 0);
     assert_eq!(quote.liquidation_cf_bps, 0);
-    assert_eq!(quote.liquidation_price_nad, 0);
+    assert_eq!(quote.liquidation_price_e18, 0);
 }
 
 #[test]
@@ -2104,10 +2101,10 @@ fn debt_free_withdrawal_capacity_does_not_require_borrow_depth() {
     market.quote_side.asset_decimals = 0;
     market.debt.base_borrow_index_nad = NAD as u128;
     market.debt.quote_borrow_index_nad = NAD as u128;
-    market.risk.base_price_ema_nad = NAD;
-    market.risk.quote_price_ema_nad = NAD;
-    market.risk.directional_base_price_ema_nad = NAD;
-    market.risk.directional_quote_price_ema_nad = NAD;
+    market.risk.base_price_ema_e18 = PRICE_SCALE;
+    market.risk.quote_price_ema_e18 = PRICE_SCALE;
+    market.risk.directional_base_price_ema_e18 = PRICE_SCALE;
+    market.risk.directional_quote_price_ema_e18 = PRICE_SCALE;
     market.assert_started_at(0).unwrap();
 
     let mut position = BorrowPosition::default();
@@ -2252,7 +2249,7 @@ fn exhausted_hlp_waterfall_cancels_unpaid_interest_and_keeps_zero_value_receipts
 fn snapshot() -> (Market, Clock) {
     // Derived from the immutable devnet capture and encoded directly with the
     // current layout. No old-account conversion runs in this regression test.
-    let bytes = include_bytes!("../fixtures/hlp-entry-layout23.bin");
+    let bytes = include_bytes!("../fixtures/hlp-entry-layout24.bin");
     let market = Market::try_deserialize(&mut bytes.as_slice()).unwrap();
     let clock = Clock {
         slot: 500_291_305,
@@ -2613,8 +2610,8 @@ fn the_cached_capacity_preview_reports_no_capacity_past_the_shadow_reserve() {
     market.config.curve_depth_ema_half_life_ms = 60_000;
     *market.amm = crate::state::AmmState::default();
     market.prepare_amm_for_swap(1).unwrap();
-    market.risk.base_price_ema_nad = NAD;
-    market.risk.quote_price_ema_nad = NAD;
+    market.risk.base_price_ema_e18 = PRICE_SCALE;
+    market.risk.quote_price_ema_e18 = PRICE_SCALE;
     market.observe_current_risk(1).unwrap();
 
     let mut other = BorrowPosition::default();

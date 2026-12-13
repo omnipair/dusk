@@ -39,9 +39,9 @@ pub struct OpenLeverageArgs {
     /// still supplies the margin, while the resulting position belongs to this
     /// key. `None` preserves the ordinary self-funded path.
     pub position_owner: Option<Pubkey>,
-    /// All-in average execution limit in Quote-per-Base NAD. Zero disables the
+    /// All-in average execution limit in Quote per Base at `PRICE_SCALE`. Zero disables the
     /// limit. Long Base requires price <= limit; long Quote requires >= limit.
-    pub limit_price_nad: u64,
+    pub limit_price_e18: u128,
 }
 
 #[event_cpi]
@@ -305,7 +305,7 @@ impl<'info> OpenLeverage<'info> {
             debt_asset,
             notional,
             collateral_credit,
-            args.limit_price_nad,
+            args.limit_price_e18,
         )?;
 
         let swap_fee_credit = leverage_swap_fee_credit(&prepared_swap.leverage_quote())?;
@@ -392,7 +392,7 @@ impl<'info> OpenLeverage<'info> {
                 SwapOrigin::LeverageOpen,
                 current_slot,
                 swap_event,
-                receipt.swap.start_price_nad,
+                receipt.swap.start_price_e18,
                 &ctx.accounts.market,
             )?,
             ctx.accounts.event_authority.to_account_info(),

@@ -10,7 +10,7 @@ fn leverage_order() -> LeverageOrder {
         open_curve_revision: 1,
         order_id: 1,
         kind: ORDER_KIND_TAKE_PROFIT,
-        trigger_price_nad: NAD,
+        trigger_price_e18: dusk::constants::PRICE_SCALE,
         close_bps: BPS_DENOMINATOR,
         min_owner_payout: 1,
         staged_collateral_amount: 0,
@@ -129,14 +129,14 @@ fn require_staged_settlement_reference(
     Ok(())
 }
 
-fn trigger_met_reference(kind: u8, ema_price_nad: u64, trigger_price_nad: u64) -> Result<()> {
+fn trigger_met_reference(kind: u8, ema_price_e18: u128, trigger_price_e18: u128) -> Result<()> {
     match kind {
         ORDER_KIND_TAKE_PROFIT => require!(
-            ema_price_nad >= trigger_price_nad,
+            ema_price_e18 >= trigger_price_e18,
             LeverageDelegateError::TriggerNotMet
         ),
         ORDER_KIND_STOP_LOSS => require!(
-            ema_price_nad <= trigger_price_nad,
+            ema_price_e18 <= trigger_price_e18,
             LeverageDelegateError::TriggerNotMet
         ),
         _ => return err!(LeverageDelegateError::InvalidOrder),

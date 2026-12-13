@@ -189,7 +189,7 @@ impl<'info> ExecuteLeverageEntryOrder<'info> {
                 min_collateral_out: ctx.accounts.order.min_collateral_out,
                 referrer: ctx.accounts.order.referrer,
                 position_owner: Some(ctx.accounts.order.owner),
-                limit_price_nad: ctx.accounts.order.limit_price_nad,
+                limit_price_e18: ctx.accounts.order.limit_price_e18,
             },
         )?;
 

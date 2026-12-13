@@ -41,6 +41,7 @@ import {
   Dusk,
   DuskLeverageOrders,
   LEVERAGE_DELEGATE_PROGRAM_ID,
+  PRICE_SCALE,
   createLeverageDelegateProgram,
   deriveLeverageOrderAddress,
   deriveLeveragePositionAddress,
@@ -460,7 +461,7 @@ async function main() {
         positionId: leverageId,
         // Far above any price this market will reach during the run, so the
         // order cannot fire before the cancel measures it.
-        triggerPriceNad: (100_000n * 10n ** 9n).toString(),
+        triggerPriceE18: (100_000n * PRICE_SCALE).toString(),
       }),
     ]);
     if (!(await orderExists())) {

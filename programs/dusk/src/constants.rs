@@ -6,12 +6,44 @@ use anchor_lang::{prelude::*, solana_program::pubkey};
 pub const NAD: u64 = 1_000_000_000;
 #[constant]
 pub const NAD_DECIMALS: u8 = 9;
+/// Fixed-point scale of every price: quote units per base unit, both at the
+/// market amount scale, as a `u128` with eighteen decimals (`*_e18`). Every
+/// price conversion (`math::price`) reads it from here. Rates, ratios and
+/// weights stay NAD.
+#[constant]
+pub const PRICE_SCALE: u128 = 1_000_000_000_000_000_000_u128;
+#[constant]
+pub const PRICE_DECIMALS: u8 = 18;
+const _: () = assert!(10_u128.pow(PRICE_DECIMALS as u32) == PRICE_SCALE);
+/// Lowest price a market may launch at: 1e-12 quote per whole base token, at
+/// `PRICE_SCALE`. Market creation checks a bootstrap price and the first
+/// deposit checks the price it seeds; later trades may leave this range.
+#[constant]
+pub const MIN_LAUNCH_PRICE_E18: u128 = 1_000_000;
+/// Highest price a market may launch at: 1e12 quote per whole base token, at
+/// `PRICE_SCALE`. Reciprocals of every launch price keep at least six
+/// significant digits.
+#[constant]
+pub const MAX_LAUNCH_PRICE_E18: u128 = 1_000_000_000_000_000_000_000_000_000_000_u128;
+const _: () = assert!(MIN_LAUNCH_PRICE_E18 * MAX_LAUNCH_PRICE_E18 == PRICE_SCALE * PRICE_SCALE);
+/// Largest distance, in bps of the bootstrap price, between that price and
+/// the price a first deposit seeds. The quote must also pay the base's cost
+/// at the bootstrap price to the atom; for a dust deposit one atom is a large
+/// share of that cost, and this bound refuses it (Nemesis P154-AMM-04).
+pub const FIRST_DEPOSIT_PRICE_TOLERANCE_BPS: u16 = 10;
+/// Largest distance, in bps of the oracle price, between that price and the
+/// price a guided market's first deposit seeds. The preview sizes the deposit
+/// at the oracle price with its quote rounded up to a whole atom; on a dust
+/// deposit that atom can be many times its cost, and this bound refuses it
+/// (Nemesis R154-AMM-02). Only that rounding moves the seeded price, so any
+/// deposit costing at least 100 quote atoms passes.
+pub const GUIDED_FIRST_DEPOSIT_PRICE_TOLERANCE_BPS: u16 = 100;
 /// Fewest decimals a market counts token amounts in. A market's amount scale
 /// is the largest of this, its base decimals and its quote decimals. Three
 /// decimals beyond NAD give each atom of a nine-decimal token 1,000 internal
 /// units, so payouts, which floor to whole atoms, absorb the few units of
 /// rounding that rebuilding a concentrated curve from reserves can leave.
-/// Prices, rates and ratios remain NAD.
+/// Rates and ratios remain NAD; prices use `PRICE_SCALE`.
 #[constant]
 pub const MIN_AMOUNT_DECIMALS: u8 = 12;
 const _: () = assert!(MIN_AMOUNT_DECIMALS >= NAD_DECIMALS);
@@ -178,11 +210,12 @@ pub const LEVERAGE_MAX_MULTIPLIER_BPS: u64 = 200_000; // 20x circuit breaker
 /// Aggregate virtual reserves use u128; physical token amounts remain u64.
 /// Separate hLP funding offsets preserve pricing principal through payment.
 /// Interest is credited at accrual through a per-asset interest ledger and
-/// per-lane growth indexes. Price EMAs carry signed e18 fractions between updates.
-/// Directly burned srLP is tracked as forfeited supply on each reserve side,
-/// and junior carries the value of rounded-up loss burns.
+/// per-lane growth indexes. Directly burned srLP is tracked as forfeited
+/// supply on each reserve side, and junior carries the value of rounded-up
+/// loss burns. Every stored price, the price EMAs and the oracle observation
+/// included, is a `u128` with eighteen decimals (`PRICE_SCALE`).
 #[constant]
-pub const MARKET_LAYOUT_VERSION: u8 = 23;
+pub const MARKET_LAYOUT_VERSION: u8 = 24;
 
 /// Emergency signer authorized to toggle reduce-only mode.
 pub const REDUCE_ONLY_EMERGENCY_AUTHORITY: Pubkey = pubkey!("3YL87sTCrHMB6DYKorE9CCN4dL45kZPahoREcMLDY6QV");

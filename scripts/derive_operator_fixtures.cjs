@@ -15,9 +15,10 @@ const zeroKey=new PublicKey(new Uint8Array(32));
 const constant=name=>Number(newIdl.constants.find(entry=>entry.name===name).value);
 const layout=constant('MARKET_LAYOUT_VERSION');
 const minimumAmountDecimals=constant('MIN_AMOUNT_DECIMALS');
+const priceFactor=new BN(newIdl.constants.find(entry=>entry.name==='PRICE_SCALE').value).div(new BN(1_000_000_000));
 // Internal quantities the captures stored at max(9, base, quote) decimals.
 // The current layout stores them at max(MIN_AMOUNT_DECIMALS, base, quote).
-// Raw atoms, shares, prices, rates and per-share ratios keep their units.
+// Raw atoms, shares, rates and per-share ratios keep their units.
 const MARKET_AMOUNTS=[
   ['oracle','recognized_tail_liquidity'],
   ['amm','concentrated_curve_cache','tail_liquidity'],
@@ -36,6 +37,29 @@ const PREVIEW_AMOUNTS=[
   ['retention_required_nad'],['retention_stop_nad'],['retention_hard_cap_nad'],
   ['ordinary_base_reserve_nad'],['ordinary_quote_reserve_nad'],
 ];
+// Prices the captures stored as whole-nad `*_nad` fields. The current
+// layout stores them as u128 `*_e18` fields at PRICE_SCALE; each restates its
+// captured value from the `_nad` field of the same name at that scale.
+const MARKET_PRICES=[
+  ['amm','center_price_e18'],['amm','price_ema_e18'],['amm','last_trade_price_e18'],
+  ['amm','launch_reference_price_e18'],['amm','deferred_controller_target','center_price_e18'],
+  ['last_marginal_observation_e18'],
+  ['oracle','last_observation','price_e18'],['oracle','last_observation','confidence_e18'],
+  ['risk','base_price_ema_e18'],['risk','quote_price_ema_e18'],
+  ['risk','directional_base_price_ema_e18'],['risk','directional_quote_price_ema_e18'],
+  ['risk','cached_spot_base_price_e18'],['risk','cached_spot_quote_price_e18'],
+  ['base_hlp_vault','cached_settlement_price_e18'],['quote_hlp_vault','cached_settlement_price_e18'],
+  // The curve's square-root coordinates move from sqrt(price) * 1e9 to
+  // sqrt(price) * 1e18: the same factor, PRICE_SCALE / 1e9.
+  ['amm','concentrated_curve_cache','core_lower_sqrt_price_e18'],
+  ['amm','concentrated_curve_cache','core_upper_sqrt_price_e18'],
+  ['amm','concentrated_curve_cache','outer_lower_sqrt_price_e18'],
+  ['amm','concentrated_curve_cache','outer_upper_sqrt_price_e18'],
+];
+const PREVIEW_PRICES=[
+  ['start_price_e18'],['trade_end_price_e18'],['reserve_end_price_e18'],['center_price_e18'],
+  ['price_ema_e18'],['lower_range_price_e18'],['upper_range_price_e18'],['final_spot_price_e18'],
+];
 function amountFactor(market) {
   const decimals=Math.max(market.base_side.asset_decimals,market.quote_side.asset_decimals);
   return new BN(10).pow(new BN(Math.max(minimumAmountDecimals,decimals)-Math.max(9,decimals)));
@@ -44,6 +68,14 @@ function restate(value,paths,factor) {
   for(const path of paths) {
     const parent=path.slice(0,-1).reduce((object,key)=>object[key],value);
     parent[path.at(-1)]=parent[path.at(-1)].mul(factor);
+  }
+}
+function carryPrices(value,old,paths) {
+  for(const path of paths) {
+    const parent=path.slice(0,-1).reduce((object,key)=>object[key],value);
+    const captured=path.slice(0,-1).reduce((object,key)=>object[key],old)[path.at(-1).replace(/_e18$/,'_nad')];
+    if(captured===undefined)throw new Error(`no captured price for ${path.join('.')}`);
+    parent[path.at(-1)]=new BN(captured).mul(priceFactor);
   }
 }
 function adapt(value,type) {
@@ -69,6 +101,7 @@ function encode(data) {
   market.config.irm.lower_utilization_bps=7_500;
   market.config.irm.upper_utilization_bps=old.config.irm.borrow_utilization_limit_bps;
   restate(market,MARKET_AMOUNTS,amountFactor(market));
+  carryPrices(market,old,MARKET_PRICES);
   return encodeAccount('Market',market);
 }
 function encodeAccount(name,value) {
@@ -95,8 +128,10 @@ batch.result.value.accounts[0].data[0]=encode(Buffer.from(batch.result.value.acc
 batch.result.value.accounts[0].space=Buffer.from(batch.result.value.accounts[0].data[0],'base64').length;
 const oldTypes=new BorshCoder(oldIdl).types,newTypes=new BorshCoder(newIdl).types;
 function preview(data) {
-  const decoded=adapt(oldTypes.decode('SwapPreview',Buffer.from(data,'base64')),{defined:{name:'SwapPreview'}});
+  const captured=oldTypes.decode('SwapPreview',Buffer.from(data,'base64'));
+  const decoded=adapt(captured,{defined:{name:'SwapPreview'}});
   restate(decoded,PREVIEW_AMOUNTS,batchFactor);
+  carryPrices(decoded,captured,PREVIEW_PRICES);
   return newTypes.encode('SwapPreview',decoded).toString('base64');
 }
 const prefix=`Program return: ${batch.programId} `;
@@ -118,7 +153,7 @@ if(adaptedMarket.bump!==marketBump){
 batch.programId=nextProgram;
 batch.result.value.returnData.programId=nextProgram;
 batch.derivedFrom=`layout-13 regression fixture at ${predecessor}`;
-batch.schemaAdaptation=`Layout ${layout}: independent unconfigured continuous fee-auction curves, independent utilization and risk-coverage target bands, and amounts counted in at least ${minimumAmountDecimals} decimals. The two persistent hLP funding pricing offsets start at zero, and the accrued-interest ledger starts empty, so the first accrual recognizes the captured outstanding interest and credits it to the holders of record. Forfeited hLP principal units, forfeited srLP units, the junior over-burn carry, the hLP public-interest carries, the hLP write-off recovery exemptions and terminal-settled flags, the operator manager-nonce counter, all five price EMA fractions and the one-way admission depth start at zero. Existing financial state is preserved: the former utilization admission threshold becomes the utilization rate upper target, and every stored curve, depth, retention, NAV and hLP offset quantity is restated at the twelve-decimal minimum.`;
+batch.schemaAdaptation=`Layout ${layout}: independent unconfigured continuous fee-auction curves, independent utilization and risk-coverage target bands, and amounts counted in at least ${minimumAmountDecimals} decimals. The two persistent hLP funding pricing offsets start at zero, and the accrued-interest ledger starts empty, so the first accrual recognizes the captured outstanding interest and credits it to the holders of record. Forfeited hLP principal units, forfeited srLP units, the junior over-burn carry, the hLP public-interest carries, the hLP write-off recovery exemptions and terminal-settled flags, the operator manager-nonce counter and the one-way admission depth start at zero. Existing financial state is preserved: the former utilization admission threshold becomes the utilization rate upper target, every stored curve, depth, retention, NAV and hLP offset quantity is restated at the twelve-decimal minimum, and every captured whole-nad price is restated as a u128 at PRICE_SCALE.`;
 const batchTarget=`packages/dusk-sdk/scripts/fixtures/virtual-book-batch-layout${layout}.json`;
 writeFileSync(batchTarget,JSON.stringify(batch,null,2)+'\n');
 process.stdout.write(`${batchTarget}\n`);

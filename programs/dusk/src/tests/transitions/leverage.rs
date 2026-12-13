@@ -72,7 +72,7 @@ use crate::transitions::liquidity::prepare_concentrated_hlp_transition_at_curren
 use crate::transitions::HlpYieldEligibility;
 use spl_token_2022::extension::transfer_fee::TransferFee;
 use crate::{
-    constants::{DEFAULT_BORROW_APR_NAD, MARKET_LAYOUT_VERSION, MIN_HALF_LIFE_MS, NAD},
+    constants::{DEFAULT_BORROW_APR_NAD, MARKET_LAYOUT_VERSION, MIN_HALF_LIFE_MS, NAD, PRICE_SCALE},
     state::{
         AmmConfig, AmmState, ConcentratedCurveParameters, Debt, HlpVault, MarketConfig, MarketSide,
         ProtocolAuctionSplit, ReserveShares, Reserves, Risk,
@@ -138,7 +138,7 @@ fn test_market(base_cash: u64, quote_cash: u64) -> Market {
 
 
         parameter_revisions: [0; crate::state::PARAMETER_FAMILY_COUNT],
-        last_marginal_observation_nad: 0,
+        last_marginal_observation_e18: 0,
         curve_revision: 0,
         risk_revision: 0,
         last_update_slot: 0,
@@ -183,19 +183,34 @@ fn empty_position() -> LeveragePosition {
 fn leverage_entry_price_is_side_aware_and_conservatively_rounded() {
     let mut market = test_market(1_000_000, 2_000_000);
 
-    assert!(require_leverage_entry_limit(&market, MarketAsset::Quote, 200, 100, 2 * NAD).is_ok());
-    assert!(require_leverage_entry_limit(&market, MarketAsset::Quote, 201, 100, 2_010_000_000).is_ok());
-    assert!(require_leverage_entry_limit(&market, MarketAsset::Quote, 201, 100, 2_009_999_999).is_err());
-    assert!(require_leverage_entry_limit(&market, MarketAsset::Base, 100, 200, 2 * NAD).is_ok());
-    assert!(require_leverage_entry_limit(&market, MarketAsset::Base, 100, 199, 1_990_000_000).is_ok());
-    assert!(require_leverage_entry_limit(&market, MarketAsset::Base, 100, 199, 1_990_000_001).is_err());
+    assert!(require_leverage_entry_limit(&market, MarketAsset::Quote, 200, 100, 2 * PRICE_SCALE).is_ok());
+    assert!(require_leverage_entry_limit(&market, MarketAsset::Quote, 201, 100, 2_010_000_000_000_000_000).is_ok());
+    assert!(require_leverage_entry_limit(&market, MarketAsset::Quote, 201, 100, 2_009_999_999_999_999_999).is_err());
+    assert!(require_leverage_entry_limit(&market, MarketAsset::Base, 100, 200, 2 * PRICE_SCALE).is_ok());
+    assert!(require_leverage_entry_limit(&market, MarketAsset::Base, 100, 199, 1_990_000_000_000_000_000).is_ok());
+    assert!(require_leverage_entry_limit(&market, MarketAsset::Base, 100, 199, 1_990_000_000_000_000_001).is_err());
 
+    // One quote atom per 11 base atoms with one more base decimal is 10/11
+    // quote per whole base: 0.909090909090909090(90...) at PRICE_SCALE. The
+    // quote-debt cost rounds up and the base-debt proceeds round down.
     market.base_side.asset_decimals = 10;
     market.quote_side.asset_decimals = 9;
-    assert!(require_leverage_entry_limit(&market, MarketAsset::Quote, 1, 11, 909_090_910).is_ok());
-    assert!(require_leverage_entry_limit(&market, MarketAsset::Quote, 1, 11, 909_090_909).is_err());
-    assert!(require_leverage_entry_limit(&market, MarketAsset::Base, 11, 1, 909_090_909).is_ok());
-    assert!(require_leverage_entry_limit(&market, MarketAsset::Base, 11, 1, 909_090_910).is_err());
+    assert!(require_leverage_entry_limit(&market, MarketAsset::Quote, 1, 11, 909_090_909_090_909_091).is_ok());
+    assert!(require_leverage_entry_limit(&market, MarketAsset::Quote, 1, 11, 909_090_909_090_909_090).is_err());
+    assert!(require_leverage_entry_limit(&market, MarketAsset::Base, 11, 1, 909_090_909_090_909_090).is_ok());
+    assert!(require_leverage_entry_limit(&market, MarketAsset::Base, 11, 1, 909_090_909_090_909_091).is_err());
+
+    // An 18-decimal base and a 6-decimal quote: 1,000 quote tokens for 0.3
+    // base tokens is 3,333.33... quote per base. Scaling PRICE_SCALE by the
+    // 12-decimal gap took the bit-by-bit quotient here; normalized amounts
+    // give the same rational in one division (Nemesis P154-LEND-03).
+    market.base_side.asset_decimals = 18;
+    market.quote_side.asset_decimals = 6;
+    let (quote, base) = (1_000_000_000, 300_000_000_000_000_000);
+    assert!(require_leverage_entry_limit(&market, MarketAsset::Quote, quote, base, 3_333_333_333_333_333_333_334).is_ok());
+    assert!(require_leverage_entry_limit(&market, MarketAsset::Quote, quote, base, 3_333_333_333_333_333_333_333).is_err());
+    assert!(require_leverage_entry_limit(&market, MarketAsset::Base, base, quote, 3_333_333_333_333_333_333_333).is_ok());
+    assert!(require_leverage_entry_limit(&market, MarketAsset::Base, base, quote, 3_333_333_333_333_333_333_334).is_err());
 }
 
 fn seeded_position(
@@ -274,9 +289,12 @@ fn prepared_leverage_swap(
             asset_in,
             amount_out: swap.amount_out,
             gross_amount_out: swap.gross_amount_out,
-            start_price_nad: swap.start_price_nad,
-            end_price_nad: swap.end_price_nad,
-            reserve_end_price_nad: swap.reserve_end_price_nad,
+            start_price_e18: swap.start_price_e18,
+            end_price_e18: swap.end_price_e18,
+            reserve_end_price_e18: swap.reserve_end_price_e18,
+            // The leverage quote keeps only the base price; its reciprocal is
+            // within one unit of the quote price the reserves give.
+            reserve_end_quote_price_e18: Price::invert(swap.reserve_end_price_e18, Rounding::Down).unwrap(),
             decayed_volatility_nad: swap.decayed_volatility_nad,
             post_success_volatility_nad: swap.post_success_volatility_nad,
             fee: swap.fee_breakdown,
@@ -919,14 +937,24 @@ fn assert_exact_concentrated_hlp_residual_exposure(market: &Market) {
 }
 
 fn assert_final_leverage_risk_observation(market: &Market, current_slot: u64, revision_before: u64) {
-    let final_price_nad = market.current_concentrated_spot_price_nad().unwrap().unwrap();
+    let final_price_e18 = market.current_concentrated_spot_price_e18().unwrap().unwrap();
+    let observed_e18 = market.risk.cached_spot_base_price_e18;
 
     assert_eq!(market.curve_revision, revision_before + 1);
     assert_eq!(market.risk_revision, revision_before);
     assert_eq!(market.risk.last_snapshot_slot, current_slot);
-    assert_eq!(market.risk.cached_spot_base_price_nad, final_price_nad);
-    assert_eq!(market.last_marginal_observation_nad, final_price_nad);
-    assert_eq!(market.amm.last_trade_price_nad, final_price_nad);
+    // Risk, the marginal observation and the AMM record one price: the
+    // quote's end price, taken at the trade's pricing endpoint. The hLP
+    // settlement moves the curve point by rounding without changing the
+    // curve, so spot recomputed at the settled point agrees with it to one
+    // part per billion (the former whole-nad price resolution), not to the
+    // last unit of PRICE_SCALE.
+    assert_eq!(market.last_marginal_observation_e18, observed_e18);
+    assert_eq!(market.amm.last_trade_price_e18, observed_e18);
+    assert!(
+        observed_e18.abs_diff(final_price_e18) <= final_price_e18.div_ceil(u128::from(NAD)),
+        "observed={observed_e18} final={final_price_e18}"
+    );
     assert!(market.amm.concentrated_curve_cache.tail_liquidity > 0);
 }
 
@@ -944,7 +972,7 @@ fn compounded_leverage_observes_final_reserve_price() {
             SwapCashPolicy::Borrow { asset, amount: 10_000 },
         );
         let quote = prepared.leverage_quote();
-        assert_ne!(quote.end_price_nad, quote.reserve_end_price_nad);
+        assert_ne!(quote.end_price_e18, quote.reserve_end_price_e18);
         market
             .open_leverage(
                 &mut position,
@@ -968,8 +996,8 @@ fn compounded_leverage_observes_final_reserve_price() {
                 LeverageCollateralFee::default(),
             )
             .unwrap();
-        assert_eq!(market.amm.last_trade_price_nad, quote.reserve_end_price_nad);
-        assert_eq!(market.risk.cached_spot_base_price_nad, quote.reserve_end_price_nad);
+        assert_eq!(market.amm.last_trade_price_e18, quote.reserve_end_price_e18);
+        assert_eq!(market.risk.cached_spot_base_price_e18, quote.reserve_end_price_e18);
         assert_eq!(market.amm.volatility_accumulator_nad, quote.post_success_volatility_nad);
     }
 }
@@ -1603,7 +1631,7 @@ fn leverage_liquidation_requires_ema_confirmation() {
         },
     );
 
-    market.risk.quote_price_ema_nad = 2 * NAD;
+    market.risk.quote_price_ema_e18 = 2 * PRICE_SCALE;
     let error = market
         .liquidate_leverage_position(&mut position, Some(prepared_liquidation), quote.amount_in, full_fee_credit(&quote), 0, ProtocolAuctionSplit::default(), 1)
         .unwrap_err();
@@ -1644,7 +1672,7 @@ fn leverage_debt_admission_requires_ema_health() {
     let closeout = market.leverage_closeout_value(&position, 1).unwrap();
     assert!(equity_bps(closeout, 1_000).unwrap() >= LEVERAGE_INITIAL_MARGIN_BPS as u128);
 
-    market.risk.quote_price_ema_nad = NAD / 2;
+    market.risk.quote_price_ema_e18 = PRICE_SCALE / 2;
     let error = market
         .require_position_initial_leverage_health(&position, 1, 0, LeverageCollateralFee::default(), 0)
         .unwrap_err();
@@ -1859,7 +1887,7 @@ fn pure_unpaid_interest_writeoff_refreshes_the_stored_curve_checkpoint() {
     assert_eq!(receipt.principal_written_off, 0);
     assert!(receipt.interest_paid > 0 && receipt.debt_repaid < 1_000);
     assert!(market.amm.concentrated_curve_cache.tail_liquidity > 0);
-    assert!(market.current_concentrated_spot_price_nad().unwrap().is_some());
+    assert!(market.current_concentrated_spot_price_e18().unwrap().is_some());
     market.assert_virtual_reserve_invariant(MarketAsset::Base).unwrap();
     market.assert_virtual_reserve_invariant(MarketAsset::Quote).unwrap();
 }
@@ -1882,8 +1910,8 @@ fn leverage_quote_is_the_same_concentrated_and_dynamic_fee_quote_as_spot() {
     assert_eq!(leverage.amount_out, spot.amount_out);
     assert_eq!(leverage.amount_in_after_fee, spot.fee.amount_in_for_quote);
     assert_eq!(leverage.reserve_input_credit, spot.fee.reserve_input_credit);
-    assert_eq!(leverage.end_price_nad, spot.end_price_nad);
-    assert_eq!(leverage.reserve_end_price_nad, spot.reserve_end_price_nad);
+    assert_eq!(leverage.end_price_e18, spot.end_price_e18);
+    assert_eq!(leverage.reserve_end_price_e18, spot.reserve_end_price_e18);
     assert_eq!(leverage.fee_breakdown, spot.fee);
     assert!(leverage.fee_breakdown.divergence_surcharge_debit > 0);
 }
@@ -1977,10 +2005,11 @@ fn concentrated_open_leverage_uses_integrated_hlp_transition() {
     assert!(receipt.base_hlp_rebalance.residual_exposure == 0);
     assert!(receipt.quote_hlp_rebalance.residual_exposure == 0);
     market.assert_market_invariants().unwrap();
-    assert_eq!(
-        market.risk.cached_spot_base_price_nad,
-        market.current_concentrated_spot_price_nad().unwrap().unwrap()
-    );
+    // The observation is the trade's end price; spot at the settled hLP point
+    // agrees to one part per billion (see `assert_final_leverage_risk_observation`).
+    let spot_e18 = market.current_concentrated_spot_price_e18().unwrap().unwrap();
+    assert_eq!(market.risk.cached_spot_base_price_e18, quote.reserve_end_price_e18);
+    assert!(market.risk.cached_spot_base_price_e18.abs_diff(spot_e18) <= spot_e18.div_ceil(u128::from(NAD)));
 }
 
 #[test]
@@ -2042,7 +2071,7 @@ fn concentrated_socialized_loss_rebases_curve_then_restores_exact_hlp_hedges() {
     assert_eq!(receipt.quote_hlp_rebalance.residual_exposure, 0);
     assert_eq!(market.base_hlp_vault.residual_exposure, 0);
     assert_eq!(market.quote_hlp_vault.residual_exposure, 0);
-    assert!(market.current_concentrated_spot_price_nad().unwrap().is_some());
+    assert!(market.current_concentrated_spot_price_e18().unwrap().is_some());
     market.assert_market_invariants().unwrap();
 }
 
@@ -2084,7 +2113,7 @@ fn compounded_fees_after_socialized_loss_preserve_junior_ownership() {
     assert_eq!(receipt.quote_hlp_rebalance.residual_exposure, 0);
     assert_eq!(market.base_hlp_vault.residual_exposure, 0);
     assert_eq!(market.quote_hlp_vault.residual_exposure, 0);
-    assert!(market.current_concentrated_spot_price_nad().unwrap().is_some());
+    assert!(market.current_concentrated_spot_price_e18().unwrap().is_some());
     market.assert_market_invariants().unwrap();
 }
 
@@ -2291,8 +2320,8 @@ fn next_risk_refresh_integrates_the_post_leverage_mark() {
         )
         .unwrap();
 
-    let post_leverage_mark = market.risk.cached_spot_base_price_nad;
-    assert_ne!(post_leverage_mark, risk_before_leverage.cached_spot_base_price_nad);
+    let post_leverage_mark = market.risk.cached_spot_base_price_e18;
+    assert_ne!(post_leverage_mark, risk_before_leverage.cached_spot_base_price_e18);
     assert_eq!(market.risk.last_snapshot_slot, 2);
     assert!(market.curve_revision > market.risk_revision);
 
@@ -2303,8 +2332,8 @@ fn next_risk_refresh_integrates_the_post_leverage_mark() {
     stale_pre_leverage_observation.risk = risk_before_leverage;
     stale_pre_leverage_observation.observe_current_risk(3).unwrap();
     assert_ne!(
-        expected.risk.base_price_ema_nad,
-        stale_pre_leverage_observation.risk.base_price_ema_nad
+        expected.risk.base_price_ema_e18,
+        stale_pre_leverage_observation.risk.base_price_ema_e18
     );
 
     market.observe_current_risk(3).unwrap();
@@ -2398,7 +2427,7 @@ fn leverage_operation_advances_the_controller_before_freezing_its_quote() {
     market.config.amm.adjustment_step_nad = NAD / 100;
     market.amm.last_observation_slot = 2;
     market.amm.last_adjustment_slot = 1;
-    let center_before = market.amm.center_price_nad;
+    let center_before = market.amm.center_price_e18;
     // The controller follows the EMA only toward executable spot, so a buy
     // first lifts spot above the center.
     let mut buy = SwapRequest {
@@ -2413,24 +2442,24 @@ fn leverage_operation_advances_the_controller_before_freezing_its_quote() {
     buy.finalize_state(&mut market, 2, 0, ProtocolAuctionSplit::default())
         .unwrap();
     assert!(
-        market.current_concentrated_spot_price_nad().unwrap().unwrap() > center_before + center_before / 50
+        market.current_concentrated_spot_price_e18().unwrap().unwrap() > center_before + center_before / 50
     );
-    market.amm.price_ema_nad = 2 * NAD;
+    market.amm.price_ema_e18 = 2 * PRICE_SCALE;
     market.amm.protected_floor_per_share_nad = 0;
 
     // The buy's slot already made its one controller decision (AMM-02), so
     // the next operation, one slot later, moves the center.
     market.prepare_amm_for_swap(3).unwrap();
     assert!(market.advance_one_amm_controller_target(3).unwrap());
-    assert!(market.amm.center_price_nad > center_before);
+    assert!(market.amm.center_price_e18 > center_before);
 
-    let admitted_center = market.amm.center_price_nad;
-    let probe_price = market.current_concentrated_spot_price_nad().unwrap().unwrap();
+    let admitted_center = market.amm.center_price_e18;
+    let probe_price = market.current_concentrated_spot_price_e18().unwrap().unwrap();
     market.finalize_amm_trade(probe_price, probe_price, 3).unwrap();
 
     // The lazy controller runs before the leverage quote. Finalization cannot
     // move the curve again inside the same operation.
-    assert_eq!(market.amm.center_price_nad, admitted_center);
+    assert_eq!(market.amm.center_price_e18, admitted_center);
     assert!(market.amm.retention_target_stale);
 }
 
@@ -2540,7 +2569,7 @@ fn shared_swap_rejects_wrong_context_and_cannot_be_applied_twice() {
     prepared
         .finalize_state(&mut market, 1, 0, ProtocolAuctionSplit::default())
         .unwrap();
-    assert_eq!(market.amm.last_trade_price_nad, market.risk.cached_spot_base_price_nad);
+    assert_eq!(market.amm.last_trade_price_e18, market.risk.cached_spot_base_price_e18);
     let settled = bytes(&market);
     assert!(prepared
         .finalize_state(&mut market, 1, 0, ProtocolAuctionSplit::default())
@@ -2742,8 +2771,8 @@ fn repayment_finalization_matches_full_curve_checkpoint() {
                     assert_eq!(protection_market.amm, full.amm);
                     assert_eq!(protection_market.risk, full.risk);
                 }
-                assert_eq!(protection_market.risk.cached_spot_base_price_nad,
-                    protection_market.current_concentrated_spot_price_nad().unwrap().unwrap());
+                assert_eq!(protection_market.risk.cached_spot_base_price_e18,
+                    protection_market.current_concentrated_spot_price_e18().unwrap().unwrap());
                 market.assert_virtual_reserve_invariant(MarketAsset::Base).unwrap();
                 market.assert_virtual_reserve_invariant(MarketAsset::Quote).unwrap();
             }
@@ -2767,7 +2796,7 @@ fn protection_closeout_matches_full_swap_quote_across_fee_modes() {
                 market.oracle.policy = OraclePolicy {lambda_bps: lambda, adjustment_cap_nad: 2*NAD,
                     ..OraclePolicy::default()};
                 market.oracle.runtime = RuntimePricing::bind(market.oracle.policy, OracleObservation {
-                    price_nad: 3*NAD/2, ..OracleObservation::default()
+                    price_e18: 3 * PRICE_SCALE / 2, ..OracleObservation::default()
                 });
                 for asset in [MarketAsset::Base, MarketAsset::Quote] {
                     let position = seeded_position(&mut market, asset, 1_000, 2_000);

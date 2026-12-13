@@ -54,8 +54,8 @@ fn hlp_rebalance_event_preserves_both_vault_changes() {
 #[test]
 fn indexer_receipts_remain_compact() {
     let side = MarketSideSnapshot {
-        spot_price_nad: 1,
-        price_ema_nad: 2,
+        spot_price_e18: 1,
+        price_ema_e18: 2,
         swap_fee_growth_index_q64: 3,
         interest_growth_index_q64: 4,
     };
@@ -86,7 +86,7 @@ fn indexer_receipts_remain_compact() {
         base_live_reserve: 8,
         quote_live_reserve: 9,
         srlp_supply: 10,
-        start_price_nad: 11,
+        start_price_e18: 11,
         base: side,
         quote: side,
     };
@@ -182,10 +182,10 @@ fn indexer_receipts_remain_compact() {
         closed: false,
     };
 
-    // 232 bytes of execution receipt, the 120-byte post-swap market state,
-    // and the eight-byte executable start price.
-    assert_eq!(side.try_to_vec().unwrap().len(), 48);
-    assert_eq!(SwapExecuted::DISCRIMINATOR.len() + swap.try_to_vec().unwrap().len(), 360);
+    // 232 bytes of execution receipt, the 152-byte post-swap market state,
+    // and the sixteen-byte executable start price.
+    assert_eq!(side.try_to_vec().unwrap().len(), 64);
+    assert_eq!(SwapExecuted::DISCRIMINATOR.len() + swap.try_to_vec().unwrap().len(), 400);
     assert_eq!(leverage_swap.try_to_vec().unwrap().len(), 114);
     assert_eq!(
         LiquidityAdded::DISCRIMINATOR.len() + liquidity_added.try_to_vec().unwrap().len(),
@@ -222,15 +222,6 @@ fn junior_cohort_receipt_names_every_indexer_identity() {
 
 #[test]
 fn liquidation_auction_receipts_stay_compact() {
-    let started = LiquidationAuctionStarted {
-        market: Pubkey::new_unique(),
-        position: Pubkey::new_unique(),
-        owner: Pubkey::new_unique(),
-        auction_debt_asset: 1,
-        auction_start_time: 2,
-        auction_start_price_nad: 3,
-        auction_floor_price_nad: 4,
-    };
     let cancelled = LiquidationAuctionCancelled {
         market: Pubkey::new_unique(),
         position: Pubkey::new_unique(),
@@ -238,10 +229,6 @@ fn liquidation_auction_receipts_stay_compact() {
         debt_asset_side: 1,
     };
 
-    assert_eq!(
-        LiquidationAuctionStarted::DISCRIMINATOR.len() + started.try_to_vec().unwrap().len(),
-        129
-    );
     assert_eq!(
         LiquidationAuctionCancelled::DISCRIMINATOR.len() + cancelled.try_to_vec().unwrap().len(),
         105

@@ -1,6 +1,18 @@
 use anchor_lang::prelude::*;
 
-use crate::{constants::*, errors::ErrorCode, state::*, transitions::amm::*};
+use crate::{constants::*, errors::ErrorCode, math::mul_div_u128, state::*, transitions::amm::*};
+
+/// A market launches at a price from `MIN_LAUNCH_PRICE_E18` to
+/// `MAX_LAUNCH_PRICE_E18`: a bootstrap price at creation, or the price the
+/// first deposit seeds. Only the launch is checked; later trades may move the
+/// price outside this range.
+pub(crate) fn require_supported_launch_price(price_e18: u128) -> Result<()> {
+    require!(
+        (MIN_LAUNCH_PRICE_E18..=MAX_LAUNCH_PRICE_E18).contains(&price_e18),
+        ErrorCode::LaunchPriceOutOfRange
+    );
+    Ok(())
+}
 
 impl FeeProfile {
     pub fn validate(&self) -> Result<()> {
@@ -269,8 +281,8 @@ impl MarketConfig {
     fn effective_market_cap_fee_bps_at(
         &self,
         unix_timestamp: i64,
-        current_base_price_nad: u64,
-        reference_base_price_nad: u64,
+        current_base_price_e18: u128,
+        reference_base_price_e18: u128,
         progress_offset: u16,
     ) -> Result<u16> {
         let amm = self.amm;
@@ -278,8 +290,8 @@ impl MarketConfig {
             amm.launch_market_price_step_bps > 0
                 && amm.launch_market_number_of_periods > 0
                 && amm.launch_market_reduction_factor_bps > 0
-                && reference_base_price_nad > 0
-                && current_base_price_nad > 0,
+                && reference_base_price_e18 > 0
+                && current_base_price_e18 > 0,
             ErrorCode::InvalidMarketConfig
         );
         let elapsed = unix_timestamp.saturating_sub(self.start_time).max(0) as u64;
@@ -289,25 +301,19 @@ impl MarketConfig {
         let (current, reference) = match amm.swap_fee_collect_mode {
             // Quote-only fees identify Base as the launch asset. Its price is
             // already expressed as Quote per Base.
-            SWAP_FEE_COLLECT_QUOTE_ONLY => (u128::from(current_base_price_nad), u128::from(reference_base_price_nad)),
+            SWAP_FEE_COLLECT_QUOTE_ONLY => (current_base_price_e18, reference_base_price_e18),
             // Base-only fees identify Quote as the launch asset, so compare
             // the reciprocal price without materializing a rounded inverse.
-            SWAP_FEE_COLLECT_BASE_ONLY => (u128::from(reference_base_price_nad), u128::from(current_base_price_nad)),
+            SWAP_FEE_COLLECT_BASE_ONLY => (reference_base_price_e18, current_base_price_e18),
             _ => return err!(ErrorCode::InvalidMarketConfig),
         };
         let price_steps = if current <= reference {
             0
         } else {
-            let numerator = current
-                .checked_sub(reference)
-                .and_then(|value| value.checked_mul(BPS_DENOMINATOR as u128))
-                .ok_or(ErrorCode::MarketMathOverflow)?;
-            let denominator = reference
-                .checked_mul(u128::from(amm.launch_market_price_step_bps))
-                .ok_or(ErrorCode::MarketMathOverflow)?;
-            numerator
-                .checked_div(denominator)
-                .ok_or(ErrorCode::MarketMathOverflow)?
+            // floor((current - reference) * 10_000 / (reference * step)), in
+            // two exact floors so no product of a price can overflow.
+            mul_div_u128(current - reference, BPS_DENOMINATOR as u128, reference)?
+                / u128::from(amm.launch_market_price_step_bps)
         };
         let periods = u128::from(progress_offset)
             .checked_add(price_steps)
@@ -351,8 +357,8 @@ impl MarketConfig {
         asset_in: MarketAsset,
         gross_input_nad: u128,
         unix_timestamp: i64,
-        current_base_price_nad: u64,
-        launch_reference_price_nad: u64,
+        current_base_price_e18: u128,
+        launch_reference_price_e18: u128,
         launch_fee_progress_offset: u16,
     ) -> Result<u16> {
         let amm = self.amm;
@@ -360,8 +366,8 @@ impl MarketConfig {
         let scheduled_fee_bps = if market_cap_schedule {
             self.effective_market_cap_fee_bps_at(
                 unix_timestamp,
-                current_base_price_nad,
-                launch_reference_price_nad,
+                current_base_price_e18,
+                launch_reference_price_e18,
                 launch_fee_progress_offset,
             )?
         } else {
@@ -493,7 +499,7 @@ impl Market {
         quote_hlp_srlp_vault: Pubkey,
         params_hash: [u8; 32],
         initial_liquidity_authority: Pubkey,
-        bootstrap_price_nad: u64,
+        bootstrap_price_e18: u128,
         launch_fee_progress_offset: u16,
         current_slot: u64,
         bump: u8,
@@ -503,6 +509,9 @@ impl Market {
             launch_fee_progress_offset <= config.amm.launch_market_number_of_periods,
             ErrorCode::InvalidMarketConfig
         );
+        if bootstrap_price_e18 > 0 {
+            require_supported_launch_price(bootstrap_price_e18)?;
+        }
         Self::validate_mint_domain(
             base_side.asset_mint,
             quote_side.asset_mint,
@@ -518,7 +527,7 @@ impl Market {
         // Reserves are empty at market creation. The first balanced-liquidity
         // checkpoint initializes center, depth/share, and the applied parameters.
         *self.amm = AmmState::default();
-        self.amm.launch_reference_price_nad = bootstrap_price_nad;
+        self.amm.launch_reference_price_e18 = bootstrap_price_e18;
         self.amm.launch_fee_progress_offset = launch_fee_progress_offset;
         self.debt = Debt {
             base_borrow_index_nad: NAD as u128,
@@ -551,7 +560,7 @@ impl Market {
         self.initial_liquidity_authority = initial_liquidity_authority;
         self.operator = OperatorState::new(initial_liquidity_authority);
         self.parameter_revisions = [0; crate::state::PARAMETER_FAMILY_COUNT];
-        self.last_marginal_observation_nad = 0;
+        self.last_marginal_observation_e18 = 0;
         self.curve_revision = 0;
         self.risk_revision = 0;
         self.last_update_slot = current_slot;
@@ -790,7 +799,7 @@ impl Market {
         let previous_tranche_policy = self.tranche_policy;
         let previous_junior_exit_config = self.junior_exit_config;
         let previous_revisions = self.parameter_revisions;
-        let previous_last_marginal_observation_nad = self.last_marginal_observation_nad;
+        let previous_last_marginal_observation_nad = self.last_marginal_observation_e18;
         let previous_curve_revision = self.curve_revision;
         let previous_risk_revision = self.risk_revision;
         let previous_last_update_slot = self.last_update_slot;
@@ -909,7 +918,7 @@ impl Market {
             self.tranche_policy = previous_tranche_policy;
             self.junior_exit_config = previous_junior_exit_config;
             self.parameter_revisions = previous_revisions;
-            self.last_marginal_observation_nad = previous_last_marginal_observation_nad;
+            self.last_marginal_observation_e18 = previous_last_marginal_observation_nad;
             self.curve_revision = previous_curve_revision;
             self.risk_revision = previous_risk_revision;
             self.last_update_slot = previous_last_update_slot;

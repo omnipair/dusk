@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 
 import anchor from "@coral-xyz/anchor";
@@ -8,7 +9,7 @@ import { marketCreationLookupTablePlan, marketCreationV0Transaction } from "../d
 
 import IDL from "../dist/idl_v2.js";
 import { DuskWrite, LIQUIDITY_RECENTER_COMPUTE_UNIT_LIMIT } from "../dist/write.js";
-import { defaultMarketLaunchConfig } from "../dist/market-bootstrap.js";
+import { defaultMarketLaunchConfig, MARKET_PARAMS_HASH_DOMAIN } from "../dist/market-bootstrap.js";
 import { deriveJuniorCohortAddress, deriveTokenMetadataAddress, TOKEN_METADATA_PROGRAM_ID, MARKET_LAYOUT_VERSION } from "../dist/constants.js";
 
 const key = (byte) => new PublicKey(new Uint8Array(32).fill(byte));
@@ -78,7 +79,7 @@ test("market initialization defaults to native and accepts an explicit null orac
     const decoded=program.coder.instruction.decode(ix.data);
     assert.equal(decoded.name,"initializeMarket");
     assert.equal(decoded.data.args.oracle,null);
-    assert.equal(decoded.data.args.bootstrapPriceNad.toString(),"0");
+    assert.equal(decoded.data.args.bootstrapPriceE18.toString(),"0");
     // The market address seed is bound to the payer and creation arguments.
     const paramsHash=await write.marketParamsHashFor(creationParams(oracle));
     assert.deepEqual([...ix.data.subarray(8,40)],[...paramsHash]);
@@ -98,12 +99,43 @@ test("guided creation cannot supply a second, independent opening price", async 
   const oracle={format:1,provider:key(40),baseAccount:key(41),quoteAccount:PublicKey.default,
     baseFeedId:Array(32).fill(1),quoteFeedId:Array(32).fill(0),lambdaBps:3500,
     adjustmentCapNad:"1250000000",maxAgeSeconds:30,maxAgeSlots:"75",maxConfidenceBps:100,maxPublishSkewSeconds:0};
-  await assert.rejects(write.initializeMarketInstruction({...creationParams(oracle),bootstrapPriceNad:1_000_000_000}),
+  await assert.rejects(write.initializeMarketInstruction({...creationParams(oracle),bootstrapPriceE18:10n**18n}),
     /derive the initial price from the feed/);
   const guided=await write.initializeMarketInstruction(creationParams(oracle));
-  assert.equal(program.coder.instruction.decode(guided.data).data.args.bootstrapPriceNad.toString(),"0");
-  const native=await write.initializeMarketInstruction({...creationParams(null),bootstrapPriceNad:1_000_000_000});
-  assert.equal(program.coder.instruction.decode(native.data).data.args.bootstrapPriceNad.toString(),"1000000000");
+  assert.equal(program.coder.instruction.decode(guided.data).data.args.bootstrapPriceE18.toString(),"0");
+  const native=await write.initializeMarketInstruction({...creationParams(null),bootstrapPriceE18:10n**18n});
+  assert.equal(program.coder.instruction.decode(native.data).data.args.bootstrapPriceE18.toString(),"1000000000000000000");
+});
+
+test("a bootstrap price must be a supported launch price, 1e-12 to 1e12 quote per base", async () => {
+  for (const price of [10n**6n, 10n**30n]) {
+    const ix=await write.initializeMarketInstruction({...creationParams(null),bootstrapPriceE18:price});
+    assert.equal(program.coder.instruction.decode(ix.data).data.args.bootstrapPriceE18.toString(),price.toString());
+  }
+  for (const price of [1n, 10n**6n-1n, 10n**30n+1n]) {
+    await assert.rejects(write.initializeMarketInstruction({...creationParams(null),bootstrapPriceE18:price}),
+      /bootstrapPriceE18 must be from 1e-12 to 1e12/);
+  }
+});
+
+test("the market params hash covers the bootstrap price as 16 little-endian bytes", async () => {
+  // The program hashes the Borsh bytes of every creation argument from the
+  // config to the launch fee offset, which are the instruction's own argument
+  // bytes between the params hash and the LP metadata.
+  const price=(1n<<64n)+7n;
+  const params={...creationParams(null),bootstrapPriceE18:price};
+  const ix=await write.initializeMarketInstruction(params);
+  assert.equal(program.coder.instruction.decode(ix.data).data.args.bootstrapPriceE18.toString(),price.toString());
+  const metadata=Object.values(params.lpMetadata).map(value=>program.coder.types.encode("initializeLpMetadataArgs",value));
+  const hashed=ix.data.subarray(40,ix.data.length-metadata.reduce((total,bytes)=>total+bytes.length,0));
+  const priceBytes=Buffer.alloc(16);
+  priceBytes.writeBigUInt64LE(price&((1n<<64n)-1n));
+  priceBytes.writeBigUInt64LE(price>>64n,8);
+  assert.deepEqual([...hashed.subarray(hashed.length-18,hashed.length-2)],[...priceBytes]);
+  const expected=createHash("sha256").update(Buffer.from(MARKET_PARAMS_HASH_DOMAIN)).update(owner.toBuffer()).update(hashed).digest();
+  assert.deepEqual([...await write.marketParamsHashFor(params)],[...expected]);
+  assert.deepEqual([...ix.data.subarray(8,40)],[...expected]);
+  assert.notDeepEqual([...await write.marketParamsHashFor({...params,bootstrapPriceE18:price+(1n<<120n)})],[...expected]);
 });
 
 test("Token-2022 write helpers keep the fixed legacy Token account", async () => {

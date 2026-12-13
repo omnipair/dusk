@@ -30,7 +30,7 @@ impl Market {
                 operator,
                 protocol_interest_markup_bps,
                 parameter_revisions,
-                last_marginal_observation_nad,
+                last_marginal_observation_e18,
                 curve_revision,
                 risk_revision,
                 last_update_slot,
@@ -58,8 +58,8 @@ impl Market {
             copy.protocol_interest_markup_bps
                 .clone_from(protocol_interest_markup_bps);
             copy.parameter_revisions.clone_from(parameter_revisions);
-            copy.last_marginal_observation_nad
-                .clone_from(last_marginal_observation_nad);
+            copy.last_marginal_observation_e18
+                .clone_from(last_marginal_observation_e18);
             copy.curve_revision.clone_from(curve_revision);
             copy.risk_revision.clone_from(risk_revision);
             copy.last_update_slot.clone_from(last_update_slot);

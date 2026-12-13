@@ -1,10 +1,11 @@
 use super::*;
+use crate::constants::{NAD, PRICE_SCALE};
 
 fn market() -> Market {
     let mut market = Market::current_layout();
     market.debt.base_borrow_index_nad = NAD as u128;
     market.debt.quote_borrow_index_nad = NAD as u128;
-    market.amm.launch_reference_price_nad = NAD;
+    market.amm.launch_reference_price_e18 = PRICE_SCALE;
     market.add_liquidity(100_000, 100_000).unwrap();
     let extra = 20_000 - market.tranches.junior_reserve_shares;
     market.tranches.enter(extra, 100_000).unwrap();
@@ -326,7 +327,7 @@ fn native_compounding_allocates_half_to_each_tranche_including_empty_seed() {
                     let mut plain = request.prepare(&mut baseline).unwrap();
                     let mut compound = request.prepare(&mut compounded).unwrap();
                     let fee = compound.quote.fee.compounded_fee_debit;
-                    let mark = compound.quote.end_price_nad;
+                    let mark = compound.quote.end_price_e18;
                     assert_eq!(plain.quote.amount_out, compound.quote.amount_out);
                     plain.finalize_state(&mut baseline, 1, 0, Default::default()).unwrap();
                     compound.finalize_state(&mut compounded, 1, 0, Default::default()).unwrap();
@@ -334,10 +335,10 @@ fn native_compounding_allocates_half_to_each_tranche_including_empty_seed() {
                     let junior_value = |m: &Market| {
                         let base = m.normalize_amount(m.curve_reserve(MarketAsset::Base).unwrap() as u128, 6).unwrap();
                         let quote = m.normalize_amount(m.curve_reserve(MarketAsset::Quote).unwrap() as u128, 6).unwrap();
-                        m.tranches.junior_value(mul_div_u128(base, mark as u128, NAD as u128).unwrap() + quote, m.base_side.shares.srlp_supply).unwrap()
+                        m.tranches.junior_value(Price::value_at(base, mark, Rounding::Down).unwrap() + quote, m.base_side.shares.srlp_supply).unwrap()
                     };
                     let fee_nad = compounded.normalize_amount((fee / 2) as u128, 6).unwrap();
-                    let expected = if asset == MarketAsset::Base { mul_div_u128(fee_nad, mark as u128, NAD as u128).unwrap() } else { fee_nad };
+                    let expected = if asset == MarketAsset::Base { Price::value_at(fee_nad, mark, Rounding::Down).unwrap() } else { fee_nad };
                     if junior_bps == 0 {
                         assert_eq!(compounded.tranches.junior_reserve_shares, 0);
                         assert_eq!(compounded.side(asset).fees.junior.seed_swap_amount, fee / 2);
@@ -451,10 +452,10 @@ fn credit_losses_are_valued_at_the_risk_ema_not_the_center_ema() {
         let quote = market.curve_reserve(MarketAsset::Quote).unwrap();
         (u128::from(base) + u128::from(quote)) * u128::from(senior) / u128::from(supply)
     };
-    for (asset, center) in [(MarketAsset::Quote, NAD * 5 / 4), (MarketAsset::Base, NAD * 4 / 5)] {
+    for (asset, center) in [(MarketAsset::Quote, PRICE_SCALE * 5 / 4), (MarketAsset::Base, PRICE_SCALE * 4 / 5)] {
         let mut market = market();
-        market.risk.base_price_ema_nad = NAD;
-        market.amm.price_ema_nad = center;
+        market.risk.base_price_ema_e18 = PRICE_SCALE;
+        market.amm.price_ema_e18 = center;
         let (junior_before, senior_before) = (market.tranches.junior_reserve_shares, senior_value(&market));
         match asset {
             MarketAsset::Base => {
@@ -483,7 +484,7 @@ fn a_hollow_generation_holding_capital_is_archived_and_junior_refills() {
     let mut market = Market::current_layout();
     market.debt.base_borrow_index_nad = NAD as u128;
     market.debt.quote_borrow_index_nad = NAD as u128;
-    market.amm.launch_reference_price_nad = NAD;
+    market.amm.launch_reference_price_e18 = PRICE_SCALE;
     market.config.settlement_divergence_bps = 500;
     // About 1e15 srLP shares: a $1M-a-side pool of two nine-decimal tokens.
     market.add_liquidity(1_000_000_000_000_000, 1_000_000_000_000_000).unwrap();
@@ -543,13 +544,13 @@ fn a_hollow_residual_waits_for_pending_hlp_losses_and_a_settled_price() {
         anchor_lang::prelude::error!(ErrorCode::HlpSettlementUnavailable)
     );
 
-    let spot = market.current_concentrated_spot_price_nad().unwrap().unwrap();
+    let spot = market.current_concentrated_spot_price_e18().unwrap().unwrap();
     let mut pushed = market.clone();
-    pushed.risk.base_price_ema_nad = spot + spot / 10;
+    pushed.risk.base_price_ema_e18 = spot + spot / 10;
     assert_eq!(
         pushed.settle_junior_archive_residual(None).unwrap_err(),
         anchor_lang::prelude::error!(ErrorCode::InvalidSettlementPrice)
     );
-    pushed.risk.base_price_ema_nad = spot + spot / 25;
+    pushed.risk.base_price_ema_e18 = spot + spot / 25;
     assert_eq!(pushed.settle_junior_archive_residual(None).unwrap(), 10);
 }

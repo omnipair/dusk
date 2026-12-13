@@ -336,7 +336,7 @@ impl<'info> DecreaseLeverage<'info> {
             SwapOrigin::LeverageDecrease,
             current_slot,
             swap_event,
-            swap.start_price_nad,
+            swap.start_price_e18,
             &ctx.accounts.market,
         )?);
         emit_cpi!(LeveragePositionUpdated {

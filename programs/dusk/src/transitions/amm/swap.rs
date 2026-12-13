@@ -1,3 +1,4 @@
+use super::SpotPrices;
 use crate::transitions::lending::InternalLiquidationReceipt;
 use crate::transitions::liquidity::{
     consume_hlp_tracking_unrealized_interest, prepare_concentrated_hlp_transition_at_current_state,
@@ -32,7 +33,7 @@ pub(crate) struct SwapRequest {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct InventorySettlement {
     pub curve_revision: u64,
-    pub actual_start_price_nad: u64,
+    pub actual_start_price_e18: u128,
 }
 
 /// State-only preparation shared by preview and execution. `finalize_state`
@@ -337,7 +338,7 @@ impl PreparedSwap {
         let liquidation = lending
             .map(|settlement| settlement.apply(market, quote.amount_out))
             .transpose()?;
-        let final_price_nad = if let Some(receipt) = liquidation {
+        let final_spot = if let Some(receipt) = liquidation {
             if receipt.liquidation.socialized_loss > 0 {
                 market
                     .checkpoint_amm_socialized_loss_raw(
@@ -348,20 +349,23 @@ impl PreparedSwap {
             } else {
                 market.checkpoint_amm_neutral_inventory_raw(current_slot, None)?;
                 market
-                    .current_concentrated_spot_price_nad()?
+                    .current_concentrated_spot_prices_e18()?
                     .ok_or(ErrorCode::BrokenInvariant)?
             }
         } else if reserves_moved || inventory.is_some() || rebuild_for_funding {
             market
-                .current_concentrated_spot_price_nad()?
+                .current_concentrated_spot_prices_e18()?
                 .ok_or(ErrorCode::BrokenInvariant)?
         } else {
-            quote.reserve_end_price_nad
+            SpotPrices {
+                base_e18: quote.reserve_end_price_e18,
+                quote_e18: quote.reserve_end_quote_price_e18,
+            }
         };
-        require!(final_price_nad > 0, ErrorCode::InvalidSettlementPrice);
+        require!(final_spot.base_e18 > 0, ErrorCode::InvalidSettlementPrice);
         market.finalize_amm_trade_after_inventory_checkpoint(
-            inventory.map_or(quote.start_price_nad, |reference| reference.actual_start_price_nad),
-            final_price_nad,
+            inventory.map_or(quote.start_price_e18, |reference| reference.actual_start_price_e18),
+            final_spot.base_e18,
             current_slot,
         )?;
         let depth = market
@@ -370,7 +374,7 @@ impl PreparedSwap {
             .tail_liquidity
             .checked_add(market.amm.concentrated_curve_cache.concentrated_liquidity)
             .ok_or(ErrorCode::MarketMathOverflow)?;
-        market.observe_risk_from_concentrated_curve(final_price_nad, depth, current_slot)?;
+        market.observe_risk_from_concentrated_curve(final_spot, depth, current_slot)?;
         // Swaps preserve the lazy risk-refresh revision. A fixed-debt close
         // also completes the lending refresh, as its previous adapter did.
         if liquidation.is_some() {

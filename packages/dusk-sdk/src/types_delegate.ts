@@ -2879,30 +2879,32 @@ export type LeverageDelegate = {
             "type": "i128"
           },
           {
-            "name": "centerPriceNad",
-            "type": "u64"
+            "name": "centerPriceE18",
+            "type": "u128"
           },
           {
-            "name": "priceEmaNad",
-            "type": "u64"
+            "name": "priceEmaE18",
+            "type": "u128"
           },
           {
-            "name": "priceEmaFractionE18",
+            "name": "priceEmaRemainderNad",
             "docs": [
-              "Signed e18 remainder relative to the rounded AMM price EMA."
+              "Signed remainder of `price_ema_e18`, which is the nearest whole unit,",
+              "in billionths of a unit within [-NAD/2, NAD/2): the EMA is",
+              "`price_ema_e18 + price_ema_remainder_nad / NAD`."
             ],
             "type": "i32"
           },
           {
-            "name": "lastTradePriceNad",
+            "name": "lastTradePriceE18",
             "docs": [
               "Price printed by the last executed trade: the input to the AMM price EMA.",
               "It is historical by design; controller commits, ramp steps, loss rebases",
               "and bucket releases change the curve without a trade and leave it as is.",
               "Readers that need the current executable mark use the curve spot",
-              "(`PreviewSide::spot_price_nad`), not this field."
+              "(`PreviewSide::spot_price_e18`), not this field."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "lastObservationSlot",
@@ -2913,12 +2915,12 @@ export type LeverageDelegate = {
             "type": "u64"
           },
           {
-            "name": "launchReferencePriceNad",
+            "name": "launchReferencePriceE18",
             "docs": [
               "Immutable launch price reference bound by the first fully-backed",
               "liquidity seed. Zero is allowed only before that seed."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "launchFeeProgressOffset",
@@ -3208,14 +3210,6 @@ export type LeverageDelegate = {
             "type": "i64"
           },
           {
-            "name": "auctionStartPriceNad",
-            "type": "u64"
-          },
-          {
-            "name": "auctionFloorPriceNad",
-            "type": "u64"
-          },
-          {
             "name": "bump",
             "type": "u8"
           }
@@ -3300,19 +3294,25 @@ export type LeverageDelegate = {
             "type": "u128"
           },
           {
-            "name": "coreLowerSqrtPriceNad",
+            "name": "coreLowerSqrtPriceE18",
+            "docs": [
+              "Band bounds on the curve's square-root price coordinate,",
+              "`sqrt(price) * 1e18` floored, the price in quote per base at the",
+              "market amount scale: the core's lower and upper bound, then the",
+              "shoulder's."
+            ],
             "type": "u128"
           },
           {
-            "name": "coreUpperSqrtPriceNad",
+            "name": "coreUpperSqrtPriceE18",
             "type": "u128"
           },
           {
-            "name": "outerLowerSqrtPriceNad",
+            "name": "outerLowerSqrtPriceE18",
             "type": "u128"
           },
           {
-            "name": "outerUpperSqrtPriceNad",
+            "name": "outerUpperSqrtPriceE18",
             "type": "u128"
           }
         ]
@@ -3470,11 +3470,11 @@ export type LeverageDelegate = {
             "type": "u64"
           },
           {
-            "name": "limitPriceNad",
+            "name": "limitPriceE18",
             "docs": [
-              "Conservative all-in Quote-per-Base execution limit."
+              "Conservative all-in Quote-per-Base execution limit, at Dusk's `PRICE_SCALE`."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "minCollateralOut",
@@ -3515,11 +3515,11 @@ export type LeverageDelegate = {
             "type": "u8"
           },
           {
-            "name": "triggerPriceNad",
+            "name": "triggerPriceE18",
             "docs": [
-              "Symmetric EMA threshold in whole debt tokens per collateral token, scaled by NAD."
+              "Symmetric EMA threshold in whole debt tokens per collateral token, at Dusk's `PRICE_SCALE`."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "closeBps",
@@ -3798,8 +3798,8 @@ export type LeverageDelegate = {
             "type": "u8"
           },
           {
-            "name": "centerPriceNad",
-            "type": "u64"
+            "name": "centerPriceE18",
+            "type": "u128"
           },
           {
             "name": "requiredNad",
@@ -4295,9 +4295,9 @@ export type LeverageDelegate = {
             "type": "u128"
           },
           {
-            "name": "cachedSettlementPriceNad",
+            "name": "cachedSettlementPriceE18",
             "docs": [
-              "Base quoted in quote NAD units for either target asset; zero means unset."
+              "Base price in quote at `PRICE_SCALE`, for either target asset; zero means unset."
             ],
             "type": "u128"
           },
@@ -4603,8 +4603,8 @@ export type LeverageDelegate = {
             "type": "u64"
           },
           {
-            "name": "limitPriceNad",
-            "type": "u64"
+            "name": "limitPriceE18",
+            "type": "u128"
           },
           {
             "name": "minCollateralOut",
@@ -4740,11 +4740,11 @@ export type LeverageDelegate = {
             "type": "u8"
           },
           {
-            "name": "triggerPriceNad",
+            "name": "triggerPriceE18",
             "docs": [
-              "Symmetric EMA threshold in whole debt tokens per collateral token, scaled by NAD."
+              "Symmetric EMA threshold in whole debt tokens per collateral token, at Dusk's `PRICE_SCALE`."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "closeBps",
@@ -4986,9 +4986,9 @@ export type LeverageDelegate = {
         "Internal curve quantities, risk depths, hLP NAV/exposure, and normalized",
         "debt/collateral values use `max(MIN_AMOUNT_DECIMALS, base_side.asset_decimals,",
         "quote_side.asset_decimals)` decimal places, twelve or more, including",
-        "quantity fields with the historical `_nad` suffix. Prices, rates, and",
-        "per-share ratios always retain nine-decimal NAD scaling. The quantity scale",
-        "is immutable per market."
+        "quantity fields with the historical `_nad` suffix. Prices (`*_e18`) are",
+        "`u128` at `PRICE_SCALE`; rates and per-share ratios retain nine-decimal",
+        "NAD scaling. The quantity scale is immutable per market."
       ],
       "type": {
         "kind": "struct",
@@ -5153,11 +5153,11 @@ export type LeverageDelegate = {
             }
           },
           {
-            "name": "lastMarginalObservationNad",
+            "name": "lastMarginalObservationE18",
             "docs": [
               "Latest trader-visible marginal price committed by a curve mutation."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "curveRevision",
@@ -5389,12 +5389,12 @@ export type LeverageDelegate = {
         "kind": "struct",
         "fields": [
           {
-            "name": "priceNad",
-            "type": "u64"
+            "name": "priceE18",
+            "type": "u128"
           },
           {
-            "name": "confidenceNad",
-            "type": "u64"
+            "name": "confidenceE18",
+            "type": "u128"
           },
           {
             "name": "publishTime",
@@ -6126,47 +6126,48 @@ export type LeverageDelegate = {
         "kind": "struct",
         "fields": [
           {
-            "name": "basePriceEmaNad",
-            "type": "u64"
+            "name": "basePriceEmaE18",
+            "type": "u128"
           },
           {
-            "name": "quotePriceEmaNad",
-            "type": "u64"
+            "name": "quotePriceEmaE18",
+            "type": "u128"
           },
           {
-            "name": "directionalBasePriceEmaNad",
-            "type": "u64"
+            "name": "directionalBasePriceEmaE18",
+            "type": "u128"
           },
           {
-            "name": "directionalQuotePriceEmaNad",
-            "type": "u64"
+            "name": "directionalQuotePriceEmaE18",
+            "type": "u128"
           },
           {
-            "name": "basePriceEmaFractionE18",
+            "name": "basePriceEmaRemainderNad",
             "docs": [
-              "Signed e18 remainders relative to the four rounded NAD price EMAs."
+              "Signed remainders of the four price EMAs above, each the nearest whole",
+              "unit, in billionths of a unit within [-NAD/2, NAD/2)."
             ],
             "type": "i32"
           },
           {
-            "name": "quotePriceEmaFractionE18",
+            "name": "quotePriceEmaRemainderNad",
             "type": "i32"
           },
           {
-            "name": "directionalBasePriceEmaFractionE18",
+            "name": "directionalBasePriceEmaRemainderNad",
             "type": "i32"
           },
           {
-            "name": "directionalQuotePriceEmaFractionE18",
+            "name": "directionalQuotePriceEmaRemainderNad",
             "type": "i32"
           },
           {
-            "name": "cachedSpotBasePriceNad",
-            "type": "u64"
+            "name": "cachedSpotBasePriceE18",
+            "type": "u128"
           },
           {
-            "name": "cachedSpotQuotePriceNad",
-            "type": "u64"
+            "name": "cachedSpotQuotePriceE18",
+            "type": "u128"
           },
           {
             "name": "observedCurveDepthNad",
@@ -6449,11 +6450,11 @@ export type LeverageDelegate = {
             "type": "u8"
           },
           {
-            "name": "triggerPriceNad",
+            "name": "triggerPriceE18",
             "docs": [
-              "Symmetric EMA threshold in whole debt tokens per collateral token, scaled by NAD."
+              "Symmetric EMA threshold in whole debt tokens per collateral token, at Dusk's `PRICE_SCALE`."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "closeBps",

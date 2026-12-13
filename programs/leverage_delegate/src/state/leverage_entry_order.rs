@@ -26,7 +26,7 @@ pub struct LeverageEntryOrder {
     /// Minimum net credit paid to the successful executor.
     pub executor_bounty: u64,
     pub multiplier_bps: u64,
-    pub limit_price_nad: u64,
+    pub limit_price_e18: u128,
     pub min_collateral_out: u64,
     pub expiry_unix_timestamp: i64,
     pub referrer: Option<Pubkey>,
