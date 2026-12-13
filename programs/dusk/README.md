@@ -463,8 +463,8 @@ A partial close pays its residual to the owner, so what it leaves open must clea
 
 - After a real LP addition, leverage capacity grows as the admission depth recovers (half-life of at least one hour), not at once, as borrow capacity does.
 - In that window a position near maintenance cannot decrease or partially close. Repayment (`add_leverage_margin`) and a full close stay open.
-- Receipts and events still report the live executable closeout, which can be higher than the value the check used.
-- While admitted depth is below current depth, each check runs one extra closeout quote.
+- Receipts and events report the closeout the check used, at the admitted depth. It is below the live quote only in that window.
+- Each check runs one closeout quote: at the admitted depth while it is below current depth, otherwise the live quote.
 
 **Leverage debt must be repayable at the EMA price, with impact (Nemesis P152-01).** Opening or increasing a position that owes debt also sells its collateral on the EMA reference curve, the curve emergency settlement executes on, after the rest of that side's leverage collateral, and requires that sale to exceed the position's debt. The sale is priced at the admission depth, as the closeout check is, so liquidity the admission depth has not yet admitted cannot underwrite the debt (P153 NM-002). Without it, where this pool is the collateral's main market, a large position could open with more debt than its collateral repays once the price is back at the EMA. Nothing could liquidate it before it was insolvent at the EMA price, and the write-off left the impact part to LPs. A holder of the collateral token could sell a bag into the price the position raised and leave that shortfall behind.
 
