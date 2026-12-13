@@ -4351,6 +4351,41 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       )).amount
     ).to.equal(0n);
 
+    // Mints in the other order are refused, as at creation (Nemesis N120-IF-03).
+    const swappedSettleTx = await leverageDelegateProgram.methods
+      .settleHlpOrderYield({ orderId })
+      .accounts({
+        order,
+        market: fixture.market,
+        targetHlpMint: fixture.baseHlpMint,
+        custodyHlpAccount,
+        ownerHlpAccount: hedge.ownerBaseHlpAccount,
+        baseMint: fixture.quoteMint,
+        quoteMint: fixture.baseMint,
+        baseReserveVault: fixture.quoteReserveVault,
+        quoteReserveVault: fixture.baseReserveVault,
+        baseYieldAccount: orderYield.quoteYieldAccount,
+        quoteYieldAccount: orderYield.baseYieldAccount,
+        ownerBaseAccount: fixture.ownerQuoteAccount,
+        ownerQuoteAccount: fixture.ownerBaseAccount,
+        owner: payer.publicKey,
+        duskEventAuthority: eventAuthority(),
+        duskProgram: DUSK_PROGRAM_ID,
+        tokenProgram: TOKEN_PROGRAM_ID,
+        token2022Program: TOKEN_2022_PROGRAM_ID,
+      })
+      .transaction();
+    swappedSettleTx.feePayer = payer.publicKey;
+    const orderBeforeSwapped = Buffer.from(svm.getAccount(order)!.data);
+    let swappedRejection: unknown;
+    try {
+      await connection.sendTransaction(swappedSettleTx, [payer]);
+    } catch (error) {
+      swappedRejection = error;
+    }
+    expect(String(swappedRejection)).to.include("InvalidTokenAccount");
+    expect(Buffer.from(svm.getAccount(order)!.data).equals(orderBeforeSwapped)).to.equal(true);
+
     const ownerBalanceBeforeSettle = (await getAccount(connection as any, fixture.ownerBaseAccount, undefined, assetProgram)).amount;
     const settleTx = await leverageDelegateProgram.methods
       .settleHlpOrderYield({ orderId })

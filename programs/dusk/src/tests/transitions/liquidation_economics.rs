@@ -90,7 +90,7 @@ fn audit_fill_sizes(m: &mut Market, p: &mut LeveragePosition, side: MarketAsset,
                 if swap.bind_liquidation(&trial,policy).is_err(){continue;}
                 let credit=full_fee_credit(&swap.leverage_quote());
                 swap.apply(&mut trial,policy,credit,slot,0,ProtocolAuctionSplit::default(),None)?;
-                trial.apply_liquidation_position(&mut Mut::Leverage(&mut next),side,allocation,q.collateral_debit,full)?;
+                trial.apply_liquidation_position(&mut Mut::Leverage(&mut next),side,allocation,q.collateral_debit,full,allocation.principal)?;
                 trial.reconcile_liquidation_position(&mut Mut::Leverage(&mut next), side, allocation.remaining_debt)?;
             }
             publish_audit_fee(&mut trial, side, fee, loss.interest_paid, slot)?;

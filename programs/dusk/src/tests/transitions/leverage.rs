@@ -3107,7 +3107,7 @@ fn a_debt_free_position_adds_wallet_funds_without_an_ema_sale() {
 #[test]
 fn depth_the_admission_ema_has_not_admitted_cannot_underwrite_entry() {
     // Liquidity added ten minutes earlier is in the settlement depth (a
-    // one-minute EMA) but not yet in the admission depth (at least one hour).
+    // one-minute EMA) but not yet in the admission depth (at least six hours).
     // Opening on it, then selling a bag back and withdrawing the liquidity,
     // left a shortfall of 137,542 when the sale was priced at the settlement
     // depth (Nemesis P153 NM-002).

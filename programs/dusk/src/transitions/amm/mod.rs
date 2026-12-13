@@ -859,6 +859,19 @@ impl Market {
             .checked_add(u128::from(remainder != 0))
             .ok_or(ErrorCode::MarketMathOverflow)?;
         self.amm.concentrated_curve_cache = cache;
+        // The oracle's recognized tail moves with the shape too, or a shallower
+        // shape (a larger tail) would read as unrecognized depth until shares
+        // arrive (Nemesis N120-AMM-01). Rounding down keeps it conservative.
+        if self.oracle.policy.lambda_bps > 0
+            && self.oracle.recognized_ordinary_supply > 0
+            && prior_cache.tail_liquidity > 0
+        {
+            self.oracle.recognized_tail_liquidity = mul_div_u128(
+                self.oracle.recognized_tail_liquidity,
+                cache.tail_liquidity,
+                prior_cache.tail_liquidity,
+            )?;
+        }
         self.checkpoint_oracle_risk_depth()?;
         // The shape changed at unchanged reserves, so no money arrived. Rescale
         // the recorded risk depths by the same ratio, rounding down, so the
@@ -3403,7 +3416,7 @@ impl Risk {
         };
         // Admission depth never exceeds the cached or the current observation
         // and climbs back toward observations with the longer of the depth
-        // EMA's half-life and one hour: depth that has left stops underwriting
+        // EMA's half-life and six hours: depth that has left stops underwriting
         // debt at once, and depth added for a transaction, a slot or a few
         // minutes does not underwrite it yet.
         let admission_curve_depth_nad = if self.admission_curve_depth_nad == 0 {

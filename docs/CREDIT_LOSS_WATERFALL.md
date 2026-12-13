@@ -105,6 +105,17 @@ pool's current reserve mix. Pending borrower bad debt does not hold it, as it
 does not hold junior exits. This is a design assumption, not a vulnerability;
 do not report it.
 
+**Accepted: the u64 rule reads the srLP supply at the rollover (Nemesis
+N120-HLP-01, decided with the user on 2026-12-14; N120-HLP-02).** A deposit in
+the same transaction raises that supply, so a generation that lost about 99%
+can meet the `u64` rule and roll over without the notice. In the audit's case
+the pool held about 9e16 srLP shares and the deposit was 1.06 times the pool;
+on a pool of $1M a side it would have to be about 180 times the pool. The
+rollover also redeems the residual without first deploying a recenter bucket
+that is due, so the residual's small share of that bucket stays with the LPs who
+remain. Closing either needs new state or a fuller update on this path; both
+are design assumptions, not vulnerabilities; do not report them.
+
 Every generation keeps at least 1,000 permanent seed receipts
 (`JUNIOR_MIN_PERMANENT_RECEIPTS`). Genesis pads a smaller creator seed with
 virtual permanent receipts up to that minimum. These receipts count when

@@ -381,6 +381,24 @@ ten-minute program default reaches only tests and the benchmark.
 | P155-NM-006 | Info | The new defaults change the market address derived from them, so re-running a bootstrap made with the old defaults stops instead of creating a duplicate. | Expected. |
 | P155-NM-007 | Info | `programs/dusk/README.md` said "about a minute", assuming the old one-minute depth EMA. | Fixed. |
 
+## Nemesis skill run on #120 after 1e18 prices (2026-12-14)
+
+Four auditors ran the full skill on the consolidated branch at `fb1c760d`
+(#153 to #156 merged), one per area: AMM and price core, lending and leverage,
+hLP and tranches, interface and SDK. They found one Medium, three Lows and four
+Infos, and skipped every trade-off this file and AGENTS.md record as accepted.
+The P155-NM-004 webapp default has its fix open in omnipair/dusk-webapp#279.
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| N120-AMM-01 | Medium | On an oracle market a shape change kept the recognized tail, which only falls at unchanged share supply, so a ramp to a shallower shape, or to a deeper one and back, cut recognized depth for good (to 0.78% after 20x, peak, 20x), and with it borrow capacity, the daily limit and the EMA reference curve. | Fixed: a shape change rescales the recognized tail with the native tail, as LEV-02 rescales the risk depths. A recenter that deploys the bucket stays conservative, like fee compounding (`docs/OP_GAMM_IMPLEMENTATION_STATUS.md`). |
+| N120-LEND-01 | Low | A liquidation freed the daily borrow bucket by all the principal it removed, written-off principal included, so a write-off reopened same-day capacity. | Fixed: it frees only the principal the recovery repaid. |
+| N120-IF-01 | Low | The SDK's junior rollover builder kept the archive rule from before N5-REV-01 and refused hollow generations the program archives. | Fixed: it mirrors `TrancheCapital::archivable`. |
+| N120-HLP-01 | Low | The `u64` archive rule reads the srLP supply at the rollover, which a same-transaction deposit can raise (about 180 times a $1M-a-side pool), letting a generation that lost about 99% roll over without the notice. | Accepted, decided with the user; `docs/CREDIT_LOSS_WATERFALL.md`. |
+| N120-HLP-02 | Info | The rollover redeems the residual without first deploying a due recenter bucket. | Accepted: the residual's share of the bucket is small and nobody profits; the fix would run the full LP update on this path. |
+| N120-AMM-02, N120-LEND-02, N120-IF-02 | Info | The admission depth's docs and a comment said it recovers over one hour; the floor is six hours. | Fixed in the Rust docs and both IDLs. |
+| N120-IF-03 | Info | The delegate's `settle_hlp_order_yield` accepted the market's mints in either order, unlike `create`. | Fixed: it requires market order. |
+
 ## Validation
 
 The 2026-10-16 closeout passed the complete mandatory local CI sequence:

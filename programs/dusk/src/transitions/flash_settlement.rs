@@ -221,7 +221,14 @@ impl Market {
             .ok_or(ErrorCode::DebtMathOverflow)?;
         let (protocol_paid, pool_loss) =
             self.settle_public_debt(asset, cash_repaid, loss.interest_paid, allocation.debt)?;
-        self.apply_liquidation_position(position, asset, allocation, collateral_debit, full)?;
+        self.apply_liquidation_position(
+            position,
+            asset,
+            allocation,
+            collateral_debit,
+            full,
+            loss.principal_repaid,
+        )?;
         if pool_loss > 0 {
             // No hLP is rebuilt here; keep the gap this loss opens out of the
             // next swap's recovery bonus.
@@ -245,7 +252,8 @@ impl Market {
 
     /// The shared position half of settlement. The caller has already removed
     /// the matching aggregate debt, either against external cash or inside the
-    /// atomic AMM reserve/debt kernel.
+    /// atomic AMM reserve/debt kernel. `principal_repaid` is the principal the
+    /// recovery paid back (`LiquidationLossAllocation::principal_repaid`).
     pub(crate) fn apply_liquidation_position(
         &mut self,
         position: &mut LiquidationPositionMut<'_>,
@@ -253,6 +261,7 @@ impl Market {
         allocation: LiquidationDebtAllocation,
         collateral_debit: u64,
         full: bool,
+        principal_repaid: u64,
     ) -> Result<()> {
         require_eq!(
             u64::try_from(Debt::shares_to_debt(
@@ -295,12 +304,13 @@ impl Market {
                     p.set_liquidation_cf_bps(asset, 0);
                     p.clear_referral_binding(asset);
                 }
-                // Liquidated public principal frees the daily borrow capacity
+                // Repaid public principal frees the daily borrow capacity
                 // exactly as an ordinary repayment does; every liquidation
-                // route reduces position debt here.
+                // route reduces position debt here. Written-off principal
+                // never returned, so it frees none (Nemesis N120-LEND-01).
                 self.side_mut(asset)
                     .daily_borrow_bucket
-                    .record_repayment(allocation.principal);
+                    .record_repayment(principal_repaid);
             }
             LiquidationPositionMut::Leverage(p) => {
                 self.reduce_leverage_collateral(p, collateral_debit)?;

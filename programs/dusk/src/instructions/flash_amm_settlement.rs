@@ -175,8 +175,14 @@ pub(super) fn settle_with_amm<'info>(
             (None, Some(p)) => LiquidationPositionMut::Leverage(p),
             _ => return err!(ErrorCode::InvalidLiquidationSession),
         };
-        a.market
-            .apply_liquidation_position(&mut position, asset, allocation, q.collateral_debit, q.full)?;
+        a.market.apply_liquidation_position(
+            &mut position,
+            asset,
+            allocation,
+            q.collateral_debit,
+            q.full,
+            loss.principal_repaid,
+        )?;
         a.market
             .reconcile_liquidation_position(&mut position, asset, allocation.remaining_debt)?;
     }

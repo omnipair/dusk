@@ -77,7 +77,12 @@ export class DuskTranches {
     const backing = BigInt(state.tranches.juniorReserveShares.toString());
     const receipts = BigInt(state.tranches.juniorReceiptSupply.toString());
     const openingBacking = 1_000n - BigInt(state.tranches.openingReceiptPadding);
-    if (!first && (receipts === 0n || backing > 1_000n || backing * 1_000_000n > receipts * openingBacking)) {
+    // The program's `TrancheCapital::archivable`: a hollow generation, backing
+    // per receipt at most 0.1% of its opening value, or a receipt price at
+    // which the whole pool would pass the u64 receipt supply (N5-REV-01).
+    const hollow = () => backing * 1_000_000n <= receipts * openingBacking
+      || receipts * BigInt(state.baseSide.shares.srlpSupply.toString()) > 0xffff_ffff_ffff_ffffn * backing;
+    if (!first && (receipts === 0n || !hollow())) {
       throw new Error("Current junior capital exceeds the archive threshold");
     }
     const generation = BigInt(state.tranches.generation.toString()) + (first ? 0n : 1n);
