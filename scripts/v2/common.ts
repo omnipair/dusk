@@ -713,9 +713,9 @@ export function defaultMarketConfig() {
     ),
     targetHlpLeverageBps: Number(duskEnv("TARGET_HLP_LEVERAGE_BPS", "20000")),
     settlementDivergenceBps: Number(duskEnv("SETTLEMENT_DIVERGENCE_BPS", "500")),
-    emaHalfLifeMs: new anchor.BN(duskEnv("EMA_HALF_LIFE_MS", "60000")),
-    directionalEmaHalfLifeMs: new anchor.BN(duskEnv("DIRECTIONAL_EMA_HALF_LIFE_MS", "60000")),
-    curveDepthEmaHalfLifeMs: new anchor.BN(duskEnv("CURVE_DEPTH_EMA_HALF_LIFE_MS", "60000")),
+    emaHalfLifeMs: new anchor.BN(duskEnv("EMA_HALF_LIFE_MS", "600000")),
+    directionalEmaHalfLifeMs: new anchor.BN(duskEnv("DIRECTIONAL_EMA_HALF_LIFE_MS", "600000")),
+    curveDepthEmaHalfLifeMs: new anchor.BN(duskEnv("CURVE_DEPTH_EMA_HALF_LIFE_MS", "600000")),
     maxDailyBorrowBps: Number(duskEnv("MAX_DAILY_BORROW_BPS", "2000")),
     globalHealthContributionCapBps: Number(
       duskEnv("GLOBAL_HEALTH_CONTRIBUTION_CAP_BPS", "15000")
@@ -738,8 +738,8 @@ export function defaultAmmConfig() {
     peakAmplificationNad: new anchor.BN(duskEnv("AMM_PEAK_AMPLIFICATION_NAD", "1000000000")),
     coreHalfWidthBps: Number(duskEnv("AMM_CORE_HALF_WIDTH_BPS", "0")),
     fadeWidthBps: Number(duskEnv("AMM_FADE_WIDTH_BPS", "0")),
-    centerEmaHalfLifeMs: new anchor.BN(duskEnv("AMM_CENTER_EMA_HALF_LIFE_MS", "60000")),
-    volatilityHalfLifeMs: new anchor.BN(duskEnv("AMM_VOLATILITY_HALF_LIFE_MS", "60000")),
+    centerEmaHalfLifeMs: new anchor.BN(duskEnv("AMM_CENTER_EMA_HALF_LIFE_MS", "600000")),
+    volatilityHalfLifeMs: new anchor.BN(duskEnv("AMM_VOLATILITY_HALF_LIFE_MS", "600000")),
     adjustmentStepNad: new anchor.BN(duskEnv("AMM_ADJUSTMENT_STEP_NAD", "1000000")),
     volatilityShockCapNad: new anchor.BN(duskEnv("AMM_VOLATILITY_SHOCK_CAP_NAD", "0")),
     volatilityCapNad: new anchor.BN(duskEnv("AMM_VOLATILITY_CAP_NAD", "0")),

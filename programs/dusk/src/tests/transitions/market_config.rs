@@ -162,6 +162,36 @@ fn market_config_rejects_inert_ema_half_lives() {
 }
 
 #[test]
+fn price_ema_half_lives_stop_at_three_hours_while_depth_keeps_twelve() {
+    let mut config = valid_config();
+    config.ema_half_life_ms = MAX_PRICE_EMA_HALF_LIFE_MS;
+    config.directional_ema_half_life_ms = MAX_PRICE_EMA_HALF_LIFE_MS;
+    config.curve_depth_ema_half_life_ms = MAX_HALF_LIFE_MS;
+    config.amm.center_ema_half_life_ms = MAX_PRICE_EMA_HALF_LIFE_MS;
+    config.amm.volatility_half_life_ms = MAX_HALF_LIFE_MS;
+    config.validate().unwrap();
+    config.amm.validate().unwrap();
+
+    for field in 0..2 {
+        let mut slow = config;
+        match field {
+            0 => slow.ema_half_life_ms += 1,
+            _ => slow.directional_ema_half_life_ms += 1,
+        }
+        assert_eq!(
+            slow.validate().unwrap_err(),
+            anchor_lang::prelude::error!(ErrorCode::InvalidMarketConfig)
+        );
+    }
+    let mut slow = config.amm;
+    slow.center_ema_half_life_ms += 1;
+    assert_eq!(
+        slow.validate().unwrap_err(),
+        anchor_lang::prelude::error!(ErrorCode::InvalidHalfLife)
+    );
+}
+
+#[test]
 fn market_config_rejects_invalid_hlp_leverage() {
     let mut config = valid_config();
     config.target_hlp_leverage_bps = 19_999;
