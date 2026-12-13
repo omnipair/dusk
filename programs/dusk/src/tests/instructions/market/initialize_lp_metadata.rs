@@ -433,3 +433,49 @@ fn first_liquidity_seed_stays_within_ten_bps_of_the_launch_price() {
         assert_eq!(market.amm.launch_reference_price_e18, launch_price);
     }
 }
+
+/// A guided first deposit is sized at the oracle price with its quote rounded
+/// up to a whole atom, and that atom let a dust deposit seed the market about
+/// 1e8 times the oracle price (Nemesis R154-AMM-02). The seeded price must lie
+/// within 1% of the oracle price, in the preview and the deposit alike. At an
+/// oracle price of a third of a millionth one whole base token costs 33.33
+/// quote atoms: one token takes 34 (2% high), and ten take 334 (20 bps high,
+/// inside the guided bound though outside the bootstrap one).
+#[test]
+fn guided_first_liquidity_seed_stays_within_one_percent_of_the_oracle_price() {
+    let oracle_price = PRICE_SCALE / 3_000_000;
+    let guided = || {
+        let mut fixture = metadata_market();
+        fixture.market.oracle.policy = OraclePolicy {
+            lambda_bps: 9_000,
+            adjustment_cap_nad: 2 * NAD,
+            ..OraclePolicy::default()
+        };
+        fixture.market.oracle.runtime = RuntimePricing::bind(
+            fixture.market.oracle.policy,
+            OracleObservation {
+                price_e18: oracle_price,
+                ..OracleObservation::default()
+            },
+        );
+        fixture
+    };
+    let mut dust = guided();
+    assert_eq!(
+        dust.market.preview_add_liquidity(1_000_000, u64::MAX).err().unwrap(),
+        error!(ErrorCode::InvalidSettlementPrice)
+    );
+    assert_eq!(
+        dust.market.add_liquidity(1_000_000, u64::MAX).err().unwrap(),
+        error!(ErrorCode::InvalidSettlementPrice)
+    );
+    assert_unseeded(&dust);
+    // Two tokens take 67 atoms (50 bps high); a thousand take 33,334.
+    for (base, quote) in [(2_000_000, 67), (10_000_000, 334), (1_000_000_000, 33_334)] {
+        let mut fixture = guided();
+        let receipt = fixture.market.add_liquidity(base, u64::MAX).unwrap();
+        assert_eq!((receipt.base_reserve_credit, receipt.quote_reserve_credit), (base, quote));
+        let seeded = fixture.market.amm.launch_reference_price_e18;
+        assert!(seeded >= oracle_price && seeded - oracle_price <= oracle_price / 100);
+    }
+}

@@ -788,6 +788,21 @@ start a base-only-fee market with launch-fee progress already counted. Such a
 deposit fails with `InvalidSettlementPrice`, in the preview too (Nemesis
 P154-AMM-04).
 
+The 10 bps bound means a bootstrapped first deposit must cost about 1,000
+quote atoms or more. Creation admits any price in the launch range, so a
+market whose whole base supply cannot buy that much (an 18-decimal base and a
+6-decimal quote at 1e-6, for example) can never be seeded and has to be
+recreated at another price; no funds are at risk (Nemesis R154-AMM-03).
+
+A guided first deposit is sized at the oracle price: the preview takes the
+base the quote cap buys, at most the base cap, and charges its rounded-up cost
+in whole quote atoms. The price it seeds must lie within 1% of the oracle price
+(`GUIDED_FIRST_DEPOSIT_PRICE_TOLERANCE_BPS`), or it fails with
+`InvalidSettlementPrice`, in the preview too. Only that rounding moves the
+seeded price, so a deposit costing 100 quote atoms or more always passes; a
+dust deposit's single atom could otherwise seed the market about 1e8 times the
+oracle price (Nemesis R154-AMM-02).
+
 ## Token-2022 asset extensions
 
 Asset mints may use exactly the extensions in `SUPPORTED_ASSET_EXTENSIONS`

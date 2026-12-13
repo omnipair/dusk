@@ -31,6 +31,13 @@ const _: () = assert!(MIN_LAUNCH_PRICE_E18 * MAX_LAUNCH_PRICE_E18 == PRICE_SCALE
 /// at the bootstrap price to the atom; for a dust deposit one atom is a large
 /// share of that cost, and this bound refuses it (Nemesis P154-AMM-04).
 pub const FIRST_DEPOSIT_PRICE_TOLERANCE_BPS: u16 = 10;
+/// Largest distance, in bps of the oracle price, between that price and the
+/// price a guided market's first deposit seeds. The preview sizes the deposit
+/// at the oracle price with its quote rounded up to a whole atom; on a dust
+/// deposit that atom can be many times its cost, and this bound refuses it
+/// (Nemesis R154-AMM-02). Only that rounding moves the seeded price, so any
+/// deposit costing at least 100 quote atoms passes.
+pub const GUIDED_FIRST_DEPOSIT_PRICE_TOLERANCE_BPS: u16 = 100;
 /// Fewest decimals a market counts token amounts in. A market's amount scale
 /// is the largest of this, its base decimals and its quote decimals. Three
 /// decimals beyond NAD give each atom of a nine-decimal token 1,000 internal

@@ -3,7 +3,10 @@ mod hlp;
 pub use hlp::*;
 
 use crate::{
-    constants::{BPS_DENOMINATOR, FIRST_DEPOSIT_PRICE_TOLERANCE_BPS, MIN_LIQUIDITY, PRICE_SCALE},
+    constants::{
+        BPS_DENOMINATOR, FIRST_DEPOSIT_PRICE_TOLERANCE_BPS, GUIDED_FIRST_DEPOSIT_PRICE_TOLERANCE_BPS, MIN_LIQUIDITY,
+        PRICE_SCALE,
+    },
     errors::ErrorCode,
     math::{ceil_div, mul_div_ceil_u128, mul_div_u128, Price, Rounding, SqrtU128},
     state::{Market, MarketAsset},
@@ -309,38 +312,40 @@ impl Market {
     /// launch price is the bootstrap reference, which the quote must pay to
     /// the atom: its rounded-up cost, or one atom less, at a price within
     /// `FIRST_DEPOSIT_PRICE_TOLERANCE_BPS` of the reference. A guided market
-    /// launches at the oracle price, any other at the deposit's own price.
-    /// Each must be a supported launch price.
+    /// launches at the oracle price, and its seeded price must lie within
+    /// `GUIDED_FIRST_DEPOSIT_PRICE_TOLERANCE_BPS` of it. Any other market
+    /// launches at the deposit's own price. Each must be a supported launch
+    /// price.
     fn first_deposit_seed_price(&self, base_credit: u64, quote_credit: u64) -> Result<u128> {
         let base_nad = self.normalize_amount(u128::from(base_credit), self.base_side.asset_decimals)?;
         let quote_nad = self.normalize_amount(u128::from(quote_credit), self.quote_side.asset_decimals)?;
         let price = Price::from_reserves(quote_nad, base_nad, Rounding::Down)?;
         require!(price > 0, ErrorCode::InvalidSettlementPrice);
-        let launch_price_e18 = if self.amm.launch_reference_price_e18 > 0 {
+        // One quote atom is a large share of a dust deposit's cost: it could
+        // seed the market far from its launch price, with launch fee progress
+        // already counted (Nemesis P154-AMM-04, R154-AMM-02). A deposit that
+        // sets its own price is its own reference, at zero tolerance.
+        let (launch_price_e18, tolerance_bps) = if self.amm.launch_reference_price_e18 > 0 {
             let required = self.first_deposit_quote_credit(base_credit)?;
             require!(
                 quote_credit <= required && quote_credit.saturating_add(1) >= required,
                 ErrorCode::InvalidSettlementPrice
             );
-            // One quote atom is a large share of a dust deposit's cost: it
-            // could seed the market far from its launch price, with launch
-            // fee progress already counted (Nemesis P154-AMM-04).
-            let tolerance = mul_div_u128(
-                self.amm.launch_reference_price_e18,
-                u128::from(FIRST_DEPOSIT_PRICE_TOLERANCE_BPS),
-                u128::from(BPS_DENOMINATOR),
-            )?;
-            require!(
-                price.abs_diff(self.amm.launch_reference_price_e18) <= tolerance,
-                ErrorCode::InvalidSettlementPrice
-            );
-            self.amm.launch_reference_price_e18
+            (self.amm.launch_reference_price_e18, FIRST_DEPOSIT_PRICE_TOLERANCE_BPS)
         } else if self.oracle.policy.lambda_bps > 0 {
-            self.oracle.runtime.observation()?.price_e18
+            (
+                self.oracle.runtime.observation()?.price_e18,
+                GUIDED_FIRST_DEPOSIT_PRICE_TOLERANCE_BPS,
+            )
         } else {
-            price
+            (price, 0)
         };
         require_supported_launch_price(launch_price_e18)?;
+        let tolerance = mul_div_u128(launch_price_e18, u128::from(tolerance_bps), u128::from(BPS_DENOMINATOR))?;
+        require!(
+            price.abs_diff(launch_price_e18) <= tolerance,
+            ErrorCode::InvalidSettlementPrice
+        );
         Ok(price)
     }
 

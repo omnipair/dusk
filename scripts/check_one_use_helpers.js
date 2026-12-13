@@ -480,7 +480,11 @@ const acceptedOneUseHelpers = new Map([
       // independent algorithm: the estimate may decline at any step with
       // `None`, and the fallback alone owns the closed form's error codes.
       // Built by value in the reconstruction's frame, the solver overflows it.
-      "nested_total_liquidity_root", "sqrt_floor_u512", "build_in"]),
+      "nested_total_liquidity_root", "sqrt_floor_u512", "build_in",
+      // The range's boundary prices are a geometry query the preview reports
+      // and the curve tests pin at every shape; point placement compares exact
+      // reserves instead of these floored prices (Nemesis R154-AMM-01).
+      "range_prices_e18"]),
   ],
   [
     "programs/dusk/src/transitions/amm/fees.rs",

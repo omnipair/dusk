@@ -313,6 +313,25 @@ The LiteSVM run of `5832c865` also hit a 4 KiB stack-frame overflow in the
 leverage delegate's `settle_hlp_order_yield`, from a whole-market reload after
 its CPIs. Fixed (`b0a0128e`): it reads both sides' cash from the account bytes.
 
+### Nemesis re-audit of the #154 fixes (2026-12-13)
+
+Two area runs of the full skill (AMM and price core; lending, leverage, hLP,
+delegate and SDK) on `2296bf71`, with #153, #155 and #156 merged in, checked
+every first-audit fix and the merges at 1e18. No Critical, High or Medium
+issue. Every first-audit finding is closed; P154-AMM-04 was closed only for
+bootstrapped markets, and R154-AMM-02 closes it for guided ones.
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| R154-LEND-01 | Low | The nested flash debit still overflowed an intermediate where the debit fits, on mints 16 or more decimals apart about 1,900 times outside the launch range: a solvent eligible position had no flash route. | Fixed (`91fc62ed`): the exact one-ceiling formula wherever its product fits, nested ceilings only beyond it. |
+| R154-AMM-01 | Low | Once a band is narrower than one 1e-18 unit, `point_at_price_e18` compared the price with floored boundary prices and picked an outer region, so the EMA reference curve started up to 1.24% above its mark (100 to 25,000 times below the launch floor). | Fixed (`91fc62ed`): regions are picked by exact wide comparison of price and reserves. |
+| R154-AMM-02 | Low | A guided first deposit had no bound against the oracle: its quote rounds up to a whole atom, so a dust deposit seeded the center and launch reference 9.98e7 times the oracle price, with launch-fee progress counted. Only the initial-liquidity authority can deposit first. | Fixed: the seeded price must lie within 1% of the oracle price (user decision, 2026-12-13). |
+| R154-AMM-03 | Info | The 10 bps bound needs a first deposit of about 1,000 quote atoms, so a bootstrapped market whose whole base supply buys less can never be seeded. | Documented in `programs/dusk/README.md`; the creator recreates the market, no funds at risk. |
+| R154-INFO-01 | Info | Concentrated hLP quotes above a price of about 340 run about twice the software u128 divisions; no CI compute scenario covers it. | Accepted; worst-case CI compute keeps 23% headroom. |
+| R154-INFO-02 | Info | #153's two EMA-curve sales add about 16 software divisions to an 18/6-decimal leverage opening. | Accepted; measured in CI. |
+| R154-INFO-03 | Info | Stale comment in `flash_collateral_debit_at_price`. | Fixed with R154-LEND-01. |
+| R154-INFO-04 | Info | The borrow preview's liquidation price (`lending/preview.rs`) multiplies the normalized debt by 10,000 and fails above 3.4e34, on the same wide decimal gaps. | Accepted: preview only, no state or check reads it. |
+
 ## Nemesis skill run on the one-quote closeout (#156, 2026-12-13)
 
 #156 quotes the leverage closeout once, at the admitted depth, instead of a
