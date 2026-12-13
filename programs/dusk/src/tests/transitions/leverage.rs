@@ -3028,6 +3028,26 @@ fn split_positions_sell_after_the_sides_other_leverage_collateral() {
 }
 
 #[test]
+fn dust_other_collateral_that_sells_for_nothing_does_not_block_entries() {
+    // One atom of the side's other leverage collateral sells for zero atoms on
+    // the EMA reference curve. It is worth nothing, so an honest opening goes
+    // ahead instead of failing on that sale (Nemesis P153 NM-005).
+    let mut market = sole_market_pool();
+    market.debt.leverage_base_collateral += 1;
+    let dust_sale = SwapRequest {
+        current_slot: 2,
+        current_unix_timestamp: 0,
+        asset_in: MarketAsset::Base,
+        reserve_credit: 1,
+        protocol_fee_bps: 0,
+    }
+    .quote_ema_liquidation(&market, &mut None, &mut Default::default())
+    .map(|quote| quote.amount_out);
+    assert_eq!(dust_sale.unwrap_err(), ErrorCode::InsufficientOutputAmount.into());
+    open_sole_market_long(&mut market, 10_000, 20_000, 2).unwrap();
+}
+
+#[test]
 fn a_debt_free_position_adds_wallet_funds_without_an_ema_sale() {
     // A repaid position's collateral is not in the side's exposure, and it has
     // nothing to repay, so a wallet-only add at 1x skips the EMA-curve sale

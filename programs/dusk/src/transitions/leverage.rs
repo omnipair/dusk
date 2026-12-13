@@ -2034,7 +2034,16 @@ impl Market {
                 u64::try_from(mul_div_u128(u128::from(output), admitted_depth, settlement_depth)?)
                     .map_err(|_| ErrorCode::MarketMathOverflow.into())
             };
-            let marginal_sale = ema_curve_sale(exposure)?.saturating_sub(ema_curve_sale(others)?);
+            let exposure_sale = ema_curve_sale(exposure)?;
+            // Other collateral whose sale rounds to nothing is worth nothing,
+            // so a dust position that no longer sells for an atom cannot block
+            // the side's entries (P153 NM-005). This position's own sale stays
+            // strict.
+            let others_sale = match ema_curve_sale(others) {
+                Err(error) if error == anchor_lang::error::Error::from(ErrorCode::InsufficientOutputAmount) => 0,
+                sale => sale?,
+            };
+            let marginal_sale = exposure_sale.saturating_sub(others_sale);
             require_gt!(marginal_sale, debt_amount, ErrorCode::LeverageInitialMarginTooLow);
         }
         Ok(admitted_closeout)

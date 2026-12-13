@@ -210,6 +210,15 @@ A Nemesis skill run on the fix found:
 | P153 NM-002 | Medium | The sale was priced at the settlement depth (a one-minute EMA). Liquidity deposited ten minutes earlier and withdrawn after opening underwrote the debt: shortfall 137,542 on the audit's pool. | Fixed: the sale is priced at the admission depth, as the closeout check is. |
 | P153 NM-003 | Low | A near-unlevered position's collateral counts in full as the side's other collateral, lowering later entrants' leverage. | Accepted and documented in programs/dusk/README.md, "Isolated Leverage". |
 
+A second Nemesis skill run on the fix commit confirmed NM-001 and NM-002 closed
+(all twelve of the earlier attack openings are refused) and found:
+
+| ID | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| P153 NM-004 | Medium | The NM-002 attack, sized to what the admission depth had admitted, still paid: a deposit held 10 minutes to 4 hours and withdrawn in the opening transaction left 16k to 348k of debt above the sale on a $1M-per-side pool, because the admission depth recovered with a one-hour half-life. | Fixed with the user: the admission depth's recovery floor is six hours (`ADMISSION_DEPTH_MIN_RECOVERY_HALF_LIFE_MS`) for every admission reader (lending, the closeout check and this sale). An hour's hold now counts about 11% (was 50%). The rest is accepted and documented in programs/dusk/README.md, "Isolated Leverage". New LP depth now takes longer to back new debt. |
+| P153 NM-005 | Low | A dust position whose collateral no longer sells for an atom made the side's other-collateral sale fail, blocking every opening and increase on that side until someone liquidated it. | Fixed: a zero-output sale of the side's other collateral counts as zero; the position's own sale stays strict. |
+| P153 I-1 to I-3 | Info | Scaled-sale rounding, out-of-range inputs and the launch-window fee. | Cleared: within one atom, refused without panics, and only stricter. |
+
 ### Audit of the round-4 fixes (#148)
 
 A Nemesis audit of the round-4 fix branch found that three of the fixes
