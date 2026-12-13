@@ -86,8 +86,8 @@ so liquidity added within the admission depth's recovery window cannot vouch
 for a position it can leave before the position closes (re-audit H-1). The
 scaled sale is the live quote of `x / k` scaled back by `k`, which is exact for
 a curve whose liquidity terms are all scaled by `k`. Decreases and partial
-closes check the position they leave the same way. Receipts and events still
-report the live executable quote. The fixed 2% unwind-impact rejection is removed. The 20x
+closes check the position they leave the same way. Receipts and events report
+the same admitted-depth value, so each check runs one quote. The fixed 2% unwind-impact rejection is removed. The 20x
 requested-multiplier ceiling remains an outer bound, not an executable quote.
 Increasing debt without increasing collateral (margin extraction) is included;
 its resulting debt and entry obligation are both checked.
