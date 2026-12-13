@@ -136,8 +136,8 @@ export interface MarketLaunchConfig {
 }
 
 /**
- * The configuration the devnet markets launched with, and a reasonable
- * starting point for a new one. The zeroed AMM fields switch off the
+ * A reasonable starting point for a new market. Every EMA starts at a
+ * 10-minute half-life. The zeroed AMM fields switch off the
  * launch-fee ramp, the rate limiter and the dynamic fee coefficients: a market
  * that wants any of those should set them deliberately.
  */
@@ -150,17 +150,17 @@ export function defaultMarketLaunchConfig(
     volatilityFeeShareCapBps: 0,
     targetHlpLeverageBps: 20_000,
     settlementDivergenceBps: 500,
-    emaHalfLifeMs: 60_000,
-    directionalEmaHalfLifeMs: 60_000,
-    curveDepthEmaHalfLifeMs: 60_000,
+    emaHalfLifeMs: 600_000,
+    directionalEmaHalfLifeMs: 600_000,
+    curveDepthEmaHalfLifeMs: 600_000,
     maxDailyBorrowBps: 2_000,
     globalHealthContributionCapBps: 15_000,
     amm: {
       peakAmplificationNad: 1_000_000_000,
       coreHalfWidthBps: 0,
       fadeWidthBps: 0,
-      centerEmaHalfLifeMs: 60_000,
-      volatilityHalfLifeMs: 60_000,
+      centerEmaHalfLifeMs: 600_000,
+      volatilityHalfLifeMs: 600_000,
       adjustmentStepNad: 1_000_000,
       volatilityShockCapNad: 0,
       volatilityCapNad: 0,

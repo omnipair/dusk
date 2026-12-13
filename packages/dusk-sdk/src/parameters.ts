@@ -17,6 +17,8 @@ const BPS_DENOMINATOR = 10_000;
 export const NAD = 1_000_000_000n;
 export const MIN_PARAMETER_HALF_LIFE_MS = 60_000n;
 export const MAX_PARAMETER_HALF_LIFE_MS = 12n * 60n * 60n * 1_000n;
+/** Longest half-life a price EMA (price, directional, AMM center) may use. */
+export const MAX_PRICE_EMA_HALF_LIFE_MS = 3n * 60n * 60n * 1_000n;
 export const MAX_PARAMETER_FEE_BPS = 5_000;
 export const MAX_CONCENTRATION_AMPLIFICATION_NAD = 2_000n * NAD;
 export const MAX_FEE_COEFFICIENT_NAD = 100n * NAD;
@@ -514,21 +516,14 @@ export function emaHalfLivesParameterUpdate(input: {
   curveDepthMs: IntegerLike;
   centerPriceMs: IntegerLike;
 }): ParameterUpdate {
-  const normalize = (value: IntegerLike, label: string) =>
-    toBN(
-      assertRange(
-        toU64BigInt(value, label),
-        MIN_PARAMETER_HALF_LIFE_MS,
-        MAX_PARAMETER_HALF_LIFE_MS,
-        label
-      )
-    );
+  const normalize = (value: IntegerLike, label: string, max: bigint) =>
+    toBN(assertRange(toU64BigInt(value, label), MIN_PARAMETER_HALF_LIFE_MS, max, label));
   return {
     kind: "emaHalfLives",
-    priceMs: normalize(input.priceMs, "priceMs"),
-    directionalPriceMs: normalize(input.directionalPriceMs, "directionalPriceMs"),
-    curveDepthMs: normalize(input.curveDepthMs, "curveDepthMs"),
-    centerPriceMs: normalize(input.centerPriceMs, "centerPriceMs"),
+    priceMs: normalize(input.priceMs, "priceMs", MAX_PRICE_EMA_HALF_LIFE_MS),
+    directionalPriceMs: normalize(input.directionalPriceMs, "directionalPriceMs", MAX_PRICE_EMA_HALF_LIFE_MS),
+    curveDepthMs: normalize(input.curveDepthMs, "curveDepthMs", MAX_PARAMETER_HALF_LIFE_MS),
+    centerPriceMs: normalize(input.centerPriceMs, "centerPriceMs", MAX_PRICE_EMA_HALF_LIFE_MS),
   };
 }
 

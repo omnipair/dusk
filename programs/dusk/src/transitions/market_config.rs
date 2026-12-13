@@ -432,8 +432,8 @@ impl MarketConfig {
             ErrorCode::InvalidMarketConfig
         );
         require!(
-            half_life_in_bounds(self.ema_half_life_ms)
-                && half_life_in_bounds(self.directional_ema_half_life_ms)
+            price_half_life_in_bounds(self.ema_half_life_ms)
+                && price_half_life_in_bounds(self.directional_ema_half_life_ms)
                 && half_life_in_bounds(self.curve_depth_ema_half_life_ms),
             ErrorCode::InvalidMarketConfig
         );
@@ -468,6 +468,10 @@ impl MarketConfig {
 
 fn half_life_in_bounds(half_life_ms: u64) -> bool {
     (MIN_HALF_LIFE_MS..=MAX_HALF_LIFE_MS).contains(&half_life_ms)
+}
+
+fn price_half_life_in_bounds(half_life_ms: u64) -> bool {
+    (MIN_HALF_LIFE_MS..=MAX_PRICE_EMA_HALF_LIFE_MS).contains(&half_life_ms)
 }
 
 impl Market {
@@ -714,10 +718,10 @@ impl Market {
                     center_price_ms,
                 } => {
                     require!(
-                        (MIN_HALF_LIFE_MS..=MAX_HALF_LIFE_MS).contains(price_ms)
-                            && (MIN_HALF_LIFE_MS..=MAX_HALF_LIFE_MS).contains(directional_price_ms)
-                            && (MIN_HALF_LIFE_MS..=MAX_HALF_LIFE_MS).contains(curve_depth_ms)
-                            && (MIN_HALF_LIFE_MS..=MAX_HALF_LIFE_MS).contains(center_price_ms),
+                        price_half_life_in_bounds(*price_ms)
+                            && price_half_life_in_bounds(*directional_price_ms)
+                            && half_life_in_bounds(*curve_depth_ms)
+                            && price_half_life_in_bounds(*center_price_ms),
                         ErrorCode::InvalidHalfLife
                     );
                     require!(

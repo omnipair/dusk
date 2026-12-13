@@ -463,8 +463,8 @@ A partial close pays its residual to the owner, so what it leaves open must clea
 
 - After a real LP addition, leverage capacity grows as the admission depth recovers (half-life of at least one hour), not at once, as borrow capacity does.
 - In that window a position near maintenance cannot decrease or partially close. Repayment (`add_leverage_margin`) and a full close stay open.
-- Receipts and events still report the live executable closeout, which can be higher than the value the check used.
-- While admitted depth is below current depth, each check runs one extra closeout quote.
+- Receipts and events report the closeout the check used, at the admitted depth. It is below the live quote only in that window.
+- Each check runs one closeout quote: at the admitted depth while it is below current depth, otherwise the live quote.
 
 **Repaid cash counts from the next slot (Nemesis R3-LEV-02).** Each side records its outstanding principal at the slot's first interest accrual and adds every in-slot borrow to it (`Debt::slot_base_principal`, `slot_quote_principal`). The excess over current principal is the principal repaid within the slot, and the reference takes it off cash; an in-slot borrow, the opening's own included, cannot cancel a repayment. A borrower repaying public debt, opening a position and re-borrowing the debt in one transaction therefore stores the reference the pool had before the repayment, not the raised one. Deposits are unaffected: depth admission already holds them back. Residual costs:
 
@@ -499,7 +499,7 @@ Solvent borrowing and leverage positions are liquidated through flash routes in 
 
 Emergency settlement and the native hLP terminal close price the configured curve at the symmetric EMA price and `Risk::settlement_depth_nad`: the depth EMA, but never more than the live depth. Depth that leaves stops counting at once; depth that arrives counts only as the EMA follows it, so a deposit in the same transaction adds nothing. Eligibility stays linear symmetric-EMA health, so an LP exit never makes a position liquidatable.
 
-**Accepted: the settled position carries depth drops (Nemesis LEND-01).** Before, settlement priced on the depth EMA alone: liquidity added, held four minutes and withdrawn made the pool look 1.94x deeper, and the LPs who stayed paid the settled position about 12.6% more on a sale of 30% of the pool. Now the settled position absorbs a depth drop at once, including an LP exit just before its sale; settlement never pays more than the live pool would. For about a minute after liquidity arrives it can be paid less than the deeper live pool would pay. An LP who withdraws to lower a settlement gains nothing: the difference goes to the LPs who stay. See `docs/LIQUIDATION_DECISIONS.md`, 2026-12-09.
+**Accepted: the settled position carries depth drops (Nemesis LEND-01).** Before, settlement priced on the depth EMA alone: liquidity added, held four minutes and withdrawn made the pool look 1.94x deeper, and the LPs who stayed paid the settled position about 12.6% more on a sale of 30% of the pool. Now the settled position absorbs a depth drop at once, including an LP exit just before its sale; settlement never pays more than the live pool would. Until the depth EMA follows newly arrived liquidity (a few half-lives, about ten minutes each at the default) it can be paid less than the deeper live pool would pay. An LP who withdraws to lower a settlement gains nothing: the difference goes to the LPs who stay. See `docs/LIQUIDATION_DECISIONS.md`, 2026-12-09.
 
 ## Referral Interest Sharing
 

@@ -286,6 +286,42 @@ The LiteSVM run of `5832c865` also hit a 4 KiB stack-frame overflow in the
 leverage delegate's `settle_hlp_order_yield`, from a whole-market reload after
 its CPIs. Fixed (`b0a0128e`): it reads both sides' cash from the account bytes.
 
+## Nemesis skill run on the one-quote closeout (#156, 2026-12-13)
+
+#156 quotes the leverage closeout once, at the admitted depth, instead of a
+live quote plus an admitted re-quote, and receipts report that value
+(`openLeverage` max 1,163,975 to 907,725 CU). The full skill (four alternating
+passes) found no Critical, High or Medium issue. Every risk check reads the
+same value as before: with full admission the same quote runs on the same
+input, and below it the code path is unchanged (126 native comparisons
+identical).
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| P156-NM-001 | Low | `LeveragePositionUpdated.closeout_value` is the admitted closeout after an increase, decrease or partial close, but the live quote after added margin, while its doc still said "executable quote". | Fixed: the field doc and IDL docs state each case. |
+| P156-NM-002 | Info | Below full admission a failing live quote no longer reverts the check; at 1-2 atom sizes the admitted value is 0 or 1 atom and the check still reverts, with another error code. | Accepted, no impact. |
+| P156-NM-003 | Info | On oracle-guided markets the removed live quote used to warm the per-instruction solver cache, so equality holds within the solver's tolerance; 5,976 cold and warm comparisons differed nowhere. | Accepted, not exploitable. |
+| P156-NM-004 | Info | Event closeout and equity read below the executable value while an LP addition is unadmitted (a 2x open after a 100x flash add: closeout 0.9-7.3% lower). | Intended. Nothing on-chain or in the keepers reads them; the indexer stores them and the webapp does not display them. |
+
+## Nemesis skill run on the EMA defaults and price-EMA cap (#155, 2026-12-13)
+
+#155 moves every EMA default from one minute to ten and caps the price EMAs
+(risk, directional, AMM center) at three hours; depth and volatility keep one
+minute to twelve hours. The full skill (four passes) found no Critical, High or
+Medium issue. Every path that sets a price-EMA half-life is capped: market
+creation, and operator proposals both when announced and when executed. The
+ten-minute program default reaches only tests and the benchmark.
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| P155-NM-001 | Low (latent) | A market already storing a price EMA above three hours would fail config validation on every swap, and an oracle-bound market could not execute its own fix. | Accepted, unreachable: this program caps creation and updates, and no market or proposal of this version exists on devnet or mainnet. |
+| P155-NM-002 | Low | On such a market a fee change cannot be bundled with the EMA fix, because the fee family validates the whole intermediate config. | Accepted, unreachable for the same reason. The early check also blocks an invalid fee cut combined with a concentration change, so it stays. |
+| P155-NM-003 | Info | An out-of-range price EMA fails with `InvalidMarketConfig` at creation but `InvalidHalfLife` in an operator update. | Accepted; predates #155 and no client relies on either code. |
+| P155-NM-004 | Low | dusk-webapp's create-pool form defaults the center EMA to twelve hours, so its default launch fails on this program, and its docs say "1 minute to 12 hours". | Downstream: the webapp must default to three hours or less before this program ships. |
+| P155-NM-005 | Info | The SDK's `parameterUpdateFromAnchor` throws on a proposal with a price EMA above three hours. | Accepted; no such proposal can exist on this program. |
+| P155-NM-006 | Info | The new defaults change the market address derived from them, so re-running a bootstrap made with the old defaults stops instead of creating a duplicate. | Expected. |
+| P155-NM-007 | Info | `programs/dusk/README.md` said "about a minute", assuming the old one-minute depth EMA. | Fixed. |
+
 ## Validation
 
 The 2026-10-16 closeout passed the complete mandatory local CI sequence:

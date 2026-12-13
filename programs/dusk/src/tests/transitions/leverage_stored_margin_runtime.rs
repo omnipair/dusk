@@ -217,7 +217,7 @@ fn open_at_multiplier(
     margin: u64,
     multiplier_bps: u64,
     slot: u64,
-) -> Result<LeveragePosition> {
+) -> Result<(LeveragePosition, LeverageOpenReceipt)> {
     let borrowed = margin * (multiplier_bps - 10_000) / 10_000;
     let prepared = SwapRequest {
         current_slot: slot,
@@ -232,7 +232,7 @@ fn open_at_multiplier(
         })?;
     let quote = prepared.leverage_quote();
     let mut position = empty_position();
-    market.open_leverage(
+    let receipt = market.open_leverage(
         &mut position,
         Pubkey::new_unique(),
         Pubkey::new_unique(),
@@ -253,7 +253,7 @@ fn open_at_multiplier(
         ProtocolAuctionSplit::default(),
         LeverageCollateralFee::default(),
     )?;
-    Ok(position)
+    Ok((position, receipt))
 }
 
 /// Adds `multiple` times the curve reserves within `slot`, as a flash-funded
@@ -443,14 +443,38 @@ fn admitted_closeout_after_a_flash_add_matches_the_pool_without_it() {
     for amp in [1, 4, 10] {
         let mut market = calibration_market(100_000, amp);
         let position = runtime_open(&mut market, MarketAsset::Quote, 2_000 * CALIBRATION_UNIT, 2);
-        let (_, honest) = market.leverage_closeout_values(&position, 2, 0, fee).unwrap();
+        let honest = market.leverage_admitted_closeout(&position, 2, 0, fee).unwrap();
         let mut flashed = market.clone();
         add_flash_liquidity(&mut flashed, 100, 2);
-        let (live, admitted) = flashed.leverage_closeout_values(&position, 2, 0, fee).unwrap();
+        let admitted = flashed.leverage_admitted_closeout(&position, 2, 0, fee).unwrap();
+        let unwind_credit = fee.unwind_credit(position.collateral_amount).unwrap();
+        let live = flashed
+            .leverage_swap_output_at_time(position.collateral_asset().unwrap(), unwind_credit, 2, 0)
+            .unwrap();
         assert!(live > honest, "amp {amp}: {live} vs {honest}");
         assert!(
             admitted.abs_diff(honest) <= honest / 10_000,
             "amp {amp}: {admitted} vs {honest}"
         );
     }
+}
+
+/// An opening's receipt reports the closeout its check used: at the admitted
+/// depth, below the live quote while a flash addition is unadmitted. The
+/// opening runs that one closeout quote, not a second live one.
+#[test]
+fn an_opening_reports_the_admitted_closeout_it_checked() {
+    let fee = LeverageCollateralFee::default();
+    let mut market = calibration_market(100_000, 4);
+    add_flash_liquidity(&mut market, 100, 2);
+    let (position, receipt) =
+        open_at_multiplier(&mut market, MarketAsset::Quote, 2_000 * CALIBRATION_UNIT, 20_000, 2).unwrap();
+    let admitted = market.leverage_admitted_closeout(&position, 2, 0, fee).unwrap();
+    let unwind_credit = fee.unwind_credit(position.collateral_amount).unwrap();
+    let live = market
+        .leverage_swap_output_at_time(position.collateral_asset().unwrap(), unwind_credit, 2, 0)
+        .unwrap();
+    assert_eq!(receipt.closeout_value, admitted);
+    assert!(admitted < live, "{admitted} vs {live}");
+    assert_eq!(receipt.equity, admitted - receipt.debt_amount);
 }
