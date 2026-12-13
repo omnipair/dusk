@@ -7,7 +7,7 @@ cap value collateral at its own side's symmetric EMA and the loss is valued at
 the base side's, so for base debt the two differ by the gap between the quote
 EMA and the base EMA's reciprocal (`docs/LIQUIDATION_DECISIONS.md`,
 P148-LOSS-04). It does not remove lag:
-the risk EMA's half-life is also operator-set, up to 12 hours, so a long
+the risk EMA's half-life is also operator-set, up to 3 hours, so a long
 half-life can still lag a sharp move (Nemesis R4-REV-02).
 
 After collateral and borrower equity are recovered, residual funded credit losses

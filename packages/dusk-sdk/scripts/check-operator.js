@@ -169,6 +169,19 @@ assert.throws(() =>
     launchRateLimitAsset: 1,
   })
 );
+// Price EMAs stop at 3 hours; the depth EMA keeps the 12-hour maximum.
+{
+  const priceMax = 3 * 60 * 60 * 1000;
+  const depthMax = 12 * 60 * 60 * 1000;
+  const slowest = { priceMs: priceMax, directionalPriceMs: priceMax, curveDepthMs: depthMax, centerPriceMs: priceMax };
+  emaHalfLivesParameterUpdate(slowest);
+  for (const field of Object.keys(slowest)) {
+    assert.throws(
+      () => emaHalfLivesParameterUpdate({ ...slowest, [field]: slowest[field] + 1 }),
+      new RegExp(`Error: ${field} must`)
+    );
+  }
+}
 // One update per family, deliberately out of order: the SDK sends them in
 // ascending family order, the only order the program accepts.
 const everyFamily = [
