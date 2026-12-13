@@ -440,10 +440,14 @@ fn admitted_closeout_after_a_flash_add_matches_the_pool_without_it() {
     for amp in [1, 4, 10] {
         let mut market = calibration_market(100_000, amp);
         let position = runtime_open(&mut market, MarketAsset::Quote, 2_000 * CALIBRATION_UNIT, 2);
-        let (_, honest) = market.leverage_closeout_values(&position, 2, 0, fee).unwrap();
+        let honest = market.leverage_admitted_closeout(&position, 2, 0, fee).unwrap();
         let mut flashed = market.clone();
         add_flash_liquidity(&mut flashed, 100, 2);
-        let (live, admitted) = flashed.leverage_closeout_values(&position, 2, 0, fee).unwrap();
+        let admitted = flashed.leverage_admitted_closeout(&position, 2, 0, fee).unwrap();
+        let unwind_credit = fee.unwind_credit(position.collateral_amount).unwrap();
+        let live = flashed
+            .leverage_swap_output_at_time(position.collateral_asset().unwrap(), unwind_credit, 2, 0)
+            .unwrap();
         assert!(live > honest, "amp {amp}: {live} vs {honest}");
         assert!(
             admitted.abs_diff(honest) <= honest / 10_000,
