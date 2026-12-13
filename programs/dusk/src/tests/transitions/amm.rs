@@ -1542,6 +1542,8 @@ fn an_unplaceable_recenter_bucket_never_freezes_the_market() {
 
     let mut config = controller_config(NAD / 100);
     config.divergence_fee_coefficient_nad = NAD;
+    // A fast center EMA lets thirty swaps fill the recenter bucket.
+    config.center_ema_half_life_ms = MIN_HALF_LIFE_MS;
     let mut market = market_with_liquidity(config);
     market.config.swap_fee_bps = 30;
     market.ensure_amm_initialized(10).unwrap();
