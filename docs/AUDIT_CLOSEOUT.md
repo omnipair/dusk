@@ -332,6 +332,19 @@ bootstrapped markets, and R154-AMM-02 closes it for guided ones.
 | R154-INFO-03 | Info | Stale comment in `flash_collateral_debit_at_price`. | Fixed with R154-LEND-01. |
 | R154-INFO-04 | Info | The borrow preview's liquidation price (`lending/preview.rs`) multiplies the normalized debt by 10,000 and fails above 3.4e34, on the same wide decimal gaps. | Accepted: preview only, no state or check reads it. |
 
+A targeted run of the full skill on the three fixes (`91fc62ed`, `20d627a0`;
+four passes) found no Critical, High, Medium or Low issue. Each fix matched an
+exact reference: 493,848 flash debits, never below the exact ceiling and
+quoted wherever the debit fits; 7.05 million sub-unit curve placements;
+187,103 guided first deposits against the exact 1% rule. It also measured
+R154-AMM-01's old error at up to about 100% at amplification 2,000 with 1 bp
+bands, not 1.24%; the fix closes that too.
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| R154FIX-INFO-01 | Info | A guided market cannot be seeded while `u64::MAX` base atoms cost under about one quote atom at the oracle price (18/6 below 5.4e-8, 9/0 below 5.4e-11). | Documented in `programs/dusk/README.md`: the deposit reverts, no funds are at risk, and the market seeds once the price rises. |
+| R154FIX-INFO-02 | Info | The exact flash debit runs more software divisions than the nested form on 18-decimal markets and on debts above about 34,000 tokens at a 12-decimal scale; results are identical. | Accepted: a few thousand CU at most, and liquidation instructions keep over 80% headroom. |
+
 ## Nemesis skill run on the one-quote closeout (#156, 2026-12-13)
 
 #156 quotes the leverage closeout once, at the admitted depth, instead of a

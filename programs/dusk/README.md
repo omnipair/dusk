@@ -801,7 +801,11 @@ in whole quote atoms. The price it seeds must lie within 1% of the oracle price
 `InvalidSettlementPrice`, in the preview too. Only that rounding moves the
 seeded price, so a deposit costing 100 quote atoms or more always passes; a
 dust deposit's single atom could otherwise seed the market about 1e8 times the
-oracle price (Nemesis R154-AMM-02).
+oracle price (Nemesis R154-AMM-02). A guided market whose whole base supply
+(`u64::MAX` atoms) costs less than about one quote atom at the oracle price
+cannot be seeded until that price rises: a base eight or more decimals above
+the quote at a low price, for example 18/6 below 5.4e-8 or 9/0 below 5.4e-11.
+The deposit reverts and no funds are at risk (Nemesis R154FIX-INFO-01).
 
 ## Token-2022 asset extensions
 
