@@ -116,7 +116,7 @@ const COMPUTE_SCENARIO_BASELINES: Partial<
   hlp_cash_carry: { measuredMaximum: 398_456n, ceiling: 418_379n },
   cpmm_sol_usdc_150: { measuredMaximum: 125_951n, ceiling: 132_249n },
   concentrated_sol_usdc_150: { measuredMaximum: 181_267n, ceiling: 190_331n },
-  open_leverage_sol_usdc_150: { measuredMaximum: 218_499n, ceiling: 229_424n },
+  open_leverage_sol_usdc_150: { measuredMaximum: 234_421n, ceiling: 246_143n },
   cpmm_eth_usdc_18_6_decimals: { measuredMaximum: 140_469n, ceiling: 147_493n },
 };
 
