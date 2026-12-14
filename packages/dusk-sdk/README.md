@@ -878,6 +878,7 @@ const naming = marketLpTokenNaming({ baseSymbol: "META", quoteSymbol: "USDC" });
 // naming.srlp      -> { name: "META/USDC srLP", symbol: "srME/US", description }
 // naming.baseHlp  -> { name: "META hLP",      symbol: "hMETA", description }
 // naming.quoteHlp -> { name: "USDC hLP",      symbol: "hUSDC", description }
+// naming.junior   -> { name: "META/USDC jrLP", symbol: "jrME/US", description }
 ```
 
 `grindLpMintSeed` asks the vanity server for a seed with `owner` set to
@@ -1236,7 +1237,12 @@ interest credited to a vault first nets against the funding it owes; the rest
 is credited to its holders.
 
 ```ts
-const setup = await dusk.tranches.initialize({ market, payer });
+// jrLP metadata is required; the URI points at its metadata JSON.
+const jr = lpTokenNaming({ kind: "junior", baseSymbol: "META", quoteSymbol: "USDC" });
+const setup = await dusk.tranches.initialize({
+  market, payer,
+  metadata: { name: jr.name, symbol: jr.symbol, uri: juniorMetadataUri },
+});
 // Sign and submit setup.transaction once for this junior generation.
 const enter = await dusk.tranches.convert({
   market, owner,
