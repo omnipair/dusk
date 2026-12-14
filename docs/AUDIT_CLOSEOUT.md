@@ -408,7 +408,11 @@ Four auditors ran the full skill again on the consolidated branch at
 `b68b305d` (#157 merged), one per area, without the first run's notes. They
 found two Mediums, two Lows and three Info IDs (one found twice), all in code
 #157 did not touch, and confirmed every #157 fix. Each fix below has a test
-that fails without it.
+that fails without it. A targeted run of the full skill on the fixes (#158, `e9f6c8b2`)
+found one Low, P158-01: a write-off settled through the AMM (`settle_with_amm`)
+skipped the new loss checkpoint, since that swap ends on neutral checkpoints; it
+now records the loss where it rebases the curve, as the terminal hLP close does.
+Its Info, P158-02, tightened the padded-cap wording. Both are fixed.
 
 | ID | Severity | Finding | Status |
 | --- | --- | --- | --- |

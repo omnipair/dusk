@@ -1022,6 +1022,11 @@ impl Market {
         // write-off shrinks the remainder twice; see `PreparedSwap::apply`.
         let curve_depth_per_share_nad = self.rebase_concentrated_curve_at_current_ordinary_point(inventory_before)?;
         self.amm.checkpoint_recenter_or_loss(curve_depth_per_share_nad);
+        if !self.curve_wiped() {
+            // As after a terminal hLP loss: the swap's later checkpoints are
+            // neutral (Nemesis N120R2-AMM-01, P158-01).
+            self.checkpoint_oracle_risk_depth(true)?;
+        }
         self.defer_amm_retention_target()?;
         self.advance_curve_revision()?;
 

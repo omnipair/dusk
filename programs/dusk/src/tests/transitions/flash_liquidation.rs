@@ -1011,3 +1011,67 @@ fn an_emergency_write_off_frees_only_the_repaid_principal() {
         );
     }
 }
+
+fn oracle_market_at_spot() -> Market {
+    let mut market = test_market(5_000_000_000, 5_000_000_000);
+    let spot = market.current_concentrated_spot_price_e18().unwrap().unwrap();
+    market.oracle.policy = OraclePolicy {
+        lambda_bps: 5_000,
+        adjustment_cap_nad: 2 * NAD,
+        ..OraclePolicy::default()
+    };
+    market.oracle.runtime = RuntimePricing::bind(
+        market.oracle.policy,
+        OracleObservation { price_e18: spot, ..OracleObservation::default() },
+    );
+    market.checkpoint_oracle_risk_depth(false).unwrap();
+    market
+}
+
+/// Nemesis P158-01: a full leverage close settled through the AMM
+/// (`settle_with_amm`) with a senior write-off lowers the oracle's
+/// recognized-depth ceiling, as the external buyer route does.
+#[test]
+fn an_amm_settled_write_off_lowers_the_recognized_ceiling() {
+    let asset = MarketAsset::Quote;
+    let mut market = oracle_market_at_spot();
+    let ceiling = market.oracle.recognized_tail_liquidity;
+    let mut position = seeded_position(&mut market, asset, 900_000_000, 500_000_000);
+    let allocation = market
+        .liquidation_debt_allocation(&LiquidationPositionRef::Leverage(&position), asset, position.debt_shares)
+        .unwrap();
+    let collateral = position.collateral_amount;
+    let mut swap = SwapRequest {
+        current_slot: 2,
+        current_unix_timestamp: 0,
+        asset_in: asset.opposite(),
+        reserve_credit: collateral,
+        protocol_fee_bps: 0,
+    }
+    .prepare_with_cash_policy(&mut market, SwapCashPolicy::LiquidationQuote)
+    .unwrap();
+    let repayment = swap.quote.amount_out.min(allocation.debt);
+    let policy = SwapCashPolicy::SettleLiquidation {
+        debt_asset: asset,
+        isolated: true,
+        full: true,
+        shares: allocation.shares,
+        principal_removed: allocation.principal,
+        debt_reduced: allocation.debt,
+        repayment,
+        junior_loss_cap: None,
+    };
+    swap.bind_liquidation(&mut market, policy).unwrap();
+    let credit = crate::transitions::LeverageSwapFeeCredit::from_total_actual_credit(
+        &swap.leverage_quote(),
+        swap.quote.fee.claimable_fee_debit,
+    )
+    .unwrap();
+    let finalized = swap
+        .apply(&mut market, policy, credit, 2, 0, ProtocolAuctionSplit::default(), None)
+        .unwrap();
+    assert!(finalized.lifecycle.socialized_principal_loss > 0, "a senior write-off");
+    let tail = market.amm.concentrated_curve_cache.tail_liquidity;
+    assert!(tail < ceiling);
+    assert_eq!(market.oracle.recognized_tail_liquidity, tail);
+}

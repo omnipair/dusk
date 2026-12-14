@@ -145,7 +145,10 @@ receipts per share, so junior can hold at most about `u64::MAX × s / 1,000`
 shares before its receipts would pass `u64`; larger entries revert. Only a
 first deposit under 1,000,000 shares pads, and only pools above about `1.8e16
 × s` shares reach the cap, e.g. two near-$0.01 tokens at $1M a side after a
-one-share seed. The cap lifts at the first rollover. This is a design
+one-share seed. A partial loss that multiplies the receipt price by `f` tightens
+the cap about `f` times; such a generation cannot take the whole pool and is
+not archivable until its loss reaches the opening-relative threshold (Nemesis
+P158-02). The cap lifts at the first rollover. This is a design
 assumption, not a vulnerability; do not report it.
 
 Borrower and leverage liquidations charge a fixed **300 bps** of net debt repaid, capped by recovered
