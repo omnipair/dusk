@@ -809,7 +809,7 @@ fn hlp_exit_imbalance_is_capped_by_the_bounded_market_price() {
                 ..OracleObservation::default()
             },
         );
-        market.checkpoint_oracle_risk_depth().unwrap();
+        market.checkpoint_oracle_risk_depth(false).unwrap();
         let curve = market.bounded_curve().unwrap().unwrap();
         let (low, high) = curve.price_bounds_e18(market.ordinary_curve_point_nad().unwrap()).unwrap();
         let surplus = settled_close_target_amount(&market, MarketAsset::Quote, 0, 10_000, 0).unwrap();

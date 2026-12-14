@@ -13,6 +13,8 @@ pub const PYTH_RATIO_V2: u8 = 2;
 pub const PYTH_DIRECT_V3: u8 = 3;
 pub const NORMALIZED_RATIO_V4: u8 = 4;
 pub const NORMALIZED_ORACLE_MAGIC: [u8; 8] = *b"DOPRV001";
+/// 1e-6 in a normalized report's whole-nad price, a 0.1% step.
+pub(crate) const MIN_NORMALIZED_LAUNCH_PRICE_NAD: u64 = 1_000;
 pub const PYTH_RECEIVER: Pubkey = pubkey!("rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ");
 
 /// Creation selects an optional policy atomically; omission uses native pricing.
@@ -156,6 +158,24 @@ impl OraclePolicy {
 
     fn two_feeds(self) -> bool {
         matches!(self.format, PYTH_RATIO_V2 | NORMALIZED_RATIO_V4)
+    }
+
+    /// Normalized feeds carry whole-nad prices: a report under
+    /// `MIN_NORMALIZED_LAUNCH_PRICE_NAD` (1e-6) moves in steps over 0.1%, so a
+    /// market does not launch on one (Nemesis N120R2-AMM-02). Pyth reports
+    /// carry their own exponent.
+    pub(crate) fn require_launch_resolution(self, accounts: &[AccountInfo]) -> Result<()> {
+        if !matches!(self.format, NORMALIZED_ORACLE_V1 | NORMALIZED_RATIO_V4) {
+            return Ok(());
+        }
+        let quote = self.two_feeds().then_some((self.quote_account, self.quote_feed_id));
+        for (key, id) in [(self.base_account, self.base_feed_id)].into_iter().chain(quote) {
+            require!(
+                self.read_source(accounts, key, id)?.price >= MIN_NORMALIZED_LAUNCH_PRICE_NAD,
+                ErrorCode::LaunchPriceOutOfRange
+            );
+        }
+        Ok(())
     }
 
     fn read_source(self, accounts: &[AccountInfo], key: Pubkey, id: [u8; 32]) -> Result<OracleSource> {

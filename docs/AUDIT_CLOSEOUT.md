@@ -402,6 +402,24 @@ corrected the first estimate of N120-HLP-01's scale, now in the table.
 | N120-AMM-02, N120-LEND-02, N120-IF-02 | Info | The admission depth's docs and a comment said it recovers over one hour; the floor is six hours. | Fixed in the Rust docs and both IDLs. |
 | N120-IF-03 | Info | The delegate's `settle_hlp_order_yield` accepted the market's mints in either order, unlike `create`. | Fixed: it requires market order. |
 
+## Second Nemesis skill run on #120 (2026-12-14)
+
+Four auditors ran the full skill again on the consolidated branch at
+`b68b305d` (#157 merged), one per area, without the first run's notes. They
+found two Mediums, two Lows and three Info IDs (one found twice), all in code
+#157 did not touch, and confirmed every #157 fix. Each fix below has a test
+that fails without it.
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| N120R2-AMM-01 | Medium | On an oracle market every checkpoint kept the lowest native tail it saw, so a swap out and back in one transaction cut recognized depth for good (borrow capacity and the daily limit to about 84% for a round trip the size of the pool, at about 0.5% of the trade), and ordinary trading wore it down slowly. | Fixed: only recorded losses (a socialized loss, an emergency inventory settlement, a terminal hLP close, a relaunch) lower the ceiling to the live tail; neutral checkpoints keep it, scaled by share supply, and reads still cap it at the live tail. A loss recorded during a dip keeps the dip (conservative; `docs/OP_GAMM_IMPLEMENTATION_STATUS.md`). |
+| N120R2-HLP-01 | Medium | A generation opened by a seed of `s` < 1,000 shares starts at `1,000 / s` receipts per share, and the `u64` archive rule read that as a loss, so on pools above about `1.8e16 × s` shares it was archivable at no loss and anyone could force junior out without the notice. A genesis dust seed or an early `compound_junior_seed` after a rollover opened one. This also made N120-HLP-01's documented scale wrong for such generations. | Fixed: both archive rules count from the opening price, and a seed reinvestment that opens a rolled-over generation must bring more than 1,000 shares, as `enter` does. The SDK mirror matches. A padded genesis generation's size cap on very large pools is accepted (`docs/CREDIT_LOSS_WATERFALL.md`). |
+| N120R2-IF-01 | Low | Market creation accepted `settlement_divergence_bps = 0`, which cannot change later; since N5-REV-01 it bands the hollow rollover, which at 0 needs spot to equal the EMA exactly. | Fixed: the program and the SDK require 1 to 10,000. |
+| N120R2-AMM-02 | Low | Normalized oracle feeds carry whole-nad prices, so below about 1e-6 a report moves in steps over 0.1% (100% near 1e-9), skewing guided seeding and OP pricing. Pyth feeds carry an exponent. | Fixed: a market on a normalized feed launches only while each report is at least 1e-6; a later fall below is price risk (AGENTS.md). |
+| N120R2-HLP-I1, N120R2-IF-02 | Info | When every hLP receipt was burned directly, the orphan close pays the caller the vault's undistributed yield, at most one slot's waiting swap fees. | Accepted (AGENTS.md). |
+| N120R2-IF-03 | Info | `close_insolvent_hlp` does not reconcile directly burned receipts, so their share of a solvent wind-down is stranded instead of booked to the protocol; holders get the same per receipt. | Accepted (AGENTS.md). |
+| N120R2-LEND-I1 | Info | #157's daily-bucket test covered only the external flash route. | Fixed: a test covers the emergency route on both assets. |
+
 ## Validation
 
 The 2026-10-16 closeout passed the complete mandatory local CI sequence:

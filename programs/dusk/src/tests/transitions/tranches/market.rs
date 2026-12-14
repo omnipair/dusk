@@ -228,9 +228,9 @@ fn seed_reinvestment_requires_archival_after_a_complete_wipe() {
     market.tranches.junior_reserve_shares = 0;
     market.synchronize_tranche_income();
     for side in [&mut market.base_side, &mut market.quote_side] {
-        side.fees.junior.seed_swap_amount = 1_000;
-        side.fees.swap_fee_liability = 1_000;
-        side.fees.swap_fee_custody_balance = 1_000;
+        side.fees.junior.seed_swap_amount = 2_000;
+        side.fees.swap_fee_liability = 2_000;
+        side.fees.swap_fee_custody_balance = 2_000;
     }
     assert!(market.compound_junior_seed().is_err());
     market.tranches.retire_wiped_generation().unwrap();
@@ -238,7 +238,28 @@ fn seed_reinvestment_requires_archival_after_a_complete_wipe() {
     let funded = market.compound_junior_seed().unwrap();
     assert_eq!(market.tranches.junior_reserve_shares, funded.srlp_amount);
     assert_eq!(market.tranches.permanent_receipts, market.tranches.junior_receipt_supply);
+    assert_eq!(market.tranches.opening_receipt_padding, 0);
     assert_eq!(market.tranches.generation, 1);
+}
+
+/// Nemesis N120R2-HLP-01: a rolled-over generation does not open on a dust
+/// seed. The seed income waits until it brings more than 1,000 shares, so the
+/// generation never opens at a padded receipt price.
+#[test]
+fn a_rolled_over_generation_does_not_open_on_a_dust_seed() {
+    let mut market = market();
+    market.tranches.junior_reserve_shares = 0;
+    market.synchronize_tranche_income();
+    market.tranches.retire_wiped_generation().unwrap();
+    market.synchronize_tranche_income();
+    for side in [&mut market.base_side, &mut market.quote_side] {
+        side.fees.junior.seed_swap_amount = 1_000;
+        side.fees.swap_fee_liability = 1_000;
+        side.fees.swap_fee_custody_balance = 1_000;
+    }
+    let error = market.compound_junior_seed().err().expect("a dust seed is refused");
+    assert!(error.to_string().contains("InsufficientLiquidity"), "{error}");
+    assert_eq!(market.tranches.junior_receipt_supply, 0);
 }
 
 #[test]

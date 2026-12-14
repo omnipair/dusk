@@ -82,8 +82,9 @@ could no longer be archived and new junior capital would join it.
 
 A generation that still holds capital may also roll over once it is hollow:
 backing per outstanding receipt at most 0.1% of its opening value, or a receipt
-price at which the whole pool could no longer enter without passing the `u64`
-receipt supply (Nemesis N5-REV-01). A partial junior loss burns reserve shares
+price, measured against its opening, at which the whole pool could no longer
+enter without passing the `u64` receipt supply (Nemesis N5-REV-01,
+N120R2-HLP-01). A partial junior loss burns reserve shares
 and keeps receipts, so each loss raises the receipt price, tenfold for a 90%
 loss; without this rule a generation that never wiped completely could end up
 unable to take new capital while keeping its full income share. The program
@@ -132,7 +133,20 @@ calculating opening backing per receipt. After a rollover, the first
 holder entry must bring more than 1,000 senior shares; 1,000 of its receipts
 are locked to the permanent seed and the holder receives the rest. A one-atom
 first mover therefore cannot own a generation's whole income lane or leave
-later entrants pricing against a dust receipt supply.
+later entrants pricing against a dust receipt supply. A seed reinvestment
+(`compound_junior_seed`) that opens a rolled-over generation must bring more
+than 1,000 shares too, so only genesis opens padded (Nemesis N120R2-HLP-01).
+Both archive rules count from the opening price, so padding alone never makes
+a generation hollow.
+
+**Accepted: a padded genesis generation caps junior's size on very large
+pools (Nemesis N120R2-HLP-01).** A seed of `s` shares opens at `1,000 / s`
+receipts per share, so junior can hold at most about `u64::MAX × s / 1,000`
+shares before its receipts would pass `u64`; larger entries revert. Only a
+first deposit under 1,000,000 shares pads, and only pools above about `1.8e16
+× s` shares reach the cap, e.g. two near-$0.01 tokens at $1M a side after a
+one-share seed. The cap lifts at the first rollover. This is a design
+assumption, not a vulnerability; do not report it.
 
 Borrower and leverage liquidations charge a fixed **300 bps** of net debt repaid, capped by recovered
 surplus so the charge cannot create additional bad debt. All of it is protocol

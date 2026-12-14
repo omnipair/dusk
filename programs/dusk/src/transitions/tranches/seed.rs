@@ -74,6 +74,16 @@ impl Market {
             self.base_side.fees.junior.seed_swap_amount,
             self.quote_side.fees.junior.seed_swap_amount,
         )?;
+        // A rolled-over generation's first entry brings more than
+        // `JUNIOR_MIN_PERMANENT_RECEIPTS` shares, as `enter` requires, so it
+        // opens unpadded at one receipt per share (Nemesis N120R2-HLP-01).
+        if self.tranches.junior_receipt_supply == 0 && self.tranches.generation > 0 {
+            require_gt!(
+                receipt.srlp_amount,
+                crate::constants::JUNIOR_MIN_PERMANENT_RECEIPTS,
+                ErrorCode::InsufficientLiquidity
+            );
+        }
         for (asset, amount) in [
             (MarketAsset::Base, receipt.base_reserve_credit),
             (MarketAsset::Quote, receipt.quote_reserve_credit),

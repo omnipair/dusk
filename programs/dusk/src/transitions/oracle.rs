@@ -6,7 +6,12 @@ use crate::{
 use anchor_lang::prelude::*;
 
 impl Market {
-    pub(crate) fn checkpoint_oracle_risk_depth(&mut self) -> Result<()> {
+    /// Only a recorded loss (`at_loss`, also a relaunch) lowers the ceiling
+    /// to the live tail. A neutral move (a swap, a recenter, a shape change,
+    /// an LP or hLP share move) keeps it: an OP trade that dips the tail cuts
+    /// recognized depth only while the dip lasts, since reads still take
+    /// `min(ceiling, tail)` (Nemesis N120R2-AMM-01).
+    pub(crate) fn checkpoint_oracle_risk_depth(&mut self, at_loss: bool) -> Result<()> {
         if self.oracle.policy.lambda_bps == 0 || !self.amm.initialized {
             return Ok(());
         }
@@ -21,17 +26,24 @@ impl Market {
         let current = self.amm.concentrated_curve_cache.tail_liquidity;
         let recognized = if self.oracle.recognized_ordinary_supply == 0 {
             current
-        } else if ordinary == self.oracle.recognized_ordinary_supply {
-            self.oracle.recognized_tail_liquidity.min(current)
         } else {
-            // A scaled tail too large for u128 exceeds `current`, which then
-            // bounds it; the denominator is nonzero here.
-            crate::math::mul_div_u128(
-                self.oracle.recognized_tail_liquidity,
-                ordinary as u128,
-                self.oracle.recognized_ordinary_supply as u128,
-            )
-            .map_or(current, |scaled| scaled.min(current))
+            let scaled = if ordinary == self.oracle.recognized_ordinary_supply {
+                self.oracle.recognized_tail_liquidity
+            } else {
+                // A scaled tail too large for u128 falls back to `current`;
+                // the denominator is nonzero here.
+                crate::math::mul_div_u128(
+                    self.oracle.recognized_tail_liquidity,
+                    ordinary as u128,
+                    self.oracle.recognized_ordinary_supply as u128,
+                )
+                .unwrap_or(current)
+            };
+            if at_loss {
+                scaled.min(current)
+            } else {
+                scaled
+            }
         };
         self.oracle.recognized_tail_liquidity = recognized;
         self.oracle.recognized_ordinary_supply = ordinary;
@@ -95,6 +107,10 @@ impl Market {
         }
         policy.validate()?;
         let observation = policy.read(accounts, clock, self.base_side.asset_mint, self.quote_side.asset_mint)?;
+        if self.base_side.shares.srlp_supply == 0 {
+            // Before the guided first deposit only (Nemesis N120R2-AMM-02).
+            policy.require_launch_resolution(accounts)?;
+        }
         let previous = self.oracle.last_observation;
         observation.assert_not_before(previous, policy.format)?;
         let revision = if observation.price_e18 != previous.price_e18 {
@@ -126,7 +142,7 @@ impl Market {
             // not move; the same shape/coordinate serves both marks.
             amm.checkpoint_trade(&self.config.amm, before, after, clock.slot)?;
         }
-        self.checkpoint_oracle_risk_depth()?;
+        self.checkpoint_oracle_risk_depth(false)?;
         self.oracle.runtime = runtime;
         self.oracle.last_observation = observation;
         *self.amm = amm;

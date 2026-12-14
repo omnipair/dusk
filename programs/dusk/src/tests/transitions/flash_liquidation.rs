@@ -957,3 +957,57 @@ fn flash_debit_takes_no_product_of_the_price_and_the_discount() {
         }
     }
 }
+
+
+/// Nemesis N120-LEND-01 on the emergency swap route (N120R2-LEND-I1):
+/// a Borrow-position write-off frees the daily bucket by the principal the
+/// EMA sale repaid, not by the whole principal removed.
+#[test]
+fn an_emergency_write_off_frees_only_the_repaid_principal() {
+    let fee = LeverageCollateralFee::default();
+    for asset in [MarketAsset::Base, MarketAsset::Quote] {
+        let mut market = test_market(5_000_000, 5_000_000);
+        let principal = 1_000_000_u64;
+        let mut position = BorrowPosition::default();
+        position.clear_liquidation_auction();
+        match asset {
+            MarketAsset::Base => {
+                position.fixed_base_shares = u128::from(principal);
+                position.fixed_base_principal = principal;
+                position.quote_collateral = 900_000;
+                position.base_liquidation_cf_bps = 8_500;
+                market.debt.fixed_base_shares = u128::from(principal);
+                market.debt.fixed_base_principal = principal;
+            }
+            MarketAsset::Quote => {
+                position.fixed_quote_shares = u128::from(principal);
+                position.fixed_quote_principal = principal;
+                position.base_collateral = 900_000;
+                position.quote_liquidation_cf_bps = 8_500;
+                market.debt.fixed_quote_shares = u128::from(principal);
+                market.debt.fixed_quote_principal = principal;
+            }
+        }
+        market.side_mut(asset).reserves.cash_reserve -= principal;
+        market.side_mut(asset).daily_borrow_bucket.borrowed_bucket = 1_500_000;
+        let p = LiquidationPositionRef::Borrow(&position);
+        let mut prepared = market
+            .prepare_emergency_liquidation(&p, asset, 900_000, true, fee, fee, fee, 120, 0, 0)
+            .unwrap();
+        let q = prepared.quote;
+        assert!(q.loss.principal_written_off > 0, "{asset:?}: a write-off");
+        assert_eq!(q.loss.principal_repaid + q.loss.principal_written_off, principal);
+        market
+            .apply_emergency_liquidation(&mut LiquidationPositionMut::Borrow(&mut position), asset, &mut prepared, 0, 0, ProtocolAuctionSplit::default())
+            .unwrap();
+        assert_eq!(position.principal(asset), 0);
+        assert_eq!(position.debt_shares(asset), 0);
+        assert_eq!(
+            market.side(asset).daily_borrow_bucket.borrowed_bucket,
+            1_500_000 - q.loss.principal_repaid,
+            "{asset:?}: bucket freed by repaid principal {} only (written off {})",
+            q.loss.principal_repaid,
+            q.loss.principal_written_off
+        );
+    }
+}

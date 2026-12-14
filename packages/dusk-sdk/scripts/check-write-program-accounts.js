@@ -73,6 +73,16 @@ test("only a concentrated launch config requires the centre controller", async (
     /center controller/);
 });
 
+test("market creation refuses a settlement divergence outside 1 to 10,000 bps (N120R2-IF-01)", async () => {
+  const config = defaultMarketLaunchConfig();
+  assert.ok(await write.initializeMarketInstruction({ ...creationParams(null), config }));
+  for (const settlementDivergenceBps of [0, 10_001]) {
+    await assert.rejects(
+      write.initializeMarketInstruction({ ...creationParams(null), config: { ...config, settlementDivergenceBps } }),
+      /settlementDivergenceBps must be 1 to 10,000/);
+  }
+});
+
 test("market initialization defaults to native and accepts an explicit null oracle", async () => {
   for (const oracle of [undefined,null]) {
     const ix=await write.initializeMarketInstruction(creationParams(oracle));
