@@ -13,6 +13,13 @@ compile_error!("The devnet notice test cannot be enabled in a production build."
 use crate::errors::ErrorCode;
 use anchor_lang::prelude::*;
 
+// Kani model-checking support; compiled only by `cargo kani`.
+#[cfg(kani)]
+#[macro_use]
+pub(crate) mod kani_stubs {
+    include!("tests/kani/stubs.rs");
+}
+
 #[cfg(not(feature = "legacy-retirement"))]
 pub mod account;
 #[cfg(all(feature = "benchmark", not(feature = "legacy-retirement")))]

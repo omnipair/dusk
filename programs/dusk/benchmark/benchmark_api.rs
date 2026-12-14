@@ -5058,3 +5058,8 @@ impl NewPositionCapacityContext<'_> {
 mod tests {
     include!("../src/tests/benchmark_api.rs");
 }
+
+#[cfg(test)]
+mod stateful_invariants {
+    include!("../src/tests/stateful_invariants.rs");
+}

@@ -642,3 +642,8 @@ pub(crate) fn split_claimable_fee_credit(fee: &SwapFeeBreakdown, total_credit: u
             .ok_or(ErrorCode::FeeMathOverflow)?,
     ))
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    include!("../../tests/kani/swap.rs");
+}

@@ -783,3 +783,8 @@ impl Market {
 mod tests {
     include!("../tests/transitions/interest_ledger.rs");
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    include!("../tests/kani/interest_ledger.rs");
+}

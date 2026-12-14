@@ -161,3 +161,8 @@ pub fn realized_interest_split(repaid: u64, total_debt: u128, principal: u128) -
 mod tests {
     include!("../tests/math/interest.rs");
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    include!("../tests/kani/risk.rs");
+}

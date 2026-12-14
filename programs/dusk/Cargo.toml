@@ -70,3 +70,9 @@ num-bigint = "0.4"
 quickcheck = "0.9"
 proptest = "1.0"
 rand = "0.8.5"
+
+[package.metadata.kani]
+unstable = { stubbing = true }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

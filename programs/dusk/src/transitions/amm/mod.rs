@@ -3244,3 +3244,8 @@ pub(crate) fn pricing_offsets_within(
         signed(point.quote_reserve)? - signed(inventory.quote_reserve)?,
     ))
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    include!("../../tests/kani/amm_fees.rs");
+}

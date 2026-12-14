@@ -193,3 +193,8 @@ pub(crate) fn split_protocol_auction_fee(protocol_fee: u64, split: &ProtocolAuct
 
 #[cfg(test)]
 include!("../tests/support/revenue.rs");
+
+#[cfg(kani)]
+mod kani_proofs {
+    include!("../tests/kani/revenue.rs");
+}

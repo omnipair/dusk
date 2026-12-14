@@ -429,3 +429,13 @@ include!("../tests/support/arithmetic.rs");
 mod mul_div_tests {
     include!("../tests/math/arithmetic.rs");
 }
+
+#[cfg(test)]
+mod differential_tests {
+    include!("../tests/math/arithmetic_differential.rs");
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    include!("../tests/kani/arithmetic.rs");
+}
