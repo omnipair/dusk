@@ -79,15 +79,25 @@ Kani 0.68 (CBMC 6.11), one harness per process, on a 4-core container.
 | `taylor_exp_never_panics_for_any_i64` | no panic for any `i64` | all `i64` | **FAILED at `i64::MIN`** (417 s) — finding F2, unreachable |
 | `ceil_div_is_the_least_upper_quotient` | `q·b ≥ a` and `(q−1)·b < a` | operands < 2^32 | TIMEOUT (900 s) |
 | `split_claimable_fee_credit_conserves` | base + surcharge = credit, each within its source | amounts < 2^32 | TIMEOUT (900 s) |
-| `widening_mul_u64_matches_native`, `realized_interest_split_conserves_and_is_bounded`, `split_compounded_swap_fee_conserves_and_spares_protocol`, `split_with_fraction_never_exceeds_amount`, `distribute_growth_q64_is_exact`, `rescale_amount_rounding_is_tight`, `div_rem_native_is_exact_on_its_fast_path`, `taylor_exp_decay_factor_is_bounded` | see `src/tests/kani/` | | still running when this was written |
+| `taylor_exp_decay_factor_is_bounded` | no panic and decay factor ≤ `NAD` | every `x` in `[-i64::MAX, 0]` (the whole reachable domain) | VERIFIED (457 s) |
+| `widening_mul_u64_matches_native` | four-partial-product multiply = native `u128` multiply | all u64 pairs | TIMEOUT (900 s) |
+| `split_compounded_swap_fee_conserves_and_spares_protocol` | claimable + compounded = fee; protocol share never compounded | fees < 2^32, all bps | TIMEOUT (900 s) |
+| `realized_interest_split_conserves_and_is_bounded` | principal + interest = repayment, each within its bound | operands < 2^32 | TIMEOUT (900 s) |
+| `rescale_amount_rounding_is_tight` | round-up − round-down ≤ 1; nonzero never rounds up to 0; up-then-down is identity | amounts < 2^32, decimals ≤ 18 | TIMEOUT (900 s) |
+| `split_with_fraction_never_exceeds_amount` | payout ≤ amount; a full share passes through | operands < 2^32, any fraction | TIMEOUT (900 s) |
+| `distribute_growth_q64_is_exact` | `amount·2^64 + prior = delta·supply + rem` | operands < 2^32 | TIMEOUT (900 s) |
+| `div_rem_native_is_exact_on_its_fast_path` | exact quotient and remainder | divisor < 2^32 | TIMEOUT (900 s) |
 
-Kani proves the splits and bounds that are built from multiplication and
-comparison in seconds to minutes. 128-bit division is its weak spot: CBMC
-encodes each `u128 /` as a full circuit, and bounding operand values barely
-shrinks it. Even `ceil_div` timed out at 32-bit operands, and swapping in Z3
-didn't help. For those helpers, the differential tests above are the
-full-width check. A `TIMEOUT` means not proved within the limit; no
-counterexample was found.
+Totals: 4 verified, 1 failed (latent edge), 9 not proved within the limit.
+
+Kani proved the protocol-fee split at full u64 width and the `taylor_exp`
+decay factor over its whole reachable domain, and it found the `i64::MIN`
+edge, each within minutes. Wide arithmetic is its weak spot: CBMC bit-blasts
+every `u128` multiply and divide into a full circuit, and bounding operand
+values barely shrinks the circuit. Even `ceil_div` timed out at 32-bit
+operands, as did the plain 64×64 multiply, and Z3 did no better. For those
+helpers, the differential tests above are the full-width check. A `TIMEOUT`
+means the proof did not finish; no counterexample was found.
 
 ## Findings
 
@@ -115,8 +125,8 @@ itself is unsatisfiable.
   `leverage_close`. Exits (`hlp_exit`, `remove_srlp`, `withdraw_collateral`,
   `repay`) were never affected.
 * **Reproducer.** Fuzz seed 0 reaches a quote borrow index of 4.6× after about
-  272 simulated days. There, 7 of 14 probe swaps revert, and it persists after
-  advancing 1 and 1,000 slots:
+  272 simulated days. There, 7 of 14 probe swaps revert, and 6 of 14 still do
+  after advancing 1 and 1,000 slots:
 
   ```sh
   cargo test -p dusk --lib --features benchmark \
@@ -127,8 +137,9 @@ itself is unsatisfiable.
   threshold the fraction of reverting swaps only rises. At the default 4% APR,
   3× takes about 27 years. The rate controller (docs/BORROW_RATE_CONTROLLER.md)
   keeps raising the APR while utilization stays above 80% or junior coverage is
-  below 5%, and the fuzzer's walks reached the threshold within simulated months. This is a liveness failure, not a loss of
-  funds: the check stops the transition rather than committing a bad one.
+  below 5%, and the fuzzer's walks reached the threshold within simulated
+  months. This is a liveness failure, not a loss of funds: the check stops the
+  transition rather than committing a bad one.
 * **Not changed here.** Possible directions: scale the tolerance with the share
   quantum (`ceil(index / NAD)` atoms), or certify the claim to within one
   share rather than one atom. This is a design decision for the hLP owners.
@@ -180,7 +191,7 @@ DUSK_FUZZ_CENSUS=1 DUSK_FUZZ_CASES=3000 DUSK_FUZZ_SEEDS=600 DUSK_FUZZ_STEPS=2000
 cargo test -p dusk --lib differential_tests
 
 # Kani (cargo install --locked kani-verifier && cargo kani setup)
-scripts/kani/run_harnesses.sh 2 1200            # all harnesses, 2 at a time, 20 min each
+scripts/kani/run_harnesses.sh 3 900             # all harnesses, 3 at a time, 15 min each
 scripts/kani/run_harnesses.sh 1 600 ceil_div_is_the_least_upper_quotient
 ```
 
@@ -198,6 +209,7 @@ about values, not error text, so this loses nothing.
   mirrored in the test. LiteSVM-level fuzzing would close that gap.
 * User funds are minted from nothing (capped so total supply stays in u64).
   There are no oracles, liquidations, flash recovery or tranche operations yet.
-* Kani harnesses cover pure helpers. Wide arithmetic is proved for u64-sized
-  operands; full u128 operands are sampled by the differential tests instead.
-  A `TIMEOUT` is "not proved in the time limit", not a failure.
+* Kani harnesses cover pure helpers only. Those that do wide arithmetic are
+  bounded to 32-bit operands, and most of them still did not finish in 15
+  minutes. Full-width behavior of those helpers rests on the differential
+  tests, which sample rather than prove.
