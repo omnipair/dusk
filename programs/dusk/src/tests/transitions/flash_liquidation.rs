@@ -1099,10 +1099,9 @@ fn an_amm_settled_write_off_records_the_tail_after_the_hlp_rebuild() {
             let position = seeded_position(&mut market, asset, 900_000_000, 500_000_000);
             amm_settled_full_close(&mut market, &position, asset);
             let tail = market.amm.concentrated_curve_cache.tail_liquidity;
-            assert!(
-                market.oracle.recognized_tail_liquidity <= tail,
-                "vaults={vaults} deposit={deposit}: ceiling {} above the final tail {tail}",
-                market.oracle.recognized_tail_liquidity
+            assert_eq!(
+                market.oracle.recognized_tail_liquidity, tail,
+                "vaults={vaults} deposit={deposit}: the ceiling is the final tail"
             );
         }
     }
