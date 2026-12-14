@@ -60,6 +60,41 @@ test("creation defaults retain the approved half-life and explicit uncapped rate
   assert.equal("maximumAprNad" in RISK_RATE_DEFAULTS, false);
 });
 
+test("the junior rollover builder archives exactly what the program archives", async () => {
+  const key = byte => new PublicKey(new Uint8Array(32).fill(byte));
+  const program = new anchor.Program(IDL, { publicKey: key(1), connection: {}, wallet: { publicKey: key(1) } });
+  const tranches = new DuskTranches(program);
+  const refused = "Current junior capital exceeds the archive threshold";
+  // [backing, receipts, srLP supply, archivable] from `TrancheCapital::archivable`
+  // (Nemesis N120-IF-01): the 0.1% rule at any backing, the u64 receipt-price
+  // rule, and a generation that meets neither.
+  for (const [backing, receipts, supply, archivable] of [
+    [1_000n, 1_000_000_000n, 1_000_000_000_000_000n, true],
+    [5_000_000n, 10_000_000_000_000n, 1_000_000_000_000_000n, true],
+    [2_000n, 3_000_000_000n, 10_000_000_000_000_000n, true],
+    [10_000_000_000_000_000n, 1_000_000_000_000_000_000n, 200_000_000_000_000_000n, true],
+    [10_000_000_000_000_000n, 1_000_000_000_000_000_000n, 100_000_000_000_000_000n, false],
+  ]) {
+    program.account.market.fetch = async () => ({
+      version: MARKET_LAYOUT_VERSION, srlpMint: key(2), juniorMint: key(3),
+      baseSide: { assetMint: key(4), shares: { srlpSupply: new anchor.BN(supply.toString()) } },
+      quoteSide: { assetMint: key(5) },
+      tranches: {
+        juniorReserveShares: new anchor.BN(backing.toString()),
+        juniorReceiptSupply: new anchor.BN(receipts.toString()),
+        openingReceiptPadding: 0, generation: new anchor.BN(0),
+      },
+      oracle: { policy: { lambdaBps: 0 } },
+    });
+    const build = tranches.initialize({ market: key(6), payer: key(1) });
+    if (archivable) {
+      await build.catch(error => assert.notEqual(error.message, refused));
+    } else {
+      await assert.rejects(build, { message: refused });
+    }
+  }
+});
+
 test("junior generations cannot share addresses", () => {
   const market = new PublicKey(new Uint8Array(32).fill(21));
   const owner = new PublicKey(new Uint8Array(32).fill(22));

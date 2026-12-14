@@ -433,6 +433,44 @@ fn oracle_recognized_depth_is_not_unadmitted_cash() {
     assert_eq!(reference, expected);
 }
 
+/// Nemesis N120-AMM-01: a shape change at unchanged reserves rescales the
+/// oracle's recognized tail with the native one. A ramp to a deeper shape and
+/// back leaves the whole depth recognized; before, the shallower return step
+/// kept the deeper shape's smaller tail and lost recognized depth for good.
+#[test]
+fn an_oracle_market_keeps_its_recognized_depth_through_a_shape_change() {
+    let mut market = borrowed_calibration_market(2);
+    let spot = market.current_concentrated_spot_price_e18().unwrap().unwrap();
+    market.oracle.policy = crate::state::OraclePolicy {
+        lambda_bps: 2_500,
+        adjustment_cap_nad: 2 * NAD,
+        ..crate::state::OraclePolicy::default()
+    };
+    market.oracle.runtime = crate::state::RuntimePricing::bind(
+        market.oracle.policy,
+        crate::state::OracleObservation { price_e18: spot, ..crate::state::OracleObservation::default() },
+    );
+    market.checkpoint_oracle_risk_depth().unwrap();
+    let native = |market: &Market| {
+        let cache = market.amm.concentrated_curve_cache;
+        cache.tail_liquidity + cache.concentrated_liquidity
+    };
+    let recognized = |market: &Market| market.recognized_oracle_depth(native(market)).unwrap();
+    assert_eq!(recognized(&market), native(&market));
+    let start = market.config.amm.concentrated_curve_parameters().unwrap();
+    let tail_before = market.amm.concentrated_curve_cache.tail_liquidity;
+    for (slot, peak_amplification_nad) in [(2, start.peak_amplification_nad * 2), (3, start.peak_amplification_nad)] {
+        let mut parameters = start;
+        parameters.peak_amplification_nad = peak_amplification_nad;
+        market.config.amm.set_concentrated_curve_parameters(parameters).unwrap();
+        market.apply_concentrated_curve_parameter_update(slot).unwrap();
+        if slot == 2 {
+            assert!(market.amm.concentrated_curve_cache.tail_liquidity < tail_before, "the deeper shape has a smaller tail");
+        }
+        assert_eq!(recognized(&market), native(&market), "slot {slot}");
+    }
+}
+
 /// Re-audit H-1: the admitted closeout re-quotes the live curve scaled down
 /// to the admitted depth. After a same-slot proportional addition it matches
 /// the closeout of the pool without the addition, on CPMM and concentrated

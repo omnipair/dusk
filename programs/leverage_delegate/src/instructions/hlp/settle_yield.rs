@@ -88,6 +88,18 @@ impl<'info> SettleHlpOrderYield<'info> {
                     && dusk::token::is_fee_free_mint(&ctx.accounts.quote_mint)?),
             LeverageDelegateError::OwnerSignatureRequired
         );
+        // The skip-harvest rule reads each side's cash by mint, so the mints
+        // must be in market order, as `create` requires (Nemesis N120-IF-03).
+        require_keys_eq!(
+            ctx.accounts.base_mint.key(),
+            ctx.accounts.market.base_side.asset_mint,
+            LeverageDelegateError::InvalidTokenAccount
+        );
+        require_keys_eq!(
+            ctx.accounts.quote_mint.key(),
+            ctx.accounts.market.quote_side.asset_mint,
+            LeverageDelegateError::InvalidTokenAccount
+        );
         validate_hlp_yield_account(
             &ctx.accounts.base_yield_account,
             ctx.accounts.order.key(),

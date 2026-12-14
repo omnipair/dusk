@@ -105,6 +105,26 @@ pool's current reserve mix. Pending borrower bad debt does not hold it, as it
 does not hold junior exits. This is a design assumption, not a vulnerability;
 do not report it.
 
+**Accepted: the u64 rule reads the srLP supply at the rollover (Nemesis
+N120-HLP-01, decided with the user on 2026-12-14; N120-HLP-02).** The rule's
+threshold scales with that supply, and a deposit raises it, in the same
+transaction or held from an earlier slot: a deposit of k times the pool lets a
+generation qualify at about 1/(1 + k) of the loss multiple the pool alone needs,
+so it rolls over without the notice sooner. srLP shares are the square root of
+the two reserves in atoms, so the scale depends on decimals and price, not
+dollars. At $1M a side, making a generation that lost 99% archivable takes a
+deposit of about 80,000 times a SOL/USDC pool (about 2e12 shares), about 26
+times a $0.0001-token/SOL pool, and about the pool's own size for two tokens
+near $0.01 (about 1e17 shares, the audit's case), where the rule alone already
+archives at about 99.5% lost. What leaves early is the residual of a generation
+that already lost about 99%, paid to its holders at fair value; senior carries
+it only if a write-off lands within the notice. A slot-start supply snapshot
+would stop only the same-transaction form (Nemesis P157-01 corrected the first
+estimate). The rollover also redeems the residual without first deploying a recenter bucket
+that is due, so the residual's small share of that bucket stays with the LPs who
+remain. Closing either needs new state or a fuller update on this path; both
+are design assumptions, not vulnerabilities; do not report them.
+
 Every generation keeps at least 1,000 permanent seed receipts
 (`JUNIOR_MIN_PERMANENT_RECEIPTS`). Genesis pads a smaller creator seed with
 virtual permanent receipts up to that minimum. These receipts count when

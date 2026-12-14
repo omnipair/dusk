@@ -30,7 +30,7 @@ hLP net NAV is separated from cash/backing and carried interest. The endpoint ac
 
 Fresh authenticated observations update price/volatility history without silently rehedging hLP. hLP still needs an executing transaction and available cash to rebalance. Existing funded maintenance/recovery paths remain necessary in idle markets.
 
-A recognized-depth ceiling prevents movements between native invariants under OP trades from manufacturing lending capacity. Real ordinary LP share additions scale that ceiling; losses reduce it. **Current limitation:** fee compounding without new ordinary shares does not automatically raise the ceiling. Fees remain LP-owned capital, but the credit ceiling can lag that capital. This is disclosed conservative admission, not an external depth oracle or a new interest surcharge.
+A recognized-depth ceiling prevents movements between native invariants under OP trades from manufacturing lending capacity. Real ordinary LP share additions scale that ceiling; losses reduce it. **Current limitation:** fee compounding and a recenter that deploys the retained bucket add reserves without new ordinary shares, and neither raises the ceiling. That capital is LP-owned, but the credit ceiling can lag it. A shape change at unchanged reserves rescales the ceiling with the tail (Nemesis N120-AMM-01). This is disclosed conservative admission, not an external depth oracle or a new interest surcharge.
 
 ## Delegated close and SDK
 

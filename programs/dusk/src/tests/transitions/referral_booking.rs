@@ -162,7 +162,7 @@ fn amm_flash_settlement_leaves_the_payment_share_for_its_referral() {
             swap.bind_liquidation(&trial, policy).ok()?;
             let credit = full_fee_credit(&swap.leverage_quote());
             let finalized = swap.apply(&mut trial, policy, credit, 1, 0, ProtocolAuctionSplit::default(), None).ok()?;
-            trial.apply_liquidation_position(&mut Mut::Leverage(&mut next), asset, allocation, q.collateral_debit, false).ok()?;
+            trial.apply_liquidation_position(&mut Mut::Leverage(&mut next), asset, allocation, q.collateral_debit, false, allocation.principal).ok()?;
             Some((trial, loss.interest_paid, finalized.lifecycle.protocol_paid))
         });
         let (mut settled, interest_paid, protocol_paid) = settled.expect("a partial AMM flash settlement");
