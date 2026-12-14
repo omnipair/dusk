@@ -408,11 +408,8 @@ Four auditors ran the full skill again on the consolidated branch at
 `b68b305d` (#157 merged), one per area, without the first run's notes. They
 found two Mediums, two Lows and three Info IDs (one found twice), all in code
 #157 did not touch, and confirmed every #157 fix. Each fix below has a test
-that fails without it. A targeted run of the full skill on the fixes (#158, `e9f6c8b2`)
-found one Low, P158-01: a write-off settled through the AMM (`settle_with_amm`)
-skipped the new loss checkpoint, since that swap ends on neutral checkpoints; it
-now records the loss where it rebases the curve, as the terminal hLP close does.
-Its Info, P158-02, tightened the padded-cap wording. Both are fixed.
+that fails without it. Targeted runs of the full skill on the fixes (#158 at
+`e9f6c8b2`, then `a94a766f`) found the P158 rows below.
 
 | ID | Severity | Finding | Status |
 | --- | --- | --- | --- |
@@ -423,6 +420,10 @@ Its Info, P158-02, tightened the padded-cap wording. Both are fixed.
 | N120R2-HLP-I1, N120R2-IF-02 | Info | When every hLP receipt was burned directly, the orphan close pays the caller the vault's undistributed yield, at most one slot's waiting swap fees. | Accepted (AGENTS.md). |
 | N120R2-IF-03 | Info | `close_insolvent_hlp` does not reconcile directly burned receipts, so their share of a solvent wind-down is stranded instead of booked to the protocol; holders get the same per receipt. | Accepted (AGENTS.md). |
 | N120R2-LEND-I1 | Info | #157's daily-bucket test covered only the external flash route. | Fixed: a test covers the emergency route on both assets. |
+| P158-01 | Low | After AMM-01's fix, a write-off settled through the AMM (`settle_with_amm`) never reached a loss checkpoint, since that swap ends on neutral checkpoints, so the ceiling kept its pre-loss value. | Fixed: `apply_leverage_socialized_loss` records the loss where it rebases the curve, as the terminal hLP close does. |
+| P158-02 | Info | The padded genesis cap was documented only at no loss; a partial loss tightens it. | Fixed in `docs/CREDIT_LOSS_WATERFALL.md`. |
+| P158B-01 | Info | With hLP vaults, that loss checkpoint ran before the swap rebuilds the vaults, which moves the tail again, so the ceiling could sit up to about 0.35% above the final tail. | Fixed: the liquidation swap records the loss again at its final tail. That swap's size is the liquidated position's. |
+| P158B-02 | Info | An external flash or no-swap emergency write-off records its loss correctly, but the vaults rebuild at the next swap, a neutral checkpoint, so the ceiling can sit up to about 0.2% above the final tail. | Accepted (AGENTS.md): recording that next swap as a loss would let any caller push it first and lock in a dipped tail, the AMM-01 attack. |
 
 ## Validation
 

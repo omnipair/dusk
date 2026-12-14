@@ -1028,27 +1028,20 @@ fn oracle_market_at_spot() -> Market {
     market
 }
 
-/// Nemesis P158-01: a full leverage close settled through the AMM
-/// (`settle_with_amm`) with a senior write-off lowers the oracle's
-/// recognized-depth ceiling, as the external buyer route does.
-#[test]
-fn an_amm_settled_write_off_lowers_the_recognized_ceiling() {
-    let asset = MarketAsset::Quote;
-    let mut market = oracle_market_at_spot();
-    let ceiling = market.oracle.recognized_tail_liquidity;
-    let mut position = seeded_position(&mut market, asset, 900_000_000, 500_000_000);
+/// The `settle_with_amm` market transition for a full leverage close that
+/// writes off a senior loss.
+fn amm_settled_full_close(market: &mut Market, position: &LeveragePosition, asset: MarketAsset) {
     let allocation = market
-        .liquidation_debt_allocation(&LiquidationPositionRef::Leverage(&position), asset, position.debt_shares)
+        .liquidation_debt_allocation(&LiquidationPositionRef::Leverage(position), asset, position.debt_shares)
         .unwrap();
-    let collateral = position.collateral_amount;
     let mut swap = SwapRequest {
         current_slot: 2,
         current_unix_timestamp: 0,
         asset_in: asset.opposite(),
-        reserve_credit: collateral,
+        reserve_credit: position.collateral_amount,
         protocol_fee_bps: 0,
     }
-    .prepare_with_cash_policy(&mut market, SwapCashPolicy::LiquidationQuote)
+    .prepare_with_cash_policy(market, SwapCashPolicy::LiquidationQuote)
     .unwrap();
     let repayment = swap.quote.amount_out.min(allocation.debt);
     let policy = SwapCashPolicy::SettleLiquidation {
@@ -1061,17 +1054,56 @@ fn an_amm_settled_write_off_lowers_the_recognized_ceiling() {
         repayment,
         junior_loss_cap: None,
     };
-    swap.bind_liquidation(&mut market, policy).unwrap();
+    swap.bind_liquidation(market, policy).unwrap();
     let credit = crate::transitions::LeverageSwapFeeCredit::from_total_actual_credit(
         &swap.leverage_quote(),
         swap.quote.fee.claimable_fee_debit,
     )
     .unwrap();
     let finalized = swap
-        .apply(&mut market, policy, credit, 2, 0, ProtocolAuctionSplit::default(), None)
+        .apply(market, policy, credit, 2, 0, ProtocolAuctionSplit::default(), None)
         .unwrap();
     assert!(finalized.lifecycle.socialized_principal_loss > 0, "a senior write-off");
+}
+
+/// Nemesis P158-01: a full leverage close settled through the AMM
+/// (`settle_with_amm`) with a senior write-off lowers the oracle's
+/// recognized-depth ceiling, as the external buyer route does.
+#[test]
+fn an_amm_settled_write_off_lowers_the_recognized_ceiling() {
+    let asset = MarketAsset::Quote;
+    let mut market = oracle_market_at_spot();
+    let ceiling = market.oracle.recognized_tail_liquidity;
+    let position = seeded_position(&mut market, asset, 900_000_000, 500_000_000);
+    amm_settled_full_close(&mut market, &position, asset);
     let tail = market.amm.concentrated_curve_cache.tail_liquidity;
     assert!(tail < ceiling);
     assert_eq!(market.oracle.recognized_tail_liquidity, tail);
+}
+
+/// Nemesis P158B-01: with hLP vaults the write-off's swap rebuilds them after
+/// the loss, which moves the tail again. The ceiling ends at or below the
+/// final tail, not at the tail before that rebuild.
+#[test]
+fn an_amm_settled_write_off_records_the_tail_after_the_hlp_rebuild() {
+    let asset = MarketAsset::Quote;
+    for vaults in [1_u8, 2, 3] {
+        for deposit in [200_000_000_u64, 1_000_000_000] {
+            let mut market = oracle_market_at_spot();
+            for (mask, target) in [(1, MarketAsset::Base), (2, MarketAsset::Quote)] {
+                if vaults & mask != 0 {
+                    market.deposit_single_sided(target, deposit, 1).unwrap();
+                }
+            }
+            market.checkpoint_oracle_risk_depth(false).unwrap();
+            let position = seeded_position(&mut market, asset, 900_000_000, 500_000_000);
+            amm_settled_full_close(&mut market, &position, asset);
+            let tail = market.amm.concentrated_curve_cache.tail_liquidity;
+            assert!(
+                market.oracle.recognized_tail_liquidity <= tail,
+                "vaults={vaults} deposit={deposit}: ceiling {} above the final tail {tail}",
+                market.oracle.recognized_tail_liquidity
+            );
+        }
+    }
 }
