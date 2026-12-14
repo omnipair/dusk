@@ -878,7 +878,7 @@ fn bind_oracle_curve(market: &mut Market, lambda: u16, reference: u128) {
         market.oracle.policy,
         crate::state::OracleObservation { price_e18: reference, ..crate::state::OracleObservation::default() },
     );
-    market.checkpoint_oracle_risk_depth().unwrap();
+    market.checkpoint_oracle_risk_depth(false).unwrap();
 }
 
 fn prepay_funding(market: &mut Market, slot: u64) -> u64 {

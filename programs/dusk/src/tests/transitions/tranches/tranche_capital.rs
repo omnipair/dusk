@@ -215,3 +215,20 @@ fn a_generation_the_pool_could_not_refill_is_archivable() {
     // Without receipts there is no generation to archive.
     assert!(!TrancheCapital::default().archivable(1).unwrap());
 }
+
+/// Nemesis N120R2-HLP-01: a one-share seed opens at 1,000 receipts per share.
+/// That price alone is no loss, so the generation is not archivable on a
+/// large pool until a real loss makes it hollow.
+#[test]
+fn a_seed_padded_generation_is_not_hollow_without_a_loss() {
+    let total = 100_000_000_000_000_000_u64;
+    let mut capital = TrancheCapital { generation: 1, ..Default::default() };
+    assert_eq!(capital.enter_permanent(1, total).unwrap(), JUNIOR_MIN_PERMANENT_RECEIPTS);
+    assert_eq!(capital.opening_receipt_padding, 999);
+    assert!(!capital.archivable(total).unwrap());
+    capital.enter(total / 100, total).unwrap();
+    assert!(!capital.archivable(total).unwrap());
+    // A 99.95% loss reaches the 0.1% rule at the padded opening price.
+    capital.junior_reserve_shares /= 2_000;
+    assert!(capital.archivable(total).unwrap());
+}

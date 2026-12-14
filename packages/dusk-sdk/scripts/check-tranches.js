@@ -65,15 +65,20 @@ test("the junior rollover builder archives exactly what the program archives", a
   const program = new anchor.Program(IDL, { publicKey: key(1), connection: {}, wallet: { publicKey: key(1) } });
   const tranches = new DuskTranches(program);
   const refused = "Current junior capital exceeds the archive threshold";
-  // [backing, receipts, srLP supply, archivable] from `TrancheCapital::archivable`
-  // (Nemesis N120-IF-01): the 0.1% rule at any backing, the u64 receipt-price
-  // rule, and a generation that meets neither.
-  for (const [backing, receipts, supply, archivable] of [
-    [1_000n, 1_000_000_000n, 1_000_000_000_000_000n, true],
-    [5_000_000n, 10_000_000_000_000n, 1_000_000_000_000_000n, true],
-    [2_000n, 3_000_000_000n, 10_000_000_000_000_000n, true],
-    [10_000_000_000_000_000n, 1_000_000_000_000_000_000n, 200_000_000_000_000_000n, true],
-    [10_000_000_000_000_000n, 1_000_000_000_000_000_000n, 100_000_000_000_000_000n, false],
+  // [backing, receipts, srLP supply, padding, archivable] from
+  // `TrancheCapital::archivable` (Nemesis N120-IF-01): the 0.1% rule at any
+  // backing, the u64 receipt-price rule, a generation that meets neither, and
+  // a seed-padded opening, whose rule counts from its opening price
+  // (N120R2-HLP-01).
+  for (const [backing, receipts, supply, padding, archivable] of [
+    [1_000n, 1_000_000_000n, 1_000_000_000_000_000n, 0, true],
+    [5_000_000n, 10_000_000_000_000n, 1_000_000_000_000_000n, 0, true],
+    [2_000n, 3_000_000_000n, 10_000_000_000_000_000n, 0, true],
+    [10_000_000_000_000_000n, 1_000_000_000_000_000_000n, 200_000_000_000_000_000n, 0, true],
+    [10_000_000_000_000_000n, 1_000_000_000_000_000_000n, 100_000_000_000_000_000n, 0, false],
+    [1_000_000_000_000_001n, 1_000_000_000_000_001_000n, 100_000_000_000_000_002n, 999, false],
+    [1_000_000_000n, 1_000_000_000_000_001_000n, 100_000_000_000_000_002n, 999, true],
+    [1_000_000_000_000n, 100_000_000_000_000_000n, 1_000_000_000_000_000_000n, 999, true],
   ]) {
     program.account.market.fetch = async () => ({
       version: MARKET_LAYOUT_VERSION, srlpMint: key(2), juniorMint: key(3),
@@ -82,7 +87,7 @@ test("the junior rollover builder archives exactly what the program archives", a
       tranches: {
         juniorReserveShares: new anchor.BN(backing.toString()),
         juniorReceiptSupply: new anchor.BN(receipts.toString()),
-        openingReceiptPadding: 0, generation: new anchor.BN(0),
+        openingReceiptPadding: padding, generation: new anchor.BN(0),
       },
       oracle: { policy: { lambdaBps: 0 } },
     });

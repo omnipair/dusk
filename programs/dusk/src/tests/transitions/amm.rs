@@ -1153,7 +1153,7 @@ fn bind_test_oracle(market: &mut Market, lambda: u16, reference_e18: u128) {
     market.oracle.runtime = RuntimePricing::bind(market.oracle.policy, OracleObservation {
         price_e18:reference_e18, ..OracleObservation::default()
     });
-    market.checkpoint_oracle_risk_depth().unwrap();
+    market.checkpoint_oracle_risk_depth(false).unwrap();
 }
 fn oracle_test_trade(market: &mut Market, asset: MarketAsset, input: u64) -> Result<u64> {
     use crate::transitions::{liquidity::SwapCashPolicy, LeverageSwapFeeCredit};
@@ -1266,6 +1266,38 @@ fn bounded_oracle_fee_compounding_and_frozen_cohorts_preserve_cycles() {
                         previous_depth=market.oracle.recognized_tail_liquidity;
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Nemesis N120R2-AMM-01: an OP round trip dips the native tail only while it
+/// lasts. The ceiling keeps the funded tail, so the round trip leaves it
+/// unchanged; only a loss checkpoint lowers it to the live tail.
+#[test]
+fn an_oracle_round_trip_keeps_the_recognized_ceiling() {
+    for config in [AmmConfig::default(), concentrated_config()] {
+        for lambda in [2_500u16, 5_000, 9_999] {
+            for loss_while_dipped in [false, true] {
+                let mut market = market_with_liquidity(config);
+                market.config.swap_fee_bps = 30;
+                market.prepare_amm_for_swap(1).unwrap();
+                bind_test_oracle(&mut market, lambda, PRICE_SCALE);
+                let ceiling = market.oracle.recognized_tail_liquidity;
+                let out = oracle_test_trade(&mut market, MarketAsset::Base, 1_000_000 * NAD).unwrap();
+                let dipped = market.amm.concentrated_curve_cache.tail_liquidity;
+                assert!(dipped < ceiling, "lambda={lambda}: the trade must dip the tail");
+                assert_eq!(market.oracle.recognized_tail_liquidity, ceiling);
+                if loss_while_dipped {
+                    market.checkpoint_oracle_risk_depth(true).unwrap();
+                    assert_eq!(market.oracle.recognized_tail_liquidity, dipped);
+                }
+                oracle_test_trade(&mut market, MarketAsset::Quote, out).unwrap();
+                let expected = if loss_while_dipped { dipped } else { ceiling };
+                assert_eq!(market.oracle.recognized_tail_liquidity, expected, "lambda={lambda}");
+                let cache = market.amm.concentrated_curve_cache;
+                let native = cache.tail_liquidity + cache.concentrated_liquidity;
+                assert!(market.recognized_oracle_depth(native).unwrap() <= native);
             }
         }
     }

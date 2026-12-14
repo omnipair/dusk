@@ -137,6 +137,22 @@ fn market_config_rejects_contribution_cap_below_debt() {
     assert_eq!(err, anchor_lang::prelude::error!(ErrorCode::InvalidMarketConfig));
 }
 
+/// Nemesis N120R2-IF-01: the divergence band gates the hollow junior
+/// rollover, and zero would refuse every rollover on a market that trades.
+#[test]
+fn market_config_rejects_a_zero_settlement_divergence() {
+    let mut config = valid_config();
+    config.settlement_divergence_bps = 0;
+    assert_eq!(
+        config.validate().unwrap_err(),
+        anchor_lang::prelude::error!(ErrorCode::InvalidMarketConfig)
+    );
+    config.settlement_divergence_bps = 1;
+    config.validate().unwrap();
+    config.settlement_divergence_bps = BPS_DENOMINATOR + 1;
+    assert!(config.validate().is_err());
+}
+
 #[test]
 fn market_config_rejects_inert_ema_half_lives() {
     let mut config = valid_config();

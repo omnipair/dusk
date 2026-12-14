@@ -402,6 +402,30 @@ corrected the first estimate of N120-HLP-01's scale, now in the table.
 | N120-AMM-02, N120-LEND-02, N120-IF-02 | Info | The admission depth's docs and a comment said it recovers over one hour; the floor is six hours. | Fixed in the Rust docs and both IDLs. |
 | N120-IF-03 | Info | The delegate's `settle_hlp_order_yield` accepted the market's mints in either order, unlike `create`. | Fixed: it requires market order. |
 
+## Second Nemesis skill run on #120 (2026-12-14)
+
+Four auditors ran the full skill again on the consolidated branch at
+`b68b305d` (#157 merged), one per area, without the first run's notes. They
+found two Mediums, two Lows and three Info IDs (one found twice), all in code
+#157 did not touch, and confirmed every #157 fix. Each fix below has a test
+that fails without it. Targeted runs of the full skill on the fixes (#158 at
+`e9f6c8b2`, then `a94a766f`) found the P158 rows below; the last, on
+`8514fda2`, found nothing new.
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| N120R2-AMM-01 | Medium | On an oracle market every checkpoint kept the lowest native tail it saw, so a swap out and back in one transaction cut recognized depth for good (borrow capacity and the daily limit to about 84% for a round trip the size of the pool, at about 0.5% of the trade), and ordinary trading wore it down slowly. | Fixed: only recorded losses (a socialized loss, an emergency inventory settlement, a terminal hLP close, a relaunch) lower the ceiling to the live tail; neutral checkpoints keep it, scaled by share supply, and reads still cap it at the live tail. A loss recorded during a dip keeps the dip (conservative; `docs/OP_GAMM_IMPLEMENTATION_STATUS.md`). |
+| N120R2-HLP-01 | Medium | A generation opened by a seed of `s` < 1,000 shares starts at `1,000 / s` receipts per share, and the `u64` archive rule read that as a loss, so on pools above about `1.8e16 × s` shares it was archivable at no loss and anyone could force junior out without the notice. A genesis dust seed or an early `compound_junior_seed` after a rollover opened one. This also made N120-HLP-01's documented scale wrong for such generations. | Fixed: both archive rules count from the opening price, and a seed reinvestment that opens a rolled-over generation must bring more than 1,000 shares, as `enter` does. The SDK mirror matches. A padded genesis generation's size cap on very large pools is accepted (`docs/CREDIT_LOSS_WATERFALL.md`). |
+| N120R2-IF-01 | Low | Market creation accepted `settlement_divergence_bps = 0`, which cannot change later; since N5-REV-01 it bands the hollow rollover, which at 0 needs spot to equal the EMA exactly. | Fixed: the program and the SDK require 1 to 10,000. |
+| N120R2-AMM-02 | Low | Normalized oracle feeds carry whole-nad prices, so below about 1e-6 a report moves in steps over 0.1% (100% near 1e-9), skewing guided seeding and OP pricing. Pyth feeds carry an exponent. | Fixed: a market on a normalized feed launches only while each report is at least 1e-6; a later fall below is price risk (AGENTS.md). |
+| N120R2-HLP-I1, N120R2-IF-02 | Info | When every hLP receipt was burned directly, the orphan close pays the caller the vault's undistributed yield, at most one slot's waiting swap fees. | Accepted (AGENTS.md). |
+| N120R2-IF-03 | Info | `close_insolvent_hlp` does not reconcile directly burned receipts, so their share of a solvent wind-down is stranded instead of booked to the protocol; holders get the same per receipt. | Accepted (AGENTS.md). |
+| N120R2-LEND-I1 | Info | #157's daily-bucket test covered only the external flash route. | Fixed: a test covers the emergency route on both assets. |
+| P158-01 | Low | After AMM-01's fix, a write-off settled through the AMM (`settle_with_amm`) never reached a loss checkpoint, since that swap ends on neutral checkpoints, so the ceiling kept its pre-loss value. | Fixed: `apply_leverage_socialized_loss` records the loss where it rebases the curve, as the terminal hLP close does. |
+| P158-02 | Info | The padded genesis cap was documented only at no loss; a partial loss tightens it. | Fixed in `docs/CREDIT_LOSS_WATERFALL.md`. |
+| P158B-01 | Info | With hLP vaults, that loss checkpoint ran before the swap rebuilds the vaults, which moves the tail again, so the ceiling could sit up to about 0.35% above the final tail. | Fixed: the liquidation swap records the loss again at its final tail. That swap's size is the liquidated position's. |
+| P158B-02 | Info | An external flash or no-swap emergency write-off, or a terminal hLP close (for the other vault), records its loss correctly, but the vaults rebuild at the next swap, a neutral checkpoint, so the ceiling can sit up to about 0.2% above the final tail. | Accepted (AGENTS.md): recording that next swap as a loss would let any caller push it first and lock in a dipped tail, the AMM-01 attack. |
+
 ## Validation
 
 The 2026-10-16 closeout passed the complete mandatory local CI sequence:

@@ -311,11 +311,13 @@ impl TrancheCapital {
 
     /// A generation may be archived while it still holds reserve shares once
     /// it is hollow: backing per receipt at most 0.1% of its opening value, or
-    /// a receipt price at which the whole pool could no longer enter without
-    /// passing the `u64` receipt supply. Partial losses only raise the receipt
-    /// price, so without this a generation that never wipes completely could
-    /// end up unable to take new capital (Nemesis N5-REV-01). A wiped
-    /// generation always qualifies.
+    /// a receipt price, measured against its opening, at which the whole pool
+    /// could no longer enter without passing the `u64` receipt supply. A
+    /// seed-padded opening starts at `unit / opening_backing` receipts per
+    /// share, which alone is no loss (Nemesis N120R2-HLP-01). Partial losses
+    /// only raise the receipt price, so without this a generation that never
+    /// wipes completely could end up unable to take new capital (Nemesis
+    /// N5-REV-01). A wiped generation always qualifies.
     pub fn archivable(&self, total_reserve_shares: u64) -> Result<bool> {
         let backing = u128::from(self.junior_reserve_shares);
         let receipts = u128::from(self.junior_receipt_supply);
@@ -327,9 +329,9 @@ impl TrancheCapital {
             .checked_sub(u128::from(self.opening_receipt_padding))
             .ok_or(ErrorCode::BrokenInvariant)?;
         // Entering every senior share would bring the supply to
-        // `receipts × total / backing`.
-        Ok(backing * unit * 1_000 <= receipts * opening_backing
-            || receipts * u128::from(total_reserve_shares) > u128::from(u64::MAX) * backing)
+        // `receipts × total / backing`, here in opening units.
+        let entering_all = mul_div_ceil_u128(receipts * u128::from(total_reserve_shares), opening_backing, unit)?;
+        Ok(backing * unit * 1_000 <= receipts * opening_backing || entering_all > u128::from(u64::MAX) * backing)
     }
 
     /// Archive income indexes and bind the next mint before calling this.

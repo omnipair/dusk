@@ -680,6 +680,9 @@ acceptedOneUseHelpers.set("programs/dusk/src/oracle.rs", new Set(["read", "asser
 // The native geometry memo costs one heap block, so an instruction opts in
 // where it re-reads the same few curves; emergency liquidation does.
 acceptedOneUseHelpers.get("programs/dusk/src/oracle.rs").add("memoize_native_geometry");
+// The launch-resolution check re-reads the private feed sources, which only
+// the policy can parse; markets bind it before their first deposit (N120R2-AMM-02).
+acceptedOneUseHelpers.get("programs/dusk/src/oracle.rs").add("require_launch_resolution");
 // The quote finisher owns fees and final ownership certification in a separate
 // SBF frame; merging it with the solver exceeded the 4 KiB stack contract.
 acceptedOneUseHelpers.get("programs/dusk/src/transitions/amm/mod.rs").add("finish_concentrated_swap");

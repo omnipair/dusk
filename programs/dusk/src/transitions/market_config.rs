@@ -428,7 +428,8 @@ impl MarketConfig {
             ErrorCode::InvalidMarketConfig
         );
         require!(
-            self.max_daily_borrow_bps <= MAX_DAILY_BORROW_BPS && self.settlement_divergence_bps <= BPS_DENOMINATOR,
+            self.max_daily_borrow_bps <= MAX_DAILY_BORROW_BPS
+                && (1..=BPS_DENOMINATOR).contains(&self.settlement_divergence_bps),
             ErrorCode::InvalidMarketConfig
         );
         require!(

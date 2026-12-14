@@ -419,7 +419,7 @@ fn oracle_recognized_depth_is_not_unadmitted_cash() {
         adjustment_cap_nad: 2 * NAD,
         ..crate::state::OraclePolicy::default()
     };
-    market.checkpoint_oracle_risk_depth().unwrap();
+    market.checkpoint_oracle_risk_depth(false).unwrap();
     // The recognized tail lags the native one, as after a native reshaping.
     market.oracle.recognized_tail_liquidity = market.amm.concentrated_curve_cache.tail_liquidity / 2;
     let cache = market.amm.concentrated_curve_cache;
@@ -450,7 +450,7 @@ fn an_oracle_market_keeps_its_recognized_depth_through_a_shape_change() {
         market.oracle.policy,
         crate::state::OracleObservation { price_e18: spot, ..crate::state::OracleObservation::default() },
     );
-    market.checkpoint_oracle_risk_depth().unwrap();
+    market.checkpoint_oracle_risk_depth(false).unwrap();
     let native = |market: &Market| {
         let cache = market.amm.concentrated_curve_cache;
         cache.tail_liquidity + cache.concentrated_liquidity

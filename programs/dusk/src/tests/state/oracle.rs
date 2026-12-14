@@ -339,3 +339,28 @@ fn publish_time_within_the_skew_tolerance_is_accepted_at_zero_age() {
         assert_eq!(observed.price_e18,60*PRICE_SCALE);
     }
 }
+
+/// Nemesis N120R2-AMM-02: normalized reports move in whole nad, so a market
+/// does not launch while a report (either leg of a ratio) is under 1e-6, a
+/// step over 0.1%. After launch the same report still binds: a later drop is
+/// price risk.
+#[test]
+fn normalized_reports_under_one_millionth_do_not_launch_a_market() {
+    for (price_nad,launches) in [(999,false),(1_000,true)] {
+        let (mut market,mut feed,mut fixture)=normalized();
+        feed.price_nad=price_nad;feed.confidence_nad=0;
+        fixture.data=feed.try_to_vec().unwrap();
+        assert_eq!(market.bind_oracle(&[fixture.info()],&clock()).is_ok(),launches);
+        market.base_side.shares.srlp_supply=1;
+        market.bind_oracle(&[fixture.info()],&clock()).unwrap();
+    }
+    let (market,base,mut a)=normalized();
+    let quote=NormalizedOracleV1 {base_mint:market.quote_side.asset_mint,feed_id:[8;32],price_nad:999,confidence_nad:0,..base};
+    let mut b=FeedAccount {key:Pubkey::new_unique(),owner:a.owner,lamports:1,data:quote.try_to_vec().unwrap()};
+    let policy=OraclePolicy {format:NORMALIZED_RATIO_V4,quote_account:b.key,quote_feed_id:quote.feed_id,
+        max_publish_skew_seconds:5,..market.oracle.policy};
+    assert!(policy.require_launch_resolution(&[a.info(),b.info()]).is_err());
+    let quote=NormalizedOracleV1 {price_nad:1_000,..quote};
+    b.data=quote.try_to_vec().unwrap();
+    policy.require_launch_resolution(&[a.info(),b.info()]).unwrap();
+}

@@ -329,6 +329,12 @@ impl PreparedSwap {
                 market.checkpoint_amm_neutral_inventory_raw(current_slot, None)?;
             }
         }
+        // The hLP rebuild above completes a write-off: record the loss at the
+        // final tail too. Only a liquidation swap writes off, and its size is
+        // the position's (Nemesis P158B-01).
+        if socialized_loss && inventory.is_none() && !market.curve_wiped() {
+            market.checkpoint_oracle_risk_depth(true)?;
+        }
         // Fixed-debt clearance can still change reserves after the AMM/hLP leg.
         // Observe the complete operation once, including that final change.
         let before_liquidation = lending

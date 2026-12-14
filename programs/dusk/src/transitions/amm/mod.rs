@@ -217,7 +217,7 @@ impl Market {
         state.concentrated_curve_cache = concentrated_curve_cache;
         state.refresh_retention_target(curve_depth_per_share_nad, 0)?;
         *self.amm = state;
-        self.checkpoint_oracle_risk_depth()?;
+        self.checkpoint_oracle_risk_depth(true)?;
         Ok(true)
     }
 
@@ -253,7 +253,7 @@ impl Market {
         } else {
             self.amm.checkpoint_neutral_liquidity(curve_depth_per_share_nad);
         }
-        self.checkpoint_oracle_risk_depth()?;
+        self.checkpoint_oracle_risk_depth(loss)?;
         Ok(curve_depth_nad)
     }
 
@@ -291,7 +291,7 @@ impl Market {
         } else {
             self.checkpoint_concentrated_curve_cache(current_slot, false)?;
         }
-        self.checkpoint_oracle_risk_depth()?;
+        self.checkpoint_oracle_risk_depth(false)?;
         Ok(())
     }
 
@@ -766,7 +766,7 @@ impl Market {
                 if protected_funds_move { 0 } else { covered },
                 current_slot,
             )?;
-            self.checkpoint_oracle_risk_depth()?;
+            self.checkpoint_oracle_risk_depth(false)?;
             self.defer_amm_retention_target()?;
             return Ok(true);
         }
@@ -872,7 +872,7 @@ impl Market {
                 prior_cache.tail_liquidity,
             )?;
         }
-        self.checkpoint_oracle_risk_depth()?;
+        self.checkpoint_oracle_risk_depth(false)?;
         // The shape changed at unchanged reserves, so no money arrived. Rescale
         // the recorded risk depths by the same ratio, rounding down, so the
         // lagging depth EMA and admission depth do not read the new shape's
