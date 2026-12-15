@@ -116,7 +116,7 @@ impl Market {
         }
         // Nemesis N120R3-HLP-01: see `require_frozen_hlp_rescue_price`.
         if self.hlp_frozen(target) {
-            self.require_frozen_hlp_rescue_price(&risk)?;
+            self.require_frozen_hlp_rescue_price(&risk, &[MarketAsset::Base, MarketAsset::Quote])?;
         }
         let prices = current_hlp_curve_prices(self)?;
         let nav = engine::hlp_share_nav_nad_with_prices(self, target, prices)?;
@@ -199,25 +199,37 @@ impl Market {
 
     /// Nemesis N120R3-HLP-01. Settling a frozen vault's partial rescue resumes
     /// its hedge at the live spot, while the rescue is judged and its collateral
-    /// priced at the symmetric risk EMA. It runs only while neither spot price
-    /// sits more than `HLP_FROZEN_RESCUE_MAX_DIVERGENCE_BPS` above the lower of
-    /// its symmetric and directional risk EMAs. A push within the transaction
-    /// raises one spot price and neither reference; after a genuine move the
-    /// directional EMA has already followed it, so a push back toward a lagging
-    /// symmetric EMA fails too.
+    /// priced at the symmetric risk EMA. It runs only while each listed asset's
+    /// spot sits at most `HLP_FROZEN_RESCUE_MAX_DIVERGENCE_BPS`, divided by the
+    /// curve's peak amplification, above the lower of its symmetric and
+    /// directional risk EMAs. A push within the transaction raises one spot
+    /// price and neither reference; after a genuine move the directional EMA
+    /// has already followed it, so a push back toward a lagging symmetric EMA
+    /// fails too. A concentrated curve moves that many times more reserves per
+    /// price move, which a flat band did not bound (P160-01). The quote checks
+    /// both assets; settle checks the target only, since a fall in its price,
+    /// which an honest keeper's sale of the collateral through Dusk causes,
+    /// pays ordinary LPs rather than the caller (P160-02).
     #[inline(never)]
-    fn require_frozen_hlp_rescue_price(&self, risk: &Risk) -> Result<()> {
+    fn require_frozen_hlp_rescue_price(&self, risk: &Risk, assets: &[MarketAsset]) -> Result<()> {
         let spot = self
             .current_concentrated_spot_prices_e18()?
             .ok_or(ErrorCode::InvalidSettlementPrice)?;
-        for (asset, price) in [(MarketAsset::Base, spot.base_e18), (MarketAsset::Quote, spot.quote_e18)] {
+        let amplification = u128::from(self.config.amm.peak_amplification_nad).max(u128::from(NAD));
+        for &asset in assets {
+            let price = match asset {
+                MarketAsset::Base => spot.base_e18,
+                MarketAsset::Quote => spot.quote_e18,
+            };
             let reference = self.pessimistic_collateral_price_e18(asset, risk, true);
             require!(reference > 0, ErrorCode::InvalidSettlementPrice);
-            let ceiling = mul_div_u128(
-                reference,
-                u128::from(BPS_DENOMINATOR + recovery::HLP_FROZEN_RESCUE_MAX_DIVERGENCE_BPS),
-                u128::from(BPS_DENOMINATOR),
-            )?;
+            let ceiling = reference
+                .checked_add(mul_div_u128(
+                    reference,
+                    u128::from(recovery::HLP_FROZEN_RESCUE_MAX_DIVERGENCE_BPS) * u128::from(NAD),
+                    u128::from(BPS_DENOMINATOR) * amplification,
+                )?)
+                .ok_or(ErrorCode::MarketMathOverflow)?;
             require!(price <= ceiling, ErrorCode::InvalidSettlementPrice);
         }
         Ok(())
@@ -284,7 +296,7 @@ impl Market {
         // the payment, so the payment cannot disappear into the static tranche.
         if self.hlp_frozen(target) {
             // Nemesis N120R3-HLP-01: the hedge resumes at this spot.
-            self.require_frozen_hlp_rescue_price(&self.current_risk_at_slot(slot)?)?;
+            self.require_frozen_hlp_rescue_price(&self.current_risk_at_slot(slot)?, &[target])?;
             self.clear_frozen_hlp(target)?;
         }
         // Compose with the actual current state. Swaps, other loans, and srLP

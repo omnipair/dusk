@@ -20,8 +20,9 @@ pub(crate) const HLP_RECOVERY_CRITICAL_DENOMINATOR: u128 = 8;
 pub(crate) const HLP_RECOVERY_MIN_STRESS_BPS: u128 = 25;
 pub(crate) const HLP_RECOVERY_MAX_DISCOUNT_BPS: u16 = 500;
 /// A frozen vault's partial rescue resumes its hedge at the live spot, so it
-/// runs only while neither spot price is more than this above the lower of its
-/// symmetric and directional risk EMAs (Nemesis N120R3-HLP-01).
+/// runs only while spot is at most this, divided by the curve's peak
+/// amplification, above the lower of its symmetric and directional risk EMAs
+/// (Nemesis N120R3-HLP-01, P160-01).
 pub(crate) const HLP_FROZEN_RESCUE_MAX_DIVERGENCE_BPS: u16 = 100;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

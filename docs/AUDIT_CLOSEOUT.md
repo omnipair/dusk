@@ -431,11 +431,16 @@ that fails without it. Targeted runs of the full skill on the fixes (#158 at
 Four auditors ran the full skill on the consolidated branch at `2e0b9c5a`
 (#158 merged). They found one High, one Medium, four Lows and one Info, all
 in code #158 did not touch. The High is fixed first, on its own branch, with
-the nemesis-builder method; the others follow the user's decisions.
+the nemesis-builder method; its targeted audit found P160-01 to P160-03, now
+contained. A redesign that removes the spot dependence is being studied. The
+other findings follow the user's decisions.
 
 | ID | Severity | Finding | Status |
 | --- | --- | --- | --- |
 | N120R3-HLP-01 | High | A frozen hLP vault's partial flash rescue was judged and its collateral priced at the risk EMA but re-hedged at the live spot, so a caller could push spot in the same transaction, turn an EMA-insolvent vault (terminal close only) into a partial rescue, and take about 41k from ordinary LPs on a 1M-a-side pool with a 200k frozen vault, skipping junior. | Fixed: the partial rescue of a frozen vault is quoted and settled only while neither spot price is more than 1% above the lower of its symmetric and directional risk EMAs. The directional term also blocks a push back toward a lagging symmetric EMA after a genuine move, which a band on the symmetric EMA alone would let through. Residuals accepted (AGENTS.md). |
+| P160-01 | Medium | The first band (1% of price on every curve) bounded price, not reserves moved: on 4x to 10x curves a push to its edge still took 2-4% of a frozen, EMA-solvent vault. | Fixed: the band is 1% divided by the curve's peak amplification. The worst band-edge extra is now 0.78% of the vault (1x, small vault), 0.26-0.52% on 4x and 10x. |
+| P160-02 | Low | Settle checked both spot prices, so it refused the designed capital-free rescue where the keeper sells the released collateral through Dusk inside the session. | Fixed: settle checks only a rise in the target's price, the direction that pays a caller. |
+| P160-03 | Info | The liveness figures assumed 400 ms slots (the protocol uses 200 ms) and the residual was measured on one curve only. | Fixed: re-measured with the real slot length on 1x and 10x curves. |
 
 ## Validation
 
