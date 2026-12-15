@@ -426,6 +426,17 @@ that fails without it. Targeted runs of the full skill on the fixes (#158 at
 | P158B-01 | Info | With hLP vaults, that loss checkpoint ran before the swap rebuilds the vaults, which moves the tail again, so the ceiling could sit up to about 0.35% above the final tail. | Fixed: the liquidation swap records the loss again at its final tail. That swap's size is the liquidated position's. |
 | P158B-02 | Info | An external flash or no-swap emergency write-off, or a terminal hLP close (for the other vault), records its loss correctly, but the vaults rebuild at the next swap, a neutral checkpoint, so the ceiling can sit up to about 0.2% above the final tail. | Accepted (AGENTS.md): recording that next swap as a loss would let any caller push it first and lock in a dipped tail, the AMM-01 attack. |
 
+## Third Nemesis skill run on #120 (2026-12-15)
+
+Four auditors ran the full skill on the consolidated branch at `2e0b9c5a`
+(#158 merged). They found one High, one Medium, four Lows and one Info, all
+in code #158 did not touch. The High is fixed first, on its own branch, with
+the nemesis-builder method; the others follow the user's decisions.
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| N120R3-HLP-01 | High | A frozen hLP vault's partial flash rescue was judged and its collateral priced at the risk EMA but re-hedged at the live spot, so a caller could push spot in the same transaction, turn an EMA-insolvent vault (terminal close only) into a partial rescue, and take about 41k from ordinary LPs on a 1M-a-side pool with a 200k frozen vault, skipping junior. | Fixed: the partial rescue of a frozen vault is quoted and settled only while neither spot price is more than 1% above the lower of its symmetric and directional risk EMAs. The directional term also blocks a push back toward a lagging symmetric EMA after a genuine move, which a band on the symmetric EMA alone would let through. Residuals accepted (AGENTS.md). |
+
 ## Validation
 
 The 2026-10-16 closeout passed the complete mandatory local CI sequence:

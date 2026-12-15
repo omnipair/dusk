@@ -344,6 +344,16 @@ fn terminal_flash_clears_frozen_vault_before_receipt_exit() {
     market.assert_market_invariants().unwrap();
 }
 
+/// A frozen vault's partial rescue waits for spot to sit near its risk EMAs
+/// (Nemesis N120R3-HLP-01). Lets every EMA follow a genuine move first.
+fn let_the_emas_follow_spot(market: &mut Market, slot: u64) {
+    market.config.ema_half_life_ms = crate::constants::MIN_HALF_LIFE_MS;
+    market.config.directional_ema_half_life_ms = crate::constants::MIN_HALF_LIFE_MS;
+    market.last_update_slot = slot;
+    market.advance_amm_clock(slot).unwrap();
+    market.observe_current_risk(slot).unwrap();
+}
+
 #[test]
 fn solvent_recovery_of_frozen_vault_must_repay_debt_and_unfreeze() {
     use crate::transitions::{amm::SwapRequest, liquidity::SwapCashPolicy, LeverageSwapFeeCredit};
@@ -359,6 +369,7 @@ fn solvent_recovery_of_frozen_vault_must_repay_debt_and_unfreeze() {
         trade.quote.fee.claimable_fee_debit).unwrap();
     trade.apply(&mut market, SwapCashPolicy::Spot, credit, 2, 0,
         ProtocolAuctionSplit::default(), None).unwrap();
+    let_the_emas_follow_spot(&mut market, 100_000);
     let fee = LeverageCollateralFee::default();
     let quote = market.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee)
         .unwrap_or_else(|e| panic!("amp={amp}: {e}"));
@@ -375,7 +386,7 @@ fn solvent_recovery_of_frozen_vault_must_repay_debt_and_unfreeze() {
     let debt_before = Debt::shares_to_debt(market.base_hlp_vault.debt_shares,
         market.debt.quote_borrow_index_nad).unwrap();
     market.begin_hlp_flash_recovery(quote).unwrap();
-    market.settle_hlp_flash_recovery(quote, 2).unwrap();
+    market.settle_hlp_flash_recovery(quote, 100_000).unwrap();
     assert!(ordinary_value(&market).abs_diff(ordinary_before) < fixture_atoms_nad(&market, 100));
     let healthy_nav_after = engine::hlp_share_nav_nad_with_prices(&market, MarketAsset::Quote, prices).unwrap();
     assert!(healthy_nav_after.abs_diff(healthy_nav_before) < fixture_atoms_nad(&market, 100));
@@ -850,13 +861,14 @@ fn recovery_releases_interest_held_while_frozen() {
     let credit = LeverageSwapFeeCredit::from_total_actual_credit(&trade.leverage_quote(),
         trade.quote.fee.claimable_fee_debit).unwrap();
     trade.apply(&mut market, SwapCashPolicy::Spot, credit, 2, 0, ProtocolAuctionSplit::default(), None).unwrap();
+    let_the_emas_follow_spot(&mut market, 100_000);
     let fee = LeverageCollateralFee::default();
     let quote = market.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap();
     assert!(!quote.full);
     let credited = market.base_side.fees.ledger.credited;
     let supply = market.base_hlp_vault.hlp_supply;
     market.begin_hlp_flash_recovery(quote).unwrap();
-    market.settle_hlp_flash_recovery(quote, 2).unwrap();
+    market.settle_hlp_flash_recovery(quote, 100_000).unwrap();
     assert_eq!(market.amm.frozen_hlp_mask & 1, 0);
     assert_eq!(market.base_hlp_vault.held_interest(MarketAsset::Base), (0, 0));
     assert_eq!(market.base_side.fees.ledger.credited, credited);
@@ -865,4 +877,326 @@ fn recovery_releases_interest_held_while_frozen() {
     let published = growth * u128::from(supply) / crate::constants::YIELD_GROWTH_SCALE_Q64;
     assert!(u128::from(held) - published <= 1, "held {held} published {published}");
     market.assert_market_invariants().unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// Nemesis N120R3-HLP-01: a frozen vault's partial rescue at a pushed spot.
+// ---------------------------------------------------------------------------
+
+fn frozen_rescue_trade(market: &mut Market, input: MarketAsset, amount: u64, slot: u64) -> u64 {
+    use crate::transitions::{amm::SwapRequest, liquidity::SwapCashPolicy, LeverageSwapFeeCredit};
+    let mut prepared = SwapRequest {
+        current_slot: slot,
+        current_unix_timestamp: 0,
+        asset_in: input,
+        reserve_credit: amount,
+        protocol_fee_bps: 0,
+    }
+    .prepare(market)
+    .unwrap();
+    let output = prepared.quote.amount_out;
+    let credit =
+        LeverageSwapFeeCredit::from_total_actual_credit(&prepared.leverage_quote(), prepared.quote.fee.claimable_fee_debit)
+            .unwrap();
+    prepared
+        .apply(market, SwapCashPolicy::Spot, credit, slot, 0, ProtocolAuctionSplit::default(), None)
+        .unwrap();
+    output
+}
+
+/// A 1M-a-side pool with a base hLP vault of `vault` atoms whose quote debt
+/// grew by `funding_bps` of principal.
+fn frozen_rescue_market(amplification: u64, vault: u64, funding_bps: u128) -> Market {
+    let mut m = Market::current_layout();
+    m.base_side.asset_decimals = 6;
+    m.quote_side.asset_decimals = 6;
+    m.debt.base_borrow_index_nad = u128::from(NAD);
+    m.debt.quote_borrow_index_nad = u128::from(NAD);
+    m.add_liquidity(1_000_000_000_000, 1_000_000_000_000).unwrap();
+    m.deposit_single_sided(MarketAsset::Base, vault, 1).unwrap();
+    m.deposit_single_sided(MarketAsset::Quote, 20_000_000_000, 1).unwrap();
+    m.config.amm.peak_amplification_nad = amplification * NAD;
+    m.config.amm.core_half_width_bps = if amplification == 1 { 0 } else { 100 };
+    m.config.amm.fade_width_bps = if amplification == 1 { 0 } else { 400 };
+    m.config.swap_fee_bps = 30;
+    *m.amm = AmmState::default();
+    m.prepare_amm_for_swap(1).unwrap();
+    m.risk.base_price_ema_e18 = PRICE_SCALE;
+    m.risk.quote_price_ema_e18 = PRICE_SCALE;
+    m.observe_current_risk(1).unwrap();
+    m.debt.quote_borrow_index_nad += u128::from(NAD) * funding_bps / 10_000;
+    m.recognize_interest(MarketAsset::Quote).unwrap();
+    m
+}
+
+/// A frozen base vault that is EMA-solvent with a funding gap: a partial
+/// rescue is its only way back to a hedge.
+fn frozen_solvent_market() -> Market {
+    let mut m = frozen_rescue_market(1, 200_000_000_000, 9_950);
+    let basis = m.hlp_curve_basis_from_reserves_nad(m.curve_reserves_nad().unwrap()).unwrap();
+    m.freeze_hlp_vault_from_basis(MarketAsset::Base, &basis).unwrap();
+    m
+}
+
+fn refused(result: Result<HlpFlashQuote>) -> bool {
+    match result {
+        Ok(quote) => {
+            assert!(quote.full, "a partial rescue quoted at a pushed spot");
+            false
+        }
+        Err(error) => {
+            assert_eq!(error, anchor_lang::prelude::error!(ErrorCode::InvalidSettlementPrice));
+            true
+        }
+    }
+}
+
+/// Nemesis N120R3-HLP-01: a push in either direction before the quote no
+/// longer turns a frozen vault the terminal close faces into a partial rescue.
+#[test]
+fn frozen_rescue_refuses_a_spot_pushed_from_rest() {
+    let fee = LeverageCollateralFee::default();
+    for vault in [20_000_000_000_u64, 200_000_000_000] {
+        for input in [MarketAsset::Quote, MarketAsset::Base] {
+            let mut m = frozen_rescue_market(1, vault, 10_050);
+            m.freeze_negative_hlp_vaults().unwrap();
+            assert_eq!(m.amm.frozen_hlp_mask, 1);
+            assert!(m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap().full);
+            frozen_rescue_trade(&mut m, input, 100_000_000_000, 2);
+            refused(m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee));
+        }
+    }
+    // The reported case: the push used to open a partial rescue.
+    let mut m = frozen_rescue_market(1, 200_000_000_000, 10_050);
+    m.freeze_negative_hlp_vaults().unwrap();
+    frozen_rescue_trade(&mut m, MarketAsset::Quote, 100_000_000_000, 2);
+    assert!(refused(m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee)));
+}
+
+/// Nemesis N120R3-HLP-01: a rescue quoted at rest settles only while spot
+/// stays in the band, so a push between begin and settle is refused in either
+/// direction. Without the push it unfreezes the vault without moving spot.
+#[test]
+fn frozen_rescue_settle_refuses_a_push_after_begin() {
+    let fee = LeverageCollateralFee::default();
+    let start = frozen_solvent_market();
+    let quote = start.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap();
+    assert!(!quote.full);
+    let mut honest = start.clone();
+    honest.begin_hlp_flash_recovery(quote).unwrap();
+    honest.settle_hlp_flash_recovery(quote, 1).unwrap();
+    assert_eq!(honest.amm.frozen_hlp_mask, 0);
+    for input in [MarketAsset::Quote, MarketAsset::Base] {
+        let mut m = start.clone();
+        m.begin_hlp_flash_recovery(quote).unwrap();
+        frozen_rescue_trade(&mut m, input, 100_000_000_000, 1);
+        let error = m.settle_hlp_flash_recovery(quote, 1).err().expect("settled at a pushed spot");
+        assert_eq!(error, anchor_lang::prelude::error!(ErrorCode::InvalidSettlementPrice));
+    }
+}
+
+/// Nemesis N120R3-HLP-01: a vault that a swap distress-freezes between begin
+/// and settle is checked at settle too.
+#[test]
+fn frozen_rescue_checks_a_vault_frozen_after_begin() {
+    let fee = LeverageCollateralFee::default();
+    let mut m = frozen_rescue_market(1, 200_000_000_000, 9_950);
+    assert_eq!(m.amm.frozen_hlp_mask, 0);
+    let quote = m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap();
+    assert!(!quote.full);
+    m.begin_hlp_flash_recovery(quote).unwrap();
+    frozen_rescue_trade(&mut m, MarketAsset::Quote, 100_000_000_000, 1);
+    let basis = m.hlp_curve_basis_from_reserves_nad(m.curve_reserves_nad().unwrap()).unwrap();
+    m.freeze_hlp_vault_from_basis(MarketAsset::Base, &basis).unwrap();
+    let error = m.settle_hlp_flash_recovery(quote, 1).err().expect("settled at a pushed spot");
+    assert_eq!(error, anchor_lang::prelude::error!(ErrorCode::InvalidSettlementPrice));
+}
+
+/// After a genuine fall of `fall_bps` in the base price: spot sits at the new
+/// price, the symmetric EMAs still lag at the old one, and the directional
+/// base EMA has already followed spot down.
+fn frozen_after_a_fall(fall_bps: u128) -> Market {
+    let mut m = frozen_solvent_market();
+    let spot = m.current_concentrated_spot_prices_e18().unwrap().unwrap();
+    let old_base = spot.base_e18 * 10_000 / (10_000 - fall_bps);
+    m.risk.base_price_ema_e18 = old_base;
+    m.risk.quote_price_ema_e18 = PRICE_SCALE * PRICE_SCALE / old_base;
+    m.risk.directional_base_price_ema_e18 = spot.base_e18;
+    m.risk.directional_quote_price_ema_e18 = m.risk.quote_price_ema_e18;
+    m
+}
+
+/// Nemesis N120R3-HLP-01: after a genuine fall, pushing spot back toward the
+/// lagging symmetric EMA does not open a partial rescue, because the
+/// directional EMA already followed the fall. A band on the symmetric EMA
+/// alone would let that push through.
+#[test]
+fn frozen_rescue_refuses_a_push_back_to_a_lagging_ema() {
+    let fee = LeverageCollateralFee::default();
+    for (fall_bps, push) in [(2_000_u128, 118_000_000_000_u64), (1_000, 54_000_000_000)] {
+        let mut m = frozen_after_a_fall(fall_bps);
+        frozen_rescue_trade(&mut m, MarketAsset::Quote, push, 1);
+        let spot = m.current_concentrated_spot_prices_e18().unwrap().unwrap();
+        assert!(
+            spot.base_e18 * 10_000 > m.risk.base_price_ema_e18 * 9_900,
+            "fall {fall_bps}: the push reached the lagging EMA's band"
+        );
+        assert!(refused(m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee)));
+        // The same state passes a band on the symmetric EMAs alone.
+        let mut symmetric_only = m.clone();
+        symmetric_only.risk.directional_base_price_ema_e18 = symmetric_only.risk.base_price_ema_e18;
+        symmetric_only.risk.directional_quote_price_ema_e18 = symmetric_only.risk.quote_price_ema_e18;
+        assert!(!symmetric_only.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap().full);
+    }
+}
+
+/// Nemesis N120R3-HLP-01, liveness: after a genuine fall the partial rescue
+/// waits until the EMAs follow spot, then reopens.
+#[test]
+fn frozen_rescue_reopens_once_the_emas_follow() {
+    let fee = LeverageCollateralFee::default();
+    for fall_bps in [500_u128, 1_000, 2_000] {
+        let mut m = frozen_after_a_fall(fall_bps);
+        // The ten-minute production default for both price EMAs.
+        m.config.ema_half_life_ms = 600_000;
+        m.config.directional_ema_half_life_ms = 600_000;
+        assert!(refused(m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee)));
+        let half_life_slots = m.config.ema_half_life_ms.max(m.config.directional_ema_half_life_ms) / 400;
+        let mut slot = 1;
+        loop {
+            slot += half_life_slots / 10;
+            m.last_update_slot = slot;
+            m.advance_amm_clock(slot).unwrap();
+            m.observe_current_risk(slot).unwrap();
+            if m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).is_ok() {
+                break;
+            }
+            assert!(slot < 20 * half_life_slots, "fall {fall_bps} bps: still closed after 20 half-lives");
+        }
+        println!(
+            "frozen rescue reopens {:.1} half-lives after a {fall_bps} bps fall",
+            (slot - 1) as f64 / half_life_slots as f64
+        );
+    }
+}
+
+/// Nemesis N120R3-HLP-01: the band's edge is exact, on whichever side binds.
+#[test]
+fn frozen_rescue_band_boundary() {
+    let fee = LeverageCollateralFee::default();
+    let band = u128::from(BPS_DENOMINATOR + recovery::HLP_FROZEN_RESCUE_MAX_DIVERGENCE_BPS);
+    for side in [MarketAsset::Base, MarketAsset::Quote] {
+        let start = frozen_solvent_market();
+        let spot = start.current_concentrated_spot_prices_e18().unwrap().unwrap();
+        let price = if side == MarketAsset::Base { spot.base_e18 } else { spot.quote_e18 };
+        // The lowest reference whose ceiling still admits this spot.
+        let edge = (price * u128::from(BPS_DENOMINATOR)).div_ceil(band);
+        for (reference, passes) in [(edge, true), (edge - 1, false)] {
+            let mut m = start.clone();
+            match side {
+                MarketAsset::Base => m.risk.directional_base_price_ema_e18 = reference,
+                MarketAsset::Quote => m.risk.directional_quote_price_ema_e18 = reference,
+            }
+            assert_eq!(
+                m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).is_ok(),
+                passes,
+                "{side:?} reference {reference}"
+            );
+        }
+    }
+}
+
+/// Nemesis N120R3-HLP-01: the band only gates a frozen vault's partial
+/// rescue. Terminal closes stay open whatever the spot.
+#[test]
+fn frozen_rescue_band_leaves_terminal_paths_open() {
+    let fee = LeverageCollateralFee::default();
+    let mut m = frozen_rescue_market(1, 200_000_000_000, 10_050);
+    m.freeze_negative_hlp_vaults().unwrap();
+    m.risk.directional_base_price_ema_e18 = m.risk.base_price_ema_e18 / 2;
+    m.risk.directional_quote_price_ema_e18 = m.risk.quote_price_ema_e18 / 2;
+    let quote = m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap();
+    assert!(quote.full);
+    let mut flash = m.clone();
+    flash.begin_hlp_flash_recovery(quote).unwrap();
+    flash.settle_terminal_hlp_flash(quote, u64::MAX, 1).unwrap();
+    let mut native = m.clone();
+    native
+        .prepare_terminal_hlp_waterfall(MarketAsset::Base, 1, 0, 0)
+        .and_then(|plan| plan.consume(&mut native, u64::MAX))
+        .unwrap();
+}
+
+
+/// Keeper P&L, in quote atoms, of a partial rescue followed by selling the
+/// released collateral, after an optional same-slot push; `None` when no
+/// partial rescue is quoted.
+fn frozen_rescue_pnl(start: &Market, push: Option<(MarketAsset, u64)>) -> Option<i128> {
+    let fee = LeverageCollateralFee::default();
+    let mut m = start.clone();
+    let pushed = push.map(|(input, amount)| (input, amount, frozen_rescue_trade(&mut m, input, amount, 1)));
+    let quote = m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).ok().filter(|q| !q.full)?;
+    m.begin_hlp_flash_recovery(quote).unwrap();
+    m.settle_hlp_flash_recovery(quote, 1).unwrap();
+    let mut pnl = -(quote.reserve_credit as i128);
+    if let Some((input, amount, out)) = pushed {
+        pnl += frozen_rescue_trade(&mut m, input.opposite(), out, 1) as i128 - amount as i128;
+    }
+    Some(pnl + frozen_rescue_trade(&mut m, MarketAsset::Base, quote.collateral_credit, 1) as i128)
+}
+
+/// Nemesis N120R3-HLP-01, measured residual: a frozen vault that is still
+/// EMA-solvent with a funding gap may be rescued at rest, and a push inside
+/// the band adds at most about 0.6% of the vault to the keeper's designed
+/// edge (DUSK-073) on this fixture. A push beyond the band is refused.
+#[test]
+fn frozen_rescue_in_band_push_adds_little() {
+    for vault in [20_000_000_000_u64, 200_000_000_000] {
+        let mut start = frozen_rescue_market(1, vault, 9_950);
+        let basis = start.hlp_curve_basis_from_reserves_nad(start.curve_reserves_nad().unwrap()).unwrap();
+        start.freeze_hlp_vault_from_basis(MarketAsset::Base, &basis).unwrap();
+        let honest = frozen_rescue_pnl(&start, None).expect("a frozen solvent vault is rescuable at rest");
+        let mut measured = 0;
+        for input in [MarketAsset::Quote, MarketAsset::Base] {
+            for push in [500_000_000_u64, 1_000_000_000, 2_000_000_000, 4_000_000_000, 8_000_000_000] {
+                let Some(attack) = frozen_rescue_pnl(&start, Some((input, push))) else { continue };
+                let extra = attack - honest;
+                println!("vault={vault} push={push} {input:?}: keeper {attack} vs honest {honest}, extra {extra}");
+                assert!(extra * 1_000 <= vault as i128 * 7, "vault={vault} push={push}: extra {extra} above 0.7% of the vault");
+                measured += 1;
+            }
+        }
+        assert!(measured >= 4, "too few in-band pushes measured");
+    }
+}
+
+/// Scope pin for Nemesis N120R3-HLP-01: an unfrozen vault is re-hedged at
+/// every swap, so a push before its partial rescue earns exactly what the
+/// same round trip earns without the rescue.
+#[test]
+fn unfrozen_partial_rescue_gains_nothing_from_a_push() {
+    let fee = LeverageCollateralFee::default();
+    let mut measured = 0;
+    for vault in [20_000_000_000_u64, 200_000_000_000] {
+        for input in [MarketAsset::Quote, MarketAsset::Base] {
+            for push in [500_000_000_u64, 1_000_000_000, 4_000_000_000, 8_000_000_000] {
+                let start = frozen_rescue_market(1, vault, 9_950);
+                assert_eq!(start.amm.frozen_hlp_mask, 0);
+                let mut a = start.clone();
+                let out = frozen_rescue_trade(&mut a, input, push, 1);
+                let Some(quote) = a.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).ok().filter(|q| !q.full) else {
+                    continue;
+                };
+                a.begin_hlp_flash_recovery(quote).unwrap();
+                a.settle_hlp_flash_recovery(quote, 1).unwrap();
+                let back = frozen_rescue_trade(&mut a, input.opposite(), out, 1);
+                let mut c = start.clone();
+                let out_c = frozen_rescue_trade(&mut c, input, push, 1);
+                let back_c = frozen_rescue_trade(&mut c, input.opposite(), out_c, 1);
+                assert_eq!(back, back_c, "vault={vault} push={push} {input:?}: the rescue changed the round trip");
+                measured += 1;
+            }
+        }
+    }
+    assert!(measured >= 4, "too few unfrozen rescues measured");
 }

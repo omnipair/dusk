@@ -653,6 +653,7 @@ different.
   applied curve. Public borrowing deliberately uses a stricter full-range-tail
   CPMM shadow curve.
 - An hLP deposit that increases funding must leave aggregate indexed funding debt within cash on that side. Solvent vaults can use external flash recovery; terminal closure uses native `close_insolvent_hlp` or full hLP flash settlement.
+- A frozen vault's partial flash rescue resumes its hedge at the live spot, so it is quoted and settled only while neither spot price is more than 1% (`HLP_FROZEN_RESCUE_MAX_DIVERGENCE_BPS`) above the lower of its symmetric and directional risk EMAs (Nemesis N120R3-HLP-01). A same-transaction push raises one spot price and neither reference, and after a genuine move the directional EMA has already followed it, so a push back toward a lagging symmetric EMA fails too. Terminal closes are unaffected. After a genuine fall the rescue waits for the EMAs: about 4.7, 6.7 and 8.7 half-lives for 5%, 10% and 20% falls.
 - hLP debt shares stay matched to aggregate hLP vault debt.
 - hLP operations never use srLP-denominated debt.
 - Isolated leverage debt contributes to utilization without entering normal borrower health.
