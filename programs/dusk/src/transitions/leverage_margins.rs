@@ -74,10 +74,12 @@ impl Market {
     /// and not in cash, but they are synthetic, outside the ordinary point,
     /// and hold none of the remainder; reading the whole `curve_reserve -
     /// cash` gap as loans let a vault's leg hide the remainder (Nemesis
-    /// P162-01). The principal is the slot's (outstanding at its start plus
-    /// in-slot borrows), so principal repaid or written off within the slot,
-    /// which already comes off above, does not come off twice. With no
-    /// remainder nothing changes.
+    /// P162-01). Only the ordinary LPs' srLP share of that principal can hold
+    /// the remainder: the vaults' srLP claims own their pro-rata share of the
+    /// loans too (Nemesis P162B-01). The principal is the slot's (outstanding
+    /// at its start plus in-slot borrows), so principal repaid or written off
+    /// within the slot, which already comes off above, does not come off
+    /// twice. With no remainder nothing changes.
     fn admitted_cash(&self, asset: MarketAsset, admitted_depth: u128, current_depth: u128) -> Result<u64> {
         let curve_reserve = self.curve_reserve(asset)?;
         let unadmitted_reserve =
@@ -97,7 +99,21 @@ impl Market {
             self.side(asset).asset_decimals,
         )?;
         let cash_reserve = self.side(asset).reserves.cash_reserve;
-        let unpriced_cash = unpriced.saturating_sub(slot_principal.max(principal));
+        let supply = self.base_side.shares.srlp_supply;
+        let ordinary_supply = supply
+            .saturating_sub(self.base_hlp_vault.srlp_shares)
+            .saturating_sub(self.quote_hlp_vault.srlp_shares);
+        let ordinary_lent = if supply == 0 {
+            0
+        } else {
+            u64::try_from(mul_div_u128(
+                u128::from(slot_principal.max(principal)),
+                u128::from(ordinary_supply),
+                u128::from(supply),
+            )?)
+            .map_err(|_| ErrorCode::MarketMathOverflow)?
+        };
+        let unpriced_cash = unpriced.saturating_sub(ordinary_lent);
         let cash = u128::from(
             cash_reserve
                 .saturating_sub(repaid_in_slot)

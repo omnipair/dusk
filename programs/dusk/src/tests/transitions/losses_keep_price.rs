@@ -514,7 +514,7 @@ fn leverage_reference_excludes_the_remainder_with_hlp_vaults() {
             emergency(&mut m, &mut position, MarketAsset::Base).unwrap();
             m.refresh_risk_at_slot(SLOT).unwrap();
             next_slot_principal(&mut m);
-            for loan in [0_u64, 100_000] {
+            for loan in [0_u64, 100_000, 250_000] {
                 let mut m = m.clone();
                 if loan > 0 {
                     // A base-debt position open on the remainder's side.
@@ -524,7 +524,13 @@ fn leverage_reference_excludes_the_remainder_with_hlp_vaults() {
                 for asset in [MarketAsset::Base, MarketAsset::Quote] {
                     let remainder = remainder_atoms(&m, asset);
                     assert!(remainder > 0, "{label}: no {asset:?} remainder");
-                    let lent = u128::from(m.debt.principal(asset));
+                    // Only the ordinary LPs' share of the loans can hold the
+                    // remainder (Nemesis P162B-01).
+                    let supply = u128::from(m.base_side.shares.srlp_supply);
+                    let ordinary = supply
+                        - u128::from(m.base_hlp_vault.srlp_shares)
+                        - u128::from(m.quote_hlp_vault.srlp_shares);
+                    let lent = u128::from(m.debt.principal(asset)) * ordinary / supply;
                     let bound = u128::from(m.side(asset).reserves.cash_reserve) - remainder.saturating_sub(lent);
                     let reference = u128::from(m.leverage_reference_depth(asset).unwrap());
                     assert!(reference <= bound, "{label} loan {loan}: {asset:?} reference {reference} > cash less remainder {bound}");
