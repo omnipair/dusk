@@ -67,10 +67,17 @@ impl Market {
     /// too. A write-off, close or rescue keeps the price and leaves inventory
     /// the curve does not price, mostly seized collateral sitting in cash. It
     /// backs no depth, so the admitted depth does not stand behind it
-    /// (Nemesis LKP-02). The remainder is part of the curve reserve, which
-    /// counts lent principal, so outstanding loans are taken from it first and
-    /// only the rest of it comes off cash: with a remainder, the cash counted
-    /// is at most `curve_reserve - remainder`. With no remainder nothing changes.
+    /// (Nemesis LKP-02). The remainder is ordinary inventory, which holds
+    /// cash and the principal lent from this side (fixed and isolated). The
+    /// remainder is taken from that principal first and only the rest comes
+    /// off cash. The hLP vaults' borrowed legs are also in the curve reserve
+    /// and not in cash, but they are synthetic, outside the ordinary point,
+    /// and hold none of the remainder; reading the whole `curve_reserve -
+    /// cash` gap as loans let a vault's leg hide the remainder (Nemesis
+    /// P162-01). The principal is the slot's (outstanding at its start plus
+    /// in-slot borrows), so principal repaid or written off within the slot,
+    /// which already comes off above, does not come off twice. With no
+    /// remainder nothing changes.
     fn admitted_cash(&self, asset: MarketAsset, admitted_depth: u128, current_depth: u128) -> Result<u64> {
         let curve_reserve = self.curve_reserve(asset)?;
         let unadmitted_reserve =
@@ -79,7 +86,8 @@ impl Market {
             MarketAsset::Base => self.debt.slot_base_principal,
             MarketAsset::Quote => self.debt.slot_quote_principal,
         };
-        let repaid_in_slot = slot_principal.saturating_sub(self.debt.principal(asset));
+        let principal = self.debt.principal(asset);
+        let repaid_in_slot = slot_principal.saturating_sub(principal);
         let unpriced = self.denormalize_amount_ceil(
             match asset {
                 MarketAsset::Base => self.amm.hlp_funding_base_pricing_offset_nad,
@@ -89,7 +97,7 @@ impl Market {
             self.side(asset).asset_decimals,
         )?;
         let cash_reserve = self.side(asset).reserves.cash_reserve;
-        let unpriced_cash = unpriced.saturating_sub(curve_reserve.saturating_sub(cash_reserve));
+        let unpriced_cash = unpriced.saturating_sub(slot_principal.max(principal));
         let cash = u128::from(
             cash_reserve
                 .saturating_sub(repaid_in_slot)

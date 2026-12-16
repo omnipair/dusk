@@ -311,6 +311,8 @@ impl PreparedSwap {
             }
         }
         market.amm.bucket_price_anchor = false;
+        let endpoint_rekept =
+            socialized_loss && inventory.is_none() && keep_trade_endpoint_after_rebuild(market, pricing_before)?;
         if inventory.is_some() {
             require!(prepared_cache.is_none(), ErrorCode::BrokenInvariant);
             // Reference pricing can change real invariant depth even without
@@ -327,7 +329,7 @@ impl PreparedSwap {
             market.checkpoint_amm_neutral_inventory_raw(current_slot, cache)?;
         } else {
             require_eq!(quote.fee.compounded_fee_debit, 0, ErrorCode::BrokenInvariant);
-            if rebuild_for_funding || bucket_overflow > 0 {
+            if rebuild_for_funding || bucket_overflow > 0 || endpoint_rekept {
                 market.checkpoint_amm_neutral_inventory_raw(current_slot, None)?;
             }
         }
@@ -546,6 +548,27 @@ impl SwapRequest {
             concentrated_transition: Some(Box::new(transition)),
         }))
     }
+}
+
+/// A liquidation sold through the curve keeps its trade's endpoint, which
+/// already holds the compounded LP fee. The hLP rebuild after its write-off
+/// credits that fee and prices the end with it again; keeping the endpoint
+/// once more prices the fee once, so the close lands where the same sale as a
+/// plain swap lands (Nemesis P162-02). The EMA inventory settlement re-keeps
+/// its point in its loss checkpoint instead. Returns whether the priced point
+/// moved, so a curve cache built at the old point is rebuilt. Kept out of
+/// `apply`'s frame.
+#[inline(never)]
+fn keep_trade_endpoint_after_rebuild(market: &mut Market, endpoint: Option<super::PricingPoint>) -> Result<bool> {
+    let offsets = |m: &Market| {
+        (
+            m.amm.hlp_funding_base_pricing_offset_nad,
+            m.amm.hlp_funding_quote_pricing_offset_nad,
+        )
+    };
+    let before = offsets(market);
+    market.keep_pricing_point_after_loss(endpoint.ok_or(ErrorCode::BrokenInvariant)?)?;
+    Ok(offsets(market) != before)
 }
 
 /// Output-asset cash a debt-clearing swap removes, and its public interest

@@ -441,11 +441,30 @@ fn write_offs_keep_spot_on_every_shape_and_decimal_pair() {
     }
 }
 
+/// Record each side's principal as the next slot's start, so a write-off's
+/// principal no longer counts as repaid within the slot (Nemesis R3-LEV-02).
+fn next_slot_principal(m: &mut Market) {
+    m.debt.slot_base_principal = m.debt.principal(MarketAsset::Base);
+    m.debt.slot_quote_principal = m.debt.principal(MarketAsset::Quote);
+}
+
+/// Unpriced remainder on `asset`, in raw atoms rounded up.
+fn remainder_atoms(m: &Market, asset: MarketAsset) -> u128 {
+    let offset = match asset {
+        MarketAsset::Base => m.amm.hlp_funding_base_pricing_offset_nad,
+        MarketAsset::Quote => m.amm.hlp_funding_quote_pricing_offset_nad,
+    };
+    let atom = m.normalize_amount(1, m.side(asset).asset_decimals).unwrap();
+    offset.unsigned_abs().div_ceil(atom)
+}
+
 /// Breaker P5 (Nemesis LKP-02): after write-offs on both sides the leverage
 /// reference, which sets maintenance tiers and crowding, stays within the
 /// priced depth. The seized collateral sits in cash but the curve does not
 /// price it, so it is not depth the admitted curve stands behind. Counting it
-/// made the reference 2.2x the priced depth here.
+/// made the reference 2.2x the priced depth here. A base-debt position
+/// borrows from the side that holds the remainder before its own write-off,
+/// so the remainder is taken from lent principal first.
 #[test]
 fn leverage_reference_stays_within_the_priced_depth_after_write_offs() {
     for amplification in [1_u64, 4] {
@@ -455,20 +474,68 @@ fn leverage_reference_stays_within_the_priced_depth_after_write_offs() {
         emergency(&mut m, &mut position, MarketAsset::Quote).unwrap();
         // The next slot's principal record, then a base-debt write-off whose
         // quote collateral lands unpriced: remainders on both axes.
-        m.debt.slot_base_principal = m.debt.principal(MarketAsset::Base);
-        m.debt.slot_quote_principal = m.debt.principal(MarketAsset::Quote);
+        next_slot_principal(&mut m);
         let debt = (m.base_side.reserves.cash_reserve / 2).min(500_000);
         let mut position = seeded_position(&mut m, MarketAsset::Base, debt, debt * 96 / 100);
         m.refresh_risk_at_slot(SLOT).unwrap();
         emergency(&mut m, &mut position, MarketAsset::Base).unwrap();
         m.refresh_risk_at_slot(SLOT).unwrap();
-        m.debt.slot_base_principal = m.debt.principal(MarketAsset::Base);
-        m.debt.slot_quote_principal = m.debt.principal(MarketAsset::Quote);
+        next_slot_principal(&mut m);
         let (priced_base, priced_quote) = priced(&m);
         let reference_base = u128::from(m.leverage_reference_depth(MarketAsset::Base).unwrap());
         let reference_quote = u128::from(m.leverage_reference_depth(MarketAsset::Quote).unwrap());
         assert!(reference_base <= priced_base, "amp {amplification}: base reference {reference_base} > priced {priced_base}");
         assert!(reference_quote <= priced_quote, "amp {amplification}: quote reference {reference_quote} > priced {priced_quote}");
+    }
+}
+
+/// Nemesis P162-01: the same with hLP vaults. Their borrowed legs sit in the
+/// curve reserve and not in cash, but outside the ordinary point, so they
+/// hold none of the remainder. Reading every non-cash reserve as loans let
+/// a leg hide the remainder: the reference was 1.12x to 1.41x what cash
+/// less the remainder allows. Cash also holds the vaults' own deposits, which
+/// the reference has always counted, so the bound here is cash less the
+/// remainder; without vaults that is the priced depth. A loan from the
+/// remainder's side after the write-offs takes the remainder first.
+#[test]
+fn leverage_reference_excludes_the_remainder_with_hlp_vaults() {
+    for amplification in [1_u64, 4] {
+        for (base_hlp, quote_hlp) in [(0_u64, 0_u64), (0, 300_000), (100_000, 100_000), (300_000, 300_000)] {
+            let label = format!("amp {amplification} hlp ({base_hlp},{quote_hlp})");
+            // Two opposite 30% write-offs: remainders on both axes.
+            let mut m = hlp_pool(amplification, base_hlp, quote_hlp);
+            let mut position = seeded_position(&mut m, MarketAsset::Quote, 300_000, 290_000);
+            m.refresh_risk_at_slot(SLOT).unwrap();
+            emergency(&mut m, &mut position, MarketAsset::Quote).unwrap();
+            next_slot_principal(&mut m);
+            let debt = (m.base_side.reserves.cash_reserve / 3).min(300_000);
+            let mut position = seeded_position(&mut m, MarketAsset::Base, debt, debt * 96 / 100);
+            m.refresh_risk_at_slot(SLOT).unwrap();
+            emergency(&mut m, &mut position, MarketAsset::Base).unwrap();
+            m.refresh_risk_at_slot(SLOT).unwrap();
+            next_slot_principal(&mut m);
+            for loan in [0_u64, 100_000] {
+                let mut m = m.clone();
+                if loan > 0 {
+                    // A base-debt position open on the remainder's side.
+                    seeded_position(&mut m, MarketAsset::Base, loan, loan * 2);
+                    next_slot_principal(&mut m);
+                }
+                for asset in [MarketAsset::Base, MarketAsset::Quote] {
+                    let remainder = remainder_atoms(&m, asset);
+                    assert!(remainder > 0, "{label}: no {asset:?} remainder");
+                    let lent = u128::from(m.debt.principal(asset));
+                    let bound = u128::from(m.side(asset).reserves.cash_reserve) - remainder.saturating_sub(lent);
+                    let reference = u128::from(m.leverage_reference_depth(asset).unwrap());
+                    assert!(reference <= bound, "{label} loan {loan}: {asset:?} reference {reference} > cash less remainder {bound}");
+                    if base_hlp == 0 && quote_hlp == 0 {
+                        let (priced_base, priced_quote) = priced(&m);
+                        let priced = if asset == MarketAsset::Base { priced_base } else { priced_quote };
+                        assert!(reference <= priced, "{label} loan {loan}: {asset:?} reference {reference} > priced {priced}");
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -526,48 +593,78 @@ fn an_external_flash_close_with_a_shortfall_keeps_spot() {
 }
 
 /// A flash full close sold through the curve (`flash_amm_settlement`): the
-/// collateral sale moves the price as any swap does, and the write-off after
-/// it does not. The final spot is the trade's own endpoint.
+/// keeper's collateral is sold into the pool by the settlement swap. Returns
+/// the trade's own end price and the principal written off.
+fn curve_sold_close(m: &mut Market, position: &LeveragePosition, debt_asset: MarketAsset) -> Result<(u128, u64)> {
+    let q = m.quote_flash_liquidation(&LiquidationPositionRef::Leverage(position), debt_asset, 0, true, fee(), fee(), fee())?;
+    let terms = m.flash_amm_settlement_terms(&LiquidationPositionRef::Leverage(position), debt_asset, q, fee())?;
+    let mut swap = SwapRequest {
+        current_slot: SLOT,
+        current_unix_timestamp: 0,
+        asset_in: debt_asset.opposite(),
+        reserve_credit: q.collateral_credit,
+        protocol_fee_bps: 0,
+    }
+    .prepare_with_cash_policy(m, SwapCashPolicy::LiquidationQuote)?;
+    assert!(swap.quote.amount_out >= terms.obligation);
+    let trade_end = swap.quote.reserve_end_price_e18;
+    let policy = SwapCashPolicy::SettleLiquidation {
+        debt_asset,
+        isolated: true,
+        full: q.full,
+        shares: terms.allocation.shares,
+        principal_removed: terms.allocation.principal,
+        debt_reduced: terms.allocation.debt,
+        repayment: terms.repayment,
+        junior_loss_cap: None,
+    };
+    swap.bind_liquidation(m, policy)?;
+    let fee_credit = LeverageSwapFeeCredit::from_total_actual_credit(&swap.leverage_quote(), swap.quote.fee.claimable_fee_debit)?;
+    let state = swap.apply(m, policy, fee_credit, SLOT, 0, ProtocolAuctionSplit::default(), None)?;
+    Ok((trade_end, state.lifecycle.socialized_principal_loss))
+}
+
+/// The collateral sale moves the price as any swap does, and the write-off
+/// after it does not. The final spot is the trade's own endpoint.
 #[test]
 fn a_flash_close_sold_through_the_curve_ends_at_the_trade_endpoint() {
     for kind in [Pool::CpmmFees, Pool::FourXFees, Pool::SdkDefault] {
         let mut m = pool(kind);
-        let mut position = seeded_position(&mut m, MarketAsset::Quote, 30_000, 29_000);
+        let position = seeded_position(&mut m, MarketAsset::Quote, 30_000, 29_000);
         m.refresh_risk_at_slot(SLOT).unwrap();
-        let q = m
-            .quote_flash_liquidation(&LiquidationPositionRef::Leverage(&position), MarketAsset::Quote, 0, true, fee(), fee(), fee())
-            .unwrap();
-        let terms = m
-            .flash_amm_settlement_terms(&LiquidationPositionRef::Leverage(&position), MarketAsset::Quote, q, fee())
-            .unwrap();
-        let mut swap = SwapRequest {
-            current_slot: SLOT,
-            current_unix_timestamp: 0,
-            asset_in: MarketAsset::Base,
-            reserve_credit: q.collateral_credit,
-            protocol_fee_bps: 0,
-        }
-        .prepare_with_cash_policy(&mut m, SwapCashPolicy::LiquidationQuote)
-        .unwrap();
-        assert!(swap.quote.amount_out >= terms.obligation);
-        let trade_end = swap.quote.reserve_end_price_e18;
-        let policy = SwapCashPolicy::SettleLiquidation {
-            debt_asset: MarketAsset::Quote,
-            isolated: true,
-            full: q.full,
-            shares: terms.allocation.shares,
-            principal_removed: terms.allocation.principal,
-            debt_reduced: terms.allocation.debt,
-            repayment: terms.repayment,
-            junior_loss_cap: None,
-        };
-        swap.bind_liquidation(&m, policy).unwrap();
-        let fee_credit =
-            LeverageSwapFeeCredit::from_total_actual_credit(&swap.leverage_quote(), swap.quote.fee.claimable_fee_debit).unwrap();
-        let state = swap.apply(&mut m, policy, fee_credit, SLOT, 0, ProtocolAuctionSplit::default(), None).unwrap();
-        assert!(state.lifecycle.socialized_principal_loss > 0, "{kind:?}: the fixture needs a write-off");
+        let (trade_end, loss) = curve_sold_close(&mut m, &position, MarketAsset::Quote).unwrap();
+        assert!(loss > 0, "{kind:?}: the fixture needs a write-off");
         let end = spot_e18(&m);
         assert!(end.abs_diff(trade_end) <= trade_end / 10_000, "{kind:?}: trade end {trade_end}, final {end}");
+    }
+}
+
+/// Nemesis P162-02: with fee compounding on, the kept trade endpoint already
+/// holds the compounded fee, and the hLP rebuild after the write-off priced
+/// it again: with 100% compounding the close ended 3.9e-4 below the same
+/// sale as a plain swap (4.2e-5 at the least, the SDK default at 50%). The
+/// close now lands where the plain sale lands at any compounding share, to
+/// within 1e-8: the close rebuilds its curve cache, the plain sale keeps the
+/// quote's, and on the 4x curve the two read spot 5.8e-9 apart with no
+/// compounding at all (exact on the CPMM pools).
+#[test]
+fn a_curve_sold_close_prices_the_compounded_fee_once() {
+    for kind in [Pool::CpmmFees, Pool::FourXFees, Pool::SdkDefault] {
+        for compounding in [0_u16, 5_000, 10_000] {
+            let mut m = pool(kind);
+            m.config.amm.compounding_fee_bps = compounding;
+            let position = seeded_position(&mut m, MarketAsset::Quote, 30_000, 29_000);
+            m.refresh_risk_at_slot(SLOT).unwrap();
+            let q = m
+                .quote_flash_liquidation(&LiquidationPositionRef::Leverage(&position), MarketAsset::Quote, 0, true, fee(), fee(), fee())
+                .unwrap();
+            let mut plain = m.clone();
+            try_swap(&mut plain, MarketAsset::Base, q.collateral_credit).expect("plain sale");
+            let (_, loss) = curve_sold_close(&mut m, &position, MarketAsset::Quote).unwrap();
+            assert!(loss > 0, "{kind:?} {compounding}: the fixture needs a write-off");
+            let (close, sale) = (spot_e18(&m), spot_e18(&plain));
+            assert!(close.abs_diff(sale) <= sale / 100_000_000, "{kind:?} compounding {compounding}: close {close}, sale {sale}");
+        }
     }
 }
 

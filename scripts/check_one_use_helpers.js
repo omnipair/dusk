@@ -424,6 +424,10 @@ const acceptedOneUseHelpers = new Map([
   // caller's 4 KiB stack. These boundaries are exercised by native liquidation
   // and compound-fee conservation tests and the executable SBF paths.
   ["programs/dusk/src/transitions/amm/compounding.rs", new Set(["prepare_post_settlement_compounding"])],
+  // A curve-sold liquidation re-keeps its trade endpoint after the hLP
+  // rebuild in its own SBF frame: inlined into `PreparedSwap::apply` the host
+  // suite overflowed a 64 MB test stack (Nemesis P162-02).
+  ["programs/dusk/src/transitions/amm/swap.rs", new Set(["keep_trade_endpoint_after_rebuild"])],
   // All derived hedge fields must move with a fee-adjusted endpoint; keep the
   // refresh beside the endpoint materialization and signed rounding rules.
   // Bounded fixed-point exp2/log2 kernels are kept separate so their precision,
