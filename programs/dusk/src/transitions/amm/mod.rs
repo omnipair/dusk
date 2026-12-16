@@ -3452,6 +3452,42 @@ impl Risk {
             last_snapshot_slot: current_slot,
         })
     }
+
+    /// Caps the directional EMAs at the mark a trade started from, for the
+    /// asset whose price the trade raised (the other asset's start is above
+    /// its final mark, already observed). An oracle report, accrual or a
+    /// recenter may have moved the mark since the last observation; the
+    /// trade's own push must not hide that mark (Nemesis P160E-01). Applied
+    /// after the trade's observation integrated the interval, in place and in
+    /// its own frame, off the swap's. A zero start is no mark: earlier checks
+    /// refuse it, and capping at it would write the uninitialised sentinel.
+    #[inline(never)]
+    pub(crate) fn cap_at_trade_start(&mut self, start_base_e18: u128, final_base_e18: u128) -> Result<()> {
+        if start_base_e18 == 0 || start_base_e18 == final_base_e18 {
+            return Ok(());
+        }
+        if start_base_e18 < final_base_e18 {
+            (
+                self.directional_base_price_ema_e18,
+                self.directional_base_price_ema_remainder_nad,
+            ) = (
+                self.directional_base_price_ema_e18,
+                self.directional_base_price_ema_remainder_nad,
+            )
+                .min((start_base_e18, 0));
+        } else {
+            let start_quote_e18 = Price::invert(start_base_e18, Rounding::Down)?;
+            (
+                self.directional_quote_price_ema_e18,
+                self.directional_quote_price_ema_remainder_nad,
+            ) = (
+                self.directional_quote_price_ema_e18,
+                self.directional_quote_price_ema_remainder_nad,
+            )
+                .min((start_quote_e18, 0));
+        }
+        Ok(())
+    }
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]

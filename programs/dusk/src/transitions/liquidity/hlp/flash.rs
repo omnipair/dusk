@@ -140,7 +140,7 @@ impl Market {
         let discount = discount_for(gap, opposite);
         // Nemesis N120R3-HLP-01 (C2): see `require_frozen_hlp_rescue_price`.
         if self.hlp_frozen(target) {
-            self.require_frozen_hlp_rescue_price(&risk)?;
+            self.require_frozen_hlp_rescue_price(&risk, target)?;
         }
         // A gate only: settle rebuilds the vault at the live mark and refuses
         // negative equity there. No amount below depends on spot.
@@ -324,13 +324,24 @@ impl Market {
     /// asset's implies. A directional EMA follows a fall at once, so this
     /// bounds the lag after a genuine move in either direction. It reads no
     /// spot price: a swap can only lower a directional EMA, so a push in the
-    /// transaction can only close the band (Nemesis P160D-01, P160D-02).
+    /// transaction can only close the band (Nemesis P160D-01, P160D-02). On a
+    /// guided curve a genuine move arrives with a report: every trade caps the
+    /// directional EMAs at its start mark too, so a push that undoes the
+    /// report's move still records it (Nemesis P160E-01).
     /// Settle has no band: no amount it applies depends on spot, and a keeper
     /// may sell the released collateral through Dusk inside the session.
     #[inline(never)]
-    fn require_frozen_hlp_rescue_price(&self, risk: &Risk) -> Result<()> {
+    fn require_frozen_hlp_rescue_price(&self, risk: &Risk, target: MarketAsset) -> Result<()> {
         let band = u128::from(BPS_DENOMINATOR + recovery::HLP_FROZEN_RESCUE_MAX_DIVERGENCE_BPS);
         let bps = u128::from(BPS_DENOMINATOR);
+        // A base vault reads only the symmetric base EMA (its reference, its
+        // EMA point and its collateral value), so only the base pair binds it.
+        // A quote vault reads both: its point at the base EMA, its reference
+        // at the quote EMA (Nemesis P160E-02).
+        let pairs = match target {
+            MarketAsset::Base => 1,
+            MarketAsset::Quote => 2,
+        };
         for (symmetric, own, other) in [
             (
                 risk.base_price_ema_e18,
@@ -342,7 +353,10 @@ impl Market {
                 risk.directional_quote_price_ema_e18,
                 risk.directional_base_price_ema_e18,
             ),
-        ] {
+        ]
+        .into_iter()
+        .take(pairs)
+        {
             require!(symmetric > 0 && own > 0 && other > 0, ErrorCode::InvalidSettlementPrice);
             // Lag after a fall in this asset: its directional EMA followed.
             require!(

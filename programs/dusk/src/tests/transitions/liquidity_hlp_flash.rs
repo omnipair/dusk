@@ -1731,47 +1731,61 @@ fn frozen_rescue_reopens_with_the_point_ema_inside_the_band() {
     }
 }
 
-/// Nemesis P160D-01, P160D-02: the band's four edges are exact. Each
+/// Nemesis P160D-01, P160D-02, P160E-02: the band's edges are exact. Each
 /// symmetric EMA may sit at most 1% above its own directional EMA and at most
 /// 1% below the price the other directional EMA implies; nothing else, and
-/// no spot price, enters. Each case keeps the other three checks slack.
+/// no spot price, enters. A quote vault reads both symmetric EMAs, so all four
+/// edges bind it; a base vault reads only the base EMA, so only the base pair
+/// binds it. Each case keeps the other checks slack.
 #[test]
 fn frozen_rescue_band_boundary() {
     let m = frozen_solvent_market();
     let one = PRICE_SCALE;
-    let pass = |base: u128, quote: u128, dir_base: u128, dir_quote: u128| {
+    let pass = |target: MarketAsset, base: u128, quote: u128, dir_base: u128, dir_quote: u128| {
         let mut risk = m.risk;
         risk.base_price_ema_e18 = base;
         risk.quote_price_ema_e18 = quote;
         risk.directional_base_price_ema_e18 = dir_base;
         risk.directional_quote_price_ema_e18 = dir_quote;
-        m.require_frozen_hlp_rescue_price(&risk).is_ok()
+        m.require_frozen_hlp_rescue_price(&risk, target).is_ok()
     };
-    assert!(pass(one, one, one, one));
     let high = one * 1_002 / 1_000;
     let low = one * 995 / 1_000;
-    // (name, varied value -> (base, quote, dir_base, dir_quote)), each slack elsewhere.
-    let cases: [(&str, Box<dyn Fn(u128) -> (u128, u128, u128, u128)>); 4] = [
-        ("base EMA above its directional", Box::new(move |d| (one, high, d, one))),
-        ("quote EMA above its directional", Box::new(move |d| (high, one, one, d))),
-        ("base EMA below 1 / directional quote", Box::new(move |d| (one, low, one, d))),
-        ("quote EMA below 1 / directional base", Box::new(move |d| (low, one, d, one))),
+    // (name, base pair?, varied value -> (base, quote, dir_base, dir_quote)), each slack elsewhere.
+    let cases: [(&str, bool, Box<dyn Fn(u128) -> (u128, u128, u128, u128)>); 4] = [
+        ("base EMA above its directional", true, Box::new(move |d| (one, high, d, one))),
+        ("quote EMA above its directional", false, Box::new(move |d| (high, one, one, d))),
+        ("base EMA below 1 / directional quote", true, Box::new(move |d| (one, low, one, d))),
+        ("quote EMA below 1 / directional base", false, Box::new(move |d| (low, one, d, one))),
     ];
-    for (name, at) in cases.iter() {
-        let check = |d: u128| {
-            let (b, q, db, dq) = at(d);
-            pass(b, q, db, dq)
-        };
-        let (mut lo, mut hi) = (one * 98 / 100, one);
-        assert!(!check(lo) && check(hi), "{name}");
-        while hi - lo > 1 {
-            let mid = lo + (hi - lo) / 2;
-            if check(mid) { hi = mid } else { lo = mid }
+    for target in [MarketAsset::Quote, MarketAsset::Base] {
+        assert!(pass(target, one, one, one, one));
+        for (name, base_pair, at) in cases.iter() {
+            let check = |d: u128| {
+                let (b, q, db, dq) = at(d);
+                pass(target, b, q, db, dq)
+            };
+            if target == MarketAsset::Base && !base_pair {
+                continue;
+            }
+            let (mut lo, mut hi) = (one * 98 / 100, one);
+            assert!(!check(lo) && check(hi), "{target:?} {name}");
+            while hi - lo > 1 {
+                let mid = lo + (hi - lo) / 2;
+                if check(mid) { hi = mid } else { lo = mid }
+            }
+            // The lowest passing directional EMA is the bound EMA / 1.01.
+            assert!(check(hi) && !check(hi - 1), "{target:?} {name}: edge {hi}");
+            let expected = one * 10_000 / 10_100;
+            assert!(hi.abs_diff(expected) <= 2, "{target:?} {name}: edge {hi}, expected about {expected}");
         }
-        // The lowest passing directional EMA is the bound EMA / 1.01.
-        assert!(check(hi) && !check(hi - 1), "{name}: edge {hi}");
-        let expected = one * 10_000 / 10_100;
-        assert!(hi.abs_diff(expected) <= 2, "{name}: edge {hi}, expected about {expected}");
+    }
+    // A base vault never reads the symmetric quote EMA: with the base pair at
+    // rest, any value of it passes for a base vault, and only values inside
+    // the band pass for a quote vault.
+    for quote in [one / 2, one * 98 / 100, one * 102 / 100, one * 2] {
+        assert!(pass(MarketAsset::Base, one, quote, one, one), "base vault, quote EMA {quote}");
+        assert!(!pass(MarketAsset::Quote, one, quote, one, one), "quote vault, quote EMA {quote}");
     }
 }
 
@@ -1940,4 +1954,728 @@ fn unfrozen_partial_rescue_gains_nothing_from_a_push() {
         }
     }
     assert!(measured >= 4, "too few unfrozen rescues measured");
+}
+
+// ---------------------------------------------------------------------------
+// Nemesis P160E-01: on an oracle-guided curve a genuine move arrives with a
+// report. Binding it moves the mark without observing risk, so a caller who
+// posts the report and swaps the mark back in the same transaction used to
+// hide the move from the directional EMAs: the frozen rescue band opened at
+// the full lag, and borrow and leverage admission valued collateral at the
+// pushed-back mark. Every trade now caps the directional EMAs at its start
+// mark too. The reports here go through the real `bind_oracle`.
+// ---------------------------------------------------------------------------
+
+/// A normalized single-feed report source for `bind_oracle`.
+#[derive(Clone, Copy)]
+struct GuidedFeed {
+    key: Pubkey,
+    owner: Pubkey,
+    sequence: u64,
+}
+
+impl GuidedFeed {
+    /// Turns a guided fixture's hand-bound runtime into this feed, binds its
+    /// first report at the current oracle price, and pins the EMAs at rest.
+    fn install(m: &mut Market) -> Self {
+        let mut feed = Self {
+            key: Pubkey::new_unique(),
+            owner: Pubkey::new_unique(),
+            sequence: 0,
+        };
+        m.base_side.asset_mint = Pubkey::new_unique();
+        m.quote_side.asset_mint = Pubkey::new_unique();
+        let policy = m.oracle.policy;
+        m.oracle.policy = crate::state::OraclePolicy {
+            format: crate::state::NORMALIZED_ORACLE_V1,
+            provider: feed.owner,
+            base_account: feed.key,
+            base_feed_id: [7; 32],
+            lambda_bps: policy.lambda_bps,
+            adjustment_cap_nad: policy.adjustment_cap_nad,
+            max_age_seconds: 100_000,
+            max_age_slots: 100_000,
+            max_confidence_bps: 100,
+            ..crate::state::OraclePolicy::default()
+        };
+        let price = m.oracle.runtime.observation().unwrap().price_e18;
+        feed.bind(m, price, 1);
+        pin_emas_to_spot(m);
+        m.observe_current_risk(1).unwrap();
+        feed
+    }
+
+    /// Binds a report of `price_e18` (six-decimal tokens) at `slot`, as every
+    /// instruction does first.
+    fn bind(&mut self, m: &mut Market, price_e18: u128, slot: u64) {
+        self.sequence += 1;
+        let report = crate::state::NormalizedOracleV1 {
+            magic: crate::state::NORMALIZED_ORACLE_MAGIC,
+            feed_id: [7; 32],
+            base_mint: m.base_side.asset_mint,
+            quote_mint: m.quote_side.asset_mint,
+            price_nad: u64::try_from(price_e18 / 1_000_000_000).unwrap(),
+            confidence_nad: 0,
+            publish_time: 10_000 + slot as i64,
+            publish_slot: slot,
+            sequence: self.sequence,
+            status: 1,
+        };
+        let mut data = report.try_to_vec().unwrap();
+        let mut lamports = 1;
+        let info = AccountInfo::new(&self.key, false, false, &mut lamports, &mut data, &self.owner, false, 0);
+        let clock = Clock {
+            slot,
+            unix_timestamp: 10_000 + slot as i64,
+            ..Clock::default()
+        };
+        m.bind_oracle(&[info], &clock).unwrap();
+    }
+
+    fn price(m: &Market) -> u128 {
+        m.oracle.runtime.observation().unwrap().price_e18
+    }
+}
+
+/// A frozen quote vault of `vault` atoms on a native or guided curve, at rest:
+/// `frozen_shaped` mirrored.
+fn frozen_quote_shaped(amplification: u64, lambda_bps: u16, vault: u64, funding_bps: u128) -> Market {
+    let mut m = Market::current_layout();
+    m.base_side.asset_decimals = 6;
+    m.quote_side.asset_decimals = 6;
+    m.debt.base_borrow_index_nad = u128::from(NAD);
+    m.debt.quote_borrow_index_nad = u128::from(NAD);
+    m.add_liquidity(1_000_000_000_000, 1_000_000_000_000).unwrap();
+    m.deposit_single_sided(MarketAsset::Quote, vault, 1).unwrap();
+    m.deposit_single_sided(MarketAsset::Base, 20_000_000_000, 1).unwrap();
+    m.config.amm.peak_amplification_nad = amplification * NAD;
+    let (core, fade) = if amplification == 1 { (0, 0) } else { (100, 400) };
+    m.config.amm.core_half_width_bps = core;
+    m.config.amm.fade_width_bps = fade;
+    m.config.swap_fee_bps = 30;
+    *m.amm = AmmState::default();
+    m.prepare_amm_for_swap(1).unwrap();
+    if lambda_bps > 0 {
+        let spot = m.current_concentrated_spot_price_e18().unwrap().unwrap();
+        m.oracle.policy = crate::state::OraclePolicy {
+            lambda_bps,
+            adjustment_cap_nad: 2 * NAD,
+            ..crate::state::OraclePolicy::default()
+        };
+        m.oracle.runtime = crate::state::RuntimePricing::bind(
+            m.oracle.policy,
+            crate::state::OracleObservation {
+                price_e18: spot,
+                ..crate::state::OracleObservation::default()
+            },
+        );
+        m.checkpoint_oracle_risk_depth(false).unwrap();
+    }
+    m.risk.base_price_ema_e18 = PRICE_SCALE;
+    m.risk.quote_price_ema_e18 = PRICE_SCALE;
+    m.observe_current_risk(1).unwrap();
+    m.debt.base_borrow_index_nad += u128::from(NAD) * funding_bps / 10_000;
+    m.recognize_interest(MarketAsset::Base).unwrap();
+    pin_emas_to_spot(&mut m);
+    let basis = m.hlp_curve_basis_from_reserves_nad(m.curve_reserves_nad().unwrap()).unwrap();
+    m.freeze_hlp_vault_from_basis(MarketAsset::Quote, &basis).unwrap();
+    pin_emas_to_spot(&mut m);
+    m
+}
+
+/// The trade at `slot` that brings the base mark to `target_e18`, to 100 atoms.
+fn trade_to_base_mark(market: &Market, target_e18: u128, slot: u64) -> (MarketAsset, u64) {
+    let input = if target_e18 > base_spot(market) { MarketAsset::Quote } else { MarketAsset::Base };
+    let reached = |amount: u64| -> bool {
+        let mut c = market.clone();
+        try_rescue_trade(&mut c, input, amount, slot).is_none_or(|_| {
+            let spot = base_spot(&c);
+            if input == MarketAsset::Quote { spot >= target_e18 } else { spot <= target_e18 }
+        })
+    };
+    let (mut low, mut high) = (0_u64, 4_000_000_000_000_u64);
+    while high - low > 100 {
+        let mid = low + (high - low) / 2;
+        if reached(mid) { high = mid } else { low = mid }
+    }
+    (input, high)
+}
+
+/// The rescue quote in `begin_hlp_flash`'s order after its bind: accrue,
+/// advance the AMM clock, quote. True when a partial rescue is quoted.
+fn partial_rescue_quoted(m: &Market, target: MarketAsset, slot: u64) -> bool {
+    let fee = LeverageCollateralFee::default();
+    let mut c = m.clone();
+    c.accrue_interest_to_slot(slot).unwrap();
+    c.advance_amm_clock(slot).unwrap();
+    c.quote_hlp_flash_recovery(target, fee, fee).is_ok_and(|q| !q.full)
+}
+
+/// Nemesis P160E-01 (the audit's PoC 01, 01b and 01c through the real bind):
+/// a report moves a guided mark out of the band; the caller's swap pushes the
+/// mark back to within 1% of the lagging symmetric EMA; the rescue stays
+/// refused, on every guided shape, for base and quote vaults, rises and falls
+/// of 3-20%, pushes to 1.0099%, 1% and 0.9% of the EMA, swap fees of 30 and
+/// 1 bp, and right away or ten EMA half-lives after the last observation. An
+/// honest rescue at the band edge (EMAs 0.99% behind the moved mark) opens.
+#[test]
+fn frozen_rescue_refuses_a_report_undone_by_a_push() {
+    let half_life = 600_000 / crate::constants::TARGET_MS_PER_SLOT;
+    let (mut refused, mut edge_open, mut edges) = (0, 0, 0);
+    for (amplification, lambda) in [(1_u64, 5_000_u16), (1, 9_000), (10, 9_000), (10, 9_990)] {
+        for target in [MarketAsset::Base, MarketAsset::Quote] {
+            for move_ppm in [-200_000_i128, -100_000, -30_000, 30_000, 100_000, 200_000] {
+                for (fee_bps, idle) in [(30_u16, 0_u64), (1, 0), (30, 10)] {
+                    let mut m = if target == MarketAsset::Base {
+                        frozen_shaped(amplification, lambda, 200_000_000_000, 500)
+                    } else {
+                        frozen_quote_shaped(amplification, lambda, 200_000_000_000, 500)
+                    };
+                    let mut feed = GuidedFeed::install(&mut m);
+                    m.config.swap_fee_bps = fee_bps;
+                    m.config.ema_half_life_ms = 600_000;
+                    m.config.directional_ema_half_life_ms = 600_000;
+                    let slot = 1 + idle * half_life;
+                    let price = GuidedFeed::price(&m);
+                    feed.bind(&mut m, (price as i128 * (1_000_000 + move_ppm) / 1_000_000) as u128, slot);
+                    if partial_rescue_quoted(&m, target, slot) {
+                        continue; // the move is inside the band
+                    }
+                    let mark = base_spot(&m);
+                    let lagging = m.risk.base_price_ema_e18;
+                    for push_ppm in [10_099_i128, 10_000, 9_000] {
+                        let to = if mark < lagging {
+                            (lagging as i128 * 1_000_000 / (1_000_000 + push_ppm)) as u128
+                        } else {
+                            (lagging as i128 * (1_000_000 + push_ppm) / 1_000_000) as u128
+                        };
+                        let mut pushed = m.clone();
+                        let (input, amount) = trade_to_base_mark(&pushed, to, slot);
+                        if try_rescue_trade(&mut pushed, input, amount, slot).is_none() {
+                            continue;
+                        }
+                        assert!(
+                            !partial_rescue_quoted(&pushed, target, slot),
+                            "amp {amplification} lambda {lambda} {target:?} report {move_ppm} fee {fee_bps} idle {idle}: push {push_ppm} opened the rescue"
+                        );
+                        refused += 1;
+                    }
+                    let mut honest = m.clone();
+                    honest.accrue_interest_to_slot(slot).unwrap();
+                    honest.advance_amm_clock(slot).unwrap();
+                    set_ema_lag(&mut honest, if mark < lagging { 9_900 } else { -9_900 });
+                    honest.risk.last_snapshot_slot = slot;
+                    edges += 1;
+                    edge_open += usize::from(partial_rescue_quoted(&honest, target, slot));
+                }
+            }
+        }
+    }
+    println!("pushes refused {refused}; honest band-edge rescues open {edge_open}/{edges}");
+    assert!(refused >= 300, "too few pushes: {refused}");
+    assert_eq!(edge_open, edges);
+}
+
+/// Nemesis P160E-01 for admission, which values collateral at the lower of the
+/// symmetric and directional EMAs. A report moves the collateral's guided
+/// mark down; the caller's swap pushes it back by half, 90% or 99% of the
+/// move; then borrow (and leverage) binds the same report and observes. The
+/// borrow capacity is no higher than an honest borrow right after the
+/// report, and the leverage admission price no higher than the honest one.
+/// Before the fix the push back raised capacity by up to 37%.
+#[test]
+fn admission_ignores_a_push_that_undoes_a_report() {
+    let fee = LeverageCollateralFee::default();
+    let mut checked = 0;
+    for (amplification, lambda) in [(1_u64, 5_000_u16), (1, 9_000), (10, 9_000), (10, 9_990)] {
+        for move_ppm in [-300_000_i128, -100_000, -50_000, 50_000, 100_000, 300_000] {
+            // The collateral is the asset whose price the report lowers.
+            let collateral = if move_ppm < 0 { MarketAsset::Base } else { MarketAsset::Quote };
+            for share in [0.5_f64, 0.9, 0.99] {
+                let mut start = shaped_rescue_market(amplification, lambda, 20_000_000_000, 0);
+                let mut feed = GuidedFeed::install(&mut start);
+                let slot = 2;
+                let report = (GuidedFeed::price(&start) as i128 * (1_000_000 + move_ppm) / 1_000_000) as u128;
+                let admission = |m: &Market| {
+                    let capacity = m
+                        .borrow_capacity_quote(collateral, 50_000_000_000, fee, None, slot)
+                        .unwrap()
+                        .max_debt_by_health;
+                    let price = match collateral {
+                        MarketAsset::Base => m.risk.directional_base_price_ema_e18.min(m.risk.base_price_ema_e18),
+                        MarketAsset::Quote => m.risk.directional_quote_price_ema_e18.min(m.risk.quote_price_ema_e18),
+                    };
+                    (capacity, price)
+                };
+                let mut honest = start.clone();
+                let mut honest_feed = feed;
+                honest_feed.bind(&mut honest, report, slot);
+                honest.update_at_slot(slot).unwrap();
+                let (honest_capacity, honest_price) = admission(&honest);
+                let moved = base_spot(&honest);
+                let rest = base_spot(&start);
+                let back = (moved as f64 + (rest as f64 - moved as f64) * share) as u128;
+                let mut m = start.clone();
+                feed.bind(&mut m, report, slot);
+                let (input, amount) = trade_to_base_mark(&m, back, slot);
+                if try_rescue_trade(&mut m, input, amount, slot).is_none() {
+                    continue;
+                }
+                // The borrow (or a leverage open after its own prepare)
+                // binds the same report and observes the pushed mark.
+                feed.bind(&mut m, report, slot);
+                m.update_at_slot(slot).unwrap();
+                let (capacity, price) = admission(&m);
+                assert!(
+                    capacity <= honest_capacity,
+                    "amp {amplification} lambda {lambda} report {move_ppm} push back {share}: capacity {capacity} > honest {honest_capacity}"
+                );
+                assert!(
+                    price <= honest_price,
+                    "amp {amplification} lambda {lambda} report {move_ppm} push back {share}: admission price {price} > honest {honest_price}"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked >= 60, "too few rows: {checked}");
+}
+
+/// The trade-start cap is not specific to reports: any move of the mark since
+/// the last observation (here a recenter applied as the controller commits
+/// one, before the trade) is a mark the market held, and a trade that undoes
+/// it still records it.
+#[test]
+fn a_trade_records_the_mark_it_started_from() {
+    for amplification in [10_u64, 500] {
+        for direction in [-1_i128, 1] {
+            let mut m = frozen_shaped(amplification, 0, 200_000_000_000, 0);
+            let rest = m.current_concentrated_spot_prices_e18().unwrap().unwrap();
+            // Move the center by 2% at unchanged inventory, unobserved.
+            let center = m.amm.center_price_e18;
+            let moved_center = (center as i128 * (1_000 + 20 * direction) / 1_000) as u128;
+            let ordinary = m.ordinary_curve_point_nad().unwrap();
+            m.amm.center_price_e18 = moved_center;
+            m.amm.concentrated_curve_cache = crate::transitions::amm::prepare_concentrated_cache_at_point(
+                ordinary.base_reserve,
+                ordinary.quote_reserve,
+                moved_center,
+                m.config.amm.concentrated_curve_parameters().unwrap(),
+            )
+            .unwrap();
+            let start = m.current_concentrated_spot_prices_e18().unwrap().unwrap();
+            assert_ne!(start.base_e18, rest.base_e18);
+            // The trade undoes the move.
+            let (input, amount) = trade_to_base_mark(&m, rest.base_e18, 1);
+            frozen_rescue_trade(&mut m, input, amount, 1);
+            let (dir_base, dir_quote) = (m.risk.directional_base_price_ema_e18, m.risk.directional_quote_price_ema_e18);
+            if start.base_e18 < rest.base_e18 {
+                assert_eq!(dir_base, start.base_e18, "amp {amplification}: base start not recorded");
+                assert_eq!(m.risk.directional_base_price_ema_remainder_nad, 0);
+            } else {
+                let quote_start = Price::invert(start.base_e18, Rounding::Down).unwrap();
+                assert_eq!(dir_quote, quote_start, "amp {amplification}: quote start not recorded");
+                assert_eq!(m.risk.directional_quote_price_ema_remainder_nad, 0);
+            }
+        }
+    }
+}
+
+/// Nemesis P160E-02: a frozen base vault reads only the symmetric base EMA.
+/// After a genuine base rise its rescue opens as soon as the base pair is
+/// inside the band, without waiting for the symmetric quote EMA it never
+/// reads; at that moment the quote is the one a consistent quote EMA would
+/// give, and its transfer stays inside the accepted lag residual. Before,
+/// the band waited up to 1.57 half-lives longer after a 200% rise.
+#[test]
+fn frozen_base_rescue_does_not_wait_for_the_quote_ema() {
+    let fee = LeverageCollateralFee::default();
+    let half_life = 600_000 / crate::constants::TARGET_MS_PER_SLOT;
+    let band = 10_100_u128;
+    let base_pair = |r: &Risk| {
+        r.base_price_ema_e18 <= r.directional_base_price_ema_e18 * band / 10_000
+            && (r.base_price_ema_e18 * r.directional_quote_price_ema_e18 / PRICE_SCALE) * band >= PRICE_SCALE * 10_000
+    };
+    let mut worst_bps = 0_i128;
+    for (amplification, lambda) in [(1_u64, 0_u16), (10, 0), (500, 0), (1, 9_000)] {
+        for rise_bps in [500_i128, 20_000] {
+            let mut m = frozen_shaped(amplification, lambda, 200_000_000_000, 500);
+            m.config.ema_half_life_ms = 600_000;
+            m.config.directional_ema_half_life_ms = 600_000;
+            let target = (base_spot(&m) as i128 * (10_000 + rise_bps) / 10_000) as u128;
+            let (input, amount) = trade_toward_base_spot(&m, target);
+            frozen_rescue_trade(&mut m, input, amount, 1);
+            let mut slot = 1;
+            loop {
+                slot += half_life / 100;
+                assert!(slot < 40 * half_life, "amp {amplification} rise {rise_bps}: never opened");
+                m.last_update_slot = slot;
+                m.advance_amm_clock(slot).unwrap();
+                m.observe_current_risk(slot).unwrap();
+                if !base_pair(&m.current_risk_at_slot(slot).unwrap()) {
+                    assert!(!m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).is_ok_and(|q| !q.full));
+                    continue;
+                }
+                let quote = m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee);
+                assert!(
+                    quote.as_ref().is_ok_and(|q| !q.full),
+                    "amp {amplification} rise {rise_bps}: base pair in band, rescue refused: {quote:?}"
+                );
+                let quote = quote.unwrap();
+                let mut consistent = m.clone();
+                consistent.risk.quote_price_ema_e18 = PRICE_SCALE * PRICE_SCALE / consistent.risk.base_price_ema_e18;
+                let same = consistent.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap();
+                assert_eq!(
+                    (quote.collateral_debit, quote.reserve_credit, quote.reference_equity),
+                    (same.collateral_debit, same.reserve_credit, same.reference_equity)
+                );
+                let vault = signed(m.normalize_amount(200_000_000_000, 6).unwrap()).unwrap();
+                let gain = rescue_transfer_nad(&m, MarketAsset::Base).unwrap_or(0);
+                worst_bps = worst_bps.max(gain.abs() * 10_000 / vault);
+                break;
+            }
+        }
+    }
+    // The accepted lag residual: about 0.55% of the vault at 500x.
+    assert!(worst_bps <= 56, "transfer at the opening {worst_bps} bps of the vault");
+}
+
+/// What an honest partial rescue of `target` moves to ordinary LPs, target
+/// nad at the live mark, settled at the market's slot. None when no partial
+/// rescue is quoted or settle refuses.
+fn rescue_transfer_nad(market: &Market, target: MarketAsset) -> Option<i128> {
+    let fee = LeverageCollateralFee::default();
+    let mut m = market.clone();
+    let slot = m.amm.last_observation_slot;
+    let prices = current_hlp_curve_prices(&m).unwrap();
+    let nav = |m: &Market| -> Option<i128> { signed(engine::hlp_share_nav_nad_with_prices(m, target, prices).ok()?).ok() };
+    let before = nav(&m)?;
+    let quote = m.quote_hlp_flash_recovery(target, fee, fee).ok().filter(|q| !q.full)?;
+    m.begin_hlp_flash_recovery(quote).unwrap();
+    m.settle_hlp_flash_recovery(quote, slot).ok()?;
+    let after = nav(&m)?;
+    let released = signed(m.normalize_amount(u128::from(quote.collateral_credit), 6).unwrap()).unwrap();
+    let paid = signed(
+        engine::asset_value_in_target_nad_with_prices(&m, prices, target.opposite(), quote.reserve_credit, target).unwrap(),
+    )
+    .unwrap();
+    Some(-(after - before + released - paid))
+}
+
+/// Breaker OEB-01 (accepted residual): before a report, a caller pushes the
+/// mark against the coming move under the old report, as far as the band's
+/// cross check allows (the push is observed), then binds the report and
+/// rescues, then unwinds the push. The band admits more than 1% of lag
+/// against the honest post-report mark (up to the adjustment clamp on a
+/// lambda 0.999 curve, where the report does not move the pushed mark), but
+/// the push costs more than the rescue moves: neither a holder of the whole
+/// vault nor an owner of the whole ordinary pool nets more than 0.01% of the
+/// vault, at zero swap fee. Values at the honest post-report prices.
+#[test]
+fn a_push_before_the_report_does_not_pay_for_a_rescue() {
+    let fee = LeverageCollateralFee::default();
+    let (mut opened, mut worst_lag_ppm, mut best_holder_bps, mut best_lp_bps) = (0, 0_i128, i128::MIN, i128::MIN);
+    for (amplification, lambda) in [(1_u64, 5_000_u16), (1, 9_000), (10, 9_990)] {
+        for vault_atoms in [200_000_000_000_u64, 900_000_000_000] {
+            for target in [MarketAsset::Base, MarketAsset::Quote] {
+                for move_ppm in [-60_000_i128, -40_000, -25_000, -15_000, 15_000, 25_000, 40_000, 60_000] {
+                    for push_ppm in [9_000_i128, 9_900] {
+                        let mut start = if target == MarketAsset::Base {
+                            frozen_shaped(amplification, lambda, vault_atoms, 500)
+                        } else {
+                            frozen_quote_shaped(amplification, lambda, vault_atoms, 500)
+                        };
+                        let feed = GuidedFeed::install(&mut start);
+                        start.config.swap_fee_bps = 0;
+                        let slot = 2;
+                        let report = (GuidedFeed::price(&start) as i128 * (1_000_000 + move_ppm) / 1_000_000) as u128;
+                        let mut honest = start.clone();
+                        let mut honest_feed = feed;
+                        honest_feed.bind(&mut honest, report, slot);
+                        honest.accrue_interest_to_slot(slot).unwrap();
+                        honest.advance_amm_clock(slot).unwrap();
+                        let honest_mark = base_spot(&honest) as i128;
+                        let prices = current_hlp_curve_prices(&honest).unwrap();
+                        let vault = signed(honest.normalize_amount(u128::from(vault_atoms), 6).unwrap()).unwrap();
+                        let lagging = start.risk.base_price_ema_e18 as i128;
+                        let to = if move_ppm < 0 {
+                            lagging * (1_000_000 + push_ppm) / 1_000_000
+                        } else {
+                            lagging * 1_000_000 / (1_000_000 + push_ppm)
+                        } as u128;
+                        let mut m = start.clone();
+                        let (input, amount) = trade_to_base_mark(&m, to, slot);
+                        let Some(out) = try_rescue_trade(&mut m, input, amount, slot) else {
+                            continue;
+                        };
+                        let mut pushed_feed = feed;
+                        pushed_feed.bind(&mut m, report, slot);
+                        if !partial_rescue_quoted(&m, target, slot) {
+                            continue;
+                        }
+                        m.accrue_interest_to_slot(slot).unwrap();
+                        m.advance_amm_clock(slot).unwrap();
+                        let nav = |x: &Market| signed(engine::hlp_share_nav_nad_with_prices(x, target, prices).unwrap()).unwrap();
+                        let before = nav(&honest);
+                        let quote = m.quote_hlp_flash_recovery(target, fee, fee).unwrap();
+                        m.begin_hlp_flash_recovery(quote).unwrap();
+                        if m.settle_hlp_flash_recovery(quote, slot).is_err() {
+                            continue;
+                        }
+                        let Some(back) = try_rescue_trade(&mut m, input.opposite(), out, slot) else {
+                            continue;
+                        };
+                        let value = |asset: MarketAsset, atoms: u64| {
+                            signed(engine::asset_value_in_target_nad_with_prices(&m, prices, asset, atoms, target).unwrap()).unwrap()
+                        };
+                        // Positive: ordinary LPs gain from the vault.
+                        let transfer = -(nav(&m) - before + value(target, quote.collateral_credit)
+                            - value(target.opposite(), quote.reserve_credit));
+                        let push = value(input, back.abs_diff(amount)) * if back >= amount { 1 } else { -1 };
+                        opened += 1;
+                        worst_lag_ppm = worst_lag_ppm.max((lagging - honest_mark).abs() * 1_000_000 / honest_mark);
+                        best_holder_bps = best_holder_bps.max((push - transfer) * 10_000 / vault);
+                        best_lp_bps = best_lp_bps.max((push + transfer) * 10_000 / vault);
+                    }
+                }
+            }
+        }
+    }
+    println!("push before the report: {opened} rescues, admitted lag up to {worst_lag_ppm} ppm, best net: holder {best_holder_bps} bps, ordinary LPs {best_lp_bps} bps of the vault");
+    assert!(opened >= 20, "too few rescues: {opened}");
+    assert!(best_holder_bps <= 1 && best_lp_bps <= 1, "holder {best_holder_bps} bps, LPs {best_lp_bps} bps");
+}
+
+/// Breaker OEB-02: borrowing under the previous report after the price moved
+/// (any report no older than the last bound one, within `max_age`) is an
+/// oracle-policy matter, out of scope here. A push before the new report adds
+/// nothing to it: the capacity is never above the stale-report borrow's,
+/// since the push's own observation and start cap hold the directional EMA at
+/// most at the old report's mark, and it never pays (debt over the collateral's
+/// value at the new report, after the push's round trip).
+#[test]
+fn a_push_before_the_report_never_beats_a_stale_report_borrow() {
+    let fee = LeverageCollateralFee::default();
+    let (mut rows, mut stale_pays) = (0, 0);
+    for (amplification, lambda) in [(1_u64, 9_000_u16), (10, 5_000), (10, 9_990)] {
+        for fee_bps in [0_u16, 30] {
+            for move_ppm in [-300_000_i128, -100_000, 100_000, 300_000] {
+                let collateral = if move_ppm < 0 { MarketAsset::Base } else { MarketAsset::Quote };
+                for collateral_atoms in [50_000_000_000_u64, 300_000_000_000] {
+                    let mut start = shaped_rescue_market(amplification, lambda, 20_000_000_000, 0);
+                    let feed = GuidedFeed::install(&mut start);
+                    start.config.swap_fee_bps = fee_bps;
+                    let slot = 2;
+                    let report = (GuidedFeed::price(&start) as i128 * (1_000_000 + move_ppm) / 1_000_000) as u128;
+                    let capacity = |m: &Market| {
+                        m.borrow_capacity_quote(collateral, collateral_atoms, fee, None, slot)
+                            .unwrap()
+                            .max_debt_by_health
+                    };
+                    // The collateral's value in debt atoms at the new report.
+                    let value = match collateral {
+                        MarketAsset::Base => collateral_atoms as u128 * report / PRICE_SCALE,
+                        MarketAsset::Quote => collateral_atoms as u128 * PRICE_SCALE / report,
+                    } as i128;
+                    let mut stale = start.clone();
+                    stale.update_at_slot(slot).unwrap();
+                    let stale_capacity = capacity(&stale);
+                    stale_pays += usize::from(stale_capacity as i128 > value);
+                    for push_ppm in [10_000_i128, 50_000, 200_000] {
+                        let mut m = start.clone();
+                        let rest = base_spot(&m) as i128;
+                        let to = match collateral {
+                            MarketAsset::Base => rest * (1_000_000 + push_ppm) / 1_000_000,
+                            MarketAsset::Quote => rest * 1_000_000 / (1_000_000 + push_ppm),
+                        } as u128;
+                        let (input, amount) = trade_to_base_mark(&m, to, slot);
+                        let Some(out) = try_rescue_trade(&mut m, input, amount, slot) else {
+                            continue;
+                        };
+                        let mut pushed_feed = feed;
+                        pushed_feed.bind(&mut m, report, slot);
+                        m.update_at_slot(slot).unwrap();
+                        let pushed_capacity = capacity(&m);
+                        let Some(back) = try_rescue_trade(&mut m, input.opposite(), out, slot) else {
+                            continue;
+                        };
+                        assert_eq!(input, collateral.opposite());
+                        assert!(
+                            pushed_capacity <= stale_capacity,
+                            "amp {amplification} lambda {lambda} fee {fee_bps} report {move_ppm} collateral {collateral_atoms} push {push_ppm}: {pushed_capacity} > stale {stale_capacity}"
+                        );
+                        let net = pushed_capacity as i128 - value - (amount as i128 - back as i128);
+                        assert!(
+                            net <= 0,
+                            "amp {amplification} lambda {lambda} fee {fee_bps} report {move_ppm} collateral {collateral_atoms} push {push_ppm}: net {net}"
+                        );
+                        rows += 1;
+                    }
+                }
+            }
+        }
+    }
+    println!("push before the report, borrow: {rows} rows; the stale-report borrow alone pays in {stale_pays} setups (oracle policy)");
+    assert!(rows >= 100, "too few rows: {rows}");
+}
+
+/// Distance of `a` from `b` in parts per billion of `b`.
+fn ppb(a: u128, b: u128) -> u128 {
+    a.abs_diff(b) * 1_000_000_000 / b.max(1)
+}
+
+/// Breaker OEB (PoC oeb_01): the start a trade caps at is the live mark after
+/// the trade's own preparation (accrual, ramp, recenter, funding, a report
+/// bound before it), so the cap records only a mark the market held, never a
+/// lower one; and the trade records it. Native and guided curves, frozen or
+/// not, reports of +-15%, right away or ten EMA half-lives after the last
+/// observation, small and 8%-of-pool trades either way.
+#[test]
+fn a_trade_starts_at_the_live_mark_and_records_it() {
+    use crate::transitions::{amm::SwapRequest, liquidity::SwapCashPolicy, LeverageSwapFeeCredit};
+    let half_life = 600_000 / crate::constants::TARGET_MS_PER_SLOT;
+    let mut checked = 0;
+    for (amplification, lambda) in [(10_u64, 0_u16), (1, 9_000), (10, 9_990)] {
+        for frozen in [false, true] {
+            for move_ppm in [0_i128, -150_000, 150_000] {
+                if lambda == 0 && move_ppm != 0 {
+                    continue;
+                }
+                for idle in [0_u64, 10] {
+                    let mut m = if frozen {
+                        frozen_shaped(amplification, lambda, 200_000_000_000, 500)
+                    } else {
+                        shaped_rescue_market(amplification, lambda, 200_000_000_000, 500)
+                    };
+                    let slot = 2 + idle * half_life;
+                    if lambda > 0 {
+                        let mut feed = GuidedFeed::install(&mut m);
+                        let price = GuidedFeed::price(&m);
+                        feed.bind(&mut m, (price as i128 * (1_000_000 + move_ppm) / 1_000_000) as u128, slot);
+                    }
+                    for (input, amount) in [
+                        (MarketAsset::Base, 1_000_000_u64),
+                        (MarketAsset::Base, 80_000_000_000),
+                        (MarketAsset::Quote, 1_000_000),
+                        (MarketAsset::Quote, 80_000_000_000),
+                    ] {
+                        let mut c = m.clone();
+                        let request = SwapRequest {
+                            current_slot: slot,
+                            current_unix_timestamp: 0,
+                            asset_in: input,
+                            reserve_credit: amount,
+                            protocol_fee_bps: 0,
+                        };
+                        let Ok(mut prepared) = request.prepare(&mut c) else {
+                            continue;
+                        };
+                        let start = prepared.quote.start_price_e18;
+                        let live = base_spot(&c);
+                        assert!(
+                            ppb(start, live) <= 1,
+                            "amp {amplification} lambda {lambda} frozen {frozen} report {move_ppm} idle {idle} {input:?} {amount}: start {start} live {live}"
+                        );
+                        let credit = LeverageSwapFeeCredit::from_total_actual_credit(
+                            &prepared.leverage_quote(),
+                            prepared.quote.fee.claimable_fee_debit,
+                        )
+                        .unwrap();
+                        if prepared
+                            .apply(&mut c, SwapCashPolicy::Spot, credit, slot, 0, ProtocolAuctionSplit::default(), None)
+                            .is_err()
+                        {
+                            continue;
+                        }
+                        // The asset whose price the trade raised keeps its start.
+                        let r = c.risk;
+                        let recorded = if input == MarketAsset::Quote {
+                            (r.directional_base_price_ema_e18, r.directional_base_price_ema_remainder_nad) <= (start, 0)
+                        } else {
+                            let quote = Price::invert(start, Rounding::Down).unwrap();
+                            (r.directional_quote_price_ema_e18, r.directional_quote_price_ema_remainder_nad) <= (quote, 0)
+                        };
+                        assert!(
+                            recorded,
+                            "amp {amplification} lambda {lambda} frozen {frozen} report {move_ppm} idle {idle} {input:?} {amount}: start not recorded"
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+    }
+    println!("trade starts checked and recorded: {checked}");
+    assert!(checked >= 80, "too few trades: {checked}");
+}
+
+/// Breaker OEB (PoC oeb_02): on a guided curve, a report followed by a push
+/// back (all of the report's move, or 1.5 times it) leaves every price EMA,
+/// symmetric and directional, both assets, where an honest observation at the
+/// report followed by the same push leaves it: right after, and after the
+/// EMAs integrate one slot, a tenth, one and five half-lives more. Right away
+/// or ten half-lives after the last observation; directional half-life 10 or
+/// 1 minute.
+#[test]
+fn a_push_back_leaves_the_emas_as_an_honest_observation_would() {
+    let half_life = 600_000 / crate::constants::TARGET_MS_PER_SLOT;
+    let same = |a: &Risk, b: &Risk| {
+        [
+            (a.base_price_ema_e18, b.base_price_ema_e18),
+            (a.quote_price_ema_e18, b.quote_price_ema_e18),
+            (a.directional_base_price_ema_e18, b.directional_base_price_ema_e18),
+            (a.directional_quote_price_ema_e18, b.directional_quote_price_ema_e18),
+        ]
+        .iter()
+        .all(|&(x, y)| ppb(x, y) <= 1)
+    };
+    let mut rows = 0;
+    for (amplification, lambda) in [(1_u64, 9_000_u16), (10, 9_990)] {
+        for target in [MarketAsset::Base, MarketAsset::Quote] {
+            for move_ppm in [-200_000_i128, -10_000, 50_000] {
+                for idle in [0_u64, 10] {
+                    for (directional_ms, share_pct) in [(600_000_u64, 100_i128), (60_000, 150)] {
+                        let mut start = if target == MarketAsset::Base {
+                            frozen_shaped(amplification, lambda, 200_000_000_000, 500)
+                        } else {
+                            frozen_quote_shaped(amplification, lambda, 200_000_000_000, 500)
+                        };
+                        let mut feed = GuidedFeed::install(&mut start);
+                        start.config.ema_half_life_ms = 600_000;
+                        start.config.directional_ema_half_life_ms = directional_ms;
+                        let slot = 2 + idle * half_life;
+                        let report = (GuidedFeed::price(&start) as i128 * (1_000_000 + move_ppm) / 1_000_000) as u128;
+                        let mut attack = start.clone();
+                        feed.bind(&mut attack, report, slot);
+                        let moved = base_spot(&attack) as i128;
+                        let rest = base_spot(&start) as i128;
+                        let back = (moved + (rest - moved) * share_pct / 100) as u128;
+                        let (input, amount) = trade_to_base_mark(&attack, back, slot);
+                        let mut honest = attack.clone();
+                        honest.update_at_slot(slot).unwrap();
+                        if try_rescue_trade(&mut attack, input, amount, slot).is_none()
+                            || try_rescue_trade(&mut honest, input, amount, slot).is_none()
+                            // The honest update may freeze a vault the attack's
+                            // swap does not; that changes the trade, not the cap.
+                            || attack.amm.frozen_hlp_mask != honest.amm.frozen_hlp_mask
+                        {
+                            continue;
+                        }
+                        let row = format!("amp {amplification} lambda {lambda} {target:?} report {move_ppm} idle {idle} directional {directional_ms} push {share_pct}%");
+                        assert!(same(&attack.risk, &honest.risk), "{row}: EMAs differ");
+                        for later in [1_u64, half_life / 10, half_life, 5 * half_life] {
+                            let (a, h) = (
+                                attack.current_risk_at_slot(slot + later).unwrap(),
+                                honest.current_risk_at_slot(slot + later).unwrap(),
+                            );
+                            assert!(same(&a, &h), "{row}: EMAs differ {later} slots later");
+                        }
+                        rows += 1;
+                    }
+                }
+            }
+        }
+    }
+    println!("push backs matching an honest observation: {rows}");
+    assert!(rows >= 30, "too few rows: {rows}");
 }

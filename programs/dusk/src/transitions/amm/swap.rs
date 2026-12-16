@@ -369,8 +369,10 @@ impl PreparedSwap {
             }
         };
         require!(final_spot.base_e18 > 0, ErrorCode::InvalidSettlementPrice);
+        let trade_start_price_e18 =
+            inventory.map_or(quote.start_price_e18, |reference| reference.actual_start_price_e18);
         market.finalize_amm_trade_after_inventory_checkpoint(
-            inventory.map_or(quote.start_price_e18, |reference| reference.actual_start_price_e18),
+            trade_start_price_e18,
             final_spot.base_e18,
             current_slot,
         )?;
@@ -381,6 +383,11 @@ impl PreparedSwap {
             .checked_add(market.amm.concentrated_curve_cache.concentrated_liquidity)
             .ok_or(ErrorCode::MarketMathOverflow)?;
         market.observe_risk_from_concentrated_curve(final_spot, depth, current_slot)?;
+        // The observation caps the directional EMAs at the final mark; the
+        // market also held the trade start (Nemesis P160E-01).
+        market
+            .risk
+            .cap_at_trade_start(trade_start_price_e18, final_spot.base_e18)?;
         // Swaps preserve the lazy risk-refresh revision. A fixed-debt close
         // also completes the lending refresh, as its previous adapter did.
         if liquidation.is_some() {
