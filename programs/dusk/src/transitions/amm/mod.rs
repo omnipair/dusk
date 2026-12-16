@@ -332,6 +332,29 @@ impl Market {
         Ok(())
     }
 
+    /// The base mark a non-trade operation starts from, zero when the market
+    /// has none (no curve, a wiped one, or no usable report).
+    pub(crate) fn operation_start_mark_e18(&self) -> Result<u128> {
+        if !self.amm.initialized || self.curve_wiped() || self.oracle_price_unavailable() {
+            return Ok(0);
+        }
+        Ok(self
+            .current_concentrated_spot_prices_e18()?
+            .map_or(0, |spot| spot.base_e18))
+    }
+
+    /// After a non-trade operation that moved the mark has observed its end
+    /// (cached as the spot), cap the directional EMAs at the mark it started
+    /// from, as a trade does: a report bound before it and never observed
+    /// must not be hidden behind the move (Nemesis P160F-01).
+    pub(crate) fn cap_risk_at_operation_start(&mut self, start_base_e18: u128) -> Result<()> {
+        if !self.amm.initialized || self.curve_wiped() || self.oracle_price_unavailable() {
+            return Ok(());
+        }
+        let end_base_e18 = self.risk.cached_spot_base_price_e18;
+        self.risk.cap_at_trade_start(start_base_e18, end_base_e18)
+    }
+
     /// Reuse a current risk price only when repayment leaves both the executable
     /// reserves and refreshed curve geometry unchanged. Always checkpoint depth
     /// and the protected floor, including changes from accrued hLP funding.

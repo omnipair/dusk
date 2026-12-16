@@ -437,7 +437,8 @@ remove its spot dependence; an independent review before implementation
 (BR), the proof while building, and three targeted audits of the redesign
 (P160C, P160D, P160E) found ten more problems, fixed before merge. An
 independent review of the P160E fix (OEB) added hardening and docs, and left
-three items accepted or out of scope. The other findings follow the user's decisions.
+three items accepted or out of scope. A merge-gate re-audit (P160F) found one
+more Low, fixed, and one doc figure, corrected. The other findings follow the user's decisions.
 
 | ID | Severity | Finding | Status |
 | --- | --- | --- | --- |
@@ -463,6 +464,8 @@ three items accepted or out of scope. The other findings follow the user's decis
 | OEB-01 | Low | Review of the P160E fix: a push before a report, against its coming move and observed under the old report, lets the band admit more than 1% of lag against the post-report mark: up to 1.9% at lambda 0.5, 1.4% at 0.9 and 6.4% at 0.999, where the adjustment clamp keeps the report from moving the pushed mark. Present before the fix. | Accepted (AGENTS.md): the push costs more than the rescue moves, best +0.01% of the vault at zero fee. A test bounds it. |
 | OEB-02 | Info | A borrower may bind any report no older than the last bound one within `max_age`, so borrowing under the old report after a 20-30% fall can leave debt above the collateral's value at the new report. A push before the report never raised capacity above that stale-report borrow and never paid. | Out of scope, oracle policy. A test checks that the push adds nothing. |
 | OEB-05 | Info | A ramp step or a recenter between the oracle bind and a trade is not itself recorded at the bound mark; the trade caps at the mark after it. | Accepted: the caller cannot undo either move, the recorded mark is the executable one, and a recenter moves the mark further in the report's direction. |
+| P160F-01 | Low | Merge-gate re-audit: the trade-start cap covered trades only. A terminal hLP flash close (begin binds the report without observing it; settle absorbs the loss and rebases the curve, and observes only its end) and a flash-liquidation settle that binds a new report and books a pool loss moved the mark without recording their start, so a report bound before them stayed hidden behind their own move: +8.4% on a flat curve guided at lambda 0.5, +1.6% at 0.9, +0.2% on a 10x curve for the close. On a guided curve with a terminal vault waiting, the quote-vault band opened where the honest order refused (2 of 18 rows), and borrow capacity rose 14.3% in 4 of 18 rows (still under the collateral's value). | Fixed: the terminal flash close and the loss-bearing flash-liquidation settle also cap at their start mark, after their end observation. Every other operation observes the bound report before it moves the mark (`update`, leverage's observation after prepare), moves it only through a capped trade, or leaves it where it is (partial flash settle, proportional LP and junior-seed moves). |
+| P160F-02 | Info | AGENTS.md overstated how long a lower but valid report closes rescues by about one half-life. | Fixed: about 0, 1 and 2.3 directional half-lives after a 1%, 2% and 5% low report. |
 
 ## Validation
 

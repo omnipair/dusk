@@ -704,9 +704,6 @@ acceptedOneUseHelpers.get("programs/dusk/src/transitions/amm/mod.rs").add("finis
 // A native valuation's 696-byte quote needs its own SBF frame. On the swap
 // evaluation frame it overlapped the stack-argument slots of that frame's calls.
 acceptedOneUseHelpers.get("programs/dusk/src/transitions/amm/mod.rs").add("native_valuation_amount_out_nad");
-// The trade-start cap on the directional EMAs runs in its own SBF frame,
-// off `PreparedSwap::apply`, the swap's largest frame (Nemesis P160E-01).
-acceptedOneUseHelpers.get("programs/dusk/src/transitions/amm/mod.rs").add("cap_at_trade_start");
 acceptedOneUseHelpers.set("programs/dusk/src/transitions/amm/oracle.rs", new Set(["quote_oracle_integrated"]));
 // Authenticate the immutable oracle policy before the atomic operator update.
 acceptedOneUseHelpers.get("programs/dusk/src/transitions/market_config.rs").add("execute_parameter_updates_authenticated");

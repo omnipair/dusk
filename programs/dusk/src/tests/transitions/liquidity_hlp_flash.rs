@@ -2679,3 +2679,99 @@ fn a_push_back_leaves_the_emas_as_an_honest_observation_would() {
     println!("push backs matching an honest observation: {rows}");
     assert!(rows >= 30, "too few rows: {rows}");
 }
+
+/// Nemesis P160F-01: a terminal hLP flash close moves the mark (loss
+/// absorption and curve rebase), and begin binds the report without observing
+/// it. The close records the mark it started from, so a report bound before it
+/// is not hidden behind the close's lift (+8.4% on a flat curve guided at
+/// lambda 0.5, +1.6% at 0.9, +0.2% on a 10x curve): after the close and a
+/// borrow's bind and update, the directional base EMA is where an honest
+/// update before the close leaves it, the report's mark. The auditor's PoC.
+#[test]
+fn a_terminal_flash_close_records_the_mark_it_started_from() {
+    let fee = LeverageCollateralFee::default();
+    for (amplification, lambda) in [(1_u64, 5_000_u16), (1, 9_000), (10, 9_000)] {
+        for report_ppm in [-10_000_i128, -20_000, -50_000] {
+            let mut m = shaped_rescue_market(amplification, lambda, 200_000_000_000, 10_050);
+            let mut feed = GuidedFeed::install(&mut m);
+            m.freeze_negative_hlp_vaults().unwrap();
+            let report = (GuidedFeed::price(&m) as i128 * (1_000_000 + report_ppm) / 1_000_000) as u128;
+            feed.bind(&mut m, report, 2);
+            let close = |m: &mut Market| {
+                m.accrue_interest_to_slot(2).unwrap();
+                m.advance_amm_clock(2).unwrap();
+                let q = m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap();
+                assert!(q.full);
+                m.begin_hlp_flash_recovery(q).unwrap();
+                m.settle_terminal_hlp_flash(q, u64::MAX, 2).unwrap();
+            };
+            let mut attack = m.clone();
+            close(&mut attack);
+            let mut honest = m.clone();
+            honest.update_at_slot(2).unwrap();
+            close(&mut honest);
+            assert!(base_spot(&attack) > base_spot(&m), "the close lifts the mark");
+            for x in [&mut attack, &mut honest] {
+                feed.clone().bind(x, report, 2);
+                x.update_at_slot(2).unwrap();
+            }
+            let dir = |x: &Market| (x.risk.directional_base_price_ema_e18, x.risk.directional_base_price_ema_remainder_nad);
+            assert_eq!(dir(&attack), dir(&honest), "amp {amplification} lambda {lambda} report {report_ppm}");
+            assert_eq!(dir(&attack), (base_spot(&m), 0));
+        }
+    }
+}
+
+/// Nemesis P160F-01: a flash-liquidation settle may bind a report its begin
+/// did not observe, and a pool loss moves the mark (here a base write-off
+/// lifts the base price). The settle records the mark it started from: after
+/// it, and a borrow's bind and update, the directional base EMA is where an
+/// honest update before the settle leaves it.
+#[test]
+fn a_loss_bearing_flash_liquidation_settle_records_the_mark_it_started_from() {
+    use crate::transitions::{flash_liquidation::LiquidationPositionRef, flash_settlement::LiquidationPositionMut};
+    for (amplification, lambda) in [(1_u64, 5_000_u16), (1, 9_000), (10, 9_990)] {
+        for report_ppm in [-10_000_i128, -50_000] {
+            let mut m = shaped_rescue_market(amplification, lambda, 20_000_000_000, 0);
+            let mut feed = GuidedFeed::install(&mut m);
+            // A base borrow of 20k against 5k quote collateral, insolvent.
+            let debt = 20_000_000_000_u64;
+            let mut position = crate::state::BorrowPosition::default();
+            position.fixed_base_shares = u128::from(debt);
+            position.fixed_base_principal = debt;
+            position.quote_collateral = 5_000_000_000;
+            position.base_liquidation_cf_bps = 9_000;
+            position.quote_liquidation_cf_bps = 9_000;
+            m.debt.fixed_base_shares += u128::from(debt);
+            m.debt.fixed_base_principal += debt;
+            m.base_side.reserves.cash_reserve -= debt;
+            // Begin observes at the old report; settle binds a new one.
+            m.update_at_slot(2).unwrap();
+            let report = (GuidedFeed::price(&m) as i128 * (1_000_000 + report_ppm) / 1_000_000) as u128;
+            feed.bind(&mut m, report, 2);
+            let start = base_spot(&m);
+            let settle = |x: &mut Market| {
+                let mut p = position.clone();
+                let allocation =
+                    x.liquidation_debt_allocation(&LiquidationPositionRef::Borrow(&p), MarketAsset::Base, u128::from(debt)).unwrap();
+                let (loss, _) = x
+                    .settle_flash_recovery(&mut LiquidationPositionMut::Borrow(&mut p), MarketAsset::Base, allocation, 5_000_000_000, 5_000_000_000, true, 2)
+                    .unwrap();
+                assert!(loss.principal_written_off > 0, "a pool loss");
+            };
+            let mut attack = m.clone();
+            settle(&mut attack);
+            let mut honest = m.clone();
+            honest.update_at_slot(2).unwrap();
+            settle(&mut honest);
+            assert!(base_spot(&attack) > start, "the loss lifts the base mark");
+            for x in [&mut attack, &mut honest] {
+                feed.clone().bind(x, report, 2);
+                x.update_at_slot(2).unwrap();
+            }
+            let dir = |x: &Market| (x.risk.directional_base_price_ema_e18, x.risk.directional_base_price_ema_remainder_nad);
+            assert_eq!(dir(&attack), dir(&honest), "amp {amplification} lambda {lambda} report {report_ppm}");
+            assert_eq!(dir(&attack), (start, 0));
+        }
+    }
+}
