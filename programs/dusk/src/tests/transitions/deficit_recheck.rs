@@ -289,7 +289,8 @@ fn wind_down_never_raises_a_deficit() {
     let supply = market.base_hlp_vault.hlp_supply;
     let plan = market.prepare_terminal_hlp_waterfall(MarketAsset::Base, 2, 0, 0).unwrap();
     plan.consume(&mut market, u64::MAX).unwrap();
-    market.finalize_amm_socialized_loss_and_observe_risk(2, Default::default()).unwrap();
+    let point = market.pricing_point_before_loss().unwrap();
+    market.finalize_amm_socialized_loss_and_observe_risk(2, point).unwrap();
     assert_eq!(deficits(&market), before);
     market.assert_market_invariants().unwrap();
     market.withdraw_single_sided(MarketAsset::Base, supply).unwrap();
@@ -354,7 +355,8 @@ fn native_wind_down_returns_only_the_live_share_of_remaining_principal() {
     for market in [&mut control, &mut burned] {
         let plan = market.prepare_terminal_hlp_waterfall(target, 2, 0, 0).unwrap();
         plan.consume(market, u64::MAX).unwrap();
-        market.finalize_amm_socialized_loss_and_observe_risk(2, Default::default()).unwrap();
+        let point = market.pricing_point_before_loss().unwrap();
+        market.finalize_amm_socialized_loss_and_observe_risk(2, point).unwrap();
         market.assert_market_invariants().unwrap();
     }
     let mut total_credit = 0;
@@ -395,7 +397,8 @@ fn native_wind_down_in_a_wiped_market_needs_no_oracle_observation() {
     let supply = market.base_hlp_vault.hlp_supply;
     let plan = market.prepare_terminal_hlp_waterfall(target, 3, 100, 0).unwrap();
     plan.consume(&mut market, u64::MAX).unwrap();
-    market.finalize_amm_socialized_loss_and_observe_risk(3, Default::default()).unwrap();
+    let point = market.pricing_point_before_loss().unwrap();
+    market.finalize_amm_socialized_loss_and_observe_risk(3, point).unwrap();
     market.assert_market_invariants().unwrap();
     assert!(market.hlp_terminally_closed(target));
     market.withdraw_single_sided(target, supply).unwrap();

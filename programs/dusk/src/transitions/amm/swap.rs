@@ -187,19 +187,23 @@ impl PreparedSwap {
         let prepared_transition = self.concentrated_transition.take().ok_or(ErrorCode::BrokenInvariant)?;
         self.inventory_settlement = None;
         let prepared_cache = self.post_fee_curve_cache.take();
-        // An inventory settlement rebuilds the curve as a loss. Its final
-        // checkpoint rescales the unpriced funding remainder from this
-        // snapshot, taken before the EMA trade: by the trade and any
-        // write-off together. A write-off in the lifecycle below was already
-        // rescaled once by `apply_leverage_socialized_loss` (from just before
-        // the loss), so it shrinks the remainder twice and the trade once.
-        // That is kept on purpose: a single pass over the whole settlement
-        // moves spot further, and measured post-liquidation arbitrage was up
-        // to about 11x larger (audit FEE3-02).
-        let inventory_before = inventory
-            .is_some()
-            .then(|| market.ordinary_inventory_point_nad())
-            .transpose()?;
+        // No write-off moves the price. An EMA inventory settlement keeps the
+        // priced point from before the whole settlement: its reference trade
+        // and write-off change inventory, not the price. A liquidation sold
+        // through the curve keeps its trade's own endpoint, so only the trade
+        // moves the price and the write-off after it does not.
+        let pricing_before = if inventory.is_some() {
+            Some(market.pricing_point_before_loss()?)
+        } else if matches!(
+            cash_policy,
+            SwapCashPolicy::Liquidate { .. } | SwapCashPolicy::SettleLiquidation { full: true, .. }
+        ) {
+            Some(super::PricingPoint(
+                prepared_transition.final_ordinary_point_nad(market)?,
+            ))
+        } else {
+            None
+        };
         let fee_asset = MarketAsset::try_from_code(quote.fee.fee_asset)?;
         let lifecycle = if cash_policy == SwapCashPolicy::Spot || lending.is_some() {
             let (side_in, side_out) = market.swap_sides_mut(quote.asset_in);
@@ -257,7 +261,7 @@ impl PreparedSwap {
             debt_asset,
             lifecycle.removed_unrealized_interest,
         )?;
-        let rebase = market.apply_leverage_socialized_loss(debt_asset, lifecycle, current_slot)?;
+        let rebase = market.apply_leverage_socialized_loss(debt_asset, lifecycle, current_slot, pricing_before)?;
         let socialized_loss = lifecycle.socialized_principal_loss > 0 || lifecycle.interest_written_off > 0;
         if socialized_loss {
             rebase_hlp_tracking_for_socialized_loss(&mut self.base_pre_rebalance, 0, rebase.base_nav_delta_nad)?;
@@ -307,15 +311,15 @@ impl PreparedSwap {
             }
         }
         market.amm.bucket_price_anchor = false;
+        let endpoint_rekept =
+            socialized_loss && inventory.is_none() && keep_trade_endpoint_after_rebuild(market, pricing_before)?;
         if inventory.is_some() {
             require!(prepared_cache.is_none(), ErrorCode::BrokenInvariant);
             // Reference pricing can change real invariant depth even without
             // a recorded write-off. Consume protection on loss; an apparent
             // gain cannot manufacture a spendable recenter buffer.
-            market.checkpoint_amm_socialized_loss_raw(
-                current_slot,
-                inventory_before.ok_or(ErrorCode::BrokenInvariant)?,
-            )?;
+            market
+                .checkpoint_amm_socialized_loss_raw(current_slot, pricing_before.ok_or(ErrorCode::BrokenInvariant)?)?;
         } else if prepared_cache.is_some() {
             let cache = if reserves_moved {
                 None
@@ -325,7 +329,7 @@ impl PreparedSwap {
             market.checkpoint_amm_neutral_inventory_raw(current_slot, cache)?;
         } else {
             require_eq!(quote.fee.compounded_fee_debit, 0, ErrorCode::BrokenInvariant);
-            if rebuild_for_funding || bucket_overflow > 0 {
+            if rebuild_for_funding || bucket_overflow > 0 || endpoint_rekept {
                 market.checkpoint_amm_neutral_inventory_raw(current_slot, None)?;
             }
         }
@@ -339,7 +343,7 @@ impl PreparedSwap {
         // Observe the complete operation once, including that final change.
         let before_liquidation = lending
             .is_some()
-            .then(|| market.ordinary_inventory_point_nad())
+            .then(|| market.pricing_point_before_loss())
             .transpose()?;
         let liquidation = lending
             .map(|settlement| settlement.apply(market, quote.amount_out))
@@ -544,6 +548,27 @@ impl SwapRequest {
             concentrated_transition: Some(Box::new(transition)),
         }))
     }
+}
+
+/// A liquidation sold through the curve keeps its trade's endpoint, which
+/// already holds the compounded LP fee. The hLP rebuild after its write-off
+/// credits that fee and prices the end with it again; keeping the endpoint
+/// once more prices the fee once, so the close lands where the same sale as a
+/// plain swap lands (Nemesis P162-02). The EMA inventory settlement re-keeps
+/// its point in its loss checkpoint instead. Returns whether the priced point
+/// moved, so a curve cache built at the old point is rebuilt. Kept out of
+/// `apply`'s frame.
+#[inline(never)]
+fn keep_trade_endpoint_after_rebuild(market: &mut Market, endpoint: Option<super::PricingPoint>) -> Result<bool> {
+    let offsets = |m: &Market| {
+        (
+            m.amm.hlp_funding_base_pricing_offset_nad,
+            m.amm.hlp_funding_quote_pricing_offset_nad,
+        )
+    };
+    let before = offsets(market);
+    market.keep_pricing_point_after_loss(endpoint.ok_or(ErrorCode::BrokenInvariant)?)?;
+    Ok(offsets(market) != before)
 }
 
 /// Output-asset cash a debt-clearing swap removes, and its public interest

@@ -102,6 +102,7 @@ impl Market {
             let collateral_sold = position.collateral_amount;
             self.ensure_amm_initialized(current_slot)?;
 
+            let pricing_point = self.pricing_point_before_loss()?;
             let lifecycle = self.apply_leverage_lifecycle_transition(
                 SwapCashPolicy::Liquidate {
                     debt_asset,
@@ -113,12 +114,11 @@ impl Market {
                 0,
                 0,
             )?;
-            self.apply_leverage_socialized_loss(debt_asset, lifecycle, current_slot)?;
+            self.apply_leverage_socialized_loss(debt_asset, lifecycle, current_slot, Some(pricing_point))?;
             let transition = prepare_concentrated_hlp_transition_at_current_state(self)?;
             let (base_hlp_rebalance, quote_hlp_rebalance) =
                 transition.consume(self, crate::transitions::ProtocolCash::Required)?;
-            let inventory = self.ordinary_inventory_point_nad()?;
-            self.finalize_amm_socialized_loss_and_observe_risk(current_slot, inventory)?;
+            self.finalize_amm_socialized_loss_and_observe_risk(current_slot, pricing_point)?;
             self.assert_market_invariants()?;
 
             position.debt_shares = lifecycle.position_debt_shares;
