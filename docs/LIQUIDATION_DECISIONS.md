@@ -33,7 +33,29 @@ pricing, eligibility, reward, clock and composability proposals in the earlier
 handoff, flash contract and calibration documents. The implementation checkpoint below distinguishes current code and tests from
 historical calibration evidence.
 
+## Losses never move the price, 2026-12-16
+
+The user replaced the 2026-10-17 inventory/arbitrage acceptance below with one
+rule: no write-off, close or rescue moves the executable price or adds depth.
+Each loss path keeps one priced point, shrunk down its price ray only as far as
+the inventory left requires: the point before the whole settlement for an
+emergency write-off, the trade's own endpoint for a liquidation sold through
+the curve, and the point at entry for an external flash close, both hLP
+terminal closes and a frozen vault's partial rescue. Losses are still booked at
+EMA values, junior first; eligibility, settlement price and depth, rewards and
+the waterfall are unchanged, and no liquidation or write-off is gated. The
+write-off used to rebuild the curve through the post-loss inventory, and a
+drain, write-off and back-run took +1.6M to +1.9M of a 2M pool, as in the
+Omnipair v1 exploit. Inventory the curve no longer prices stays idle; whether
+to accept that or redeploy it at the EMA price over time is an open owner
+decision before production (Nemesis LKP-01). See `programs/dusk/README.md`,
+"Losses never move the price".
+
 ## Close #287652 with accepted inventory/arbitrage risk, 2026-10-17
+
+**Superseded 2026-12-16** by "Losses never move the price" above: the
+inventory/arbitrage risk this section accepted came from the write-off moving
+the price, which it no longer does.
 
 The user explicitly authorized closing #287652 and recording the remaining
 inventory/arbitrage risk as an accepted tradeoff like V1. EMA price and smoothed
@@ -857,7 +879,8 @@ pro rata; impact only sized the seizure.
   collateral - the protocol's share of the written-off interest` (saturating at
   zero); the protocol absorbs its own interest share (Nemesis R3-LEV-01). The rest of the write-off, the reference
   curve's impact, is matched by the collateral the pool takes in and stays a pro
-  rata reserve loss shared by every LP, as in v1.
+  rata reserve loss shared by every LP, as in v1. Unlike v1, the write-off no
+  longer moves the price (2026-12-16, "Losses never move the price" above).
 - The native hLP terminal close does not take this cap. It absorbs its whole
   socialized loss junior first, the reference sale's impact included, so junior
   can pay more than the EMA shortfall on that path; senior never pays before

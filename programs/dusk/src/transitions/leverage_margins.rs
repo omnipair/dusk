@@ -62,19 +62,40 @@ impl Market {
     /// (Nemesis R3-LEV-02). In-slot borrowing is added to the slot's starting
     /// principal, so it cannot cancel a repayment. Deposits are left to depth
     /// admission.
+    ///
+    /// The unpriced remainder (`hlp_funding_*_pricing_offset_nad`) comes off
+    /// too. A write-off, close or rescue keeps the price and leaves inventory
+    /// the curve does not price, mostly seized collateral sitting in cash. It
+    /// backs no depth, so the admitted depth does not stand behind it
+    /// (Nemesis LKP-02). The remainder is part of the curve reserve, which
+    /// counts lent principal, so outstanding loans are taken from it first and
+    /// only the rest of it comes off cash: with a remainder, the cash counted
+    /// is at most `curve_reserve - remainder`. With no remainder nothing changes.
     fn admitted_cash(&self, asset: MarketAsset, admitted_depth: u128, current_depth: u128) -> Result<u64> {
-        let unadmitted_reserve = mul_div_ceil_u128(
-            u128::from(self.curve_reserve(asset)?),
-            current_depth - admitted_depth,
-            current_depth,
-        )?;
+        let curve_reserve = self.curve_reserve(asset)?;
+        let unadmitted_reserve =
+            mul_div_ceil_u128(u128::from(curve_reserve), current_depth - admitted_depth, current_depth)?;
         let slot_principal = match asset {
             MarketAsset::Base => self.debt.slot_base_principal,
             MarketAsset::Quote => self.debt.slot_quote_principal,
         };
         let repaid_in_slot = slot_principal.saturating_sub(self.debt.principal(asset));
-        let cash = u128::from(self.side(asset).reserves.cash_reserve.saturating_sub(repaid_in_slot))
-            .saturating_sub(unadmitted_reserve);
+        let unpriced = self.denormalize_amount_ceil(
+            match asset {
+                MarketAsset::Base => self.amm.hlp_funding_base_pricing_offset_nad,
+                MarketAsset::Quote => self.amm.hlp_funding_quote_pricing_offset_nad,
+            }
+            .unsigned_abs(),
+            self.side(asset).asset_decimals,
+        )?;
+        let cash_reserve = self.side(asset).reserves.cash_reserve;
+        let unpriced_cash = unpriced.saturating_sub(curve_reserve.saturating_sub(cash_reserve));
+        let cash = u128::from(
+            cash_reserve
+                .saturating_sub(repaid_in_slot)
+                .saturating_sub(unpriced_cash),
+        )
+        .saturating_sub(unadmitted_reserve);
         u64::try_from(cash).map_err(|_| ErrorCode::MarketMathOverflow.into())
     }
 

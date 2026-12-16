@@ -171,7 +171,7 @@ impl Market {
         let current = self.liquidation_debt_allocation(&position.as_ref(), asset, allocation.shares)?;
         require!(current == allocation, ErrorCode::InvalidLiquidationSession);
         let before_curve = self.curve_reserves_nad()?;
-        let inventory_before = self.ordinary_inventory_point_nad()?;
+        let pricing_point = self.pricing_point_before_loss()?;
         let collateral_before = position.as_ref().collateral(asset);
         require!(
             collateral_debit > 0 && collateral_debit <= collateral_before,
@@ -242,7 +242,7 @@ impl Market {
                     .saturating_add(gaps_after[index].saturating_sub(gaps_before[index]))
                     .min(gaps_after[index]);
             }
-            self.finalize_amm_socialized_loss_and_observe_risk(slot, inventory_before)?;
+            self.finalize_amm_socialized_loss_and_observe_risk(slot, pricing_point)?;
         } else {
             self.finalize_debt_repayment(slot, before_curve)?;
         }

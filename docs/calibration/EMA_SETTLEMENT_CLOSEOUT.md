@@ -6,6 +6,21 @@ records risk acceptance only; program behavior and interfaces are unchanged.
 
 ## Disposition of #287652
 
+**Superseded 2026-12-16: losses never move the price.** The inventory/arbitrage
+acceptance below covered a write-off that rebuilt the curve through the
+post-loss inventory, so the price jumped by the loss's share of the debt side
+and could be traded around in the same transaction. That is the Omnipair v1
+drain: on a 1M-a-side pool a drain, a 600k write-off and a back-run netted the
+taker +1.6M to +1.9M. The user replaced the acceptance with one rule: no
+write-off, close or rescue moves the executable price or adds depth. A
+settlement now keeps the priced point from before it, shrunk only as far as
+the inventory left requires; the same drain nets the taker -258k to -424k, and
+an honest 600k write-off costs LPs 23.7k instead of 417k. The EMA price,
+smoothed depth, fees, eligibility and junior-first booking below are
+unchanged. Inventory the curve no longer prices stays idle, an open owner
+decision (Nemesis LKP-01). See `programs/dusk/README.md`, "Losses never move
+the price", and `docs/AUDIT_CLOSEOUT.md` (2026-12-16).
+
 **Closed: the original live-spot/depth settlement dependency is remediated;
 remaining inventory/arbitrage risk is explicitly accepted.** On 2026-10-17 the
 user authorized closure with this request: "okay so can we close #287652 now and

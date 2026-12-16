@@ -101,7 +101,6 @@ impl Market {
             }
         };
         if full {
-            let discount = discount_for(gap, opposite);
             require_gte!(
                 self.side(target).reserves.cash_reserve,
                 target_claim,
@@ -110,11 +109,28 @@ impl Market {
             let received = collateral_fee.unwind_credit(target_claim)?;
             let normalized = self.normalize_amount(u128::from(received), self.side(target).asset_decimals)?;
             let fair = Price::value_at(normalized, reference, Rounding::Down)?;
-            let discounted = mul_div_u128(
-                fair,
-                u128::from(BPS_DENOMINATOR - discount),
-                u128::from(BPS_DENOMINATOR),
-            )?;
+            // Nemesis N120R3-HLP-02: the discount is judged on the EMA-point
+            // claims, as the partial rescue is, and applies to no more
+            // collateral than the vault holds there, so a push before the
+            // quote cannot enlarge it. Release and payment stay on the live
+            // claims (Nemesis P160C-01). Whether the point exists does not
+            // depend on a push (C1); where it does not, the live claims keep
+            // the close open.
+            let (point_target, point_opposite) = match self.hlp_flash_claims_nad(target, &risk) {
+                Ok((point_target, point_borrowed)) => (
+                    point_target,
+                    self.denormalize_amount_floor(point_borrowed, self.side(borrowed).asset_decimals)?,
+                ),
+                Err(_) => (normalized, opposite),
+            };
+            let discount = discount_for(debt.saturating_sub(point_opposite), point_opposite);
+            let discounted = fair
+                .checked_sub(mul_div_ceil_u128(
+                    Price::value_at(point_target.min(normalized), reference, Rounding::Down)?,
+                    u128::from(discount),
+                    u128::from(BPS_DENOMINATOR),
+                )?)
+                .ok_or(ErrorCode::MarketMathOverflow)?;
             let credit = self.denormalize_amount_ceil(discounted, self.side(borrowed).asset_decimals)?;
             require!(credit > 0, ErrorCode::AmountZero);
             return Ok(HlpFlashQuote {

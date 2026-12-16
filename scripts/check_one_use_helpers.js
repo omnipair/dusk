@@ -459,15 +459,13 @@ const acceptedOneUseHelpers = new Map([
   ],
   // Flash session boundaries are pure accounting kernels, separately exercised
   // without token CPIs; instructions bind them to custody and atomic settlement.
-  // The frozen-vault rescue's EMA-point claims (curve point, reserves and
-  // pro-rata) and its quote band each keep their own SBF frame off the large
-  // quote body, and are tested directly (Nemesis N120R3-HLP-01).
+  // The frozen-vault rescue's quote band keeps its own SBF frame off the large
+  // quote body and is tested directly (Nemesis N120R3-HLP-01).
   [
     "programs/dusk/src/transitions/liquidity/hlp/flash.rs",
     new Set([
       "begin_hlp_flash_recovery",
       "settle_hlp_flash_recovery",
-      "hlp_flash_claims_nad",
       "require_frozen_hlp_rescue_price",
     ]),
   ],
