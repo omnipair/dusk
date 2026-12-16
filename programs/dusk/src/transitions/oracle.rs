@@ -15,6 +15,14 @@ impl Market {
         if self.oracle.policy.lambda_bps == 0 || !self.amm.initialized {
             return Ok(());
         }
+        // A pool of only the locked minimum liquidity has no LPs to carry a
+        // ceiling. Recording none lets the relaunch deposit's checkpoint take
+        // the live tail, not one pumped on dust (Nemesis N120R3-AMM-02).
+        if self.base_side.shares.srlp_supply <= crate::constants::MIN_LIQUIDITY {
+            self.oracle.recognized_tail_liquidity = 0;
+            self.oracle.recognized_ordinary_supply = 0;
+            return Ok(());
+        }
         let ordinary = self
             .base_side
             .shares
