@@ -318,46 +318,45 @@ impl Market {
     /// a push in the transaction moves neither. EMA lag remains: after a
     /// genuine move the EMA point trails spot, and a rescue would transfer the
     /// lag's value between the vault and ordinary LPs, more on a concentrated
-    /// curve. The quote therefore runs only while each asset's spot is at most
-    /// `HLP_FROZEN_RESCUE_MAX_DIVERGENCE_BPS` above the lower of its symmetric
-    /// and directional EMAs, and the symmetric base EMA, where the point is
-    /// read, is at most that above base spot. The directional EMA follows a
-    /// genuine move at once, so a push back toward a lagging symmetric EMA
-    /// fails too. Settle
-    /// has no band: no amount it applies depends on spot, and a keeper may
-    /// sell the released collateral through Dusk inside the session.
+    /// curve. The quote therefore runs only while each symmetric EMA is within
+    /// `HLP_FROZEN_RESCUE_MAX_DIVERGENCE_BPS` of the directional EMAs: at most
+    /// that above its own asset's, and at most that below the price the other
+    /// asset's implies. A directional EMA follows a fall at once, so this
+    /// bounds the lag after a genuine move in either direction. It reads no
+    /// spot price: a swap can only lower a directional EMA, so a push in the
+    /// transaction can only close the band (Nemesis P160D-01, P160D-02).
+    /// Settle has no band: no amount it applies depends on spot, and a keeper
+    /// may sell the released collateral through Dusk inside the session.
     #[inline(never)]
     fn require_frozen_hlp_rescue_price(&self, risk: &Risk) -> Result<()> {
-        let spot = self
-            .current_concentrated_spot_prices_e18()?
-            .ok_or(ErrorCode::InvalidSettlementPrice)?;
-        for asset in [MarketAsset::Base, MarketAsset::Quote] {
-            let price = match asset {
-                MarketAsset::Base => spot.base_e18,
-                MarketAsset::Quote => spot.quote_e18,
-            };
-            let reference = self.pessimistic_collateral_price_e18(asset, risk, true);
-            require!(reference > 0, ErrorCode::InvalidSettlementPrice);
-            let ceiling = mul_div_u128(
-                reference,
-                u128::from(BPS_DENOMINATOR + recovery::HLP_FROZEN_RESCUE_MAX_DIVERGENCE_BPS),
-                u128::from(BPS_DENOMINATOR),
-            )?;
-            require!(price <= ceiling, ErrorCode::InvalidSettlementPrice);
+        let band = u128::from(BPS_DENOMINATOR + recovery::HLP_FROZEN_RESCUE_MAX_DIVERGENCE_BPS);
+        let bps = u128::from(BPS_DENOMINATOR);
+        for (symmetric, own, other) in [
+            (
+                risk.base_price_ema_e18,
+                risk.directional_base_price_ema_e18,
+                risk.directional_quote_price_ema_e18,
+            ),
+            (
+                risk.quote_price_ema_e18,
+                risk.directional_quote_price_ema_e18,
+                risk.directional_base_price_ema_e18,
+            ),
+        ] {
+            require!(symmetric > 0 && own > 0 && other > 0, ErrorCode::InvalidSettlementPrice);
+            // Lag after a fall in this asset: its directional EMA followed.
+            require!(
+                symmetric <= mul_div_u128(own, band, bps)?,
+                ErrorCode::InvalidSettlementPrice
+            );
+            // Lag after a rise in this asset: the other asset's directional EMA
+            // followed its fall, so symmetric * other must stay near one.
+            let product = mul_div_u128(symmetric, other, PRICE_SCALE)?;
+            require!(
+                product.checked_mul(band).is_none_or(|v| v >= PRICE_SCALE * bps),
+                ErrorCode::InvalidSettlementPrice
+            );
         }
-        // The EMA point is read at the symmetric base EMA, so bound that EMA
-        // on its other side too. After a base fall the quote-asset check alone
-        // is looser: the quote EMA averages 1/p, which sits above 1/EMA(p)
-        // (Nemesis P160C-02).
-        require!(
-            risk.base_price_ema_e18
-                <= mul_div_u128(
-                    spot.base_e18,
-                    u128::from(BPS_DENOMINATOR + recovery::HLP_FROZEN_RESCUE_MAX_DIVERGENCE_BPS),
-                    u128::from(BPS_DENOMINATOR),
-                )?,
-            ErrorCode::InvalidSettlementPrice
-        );
         Ok(())
     }
 

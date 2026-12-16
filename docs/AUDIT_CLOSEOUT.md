@@ -434,8 +434,8 @@ in code #158 did not touch. The High is fixed first, on its own branch, with
 the nemesis-builder method. Two audits of a price band (P160, P160B) showed
 that bounding spot could not contain it, so the rescue was redesigned to
 remove its spot dependence; an independent review before implementation
-(BR), the proof while building, and a targeted audit of the redesign (P160C)
-found five more problems, fixed before merge. The other findings follow the user's decisions.
+(BR), the proof while building, and two targeted audits of the redesign
+(P160C, P160D) found eight more problems, fixed before merge. The other findings follow the user's decisions.
 
 | ID | Severity | Finding | Status |
 | --- | --- | --- | --- |
@@ -451,7 +451,10 @@ found five more problems, fixed before merge. The other findings follow the user
 | BR-01 | High | Review before implementation: reading the EMA point on the native curve rebuilt through the current point let a push on a guided curve lower a frozen vault's claims by up to 13% or flip an EMA-solvent vault to terminal. | Fixed before merge: the point is taken on the swap invariant (C1); a test checks it against the swap engine. |
 | BR-02 | High | Review before implementation: without any band, a rescue after a genuine move moved 5-6% of the vault at a 10% move on 50-500x curves. | Fixed before merge: the flat 1% quote band (C2). |
 | P160C-01 | High | Targeted audit of the redesign: the terminal flash quote also read the EMA-point claims, but settle burns the vault's live srLP shares, so a push paid the caller up to 7.3% of the vault and, after a genuine move, a keeper withdrew more than the vault owned (198.7k against a 73.5k live claim on a 500x curve). | Fixed: terminal closes decide on and release the live claims as before, like the native close; only the partial rescue reads the EMA point. A test checks the released amounts and that flash and native closes agree on every curve. |
-| P160C-02 | Low | After a large fall the band reopened with the symmetric base EMA, where the point is read, 1.4-3.3% above spot: the quote EMA averages 1/p. At most 0.32% of the vault moved. | Fixed: the quote also requires the symmetric base EMA to be at most 1% above base spot. |
+| P160C-02 | Low | After a large fall the band reopened with the symmetric base EMA, where the point is read, 1.4-3.3% above spot: the quote EMA averages 1/p. At most 0.32% of the vault moved. | Fixed: the quote also required the symmetric base EMA to be at most 1% above base spot; replaced by the EMA-only band (P160D-01). |
+| P160D-01 | Medium | Second targeted audit: the band compared the EMAs with spot, and the directional EMA only stops a push of more than 1%, so a push of just under 1% back toward a lagging EMA opened the rescue at about 2% of lag. A vault whose claims had grown past its debt then moved up to 1.09% of the vault from ordinary LPs to its holders on a 500x curve, for a 0.004% swap cost. | Fixed: the band compares each symmetric EMA with the directional EMAs only (four checks) and reads no spot. A swap can only lower a directional EMA, so a push can only close the band. Reopen times after falls are unchanged. |
+| P160D-02 | Low | The quote EMA, a quote vault's reference, was bounded only from below: after base rises of 30-200% the rescue reopened with it 1.3-3.0% above quote spot, moving up to 0.49% of the vault. | Fixed by the same band: the quote EMA is now within 1% of its directional EMA (measured 0.99% at reopen). |
+| P160D-03 | Low | The accepted lag figures were measured only on vaults whose payment equals their gap, where the two EMA valuations cancel; a vault past its debt moves more (0.50% at 50x, documented 0.09%). | Fixed: re-measured on every curve after real 3-20% moves and restated in AGENTS.md, the README and the PR; a test bounds it at 0.6% of the vault. The two cross checks of the band follow from the other two for real EMAs (the average of 1/p is never below 1/average(p)) and are kept so the band does not depend on that. |
 | HLP01-BUILD-01 | High | Found while building: reading the EMA-point claims again at settle let a push between begin and settle shift them through the other, unfrozen vault's re-hedge, up to 1.7% of the vault for a push of 40% of the pool, more than the push's fees. | Fixed before merge: settle uses the quote's `reference_equity`. |
 
 ## Validation

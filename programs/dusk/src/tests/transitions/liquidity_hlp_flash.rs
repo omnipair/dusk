@@ -1131,6 +1131,55 @@ fn rescue_outcome(start: &Market, push: Option<(MarketAsset, u64)>, between: boo
     Some((pnl + try_rescue_trade(&mut m, MarketAsset::Base, quote.collateral_credit, 1)? as i128, equity))
 }
 
+/// The risk EMAs as after a genuine move to the current spot whose symmetric
+/// base EMA still lags it by `lag_ppm` (negative after a rise, positive after
+/// a fall). Each directional EMA has followed a fall in its asset at once.
+fn set_ema_lag(m: &mut Market, lag_ppm: i128) {
+    let spot = m.current_concentrated_spot_prices_e18().unwrap().unwrap();
+    let base = (spot.base_e18 as i128 * (1_000_000 + lag_ppm) / 1_000_000) as u128;
+    let quote = PRICE_SCALE * PRICE_SCALE / base;
+    let r = &mut m.risk;
+    r.base_price_ema_e18 = base;
+    r.quote_price_ema_e18 = quote;
+    r.directional_base_price_ema_e18 = base.min(spot.base_e18);
+    r.directional_quote_price_ema_e18 = quote.min(spot.quote_e18);
+    r.base_price_ema_remainder_nad = 0;
+    r.quote_price_ema_remainder_nad = 0;
+    r.directional_base_price_ema_remainder_nad = 0;
+    r.directional_quote_price_ema_remainder_nad = 0;
+    r.cached_spot_base_price_e18 = spot.base_e18;
+    r.cached_spot_quote_price_e18 = spot.quote_e18;
+}
+
+/// A frozen `vault`-atom quote hLP vault whose base debt grew by
+/// `funding_bps`, beside an unfrozen 20k base vault, at rest.
+fn frozen_quote_vault_market(amplification: u64, vault: u64, funding_bps: u128) -> Market {
+    let mut m = Market::current_layout();
+    m.base_side.asset_decimals = 6;
+    m.quote_side.asset_decimals = 6;
+    m.debt.base_borrow_index_nad = u128::from(NAD);
+    m.debt.quote_borrow_index_nad = u128::from(NAD);
+    m.add_liquidity(1_000_000_000_000, 1_000_000_000_000).unwrap();
+    m.deposit_single_sided(MarketAsset::Quote, vault, 1).unwrap();
+    m.deposit_single_sided(MarketAsset::Base, 20_000_000_000, 1).unwrap();
+    m.config.amm.peak_amplification_nad = amplification * NAD;
+    m.config.amm.core_half_width_bps = if amplification == 1 { 0 } else { 100 };
+    m.config.amm.fade_width_bps = if amplification == 1 { 0 } else { 400 };
+    m.config.swap_fee_bps = 30;
+    *m.amm = AmmState::default();
+    m.prepare_amm_for_swap(1).unwrap();
+    m.risk.base_price_ema_e18 = PRICE_SCALE;
+    m.risk.quote_price_ema_e18 = PRICE_SCALE;
+    m.observe_current_risk(1).unwrap();
+    m.debt.base_borrow_index_nad += u128::from(NAD) * funding_bps / 10_000;
+    m.recognize_interest(MarketAsset::Base).unwrap();
+    pin_emas_to_spot(&mut m);
+    let basis = m.hlp_curve_basis_from_reserves_nad(m.curve_reserves_nad().unwrap()).unwrap();
+    m.freeze_hlp_vault_from_basis(MarketAsset::Quote, &basis).unwrap();
+    pin_emas_to_spot(&mut m);
+    m
+}
+
 /// `start` after a genuine move of `move_bps` in the base price, in the same
 /// slot: the symmetric EMAs still lag at the old price, and each directional
 /// EMA has already followed a fall in its asset's price.
@@ -1682,36 +1731,162 @@ fn frozen_rescue_reopens_with_the_point_ema_inside_the_band() {
     }
 }
 
-/// Nemesis N120R3-HLP-01, C2: the band's edge is exact on whichever side
-/// binds: `ceiling = reference × 1.01` on every curve.
+/// Nemesis P160D-01, P160D-02: the band's four edges are exact. Each
+/// symmetric EMA may sit at most 1% above its own directional EMA and at most
+/// 1% below the price the other directional EMA implies; nothing else, and
+/// no spot price, enters. Each case keeps the other three checks slack.
 #[test]
 fn frozen_rescue_band_boundary() {
+    let m = frozen_solvent_market();
+    let one = PRICE_SCALE;
+    let pass = |base: u128, quote: u128, dir_base: u128, dir_quote: u128| {
+        let mut risk = m.risk;
+        risk.base_price_ema_e18 = base;
+        risk.quote_price_ema_e18 = quote;
+        risk.directional_base_price_ema_e18 = dir_base;
+        risk.directional_quote_price_ema_e18 = dir_quote;
+        m.require_frozen_hlp_rescue_price(&risk).is_ok()
+    };
+    assert!(pass(one, one, one, one));
+    let high = one * 1_002 / 1_000;
+    let low = one * 995 / 1_000;
+    // (name, varied value -> (base, quote, dir_base, dir_quote)), each slack elsewhere.
+    let cases: [(&str, Box<dyn Fn(u128) -> (u128, u128, u128, u128)>); 4] = [
+        ("base EMA above its directional", Box::new(move |d| (one, high, d, one))),
+        ("quote EMA above its directional", Box::new(move |d| (high, one, one, d))),
+        ("base EMA below 1 / directional quote", Box::new(move |d| (one, low, one, d))),
+        ("quote EMA below 1 / directional base", Box::new(move |d| (low, one, d, one))),
+    ];
+    for (name, at) in cases.iter() {
+        let check = |d: u128| {
+            let (b, q, db, dq) = at(d);
+            pass(b, q, db, dq)
+        };
+        let (mut lo, mut hi) = (one * 98 / 100, one);
+        assert!(!check(lo) && check(hi), "{name}");
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            if check(mid) { hi = mid } else { lo = mid }
+        }
+        // The lowest passing directional EMA is the bound EMA / 1.01.
+        assert!(check(hi) && !check(hi - 1), "{name}: edge {hi}");
+        let expected = one * 10_000 / 10_100;
+        assert!(hi.abs_diff(expected) <= 2, "{name}: edge {hi}, expected about {expected}");
+    }
+}
+
+/// Nemesis P160D-01: after a genuine move, while the symmetric EMA lags spot
+/// by more than 1%, a push of just under 1% back toward the EMA does not open
+/// the rescue. The old band read spot, so that push admitted about 2% of lag
+/// (1.09% of the vault to the holders on a 500x curve).
+#[test]
+fn frozen_rescue_push_back_toward_a_lagging_ema_stays_refused() {
     let fee = LeverageCollateralFee::default();
-    for (amplification, funding) in [(1_u64, 9_950_u128), (4, 2_000), (10, 2_000)] {
-        let start = frozen_solvent_market_at(amplification, 200_000_000_000, funding);
-        assert!(!start.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap().full);
-        for side in [MarketAsset::Base, MarketAsset::Quote] {
-            let spot = start.current_concentrated_spot_prices_e18().unwrap().unwrap();
-            let price = if side == MarketAsset::Base { spot.base_e18 } else { spot.quote_e18 };
-            // The lowest reference whose ceiling still admits this spot.
-            let (mut low, mut high) = (price * 100 / 101 - 2, price);
-            while low < high {
-                let mid = low + (high - low) / 2;
-                if mid * 10_100 / 10_000 >= price { high = mid } else { low = mid + 1 }
-            }
-            for (reference, passes) in [(low, true), (low - 1, false)] {
-                let mut m = start.clone();
-                match side {
-                    MarketAsset::Base => m.risk.directional_base_price_ema_e18 = reference,
-                    MarketAsset::Quote => m.risk.directional_quote_price_ema_e18 = reference,
+    let mut checked = 0;
+    for (amplification, lambda) in RESCUE_SHAPES {
+        for funding in [500_u128, 2_000] {
+            let start = frozen_shaped(amplification, lambda, 200_000_000_000, funding);
+            for move_bps in [500_i128, -500] {
+                let moved = after_a_genuine_move(&start, move_bps);
+                let spot = base_spot(&moved);
+                for lag_ppm in [15_000_i128, 19_500] {
+                    let mut m = moved.clone();
+                    // A rise leaves the EMA below spot; a fall leaves it above.
+                    set_ema_lag(&mut m, if move_bps > 0 { -lag_ppm } else { lag_ppm });
+                    assert!(
+                        !m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).is_ok_and(|q| !q.full),
+                        "amp {amplification} lambda {lambda}: a {lag_ppm} ppm lag was quoted without a push"
+                    );
+                    let push_to = if move_bps > 0 { spot * 10_000 / 10_099 } else { spot * 10_099 / 10_000 };
+                    let (input, amount) = trade_toward_base_spot(&m, push_to);
+                    if try_rescue_trade(&mut m, input, amount, 1).is_none() {
+                        continue;
+                    }
+                    assert!(
+                        !m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).is_ok_and(|q| !q.full),
+                        "amp {amplification} lambda {lambda} move {move_bps}: a push opened a {lag_ppm} ppm lag"
+                    );
+                    checked += 1;
                 }
-                assert_eq!(
-                    m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).is_ok(),
-                    passes,
-                    "amp {amplification} {side:?} reference {reference}"
-                );
             }
         }
+    }
+    assert!(checked >= 20, "too few pushes checked: {checked}");
+}
+
+/// Nemesis P160D-02: after a genuine base rise, a frozen quote vault's
+/// rescue reopens only with the symmetric quote EMA, its own reference,
+/// within 1% of the price the directional base EMA implies. Before, it
+/// reopened up to 2.96% above quote spot after a 200% rise.
+#[test]
+fn frozen_quote_rescue_reopens_with_its_ema_inside_the_band() {
+    let fee = LeverageCollateralFee::default();
+    for amplification in [1_u64, 10] {
+        for rise_bps in [3_000_i128, 10_000, 20_000] {
+            let mut m = frozen_quote_vault_market(amplification, 200_000_000_000, 0);
+            m.config.ema_half_life_ms = 600_000;
+            m.config.directional_ema_half_life_ms = 600_000;
+            let target = (base_spot(&m) as i128 * (10_000 + rise_bps) / 10_000) as u128;
+            let (input, amount) = trade_toward_base_spot(&m, target);
+            frozen_rescue_trade(&mut m, input, amount, 1);
+            let half_life_slots = 600_000 / crate::constants::TARGET_MS_PER_SLOT;
+            let mut slot = 1;
+            loop {
+                slot += half_life_slots / 50;
+                m.last_update_slot = slot;
+                m.advance_amm_clock(slot).unwrap();
+                m.observe_current_risk(slot).unwrap();
+                match m.quote_hlp_flash_recovery(MarketAsset::Quote, fee, fee) {
+                    Ok(_) => break,
+                    Err(e) => assert_eq!(e, anchor_lang::prelude::error!(ErrorCode::InvalidSettlementPrice)),
+                }
+                assert!(slot < 40 * half_life_slots, "amp {amplification} rise {rise_bps}: still closed");
+            }
+            let spot = m.current_concentrated_spot_prices_e18().unwrap().unwrap();
+            let lag = m.risk.quote_price_ema_e18 as f64 / spot.quote_e18 as f64 - 1.0;
+            println!(
+                "amp {amplification} rise {rise_bps}: quote rescue reopens {:.2} half-lives later, quote EMA {:+.3}% vs spot",
+                (slot - 1) as f64 / half_life_slots as f64,
+                lag * 100.0
+            );
+            assert!(lag.abs() <= 0.0102, "amp {amplification} rise {rise_bps}: quote EMA lag {lag}");
+        }
+    }
+}
+
+/// Nemesis P160D-03: the lag a rescue may still see (just under 1%) moves at
+/// most `BOUND_BPS` of the vault between the vault and ordinary LPs, also for
+/// a vault that has recovered past its debt after a real move, where the
+/// short and the payment at the EMA no longer cancel. Prints the regime table
+/// the docs quote.
+#[test]
+fn frozen_rescue_lag_transfer_after_real_moves() {
+    const BOUND_BPS: i128 = 60;
+    for (amplification, lambda) in RESCUE_SHAPES {
+        let mut worst = 0_i128;
+        let mut rows = 0;
+        for funding in [500_u128, 2_000, 5_000] {
+            let start = frozen_shaped(amplification, lambda, 200_000_000_000, funding);
+            let vault = signed(start.normalize_amount(200_000_000_000, 6).unwrap()).unwrap();
+            for move_bps in [300_i128, 500, 1_000, 2_000, -300, -500, -1_000, -2_000] {
+                let (input, amount) = trade_toward_base_spot(&start, (base_spot(&start) as i128 * (10_000 + move_bps) / 10_000) as u128);
+                let mut moved = start.clone();
+                if try_rescue_trade(&mut moved, input, amount, 1).is_none() {
+                    continue;
+                }
+                set_ema_lag(&mut moved, if move_bps > 0 { -9_500 } else { 9_500 });
+                if let Some(gain) = rescue_ordinary_gain_nad(&moved) {
+                    worst = worst.max(gain.abs() * 10_000 / vault);
+                    rows += 1;
+                }
+            }
+        }
+        println!(
+            "amp {amplification:>3} lambda {lambda:>4}: lag transfer at 0.95% after real moves, worst {:.3}% of the vault ({rows} rescues)",
+            worst as f64 / 100.0
+        );
+        assert!(rows >= 4, "amp {amplification} lambda {lambda}: too few rescues");
+        assert!(worst <= BOUND_BPS, "amp {amplification} lambda {lambda}: {worst} bps");
     }
 }
 

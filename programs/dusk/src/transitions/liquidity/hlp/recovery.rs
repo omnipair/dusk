@@ -19,10 +19,10 @@ pub(crate) const HLP_RECOVERY_CRITICAL_DENOMINATOR: u128 = 8;
 /// does not make an ordinary swap pay recovery arithmetic or alter hLP state.
 pub(crate) const HLP_RECOVERY_MIN_STRESS_BPS: u128 = 25;
 pub(crate) const HLP_RECOVERY_MAX_DISCOUNT_BPS: u16 = 500;
-/// A frozen vault's partial rescue is quoted only while each asset's spot is
-/// at most this above the lower of its symmetric and directional risk EMAs.
-/// It bounds what EMA lag after a genuine move transfers between the vault
-/// and ordinary LPs; pushes are neutral (Nemesis N120R3-HLP-01, C2).
+/// A frozen vault's partial rescue is quoted only while each symmetric risk
+/// EMA is within this of the directional EMAs. It bounds what EMA lag after a
+/// genuine move transfers between the vault and ordinary LPs; it reads no
+/// spot, so pushes can only close it (Nemesis N120R3-HLP-01 C2, P160D-01/02).
 pub(crate) const HLP_FROZEN_RESCUE_MAX_DIVERGENCE_BPS: u16 = 100;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
