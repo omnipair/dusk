@@ -431,16 +431,26 @@ that fails without it. Targeted runs of the full skill on the fixes (#158 at
 Four auditors ran the full skill on the consolidated branch at `2e0b9c5a`
 (#158 merged). They found one High, one Medium, four Lows and one Info, all
 in code #158 did not touch. The High is fixed first, on its own branch, with
-the nemesis-builder method; its targeted audit found P160-01 to P160-03, now
-contained. A redesign that removes the spot dependence is being studied. The
-other findings follow the user's decisions.
+the nemesis-builder method. Two audits of a price band (P160, P160B) showed
+that bounding spot could not contain it, so the rescue was redesigned to
+remove its spot dependence; an independent review before implementation
+(BR) and the proof while building found three more problems, fixed before
+merge. The other findings follow the user's decisions.
 
 | ID | Severity | Finding | Status |
 | --- | --- | --- | --- |
-| N120R3-HLP-01 | High | A frozen hLP vault's partial flash rescue was judged and its collateral priced at the risk EMA but re-hedged at the live spot, so a caller could push spot in the same transaction, turn an EMA-insolvent vault (terminal close only) into a partial rescue, and take about 41k from ordinary LPs on a 1M-a-side pool with a 200k frozen vault, skipping junior. | Fixed: the partial rescue of a frozen vault is quoted and settled only while neither spot price is more than 1% above the lower of its symmetric and directional risk EMAs. The directional term also blocks a push back toward a lagging symmetric EMA after a genuine move, which a band on the symmetric EMA alone would let through. Residuals accepted (AGENTS.md). |
-| P160-01 | Medium | The first band (1% of price on every curve) bounded price, not reserves moved: on 4x to 10x curves a push to its edge still took 2-4% of a frozen, EMA-solvent vault. | Fixed: the band is 1% divided by the curve's peak amplification. The worst band-edge extra is now 0.78% of the vault (1x, small vault), 0.26-0.52% on 4x and 10x. |
-| P160-02 | Low | Settle checked both spot prices, so it refused the designed capital-free rescue where the keeper sells the released collateral through Dusk inside the session. | Fixed: settle checks only a rise in the target's price, the direction that pays a caller. |
-| P160-03 | Info | The liveness figures assumed 400 ms slots (the protocol uses 200 ms) and the residual was measured on one curve only. | Fixed: re-measured with the real slot length on 1x and 10x curves. |
+| N120R3-HLP-01 | High | A frozen hLP vault's partial flash rescue was judged and its collateral priced at the risk EMA but re-hedged at the live spot, so a caller could push spot in the same transaction, turn an EMA-insolvent vault (terminal close only) into a partial rescue, and take about 41k from ordinary LPs on a 1M-a-side pool with a 200k frozen vault, skipping junior. | Fixed by removing the spot dependence: a frozen vault is judged on its EMA-point claims (on a guided curve, the point on the swap invariant), its short and the payment at the symmetric EMA, and the collateral at the higher of the EMA and spot. The quote records the resulting `reference_equity`; settle resumes the vault with it and keeps the pricing point. A flat 1% quote band bounds EMA lag. Measured on native 1x to 500x and guided curves up to lambda 0.999: a push before the quote or between begin and settle earns the keeper nothing, and one between begin and settle moves no holder value. Residuals accepted (AGENTS.md). |
+| P160-01 | Medium | The first band (1% of price on every curve) bounded price, not reserves moved: on 4x to 10x curves a push to its edge still took 2-4% of a frozen, EMA-solvent vault. | Superseded: pushes no longer move what the rescue judges; the band now bounds only EMA lag. |
+| P160-02 | Low | Settle checked both spot prices, so it refused the designed capital-free rescue where the keeper sells the released collateral through Dusk inside the session. | Superseded: settle has no price band. |
+| P160-03 | Info | The liveness figures assumed 400 ms slots (the protocol uses 200 ms) and the residual was measured on one curve only. | Fixed: re-measured with 200 ms slots on every curve. |
+| P160B-01 | High | The containment's band (1% divided by peak amplification) used the wrong scale on oracle-guided curves: up to 18.6% of the vault from ordinary LPs at lambda 0.98 and above. | Fixed: the EMA point is read on the swap invariant, so no push moves it. |
+| P160B-02 | High | The one-sided settle let a caller sell the target between begin and settle; on 35-65x curves the frozen vault's holders gained 6-46% of the vault from ordinary LPs. | Fixed: settle resumes the vault with the quote's `reference_equity`. |
+| P160B-03 | Medium | The band divided by amplification stayed shut under normal volatility on concentrated curves, blocking the vault's exits and junior conversions. | Fixed: the band is a flat 1% and reopens after 2.4-4.4 half-lives on every curve. |
+| P160B-04 | Low | Three doc claims about the containment were wrong. | Fixed: docs rewritten for the redesign. |
+| P160B-05 | Low | An unfrozen vault's partial rescue with a target sale between begin and settle moved value from ordinary LPs to the vault's holders. | Fixed: settle resumes every vault with the quote's `reference_equity`. |
+| BR-01 | High | Review before implementation: reading the EMA point on the native curve rebuilt through the current point let a push on a guided curve lower a frozen vault's claims by up to 13% or flip an EMA-solvent vault to terminal. | Fixed before merge: the point is taken on the swap invariant (C1); a test checks it against the swap engine. |
+| BR-02 | High | Review before implementation: without any band, a rescue after a genuine move moved 5-6% of the vault at a 10% move on 50-500x curves. | Fixed before merge: the flat 1% quote band (C2). |
+| HLP01-BUILD-01 | High | Found while building: reading the EMA-point claims again at settle let a push between begin and settle shift them through the other, unfrozen vault's re-hedge, up to 1.7% of the vault for a push of 40% of the pool, more than the push's fees. | Fixed before merge: settle uses the quote's `reference_equity`. |
 
 ## Validation
 
