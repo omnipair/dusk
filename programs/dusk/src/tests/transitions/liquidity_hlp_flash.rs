@@ -2722,6 +2722,58 @@ fn a_terminal_flash_close_records_the_mark_it_started_from() {
     }
 }
 
+/// Nemesis P160G-01: the native terminal close (`close_insolvent_hlp`) only
+/// advances the clock before it absorbs the loss and rebases the curve, so a
+/// report bound in the same instruction was never observed; the close pushed
+/// the base mark down and hid a base rise from the quote directional EMA (up
+/// to 2.5% above the reported mark). The handler reads the start mark before
+/// the waterfall and caps at it after the end observation; this runs its
+/// market steps in the same order. After the close, a borrow's bind and
+/// update, both directional EMAs are where an honest update before the close
+/// leaves them.
+#[test]
+fn a_native_terminal_close_records_the_mark_it_started_from() {
+    for (amplification, lambda) in [(1_u64, 5_000_u16), (1, 9_000), (10, 9_000)] {
+        for report_ppm in [10_000_i128, 20_000, 50_000, -20_000] {
+            let mut m = shaped_rescue_market(amplification, lambda, 200_000_000_000, 10_050);
+            let mut feed = GuidedFeed::install(&mut m);
+            m.freeze_negative_hlp_vaults().unwrap();
+            let report = (GuidedFeed::price(&m) as i128 * (1_000_000 + report_ppm) / 1_000_000) as u128;
+            feed.bind(&mut m, report, 2);
+            // `CloseInsolventHlp::update_and_validate` then `handle`, market side.
+            let close = |m: &mut Market| {
+                m.accrue_interest_to_slot(2).unwrap();
+                m.advance_amm_clock(2).unwrap();
+                let start = m.operation_start_mark_e18().unwrap();
+                let plan = m.prepare_terminal_hlp_waterfall(MarketAsset::Base, 2, 0, 0).unwrap();
+                plan.consume(m, u64::MAX).unwrap();
+                let inventory = m.ordinary_inventory_point_nad().unwrap();
+                m.finalize_amm_socialized_loss_and_observe_risk(2, inventory).unwrap();
+                m.cap_risk_at_operation_start(start).unwrap();
+            };
+            let mut attack = m.clone();
+            close(&mut attack);
+            let mut honest = m.clone();
+            honest.update_at_slot(2).unwrap();
+            close(&mut honest);
+            assert_ne!(base_spot(&attack), base_spot(&m), "the close moves the mark");
+            for x in [&mut attack, &mut honest] {
+                feed.clone().bind(x, report, 2);
+                x.update_at_slot(2).unwrap();
+            }
+            let dir = |x: &Market| {
+                (
+                    x.risk.directional_base_price_ema_e18,
+                    x.risk.directional_base_price_ema_remainder_nad,
+                    x.risk.directional_quote_price_ema_e18,
+                    x.risk.directional_quote_price_ema_remainder_nad,
+                )
+            };
+            assert_eq!(dir(&attack), dir(&honest), "amp {amplification} lambda {lambda} report {report_ppm}");
+        }
+    }
+}
+
 /// Nemesis P160F-01: a flash-liquidation settle may bind a report its begin
 /// did not observe, and a pool loss moves the mark (here a base write-off
 /// lifts the base price). The settle records the mark it started from: after

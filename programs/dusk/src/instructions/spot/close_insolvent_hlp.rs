@@ -126,6 +126,10 @@ impl<'info> CloseInsolventHlp<'info> {
     pub fn handle(ctx: Context<'_, '_, '_, 'info, Self>, args: CloseInsolventHlpArgs, current_slot: u64) -> Result<()> {
         let target_asset = MarketAsset::try_from_code(args.target_asset)?;
         let borrowed_asset = target_asset.opposite();
+        // The close absorbs the loss and rebases the curve, moving the mark,
+        // and `update_and_validate` did not observe the report it bound
+        // (Nemesis P160G-01).
+        let start_mark_e18 = ctx.accounts.market.operation_start_mark_e18()?;
         let plan = ctx.accounts.market.prepare_terminal_hlp_waterfall(
             target_asset,
             current_slot,
@@ -199,6 +203,7 @@ impl<'info> CloseInsolventHlp<'info> {
         ctx.accounts
             .market
             .finalize_amm_socialized_loss_and_observe_risk(current_slot, inventory_after_consume)?;
+        ctx.accounts.market.cap_risk_at_operation_start(start_mark_e18)?;
         // This is the terminal recovery path for an already-insolvent hLP.
         // A changed fee on either market mint can leave global health below
         // the floor; requiring that floor here would strand the debt instead
