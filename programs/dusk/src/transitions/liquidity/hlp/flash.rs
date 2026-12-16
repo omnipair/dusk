@@ -64,10 +64,13 @@ impl Market {
             MarketAsset::Quote => risk.quote_price_ema_e18,
         };
         require!(reference > 0, ErrorCode::InvalidSettlementPrice);
-        // Nemesis N120R3-HLP-01: judge the vault on claims no push moves.
-        let (target_nad, borrowed_nad) = self.hlp_flash_claims_nad(target, &risk)?;
-        let opposite = self.denormalize_amount_floor(borrowed_nad, self.side(borrowed).asset_decimals)?;
-        let target_claim = self.denormalize_amount_floor(target_nad, self.side(target).asset_decimals)?;
+        // A terminal close burns the vault's live srLP shares, so it is judged
+        // and priced on the live claims, as the native close is (Nemesis
+        // P160C-01). A push cannot force it on a vault solvent at the EMA
+        // point: at one price a curve position is worth least at that price's
+        // point, so moving the live point only raises its value there.
+        let opposite = engine::hlp_full_underlying_amount(self, target, borrowed)?;
+        let target_claim = engine::hlp_full_underlying_amount(self, target, target)?;
         let gap = debt.saturating_sub(opposite);
         // With an interest deficit any vault may be wound down by a full
         // terminal settlement, solvent or not (product decision 2026-11-17).
@@ -86,16 +89,19 @@ impl Market {
         // against the symmetric EMA, independently of the route's execution.
         // A gap an external write-off opened earns no discount, as it earns no
         // swap recovery bonus (DUSK-073, Nemesis N5-AMM-01).
-        let discount = if opposite == 0 {
-            recovery::HLP_RECOVERY_MAX_DISCOUNT_BPS
-        } else {
-            (u128::from(gap.saturating_sub(vault.write_off_recovery_exempt))
-                * recovery::HLP_RECOVERY_SAFE_DENOMINATOR
-                * u128::from(recovery::HLP_RECOVERY_MAX_DISCOUNT_BPS)
-                / u128::from(opposite))
-            .min(u128::from(recovery::HLP_RECOVERY_MAX_DISCOUNT_BPS)) as u16
+        let discount_for = |gap: u64, opposite: u64| -> u16 {
+            if opposite == 0 {
+                recovery::HLP_RECOVERY_MAX_DISCOUNT_BPS
+            } else {
+                (u128::from(gap.saturating_sub(vault.write_off_recovery_exempt))
+                    * recovery::HLP_RECOVERY_SAFE_DENOMINATOR
+                    * u128::from(recovery::HLP_RECOVERY_MAX_DISCOUNT_BPS)
+                    / u128::from(opposite))
+                .min(u128::from(recovery::HLP_RECOVERY_MAX_DISCOUNT_BPS)) as u16
+            }
         };
         if full {
+            let discount = discount_for(gap, opposite);
             require_gte!(
                 self.side(target).reserves.cash_reserve,
                 target_claim,
@@ -123,6 +129,15 @@ impl Market {
                 reference_equity: 0,
             });
         }
+        // Nemesis N120R3-HLP-01: a partial rescue resumes the hedge, so it is
+        // judged on claims no push moves: a frozen vault's EMA-point claims,
+        // an unfrozen vault's own. A push that lifts a terminal vault's live
+        // value out of the close lands here and fails the equity check.
+        let (target_nad, borrowed_nad) = self.hlp_flash_claims_nad(target, &risk)?;
+        let opposite = self.denormalize_amount_floor(borrowed_nad, self.side(borrowed).asset_decimals)?;
+        let target_claim = self.denormalize_amount_floor(target_nad, self.side(target).asset_decimals)?;
+        let gap = debt.saturating_sub(opposite);
+        let discount = discount_for(gap, opposite);
         // Nemesis N120R3-HLP-01 (C2): see `require_frozen_hlp_rescue_price`.
         if self.hlp_frozen(target) {
             self.require_frozen_hlp_rescue_price(&risk)?;
@@ -305,8 +320,10 @@ impl Market {
     /// lag's value between the vault and ordinary LPs, more on a concentrated
     /// curve. The quote therefore runs only while each asset's spot is at most
     /// `HLP_FROZEN_RESCUE_MAX_DIVERGENCE_BPS` above the lower of its symmetric
-    /// and directional EMAs. The directional EMA follows a genuine move at
-    /// once, so a push back toward a lagging symmetric EMA fails too. Settle
+    /// and directional EMAs, and the symmetric base EMA, where the point is
+    /// read, is at most that above base spot. The directional EMA follows a
+    /// genuine move at once, so a push back toward a lagging symmetric EMA
+    /// fails too. Settle
     /// has no band: no amount it applies depends on spot, and a keeper may
     /// sell the released collateral through Dusk inside the session.
     #[inline(never)]
@@ -328,6 +345,19 @@ impl Market {
             )?;
             require!(price <= ceiling, ErrorCode::InvalidSettlementPrice);
         }
+        // The EMA point is read at the symmetric base EMA, so bound that EMA
+        // on its other side too. After a base fall the quote-asset check alone
+        // is looser: the quote EMA averages 1/p, which sits above 1/EMA(p)
+        // (Nemesis P160C-02).
+        require!(
+            risk.base_price_ema_e18
+                <= mul_div_u128(
+                    spot.base_e18,
+                    u128::from(BPS_DENOMINATOR + recovery::HLP_FROZEN_RESCUE_MAX_DIVERGENCE_BPS),
+                    u128::from(BPS_DENOMINATOR),
+                )?,
+            ErrorCode::InvalidSettlementPrice
+        );
         Ok(())
     }
 

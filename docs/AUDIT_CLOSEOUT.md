@@ -434,8 +434,8 @@ in code #158 did not touch. The High is fixed first, on its own branch, with
 the nemesis-builder method. Two audits of a price band (P160, P160B) showed
 that bounding spot could not contain it, so the rescue was redesigned to
 remove its spot dependence; an independent review before implementation
-(BR) and the proof while building found three more problems, fixed before
-merge. The other findings follow the user's decisions.
+(BR), the proof while building, and a targeted audit of the redesign (P160C)
+found five more problems, fixed before merge. The other findings follow the user's decisions.
 
 | ID | Severity | Finding | Status |
 | --- | --- | --- | --- |
@@ -445,11 +445,13 @@ merge. The other findings follow the user's decisions.
 | P160-03 | Info | The liveness figures assumed 400 ms slots (the protocol uses 200 ms) and the residual was measured on one curve only. | Fixed: re-measured with 200 ms slots on every curve. |
 | P160B-01 | High | The containment's band (1% divided by peak amplification) used the wrong scale on oracle-guided curves: up to 18.6% of the vault from ordinary LPs at lambda 0.98 and above. | Fixed: the EMA point is read on the swap invariant, so no push moves it. |
 | P160B-02 | High | The one-sided settle let a caller sell the target between begin and settle; on 35-65x curves the frozen vault's holders gained 6-46% of the vault from ordinary LPs. | Fixed: settle resumes the vault with the quote's `reference_equity`. |
-| P160B-03 | Medium | The band divided by amplification stayed shut under normal volatility on concentrated curves, blocking the vault's exits and junior conversions. | Fixed: the band is a flat 1% and reopens after 2.4-4.4 half-lives on every curve. |
+| P160B-03 | Medium | The band divided by amplification stayed shut under normal volatility on concentrated curves, blocking the vault's exits and junior conversions. | Fixed: the band is a flat 1% and reopens after 2.4-4.7 half-lives on every curve. |
 | P160B-04 | Low | Three doc claims about the containment were wrong. | Fixed: docs rewritten for the redesign. |
 | P160B-05 | Low | An unfrozen vault's partial rescue with a target sale between begin and settle moved value from ordinary LPs to the vault's holders. | Fixed: settle resumes every vault with the quote's `reference_equity`. |
 | BR-01 | High | Review before implementation: reading the EMA point on the native curve rebuilt through the current point let a push on a guided curve lower a frozen vault's claims by up to 13% or flip an EMA-solvent vault to terminal. | Fixed before merge: the point is taken on the swap invariant (C1); a test checks it against the swap engine. |
 | BR-02 | High | Review before implementation: without any band, a rescue after a genuine move moved 5-6% of the vault at a 10% move on 50-500x curves. | Fixed before merge: the flat 1% quote band (C2). |
+| P160C-01 | High | Targeted audit of the redesign: the terminal flash quote also read the EMA-point claims, but settle burns the vault's live srLP shares, so a push paid the caller up to 7.3% of the vault and, after a genuine move, a keeper withdrew more than the vault owned (198.7k against a 73.5k live claim on a 500x curve). | Fixed: terminal closes decide on and release the live claims as before, like the native close; only the partial rescue reads the EMA point. A test checks the released amounts and that flash and native closes agree on every curve. |
+| P160C-02 | Low | After a large fall the band reopened with the symmetric base EMA, where the point is read, 1.4-3.3% above spot: the quote EMA averages 1/p. At most 0.32% of the vault moved. | Fixed: the quote also requires the symmetric base EMA to be at most 1% above base spot. |
 | HLP01-BUILD-01 | High | Found while building: reading the EMA-point claims again at settle let a push between begin and settle shift them through the other, unfrozen vault's re-hedge, up to 1.7% of the vault for a push of 40% of the pool, more than the push's fees. | Fixed before merge: settle uses the quote's `reference_equity`. |
 
 ## Validation

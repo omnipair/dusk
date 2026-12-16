@@ -1145,25 +1145,67 @@ fn after_a_genuine_move(start: &Market, move_bps: i128) -> Market {
     m
 }
 
-/// Nemesis N120R3-HLP-01: a push in either direction before the quote leaves
-/// a vault the terminal close faces on the terminal path, because its
-/// EMA-point claims do not move. The reported push opened a partial rescue.
+/// Nemesis N120R3-HLP-01: a push in either direction before the quote opens no
+/// partial rescue on a vault the terminal close faces. A push that lifts the
+/// live value out of the close lands in the partial branch, which reads the
+/// EMA point and refuses. The reported push opened a partial rescue.
 #[test]
 fn frozen_rescue_push_opens_no_partial_rescue() {
     let fee = LeverageCollateralFee::default();
     for vault in [20_000_000_000_u64, 200_000_000_000] {
         for input in [MarketAsset::Quote, MarketAsset::Base] {
-            let mut m = frozen_rescue_market(1, vault, 10_050);
-            m.freeze_negative_hlp_vaults().unwrap();
-            assert_eq!(m.amm.frozen_hlp_mask, 1);
-            assert!(m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap().full);
-            frozen_rescue_trade(&mut m, input, 100_000_000_000, 2);
-            assert!(
-                m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap().full,
-                "vault {vault} {input:?}: the push opened a partial rescue"
-            );
+            for push in [1_000_000_000_u64, 5_000_000_000, 100_000_000_000] {
+                let mut m = frozen_rescue_market(1, vault, 10_050);
+                m.freeze_negative_hlp_vaults().unwrap();
+                assert_eq!(m.amm.frozen_hlp_mask, 1);
+                assert!(m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap().full);
+                frozen_rescue_trade(&mut m, input, push, 2);
+                assert!(
+                    !m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).is_ok_and(|q| !q.full),
+                    "vault {vault} {input:?} {push}: the push opened a partial rescue"
+                );
+            }
         }
     }
+}
+
+/// Nemesis P160C-01: a terminal flash burns the vault's live srLP shares, so it
+/// releases and counts exactly the vault's live claims, at rest or after a
+/// genuine move, on every curve, and closes exactly when the native close
+/// would. Reading the EMA point there released up to 2.7x the live claim.
+#[test]
+fn frozen_terminal_flash_releases_the_live_claims() {
+    let fee = LeverageCollateralFee::default();
+    let mut measured = 0;
+    for (amplification, lambda) in RESCUE_SHAPES {
+        let start = frozen_shaped(amplification, lambda, 200_000_000_000, 10_050);
+        for move_bps in [0_i128, -1_000, 1_000] {
+            let m = if move_bps == 0 { start.clone() } else { after_a_genuine_move(&start, move_bps) };
+            let Ok(quote) = m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee) else {
+                continue;
+            };
+            assert!(quote.full, "amp {amplification} lambda {lambda} move {move_bps}: a partial rescue");
+            let live = |asset: MarketAsset| engine::hlp_full_underlying_amount(&m, MarketAsset::Base, asset).unwrap();
+            assert_eq!(quote.collateral_debit, live(MarketAsset::Base), "amp {amplification} lambda {lambda} move {move_bps}");
+            assert_eq!(quote.borrowed_claim, live(MarketAsset::Quote), "amp {amplification} lambda {lambda} move {move_bps}");
+            let mut flash = m.clone();
+            let flash_closes = flash
+                .begin_hlp_flash_recovery(quote)
+                .and_then(|_| flash.settle_terminal_hlp_flash(quote, u64::MAX, 1))
+                .is_ok();
+            let mut native = m.clone();
+            let native_closes = native
+                .prepare_terminal_hlp_waterfall(MarketAsset::Base, 1, 0, 0)
+                .and_then(|plan| plan.consume(&mut native, u64::MAX))
+                .is_ok();
+            assert_eq!(
+                flash_closes, native_closes,
+                "amp {amplification} lambda {lambda} move {move_bps}: flash and native close disagree"
+            );
+            measured += 1;
+        }
+    }
+    assert!(measured >= 18, "too few terminal quotes measured: {measured}");
 }
 
 /// Nemesis N120R3-HLP-01, C1: a swap that pushes spot does not lower a frozen
@@ -1601,6 +1643,40 @@ fn frozen_rescue_reopens_once_the_emas_follow() {
             println!(
                 "amp {amplification}: frozen rescue reopens {:.2} half-lives after a {fall_bps} bps fall",
                 (slot - 1) as f64 / half_life_slots as f64
+            );
+        }
+    }
+}
+
+/// Nemesis P160C-02: after a large fall the rescue reopens only once the
+/// symmetric base EMA, where the EMA point is read, is within 1% of spot. The
+/// quote-asset check alone reopened it with that EMA 1.4-3.3% above spot,
+/// since the quote EMA averages 1/p.
+#[test]
+fn frozen_rescue_reopens_with_the_point_ema_inside_the_band() {
+    let fee = LeverageCollateralFee::default();
+    for amplification in [1_u64, 10] {
+        for fall_bps in [3_000_u128, 5_000, 7_000] {
+            let mut m = frozen_after_a_fall_at(amplification, fall_bps);
+            m.config.ema_half_life_ms = 600_000;
+            m.config.directional_ema_half_life_ms = 600_000;
+            let half_life_slots = 600_000 / crate::constants::TARGET_MS_PER_SLOT;
+            let mut slot = 1;
+            loop {
+                slot += half_life_slots / 50;
+                m.last_update_slot = slot;
+                m.advance_amm_clock(slot).unwrap();
+                m.observe_current_risk(slot).unwrap();
+                if m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).is_ok() {
+                    break;
+                }
+                assert!(slot < 40 * half_life_slots, "amp {amplification}, fall {fall_bps} bps: still closed");
+            }
+            let spot = base_spot(&m);
+            assert!(
+                m.risk.base_price_ema_e18 * 10_000 <= spot * 10_100,
+                "amp {amplification}, fall {fall_bps} bps: reopened with the base EMA {} over spot {spot}",
+                m.risk.base_price_ema_e18
             );
         }
     }
