@@ -369,15 +369,10 @@ impl<'info> Swap<'info> {
             let mut state = *market.outflow;
             state.advance(current_slot)?;
             anchor_lang::solana_program::log::sol_log_compute_units(); // E: after same-slot advance on a copy
-            let market_info = ctx.accounts.market.to_account_info();
-            let data = market_info.try_borrow_data()?;
-            let decoded = Market::try_deserialize(&mut &data[..])?;
-            anchor_lang::solana_program::log::sol_log_compute_units(); // F: after full Market decode
-            let mut sink = Vec::with_capacity(data.len());
-            decoded.try_serialize(&mut sink)?;
-            anchor_lang::solana_program::log::sol_log_compute_units(); // G: after full Market encode
-            let tail = &sink[sink.len() - crate::state::OutflowState::INIT_SPACE..];
-            let state2 = crate::state::OutflowState::try_from_slice(tail)?;
+            let mut sink = Vec::with_capacity(400);
+            AnchorSerialize::serialize(&*market.outflow, &mut sink)?;
+            anchor_lang::solana_program::log::sol_log_compute_units(); // G: after OutflowState encode (live)
+            let state2 = crate::state::OutflowState::try_from_slice(&sink)?;
             anchor_lang::solana_program::log::sol_log_compute_units(); // H: after OutflowState decode
             let mut buf = Vec::with_capacity(400);
             AnchorSerialize::serialize(&state2, &mut buf)?;
