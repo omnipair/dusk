@@ -340,8 +340,10 @@ impl Market {
         if kind == OutflowKind::None {
             return Ok(());
         }
+        anchor_lang::solana_program::log::sol_log_compute_units();
         let seed = self.outflow_seed_price();
         self.outflow.advance(slot, seed)?;
+        anchor_lang::solana_program::log::sol_log_compute_units();
         // `[meter][side]` signed raw custody change: the cash meter leaves the
         // lending collateral vault out.
         let mut deltas = [[0i128; 2]; 2];
@@ -458,6 +460,7 @@ impl Market {
             }
         }
 
+        anchor_lang::solana_program::log::sol_log_compute_units();
         if !kind.books_as_liquidation() {
             for meter in 0..2 {
                 for side in 0..2 {
@@ -493,6 +496,7 @@ impl Market {
             }
         }
         self.record_outflow_observations(after);
+        anchor_lang::solana_program::log::sol_log_compute_units();
         Ok(())
     }
 
