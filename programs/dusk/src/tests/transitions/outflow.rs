@@ -378,7 +378,7 @@ fn an_operator_cut_never_takes_the_cap_below_five_percent_of_the_floor() {
 }
 
 #[test]
-fn a_transfer_fee_withheld_in_a_vault_stays_in_custody() {
+fn a_transfer_fee_withheld_in_a_vault_is_not_custody() {
     use spl_token_2022::{
         extension::{transfer_fee::TransferFeeAmount, BaseStateWithExtensionsMut, ExtensionType, StateWithExtensionsMut},
         state::{Account as TokenAccount, AccountState},
@@ -400,7 +400,9 @@ fn a_transfer_fee_withheld_in_a_vault_stays_in_custody() {
     let mut market = Market::current_layout();
     market.base_side.reserve_vault = key;
     let snapshot = CustodySnapshot::take(&market, std::slice::from_ref(&info), &[]).unwrap();
-    assert_eq!(snapshot.before.amounts[0][0], Some(1_007));
+    // The mint's withdraw authority can sweep the 7 withheld atoms at any
+    // time, so only the spendable 1,000 count.
+    assert_eq!(snapshot.before.amounts[0][0], Some(1_000));
 }
 
 #[test]

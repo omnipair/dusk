@@ -10,10 +10,6 @@
 
 use anchor_lang::prelude::*;
 use anchor_spl::{token::Token, token_2022::Token2022};
-use spl_token_2022::{
-    extension::{transfer_fee::TransferFeeAmount, BaseStateWithExtensions, StateWithExtensions},
-    state::Account as Token2022Account,
-};
 
 use crate::{
     constants::{BPS_DENOMINATOR, MS_PER_DAY, NAD},
@@ -98,17 +94,10 @@ impl<'info> CustodySnapshot<'info> {
                 require!(data.len() >= 72, ErrorCode::InvalidVault);
                 let mut amount = [0u8; 8];
                 amount.copy_from_slice(&data[64..72]);
-                let mut balance = u64::from_le_bytes(amount);
-                // A Token-2022 transfer fee withheld in a vault is still in
-                // custody until someone harvests it, so a fee charged on a
-                // move between two vaults is not an outflow.
-                if *info.owner == Token2022::id() && data.len() > 165 {
-                    let account = StateWithExtensions::<Token2022Account>::unpack(&data)?;
-                    if let Ok(fee) = account.get_extension::<TransferFeeAmount>() {
-                        balance = balance.saturating_add(u64::from(fee.withheld_amount));
-                    }
-                }
-                balances.amounts[side][vault] = Some(balance);
+                // Spendable balance only: a Token-2022 transfer fee withheld in
+                // a vault belongs to the mint's withdraw authority, who can
+                // sweep it at any time, so it is never counted as custody.
+                balances.amounts[side][vault] = Some(u64::from_le_bytes(amount));
             }
         }
         Ok(balances)

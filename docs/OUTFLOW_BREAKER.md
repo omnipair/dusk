@@ -16,9 +16,9 @@ Each side of a market (base, quote) holds assets in three Market-owned vaults:
 the reserve vault, the lending collateral vault and the leverage collateral
 vault. The wrapper reads these six canonical balances before every
 custody-moving instruction runs and again after it returns, and books the
-difference. A Token-2022 transfer fee withheld in a vault still counts as
-custody, so a fee charged on a move between two vaults is not an outflow.
-Nothing else counts: a token account an attacker creates with the
+difference. Only the spendable balance counts: a Token-2022 transfer fee
+withheld in a vault belongs to the mint's withdraw authority, who can sweep it
+at any time. Nothing else counts: a token account an attacker creates with the
 Market PDA as owner is ignored, and moves between the market's own vaults net
 to zero. The breaker never asks what an instruction meant to do.
 
@@ -106,9 +106,9 @@ no operator parameter sets its speed.
   markets can be paused in one transaction.
 - **Reduce-only** blocks every risk-increasing action: borrowing, opening or
   increasing leverage, hLP deposits, liquidity seeding, collateral withdrawal
-  with debt, and taking profit from a position that stays open
-  (`decrease_leverage` paying out while debt remains; a decrease that clears
-  the whole debt may return its surplus).
+  with debt. A leverage position takes profit only by closing:
+  `decrease_leverage` applies its whole swap output to the debt and returns at
+  most rounding dust, so it needs no reduce-only gate.
 - Guard flags are optional per call: `None` leaves a flag as it is, so a
   futarchy call that only clears an operator cap cannot unpause by accident.
 
@@ -161,6 +161,11 @@ credit.
    reserve (with 1,000,000 in reserve and 100,000 of collateral, all of the
    collateral). Splitting it out made collateral exits wait more in the v1
    replay (51 vs 29 hits).
-9. The breaker EMA is not reset when an AMM is wiped and re-seeded at a new
+9. For a Token-2022 transfer-fee asset, the fee charged when an instruction
+   moves it between two market vaults (a leverage decrease or close) counts
+   as an outflow, as it really leaves custody. Under the pause, or with the
+   meter exactly at its cap, such a move can revert; the position can repay
+   with outside funds instead.
+10. The breaker EMA is not reset when an AMM is wiped and re-seeded at a new
    price; it catches up with its 1 h half-life, and swaps in that window count
    or credit the gap.
