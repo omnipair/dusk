@@ -2322,6 +2322,66 @@ export type Dusk = {
       "args": []
     },
     {
+      "name": "configureOutflowBreaker",
+      "discriminator": [
+        47,
+        174,
+        122,
+        82,
+        228,
+        71,
+        31,
+        123
+      ],
+      "accounts": [
+        {
+          "name": "authoritySigner",
+          "signer": true
+        },
+        {
+          "name": "futarchyAuthority",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  117,
+                  116,
+                  97,
+                  114,
+                  99,
+                  104,
+                  121,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "configureOutflowBreakerArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "configureProtocolAuction",
       "discriminator": [
         169,
@@ -6136,6 +6196,107 @@ export type Dusk = {
       ]
     },
     {
+      "name": "lowerOutflowCap",
+      "docs": [
+        "The operator lowers its absolute daily outflow cap at once."
+      ],
+      "discriminator": [
+        21,
+        177,
+        105,
+        101,
+        192,
+        251,
+        37,
+        84
+      ],
+      "accounts": [
+        {
+          "name": "operator",
+          "signer": true
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116,
+                  95,
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.base_side.asset_mint",
+                "account": "market"
+              },
+              {
+                "kind": "account",
+                "path": "market.quote_side.asset_mint",
+                "account": "market"
+              },
+              {
+                "kind": "account",
+                "path": "market.params_hash",
+                "account": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "eventAuthority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  95,
+                  95,
+                  101,
+                  118,
+                  101,
+                  110,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "lowerOutflowCapArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "openLeverage",
       "discriminator": [
         182,
@@ -7457,6 +7618,67 @@ export type Dusk = {
       }
     },
     {
+      "name": "previewOutflow",
+      "docs": [
+        "Outflow circuit breaker room per side: what one withdrawal or borrow",
+        "can take now before it reverts."
+      ],
+      "discriminator": [
+        138,
+        75,
+        150,
+        120,
+        162,
+        140,
+        136,
+        141
+      ],
+      "accounts": [
+        {
+          "name": "market",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116,
+                  95,
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.base_side.asset_mint",
+                "account": "market"
+              },
+              {
+                "kind": "account",
+                "path": "market.quote_side.asset_mint",
+                "account": "market"
+              },
+              {
+                "kind": "account",
+                "path": "market.params_hash",
+                "account": "market"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [],
+      "returns": {
+        "defined": {
+          "name": "previewOutflow"
+        }
+      }
+    },
+    {
       "name": "previewSwap",
       "discriminator": [
         98,
@@ -8641,9 +8863,10 @@ export type Dusk = {
       "accounts": [
         {
           "name": "authoritySigner",
-          "writable": true,
-          "signer": true,
-          "address": "3YL87sTCrHMB6DYKorE9CCN4dL45kZPahoREcMLDY6QV"
+          "docs": [
+            "The guardian (may only switch it on) or the futarchy authority."
+          ],
+          "signer": true
         },
         {
           "name": "futarchyAuthority",
@@ -8851,9 +9074,41 @@ export type Dusk = {
           }
         },
         {
+          "name": "futarchyAuthority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  117,
+                  116,
+                  97,
+                  114,
+                  99,
+                  104,
+                  121,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
           "name": "authoritySigner",
-          "signer": true,
-          "address": "3YL87sTCrHMB6DYKorE9CCN4dL45kZPahoREcMLDY6QV"
+          "docs": [
+            "The guardian (may only switch guards on) or the futarchy authority."
+          ],
+          "signer": true
         },
         {
           "name": "eventAuthority",
@@ -12020,6 +12275,19 @@ export type Dusk = {
       ]
     },
     {
+      "name": "outflowCapUpdated",
+      "discriminator": [
+        205,
+        190,
+        189,
+        165,
+        129,
+        217,
+        142,
+        55
+      ]
+    },
+    {
       "name": "protocolAuctionConfigUpdated",
       "discriminator": [
         178,
@@ -13001,6 +13269,26 @@ export type Dusk = {
       "code": 6151,
       "name": "launchPriceOutOfRange",
       "msg": "A market must launch at a price from 1e-12 to 1e12 quote per whole base token"
+    },
+    {
+      "code": 6152,
+      "name": "outflowLimitExceeded",
+      "msg": "Outflow cap reached: try again later or withdraw less; the log says what fits now"
+    },
+    {
+      "code": 6153,
+      "name": "withdrawalsPaused",
+      "msg": "Withdrawals are paused for this market"
+    },
+    {
+      "code": 6154,
+      "name": "invalidGuardian",
+      "msg": "Only the guardian or the futarchy authority may change this guard"
+    },
+    {
+      "code": 6155,
+      "name": "invalidOutflowCap",
+      "msg": "Outflow cap share must be between 1 and 10,000 basis points"
     }
   ],
   "types": [
@@ -14646,6 +14934,22 @@ export type Dusk = {
       }
     },
     {
+      "name": "configureOutflowBreakerArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "guardian",
+            "type": "pubkey"
+          },
+          {
+            "name": "outflowCapBps",
+            "type": "u16"
+          }
+        ]
+      }
+    },
+    {
       "name": "configureProtocolAuctionArgs",
       "type": {
         "kind": "struct",
@@ -15861,6 +16165,21 @@ export type Dusk = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "guardian",
+            "docs": [
+              "Emergency key: may switch reduce-only and withdrawal pauses on, never",
+              "off. The futarchy authority rotates it and switches guards off."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "outflowCapBps",
+            "docs": [
+              "Share of a meter's floor that may leave a market per 24 hours."
+            ],
+            "type": "u16"
           }
         ]
       }
@@ -18481,6 +18800,26 @@ export type Dusk = {
       }
     },
     {
+      "name": "lowerOutflowCapArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "baseAmount",
+            "type": {
+              "option": "u64"
+            }
+          },
+          {
+            "name": "quoteAmount",
+            "type": {
+              "option": "u64"
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "lpTransferred",
       "docs": [
         "One LP transfer checkpointed by the Dusk Token-2022 transfer hook. Every LP",
@@ -18741,6 +19080,18 @@ export type Dusk = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "outflow",
+            "docs": [
+              "Outflow circuit breaker (see `state/outflow.rs`). Last, so every",
+              "earlier field keeps its offset."
+            ],
+            "type": {
+              "defined": {
+                "name": "outflowState"
+              }
+            }
           }
         ]
       }
@@ -19413,6 +19764,19 @@ export type Dusk = {
             ]
           },
           {
+            "name": "outflowCap",
+            "fields": [
+              {
+                "name": "baseAmount",
+                "type": "u64"
+              },
+              {
+                "name": "quoteAmount",
+                "type": "u64"
+              }
+            ]
+          },
+          {
             "name": "centerController",
             "fields": [
               {
@@ -19500,6 +19864,10 @@ export type Dusk = {
           },
           {
             "name": "reduceOnly",
+            "type": "bool"
+          },
+          {
+            "name": "withdrawalsPaused",
             "type": "bool"
           },
           {
@@ -20319,6 +20687,203 @@ export type Dusk = {
       }
     },
     {
+      "name": "outflowCapUpdated",
+      "docs": [
+        "The operator's absolute daily outflow cap per side; zero means none."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "baseAmount",
+            "type": "u64"
+          },
+          {
+            "name": "quoteAmount",
+            "type": "u64"
+          },
+          {
+            "name": "metadata",
+            "type": {
+              "defined": {
+                "name": "marketEventMetadata"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "outflowMeter",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "levelNad",
+            "docs": [
+              "Used capacity (positive) or recent net-inflow credit (negative), in",
+              "billionths of a raw token atom."
+            ],
+            "type": "i128"
+          },
+          {
+            "name": "floorNad",
+            "docs": [
+              "Pessimistic balance of the vaults this meter watches, in billionths of",
+              "a raw token atom."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "floorInitSlot",
+            "docs": [
+              "One plus the slot at which the floor was first set; zero while unset."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "outflowSide",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "meters",
+            "docs": [
+              "`[cash, custody]`."
+            ],
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "outflowMeter"
+                  }
+                },
+                2
+              ]
+            }
+          },
+          {
+            "name": "observed",
+            "docs": [
+              "Balances of `[reserve, collateral, leverage]` vaults at the end of the",
+              "last metered instruction that included each."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                3
+              ]
+            }
+          },
+          {
+            "name": "leverageVault",
+            "docs": [
+              "Canonical leverage collateral vault, `[\"leverage_collateral\", market,",
+              "mint]`, fixed at market creation. The other two keys live in",
+              "`MarketSide`."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "operatorCap",
+            "docs": [
+              "Operator's absolute daily cap in raw atoms; zero means none. The",
+              "effective cap of each meter is the smaller of this and the share cap."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "outflowState",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "withdrawalsPaused",
+            "docs": [
+              "Guardian or futarchy pause: every outflow that adds risk or removes",
+              "assets reverts; swaps and borrower liquidations keep running."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "capBps",
+            "docs": [
+              "Mirror of `FutarchyAuthority::outflow_cap_bps`."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "lastSlot",
+            "type": "u64"
+          },
+          {
+            "name": "priceEmaE18",
+            "docs": [
+              "Breaker price EMA (quote per base at the market amount scale) and its",
+              "signed remainder, as in `math::risk::price_ema`."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "priceEmaRemainderNad",
+            "type": "i32"
+          },
+          {
+            "name": "observedPriceE18",
+            "docs": [
+              "`amm.last_trade_price_e18` at the end of the last metered instruction:",
+              "the price that stood over the next elapsed interval."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "pendingUnit",
+            "docs": [
+              "Begin half of the flash liquidation or hLP flash unit open in this",
+              "transaction, `[meter][side]`, raw atoms; settled by the paired settle."
+            ],
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "i128",
+                    2
+                  ]
+                },
+                2
+              ]
+            }
+          },
+          {
+            "name": "sides",
+            "docs": [
+              "`[base, quote]`."
+            ],
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "outflowSide"
+                  }
+                },
+                2
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "positionDebtSidePreview",
       "type": {
         "kind": "struct",
@@ -20738,6 +21303,59 @@ export type Dusk = {
               "collateral atoms times NAD at the current exposure."
             ],
             "type": "u128"
+          }
+        ]
+      }
+    },
+    {
+      "name": "previewOutflow",
+      "docs": [
+        "Outflow circuit breaker room now, in raw atoms per side. An outflow from",
+        "the reserve or leverage vault must fit both its side's `cash` and",
+        "`custody` room; a collateral withdrawal only `custody`. Borrows fit",
+        "`borrow`. Larger requests revert; take what fits and retry as it refills."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "withdrawalsPaused",
+            "type": "bool"
+          },
+          {
+            "name": "baseCash",
+            "type": "u64"
+          },
+          {
+            "name": "baseCustody",
+            "type": "u64"
+          },
+          {
+            "name": "baseBorrow",
+            "type": "u64"
+          },
+          {
+            "name": "quoteCash",
+            "type": "u64"
+          },
+          {
+            "name": "quoteCustody",
+            "type": "u64"
+          },
+          {
+            "name": "quoteBorrow",
+            "type": "u64"
+          },
+          {
+            "name": "baseDailyCap",
+            "docs": [
+              "Each side's cash-meter cap: how much refills per 24 hours."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "quoteDailyCap",
+            "type": "u64"
           }
         ]
       }
@@ -22032,6 +22650,22 @@ export type Dusk = {
         "fields": [
           {
             "name": "reduceOnly",
+            "type": "bool"
+          },
+          {
+            "name": "withdrawalsPaused",
+            "docs": [
+              "Stops every outflow that adds risk or removes assets; swaps and",
+              "borrower liquidations keep running."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "clearOperatorCap",
+            "docs": [
+              "Futarchy authority only: clears the operator's absolute outflow cap,",
+              "so the protocol share applies alone."
+            ],
             "type": "bool"
           }
         ]
@@ -23528,7 +24162,7 @@ export type Dusk = {
         "included, is a `u128` with eighteen decimals (`PRICE_SCALE`)."
       ],
       "type": "u8",
-      "value": "24"
+      "value": "25"
     },
     {
       "name": "marketParamsHashDomain",

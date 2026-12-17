@@ -36,6 +36,7 @@ impl Market {
                 last_update_slot,
                 reduce_only,
                 bump,
+                outflow,
             } = self;
             copy.oracle.clone_from(oracle);
             copy.version.clone_from(version);
@@ -65,6 +66,7 @@ impl Market {
             copy.last_update_slot.clone_from(last_update_slot);
             copy.reduce_only.clone_from(reduce_only);
             copy.bump.clone_from(bump);
+            copy.outflow.clone_from(outflow);
         }
         copy
     }

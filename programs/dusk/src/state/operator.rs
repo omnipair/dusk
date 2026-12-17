@@ -81,6 +81,14 @@ pub enum MarketParameterUpdate {
     DailyBorrowLimit {
         max_daily_borrow_bps: u16,
     },
+    /// Operator's absolute daily outflow cap per side, in raw atoms; zero
+    /// means none. Raising it waits the operator notice; lowering it is
+    /// immediate through `lower_outflow_cap`. Shares the daily-limit family,
+    /// so one bundle carries at most one of the two daily limits.
+    OutflowCap {
+        base_amount: u64,
+        quote_amount: u64,
+    },
     /// Minimum adaptive centering step. Concentrated markets always retain
     /// the EMA controller and its funded-profit admission check.
     CenterController {
@@ -116,7 +124,7 @@ impl MarketParameterUpdate {
             Self::Concentration { .. } => ParameterFamily::Concentration,
             Self::Irm(_) => ParameterFamily::Irm,
             Self::EmaHalfLives { .. } => ParameterFamily::EmaHalfLives,
-            Self::DailyBorrowLimit { .. } => ParameterFamily::DailyBorrowLimit,
+            Self::DailyBorrowLimit { .. } | Self::OutflowCap { .. } => ParameterFamily::DailyBorrowLimit,
             Self::CenterController { .. } => ParameterFamily::CenterController,
             Self::Tranche { .. } => ParameterFamily::Tranche,
         }

@@ -34,6 +34,7 @@ fn empty_market() -> Market {
         last_update_slot: 0,
         reduce_only: false,
         bump: 255,
+        outflow: Default::default(),
     }
 }
 

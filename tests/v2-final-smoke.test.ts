@@ -445,6 +445,10 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       buyback_auction: auctionConfig(payer.publicKey),
       global_reduce_only: false,
       bump,
+      guardian: REDUCE_ONLY_EMERGENCY_AUTHORITY,
+      // Scenarios run with the outflow breaker at a 100% daily share so it
+      // binds only where a test sets the production 10% on purpose.
+      outflow_cap_bps: 10_000,
     });
     svm.setAccount(futarchyAuthority, {
       lamports: Number(svm.minimumBalanceForRentExemption(BigInt(data.length))),
@@ -6965,9 +6969,12 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const marketTx = await program.methods
       .setMarketReduceOnly({
         reduceOnly: true,
+        withdrawalsPaused: false,
+        clearOperatorCap: false,
       })
       .accounts({
         market: fixture.market,
+        futarchyAuthority,
         authoritySigner: REDUCE_ONLY_EMERGENCY_AUTHORITY,
         eventAuthority: eventAuthority(),
         program: DUSK_PROGRAM_ID,
@@ -6989,6 +6996,98 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(authority.global_reduce_only).to.equal(false);
     await preview();
     await swapBaseForQuote(fixture, [], 1_002, 1);
+  });
+
+  it("caps daily outflow, pauses withdrawals by guardian, and lets the operator cut its cap", async function () {
+    const fixture = await addBalancedLiquidity(951);
+    const configure = async (outflowCapBps: number) => {
+      const tx = await program.methods
+        .configureOutflowBreaker({ guardian: REDUCE_ONLY_EMERGENCY_AUTHORITY, outflowCapBps })
+        .accounts({ authoritySigner: payer.publicKey, futarchyAuthority })
+        .transaction();
+      await connection.sendTransaction(tx, [payer]);
+    };
+    await configure(1_000);
+    trackV2Instruction("configureOutflowBreaker", this.test?.title);
+    const removeTx = async (srlpAmount: bigint) => program.methods.removeLiquidity({
+      srlpAmount: new BN(srlpAmount.toString()),
+      minBaseAmountOut: new BN(0),
+      minQuoteAmountOut: new BN(0),
+    }).accounts({
+      market: fixture.market,
+      owner: payer.publicKey,
+      baseMint: fixture.baseMint,
+      quoteMint: fixture.quoteMint,
+      srlpMint: fixture.srlpMint,
+      baseReserveVault: fixture.baseReserveVault,
+      quoteReserveVault: fixture.quoteReserveVault,
+      ownerBaseAccount: fixture.ownerBaseAccount,
+      ownerQuoteAccount: fixture.ownerQuoteAccount,
+      ownerSrlpAccount: fixture.ownerSrlpAccount,
+      baseYieldAccount: deriveYieldAccountAddress(fixture.market, payer.publicKey, fixture.srlpMint, fixture.baseMint, "srlp")[0],
+      quoteYieldAccount: deriveYieldAccountAddress(fixture.market, payer.publicKey, fixture.srlpMint, fixture.quoteMint, "srlp")[0],
+      tokenProgram: TOKEN_PROGRAM_ID,
+      token2022Program: TOKEN_2022_PROGRAM_ID,
+      eventAuthority: eventAuthority(),
+      program: DUSK_PROGRAM_ID,
+    }).transaction();
+    const failureOf = async (send: () => Promise<unknown>) => {
+      let failure: unknown;
+      try { await send(); } catch (error) { failure = error; }
+      return String(failure);
+    };
+    const room = async () => {
+      const decoded = program.coder.types.decode("previewOutflow", await simulateReturnData(
+        await program.methods.previewOutflow().accounts({ market: fixture.market }).transaction())) as any;
+      return {
+        paused: decoded.withdrawals_paused ?? decoded.withdrawalsPaused,
+        base: BigInt((decoded.base_cash ?? decoded.baseCash).toString()),
+        quote: BigInt((decoded.quote_cash ?? decoded.quoteCash).toString()),
+      };
+    };
+
+    // Two days later the deposit's credit has decayed: the LP can take about
+    // 10% of each side per day, not its whole position.
+    svm.warpToSlot(svm.getClock().slot + 864_000n);
+    svm.expireBlockhash();
+    const srlp = (await getAccount(connection as any, fixture.ownerSrlpAccount, undefined, TOKEN_2022_PROGRAM_ID)).amount;
+    expect(await failureOf(async () => connection.sendTransaction(await removeTx(srlp), [payer]))).to.include("OutflowLimitExceeded");
+    const before = await room();
+    trackV2Instruction("previewOutflow", this.test?.title);
+    expect(before.paused).to.equal(false);
+    expect(before.base > 0n && before.base < 100_000n).to.equal(true);
+    await connection.sendTransaction(await removeTx(srlp / 20n), [payer]);
+    trackV2Instruction("removeLiquidity", this.test?.title);
+
+    // The guardian pauses; it cannot unpause; the futarchy authority can.
+    const guard = async (signer: PublicKey, withdrawalsPaused: boolean, clearOperatorCap = false) => program.methods
+      .setMarketReduceOnly({ reduceOnly: false, withdrawalsPaused, clearOperatorCap })
+      .accounts({ market: fixture.market, futarchyAuthority, authoritySigner: signer, eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID })
+      .transaction();
+    await sendTransactionWithUncheckedSigners(await guard(REDUCE_ONLY_EMERGENCY_AUTHORITY, true), [payer], [REDUCE_ONLY_EMERGENCY_AUTHORITY]);
+    expect((await room()).paused).to.equal(true);
+    svm.expireBlockhash();
+    expect(await failureOf(async () => connection.sendTransaction(await removeTx(srlp / 100n), [payer]))).to.include("WithdrawalsPaused");
+    await swapBaseForQuote(fixture, [], 1_003, 1);
+    await sendTransactionWithUncheckedSigners(await guard(REDUCE_ONLY_EMERGENCY_AUTHORITY, false), [payer], [REDUCE_ONLY_EMERGENCY_AUTHORITY]);
+    expect((await room()).paused).to.equal(true);
+    await connection.sendTransaction(await guard(payer.publicKey, false), [payer]);
+    expect((await room()).paused).to.equal(false);
+
+    // The operator cuts its base cap at once and may not raise it that way;
+    // the futarchy authority clears it.
+    const lower = async (baseAmount: number | null) => program.methods
+      .lowerOutflowCap({ baseAmount: baseAmount === null ? null : new BN(baseAmount), quoteAmount: null })
+      .accounts({ operator: payer.publicKey, market: fixture.market, eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID })
+      .transaction();
+    await connection.sendTransaction(await lower(1), [payer]);
+    trackV2Instruction("lowerOutflowCap", this.test?.title);
+    expect((await room()).base).to.equal(0n);
+    svm.expireBlockhash();
+    expect(await failureOf(async () => connection.sendTransaction(await lower(2), [payer]))).to.include("InvalidParameterUpdate");
+    await connection.sendTransaction(await guard(payer.publicKey, false, true), [payer]);
+    expect((await room()).base > 0n).to.equal(true);
+    await resetFutarchyDefaults();
   });
 
   it("settles protocol swap and interest revenue from source-specific custody", async function () {

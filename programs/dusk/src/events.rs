@@ -52,10 +52,20 @@ pub struct MarketCreated {
     pub quote_decimals: u8,
 }
 
+/// The operator's absolute daily outflow cap per side; zero means none.
+#[event]
+pub struct OutflowCapUpdated {
+    pub market: Pubkey,
+    pub base_amount: u64,
+    pub quote_amount: u64,
+    pub metadata: MarketEventMetadata,
+}
+
 #[event]
 pub struct MarketReduceOnlyUpdated {
     pub market: Pubkey,
     pub reduce_only: bool,
+    pub withdrawals_paused: bool,
     pub metadata: MarketEventMetadata,
 }
 

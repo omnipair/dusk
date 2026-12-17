@@ -38,7 +38,7 @@ Instruction modules are split by domain: `market`, `operator`, `liquidity`, `spo
 
 Dusk exposes the current market instruction set:
 
-- `initialize_market` (including all three LP metadata records), `update_lp_metadata`, `initialize_yield_accounts`, `initialize_lp_transfer_hook`, `set_market_reduce_only`
+- `initialize_market` (including all three LP metadata records), `update_lp_metadata`, `initialize_yield_accounts`, `initialize_lp_transfer_hook`, `set_market_reduce_only`, `lower_outflow_cap`
 - `announce_operator_change`, `execute_operator_change`, `resolve_operator_change`, `remove_market_manager`, `initialize_operator_revenue`, `claim_operator_revenue`
 - `add_liquidity`, `open_liquidity_gates`, `remove_liquidity`, `initialize_junior`, `fund_junior_seed`, `compound_junior_seed`, `convert_tranche`, `burn_retired_junior`
 - `set_yield_recipient`, `set_harvest_authority`, `harvest`
@@ -50,9 +50,9 @@ Dusk exposes the current market instruction set:
 - `deposit_single_sided`, `withdraw_single_sided`, `rotate_hlp_cohort`, `burn_retired_hlp_receipt`
 - `open_leverage`, `close_leverage`, `delegated_close_leverage`, `increase_leverage`, `decrease_leverage`, `add_leverage_margin`, `repay_leverage`, `withdraw_repaid_leverage`
 - `create_leverage_delegation`, `update_leverage_delegation`, `close_leverage_delegation`
-- `preview_market`, `preview_hlp_order_trigger`, `preview_hlp_deposit_capacity`, `preview_add_liquidity`, `preview_swap`, `preview_borrow_capacity`, `preview_borrow_position_capacity`, `preview_borrow_position`
+- `preview_market`, `preview_outflow`, `preview_hlp_order_trigger`, `preview_hlp_deposit_capacity`, `preview_add_liquidity`, `preview_swap`, `preview_borrow_capacity`, `preview_borrow_position_capacity`, `preview_borrow_position`
   `preview_market` reports AMM metrics and needs a live curve, so it reverts with `InsufficientLiquidity` in a wiped market; read the market account directly there (Nemesis N5-LEND-03).
-- Futarchy and revenue administration: `init_futarchy_authority`, `update_futarchy_authority`, `update_protocol_revenue`, `update_revenue_recipients`, `update_protocol_auction_config`, `update_protocol_auction_recipients`, `configure_protocol_auction`, `set_global_reduce_only`, `settle_protocol_auction`
+- Futarchy and revenue administration: `init_futarchy_authority`, `update_futarchy_authority`, `update_protocol_revenue`, `update_revenue_recipients`, `update_protocol_auction_config`, `update_protocol_auction_recipients`, `configure_protocol_auction`, `set_global_reduce_only`, `configure_outflow_breaker`, `settle_protocol_auction`
 
 `initialize_junior` and `rotate_hlp_cohort` are permissionless, so neither
 takes receipt metadata from its caller. A new junior generation derives its
@@ -359,6 +359,10 @@ Public borrowing on each side draws on a 24-hour leaky bucket sized by `max_dail
 Withdrawing collateral from a position with debt is limited by the position alone: the liquidation CF re-issued for the collateral that remains (below). Market health does not gate it (see "Market health is priced, not gated"), so a withdrawal may lower market health. Positions without debt withdraw freely. This was decided with the user on 2026-12-10 (Nemesis N5-LEND-01). The floor-crossing rule it replaced protected no funds, since each position's own CF already bounds its withdrawal, and every fix to it opened another way around it (Nemesis LEND-02, R3-LEND-01, N5-LEND-01, N5-LEND-02). The cost: the re-issue judges crowding no worse than when the CF was issued (Nemesis R3-LEND-02), so in a market that has since become more crowded, withdrawals can lower total cover further than today's crowding alone would allow. The LPs carry that, junior first. This is a design assumption, not a vulnerability; do not report it. In a wiped market, risk is frozen at its last observation, so a position that owes either asset cannot withdraw any collateral, even collateral that backs none of its debt; it repays first, which a wiped market still allows (Nemesis LEND-03).
 
 Each borrow position stores a liquidation CF per debt asset. It is size-aware: it grows with the position's own collateral and shrinks as other borrowers' debt crowds the pessimistic curve. `borrow` issues it at the market's current crowding and records that crowding with it. `withdraw_collateral` re-issues it for the collateral that remains at no more crowding than was recorded, and never above the stored CF (Nemesis R3-LEND-02). Other borrowers' debt and LP exits can raise the crowding a withdrawal is judged at, up to the recorded level and no further, and so lower the re-issued CF while the market's crowding is below that level; an owner whose `min_liquidation_cf_bps` equals the stored CF can then see the withdrawal revert. They never change the stored CF of a position that does not withdraw. This is the R3-LEND-02 design, not a vulnerability; do not report it (Nemesis NM-001). The remaining collateral is still valued at the admission depth, so an LP exit that lowers that depth can still lower, or stop, what a withdrawal may take (Nemesis R4-LEND-02); the owner bounds the re-issue with `min_liquidation_cf_bps`. `deposit_collateral`, `repay` and every third-party action leave it unchanged. Collateral deposited, borrowed against and withdrawn again therefore cannot leave a higher CF behind (DUSK-026). A partial liquidation keeps the stored CF, since the position is already past its liquidation line and pays the liquidation fee; a full liquidation clears it.
+
+## Outflow circuit breaker
+
+Every instruction that moves assets into or out of market custody is metered by the physical balance change of the market's canonical vaults. Per side, cash-spending outflows must fit 10% of a pessimistic cash floor per 24 hours and every outflow 10% of the custody floor (protocol share set by the futarchy authority; an optional smaller absolute cap set by the operator). Over the cap the instruction reverts and the user retries as capacity refills; `preview_outflow` shows what fits. A guardian key can switch reduce-only and a per-market withdrawal pause on, never off. This is the one intended limit on exits besides the pause; it is not a market-health gate. Design, measurements and residuals: `docs/OUTFLOW_BREAKER.md`.
 
 ## Market health is priced, not gated
 

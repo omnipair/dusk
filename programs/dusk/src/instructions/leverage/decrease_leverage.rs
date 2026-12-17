@@ -267,6 +267,15 @@ impl<'info> DecreaseLeverage<'info> {
 
         // Return output not needed to burn debt shares, including final 1x rounding.
         let owner_before = ctx.accounts.owner_debt_account.amount;
+        // Reduce-only: a position repays or closes before it takes profit.
+        require!(
+            receipt.owner_residual == 0
+                || !ctx
+                    .accounts
+                    .futarchy_authority
+                    .is_reduce_only(ctx.accounts.market.reduce_only),
+            ErrorCode::ReduceOnlyMode
+        );
         if receipt.owner_residual > 0 {
             transfer_checked_with_remaining_accounts(
                 ctx.accounts.market.to_account_info(),

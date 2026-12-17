@@ -218,6 +218,7 @@ initialize_market
 initialize_yield_accounts
 initialize_lp_transfer_hook
 set_market_reduce_only
+lower_outflow_cap
 announce_operator_change
 execute_operator_change
 resolve_operator_change
@@ -259,6 +260,7 @@ create_leverage_delegation
 update_leverage_delegation
 close_leverage_delegation
 preview_market
+preview_outflow
 preview_hlp_order_trigger
 preview_add_liquidity
 preview_swap
@@ -277,6 +279,7 @@ update_protocol_auction_config
 update_protocol_auction_recipients
 configure_protocol_auction
 set_global_reduce_only
+configure_outflow_breaker
 settle_protocol_auction
 ```
 

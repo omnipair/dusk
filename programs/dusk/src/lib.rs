@@ -76,13 +76,15 @@ declare_id!("DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj");
 /// written off as a loss by a later recognition.
 #[cfg(not(feature = "legacy-retirement"))]
 macro_rules! ledger_checked {
-    ($ctx:ident, $($market:ident).+, $handler:expr) => {{
+    ($ctx:ident, $($market:ident).+, $kind:expr, $handler:expr) => {{
         let Context {
             program_id,
             accounts,
             remaining_accounts,
             bumps,
         } = $ctx;
+        let kind: crate::state::OutflowKind = $kind;
+        let snapshot = outflow_snapshot!(accounts, remaining_accounts, kind, $($market).+);
         {
             let $ctx = Context::new(program_id, &mut *accounts, remaining_accounts, bumps);
             $handler?;
@@ -91,7 +93,59 @@ macro_rules! ledger_checked {
         if market.tranches.queued_receipts > 0 || market.tranches.restricted_since != 0 {
             market.sync_junior_restriction(Clock::get()?.slot)?;
         }
-        market.assert_interest_ledgers()
+        market.assert_interest_ledgers()?;
+        outflow_commit!(snapshot, market, kind)
+    }};
+}
+
+/// Meters an instruction that moves custody but does not touch the interest
+/// ledger: the same outflow snapshot and commit as `ledger_checked!`.
+#[cfg(not(feature = "legacy-retirement"))]
+macro_rules! outflow_metered {
+    ($ctx:ident, $($market:ident).+, $kind:expr, $handler:expr) => {{
+        let Context {
+            program_id,
+            accounts,
+            remaining_accounts,
+            bumps,
+        } = $ctx;
+        let kind: crate::state::OutflowKind = $kind;
+        let snapshot = outflow_snapshot!(accounts, remaining_accounts, kind, $($market).+);
+        {
+            let $ctx = Context::new(program_id, &mut *accounts, remaining_accounts, bumps);
+            $handler?;
+        }
+        let market = &mut accounts.$($market).+;
+        outflow_commit!(snapshot, market, kind)
+    }};
+}
+
+/// Reads the canonical custody vault balances before a handler runs.
+#[cfg(not(feature = "legacy-retirement"))]
+macro_rules! outflow_snapshot {
+    ($accounts:ident, $remaining:ident, $kind:ident, $($market:ident).+) => {
+        if $kind == crate::state::OutflowKind::None {
+            None
+        } else {
+            let named = anchor_lang::ToAccountInfos::to_account_infos(&*$accounts);
+            Some(crate::transitions::CustodySnapshot::take(
+                &$accounts.$($market).+,
+                &named,
+                $remaining,
+            )?)
+        }
+    };
+}
+
+/// Books a handler's custody change once it returned Ok.
+#[cfg(not(feature = "legacy-retirement"))]
+macro_rules! outflow_commit {
+    ($snapshot:ident, $market:ident, $kind:ident) => {{
+        if let Some(snapshot) = $snapshot {
+            let after = snapshot.balances()?;
+            $market.commit_outflows(&snapshot.before, &after, $kind, Clock::get()?.slot)?;
+        }
+        Ok(())
     }};
 }
 
@@ -172,6 +226,13 @@ pub mod dusk {
         ConfigureProtocolAuction::handle_configure(ctx, args)
     }
 
+    pub fn configure_outflow_breaker(
+        ctx: Context<ConfigureOutflowBreaker>,
+        args: ConfigureOutflowBreakerArgs,
+    ) -> Result<()> {
+        ConfigureOutflowBreaker::handle(ctx, args)
+    }
+
     pub fn set_global_reduce_only(ctx: Context<SetGlobalReduceOnly>, args: SetGlobalReduceOnlyArgs) -> Result<()> {
         SetGlobalReduceOnly::handle_set_global_reduce_only(ctx, args)
     }
@@ -194,7 +255,12 @@ pub mod dusk {
 
     #[access_control(ctx.accounts.validate())]
     pub fn claim_referral_interest<'info>(ctx: Context<'_, '_, '_, 'info, ClaimReferralInterest<'info>>) -> Result<()> {
-        ledger_checked!(ctx, market, ClaimReferralInterest::handle_claim(ctx))
+        ledger_checked!(
+            ctx,
+            market,
+            OutflowKind::Outflow,
+            ClaimReferralInterest::handle_claim(ctx)
+        )
     }
 
     // Protocol auction instructions
@@ -204,7 +270,12 @@ pub mod dusk {
     ) -> Result<()> {
         ctx.accounts.book_pending_interest()?;
         ctx.accounts.validate(&args)?;
-        ledger_checked!(ctx, market, SettleProtocolAuction::handle_settle(ctx, args))
+        ledger_checked!(
+            ctx,
+            market,
+            OutflowKind::Outflow,
+            SettleProtocolAuction::handle_settle(ctx, args)
+        )
     }
 
     // Market instructions
@@ -218,6 +289,11 @@ pub mod dusk {
         SetMarketReduceOnly::handle_set(ctx, args)
     }
 
+    /// The operator lowers its absolute daily outflow cap at once.
+    pub fn lower_outflow_cap(ctx: Context<LowerOutflowCap>, args: LowerOutflowCapArgs) -> Result<()> {
+        LowerOutflowCap::handle(ctx, args)
+    }
+
     /// Announce one atomic change. An optional manager may propose parameters only; LP balances grant no authority.
     pub fn announce_operator_change(
         ctx: Context<AnnounceOperatorChange>,
@@ -228,7 +304,7 @@ pub mod dusk {
 
     /// Permissionless execution after the full exit notice. A new authority accepts a handoff by signing.
     pub fn execute_operator_change<'info>(ctx: Context<'_, '_, '_, 'info, ExecuteOperatorChange<'info>>) -> Result<()> {
-        ledger_checked!(ctx, market, ExecuteOperatorChange::handle(ctx))
+        ledger_checked!(ctx, market, OutflowKind::None, ExecuteOperatorChange::handle(ctx))
     }
 
     /// The operator may cancel any bundle; a manager may cancel its own. Anyone may close obsolete proposals.
@@ -251,7 +327,12 @@ pub mod dusk {
         ctx: Context<'_, '_, '_, 'info, ClaimOperatorRevenue<'info>>,
         args: ClaimOperatorRevenueArgs,
     ) -> Result<()> {
-        ledger_checked!(ctx, market, ClaimOperatorRevenue::handle(ctx, args))
+        ledger_checked!(
+            ctx,
+            market,
+            OutflowKind::Outflow,
+            ClaimOperatorRevenue::handle(ctx, args)
+        )
     }
 
     // Liquidity instructions
@@ -262,7 +343,12 @@ pub mod dusk {
         ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
         ctx.accounts.reconcile_direct_srlp_burns()?;
         ctx.accounts.update_and_validate(&args)?;
-        ledger_checked!(ctx, market, AddLiquidity::handle_add_liquidity(ctx, args))
+        ledger_checked!(
+            ctx,
+            market,
+            OutflowKind::Outflow,
+            AddLiquidity::handle_add_liquidity(ctx, args)
+        )
     }
 
     /// Permissionless launch adapters use the same fully-backed seeding path
@@ -279,7 +365,12 @@ pub mod dusk {
             0,
             ErrorCode::NonZeroSupply
         );
-        ledger_checked!(ctx, market, AddLiquidity::handle_add_liquidity(ctx, args))
+        ledger_checked!(
+            ctx,
+            market,
+            OutflowKind::Outflow,
+            AddLiquidity::handle_add_liquidity(ctx, args)
+        )
     }
 
     pub fn remove_liquidity<'info>(
@@ -289,7 +380,12 @@ pub mod dusk {
         ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
         ctx.accounts.reconcile_direct_srlp_burns()?;
         ctx.accounts.update_and_validate(&args)?;
-        ledger_checked!(ctx, market, RemoveLiquidity::handle_remove_liquidity(ctx, args))
+        ledger_checked!(
+            ctx,
+            market,
+            OutflowKind::Outflow,
+            RemoveLiquidity::handle_remove_liquidity(ctx, args)
+        )
     }
 
     #[access_control(ctx.accounts.validate(&args))]
@@ -312,7 +408,7 @@ pub mod dusk {
             .market
             .bind_optional_repayment_oracle(ctx.remaining_accounts, &Clock::get()?);
         ctx.accounts.update_and_validate(&args)?;
-        ledger_checked!(ctx, market, Harvest::handle_harvest(ctx, args))
+        ledger_checked!(ctx, market, OutflowKind::Outflow, Harvest::handle_harvest(ctx, args))
     }
 
     #[access_control(ctx.accounts.validate(&args))]
@@ -320,7 +416,12 @@ pub mod dusk {
         ctx: Context<'_, '_, '_, 'info, InitializeYieldAccounts<'info>>,
         args: InitializeYieldAccountsArgs,
     ) -> Result<()> {
-        ledger_checked!(ctx, market, InitializeYieldAccounts::handle_initialize(ctx, args))
+        ledger_checked!(
+            ctx,
+            market,
+            OutflowKind::None,
+            InitializeYieldAccounts::handle_initialize(ctx, args)
+        )
     }
 
     #[access_control(ctx.accounts.validate(ctx.remaining_accounts))]
@@ -333,7 +434,7 @@ pub mod dusk {
     // Spot instructions
     pub fn swap<'info>(ctx: Context<'_, '_, '_, 'info, Swap<'info>>, args: SwapArgs) -> Result<()> {
         ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
-        ledger_checked!(ctx, market, Swap::handle_swap(ctx, args))
+        ledger_checked!(ctx, market, OutflowKind::Swap, Swap::handle_swap(ctx, args))
     }
 
     /// Quote the fixed net payment for vault-wide atomic external hLP recovery.
@@ -355,7 +456,12 @@ pub mod dusk {
             .accounts
             .market
             .bind_hlp_recovery_oracle(ctx.remaining_accounts)?;
-        ledger_checked!(ctx, accounts.market, BeginHlpFlash::handle(ctx, args))
+        ledger_checked!(
+            ctx,
+            accounts.market,
+            OutflowKind::HlpRescueBegin,
+            BeginHlpFlash::handle(ctx, args)
+        )
     }
 
     /// Verify the fixed payment and restore the vault's opposite-token hedge.
@@ -364,7 +470,12 @@ pub mod dusk {
             .accounts
             .market
             .bind_hlp_recovery_oracle(ctx.remaining_accounts)?;
-        ledger_checked!(ctx, accounts.market, SettleHlpFlash::handle(ctx))
+        ledger_checked!(
+            ctx,
+            accounts.market,
+            OutflowKind::HlpRescueSettle,
+            SettleHlpFlash::handle(ctx)
+        )
     }
 
     /// Permissionlessly closes an hLP whose current-slot symmetric-EMA backing
@@ -381,7 +492,12 @@ pub mod dusk {
     ) -> Result<()> {
         ctx.accounts.market.bind_hlp_recovery_oracle(ctx.remaining_accounts)?;
         let current_slot = ctx.accounts.update_and_validate(&args)?;
-        ledger_checked!(ctx, market, CloseInsolventHlp::handle(ctx, args, current_slot))
+        ledger_checked!(
+            ctx,
+            market,
+            OutflowKind::HlpRescue,
+            CloseInsolventHlp::handle(ctx, args, current_slot)
+        )
     }
 
     pub fn begin_flash_liquidation<'info>(
@@ -392,7 +508,12 @@ pub mod dusk {
             .accounts
             .market
             .bind_current_oracle(ctx.remaining_accounts)?;
-        ledger_checked!(ctx, accounts.market, BeginFlashLiquidation::handle(ctx, args))
+        ledger_checked!(
+            ctx,
+            accounts.market,
+            OutflowKind::LiquidationBegin,
+            BeginFlashLiquidation::handle(ctx, args)
+        )
     }
 
     pub fn preview_flash_liquidation(
@@ -424,7 +545,12 @@ pub mod dusk {
             .accounts
             .market
             .bind_current_oracle(ctx.remaining_accounts)?;
-        ledger_checked!(ctx, accounts.market, EmergencyLiquidation::handle(ctx, args))
+        ledger_checked!(
+            ctx,
+            accounts.market,
+            OutflowKind::Liquidation,
+            EmergencyLiquidation::handle(ctx, args)
+        )
     }
 
     pub fn preview_emergency_liquidation(
@@ -454,7 +580,12 @@ pub mod dusk {
             .accounts
             .market
             .bind_current_oracle(ctx.remaining_accounts)?;
-        ledger_checked!(ctx, accounts.market, SettleFlashLiquidation::handle(ctx))
+        ledger_checked!(
+            ctx,
+            accounts.market,
+            OutflowKind::LiquidationSettle,
+            SettleFlashLiquidation::handle(ctx)
+        )
     }
 
     // Lending instructions
@@ -466,7 +597,12 @@ pub mod dusk {
             .market
             .bind_optional_repayment_oracle(ctx.remaining_accounts, &Clock::get()?);
         ctx.accounts.update_and_validate(&args)?;
-        ledger_checked!(ctx, market, DepositCollateral::handle_deposit(ctx, args))
+        ledger_checked!(
+            ctx,
+            market,
+            OutflowKind::Outflow,
+            DepositCollateral::handle_deposit(ctx, args)
+        )
     }
 
     pub fn withdraw_collateral<'info>(
@@ -475,13 +611,18 @@ pub mod dusk {
     ) -> Result<()> {
         ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
         ctx.accounts.update_and_validate(&args)?;
-        ledger_checked!(ctx, market, WithdrawCollateral::handle_withdraw(ctx, args))
+        ledger_checked!(
+            ctx,
+            market,
+            OutflowKind::Outflow,
+            WithdrawCollateral::handle_withdraw(ctx, args)
+        )
     }
 
     pub fn borrow<'info>(ctx: Context<'_, '_, '_, 'info, Borrow<'info>>, args: BorrowArgs) -> Result<()> {
         ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
         ctx.accounts.update_and_validate(&args)?;
-        ledger_checked!(ctx, market, Borrow::handle_borrow(ctx, args))
+        ledger_checked!(ctx, market, OutflowKind::Borrow, Borrow::handle_borrow(ctx, args))
     }
 
     pub fn repay<'info>(ctx: Context<'_, '_, '_, 'info, Repay<'info>>, args: RepayArgs) -> Result<()> {
@@ -489,7 +630,7 @@ pub mod dusk {
             .market
             .bind_optional_repayment_oracle(ctx.remaining_accounts, &Clock::get()?);
         ctx.accounts.update_and_validate(&args)?;
-        ledger_checked!(ctx, market, Repay::handle_repay(ctx, args))
+        ledger_checked!(ctx, market, OutflowKind::Outflow, Repay::handle_repay(ctx, args))
     }
 
     /// Adds the signer's tokens to an existing borrow position without granting
@@ -502,7 +643,12 @@ pub mod dusk {
             .market
             .bind_optional_repayment_oracle(ctx.remaining_accounts, &Clock::get()?);
         ctx.accounts.update_and_validate(&args)?;
-        ledger_checked!(ctx, market, DonateCollateral::handle_deposit(ctx, args))
+        ledger_checked!(
+            ctx,
+            market,
+            OutflowKind::Outflow,
+            DonateCollateral::handle_deposit(ctx, args)
+        )
     }
 
     /// Sweeps both collateral balances and closes a debt-free borrow position.
@@ -511,7 +657,12 @@ pub mod dusk {
         ctx: Context<'_, '_, '_, 'info, WithdrawAllCollateral<'info>>,
         args: WithdrawAllCollateralArgs,
     ) -> Result<()> {
-        WithdrawAllCollateral::handle(ctx, args)
+        outflow_metered!(
+            ctx,
+            market,
+            OutflowKind::Outflow,
+            WithdrawAllCollateral::handle(ctx, args)
+        )
     }
 
     /// Returns all remaining collateral to its owner after full leverage repayment.
@@ -519,7 +670,12 @@ pub mod dusk {
         ctx: Context<'_, '_, '_, 'info, WithdrawRepaidLeverage<'info>>,
         args: WithdrawRepaidLeverageArgs,
     ) -> Result<()> {
-        WithdrawRepaidLeverage::handle(ctx, args)
+        outflow_metered!(
+            ctx,
+            market,
+            OutflowKind::Outflow,
+            WithdrawRepaidLeverage::handle(ctx, args)
+        )
     }
 
     // Leverage instructions
@@ -533,6 +689,7 @@ pub mod dusk {
         ledger_checked!(
             ctx,
             market,
+            OutflowKind::Outflow,
             OpenLeverage::handle_open(ctx, args, clock.slot, clock.epoch, clock.unix_timestamp)
         )
     }
@@ -547,6 +704,7 @@ pub mod dusk {
         ledger_checked!(
             ctx,
             market,
+            OutflowKind::Outflow,
             CloseLeverage::handle_close(ctx, args, clock.slot, clock.epoch, clock.unix_timestamp)
         )
     }
@@ -561,6 +719,7 @@ pub mod dusk {
         ledger_checked!(
             ctx,
             market,
+            OutflowKind::Outflow,
             CloseLeverage::handle_delegated_close(ctx, args, clock.slot, clock.epoch, clock.unix_timestamp)
         )
     }
@@ -575,6 +734,7 @@ pub mod dusk {
         ledger_checked!(
             ctx,
             market,
+            OutflowKind::Outflow,
             IncreaseLeverage::handle_increase(ctx, args, clock.slot, clock.epoch, clock.unix_timestamp)
         )
     }
@@ -589,6 +749,7 @@ pub mod dusk {
         ledger_checked!(
             ctx,
             market,
+            OutflowKind::Outflow,
             DecreaseLeverage::handle_decrease(ctx, args, clock.slot, clock.unix_timestamp)
         )
     }
@@ -603,6 +764,7 @@ pub mod dusk {
         ledger_checked!(
             ctx,
             market,
+            OutflowKind::Outflow,
             AddLeverageMargin::handle_add_margin(ctx, args, clock.slot, clock.epoch, true)
         )
     }
@@ -621,6 +783,7 @@ pub mod dusk {
         ledger_checked!(
             ctx,
             market,
+            OutflowKind::Outflow,
             AddLeverageMargin::handle_add_margin(ctx, args, clock.slot, clock.epoch, false)
         )
     }
@@ -657,6 +820,12 @@ pub mod dusk {
     pub fn preview_market(ctx: Context<PreviewMarket>) -> Result<MarketPreview> {
         ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
         PreviewMarket::handle_preview(ctx)
+    }
+
+    /// Outflow circuit breaker room per side: what one withdrawal or borrow
+    /// can take now before it reverts.
+    pub fn preview_outflow(ctx: Context<PreviewMarket>) -> Result<PreviewOutflow> {
+        PreviewMarket::handle_preview_outflow(ctx)
     }
 
     pub fn preview_hlp_order_trigger(
@@ -719,7 +888,12 @@ pub mod dusk {
     ) -> Result<()> {
         ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
         ctx.accounts.update_and_validate(&args)?;
-        ledger_checked!(ctx, market, DepositSingleSided::handle_deposit(ctx, args))
+        ledger_checked!(
+            ctx,
+            market,
+            OutflowKind::Outflow,
+            DepositSingleSided::handle_deposit(ctx, args)
+        )
     }
 
     pub fn withdraw_single_sided<'info>(
@@ -744,9 +918,19 @@ pub mod dusk {
         if terminal {
             // The burn neither accrues nor touches debt, so it must not
             // depend on the rest of the market's ledger either.
-            return WithdrawSingleSided::handle_withdraw(ctx, args);
+            return outflow_metered!(
+                ctx,
+                market,
+                OutflowKind::Outflow,
+                WithdrawSingleSided::handle_withdraw(ctx, args)
+            );
         }
-        ledger_checked!(ctx, market, WithdrawSingleSided::handle_withdraw(ctx, args))
+        ledger_checked!(
+            ctx,
+            market,
+            OutflowKind::Outflow,
+            WithdrawSingleSided::handle_withdraw(ctx, args)
+        )
     }
 
     pub fn fallback<'info>(program_id: &Pubkey, accounts: &'info [AccountInfo<'info>], data: &[u8]) -> Result<()> {
