@@ -6969,7 +6969,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const marketTx = await program.methods
       .setMarketReduceOnly({
         reduceOnly: true,
-        withdrawalsPaused: false,
+        withdrawalsPaused: null,
         clearOperatorCap: false,
       })
       .accounts({
@@ -7061,7 +7061,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
 
     // The guardian pauses; it cannot unpause; the futarchy authority can.
     const guard = async (signer: PublicKey, withdrawalsPaused: boolean, clearOperatorCap = false) => program.methods
-      .setMarketReduceOnly({ reduceOnly: false, withdrawalsPaused, clearOperatorCap })
+      .setMarketReduceOnly({ reduceOnly: null, withdrawalsPaused, clearOperatorCap })
       .accounts({ market: fixture.market, futarchyAuthority, authoritySigner: signer, eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID })
       .transaction();
     await sendTransactionWithUncheckedSigners(await guard(REDUCE_ONLY_EMERGENCY_AUTHORITY, true), [payer], [REDUCE_ONLY_EMERGENCY_AUTHORITY]);
@@ -7074,19 +7074,21 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     await connection.sendTransaction(await guard(payer.publicKey, false), [payer]);
     expect((await room()).paused).to.equal(false);
 
-    // The operator cuts its base cap at once and may not raise it that way;
-    // the futarchy authority clears it.
+    // The operator cuts its base cap at once (never below 5% of the floor)
+    // and may not raise it that way; the futarchy authority clears it.
+    const uncut = (await room()).base;
     const lower = async (baseAmount: number | null) => program.methods
       .lowerOutflowCap({ baseAmount: baseAmount === null ? null : new BN(baseAmount), quoteAmount: null })
       .accounts({ operator: payer.publicKey, market: fixture.market, eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID })
       .transaction();
     await connection.sendTransaction(await lower(1), [payer]);
     trackV2Instruction("lowerOutflowCap", this.test?.title);
-    expect((await room()).base).to.equal(0n);
+    const cut = (await room()).base;
+    expect(cut < uncut).to.equal(true);
     svm.expireBlockhash();
     expect(await failureOf(async () => connection.sendTransaction(await lower(2), [payer]))).to.include("InvalidParameterUpdate");
     await connection.sendTransaction(await guard(payer.publicKey, false, true), [payer]);
-    expect((await room()).base > 0n).to.equal(true);
+    expect((await room()).base).to.equal(uncut);
     await resetFutarchyDefaults();
   });
 

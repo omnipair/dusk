@@ -19764,19 +19764,6 @@ export type Dusk = {
             ]
           },
           {
-            "name": "outflowCap",
-            "fields": [
-              {
-                "name": "baseAmount",
-                "type": "u64"
-              },
-              {
-                "name": "quoteAmount",
-                "type": "u64"
-              }
-            ]
-          },
-          {
             "name": "centerController",
             "fields": [
               {
@@ -19791,6 +19778,19 @@ export type Dusk = {
               {
                 "name": "juniorIncomeShareBps",
                 "type": "u16"
+              }
+            ]
+          },
+          {
+            "name": "outflowCap",
+            "fields": [
+              {
+                "name": "baseAmount",
+                "type": "u64"
+              },
+              {
+                "name": "quoteAmount",
+                "type": "u64"
               }
             ]
           }
@@ -22650,15 +22650,22 @@ export type Dusk = {
         "fields": [
           {
             "name": "reduceOnly",
-            "type": "bool"
+            "docs": [
+              "`None` leaves the flag as it is."
+            ],
+            "type": {
+              "option": "bool"
+            }
           },
           {
             "name": "withdrawalsPaused",
             "docs": [
               "Stops every outflow that adds risk or removes assets; swaps and",
-              "borrower liquidations keep running."
+              "borrower liquidations keep running. `None` leaves it as it is."
             ],
-            "type": "bool"
+            "type": {
+              "option": "bool"
+            }
           },
           {
             "name": "clearOperatorCap",

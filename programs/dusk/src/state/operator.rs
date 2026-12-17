@@ -81,14 +81,6 @@ pub enum MarketParameterUpdate {
     DailyBorrowLimit {
         max_daily_borrow_bps: u16,
     },
-    /// Operator's absolute daily outflow cap per side, in raw atoms; zero
-    /// means none. Raising it waits the operator notice; lowering it is
-    /// immediate through `lower_outflow_cap`. Shares the daily-limit family,
-    /// so one bundle carries at most one of the two daily limits.
-    OutflowCap {
-        base_amount: u64,
-        quote_amount: u64,
-    },
     /// Minimum adaptive centering step. Concentrated markets always retain
     /// the EMA controller and its funded-profit admission check.
     CenterController {
@@ -98,6 +90,16 @@ pub enum MarketParameterUpdate {
     /// this family changes the income share.
     Tranche {
         junior_income_share_bps: u16,
+    },
+    /// Operator's absolute daily outflow cap per side, in raw atoms; zero
+    /// means none. Raising it waits the operator notice; lowering it is
+    /// immediate through `lower_outflow_cap`. Either way each meter keeps at
+    /// least `OUTFLOW_OPERATOR_FLOOR_BPS` of its floor. Shares the
+    /// daily-limit family, so one bundle carries at most one of the two
+    /// daily limits.
+    OutflowCap {
+        base_amount: u64,
+        quote_amount: u64,
     },
 }
 

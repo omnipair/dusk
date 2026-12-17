@@ -9,10 +9,11 @@ use crate::{
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
 pub struct SetMarketReduceOnlyArgs {
-    pub reduce_only: bool,
+    /// `None` leaves the flag as it is.
+    pub reduce_only: Option<bool>,
     /// Stops every outflow that adds risk or removes assets; swaps and
-    /// borrower liquidations keep running.
-    pub withdrawals_paused: bool,
+    /// borrower liquidations keep running. `None` leaves it as it is.
+    pub withdrawals_paused: Option<bool>,
     /// Futarchy authority only: clears the operator's absolute outflow cap,
     /// so the protocol share applies alone.
     pub clear_operator_cap: bool,
@@ -47,11 +48,11 @@ pub struct SetMarketReduceOnly<'info> {
 /// Flags after a guard update: the futarchy authority sets them; the guardian
 /// may only switch each one on, so a stolen guardian key can freeze, never
 /// unfreeze.
-pub(crate) fn guarded_flag(current: bool, requested: bool, is_authority: bool) -> bool {
-    if is_authority {
-        requested
-    } else {
-        current || requested
+pub(crate) fn guarded_flag(current: bool, requested: Option<bool>, is_authority: bool) -> bool {
+    match requested {
+        None => current,
+        Some(requested) if is_authority => requested,
+        Some(requested) => current || requested,
     }
 }
 

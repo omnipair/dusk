@@ -16,7 +16,9 @@ Each side of a market (base, quote) holds assets in three Market-owned vaults:
 the reserve vault, the lending collateral vault and the leverage collateral
 vault. The wrapper reads these six canonical balances before every
 custody-moving instruction runs and again after it returns, and books the
-difference. Nothing else counts: a token account an attacker creates with the
+difference. A Token-2022 transfer fee withheld in a vault still counts as
+custody, so a fee charged on a move between two vaults is not an outflow.
+Nothing else counts: a token account an attacker creates with the
 Market PDA as owner is ignored, and moves between the market's own vaults net
 to zero. The breaker never asks what an instruction meant to do.
 
@@ -40,9 +42,12 @@ rise from $18.4k to $33.4k).
   24 h), set by the futarchy authority and mirrored into each market at its
   next interest accrual.
 - **Operator cap:** each market's operator may set an absolute daily cap per
-  side in token atoms. The smaller cap applies. The operator lowers it at once
-  (`lower_outflow_cap`); raising or clearing it is an `OutflowCap` parameter
-  change with the full operator notice. The futarchy authority may clear it.
+  side in token atoms. The smaller cap applies, but an operator cap never takes
+  a meter below 5% of its floor per day (`OUTFLOW_OPERATOR_FLOOR_BPS`), so an
+  operator can slow exits and never freeze them. The operator lowers it at
+  once (`lower_outflow_cap`); raising or clearing it is an `OutflowCap`
+  parameter change with the full operator notice. The futarchy authority may
+  clear it.
 - **Floor:** a pessimistic balance of the meter's vaults. It follows a lower
   balance with a 12 h half-life and a higher one with a 2.4-day half-life
   (about 87% of a rise in 7 days). It is fed by the balance stored at the end
@@ -102,7 +107,10 @@ no operator parameter sets its speed.
 - **Reduce-only** blocks every risk-increasing action: borrowing, opening or
   increasing leverage, hLP deposits, liquidity seeding, collateral withdrawal
   with debt, and taking profit from a position that stays open
-  (`decrease_leverage` paying out).
+  (`decrease_leverage` paying out while debt remains; a decrease that clears
+  the whole debt may return its surplus).
+- Guard flags are optional per call: `None` leaves a flag as it is, so a
+  futarchy call that only clears an operator cap cannot unpause by accident.
 
 ## Guarantee
 
@@ -144,4 +152,15 @@ credit.
    at 10% if nobody else moves; 90% needs about 22 days.
 5. A fresh deposit is protected only once its credit decays (about a day).
 6. The share is mirrored at accrual: an instruction that does not accrue reads
-   the previous share until the market's next accrual.
+   the previous share until the market's next accrual. The accrual that
+   changes it first closes the elapsed refill under the old share.
+7. hLP rescues (hLP flash, `close_insolvent_hlp`) are booked like
+   liquidations and never refused by the cap, only stopped by the pause.
+8. The lending collateral vault has no meter of its own: a bug in a
+   collateral path can take up to the custody cap, which also counts the
+   reserve (with 1,000,000 in reserve and 100,000 of collateral, all of the
+   collateral). Splitting it out made collateral exits wait more in the v1
+   replay (51 vs 29 hits).
+9. The breaker EMA is not reset when an AMM is wiped and re-seeded at a new
+   price; it catches up with its 1 h half-life, and swaps in that window count
+   or credit the gap.

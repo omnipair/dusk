@@ -10,6 +10,10 @@
 
 use anchor_lang::prelude::*;
 use anchor_spl::{token::Token, token_2022::Token2022};
+use spl_token_2022::{
+    extension::{transfer_fee::TransferFeeAmount, BaseStateWithExtensions, StateWithExtensions},
+    state::Account as Token2022Account,
+};
 
 use crate::{
     constants::{BPS_DENOMINATOR, MS_PER_DAY, NAD},
@@ -18,7 +22,8 @@ use crate::{
     state::{
         Market, OutflowKind, OutflowState, OUTFLOW_BORROW_SHARE_BPS, OUTFLOW_CASH_METER, OUTFLOW_COLLATERAL_VAULT,
         OUTFLOW_CREDIT_HALF_LIFE_MS, OUTFLOW_CUSTODY_METER, OUTFLOW_FLOOR_FALL_HALF_LIFE_MS,
-        OUTFLOW_FLOOR_RISE_HALF_LIFE_MS, OUTFLOW_FLOOR_WARMUP_MS, OUTFLOW_PRICE_EMA_HALF_LIFE_MS,
+        OUTFLOW_FLOOR_RISE_HALF_LIFE_MS, OUTFLOW_FLOOR_WARMUP_MS, OUTFLOW_OPERATOR_FLOOR_BPS,
+        OUTFLOW_PRICE_EMA_HALF_LIFE_MS,
     },
 };
 
@@ -93,7 +98,17 @@ impl<'info> CustodySnapshot<'info> {
                 require!(data.len() >= 72, ErrorCode::InvalidVault);
                 let mut amount = [0u8; 8];
                 amount.copy_from_slice(&data[64..72]);
-                balances.amounts[side][vault] = Some(u64::from_le_bytes(amount));
+                let mut balance = u64::from_le_bytes(amount);
+                // A Token-2022 transfer fee withheld in a vault is still in
+                // custody until someone harvests it, so a fee charged on a
+                // move between two vaults is not an outflow.
+                if *info.owner == Token2022::id() && data.len() > 165 {
+                    let account = StateWithExtensions::<Token2022Account>::unpack(&data)?;
+                    if let Ok(fee) = account.get_extension::<TransferFeeAmount>() {
+                        balance = balance.saturating_add(u64::from(fee.withheld_amount));
+                    }
+                }
+                balances.amounts[side][vault] = Some(balance);
             }
         }
         Ok(balances)
@@ -112,7 +127,9 @@ impl OutflowState {
         let mut cap = floor.saturating_mul(u128::from(self.cap_bps)) / u128::from(BPS_DENOMINATOR);
         let operator_cap = self.sides[side].operator_cap;
         if operator_cap > 0 {
-            cap = cap.min(u128::from(operator_cap).saturating_mul(NAD_U128));
+            let operator_floor =
+                floor.saturating_mul(u128::from(OUTFLOW_OPERATOR_FLOOR_BPS)) / u128::from(BPS_DENOMINATOR);
+            cap = cap.min(u128::from(operator_cap).saturating_mul(NAD_U128).max(operator_floor));
         }
         cap.max(NAD_U128)
     }

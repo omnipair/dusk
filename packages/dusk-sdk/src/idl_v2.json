@@ -19758,19 +19758,6 @@
             ]
           },
           {
-            "name": "OutflowCap",
-            "fields": [
-              {
-                "name": "base_amount",
-                "type": "u64"
-              },
-              {
-                "name": "quote_amount",
-                "type": "u64"
-              }
-            ]
-          },
-          {
             "name": "CenterController",
             "fields": [
               {
@@ -19785,6 +19772,19 @@
               {
                 "name": "junior_income_share_bps",
                 "type": "u16"
+              }
+            ]
+          },
+          {
+            "name": "OutflowCap",
+            "fields": [
+              {
+                "name": "base_amount",
+                "type": "u64"
+              },
+              {
+                "name": "quote_amount",
+                "type": "u64"
               }
             ]
           }
@@ -22644,15 +22644,22 @@
         "fields": [
           {
             "name": "reduce_only",
-            "type": "bool"
+            "docs": [
+              "`None` leaves the flag as it is."
+            ],
+            "type": {
+              "option": "bool"
+            }
           },
           {
             "name": "withdrawals_paused",
             "docs": [
               "Stops every outflow that adds risk or removes assets; swaps and",
-              "borrower liquidations keep running."
+              "borrower liquidations keep running. `None` leaves it as it is."
             ],
-            "type": "bool"
+            "type": {
+              "option": "bool"
+            }
           },
           {
             "name": "clear_operator_cap",

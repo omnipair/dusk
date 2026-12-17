@@ -1070,6 +1070,10 @@ pub const DEFAULT_OUTFLOW_CAP_BPS: u16 = 1_000;
 /// Borrows may fill at most this share of a meter's cap, so exits always keep
 /// at least the rest of each day's capacity.
 pub const OUTFLOW_BORROW_SHARE_BPS: u16 = BPS_DENOMINATOR / 2;
+/// However low the operator sets its absolute cap, each meter keeps at least
+/// this share of its floor per 24 hours (unless the protocol share is lower),
+/// so an operator can slow exits but never freeze them.
+pub const OUTFLOW_OPERATOR_FLOOR_BPS: u16 = 500;
 /// Net-inflow credit decays with this half-life: depositing and withdrawing
 /// the same tokens nets out for hours, but a deposit stops offsetting other
 /// outflows within about a day.

@@ -177,8 +177,11 @@ impl<'info> SetGlobalReduceOnly<'info> {
         let futarchy_authority = &mut ctx.accounts.futarchy_authority;
         let is_authority = crate::instructions::guard_role(ctx.accounts.authority_signer.key(), futarchy_authority)
             .ok_or(ErrorCode::InvalidGuardian)?;
-        futarchy_authority.global_reduce_only =
-            crate::instructions::guarded_flag(futarchy_authority.global_reduce_only, args.reduce_only, is_authority);
+        futarchy_authority.global_reduce_only = crate::instructions::guarded_flag(
+            futarchy_authority.global_reduce_only,
+            Some(args.reduce_only),
+            is_authority,
+        );
         msg!(
             "Global reduce-only mode set to: {}",
             futarchy_authority.global_reduce_only
@@ -216,6 +219,11 @@ impl ConfigureOutflowBreaker<'_> {
         futarchy_authority.guardian = args.guardian;
         futarchy_authority.outflow_cap_bps = args.outflow_cap_bps;
         futarchy_authority.validate()?;
+        msg!(
+            "Outflow breaker: guardian {}, daily share {} bps",
+            args.guardian,
+            args.outflow_cap_bps
+        );
         Ok(())
     }
 }

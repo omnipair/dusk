@@ -336,17 +336,17 @@ fn the_pause_stops_outflows_and_hlp_rescues_but_not_swaps_liquidations_or_deposi
 fn the_operator_cap_is_the_smaller_cap_and_only_lowers_at_once() {
     let mut f = Fixture::new(POOL);
     f.market
-        .lower_outflow_operator_caps([Some(40_000), None], f.slot)
+        .lower_outflow_operator_caps([Some(60_000), None], f.slot)
         .unwrap();
     assert_eq!(
-        f.apply(out(BASE, R, 40_001), OutflowKind::Outflow).unwrap_err(),
+        f.apply(out(BASE, R, 60_001), OutflowKind::Outflow).unwrap_err(),
         error!(ErrorCode::OutflowLimitExceeded)
     );
-    f.apply(out(BASE, R, 40_000), OutflowKind::Outflow).unwrap();
+    f.apply(out(BASE, R, 60_000), OutflowKind::Outflow).unwrap();
     // Raising, or clearing, is not an instant change.
     assert_eq!(
         f.market
-            .lower_outflow_operator_caps([Some(50_000), None], f.slot)
+            .lower_outflow_operator_caps([Some(70_000), None], f.slot)
             .unwrap_err(),
         error!(ErrorCode::InvalidParameterUpdate)
     );
@@ -359,10 +359,57 @@ fn the_operator_cap_is_the_smaller_cap_and_only_lowers_at_once() {
 }
 
 #[test]
+fn an_operator_cut_never_takes_the_cap_below_five_percent_of_the_floor() {
+    let mut f = Fixture::new(POOL);
+    // Cutting to one atom leaves 5% of the 1,000,000 floor per day.
+    f.market.lower_outflow_operator_caps([Some(1), Some(1)], f.slot).unwrap();
+    f.apply(out(BASE, R, 50_000), OutflowKind::Outflow).unwrap();
+    assert_eq!(
+        f.apply(out(BASE, R, 1), OutflowKind::Outflow).unwrap_err(),
+        error!(ErrorCode::OutflowLimitExceeded)
+    );
+    // A protocol share under 5% still applies.
+    f.market.outflow.cap_bps = 300;
+    f.apply(out(QUOTE, R, 30_000), OutflowKind::Outflow).unwrap();
+    assert_eq!(
+        f.apply(out(QUOTE, R, 1), OutflowKind::Outflow).unwrap_err(),
+        error!(ErrorCode::OutflowLimitExceeded)
+    );
+}
+
+#[test]
+fn a_transfer_fee_withheld_in_a_vault_stays_in_custody() {
+    use spl_token_2022::{
+        extension::{transfer_fee::TransferFeeAmount, BaseStateWithExtensionsMut, ExtensionType, StateWithExtensionsMut},
+        state::{Account as TokenAccount, AccountState},
+    };
+    let size = ExtensionType::try_calculate_account_len::<TokenAccount>(&[ExtensionType::TransferFeeAmount]).unwrap();
+    let mut data = vec![0u8; size];
+    {
+        let mut account = StateWithExtensionsMut::<TokenAccount>::unpack_uninitialized(&mut data).unwrap();
+        account.base.amount = 1_000;
+        account.base.state = AccountState::Initialized;
+        account.pack_base();
+        account.init_account_type().unwrap();
+        account.init_extension::<TransferFeeAmount>(true).unwrap().withheld_amount = 7.into();
+    }
+    let key = Pubkey::new_unique();
+    let owner = anchor_spl::token_2022::Token2022::id();
+    let mut lamports = 1;
+    let info = AccountInfo::new(&key, false, false, &mut lamports, &mut data, &owner, false, 0);
+    let mut market = Market::current_layout();
+    market.base_side.reserve_vault = key;
+    let snapshot = CustodySnapshot::take(&market, std::slice::from_ref(&info), &[]).unwrap();
+    assert_eq!(snapshot.before.amounts[0][0], Some(1_007));
+}
+
+#[test]
 fn the_guardian_switches_guards_on_only() {
-    assert!(guarded_flag(false, true, false));
-    assert!(guarded_flag(true, false, false));
-    assert!(!guarded_flag(true, false, true));
+    assert!(guarded_flag(false, Some(true), false));
+    assert!(guarded_flag(true, Some(false), false));
+    assert!(!guarded_flag(true, Some(false), true));
+    assert!(guarded_flag(true, None, true));
+    assert!(!guarded_flag(false, None, false));
     let mut authority = FutarchyAuthority::initialize(
         Pubkey::new_unique(),
         None,

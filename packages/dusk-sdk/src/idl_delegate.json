@@ -4070,6 +4070,21 @@
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "guardian",
+            "docs": [
+              "Emergency key: may switch reduce-only and withdrawal pauses on, never",
+              "off. The futarchy authority rotates it and switches guards off."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "outflow_cap_bps",
+            "docs": [
+              "Share of a meter's floor that may leave a market per 24 hours."
+            ],
+            "type": "u16"
           }
         ]
       }
@@ -5178,6 +5193,18 @@
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "outflow",
+            "docs": [
+              "Outflow circuit breaker (see `state/outflow.rs`). Last, so every",
+              "earlier field keeps its offset."
+            ],
+            "type": {
+              "defined": {
+                "name": "OutflowState"
+              }
+            }
           }
         ]
       }
@@ -5622,6 +5649,172 @@
           {
             "name": "credited",
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "OutflowMeter",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "level_nad",
+            "docs": [
+              "Used capacity (positive) or recent net-inflow credit (negative), in",
+              "billionths of a raw token atom."
+            ],
+            "type": "i128"
+          },
+          {
+            "name": "floor_nad",
+            "docs": [
+              "Pessimistic balance of the vaults this meter watches, in billionths of",
+              "a raw token atom."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "floor_init_slot",
+            "docs": [
+              "One plus the slot at which the floor was first set; zero while unset."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "OutflowSide",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "meters",
+            "docs": [
+              "`[cash, custody]`."
+            ],
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "OutflowMeter"
+                  }
+                },
+                2
+              ]
+            }
+          },
+          {
+            "name": "observed",
+            "docs": [
+              "Balances of `[reserve, collateral, leverage]` vaults at the end of the",
+              "last metered instruction that included each."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                3
+              ]
+            }
+          },
+          {
+            "name": "leverage_vault",
+            "docs": [
+              "Canonical leverage collateral vault, `[\"leverage_collateral\", market,",
+              "mint]`, fixed at market creation. The other two keys live in",
+              "`MarketSide`."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "operator_cap",
+            "docs": [
+              "Operator's absolute daily cap in raw atoms; zero means none. The",
+              "effective cap of each meter is the smaller of this and the share cap."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "OutflowState",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "withdrawals_paused",
+            "docs": [
+              "Guardian or futarchy pause: every outflow that adds risk or removes",
+              "assets reverts; swaps and borrower liquidations keep running."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "cap_bps",
+            "docs": [
+              "Mirror of `FutarchyAuthority::outflow_cap_bps`."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "last_slot",
+            "type": "u64"
+          },
+          {
+            "name": "price_ema_e18",
+            "docs": [
+              "Breaker price EMA (quote per base at the market amount scale) and its",
+              "signed remainder, as in `math::risk::price_ema`."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "price_ema_remainder_nad",
+            "type": "i32"
+          },
+          {
+            "name": "observed_price_e18",
+            "docs": [
+              "`amm.last_trade_price_e18` at the end of the last metered instruction:",
+              "the price that stood over the next elapsed interval."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "pending_unit",
+            "docs": [
+              "Begin half of the flash liquidation or hLP flash unit open in this",
+              "transaction, `[meter][side]`, raw atoms; settled by the paired settle."
+            ],
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "i128",
+                    2
+                  ]
+                },
+                2
+              ]
+            }
+          },
+          {
+            "name": "sides",
+            "docs": [
+              "`[base, quote]`."
+            ],
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "OutflowSide"
+                  }
+                },
+                2
+              ]
+            }
           }
         ]
       }
