@@ -1,21 +1,21 @@
 use crate::{
     constants::{DEVNET_JUNIOR_NOTICE_SLOTS, JUNIOR_MAX_NOTICE_SLOTS, MS_PER_DAY, TARGET_MS_PER_SLOT},
     errors::ErrorCode,
-    math::{mul_div_ceil_u128, mul_div_u128},
+    math::mul_div_ceil_u128,
     state::{JuniorExitConfig, JuniorExitTicket, TrancheCapital},
 };
 use anchor_lang::prelude::*;
 
 impl Default for JuniorExitConfig {
     fn default() -> Self {
-        let (minimum_notice_slots, maximum_notice_slots) = if cfg!(feature = "devnet-short-notice") {
-            (DEVNET_JUNIOR_NOTICE_SLOTS, DEVNET_JUNIOR_NOTICE_SLOTS)
+        let notice_slots = if cfg!(feature = "devnet-short-notice") {
+            DEVNET_JUNIOR_NOTICE_SLOTS
         } else {
-            (7 * MS_PER_DAY / TARGET_MS_PER_SLOT, JUNIOR_MAX_NOTICE_SLOTS)
+            JUNIOR_MAX_NOTICE_SLOTS
         };
         Self {
-            minimum_notice_slots,
-            maximum_notice_slots,
+            minimum_notice_slots: notice_slots,
+            maximum_notice_slots: notice_slots,
             exercise_window_slots: 2 * MS_PER_DAY / TARGET_MS_PER_SLOT,
         }
     }
@@ -48,12 +48,13 @@ impl JuniorExitTicket {
         require!(self.receipts == 0, ErrorCode::InvalidArgument);
         require!(capital.junior_reserve_shares > 0, ErrorCode::InvalidArgument);
         require!(receipts > 0, ErrorCode::AmountZero);
-        let fee = u64::try_from(mul_div_u128(
-            receipts as u128,
-            crate::constants::JUNIOR_EXIT_FEE_BPS as u128,
-            10_000,
-        )?)
-        .map_err(|_| ErrorCode::MarketMathOverflow)?;
+        // The fee rounds up, so splitting an exit across requests never
+        // lowers its total fee. The one exception keeps exits open: the last
+        // receipt is never taken, so a one-receipt request pays nothing
+        // (DUSK-106).
+        let fee = mul_div_ceil_u128(receipts as u128, crate::constants::JUNIOR_EXIT_FEE_BPS as u128, 10_000)?
+            .min(u128::from(receipts - 1));
+        let fee = u64::try_from(fee).map_err(|_| ErrorCode::MarketMathOverflow)?;
         let net = receipts.checked_sub(fee).ok_or(ErrorCode::InsufficientBalance)?;
         require!(net > 0, ErrorCode::AmountZero);
         let mut next = *capital;
@@ -66,16 +67,9 @@ impl JuniorExitTicket {
             next.queued_receipts <= next.junior_receipt_supply - next.permanent_receipts,
             ErrorCode::InsufficientBalance
         );
-        let extra = mul_div_ceil_u128(
-            (config.maximum_notice_slots - config.minimum_notice_slots) as u128,
-            next.queued_receipts as u128,
-            next.junior_receipt_supply as u128,
-        )?;
-        let notice = config
-            .minimum_notice_slots
-            .checked_add(u64::try_from(extra).map_err(|_| ErrorCode::MarketMathOverflow)?)
+        let ready_at = clock
+            .checked_add(config.maximum_notice_slots)
             .ok_or(ErrorCode::MarketMathOverflow)?;
-        let ready_at = clock.checked_add(notice).ok_or(ErrorCode::MarketMathOverflow)?;
         let expires_at = ready_at
             .checked_add(config.exercise_window_slots)
             .ok_or(ErrorCode::MarketMathOverflow)?;
@@ -85,6 +79,7 @@ impl JuniorExitTicket {
             receipts: net,
             ready_at,
             expires_at,
+            restricted_slots_at_request: capital.restricted_slots_at(clock)?,
         };
         Ok(fee)
     }

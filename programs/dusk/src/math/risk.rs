@@ -3,7 +3,7 @@ use anchor_lang::prelude::*;
 use crate::{
     constants::{BPS_DENOMINATOR, NAD, NATURAL_LOG_OF_TWO_NAD, TAYLOR_TERMS},
     errors::ErrorCode,
-    math::{mul_div_u128, slots_to_ms, taylor_exp},
+    math::{div_rem_native, mul_div_u128, slots_to_ms, taylor_exp},
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -17,56 +17,82 @@ pub(crate) fn health_bps(utilized_collateral_value_nad: u128, effective_debt_nad
     if effective_debt_nad == 0 {
         return Ok(u64::MAX);
     }
-    let health = utilized_collateral_value_nad
-        .checked_mul(BPS_DENOMINATOR as u128)
-        .and_then(|value| value.checked_div(effective_debt_nad))
-        .ok_or(ErrorCode::MarketMathOverflow)?;
-    u64::try_from(health).map_err(|_| ErrorCode::MarketMathOverflow.into())
+    // Beyond this whole-number ratio, even the floored result exceeds u64.
+    let scale = u128::from(BPS_DENOMINATOR);
+    if let Some(scaled) = utilized_collateral_value_nad.checked_mul(scale) {
+        return Ok(u64::try_from(scaled / effective_debt_nad).unwrap_or(u64::MAX));
+    }
+    if utilized_collateral_value_nad / effective_debt_nad > u128::from(u64::MAX) / scale {
+        return Ok(u64::MAX);
+    }
+    let health = crate::math::mul_div_u128(utilized_collateral_value_nad, scale, effective_debt_nad)?;
+    Ok(u64::try_from(health).unwrap_or(u64::MAX))
 }
 
-pub(crate) fn ema_u64(last_ema: u64, input: u64, last_slot: u64, current_slot: u64, half_life_ms: u64) -> u64 {
-    if last_ema == 0 || input == 0 {
-        return input;
-    }
-    u64::try_from(ema_u128(
-        last_ema as u128,
-        input as u128,
-        last_slot,
-        current_slot,
-        half_life_ms,
-    ))
-    .unwrap_or(u64::MAX)
-}
-
-pub(crate) fn directional_ema_u64(
-    last_ema: u64,
-    input: u64,
-    last_slot: u64,
-    current_slot: u64,
-    half_life_ms: u64,
-) -> u64 {
-    if last_ema == 0 || input == 0 {
-        return input;
-    }
-    input.min(ema_u64(last_ema, input, last_slot, current_slot, half_life_ms))
-}
-
-pub(crate) fn ema_u128(last_ema: u128, input: u128, last_slot: u64, current_slot: u64, half_life_ms: u64) -> u128 {
-    if last_ema == 0 || input == 0 {
-        return input;
-    }
+pub(crate) fn ema_decay_nad(last_slot: u64, current_slot: u64, half_life_ms: u64) -> u64 {
     let Some(dt) = slots_to_ms(last_slot, current_slot) else {
-        return last_ema;
+        return NAD;
     };
     if dt == 0 || half_life_ms == 0 {
-        return last_ema;
+        return NAD;
     }
     let x = (dt as u128)
         .saturating_mul(NATURAL_LOG_OF_TWO_NAD as u128)
         .checked_div(half_life_ms as u128)
         .unwrap_or(u128::MAX)
         .min(i64::MAX as u128) as i64;
-    let alpha = taylor_exp(-x, NAD, TAYLOR_TERMS) as u128;
+    taylor_exp(-x, NAD, TAYLOR_TERMS)
+}
+
+/// One step of a price EMA at `PRICE_SCALE`, carried as `(value, remainder)`:
+/// the nearest whole unit and a signed remainder in billionths of a unit
+/// (NAD) within `[-NAD/2, NAD/2)`, so the EMA is `value + remainder / NAD`.
+/// It moves toward the observation by `1 - alpha` of the distance, rounded to
+/// a billionth of a unit. Steps far below one unit accumulate in the
+/// remainder, so the EMA keeps its half-life at every price, and frequent
+/// updates cannot hold it short of a steady observation: while the value
+/// differs from the observation the step is at least one billionth
+/// (DUSK-001, Nemesis P154-AMM-02). Zero is the uninitialised sentinel:
+/// either side at zero yields the observation.
+pub(crate) fn price_ema(previous: (u128, i32), observed: u128, alpha_nad: u64) -> (u128, i32) {
+    let (value, remainder) = previous;
+    if value == 0 || observed == 0 {
+        return (observed, 0);
+    }
+    if alpha_nad >= NAD || previous == (observed, 0) {
+        return previous;
+    }
+    let scale = NAD as i64;
+    let weight = NAD - alpha_nad;
+    // In billionths the next EMA is value * NAD + (observed - value) * weight
+    // + remainder * alpha / NAD. The distance splits at NAD, so its whole
+    // part moves by whole units, `units * weight` never exceeding the
+    // distance, and the rest stays below NAD² billionths, within i64.
+    let (units, sub_unit) = div_rem_native(value.abs_diff(observed), u128::from(NAD));
+    let moved = units * u128::from(weight);
+    let toward = sub_unit as i64 * weight as i64;
+    let weighted_remainder = i64::from(remainder) * alpha_nad as i64;
+    let retained = (weighted_remainder + weighted_remainder.signum() * (scale / 2)) / scale;
+    let billionths = if observed > value { toward } else { -toward } + retained;
+    // The nearest whole unit, ties up. The next EMA lies between the previous
+    // one and the observation, so the value stays within [1, max(value,
+    // observed)].
+    let whole = (billionths + scale / 2).div_euclid(scale);
+    let next_remainder = billionths - whole * scale;
+    let base = if observed > value { value + moved } else { value - moved };
+    let next_value = if whole >= 0 {
+        base + whole as u128
+    } else {
+        base - u128::from(whole.unsigned_abs())
+    };
+    (next_value, next_remainder as i32)
+}
+
+pub(crate) fn ema_u128(last_ema: u128, input: u128, last_slot: u64, current_slot: u64, half_life_ms: u64) -> u128 {
+    let alpha = u128::from(ema_decay_nad(last_slot, current_slot, half_life_ms));
+    if alpha == u128::from(NAD) {
+        return last_ema;
+    }
     // floor((input * (NAD - alpha) + last * alpha) / NAD), moved from the
     // older value by a weighted difference. The products of the weighted sum
     // exceed u128 for curve depths above about 3e29 units; the difference
@@ -94,23 +120,7 @@ pub(crate) fn ema_u128_including_zero(
     if last_slot == 0 {
         return input;
     }
-    let Some(dt) = slots_to_ms(last_slot, current_slot) else {
-        return last_ema;
-    };
-    if dt == 0 || half_life_ms == 0 {
-        return last_ema;
-    }
-    let x = (dt as u128)
-        .saturating_mul(NATURAL_LOG_OF_TWO_NAD as u128)
-        .checked_div(half_life_ms as u128)
-        .unwrap_or(u128::MAX)
-        .min(i64::MAX as u128) as i64;
-    let alpha = taylor_exp(-x, NAD, TAYLOR_TERMS) as u128;
-    input
-        .saturating_mul((NAD as u128).saturating_sub(alpha))
-        .saturating_add(last_ema.saturating_mul(alpha))
-        .checked_div(NAD as u128)
-        .unwrap_or(last_ema)
+    ema_u128(last_ema, input, last_slot, current_slot, half_life_ms)
 }
 
 /// Utilization of a side, in bps, as `borrowed / (borrowed + idle_cash)`.

@@ -230,7 +230,7 @@ pub enum ErrorCode {
     #[msg("Wrong LP decimals")]
     WrongLpDecimals,
 
-    #[msg("Asset mint decimals exceed Dusk's 9-decimal AMM precision")]
+    #[msg("Asset mint decimals are too far apart for one market amount scale")]
     UnsupportedAssetDecimals,
 
     #[msg("Invalid vault - token_in_vault and token_out_vault must be different")]
@@ -429,4 +429,10 @@ pub enum ErrorCode {
     HlpFirstDepositTooSmall,
     #[msg("Market has an interest deficit: no new capital, credit or curve-priced exit")]
     InterestDeficit,
+    #[msg("Revenue in a transfer-fee asset is claimed only with the recipient's signature")]
+    RecipientSignatureRequired,
+    #[msg("Multisig LP owners are not supported for yield; hold LP under a single-key owner")]
+    MultisigOwnerUnsupported,
+    #[msg("A market must launch at a price from 1e-12 to 1e12 quote per whole base token")]
+    LaunchPriceOutOfRange,
 }

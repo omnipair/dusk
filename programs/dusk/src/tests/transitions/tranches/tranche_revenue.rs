@@ -16,16 +16,6 @@ fn all_lp_fee_sources_use_the_agreed_split() {
             }
         );
     }
-    assert_eq!(
-        carry
-            .allocate(100, TrancheRevenueSource::LiquidationCoverage, &capital, 5_000)
-            .unwrap(),
-        TrancheRevenueAllocation {
-            senior: 0,
-            junior: 100,
-            rebuild_seed: 0
-        }
-    );
 }
 
 #[test]
@@ -48,16 +38,6 @@ fn empty_and_wiped_junior_rebuild_seed_without_gifting_the_next_depositor() {
     assert_eq!(
         carry.allocate(100, TrancheRevenueSource::SwapFee, &capital, 5_000).unwrap(),
         empty
-    );
-    assert_eq!(
-        carry
-            .allocate(100, TrancheRevenueSource::LiquidationCoverage, &capital, 5_000)
-            .unwrap(),
-        TrancheRevenueAllocation {
-            senior: 0,
-            junior: 0,
-            rebuild_seed: 100
-        }
     );
 }
 

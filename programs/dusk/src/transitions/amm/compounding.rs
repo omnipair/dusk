@@ -5,7 +5,7 @@ pub(super) struct CompoundedTrancheFee {
     pub asset: MarketAsset,
     pub amount: u64,
     pub claimable_lp: u64,
-    pub price: u64,
+    pub price: u128,
 }
 
 impl Market {
@@ -21,7 +21,7 @@ impl Market {
             asset: fee_asset,
             amount: compounded_fee_debit,
             claimable_lp: claimable_lp_fee,
-            price: end_price_nad,
+            price: end_price_e18,
         } = input;
         if !self.side(fee_asset).fees.junior.initialized {
             let amount = self.normalize_amount(compounded_fee_debit as u128, self.side(fee_asset).asset_decimals)?;
@@ -30,7 +30,7 @@ impl Market {
                 end,
                 fee_asset == MarketAsset::Base,
                 amount,
-                end_price_nad as u128,
+                end_price_e18,
                 self.base_side.shares.srlp_supply,
                 self.base_hlp_vault.srlp_shares,
                 self.quote_hlp_vault.srlp_shares,
@@ -73,7 +73,7 @@ impl Market {
                 .ok_or(ErrorCode::SupplyUnderflow)?;
             let value = |state: &IntegratedCurveState| -> Result<u128> {
                 let (base, quote) = state.book_ordinary()?;
-                mul_div_u128(base, end_price_nad as u128, NAD as u128)?
+                Price::value_at(base, end_price_e18, Rounding::Down)?
                     .checked_add(quote)
                     .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
             };
@@ -83,7 +83,7 @@ impl Market {
                 end,
                 fee_asset == MarketAsset::Base,
                 self.normalize_amount(capitalized_fee as u128, self.side(fee_asset).asset_decimals)?,
-                end_price_nad as u128,
+                end_price_e18,
                 senior,
                 self.base_hlp_vault.srlp_shares,
                 self.quote_hlp_vault.srlp_shares,
@@ -92,24 +92,46 @@ impl Market {
             let after = value(end)?;
             let senior_fee = self.normalize_amount(allocation.senior as u128, self.side(fee_asset).asset_decimals)?;
             let senior_fee_value = if fee_asset == MarketAsset::Base {
-                mul_div_u128(senior_fee, end_price_nad as u128, NAD as u128)?
+                Price::value_at(senior_fee, end_price_e18, Rounding::Down)?
             } else {
                 senior_fee
             };
-            let new_static = if static_senior == 0 || self.tranches.junior_reserve_shares == 0 || capitalized_fee == 0 {
-                static_supply
-            } else {
-                let senior_value = mul_div_u128(before, static_senior as u128, static_supply as u128)?
-                    .checked_add(mul_div_u128(senior_fee_value, static_senior as u128, senior as u128)?)
-                    .ok_or(ErrorCode::MarketMathOverflow)?;
-                // Senior keeps its share count, so the rounding of the new
-                // static supply falls entirely on junior. Round it up: a fee
-                // junior did not share in must not floor away a whole junior
-                // reserve share, or repeated dust swaps empty the first-loss
-                // tranche while its receipts stay outstanding.
-                u64::try_from(mul_div_ceil_u128(static_senior as u128, after, senior_value)?)
-                    .map_err(|_| ErrorCode::SupplyOverflow)?
-            };
+            let carry_q64 = self.tranches.junior_compound_carry_q64;
+            let (new_static, carry_q64) =
+                if static_senior == 0 || self.tranches.junior_reserve_shares == 0 || capitalized_fee == 0 {
+                    (static_supply, carry_q64)
+                } else {
+                    // Preserve sub-atom senior value before dividing. Flooring it to
+                    // whole numeraire atoms on each swap also biases junior's price.
+                    let precision = before
+                        .max(after)
+                        .max(senior_fee_value)
+                        .leading_zeros()
+                        .saturating_sub(1)
+                        .min(64);
+                    let senior_value = mul_div_u128(before << precision, static_senior as u128, static_supply as u128)?
+                        .checked_add(mul_div_u128(
+                            senior_fee_value << precision,
+                            static_senior as u128,
+                            senior as u128,
+                        )?)
+                        .ok_or(ErrorCode::MarketMathOverflow)?;
+                    // Senior keeps its share count, so the rounding of the new
+                    // static supply falls entirely on junior. Neither rounding
+                    // direction may repeat per swap: a ceiling lets dust swaps
+                    // move senior principal to junior, and a bare floor strips
+                    // junior a share per swap. Floor the whole shares and carry
+                    // the Q64 fraction, settling a share once it accumulates.
+                    let exact_q64 = mul_div_u128(u128::from(static_senior) << 64, after << precision, senior_value)?;
+                    let carried = u128::from(exact_q64 as u64) + u128::from(carry_q64);
+                    let whole = (exact_q64 >> 64)
+                        .checked_add(carried >> 64)
+                        .ok_or(ErrorCode::SupplyOverflow)?;
+                    (
+                        u64::try_from(whole).map_err(|_| ErrorCode::SupplyOverflow)?,
+                        carried as u64,
+                    )
+                };
             let new_junior = new_static
                 .checked_sub(static_senior)
                 .ok_or(ErrorCode::SupplyUnderflow)?;
@@ -120,6 +142,7 @@ impl Market {
                 new_junior,
                 fee_asset.code(),
                 carry.swap_remainder_bps,
+                carry_q64,
             ));
             end.junior_seed_compound = allocation.rebuild_seed;
         }
@@ -139,7 +162,7 @@ impl Market {
         let state = self.integrated_curve_state_nad()?;
         let mut end = state;
         let price = self
-            .current_concentrated_spot_price_nad()?
+            .current_concentrated_spot_price_e18()?
             .ok_or(ErrorCode::BrokenInvariant)?;
         self.apply_compounded_tranche_fee(
             &state,

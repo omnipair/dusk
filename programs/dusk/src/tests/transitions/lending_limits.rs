@@ -53,3 +53,15 @@ fn a_full_bucket_refills_completely_after_one_day() {
     assert_eq!(limits.decay_remainder_ms, 0);
     assert_eq!(limits.remaining(limit, day_slots).unwrap(), limit);
 }
+
+#[test]
+fn a_base_mark_above_price_scale_squared_keeps_a_positive_quote_price() {
+    use crate::constants::PRICE_SCALE;
+    let invert = |price: u128| Price::invert(price, Rounding::Down);
+    assert_eq!(invert(PRICE_SCALE).unwrap(), PRICE_SCALE);
+    assert_eq!(invert(PRICE_SCALE * PRICE_SCALE).unwrap(), 1);
+    // Floored, this reciprocal is zero and risk observation would reject it.
+    assert_eq!(invert(PRICE_SCALE * PRICE_SCALE + 1).unwrap(), 1);
+    assert_eq!(invert(u128::MAX).unwrap(), 1);
+    assert!(invert(0).is_err());
+}

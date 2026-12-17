@@ -65,24 +65,27 @@ impl Market {
             ErrorCode::HlpNotLiquidatable
         );
         let current_slot = self.amm.last_observation_slot;
-        let ema_collateral = self.hlp_ema_collateral_value_in_borrowed(target, target_claim, opposite, current_slot)?;
+        let ema_collateral =
+            self.hlp_ema_collateral_value_in_borrowed(target, target_claim, opposite, Some(current_slot))?;
         let full = wind_down || ema_collateral <= debt;
         // Reuse the native recovery incentive's health bands. Payment is frozen
         // against the symmetric EMA, independently of the route's execution.
+        // A gap an external write-off opened earns no discount, as it earns no
+        // swap recovery bonus (DUSK-073, Nemesis N5-AMM-01).
         let discount = if opposite == 0 {
             recovery::HLP_RECOVERY_MAX_DISCOUNT_BPS
         } else {
-            (u128::from(gap)
+            (u128::from(gap.saturating_sub(vault.write_off_recovery_exempt))
                 * recovery::HLP_RECOVERY_SAFE_DENOMINATOR
                 * u128::from(recovery::HLP_RECOVERY_MAX_DISCOUNT_BPS)
                 / u128::from(opposite))
             .min(u128::from(recovery::HLP_RECOVERY_MAX_DISCOUNT_BPS)) as u16
         };
         let risk = self.current_risk_at_slot(current_slot)?;
-        let reference = u128::from(match target {
-            MarketAsset::Base => risk.base_price_ema_nad,
-            MarketAsset::Quote => risk.quote_price_ema_nad,
-        });
+        let reference = match target {
+            MarketAsset::Base => risk.base_price_ema_e18,
+            MarketAsset::Quote => risk.quote_price_ema_e18,
+        };
         require!(reference > 0, ErrorCode::InvalidSettlementPrice);
         if full {
             require_gte!(
@@ -92,7 +95,7 @@ impl Market {
             );
             let received = collateral_fee.unwind_credit(target_claim)?;
             let normalized = self.normalize_amount(u128::from(received), self.side(target).asset_decimals)?;
-            let fair = mul_div_u128(normalized, reference, u128::from(NAD))?;
+            let fair = Price::value_at(normalized, reference, Rounding::Down)?;
             let discounted = mul_div_u128(
                 fair,
                 u128::from(BPS_DENOMINATOR - discount),
@@ -129,8 +132,10 @@ impl Market {
             .max(u64::from(self.hlp_frozen(target)));
         let payment_value = engine::asset_value_in_target_nad_with_prices(self, prices, borrowed, credit, target)?;
         let normalized_credit = self.normalize_amount(u128::from(credit), self.side(borrowed).asset_decimals)?;
+        // The collateral worth the credit at the reference does not depend on
+        // the discount: the search below converts it once (Nemesis P154-HLP-01).
+        let fair = Price::amount_for(normalized_credit, reference, Rounding::Up)?;
         let collateral_at = |discount_bps: u16| -> Result<(u64, u64)> {
-            let fair = mul_div_ceil_u128(normalized_credit, u128::from(NAD), reference)?;
             let received = mul_div_ceil_u128(
                 fair,
                 u128::from(BPS_DENOMINATOR),
@@ -166,7 +171,7 @@ impl Market {
         // payment only improves the affordability the discount search proved.
         let released_nad = self.normalize_amount(u128::from(collateral_credit), self.side(target).asset_decimals)?;
         let owed_nad = mul_div_ceil_u128(
-            mul_div_ceil_u128(released_nad, reference, u128::from(NAD))?,
+            Price::value_at(released_nad, reference, Rounding::Up)?,
             u128::from(BPS_DENOMINATOR - low),
             u128::from(BPS_DENOMINATOR),
         )?;

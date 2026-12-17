@@ -131,7 +131,9 @@ jobs:
           name: dusk-mainnet-release-${{ env.SOURCE_COMMIT }}
           path: target/mainnet-release/*
           if-no-files-found: error
-          retention-days: 90
+          # Publishing reads only bundles from main pushes (publish-sdk.yaml),
+          # so a pull request's bundle is kept just long enough to inspect.
+          retention-days: ${{ github.event_name == 'pull_request' && 3 || 90 }}
       - name: Upload exact release binaries and smoke fixtures
         if: inputs.profile != 'legacy-retirement'
         uses: actions/upload-artifact@v4
@@ -141,7 +143,8 @@ jobs:
             target/deploy/*.so
             target/idl/*.json
           if-no-files-found: error
-          retention-days: 7
+          # Read only by test-release-binaries in this same run.
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 7 }}
       - name: Upload unsigned retirement candidate
         if: inputs.profile == 'legacy-retirement'
         uses: actions/upload-artifact@v4

@@ -5,6 +5,24 @@
 > results below retain their original assumptions and are not validation of
 > the current policy. See the [current junior-first waterfall](CREDIT_LOSS_WATERFALL.md).
 
+**2026-12-09 superseding policy (R2-LEV-01):** emergency settlement writes off
+positions insolvent at the EMA price only, whole, and junior absorbs first only
+the shortfall at the EMA price. The 70%-of-maintenance emergency band, emergency
+partials and the half-sale full-sale permission below are historical. See
+[the entry](#2026-12-09-emergency-settlement-writes-off-insolvent-positions-only-nemesis-r2-lev-01).
+
+**2026-12-09 superseding policy:** emergency settlement prices its reference
+curve at the depth EMA but never above the live depth, so depth that leaves
+stops counting at once (Nemesis LEND-01). The 2026-10-16 depth rule below,
+including its ban on `min(observed_depth, ema_depth)`, is historical. See
+[the 2026-12-09 entry](#2026-12-09-settlement-depth-never-exceeds-live-depth-nemesis-lend-01).
+
+**2026-12-08 superseding policy:** partial liquidations take at most half (a
+close factor) and a full close opens only when the position is insolvent or the
+half cannot improve health. The MM + 2 recovery target, discount search and
+full-close proofs below are historical. See
+[liquidation close factor](LIQUIDATION_CLOSE_FACTOR.md).
+
 **2026-10-30 superseding policy:** incentives now depend only on current health.
 The distress clock and observation transaction are removed. Older timing clauses
 below are historical. See [health-only liquidation](HEALTH_ONLY_LIQUIDATION.md).
@@ -728,6 +746,10 @@ not an approved or implemented remedy.
 
 ## 2026-10-16: EMA-priced internal emergency settlement
 
+> The depth part of this entry was superseded on 2026-12-09 (Nemesis LEND-01):
+> settlement now uses the depth EMA capped at the live depth. The price and
+> eligibility rules are unchanged.
+
 Approved: keep V2 linear symmetric-EMA eligibility and stored maintenance terms.
 A current liquidity withdrawal must not by itself move that health threshold.
 Replace emergency live-curve pricing with the configured concentrated curve
@@ -755,3 +777,114 @@ Implementation and verification: [EMA internal settlement](calibration/EMA_INTER
 The SDK quote/event interface now carries reference price/depth. All required
 local checks passed, including 501 native tests in each profile, 64 SDK tests
 and 135 strict LiteSVM tests; no account migration is introduced.
+
+## 2026-12-09: Settlement depth never exceeds live depth (Nemesis LEND-01)
+
+Approved by the user. Emergency settlement, and the native hLP terminal close
+that shares its reference, price the reference curve at
+`Risk::settlement_depth_nad`: the depth EMA, but never more than the observed
+(live) depth. This replaces the 2026-10-16 depth rule and its ban on
+`min(observed_depth, ema_depth)`. The price stays the symmetric EMA, and
+eligibility stays linear symmetric-EMA health, so an LP exit still cannot make a
+position liquidatable.
+
+**Why.** The 2026-10-16 rule kept depth that had left in the reference for
+minutes. Liquidity added, held four minutes and withdrawn made the pool look
+1.94x deeper and paid the settled position about 12.6% more on a sale of 30% of
+the pool; a large honest exit does the same without an attacker. The LPs who
+stayed paid the difference. The rule was set while LP exits were gated on market
+health, before DUSK-006 ungated them and before re-audit M-1. Omnipair v1 also
+priced liquidation on the live reserves, so a depth drop counted there at once.
+
+**How.** Depth that leaves stops counting at once. Depth that arrives counts
+only as the depth EMA (one-minute half-life by default) follows it, so a deposit
+in the settlement's own transaction adds nothing; v1 counted it at once. The
+quote's `reference_depth_nad` reports the depth used.
+
+**Accepted residual risk (the settled position).**
+
+- It absorbs every depth drop at once, including an LP exit just before its
+  sale. Settlement never pays more than the live pool would.
+- For about a minute after liquidity arrives, it can be paid less than the
+  deeper live pool would pay, until the EMA catches up.
+- An LP can lower a settlement by withdrawing first. The difference goes to the
+  LPs who stay, not to the one who leaves.
+
+**Rejected.** A cap at a multiple of live depth (1.10x, 1.25x or 1.50x) would
+have kept part of the 2026-10-16 protection and left the LPs who stay paying up
+to the cap. Settling at `min(depth EMA, admission depth)` would also underpay
+for up to an hour after a deposit.
+
+Tests: `lp_withdrawal_keeps_eligibility_and_shrinks_the_settlement_reference_at_once`,
+`liquidity_held_and_withdrawn_before_settlement_does_not_deepen_it` (the audit's
+trigger; on the old rule it paid 11,106,313 against a fair 9,648,131) and
+`a_deposit_in_the_settlement_slot_does_not_deepen_it`.
+
+## 2026-12-09: Emergency settlement writes off insolvent positions only (Nemesis R2-LEV-01)
+
+**Decided with the user on 2026-12-09.** Supersedes the 2026-10-12 emergency AMM
+recovery fallback, the 70%-of-maintenance emergency band and the 2026-12-08
+emergency partials.
+
+**Finding.** The emergency full sale opened whenever selling half the
+collateral could not improve health. On a reference curve thin relative to the
+position, the half sale's own impact refused it while smaller sales still
+helped. The full sale then booked its impact as a principal write-off that
+junior absorbs first, although the pool took in the collateral at its EMA value:
+in the audit's 3M/3M example the pool gained 76,925 at EMA marks while junior
+lost 123,075 and senior gained 200,000. A same-slot senior LP captured most of
+that transfer.
+
+**Why v1 did not have it.** v1 had one LP class. Its liquidation cancelled the
+debt and moved the seized collateral into the reserves, so every LP shared both
+pro rata; impact only sized the seizure.
+
+**Decision.**
+
+- Solvent positions liquidate through flash routes only: the keeper pays the
+  EMA value less the ramp discount and sells the collateral anywhere.
+- Emergency settlement opens only when the position is insolvent at the EMA
+  price (linear symmetric-EMA collateral value at most the debt) and settles it
+  whole. It needs no outside liquidity; anyone can call it for the caller
+  reward, which is 1% of the sale output at insolvency. A partial is rejected.
+  One extreme is excluded: a write-off whose debt plus caller reward reaches
+  the debt side's whole curve reserve reverts, since that side would be left
+  with no LP capital. Such a position is closed through a flash full close,
+  which needs a keeper's capital. Accepted with the user on 2026-12-10, not a
+  vulnerability; do not report it: it takes one position owing that side's
+  entire LP capital, which is wiped either way (P148-LOSS-06).
+- Junior absorbs first only `debt + caller reward - EMA value of the credited
+  collateral - the protocol's share of the written-off interest` (saturating at
+  zero); the protocol absorbs its own interest share (Nemesis R3-LEV-01). The rest of the write-off, the reference
+  curve's impact, is matched by the collateral the pool takes in and stays a pro
+  rata reserve loss shared by every LP, as in v1.
+- The native hLP terminal close does not take this cap. It absorbs its whole
+  socialized loss junior first, the reference sale's impact included, so junior
+  can pay more than the EMA shortfall on that path; senior never pays before
+  junior is exhausted. Accepted with the user on 2026-12-10, not a
+  vulnerability; do not report it. An exact cap there also needs the forfeited
+  protocol share, a committed risk refresh and one EMA for both quote valuations,
+  and each attempt opened a new finding (Nemesis R4-LEV-01; P148-LOSS-02 to 04).
+
+**Residual risk (accepted).** A solvent position with thin equity and no
+profitable flash route waits until it is insolvent at the EMA price; the owner
+loses the remaining equity, and LPs bear only the shortfall at the EMA price
+plus the pool's later cost of selling the collateral, pro rata. A caller can
+write off a position and buy the collateral back from the pool in the same
+transaction; that profit is the shared selling cost. Keepers using emergency
+partials or the 70% band must switch to this rule when the program deploys.
+The cap values the collateral at the collateral side's symmetric EMA, while
+the loss and the funded pool are valued at the base side's. For a quote debt
+(base collateral) that is the same price. For a base debt (quote collateral)
+the quote side's EMA is tracked apart from the base side's and is not its
+exact reciprocal, so when the two diverge the junior/senior split moves with
+the gap: with 1.2M of debt, 1M of collateral and 20% junior, a quote EMA 12.5%
+above the base EMA's reciprocal moved 100,000 of loss to senior, and 12.5%
+below moved 100,000 to junior. No value leaves the pool; it is a split between
+LP tranches. Accepted, not a vulnerability; do not report it (P148-LOSS-04,
+Nemesis NM-002).
+
+Tests: `emergency_write_off_books_junior_only_the_ema_shortfall` (junior loses
+27,500 with the cap, 227,500 without), `emergency_writes_off_insolvent_positions_whole_only`,
+`emergency_write_off_needs_ema_insolvency_on_both_ledgers`,
+`concentrated_emergency_write_off_opens_at_ema_insolvency`.

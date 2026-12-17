@@ -1,6 +1,10 @@
 use anchor_lang::prelude::*;
 
-use crate::{constants::YIELD_GROWTH_FRACTION_MASK_Q64, errors::ErrorCode, math::accrue_fee_liability_with_remainder};
+use crate::{
+    constants::YIELD_GROWTH_FRACTION_MASK_Q64,
+    errors::ErrorCode,
+    math::{accrue_fee_liability_with_remainder, accrue_fee_liability_with_remainder_wide},
+};
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum YieldTokenKind {
@@ -32,8 +36,12 @@ pub struct YieldAccount {
     pub recipient: Pubkey,
     pub swap_fee_checkpoint_q64: u128,
     pub interest_checkpoint_q64: u128,
+    /// Bounded by the market's u64 swap-fee liability.
     pub accrued_swap_fee_amount: u64,
-    pub accrued_interest_amount: u64,
+    /// Credited interest is tracked in u128 market-wide, so a holder that
+    /// stays uncheckpointed can accrue more than u64::MAX atoms. Harvest pays
+    /// it in u64-sized slices.
+    pub accrued_interest_amount: u128,
     /// Sub-token fixed-point entitlement carried across checkpoints. Keeping
     /// this remainder prevents transfer/checkpoint frequency from destroying
     /// holder yield through repeated flooring.
@@ -106,7 +114,7 @@ impl YieldAccount {
             self.swap_fee_checkpoint_q64,
             self.swap_fee_remainder_q64,
         )?;
-        let (interest_amount, interest_remainder_q64) = accrue_fee_liability_with_remainder(
+        let (interest_amount, interest_remainder_q64) = accrue_fee_liability_with_remainder_wide(
             balance,
             interest_growth_index_q64,
             self.interest_checkpoint_q64,
@@ -132,7 +140,7 @@ impl YieldAccount {
         self.accrued_swap_fee_amount = 0;
         self.accrued_interest_amount = self
             .accrued_interest_amount
-            .checked_sub(interest_paid)
+            .checked_sub(u128::from(interest_paid))
             .ok_or(ErrorCode::MarketMathOverflow)?;
         Ok(())
     }
@@ -162,8 +170,8 @@ impl YieldAccount {
             .ok_or(ErrorCode::MarketMathOverflow)?;
         self.accrued_interest_amount = self
             .accrued_interest_amount
-            .checked_add(interest_amount)
-            .and_then(|value| value.checked_add(interest_carry))
+            .checked_add(u128::from(interest_amount))
+            .and_then(|value| value.checked_add(u128::from(interest_carry)))
             .ok_or(ErrorCode::MarketMathOverflow)?;
         self.swap_fee_remainder_q64 =
             u64::try_from(swap_scaled & YIELD_GROWTH_FRACTION_MASK_Q64).map_err(|_| ErrorCode::MarketMathOverflow)?;

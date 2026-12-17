@@ -36,6 +36,35 @@ export const REQUIRED_SWAP_COMPUTE_SCENARIOS = [
 
 export type SwapComputeScenario = (typeof REQUIRED_SWAP_COMPUTE_SCENARIOS)[number];
 
+/**
+ * Deterministic scenarios at realistic prices, each measuring the one
+ * top-level Dusk instruction named here: a SOL/USDC-like 9/6-decimal market
+ * at a price of 150 (CPMM swap, concentrated swap, quote-debt openLeverage)
+ * and an ETH/USDC-like 18/6-decimal CPMM swap at 3,000. Prices above about
+ * 18 take u128 paths that the price-2 fixtures above never reach.
+ */
+export const PRICED_COMPUTE_SCENARIOS = {
+  cpmm_sol_usdc_150: "swap",
+  concentrated_sol_usdc_150: "swap",
+  open_leverage_sol_usdc_150: "openLeverage",
+  cpmm_eth_usdc_18_6_decimals: "swap",
+} as const;
+
+export type PricedComputeScenario = keyof typeof PRICED_COMPUTE_SCENARIOS;
+type ComputeScenario = SwapComputeScenario | PricedComputeScenario;
+const ALL_COMPUTE_SCENARIOS: readonly ComputeScenario[] = [
+  ...REQUIRED_SWAP_COMPUTE_SCENARIOS,
+  ...(Object.keys(PRICED_COMPUTE_SCENARIOS) as PricedComputeScenario[]),
+];
+
+/**
+ * Scenarios measured and printed before their first baseline exists. A
+ * missing baseline for these does not fail a complete-baseline run. Once a
+ * fully successful CI run prints its candidate, add that line to
+ * COMPUTE_SCENARIO_BASELINES and remove the name here.
+ */
+const PENDING_BASELINE_SCENARIOS: readonly ComputeScenario[] = [];
+
 type ComputeScenarioBaseline = {
   measuredMaximum: bigint;
   ceiling: bigint;
@@ -64,27 +93,31 @@ type MeasuredSwapTransaction = {
 export const ORDINARY_SWAP_COMPUTE_UNIT_LIMIT = 100_000n;
 
 const COMPUTE_SCENARIO_BASELINES: Partial<
-  Record<SwapComputeScenario, ComputeScenarioBaseline>
+  Record<ComputeScenario, ComputeScenarioBaseline>
 > = {
-  cpmm_same_slot: { measuredMaximum: 90_802n, ceiling: 95_343n },
-  cpmm_advanced_slot: { measuredMaximum: 123_024n, ceiling: 129_176n },
-  cpmm_active_debt: { measuredMaximum: 154_903n, ceiling: 162_649n },
-  concentrated_centered: { measuredMaximum: 144_221n, ceiling: 151_433n },
-  concentrated_transition: { measuredMaximum: 145_825n, ceiling: 153_117n },
-  concentrated_tail: { measuredMaximum: 144_336n, ceiling: 151_553n },
-  dynamic_fee_divergence_stress: { measuredMaximum: 189_202n, ceiling: 198_663n },
-  dynamic_fee_volatility_stress: { measuredMaximum: 133_701n, ceiling: 140_387n },
-  retained_surcharge: { measuredMaximum: 245_805n, ceiling: 258_096n },
-  controller_due_recenter: { measuredMaximum: 243_954n, ceiling: 256_152n },
-  concentrated_hlp_active: { measuredMaximum: 378_100n, ceiling: 397_005n },
-  concentrated_hlp_funding_interest: { measuredMaximum: 378_100n, ceiling: 397_005n },
-  joint_shock_hlp_same_slot: { measuredMaximum: 402_059n, ceiling: 422_162n },
-  joint_shock_hlp_one_day: { measuredMaximum: 498_997n, ceiling: 523_947n },
-  hlp_active: { measuredMaximum: 133_887n, ceiling: 140_582n },
-  token_2022_swap: { measuredMaximum: 103_392n, ceiling: 108_562n },
-  public_interest_hlp_cpmm: { measuredMaximum: 209_116n, ceiling: 219_572n },
-  public_interest_hlp_concentrated: { measuredMaximum: 377_715n, ceiling: 396_601n },
-  hlp_cash_carry: { measuredMaximum: 393_942n, ceiling: 413_640n },
+  cpmm_same_slot: { measuredMaximum: 94_453n, ceiling: 99_176n },
+  cpmm_advanced_slot: { measuredMaximum: 124_170n, ceiling: 130_379n },
+  cpmm_active_debt: { measuredMaximum: 153_234n, ceiling: 160_896n },
+  concentrated_centered: { measuredMaximum: 147_941n, ceiling: 155_339n },
+  concentrated_transition: { measuredMaximum: 149_545n, ceiling: 157_023n },
+  concentrated_tail: { measuredMaximum: 148_055n, ceiling: 155_458n },
+  dynamic_fee_divergence_stress: { measuredMaximum: 192_853n, ceiling: 202_496n },
+  dynamic_fee_volatility_stress: { measuredMaximum: 134_847n, ceiling: 141_590n },
+  retained_surcharge: { measuredMaximum: 249_510n, ceiling: 261_986n },
+  controller_due_recenter: { measuredMaximum: 257_557n, ceiling: 270_435n },
+  concentrated_hlp_active: { measuredMaximum: 382_572n, ceiling: 401_701n },
+  concentrated_hlp_funding_interest: { measuredMaximum: 382_572n, ceiling: 401_701n },
+  joint_shock_hlp_same_slot: { measuredMaximum: 406_554n, ceiling: 426_882n },
+  joint_shock_hlp_one_day: { measuredMaximum: 499_651n, ceiling: 524_634n },
+  hlp_active: { measuredMaximum: 137_900n, ceiling: 144_795n },
+  token_2022_swap: { measuredMaximum: 107_139n, ceiling: 112_496n },
+  public_interest_hlp_cpmm: { measuredMaximum: 214_887n, ceiling: 225_632n },
+  public_interest_hlp_concentrated: { measuredMaximum: 383_603n, ceiling: 402_784n },
+  hlp_cash_carry: { measuredMaximum: 398_456n, ceiling: 418_379n },
+  cpmm_sol_usdc_150: { measuredMaximum: 125_951n, ceiling: 132_249n },
+  concentrated_sol_usdc_150: { measuredMaximum: 181_267n, ceiling: 190_331n },
+  open_leverage_sol_usdc_150: { measuredMaximum: 234_421n, ceiling: 246_143n },
+  cpmm_eth_usdc_18_6_decimals: { measuredMaximum: 140_469n, ceiling: 147_493n },
 };
 
 Object.entries(COMPUTE_SCENARIO_BASELINES).forEach(([scenario, baseline]) => {
@@ -103,7 +136,7 @@ const computeUnitDetails = new Map<
   InstructionId,
   { count: number; total: bigint; max: bigint }
 >();
-const computeScenarioDetails = new Map<SwapComputeScenario, ComputeScenarioDetail>();
+const computeScenarioDetails = new Map<ComputeScenario, ComputeScenarioDetail>();
 let externalTransferHookCompute: ComputeScenarioDetail | undefined;
 let measuredTransactionCount = 0;
 let measuredTransactionTotal = 0n;
@@ -338,10 +371,27 @@ export function recordSwapComputeScenario(
   scenario: SwapComputeScenario,
   measurement: MeasuredSwapTransaction
 ) {
+  recordComputeScenario(scenario, "swap", measurement);
+}
+
+/** Attribute one successful transaction to a priced scenario. Its ceiling is
+ * enforced like the swap scenarios' once a baseline exists. */
+export function recordPricedComputeScenario(
+  scenario: PricedComputeScenario,
+  measurement: MeasuredSwapTransaction
+) {
+  recordComputeScenario(scenario, PRICED_COMPUTE_SCENARIOS[scenario], measurement);
+}
+
+function recordComputeScenario(
+  scenario: ComputeScenario,
+  instruction: InstructionId,
+  measurement: MeasuredSwapTransaction
+) {
   const duskInstructions = topLevelDuskInstructions(measurement.transaction);
-  if (duskInstructions.length !== 1 || duskInstructions[0] !== "swap") {
+  if (duskInstructions.length !== 1 || duskInstructions[0] !== instruction) {
     throw new Error(
-      `${scenario} must measure exactly one top-level Dusk swap; found ${duskInstructions.join(", ") || "none"}`
+      `${scenario} must measure exactly one top-level Dusk ${instruction}; found ${duskInstructions.join(", ") || "none"}`
     );
   }
   const { computeUnits } = measurement;
@@ -420,15 +470,17 @@ export function assertRequiredSwapComputeScenarios() {
     );
   }
 
-  const missing = REQUIRED_SWAP_COMPUTE_SCENARIOS.filter(
+  const missing = ALL_COMPUTE_SCENARIOS.filter(
     (scenario) => !computeScenarioDetails.has(scenario)
   );
   if (missing.length > 0) {
-    throw new Error(`Missing deterministic swap CU scenarios: ${missing.join(", ")}`);
+    throw new Error(`Missing deterministic CU scenarios: ${missing.join(", ")}`);
   }
 
-  const missingBaselines = REQUIRED_SWAP_COMPUTE_SCENARIOS.filter(
-    (scenario) => COMPUTE_SCENARIO_BASELINES[scenario] === undefined
+  const missingBaselines = ALL_COMPUTE_SCENARIOS.filter(
+    (scenario) =>
+      COMPUTE_SCENARIO_BASELINES[scenario] === undefined &&
+      !PENDING_BASELINE_SCENARIOS.includes(scenario)
   );
   if (
     process.env.DUSK_REQUIRE_COMPLETE_CU_BASELINE === "1" &&
@@ -447,7 +499,7 @@ export function assertRequiredSwapComputeScenarios() {
 
 function printComputeScenarioReport() {
   console.log("\nDeterministic Swap-Path Compute Scenarios");
-  REQUIRED_SWAP_COMPUTE_SCENARIOS.forEach((scenario) => {
+  ALL_COMPUTE_SCENARIOS.forEach((scenario) => {
     const detail = computeScenarioDetails.get(scenario);
     const baseline = COMPUTE_SCENARIO_BASELINES[scenario];
     if (!detail) {
@@ -460,7 +512,9 @@ function printComputeScenarioReport() {
         ? `< ${ORDINARY_SWAP_COMPUTE_UNIT_LIMIT.toLocaleString()}`
         : process.env.DUSK_REQUIRE_COMPLETE_CU_BASELINE === "1" && baseline
           ? `≤ ${baseline.ceiling.toLocaleString()}`
-          : "candidate mode; prior ceiling not enforced";
+          : baseline
+            ? "candidate mode; prior ceiling not enforced"
+            : "baseline pending; not enforced";
     console.log(
       `  ✓ ${scenario.padEnd(32)} max ${detail.max
         .toLocaleString()
@@ -471,12 +525,12 @@ function printComputeScenarioReport() {
   });
 
   if (
-    REQUIRED_SWAP_COMPUTE_SCENARIOS.every((scenario) =>
+    ALL_COMPUTE_SCENARIOS.every((scenario) =>
       computeScenarioDetails.has(scenario)
     )
   ) {
     console.log("\nFinished-binary baseline candidates (accept only if the full suite passed):");
-    REQUIRED_SWAP_COMPUTE_SCENARIOS.forEach((scenario) => {
+    ALL_COMPUTE_SCENARIOS.forEach((scenario) => {
       const measuredMaximum = computeScenarioDetails.get(scenario)!.max;
       const ceiling = (measuredMaximum * 105n + 99n) / 100n;
       console.log(

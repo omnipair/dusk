@@ -36,8 +36,8 @@ rewards, insurance limits and principal-first loss waterfall are unchanged.
 
 ## SDK and events
 
-`EmergencyLiquidationQuote` adds `reference_price_nad` (debt per collateral,
-1e9 scale) and `reference_depth_nad` (normalized curve depth). Both preview and
+`EmergencyLiquidationQuote` adds `reference_price_e18` (debt per collateral,
+at `PRICE_SCALE`, now 1e18) and `reference_depth_nad` (normalized curve depth). Both preview and
 `EmergencyLiquidationSettled` expose them. Account layouts are unchanged.
 
 `DuskLiquidations.previewEmergency()` decodes the new fields.

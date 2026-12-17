@@ -127,6 +127,34 @@ fn hlp_entry_then_exit_returns_at_most_the_deposit() {
     assert!(gains.is_empty(), "{gains:#?}");
 }
 
+/// DUSK-006: an hLP exit is cash-gated, not health-gated. With a quote
+/// borrower in the market, a base hLP holder exits.
+#[test]
+fn hlp_exit_is_not_gated_on_market_health() {
+    let mut market = hlp_market(EXIT_PAIRS[1], 50_000_000.0, false);
+    market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
+    market.config.global_health_contribution_cap_bps = 15_000;
+    market.observe_current_risk(1).unwrap();
+    let mut position = BorrowPosition::default();
+    position.clear_liquidation_auction();
+    let collateral = market.side(MarketAsset::Base).reserves.cash_reserve / 50;
+    market
+        .deposit_collateral(&mut position, MarketAsset::Base, collateral)
+        .unwrap();
+    // SOL at 150 USDC, 9 and 6 decimals: borrow half the collateral's value.
+    market
+        .borrow(&mut position, MarketAsset::Quote, collateral * 75 / 1_000, 0, 1)
+        .unwrap();
+    let health = market.market_health().unwrap().quote_debt_health_bps;
+    assert!(health > 10_000, "{health}");
+
+    let exit = market
+        .withdraw_single_sided(MarketAsset::Base, market.base_hlp_vault.hlp_supply / 2)
+        .expect("an hLP exit with a borrower in the market");
+    assert!(exit.target_amount_out > 0);
+    market.assert_market_invariants().unwrap();
+}
+
 proptest! {
     /// The exit burns the fewest shares, starting from the floored
     /// proportional count, whose debt reduction covers the exiting fraction

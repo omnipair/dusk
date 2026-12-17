@@ -117,18 +117,18 @@ fn error_name(error: anchor_lang::error::Error) -> String {
     }
 }
 
-fn price(market: &Market, collateral: MarketAsset) -> u64 {
-    let p = market.current_concentrated_spot_price_nad().unwrap().unwrap();
+fn price(market: &Market, collateral: MarketAsset) -> u128 {
+    let p = market.current_concentrated_spot_price_e18().unwrap().unwrap();
     match collateral {
         MarketAsset::Base => p,
-        MarketAsset::Quote => (u128::from(NAD).pow(2) / u128::from(p)) as u64,
+        MarketAsset::Quote => Price::invert(p, Rounding::Down).unwrap(),
     }
 }
 
 // Match a requested debt-per-collateral marginal price through native trades.
 // The binary search uses actual post-transition prices, including hLP and fees.
 // Failure to reach a target is surfaced; no reserves or price are overwritten.
-fn stress_to(market: &mut Market, asset: MarketAsset, target: u64, slot: u64) -> std::result::Result<(), String> {
+fn stress_to(market: &mut Market, asset: MarketAsset, target: u128, slot: u64) -> std::result::Result<(), String> {
     if price(market, asset) <= target {
         market.observe_current_risk(slot).map_err(error_name)?;
         return Ok(());
@@ -231,10 +231,10 @@ fn one_case_with_policy(case: Case, policy: Policy) -> Totals {
     // Restore the initial external mark using an ACTUAL native countertrade,
     // including its fees, inventory movements and hLP changes. Never overwrite
     // reserves or concentrate a CPMM by multiplying its available inventory.
-    if let Err(e) = stress_to(&mut market, asset, NAD, 3) {
+    if let Err(e) = stress_to(&mut market, asset, PRICE_SCALE, 3) {
         totals.blocked = format!("entry_reprice:{e}");
     }
-    let opening = NAD;
+    let opening = PRICE_SCALE;
     let mut target = opening;
     let mut slot = 2;
     for step in 1..=180 {
@@ -260,15 +260,15 @@ fn one_case_with_policy(case: Case, policy: Policy) -> Totals {
             1 => target * 9_700 / 10_000,
             _ => opening * 55 / 100,
         };
-        let center_before = market.current_curve_center_price_nad().unwrap();
+        let center_before = market.current_curve_center_price_e18().unwrap();
         if let Err(e) = stress_to(&mut market, asset, target, slot) {
             totals.blocked = format!("stress:{e}");
             break;
         }
-        totals.recentered += u64::from(market.current_curve_center_price_nad().unwrap() != center_before);
+        totals.recentered += u64::from(market.current_curve_center_price_e18().unwrap() != center_before);
         totals.deferred += u64::from(market.amm.deferred_controller_target.kind != 0);
         let branch = market
-            .amm_preview_metrics(market.risk.cached_spot_base_price_nad)
+            .amm_preview_metrics(market.risk.cached_spot_base_price_e18)
             .unwrap()
             .concentrated_curve_branch;
         totals.tail_observations += u64::from(branch == 0 || branch == 4);

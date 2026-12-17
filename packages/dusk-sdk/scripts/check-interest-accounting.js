@@ -4,7 +4,7 @@ import {
   accrueGrowthQ64, borrowDebtBreakdown, claimableInterest, harvestableInterest, hlpFundingInterest,
   interestGrowthIndexQ64, marketInterestLedger, quoteProtocolInterestShare,
 } from "../dist/interest-accounting.js";
-import { quoteReferralInterestShare } from "../dist/referral.js";
+import { quoteReferralInterestShare, quoteReferralInterestShareWithCarry } from "../dist/index.js";
 import { transferFeeCredit, transferFeeNotice, transferInverseFee } from "../dist/transfer-fees.js";
 
 const zero = transferFeeNotice(null, 1n);
@@ -66,6 +66,25 @@ test("claimable interest is the stored amount plus the lane index change, junior
   assert.equal(harvestableInterest({ claimable: 61n, market, asset: "quote" }), 61n);
 });
 
+test("holder interest can exceed a u64 harvest both before and after a checkpoint", () => {
+  const maxTransfer = Q64 - 1n;
+  const growthIndexQ64 = (maxTransfer / 1_000n + 1n) * Q64;
+  const holder = { tokenKind: 0, escrowBalance: 0n, accruedInterestAmount: 0n, interestCheckpointQ64: 0n, interestRemainderQ64: 0n };
+  const claimable = claimableInterest({ yieldAccount: holder, lpBalance: 1_000n, growthIndexQ64 });
+  assert.equal(claimable, maxTransfer + 385n);
+
+  const checkpointed = { ...holder, accruedInterestAmount: claimable, interestCheckpointQ64: growthIndexQ64 };
+  assert.equal(claimableInterest({ yieldAccount: checkpointed, lpBalance: 1_000n, growthIndexQ64 }), claimable);
+  const market = { baseSide: { reserves: { cashReserve: maxTransfer } } };
+  const paid = harvestableInterest({ claimable, market, asset: "base" });
+  assert.equal(paid, maxTransfer);
+  const afterHarvest = { ...checkpointed, accruedInterestAmount: claimable - paid };
+  assert.equal(claimableInterest({ yieldAccount: afterHarvest, lpBalance: 1_000n, growthIndexQ64 }), 385n);
+  assert.throws(() => claimableInterest({
+    yieldAccount: { ...holder, accruedInterestAmount: (1n << 128n) - 1n }, lpBalance: 1n, growthIndexQ64: Q64,
+  }), RangeError);
+});
+
 test("each holder kind reads its own interest lane, retired cohorts their frozen index", () => {
   const side = (offset) => ({
     fees: { interestGrowthIndexQ64: 10n + offset, junior: { interestGrowthQ64: 20n + offset } },
@@ -98,10 +117,52 @@ test("the ledger reads as bigints and the protocol share of a payment is pooled 
   assert.equal(quoteProtocolInterestShare({ interestPaid: 0n, ledger: { publicRecognized: 0n, fundingRecognized: 0n, protocolUnpaid: 0n } }), 0n);
   assert.throws(() => quoteProtocolInterestShare({ interestPaid: 1_001n, ledger }));
   assert.throws(() => quoteProtocolInterestShare({ interestPaid: 1n, ledger: { ...ledger, protocolUnpaid: 1_001n } }));
-  // The referral partner takes its floored share of that protocol revenue.
+  // The legacy estimate applies the partner share to booked protocol revenue.
   assert.deepEqual(quoteReferralInterestShare({ interestPaid: 333n, protocolInterestRevenue: 49n, interestShareBps: 2_500 }),
     { interestPaid: 333n, protocolInterestRevenue: 49n, interestShareBps: 2_500, referralAmount: 12n });
   assert.throws(() => quoteReferralInterestShare({ interestPaid: 3n, protocolInterestRevenue: 4n, interestShareBps: 0 }));
+});
+
+test("split referral payments credit the same commission as a single payment", () => {
+  const empty = { wholeAtoms: 0n, fractionalUnits: 0n };
+  const payment = { interestPaid: 2n, protocolInterestRevenue: 1n, interestShareBps: 5_000, earnedProtocolQ64: Q64 };
+  const first = quoteReferralInterestShareWithCarry({ ...payment, pendingCommission: empty });
+  assert.equal(first.referralAmount, 0n);
+  assert.deepEqual(first.nextPendingCommission, { wholeAtoms: 0n, fractionalUnits: 5_000n * Q64 });
+  const second = quoteReferralInterestShareWithCarry({ ...payment, pendingCommission: first.nextPendingCommission });
+  assert.equal(second.referralAmount, 1n);
+  assert.deepEqual(second.nextPendingCommission, empty);
+  const single = quoteReferralInterestShareWithCarry({
+    ...payment, interestPaid: 4n, protocolInterestRevenue: 2n, earnedProtocolQ64: 2n * Q64, pendingCommission: empty,
+  });
+  assert.equal(single.referralAmount, first.referralAmount + second.referralAmount);
+  assert.deepEqual(single.nextPendingCommission, second.nextPendingCommission);
+});
+
+test("referral earnings follow the repaid shares and whole unpaid commission carries forward", () => {
+  const payment = { interestPaid: 4n, interestShareBps: 5_000, pendingCommission: { wholeAtoms: 0n, fractionalUnits: 0n } };
+  const unfunded = quoteReferralInterestShareWithCarry({ ...payment, earnedProtocolQ64: 2n * Q64, protocolInterestRevenue: 0n });
+  assert.equal(unfunded.referralAmount, 0n);
+  assert.deepEqual(unfunded.nextPendingCommission, { wholeAtoms: 1n, fractionalUnits: 0n });
+  const funded = quoteReferralInterestShareWithCarry({
+    ...payment, earnedProtocolQ64: 0n, protocolInterestRevenue: 3n, pendingCommission: unfunded.nextPendingCommission,
+  });
+  assert.equal(funded.referralAmount, 1n);
+  assert.deepEqual(funded.nextPendingCommission, payment.pendingCommission);
+});
+
+test("referral commission preserves full-width earnings and checks the native limits", () => {
+  const u64Max = Q64 - 1n, u128Max = Q64 * Q64 - 1n;
+  const payment = { interestPaid: u64Max, protocolInterestRevenue: u64Max, interestShareBps: 10_000,
+    earnedProtocolQ64: u128Max, pendingCommission: { wholeAtoms: 0n, fractionalUnits: 0n } };
+  const quote = quoteReferralInterestShareWithCarry(payment);
+  assert.equal(quote.referralAmount, u64Max);
+  assert.deepEqual(quote.nextPendingCommission, { wholeAtoms: 0n, fractionalUnits: u64Max * 10_000n });
+  assert.throws(() => quoteReferralInterestShareWithCarry({ ...payment, interestPaid: 0n }), RangeError);
+  assert.throws(() => quoteReferralInterestShareWithCarry({ ...payment, earnedProtocolQ64: Number.MAX_SAFE_INTEGER + 1 }), RangeError);
+  assert.throws(() => quoteReferralInterestShareWithCarry({ ...payment, earnedProtocolQ64: u128Max + 1n }), RangeError);
+  assert.throws(() => quoteReferralInterestShareWithCarry({ ...payment, pendingCommission: { wholeAtoms: u128Max, fractionalUnits: 0n } }), RangeError);
+  assert.throws(() => quoteReferralInterestShareWithCarry({ ...payment, pendingCommission: { wholeAtoms: 0n, fractionalUnits: 10_000n * Q64 } }), RangeError);
 });
 
 test("inverse transfer fee mirrors SPL calculate_inverse_fee", () => {

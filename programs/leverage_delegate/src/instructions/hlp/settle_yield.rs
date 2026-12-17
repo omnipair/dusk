@@ -34,6 +34,7 @@ pub struct SettleHlpOrderYield<'info> {
     #[account(
         mut,
         constraint = owner_hlp_account.owner == order.owner @ LeverageDelegateError::InvalidTokenAccount,
+        constraint = owner_hlp_account.key() == canonical_token_account(&order.owner, &target_hlp_mint.to_account_info()) @ LeverageDelegateError::InvalidTokenAccount,
         constraint = owner_hlp_account.mint == target_hlp_mint.key() @ LeverageDelegateError::InvalidTokenAccount,
     )]
     pub owner_hlp_account: Box<InterfaceAccount<'info, TokenAccount>>,
@@ -50,16 +51,18 @@ pub struct SettleHlpOrderYield<'info> {
     #[account(
         mut,
         constraint = owner_base_account.owner == order.owner @ LeverageDelegateError::InvalidTokenAccount,
+        constraint = owner_base_account.key() == canonical_token_account(&order.owner, &base_mint.to_account_info()) @ LeverageDelegateError::InvalidTokenAccount,
         constraint = owner_base_account.mint == base_mint.key() @ LeverageDelegateError::InvalidTokenAccount,
     )]
     pub owner_base_account: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(
         mut,
         constraint = owner_quote_account.owner == order.owner @ LeverageDelegateError::InvalidTokenAccount,
+        constraint = owner_quote_account.key() == canonical_token_account(&order.owner, &quote_mint.to_account_info()) @ LeverageDelegateError::InvalidTokenAccount,
         constraint = owner_quote_account.mint == quote_mint.key() @ LeverageDelegateError::InvalidTokenAccount,
     )]
     pub owner_quote_account: Box<InterfaceAccount<'info, TokenAccount>>,
-    /// CHECK: Order owner receives account rent; yield recipients are checked by Dusk.
+    /// CHECK: Order owner receives account rent; yield recipients are checked by Dusk. Signs for transfer-fee assets.
     #[account(mut, address = order.owner)]
     pub owner: AccountInfo<'info>,
     /// CHECK: Canonical Dusk CPI-event authority.
@@ -75,6 +78,28 @@ impl<'info> SettleHlpOrderYield<'info> {
         ctx: Context<'_, '_, '_, 'info, Self>,
         _args: HlpOrderIdArgs,
     ) -> Result<()> {
+        // Settlement is otherwise permissionless and realizes the owner's
+        // yield at whatever transfer fee the caller's epoch has. When an asset
+        // carries the extension, even at a zero rate its authority can raise,
+        // only the owner chooses when its yield pays that fee.
+        require!(
+            ctx.accounts.owner.is_signer
+                || (dusk::token::is_fee_free_mint(&ctx.accounts.base_mint)?
+                    && dusk::token::is_fee_free_mint(&ctx.accounts.quote_mint)?),
+            LeverageDelegateError::OwnerSignatureRequired
+        );
+        // The skip-harvest rule reads each side's cash by mint, so the mints
+        // must be in market order, as `create` requires (Nemesis N120-IF-03).
+        require_keys_eq!(
+            ctx.accounts.base_mint.key(),
+            ctx.accounts.market.base_side.asset_mint,
+            LeverageDelegateError::InvalidTokenAccount
+        );
+        require_keys_eq!(
+            ctx.accounts.quote_mint.key(),
+            ctx.accounts.market.quote_side.asset_mint,
+            LeverageDelegateError::InvalidTokenAccount
+        );
         validate_hlp_yield_account(
             &ctx.accounts.base_yield_account,
             ctx.accounts.order.key(),
@@ -140,11 +165,11 @@ impl<'info> SettleHlpOrderYield<'info> {
         // The custody transfer's hook and each harvest accrue the market,
         // and accrual netting can take the protocol share from cash: read
         // cash after them.
-        ctx.accounts.market.reload()?;
+        let (base_cash, _) = market_cash_reserves(&ctx.accounts.market.to_account_info())?;
         claim_hlp_yield_if_available(
             ctx.accounts.base_yield_account.accrued_swap_fee_amount,
             ctx.accounts.base_yield_account.accrued_interest_amount,
-            ctx.accounts.market.base_side.reserves.cash_reserve,
+            base_cash,
             ctx.accounts.dusk_program.to_account_info(),
             ctx.accounts.dusk_event_authority.to_account_info(),
             ctx.accounts.market.to_account_info(),
@@ -162,11 +187,11 @@ impl<'info> SettleHlpOrderYield<'info> {
             ctx.remaining_accounts,
         )?;
         ctx.accounts.quote_yield_account.reload()?;
-        ctx.accounts.market.reload()?;
+        let (_, quote_cash) = market_cash_reserves(&ctx.accounts.market.to_account_info())?;
         claim_hlp_yield_if_available(
             ctx.accounts.quote_yield_account.accrued_swap_fee_amount,
             ctx.accounts.quote_yield_account.accrued_interest_amount,
-            ctx.accounts.market.quote_side.reserves.cash_reserve,
+            quote_cash,
             ctx.accounts.dusk_program.to_account_info(),
             ctx.accounts.dusk_event_authority.to_account_info(),
             ctx.accounts.market.to_account_info(),
@@ -198,4 +223,14 @@ impl<'info> SettleHlpOrderYield<'info> {
         )?;
         Ok(())
     }
+}
+
+/// Both sides' cash after a CPI, read from the market's bytes. Decoding the
+/// whole market here (`Account::reload`) overflowed a 4 KiB SBF stack frame
+/// once prices widened to u128; this decodes only the fields up to the
+/// sides, each in its own frame. The in-memory market is not written back
+/// (the delegate does not own it), so nothing reads it stale.
+#[inline(never)]
+fn market_cash_reserves(market: &AccountInfo) -> Result<(u64, u64)> {
+    Market::cash_reserves_from_account_bytes(&market.try_borrow_data()?)
 }

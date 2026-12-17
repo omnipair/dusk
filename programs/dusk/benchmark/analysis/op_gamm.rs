@@ -67,8 +67,8 @@ pub fn bounded_swap_probe(
             core_half_width_bps: core,
             fade_width_bps: fade,
         },
-        center,
-        reference,
+        u128::from(center),
+        u128::from(reference),
         lambda,
         cap,
     )?;
@@ -104,8 +104,8 @@ pub fn bounded_invariant_probe(
             core_half_width_bps: core,
             fade_width_bps: fade,
         },
-        center,
-        reference,
+        u128::from(center),
+        u128::from(reference),
         lambda,
         cap,
     )?;

@@ -1,5 +1,10 @@
 # Emergency liquidation policy and calibration contract
 
+> **Superseded 2026-12-09 (Nemesis R2-LEV-01).** Emergency settlement now writes
+> off positions insolvent at the EMA price only, whole; the 70%-of-maintenance
+> band and emergency partials below are historical. See the
+> [decision](LIQUIDATION_DECISIONS.md#2026-12-09-emergency-settlement-writes-off-insolvent-positions-only-nemesis-r2-lev-01).
+
 > Historical design/evidence: the standalone insurance fund and its coverage,
 > draw, target, and donation rules were removed on 5 November 2026. Earlier
 > results below retain their original assumptions and are not validation of

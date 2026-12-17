@@ -111,26 +111,6 @@ impl MarketAsset {
 }
 
 impl MarketSide {
-    /// Book the already-selected protocol share without another LP deduction.
-    pub(crate) fn record_liquidation_protocol_credit(
-        &mut self,
-        protocol: u64,
-        split: ProtocolAuctionSplit,
-    ) -> Result<()> {
-        let (fee, buyback) = split_protocol_auction_fee(protocol, &split)?;
-        self.fees.interest_protocol_fee_liability = self
-            .fees
-            .interest_protocol_fee_liability
-            .checked_add(fee)
-            .ok_or(ErrorCode::FeeMathOverflow)?;
-        self.fees.interest_buyback_fee_liability = self
-            .fees
-            .interest_buyback_fee_liability
-            .checked_add(buyback)
-            .ok_or(ErrorCode::FeeMathOverflow)?;
-        Ok(())
-    }
-
     #[inline(always)]
     pub fn assert_share_backing(&self) -> Result<()> {
         if self.shares.srlp_supply == 0 {
@@ -259,8 +239,11 @@ impl MarketSide {
             .checked_add(claimable_dynamic_surcharge)
             .ok_or(ErrorCode::MarketMathOverflow)?;
         let claimable_fee_credit = protocol_fee.checked_add(lp_fee).ok_or(ErrorCode::MarketMathOverflow)?;
-        let (fee_auction_amount, buyback_auction_amount) =
-            split_protocol_auction_fee(protocol_fee, &protocol_auction_split)?;
+        let (fee_auction_amount, buyback_auction_amount) = split_protocol_auction_fee(
+            protocol_fee,
+            &protocol_auction_split,
+            &mut self.fees.swap_buyback_remainder_bps,
+        )?;
         self.fees.swap_fee_custody_balance = self
             .fees
             .swap_fee_custody_balance
@@ -297,7 +280,12 @@ impl MarketSide {
     }
 
     pub fn carry_forward_swap_fees(&mut self) -> Result<()> {
-        self.carry_forward_swap_fees_with_supply(self.shares.srlp_supply)
+        let eligible = self
+            .shares
+            .srlp_supply
+            .checked_sub(self.shares.forfeited_srlp_supply)
+            .ok_or(ErrorCode::SupplyUnderflow)?;
+        self.carry_forward_swap_fees_with_supply(eligible)
     }
 
     pub fn carry_forward_swap_fees_with_supply(&mut self, supply: u64) -> Result<()> {
@@ -354,7 +342,9 @@ impl MarketSide {
             swap_fee_amount,
             ErrorCode::UnbackedFeeLiability
         );
-        let interest_amount = self.pay_interest(yield_account.accrued_interest_amount)?;
+        // One harvest pays at most u64::MAX atoms; any excess stays claimable.
+        let interest_request = u64::try_from(yield_account.accrued_interest_amount).unwrap_or(u64::MAX);
+        let interest_amount = self.pay_interest(interest_request)?;
         let claim_amount = swap_fee_amount
             .checked_add(interest_amount)
             .ok_or(ErrorCode::MarketMathOverflow)?;
@@ -375,7 +365,7 @@ impl MarketSide {
             claim_amount,
             swap_fee_amount,
             interest_amount,
-            interest_remaining: yield_account.accrued_interest_amount,
+            interest_remaining: u64::try_from(yield_account.accrued_interest_amount).unwrap_or(u64::MAX),
             remaining_swap_fee_liability: self.fees.swap_fee_liability,
         })
     }
@@ -463,8 +453,7 @@ impl Market {
         // 2. r_virtual >= r_cash_backed_debt (Solvency invariant)
         // with a state transition:
         // ΔR_virtual = ΔR_cash + ΔR_cash_backed_debt + ΔR_hlp_live.
-        // hLP funding debt is priced through utilization and hLP NAV, but it is
-        // not same-side cash-backed reserve debt.
+        // hLP funding affects junior coverage and hLP NAV. Its principal stays inside the pool.
         let expected_live_reserve = (side.reserves.cash_reserve as u128)
             .checked_add(cash_backed_debt)
             .and_then(|value| value.checked_add(u128::from(side.reserves.flash_receivable)))

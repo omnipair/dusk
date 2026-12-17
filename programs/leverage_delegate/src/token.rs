@@ -7,6 +7,17 @@ use spl_token_2022::extension::{
     transfer_fee::TransferFeeConfig, BaseStateWithExtensions, StateWithExtensions,
 };
 
+/// Canonical associated token account of `owner` for `mint` under the mint's
+/// own token program. Permissionless executions pay beneficiaries, and order
+/// fees the treasury, only here: an executor-chosen account of the same owner
+/// could carry an attacker's SPL delegate and be drained in the same
+/// transaction.
+pub(crate) fn canonical_token_account(owner: &Pubkey, mint: &AccountInfo) -> Pubkey {
+    anchor_spl::associated_token::get_associated_token_address_with_program_id(
+        owner, mint.key, mint.owner,
+    )
+}
+
 pub(crate) fn token_program_for_mint<'info>(
     mint: &AccountInfo<'info>,
     token_program: &AccountInfo<'info>,

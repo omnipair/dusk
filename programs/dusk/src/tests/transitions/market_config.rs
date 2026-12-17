@@ -13,7 +13,6 @@ fn valid_config() -> MarketConfig {
         curve_depth_ema_half_life_ms: 60_000,
         max_daily_borrow_bps: 2_000,
         global_health_contribution_cap_bps: 15_000,
-        borrow_market_health_floor_bps: 11_000,
         amm: Default::default(),
         irm: IrmConfig::default(),
         start_time: 0,
@@ -129,14 +128,29 @@ fn irm_defaults_and_inclusive_bounds_validate() {
 }
 
 #[test]
-fn market_config_rejects_contribution_cap_below_health_floor() {
+fn market_config_rejects_contribution_cap_below_debt() {
     let mut config = valid_config();
-    config.global_health_contribution_cap_bps = 10_000;
-    config.borrow_market_health_floor_bps = 11_000;
+    config.global_health_contribution_cap_bps = 9_999;
 
     let err = config.validate().unwrap_err();
 
     assert_eq!(err, anchor_lang::prelude::error!(ErrorCode::InvalidMarketConfig));
+}
+
+/// Nemesis N120R2-IF-01: the divergence band gates the hollow junior
+/// rollover, and zero would refuse every rollover on a market that trades.
+#[test]
+fn market_config_rejects_a_zero_settlement_divergence() {
+    let mut config = valid_config();
+    config.settlement_divergence_bps = 0;
+    assert_eq!(
+        config.validate().unwrap_err(),
+        anchor_lang::prelude::error!(ErrorCode::InvalidMarketConfig)
+    );
+    config.settlement_divergence_bps = 1;
+    config.validate().unwrap();
+    config.settlement_divergence_bps = BPS_DENOMINATOR + 1;
+    assert!(config.validate().is_err());
 }
 
 #[test]
@@ -160,6 +174,36 @@ fn market_config_rejects_inert_ema_half_lives() {
     assert_eq!(
         config.validate().unwrap_err(),
         anchor_lang::prelude::error!(ErrorCode::InvalidMarketConfig)
+    );
+}
+
+#[test]
+fn price_ema_half_lives_stop_at_three_hours_while_depth_keeps_twelve() {
+    let mut config = valid_config();
+    config.ema_half_life_ms = MAX_PRICE_EMA_HALF_LIFE_MS;
+    config.directional_ema_half_life_ms = MAX_PRICE_EMA_HALF_LIFE_MS;
+    config.curve_depth_ema_half_life_ms = MAX_HALF_LIFE_MS;
+    config.amm.center_ema_half_life_ms = MAX_PRICE_EMA_HALF_LIFE_MS;
+    config.amm.volatility_half_life_ms = MAX_HALF_LIFE_MS;
+    config.validate().unwrap();
+    config.amm.validate().unwrap();
+
+    for field in 0..2 {
+        let mut slow = config;
+        match field {
+            0 => slow.ema_half_life_ms += 1,
+            _ => slow.directional_ema_half_life_ms += 1,
+        }
+        assert_eq!(
+            slow.validate().unwrap_err(),
+            anchor_lang::prelude::error!(ErrorCode::InvalidMarketConfig)
+        );
+    }
+    let mut slow = config.amm;
+    slow.center_ema_half_life_ms += 1;
+    assert_eq!(
+        slow.validate().unwrap_err(),
+        anchor_lang::prelude::error!(ErrorCode::InvalidHalfLife)
     );
 }
 
@@ -254,13 +298,13 @@ fn launch_buy_size_limiter_composes_with_time_scheduler_and_only_charges_buys() 
     // reference units and therefore adds two increments.
     assert_eq!(
         config
-            .effective_base_fee_bps_for_swap_at(MarketAsset::Quote, 100 * NAD as u128, 1_000, NAD, NAD, 0,)
+            .effective_base_fee_bps_for_swap_at(MarketAsset::Quote, 100 * NAD as u128, 1_000, PRICE_SCALE, PRICE_SCALE, 0,)
             .unwrap(),
         500
     );
     assert_eq!(
         config
-            .effective_base_fee_bps_for_swap_at(MarketAsset::Quote, 250 * NAD as u128, 1_000, NAD, NAD, 0,)
+            .effective_base_fee_bps_for_swap_at(MarketAsset::Quote, 250 * NAD as u128, 1_000, PRICE_SCALE, PRICE_SCALE, 0,)
             .unwrap(),
         700
     );
@@ -268,7 +312,7 @@ fn launch_buy_size_limiter_composes_with_time_scheduler_and_only_charges_buys() 
     // Selling Base is not a buy of the protected launch asset.
     assert_eq!(
         config
-            .effective_base_fee_bps_for_swap_at(MarketAsset::Base, 250 * NAD as u128, 1_000, NAD, NAD, 0)
+            .effective_base_fee_bps_for_swap_at(MarketAsset::Base, 250 * NAD as u128, 1_000, PRICE_SCALE, PRICE_SCALE, 0)
             .unwrap(),
         500
     );
@@ -276,13 +320,13 @@ fn launch_buy_size_limiter_composes_with_time_scheduler_and_only_charges_buys() 
     // The time premium has ended, while the size limiter remains active.
     assert_eq!(
         config
-            .effective_base_fee_bps_for_swap_at(MarketAsset::Quote, 250 * NAD as u128, 1_050, NAD, NAD, 0,)
+            .effective_base_fee_bps_for_swap_at(MarketAsset::Quote, 250 * NAD as u128, 1_050, PRICE_SCALE, PRICE_SCALE, 0,)
             .unwrap(),
         230
     );
     assert_eq!(
         config
-            .effective_base_fee_bps_for_swap_at(MarketAsset::Quote, 250 * NAD as u128, 1_100, NAD, NAD, 0,)
+            .effective_base_fee_bps_for_swap_at(MarketAsset::Quote, 250 * NAD as u128, 1_100, PRICE_SCALE, PRICE_SCALE, 0,)
             .unwrap(),
         30
     );
@@ -322,25 +366,25 @@ fn launch_market_cap_fee_scheduler_uses_bound_price_and_imported_progress() {
 
     assert_eq!(
         config
-            .effective_base_fee_bps_for_swap_at(MarketAsset::Base, NAD as u128, 1_000, NAD, NAD, 0)
+            .effective_base_fee_bps_for_swap_at(MarketAsset::Base, NAD as u128, 1_000, PRICE_SCALE, PRICE_SCALE, 0)
             .unwrap(),
         1_000
     );
     assert_eq!(
         config
-            .effective_base_fee_bps_for_swap_at(MarketAsset::Base, NAD as u128, 1_000, NAD + NAD / 10, NAD, 0,)
+            .effective_base_fee_bps_for_swap_at(MarketAsset::Base, NAD as u128, 1_000, PRICE_SCALE + PRICE_SCALE / 10, PRICE_SCALE, 0,)
             .unwrap(),
         800
     );
     assert_eq!(
         config
-            .effective_base_fee_bps_for_swap_at(MarketAsset::Base, NAD as u128, 1_000, NAD + NAD / 10, NAD, 2,)
+            .effective_base_fee_bps_for_swap_at(MarketAsset::Base, NAD as u128, 1_000, PRICE_SCALE + PRICE_SCALE / 10, PRICE_SCALE, 2,)
             .unwrap(),
         400
     );
     assert_eq!(
         config
-            .effective_base_fee_bps_for_swap_at(MarketAsset::Base, NAD as u128, 2_000, NAD + NAD / 10, NAD, 2,)
+            .effective_base_fee_bps_for_swap_at(MarketAsset::Base, NAD as u128, 2_000, PRICE_SCALE + PRICE_SCALE / 10, PRICE_SCALE, 2,)
             .unwrap(),
         config.swap_fee_bps
     );

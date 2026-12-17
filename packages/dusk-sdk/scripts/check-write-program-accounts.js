@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 
 import anchor from "@coral-xyz/anchor";
@@ -8,7 +9,7 @@ import { marketCreationLookupTablePlan, marketCreationV0Transaction } from "../d
 
 import IDL from "../dist/idl_v2.js";
 import { DuskWrite, LIQUIDITY_RECENTER_COMPUTE_UNIT_LIMIT } from "../dist/write.js";
-import { defaultMarketLaunchConfig } from "../dist/market-bootstrap.js";
+import { defaultMarketLaunchConfig, MARKET_PARAMS_HASH_DOMAIN } from "../dist/market-bootstrap.js";
 import { deriveJuniorCohortAddress, deriveTokenMetadataAddress, TOKEN_METADATA_PROGRAM_ID, MARKET_LAYOUT_VERSION } from "../dist/constants.js";
 
 const key = (byte) => new PublicKey(new Uint8Array(32).fill(byte));
@@ -72,13 +73,23 @@ test("only a concentrated launch config requires the centre controller", async (
     /center controller/);
 });
 
+test("market creation refuses a settlement divergence outside 1 to 10,000 bps (N120R2-IF-01)", async () => {
+  const config = defaultMarketLaunchConfig();
+  assert.ok(await write.initializeMarketInstruction({ ...creationParams(null), config }));
+  for (const settlementDivergenceBps of [0, 10_001]) {
+    await assert.rejects(
+      write.initializeMarketInstruction({ ...creationParams(null), config: { ...config, settlementDivergenceBps } }),
+      /settlementDivergenceBps must be 1 to 10,000/);
+  }
+});
+
 test("market initialization defaults to native and accepts an explicit null oracle", async () => {
   for (const oracle of [undefined,null]) {
     const ix=await write.initializeMarketInstruction(creationParams(oracle));
     const decoded=program.coder.instruction.decode(ix.data);
     assert.equal(decoded.name,"initializeMarket");
     assert.equal(decoded.data.args.oracle,null);
-    assert.equal(decoded.data.args.bootstrapPriceNad.toString(),"0");
+    assert.equal(decoded.data.args.bootstrapPriceE18.toString(),"0");
     // The market address seed is bound to the payer and creation arguments.
     const paramsHash=await write.marketParamsHashFor(creationParams(oracle));
     assert.deepEqual([...ix.data.subarray(8,40)],[...paramsHash]);
@@ -98,12 +109,43 @@ test("guided creation cannot supply a second, independent opening price", async 
   const oracle={format:1,provider:key(40),baseAccount:key(41),quoteAccount:PublicKey.default,
     baseFeedId:Array(32).fill(1),quoteFeedId:Array(32).fill(0),lambdaBps:3500,
     adjustmentCapNad:"1250000000",maxAgeSeconds:30,maxAgeSlots:"75",maxConfidenceBps:100,maxPublishSkewSeconds:0};
-  await assert.rejects(write.initializeMarketInstruction({...creationParams(oracle),bootstrapPriceNad:1_000_000_000}),
+  await assert.rejects(write.initializeMarketInstruction({...creationParams(oracle),bootstrapPriceE18:10n**18n}),
     /derive the initial price from the feed/);
   const guided=await write.initializeMarketInstruction(creationParams(oracle));
-  assert.equal(program.coder.instruction.decode(guided.data).data.args.bootstrapPriceNad.toString(),"0");
-  const native=await write.initializeMarketInstruction({...creationParams(null),bootstrapPriceNad:1_000_000_000});
-  assert.equal(program.coder.instruction.decode(native.data).data.args.bootstrapPriceNad.toString(),"1000000000");
+  assert.equal(program.coder.instruction.decode(guided.data).data.args.bootstrapPriceE18.toString(),"0");
+  const native=await write.initializeMarketInstruction({...creationParams(null),bootstrapPriceE18:10n**18n});
+  assert.equal(program.coder.instruction.decode(native.data).data.args.bootstrapPriceE18.toString(),"1000000000000000000");
+});
+
+test("a bootstrap price must be a supported launch price, 1e-12 to 1e12 quote per base", async () => {
+  for (const price of [10n**6n, 10n**30n]) {
+    const ix=await write.initializeMarketInstruction({...creationParams(null),bootstrapPriceE18:price});
+    assert.equal(program.coder.instruction.decode(ix.data).data.args.bootstrapPriceE18.toString(),price.toString());
+  }
+  for (const price of [1n, 10n**6n-1n, 10n**30n+1n]) {
+    await assert.rejects(write.initializeMarketInstruction({...creationParams(null),bootstrapPriceE18:price}),
+      /bootstrapPriceE18 must be from 1e-12 to 1e12/);
+  }
+});
+
+test("the market params hash covers the bootstrap price as 16 little-endian bytes", async () => {
+  // The program hashes the Borsh bytes of every creation argument from the
+  // config to the launch fee offset, which are the instruction's own argument
+  // bytes between the params hash and the LP metadata.
+  const price=(1n<<64n)+7n;
+  const params={...creationParams(null),bootstrapPriceE18:price};
+  const ix=await write.initializeMarketInstruction(params);
+  assert.equal(program.coder.instruction.decode(ix.data).data.args.bootstrapPriceE18.toString(),price.toString());
+  const metadata=Object.values(params.lpMetadata).map(value=>program.coder.types.encode("initializeLpMetadataArgs",value));
+  const hashed=ix.data.subarray(40,ix.data.length-metadata.reduce((total,bytes)=>total+bytes.length,0));
+  const priceBytes=Buffer.alloc(16);
+  priceBytes.writeBigUInt64LE(price&((1n<<64n)-1n));
+  priceBytes.writeBigUInt64LE(price>>64n,8);
+  assert.deepEqual([...hashed.subarray(hashed.length-18,hashed.length-2)],[...priceBytes]);
+  const expected=createHash("sha256").update(Buffer.from(MARKET_PARAMS_HASH_DOMAIN)).update(owner.toBuffer()).update(hashed).digest();
+  assert.deepEqual([...await write.marketParamsHashFor(params)],[...expected]);
+  assert.deepEqual([...ix.data.subarray(8,40)],[...expected]);
+  assert.notDeepEqual([...await write.marketParamsHashFor({...params,bootstrapPriceE18:price+(1n<<120n)})],[...expected]);
 });
 
 test("Token-2022 write helpers keep the fixed legacy Token account", async () => {
@@ -216,7 +258,14 @@ test("transaction helpers and generic builds over oracle-reading instructions ca
     const lending = { market, owner, positionId, assetMint: baseMint, ownerAssetAccount: key(6) };
     const srlp = { market, owner, baseMint, quoteMint, srlpMint: key(7),
       ownerBaseAccount: key(8), ownerQuoteAccount: key(9), ownerSrlpAccount: key(10) };
+    const trancheAccounts = { market, owner, seniorMint: key(7), juniorMint: key(26), ownerSenior: key(10),
+      ownerJunior: key(27), exit: key(28), seniorBaseYield: key(29), seniorQuoteYield: key(30),
+      juniorBaseYield: key(31), juniorQuoteYield: key(32), token2022Program: TOKEN_2022_PROGRAM_ID };
+    const cancel = await writer.transaction("convertTranche", { cancelExit: {} }, { accounts: trancheAccounts });
+    assert.equal(cancel.instructions.length, 1);
+    assert.ok(!cancel.instructions[0].keys.some(meta => meta.pubkey.equals(key(21))));
     const transactions = await Promise.all([
+      writer.transaction("convertTranche", [{ convertExit: { minimumSenior: 1n } }], { accounts: trancheAccounts }),
       writer.depositCollateralTransaction({ ...lending, depositAmount: 100n }),
       writer.withdrawCollateralTransaction({ ...lending, withdrawAmount: 1n, minAssetAmountOut: 0n, minLiquidationCfBps: 0 }),
       writer.repayTransaction({ market, owner, positionId, debtAssetMint: baseMint, collateralAssetMint: quoteMint,
@@ -239,6 +288,19 @@ test("transaction helpers and generic builds over oracle-reading instructions ca
     // must append its feed like every other oracle-reading instruction.
     const seed = await writer.instruction("compoundJuniorSeed", undefined, { accounts: { market, juniorMint: key(26) } });
     assert.equal(seed.keys.some(meta => meta.pubkey.equals(key(21))), lambdaBps > 0);
+  }
+});
+
+test("generic junior initialization includes the market oracle when replacing a cohort", async () => {
+  const client = new anchor.Program(IDL, provider);
+  client.account.market.fetch = async () => ({ version: MARKET_LAYOUT_VERSION, oracle: { policy: policy() } });
+  const writer = new DuskWrite(client);
+  for (const previousCohort of [null, key(30)]) {
+    const accounts = { market, payer: owner, juniorMint: key(26), cohort: key(27), tokenMetadata: key(28),
+      srlpTokenMetadata: key(29), previousCohort };
+    const tx = await writer.transaction("initializeJunior", { generation: previousCohort ? 1n : 0n }, { accounts });
+    assert.equal(tx.instructions.at(-1).keys.some(meta => meta.pubkey.equals(key(21))), previousCohort !== null);
+    assert.deepEqual(tx.instructions.slice(0, -1).map(ix => ix.data[0]), previousCohort ? [1, 2] : []);
   }
 });
 
@@ -298,7 +360,8 @@ test("operator execution reads and budgets only the immutable market oracle", as
   const {DuskOperator}=await import("../dist/operator-client.js");
   for(const current of [0,2500]) {
     const client=new anchor.Program(IDL,provider);
-    client.account.market.fetch=async()=>({ version: MARKET_LAYOUT_VERSION,oracle:{policy:policy(current)},operator:{revenueRecipient:owner,revenueEpoch:new anchor.BN(0)}});
+    client.account.market.fetch=async()=>({ version: MARKET_LAYOUT_VERSION,oracle:{policy:policy(current)},operator:{revenueRecipient:owner,revenueEpoch:new anchor.BN(0)},
+      baseSide:{assetMint:key(30)},quoteSide:{assetMint:key(31)}});
     client.account.operatorProposal.fetch=async()=>({revenueRecipient:null,nextOperator:null});
     const result=await new DuskOperator(client).execute({market,proposal:key(12)});
     assert.equal(result.transaction.instructions.length,current>0?3:2);

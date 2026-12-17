@@ -191,9 +191,7 @@ pub(super) fn settle(
     if fill.kind == 2 {
         require_eq!(paid.loss, 0, ErrorCode::BrokenInvariant);
     }
-    let protocol = fill.contribution / 5;
-    trial.side_mut(debt_asset).record_liquidation_protocol_credit(protocol, ProtocolAuctionSplit::default())?;
-    trial.record_junior_liquidation_credit(debt_asset, fill.contribution - protocol)?;
+    trial.record_liquidation_fee(debt_asset, fill.contribution, ProtocolAuctionSplit::default())?;
     trial.assert_market_invariants()?;
     require_eq!(trial.base_hlp_vault.residual_exposure, 0, ErrorCode::BrokenInvariant);
     require_eq!(trial.quote_hlp_vault.residual_exposure, 0, ErrorCode::BrokenInvariant);

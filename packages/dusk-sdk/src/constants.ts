@@ -23,7 +23,8 @@ export const DUSK_PROGRAM_ID = new PublicKey(getProgramIdFromEnv(DEFAULT_PROGRAM
 
 export const PROGRAM_ID = DUSK_PROGRAM_ID;
 /** Fewest decimals a market counts token amounts in (curve depth, hLP NAV and
- * debt/collateral values). Prices, rates and ratios stay at nine decimals. */
+ * debt/collateral values). Rates and ratios stay at nine decimals; prices use
+ * `PRICE_SCALE`. */
 export const MIN_AMOUNT_DECIMALS = Number(
   IDL.constants.find(({ name }) => name === "MIN_AMOUNT_DECIMALS")!.value
 );
@@ -32,6 +33,20 @@ export const MIN_AMOUNT_DECIMALS = Number(
 export const MARKET_LAYOUT_VERSION = Number(
   IDL.constants.find(({ name }) => name === "MARKET_LAYOUT_VERSION")!.value
 );
+/** Fixed-point scale of every Dusk price (the `*_e18` fields and arguments):
+ * quote units per base unit, both at the market amount scale. Prices are u128
+ * and can exceed `Number.MAX_SAFE_INTEGER`; keep them in bigint or BN. Read
+ * from the program IDL, so a scale change needs no SDK edit. */
+export const PRICE_SCALE = BigInt(IDL.constants.find(({ name }) => name === "PRICE_SCALE")!.value);
+/** Decimal places of `PRICE_SCALE`. */
+export const PRICE_DECIMALS = Number(IDL.constants.find(({ name }) => name === "PRICE_DECIMALS")!.value);
+/** Lowest price a market may launch at, 1e-12 quote per whole base token, at
+ * `PRICE_SCALE`. Market creation checks a nonzero bootstrap price and the
+ * first deposit checks the price it seeds; later trades may leave the range. */
+export const MIN_LAUNCH_PRICE_E18 = BigInt(IDL.constants.find(({ name }) => name === "MIN_LAUNCH_PRICE_E18")!.value);
+/** Highest price a market may launch at, 1e12 quote per whole base token, at
+ * `PRICE_SCALE`. */
+export const MAX_LAUNCH_PRICE_E18 = BigInt(IDL.constants.find(({ name }) => name === "MAX_LAUNCH_PRICE_E18")!.value);
 export const TOKEN_METADATA_PROGRAM_ID = new PublicKey(MPL_TOKEN_METADATA_PROGRAM_ID);
 
 /** Immutable Dusk operator and metadata limits. */
@@ -683,6 +698,9 @@ export function deriveJuniorExitAddress(market: PublicKey, owner: PublicKey, min
 }
 
 export const OPERATOR_POLICY_VERSION = 2;
+/** Manager announcements use nonces `MANAGER_NONCE_FLAG | nextManagerNonce`,
+ * disjoint from the owner's `nextNonce`. */
+export const MANAGER_NONCE_FLAG = 1n << 63n;
 export const OPERATOR_PENDING_LIMIT = 1;
 export const JUNIOR_MAX_NOTICE_SLOTS = 4_320_000;
 export const OPERATOR_NOTICE_SLOTS = 4_752_000;

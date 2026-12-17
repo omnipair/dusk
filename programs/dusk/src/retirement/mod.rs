@@ -1,7 +1,9 @@
 //! One-off, governance-attested net settlement of the fixed layout-17 market.
 //! The exact old binary computes the reviewed manifest off-chain. This program
 //! enforces funding, immutable beneficiaries, recipient safety and single use;
-//! it does not independently prove the curve or fee calculation.
+//! it does not independently prove the curve or fee calculation. Begin accepts
+//! only a manifest whose digest was committed on-chain a full review window
+//! earlier, so the payout table is public before claimant custody moves.
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::{
     hash::{hash, Hasher},
@@ -79,6 +81,17 @@ pub struct BeginLegacyRetirement<'info> {
     pub retirement: Box<Account<'info, LegacyRetirement>>,
     pub system_program: Program<'info, System>,
     pub token_program: Program<'info, anchor_spl::token::Token>,
+}
+
+#[event_cpi]
+#[derive(Accounts)]
+pub struct ReplaceLegacyEvidenceRoot<'info> {
+    #[account(address = AUTHORITY)]
+    pub authority: Signer<'info>,
+    #[account(address = PROGRAM_DATA, constraint = program_data.upgrade_authority_address == Some(AUTHORITY) @ RetirementError::Authority)]
+    pub program_data: Account<'info, ProgramData>,
+    #[account(mut, seeds = [RETIREMENT_SEED, MARKET.as_ref()], bump = retirement.bump)]
+    pub retirement: Box<Account<'info, LegacyRetirement>>,
 }
 
 #[event_cpi]
@@ -177,6 +190,21 @@ pub fn handle_begin<'info>(
         paid[1] = paid[1].checked_add(payout.quote).ok_or(RetirementError::Math)?;
     }
     require!(paid[0] <= custody[0] && paid[1] <= custody[1], RetirementError::Funding);
+    // The payout table must be the one published for review, unchanged.
+    let manifest_sha256 = hash(&args.try_to_vec()?).to_bytes();
+    let frozen = &ctx.accounts.frozen;
+    require!(
+        frozen.manifest_sha256 != [0; 32] && frozen.manifest_sha256 == manifest_sha256,
+        RetirementError::Evidence
+    );
+    require!(
+        clock.slot
+            >= frozen
+                .manifest_committed_slot
+                .checked_add(MANIFEST_REVIEW_SLOTS)
+                .ok_or(RetirementError::Math)?,
+        RetirementError::Evidence
+    );
     // Move only reviewed custody. Unsolicited post-snapshot excess is retained,
     // not used to reduce user entitlements or enlarge the treasury allocation.
     for (i, amount) in vault_amounts.iter().enumerate() {
@@ -200,7 +228,7 @@ pub fn handle_begin<'info>(
         cleaned_mask: 0,
         paid_mask: 0,
         source_slot: args.source_slot,
-        manifest_sha256: hash(&args.try_to_vec()?).to_bytes(),
+        manifest_sha256,
         bank_sha256: args.bank_sha256,
         quote_sha256: args.quote_sha256,
         owner_evidence_root: args.owner_evidence_root,
@@ -219,6 +247,31 @@ pub fn handle_begin<'info>(
         manifest_sha256: state.manifest_sha256,
         source_slot: args.source_slot,
         custody
+    });
+    Ok(())
+}
+
+/// Begin funds settlement before any owner proof is checked against the
+/// evidence root, so a malformed root would block every clear and therefore
+/// every payout, with no other way out. Until the first token payout, the
+/// authority may install a corrected root. Owners already cleared stay
+/// cleared; their account groups are closed and cannot be re-presented.
+pub fn handle_replace_evidence_root(
+    ctx: Context<ReplaceLegacyEvidenceRoot>,
+    owner_evidence_root: [u8; 32],
+) -> Result<()> {
+    let state = &mut ctx.accounts.retirement;
+    require!(!state.completed && state.paid_mask == 0, RetirementError::Repeated);
+    require!(
+        owner_evidence_root != [0; 32] && owner_evidence_root != state.owner_evidence_root,
+        RetirementError::Evidence
+    );
+    let previous = state.owner_evidence_root;
+    state.owner_evidence_root = owner_evidence_root;
+    emit_cpi!(LegacyEvidenceRootReplaced {
+        previous,
+        owner_evidence_root,
+        cleaned_mask: state.cleaned_mask,
     });
     Ok(())
 }
@@ -365,6 +418,12 @@ pub struct LegacyRetirementBegun {
     pub manifest_sha256: [u8; 32],
     pub source_slot: u64,
     pub custody: [u64; 2],
+}
+#[event]
+pub struct LegacyEvidenceRootReplaced {
+    pub previous: [u8; 32],
+    pub owner_evidence_root: [u8; 32],
+    pub cleaned_mask: u8,
 }
 #[event]
 pub struct LegacyOwnerCleared {

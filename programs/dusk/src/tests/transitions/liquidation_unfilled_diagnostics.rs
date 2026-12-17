@@ -15,9 +15,9 @@ fn diagnose_unfilled(
     let fee = audit_fee(fee_bps);
     let side = case.debt_asset;
     let mark = match case.path {
-        0 => NAD * 46 / 100,
-        1 => NAD * 55 / 100,
-        _ => NAD * 80 / 100,
+        0 => PRICE_SCALE * 46 / 100,
+        1 => PRICE_SCALE * 55 / 100,
+        _ => PRICE_SCALE * 80 / 100,
     };
     let id = format!(
         "{}-{}-{}-{fee_bps}-{wallet_bps}-{}-{}-{external}-{position_index}",
@@ -62,7 +62,7 @@ fn diagnose_unfilled(
                     swap.quote.fee.base_fee_rate_nad,
                     swap.quote.fee.divergence_fee_rate_nad,
                     swap.quote.fee.volatility_fee_rate_nad,
-                    trial.amm.center_price_nad
+                    trial.amm.center_price_e18
                 );
             }
         }
@@ -82,8 +82,6 @@ fn diagnose_unfilled(
                 fee,
                 fee,
                 fee,
-                start_time,
-                start_slot,
             )
             .map(|_| ()),
     );
@@ -117,8 +115,6 @@ fn diagnose_unfilled(
                 fee,
                 fee,
                 fee,
-                start_time,
-                start_slot,
             )
             .is_ok()
         {

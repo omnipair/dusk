@@ -10,6 +10,7 @@ fn curve(sold: u128, payment: u128, rate: u64) -> ProtocolAuctionState {
         sold_rate_per_day: rate,
         last_update_slot: 10,
         stream_remainder: 0,
+        staking_remainder_bps: 0,
     }
 }
 
@@ -60,6 +61,28 @@ fn payment_rounds_up_in_raw_mint_units_and_splits_without_loss() {
     assert_eq!(quote.staking_vault_amount, 33);
 }
 
+/// DUSK-110: the staking share's fraction carries across settlements, so
+/// splitting a purchase pays staking exactly its configured share of the
+/// total. Before the carry, a 50% split paid staking nothing on 1-atom payments.
+#[test]
+fn split_purchases_pay_staking_its_exact_share() {
+    for bps in [1, 3_333, 5_000, 9_999] {
+        let mut state = curve(1_000_000_000, 1_000_000, 0);
+        let (mut paid, mut staking) = (0_u128, 0_u128);
+        for _ in 0..100 {
+            let quote = quote_protocol_auction_settlement(state, 1, 10, bps).unwrap();
+            assert_eq!(quote.payment_amount, 1);
+            assert_eq!(quote.treasury_amount + quote.staking_vault_amount, quote.payment_amount);
+            paid += quote.payment_amount as u128;
+            staking += quote.staking_vault_amount as u128;
+            state = quote.next_state;
+        }
+        let owed = paid * bps as u128;
+        assert_eq!(staking, owed / 10_000, "bps={bps}");
+        assert_eq!(state.staking_remainder_bps as u128, owed % 10_000);
+    }
+}
+
 #[test]
 fn zero_streaming_still_sells_and_large_idle_intervals_remain_nonzero() {
     let static_curve = curve(1_000, 1_000, 0);
@@ -82,6 +105,11 @@ fn invalid_clock_unconfigured_curve_and_virtual_exhaustion_are_rejected() {
     assert_eq!(quote_protocol_auction_settlement(initial, 0, 10, 0).unwrap_err(), error!(ErrorCode::AmountZero));
     assert_eq!(quote_protocol_auction_settlement(initial, 1, 9, 0).unwrap_err(), error!(ErrorCode::InvalidAuctionClock));
     assert_eq!(quote_protocol_auction_settlement(ProtocolAuctionState::default(), 1, 10, 0).unwrap_err(), error!(ErrorCode::InvalidAuctionConfig));
+    let broken_carry = ProtocolAuctionState {
+        staking_remainder_bps: BPS_DENOMINATOR,
+        ..initial
+    };
+    assert_eq!(quote_protocol_auction_settlement(broken_carry, 1, 10, 0).unwrap_err(), error!(ErrorCode::InvalidAuctionConfig));
     assert_eq!(quote_protocol_auction_settlement(initial, 1, 10, BPS_DENOMINATOR + 1).unwrap_err(), error!(ErrorCode::InvalidDistribution));
 }
 
@@ -94,8 +122,12 @@ proptest! {
         elapsed in 0_u64..10_000_000,
         buy_bps in 1_u64..10_000,
         share in 0_u16..=10_000,
+        carry in 0_u16..10_000,
     ) {
-        let initial = curve(sold as u128, payment as u128, rate);
+        let initial = ProtocolAuctionState {
+            staking_remainder_bps: carry,
+            ..curve(sold as u128, payment as u128, rate)
+        };
         let day = (MS_PER_DAY / TARGET_MS_PER_SLOT) as u128;
         let streamed = rate as u128 * elapsed as u128;
         let available_virtual = sold as u128 + streamed / day;
@@ -105,6 +137,11 @@ proptest! {
         prop_assert_eq!(quote.next_state.stream_remainder as u128, streamed % day);
         prop_assert!(quote.payment_amount > 0);
         prop_assert_eq!(quote.treasury_amount + quote.staking_vault_amount, quote.payment_amount);
+        // The staking share and its carried fraction conserve every basis point.
+        prop_assert_eq!(
+            quote.staking_vault_amount as u128 * 10_000 + quote.next_state.staking_remainder_bps as u128,
+            quote.payment_amount as u128 * share as u128 + carry as u128
+        );
         let decayed_payment = quote.next_state.virtual_payment_reserve - quote.payment_amount as u128;
         prop_assert!(decayed_payment * available_virtual >= sold as u128 * payment as u128);
         prop_assert!(quote.next_state.virtual_payment_reserve * quote.next_state.virtual_sold_reserve >= decayed_payment * available_virtual);

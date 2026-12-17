@@ -37,9 +37,12 @@ pub struct LeveragePosition {
     pub collateral_amount: u64,
     pub margin_terms: LeverageMarginTerms,
     /// Entry equity valued in debt-token atoms, for the collateral still held.
-    /// A partial close releases the sold share in proportion to collateral.
+    /// Every collateral debit (decrease, partial close or partial liquidation)
+    /// releases the debited share in proportion to collateral; an increase
+    /// adds its committed margin.
     pub margin_amount: u64,
-    /// Entry notional for the collateral still held, released like `margin_amount`.
+    /// Entry notional for the collateral still held, maintained like
+    /// `margin_amount`; an increase adds its borrowed amount plus margin.
     pub open_notional: u64,
     pub debt_principal: u128,
     pub debt_shares: u128,
@@ -49,9 +52,15 @@ pub struct LeveragePosition {
     /// Market curve revision committed by this opening. A recreated PDA gets
     /// a new revision even if it reopens in the same slot.
     pub open_curve_revision: u64,
+    /// Owner grant counter for this position incarnation.
+    pub grant_generation: u64,
+    pub referral_debt_basis: crate::state::ReferralDebtBasis,
     pub active_liquidation_session: Pubkey,
     pub close_approval: CloseApprovalQuote,
     pub bump: u8,
+    /// Fractional opening basis retained across proportional collateral debits.
+    pub margin_remainder_q64: u64,
+    pub notional_remainder_q64: u64,
 }
 
 impl LeveragePosition {
@@ -85,14 +94,25 @@ impl LeveragePosition {
         self.margin_terms = LeverageMarginTerms::default();
         self.margin_amount = margin_amount;
         self.open_notional = open_notional;
+        self.margin_remainder_q64 = 0;
+        self.notional_remainder_q64 = 0;
         self.debt_principal = debt_principal as u128;
         self.debt_shares = debt_shares;
         self.multiplier_bps = multiplier_bps;
         self.opened_at = opened_at;
         self.opened_slot = opened_slot;
+        self.grant_generation = 0;
         self.active_liquidation_session = Pubkey::default();
         self.close_approval = CloseApprovalQuote::default();
         self.bump = bump;
+    }
+
+    pub(crate) fn advance_grant_generation(&mut self) -> Result<u64> {
+        self.grant_generation = self
+            .grant_generation
+            .checked_add(1)
+            .ok_or(ErrorCode::InvalidLeverageDelegation)?;
+        Ok(self.grant_generation)
     }
 
     pub fn is_initialized(&self) -> bool {
@@ -152,10 +172,28 @@ impl LeveragePosition {
     pub fn debit_collateral(&mut self, amount: u64) -> Result<()> {
         self.require_idle()?;
         require!(amount > 0, ErrorCode::AmountZero);
+        let before = self.collateral_amount;
         self.collateral_amount = self
             .collateral_amount
             .checked_sub(amount)
             .ok_or(ErrorCode::InsufficientAmount)?;
+        self.release_opening_basis(before)
+    }
+
+    /// Scale the opening basis to the collateral still held after a debit
+    /// from `before`, so a later delegated close cannot bill its incentive on
+    /// margin that has already left the position.
+    pub(crate) fn release_opening_basis(&mut self, before: u64) -> Result<()> {
+        if before == 0 {
+            return Ok(());
+        }
+        let held = |whole: u64, fraction: u64| -> Result<(u64, u64)> {
+            let basis = (u128::from(whole) << 64) | u128::from(fraction);
+            let remaining = crate::math::mul_div_u128(basis, u128::from(self.collateral_amount), u128::from(before))?;
+            Ok(((remaining >> 64) as u64, remaining as u64))
+        };
+        (self.margin_amount, self.margin_remainder_q64) = held(self.margin_amount, self.margin_remainder_q64)?;
+        (self.open_notional, self.notional_remainder_q64) = held(self.open_notional, self.notional_remainder_q64)?;
         Ok(())
     }
 }
@@ -169,6 +207,12 @@ mod tests {
 /// another trader's position cannot passively rebase an existing position.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
 pub struct LeverageMarginTerms {
+    /// Collateral depth the maintenance tiers are sized against. Lifecycle:
+    /// set from the current reference depth at opening, and again when a fully
+    /// repaid position borrows again; every later size increase lowers it to
+    /// min(stored, current depth), so growth can only move the position into
+    /// higher-rate tiers; decreases, margin changes and price moves never
+    /// change it, so shrinking cannot buy back a larger reference.
     pub reference_collateral: u64,
     pub maintenance_boundaries_bps: [u16; 2],
     pub maintenance_rates_bps: [u16; 3],
@@ -256,13 +300,19 @@ impl LeverageMarginTerms {
 pub(crate) fn leverage_equity_potential(exposure: u64, reference: u64) -> Result<u128> {
     let terms = LeverageMarginTerms::at_entry(reference)?;
     let own = terms.own_initial_equity_nad(exposure)?;
-    let exposure_ratio_nad = mul_div_ceil_u128(u128::from(exposure), u128::from(NAD), u128::from(reference))?;
-    let excess = exposure_ratio_nad.saturating_sub(u128::from(NAD) / 5);
-    let rate = u128::from(NAD) / 10 + ceil_div(excess, 10).ok_or(ErrorCode::MarketMathOverflow)?;
+    let rate = leverage_crowding_rate_nad(exposure, reference)?;
     let crowding = u128::from(exposure)
         .checked_mul(rate)
         .ok_or(ErrorCode::MarketMathOverflow)?;
     Ok(own.max(crowding))
+}
+
+/// The crowding curve's equity per collateral atom, in NAD: 10%, plus a
+/// tenth of how far exposure exceeds 20% of the reference depth.
+pub(crate) fn leverage_crowding_rate_nad(exposure: u64, reference: u64) -> Result<u128> {
+    let exposure_ratio_nad = mul_div_ceil_u128(u128::from(exposure), u128::from(NAD), u128::from(reference))?;
+    let excess = exposure_ratio_nad.saturating_sub(u128::from(NAD) / 5);
+    Ok(u128::from(NAD) / 10 + ceil_div(excess, 10).ok_or(ErrorCode::MarketMathOverflow)?)
 }
 
 #[cfg(test)]

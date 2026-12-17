@@ -42,7 +42,7 @@ pub struct InitializeMarketArgs {
     pub oracle: Option<OraclePolicy>,
     /// Optional final bootstrap price imported by a permissionless launch
     /// adapter. Zero binds the reference to the first fully-backed seed.
-    pub bootstrap_price_nad: u64,
+    pub bootstrap_price_e18: u128,
     /// Number of price-fee periods already completed before graduation.
     pub launch_fee_progress_offset: u16,
     /// Metadata for the three LP mints, created atomically with the market.
@@ -67,7 +67,7 @@ impl InitializeMarketArgs {
             &config,
             &self.operator_interest_share_bps.to_le_bytes(),
             &oracle,
-            &self.bootstrap_price_nad.to_le_bytes(),
+            &self.bootstrap_price_e18.to_le_bytes(),
             &self.launch_fee_progress_offset.to_le_bytes(),
         ])
         .to_bytes())
@@ -239,6 +239,7 @@ impl<'info> InitializeMarket<'info> {
         )?;
         require_supported_asset_mint(&self.base_mint)?;
         require_supported_asset_mint(&self.quote_mint)?;
+        Market::validate_amount_scale(self.base_mint.decimals, self.quote_mint.decimals)?;
         require!(
             args.params_hash == args.params_hash_for(&self.payer.key())?,
             ErrorCode::InvalidParamsHash
@@ -268,7 +269,7 @@ impl<'info> InitializeMarket<'info> {
         );
         args.oracle.unwrap_or_default().validate()?;
         require!(
-            args.oracle.unwrap_or_default().lambda_bps == 0 || args.bootstrap_price_nad == 0,
+            args.oracle.unwrap_or_default().lambda_bps == 0 || args.bootstrap_price_e18 == 0,
             ErrorCode::InvalidMarketConfig
         );
         require!(
@@ -397,7 +398,7 @@ impl<'info> InitializeMarket<'info> {
             quote_hlp_srlp_vault,
             args.params_hash,
             payer_key,
-            args.bootstrap_price_nad,
+            args.bootstrap_price_e18,
             args.launch_fee_progress_offset,
             current_slot,
             ctx.bumps.market,
@@ -467,7 +468,7 @@ impl<'info> InitializeMarket<'info> {
             oracle: ctx.accounts.market.oracle.policy,
             params_hash: args.params_hash,
             initial_liquidity_authority: payer_key,
-            launch_reference_price_nad: args.bootstrap_price_nad,
+            launch_reference_price_e18: args.bootstrap_price_e18,
             launch_fee_progress_offset: args.launch_fee_progress_offset,
             version: MARKET_LAYOUT_VERSION,
             metadata: MarketEventMetadata::new(payer_key, market_key)?,
@@ -551,6 +552,49 @@ pub(crate) fn validate_lp_metadata_args(args: &InitializeLpMetadataArgs) -> Resu
         ErrorCode::InvalidLpUri
     );
     Ok(())
+}
+
+/// Name, symbol and URI recorded in `mint`'s canonical Metaplex metadata,
+/// which the market wrote when it issued that receipt. Permissionless
+/// cohort transitions copy authorized branding from here rather than take
+/// it from the caller.
+pub(crate) fn read_lp_metadata(metadata: &AccountInfo, mint: Pubkey) -> Result<InitializeLpMetadataArgs> {
+    use anchor_spl::metadata::mpl_token_metadata::accounts::Metadata as MetadataAccount;
+    require_keys_eq!(
+        *metadata.key,
+        MetadataAccount::find_pda(&mint).0,
+        ErrorCode::InvalidLpMintKey
+    );
+    require_keys_eq!(
+        *metadata.owner,
+        MPL_TOKEN_METADATA_PROGRAM_ID,
+        ErrorCode::InvalidLpMintKey
+    );
+    let data = metadata.try_borrow_data()?;
+    let parsed = MetadataAccount::from_bytes(&data).map_err(|_| ErrorCode::InvalidLpMintKey)?;
+    require_keys_eq!(parsed.mint, mint, ErrorCode::InvalidLpMintKey);
+    // Metaplex pads each string with NUL bytes to its fixed width.
+    let trim = |value: String| value.trim_end_matches('\0').to_string();
+    let args = InitializeLpMetadataArgs {
+        name: trim(parsed.name),
+        symbol: trim(parsed.symbol),
+        uri: trim(parsed.uri),
+    };
+    validate_lp_metadata_args(&args)?;
+    Ok(args)
+}
+
+/// Junior receipt metadata derived from the market's srLP metadata: the
+/// srLP name with " Junior", a "j"-prefixed symbol, and the srLP URI.
+pub(crate) fn junior_lp_metadata(srlp: InitializeLpMetadataArgs) -> Result<InitializeLpMetadataArgs> {
+    let prefix = |value: &str, length: usize| value.chars().take(length).collect::<String>();
+    let args = InitializeLpMetadataArgs {
+        name: format!("{} Junior", prefix(srlp.name.trim_end(), 25)),
+        symbol: format!("j{}", prefix(&srlp.symbol, 9)),
+        uri: srlp.uri,
+    };
+    validate_lp_metadata_args(&args)?;
+    Ok(args)
 }
 
 #[allow(clippy::too_many_arguments)]

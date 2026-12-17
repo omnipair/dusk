@@ -87,7 +87,11 @@ macro_rules! ledger_checked {
             let $ctx = Context::new(program_id, &mut *accounts, remaining_accounts, bumps);
             $handler?;
         }
-        accounts.$($market).+.assert_interest_ledgers()
+        let market = &mut accounts.$($market).+;
+        if market.tranches.queued_receipts > 0 || market.tranches.restricted_since != 0 {
+            market.sync_junior_restriction(Clock::get()?.slot)?;
+        }
+        market.assert_interest_ledgers()
     }};
 }
 
@@ -241,7 +245,8 @@ pub mod dusk {
     pub fn initialize_operator_revenue(ctx: Context<InitializeOperatorRevenue>) -> Result<()> {
         InitializeOperatorRevenue::handle(ctx)
     }
-    /// Permissionlessly pay earned interest fees to the immutable recipient ATA.
+    /// Pay earned interest fees to the immutable recipient ATA. Permissionless,
+    /// a recipient signs to accept a transfer fee or a sponsor covers the shortfall.
     pub fn claim_operator_revenue<'info>(
         ctx: Context<'_, '_, '_, 'info, ClaimOperatorRevenue<'info>>,
         args: ClaimOperatorRevenueArgs,
@@ -255,6 +260,7 @@ pub mod dusk {
         args: AddLiquidityArgs,
     ) -> Result<()> {
         ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
+        ctx.accounts.reconcile_direct_srlp_burns()?;
         ctx.accounts.update_and_validate(&args)?;
         ledger_checked!(ctx, market, AddLiquidity::handle_add_liquidity(ctx, args))
     }
@@ -281,6 +287,7 @@ pub mod dusk {
         args: RemoveLiquidityArgs,
     ) -> Result<()> {
         ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
+        ctx.accounts.reconcile_direct_srlp_burns()?;
         ctx.accounts.update_and_validate(&args)?;
         ledger_checked!(ctx, market, RemoveLiquidity::handle_remove_liquidity(ctx, args))
     }
@@ -334,7 +341,7 @@ pub mod dusk {
         ctx: Context<PreviewHlpFlash>,
         target_asset: u8,
     ) -> Result<transitions::liquidity::HlpFlashQuote> {
-        ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
+        ctx.accounts.market.bind_hlp_recovery_oracle(ctx.remaining_accounts)?;
         PreviewHlpFlash::handle(ctx, target_asset)
     }
 
@@ -347,7 +354,7 @@ pub mod dusk {
         ctx.accounts
             .accounts
             .market
-            .bind_current_oracle(ctx.remaining_accounts)?;
+            .bind_hlp_recovery_oracle(ctx.remaining_accounts)?;
         ledger_checked!(ctx, accounts.market, BeginHlpFlash::handle(ctx, args))
     }
 
@@ -356,7 +363,7 @@ pub mod dusk {
         ctx.accounts
             .accounts
             .market
-            .bind_current_oracle(ctx.remaining_accounts)?;
+            .bind_hlp_recovery_oracle(ctx.remaining_accounts)?;
         ledger_checked!(ctx, accounts.market, SettleHlpFlash::handle(ctx))
     }
 
@@ -372,7 +379,7 @@ pub mod dusk {
         ctx: Context<'_, '_, '_, 'info, CloseInsolventHlp<'info>>,
         args: CloseInsolventHlpArgs,
     ) -> Result<()> {
-        ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
+        ctx.accounts.market.bind_hlp_recovery_oracle(ctx.remaining_accounts)?;
         let current_slot = ctx.accounts.update_and_validate(&args)?;
         ledger_checked!(ctx, market, CloseInsolventHlp::handle(ctx, args, current_slot))
     }
@@ -762,11 +769,20 @@ pub mod dusk {
     pub fn abort_stale_legacy_freeze(ctx: Context<AbortStaleLegacyFreeze>) -> Result<()> {
         retirement::handle_abort_stale_freeze(ctx)
     }
+    pub fn commit_legacy_manifest(ctx: Context<CommitLegacyManifest>, args: BeginLegacyRetirementArgs) -> Result<()> {
+        retirement::handle_commit_manifest(ctx, args)
+    }
     pub fn begin_legacy_retirement<'info>(
         ctx: Context<'_, '_, '_, 'info, BeginLegacyRetirement<'info>>,
         args: BeginLegacyRetirementArgs,
     ) -> Result<()> {
         retirement::handle_begin(ctx, args)
+    }
+    pub fn replace_legacy_evidence_root(
+        ctx: Context<ReplaceLegacyEvidenceRoot>,
+        owner_evidence_root: [u8; 32],
+    ) -> Result<()> {
+        retirement::handle_replace_evidence_root(ctx, owner_evidence_root)
     }
     pub fn clear_legacy_owner<'info>(
         ctx: Context<'_, '_, '_, 'info, ClearLegacyOwner<'info>>,

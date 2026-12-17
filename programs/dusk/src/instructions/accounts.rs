@@ -355,6 +355,20 @@ pub fn validate_owner_lp_account(
     Ok(())
 }
 
+/// Yield authority is single-key. A token-program Multisig owner enforces
+/// M-of-N only through its member signers, which harvest and the yield
+/// setters do not count; accepting the multisig address's own signature
+/// would let one retained key bypass the threshold. Such owners are refused.
+pub fn require_single_key_yield_owner(owner: &AccountInfo) -> Result<()> {
+    use spl_token_2022::solana_program::program_pack::Pack;
+    let token_program_owned = *owner.owner == Token::id() || *owner.owner == Token2022::id();
+    require!(
+        !(token_program_owned && owner.data_len() == spl_token_2022::state::Multisig::LEN),
+        ErrorCode::MultisigOwnerUnsupported
+    );
+    Ok(())
+}
+
 /// Owner-scoped yield accounting has one checkpoint per owner, so every
 /// externally held LP balance must live in that owner's one canonical ATA.
 /// Internal protocol vaults are validated separately and intentionally do not

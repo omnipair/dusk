@@ -15,12 +15,16 @@ coverage signal
   * (1 - asset utilization)
 
 asset utilization
-  = asset debt / (asset debt + executable asset cash)
+  = public asset debt / (public asset debt + executable asset cash)
 ```
 
-Covered debt includes public loans, isolated leverage debt, and hLP funding
-debt. Values use one common quote numeraire. Junior capital already queued for
-exit remains funded, earns junior income, and absorbs losses until conversion,
+Public asset debt is the indexed sum of fixed loans and isolated leverage in that asset.
+Covered debt also includes indexed hLP funding on both assets, valued in one common
+quote numeraire. Internal hedge adjustments can increase the debt junior capital
+backs without drawing principal from executable cash. A side with only hLP funding
+has zero public utilization and still accrues at the rate set by junior coverage.
+
+Junior capital already queued for exit remains funded, earns junior income, and absorbs losses until conversion,
 so it remains in the signal until it actually leaves the tranche.
 
 The controller has two independently configurable inclusive target bands:
@@ -58,7 +62,7 @@ utilization admission cap: utilization above its target raises the market rate
 over the configured half-life instead of rejecting an otherwise valid loan.
 
 Parameter execution and concentration-ramp steps remain blocked while either
-lending side is at or above 80% utilization. That fixed governance execution
+lending side is at or above 80% public utilization. That fixed governance execution
 guard is separate from the configurable rate target and does not reject loans.
 
 ## Source of truth

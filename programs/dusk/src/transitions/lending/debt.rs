@@ -2,6 +2,19 @@ use super::*;
 use crate::{constants::*, math::*, state::*};
 
 impl Debt {
+    pub fn global_health_contribution(&self, debt_asset: MarketAsset) -> HealthContribution {
+        match debt_asset {
+            MarketAsset::Base => HealthContribution {
+                collateral: self.global_health_quote_contribution_for_base_debt,
+                value_nad: self.global_health_quote_value_for_base_debt_nad,
+            },
+            MarketAsset::Quote => HealthContribution {
+                collateral: self.global_health_base_contribution_for_quote_debt,
+                value_nad: self.global_health_base_value_for_quote_debt_nad,
+            },
+        }
+    }
+
     pub fn debt_to_shares(amount: u64, borrow_index_nad: u128) -> Result<u128> {
         require!(amount > 0, ErrorCode::AmountZero);
         ceil_div(
@@ -142,6 +155,25 @@ impl Debt {
         )
     }
 
+    /// Outstanding fixed plus isolated principal on one side.
+    pub(crate) fn principal(&self, asset: MarketAsset) -> u64 {
+        match asset {
+            MarketAsset::Base => self.fixed_base_principal.saturating_add(self.isolated_base_principal),
+            MarketAsset::Quote => self.fixed_quote_principal.saturating_add(self.isolated_quote_principal),
+        }
+    }
+
+    /// Add principal borrowed within the slot to the slot's starting
+    /// principal, so the leverage reference takes only repayments off cash
+    /// and an in-slot borrow cannot cancel one (Nemesis R3-LEV-02).
+    pub(crate) fn note_slot_borrow(&mut self, asset: MarketAsset, amount: u64) {
+        let slot_principal = match asset {
+            MarketAsset::Base => &mut self.slot_base_principal,
+            MarketAsset::Quote => &mut self.slot_quote_principal,
+        };
+        *slot_principal = slot_principal.saturating_add(amount);
+    }
+
     /// Increase tracked margin principal when new fixed margin debt is taken on.
     pub fn add_margin_principal(&mut self, asset: MarketAsset, amount: u64) -> Result<()> {
         let principal = match asset {
@@ -149,6 +181,7 @@ impl Debt {
             MarketAsset::Quote => &mut self.fixed_quote_principal,
         };
         *principal = principal.checked_add(amount).ok_or(ErrorCode::DebtMathOverflow)?;
+        self.note_slot_borrow(asset, amount);
         Ok(())
     }
 

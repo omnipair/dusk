@@ -112,6 +112,12 @@ impl<'info> SettleProtocolAuction<'info> {
         require_keys_eq!(self.accepted_mint.key(), curve.accepted_mint, ErrorCode::InvalidMint);
 
         // Validate the bidder and both revenue-recipient token accounts.
+        // A paid recipient cannot bid: its payment would partly or wholly go
+        // to itself, and a transfer into the same account moves nothing
+        // (DUSK-104). Distinct owners also mean distinct token accounts.
+        for owner in auction.recipients.paid_owners() {
+            require_keys_neq!(self.bidder.key(), owner, ErrorCode::InvalidRecipient);
+        }
         validate_owner_asset_account(self.bidder.key(), &self.accepted_mint, &self.bidder_payment_account)?;
         validate_owner_asset_account(self.bidder.key(), &self.sold_mint, &self.bidder_receive_account)?;
         validate_recipient_payment_account(
@@ -119,11 +125,16 @@ impl<'info> SettleProtocolAuction<'info> {
             auction.recipients.treasury,
             self.accepted_mint.key(),
         )?;
-        validate_recipient_payment_account(
-            &self.staking_vault_payment_account,
-            auction.recipients.staking_vault,
-            self.accepted_mint.key(),
-        )?;
+        // An unpaid staking vault may be the default key (DUSK-113), which
+        // owns no usable token account. Its zero share then lands in any
+        // account of the accepted mint (Nemesis R2-REV-04).
+        if auction.recipients.staking_vault_bps > 0 {
+            validate_recipient_payment_account(
+                &self.staking_vault_payment_account,
+                auction.recipients.staking_vault,
+                self.accepted_mint.key(),
+            )?;
+        }
         require_supported_asset_mint(&self.sold_mint)?;
         require_supported_asset_mint(&self.accepted_mint)?;
         Ok(())

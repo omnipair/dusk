@@ -35,11 +35,13 @@ pub struct BeforeLeverageOrder<'info> {
     pub leverage_delegation: Box<Account<'info, LeverageDelegation>>,
     #[account(
         constraint = owner_token_account.owner == order.owner @ LeverageDelegateError::InvalidTokenAccount,
+        constraint = owner_token_account.key() == canonical_token_account(&order.owner, &token_mint.to_account_info()) @ LeverageDelegateError::InvalidTokenAccount,
         constraint = owner_token_account.mint == token_mint.key() @ LeverageDelegateError::InvalidTokenAccount,
     )]
     pub owner_token_account: Box<InterfaceAccount<'info, TokenAccount>>,
     #[account(
         constraint = fee_recipient.owner == futarchy_authority.recipients.futarchy_treasury @ LeverageDelegateError::InvalidTokenAccount,
+        constraint = fee_recipient.key() == canonical_token_account(&futarchy_authority.recipients.futarchy_treasury, &token_mint.to_account_info()) @ LeverageDelegateError::InvalidTokenAccount,
         constraint = fee_recipient.mint == token_mint.key() @ LeverageDelegateError::InvalidTokenAccount,
     )]
     pub fee_recipient: Box<InterfaceAccount<'info, TokenAccount>>,
@@ -88,6 +90,7 @@ impl<'info> BeforeLeverageOrder<'info> {
         // Dusk owns this read-only account and exposes this context only while
         // its close instruction is on the stack. Reuse its certified execution
         // quote instead of repeating the OP solver in a second program.
+        order.assert_current_grant(&ctx.accounts.leverage_delegation)?;
         let approval = ctx.accounts.leverage_position.close_approval;
         require!(
             approval.slot == current_slot
@@ -98,31 +101,25 @@ impl<'info> BeforeLeverageOrder<'info> {
             LeverageDelegateError::InvalidOrder
         );
         let risk = &ctx.accounts.market.risk;
-        let ema_price_nad = match collateral_asset {
-            MarketAsset::Base => risk.base_price_ema_nad,
-            MarketAsset::Quote => risk.quote_price_ema_nad,
+        let ema_price_e18 = match collateral_asset {
+            MarketAsset::Base => risk.base_price_ema_e18,
+            MarketAsset::Quote => risk.quote_price_ema_e18,
         };
         require!(
-            risk.last_snapshot_slot == current_slot && ema_price_nad > 0,
+            risk.last_snapshot_slot == current_slot && ema_price_e18 > 0,
             LeverageDelegateError::InvalidOrder
         );
         match expected_kind {
             ORDER_KIND_TAKE_PROFIT => require!(
-                ema_price_nad >= order.trigger_price_nad,
+                ema_price_e18 >= order.trigger_price_e18,
                 LeverageDelegateError::TriggerNotMet
             ),
             ORDER_KIND_STOP_LOSS => require!(
-                ema_price_nad <= order.trigger_price_nad,
+                ema_price_e18 <= order.trigger_price_e18,
                 LeverageDelegateError::TriggerNotMet
             ),
             _ => return err!(LeverageDelegateError::InvalidOrder),
         }
-        // These three payout accounts must remain distinct.
-        require_keys_neq!(
-            ctx.accounts.owner_token_account.key(),
-            ctx.accounts.fee_recipient.key(),
-            LeverageDelegateError::InvalidTokenAccount
-        );
         require_keys_neq!(
             ctx.accounts.owner_token_account.key(),
             ctx.accounts.executor_token_account.key(),

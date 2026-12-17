@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
-    constants::{MARKET_LAYOUT_VERSION, MIN_AMOUNT_DECIMALS, NAD},
+    constants::{MARKET_LAYOUT_VERSION, MIN_AMOUNT_DECIMALS, PRICE_SCALE},
+    math::{Price, Rounding},
     state::MarketSide,
 };
 use proptest::prelude::*;
@@ -58,14 +59,14 @@ fn common_precision_keeps_sub_nad_atoms_and_price_ratios() {
     let market = market_with_decimals(12, 6);
     let base = market.normalize_amount(1_000_000_000_000, 12).unwrap();
     let quote = market.normalize_amount(2_000_000, 6).unwrap();
-    assert_eq!(quote * u128::from(NAD) / base, 2 * u128::from(NAD));
+    assert_eq!(Price::from_reserves(quote, base, Rounding::Down).unwrap(), 2 * PRICE_SCALE);
     assert_eq!(market.denormalize_amount_floor(999_999, 6).unwrap(), 0);
     assert_eq!(market.denormalize_amount_ceil(999_999, 6).unwrap(), 1);
 }
 
 #[test]
 fn markets_count_amounts_in_at_least_twelve_decimals() {
-    // Prices stay NAD; only the amount scale has the twelve-decimal minimum.
+    // Prices use `PRICE_SCALE`; only the amount scale has the twelve-decimal minimum.
     // Markets whose mints already carry twelve or more decimals keep the
     // mint precision, so the minimum leaves them unchanged.
     for base in 0..=18 {
@@ -123,4 +124,29 @@ proptest! {
             prop_assert_eq!(market.denormalize_amount_ceil(scaled, decimals).unwrap(), raw);
         }
     }
+}
+
+/// DUSK-102: creation bounds the gap between the amount scale and the less
+/// precise mint, not either mint's decimals. Every accepted pair holds each
+/// mint's full u64 range; a rejected pair overflows on its largest amounts,
+/// and the reported 0/39-decimal pair cannot hold a single atom.
+#[test]
+fn market_creation_bounds_the_decimal_gap_not_the_decimals() {
+    for (base, quote) in [(0, 0), (0, 12), (0, 19), (19, 0), (9, 28), (6, 25), (40, 40), (236, 255), (255, 255)] {
+        Market::validate_amount_scale(base, quote).unwrap();
+        let market = market_with_decimals(base, quote);
+        for decimals in [base, quote] {
+            market.normalize_amount(u128::from(u64::MAX), decimals).unwrap();
+        }
+    }
+    for (base, quote) in [(0, 20), (20, 0), (8, 28), (6, 26), (0, 39), (235, 255)] {
+        assert_eq!(
+            Market::validate_amount_scale(base, quote).unwrap_err(),
+            error!(ErrorCode::UnsupportedAssetDecimals),
+            "base={base}, quote={quote}"
+        );
+        let market = market_with_decimals(base, quote);
+        assert!(market.normalize_amount(u128::from(u64::MAX), base.min(quote)).is_err());
+    }
+    assert!(market_with_decimals(0, 39).normalize_amount(1, 0).is_err());
 }

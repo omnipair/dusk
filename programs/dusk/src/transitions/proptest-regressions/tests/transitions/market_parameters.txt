@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 88b00fd431f7a3f65047a7cd90f489b2c43a6fba6fdd7fed0f2aad7527a9a48c # shrinks to first_collateral = 123657, second_collateral = 100000, first_debt = 67169, second_debt = 1665, numerator = 16

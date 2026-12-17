@@ -22,17 +22,18 @@ fn request_keeps_backing_and_limits_exercise_to_one_window() {
     assert_eq!(fee, 100);
     assert_eq!(capital.junior_reserve_shares, 100_000);
     assert_eq!(capital.queued_receipts, 19_900);
-    assert_eq!(ticket.ready_at, 7_697);
-    assert_eq!(ticket.expires_at, 9_697);
-    assert!(ticket.convert(&mut capital, 7_696, 0, false).is_err());
-    assert!(ticket.convert(&mut capital, 9_697, 0, false).is_err());
+    assert_eq!(ticket.ready_at, 10_100);
+    assert_eq!(ticket.expires_at, 12_100);
+    assert!(ticket.convert(&mut capital, 10_099, 0, false).is_err());
+    assert!(ticket.convert(&mut capital, 10_100, 0, true).is_err());
+    assert!(ticket.convert(&mut capital, 12_100, 0, false).is_err());
     assert_eq!(capital.queued_receipts, 19_900);
-    assert_eq!(ticket.convert(&mut capital, 7_697, 0, false).unwrap(), 19_900);
+    assert_eq!(ticket.convert(&mut capital, 10_100, 0, false).unwrap(), 19_900);
     assert_eq!(capital.queued_receipts, 0);
 }
 
 #[test]
-fn large_and_expired_requests_still_count_as_crowding() {
+fn expired_receipts_stay_queued_without_delaying_later_requests() {
     let (mut capital, config) = setup();
     let mut whale = JuniorExitTicket::default();
     whale.request(&mut capital, &config, 80_000, 0).unwrap();
@@ -40,7 +41,32 @@ fn large_and_expired_requests_still_count_as_crowding() {
     let now = whale.expires_at + 100;
     second.request(&mut capital, &config, 10_000, now).unwrap();
     assert_eq!(capital.queued_receipts, 89_550);
-    assert_eq!(second.ready_at - now, 9_687);
+    assert_eq!(second.ready_at - now, 10_000);
+}
+
+#[test]
+fn splitting_a_request_preserves_maturity_and_expiry_at_any_queue_size() {
+    let config = JuniorExitConfig::default();
+    let notice = if cfg!(feature = "devnet-short-notice") { 2_500 } else { 4_320_000 };
+    assert_eq!((config.minimum_notice_slots, config.maximum_notice_slots), (notice, notice));
+
+    for already_queued in [0, 80_000] {
+        let (mut capital, _) = setup();
+        if already_queued > 0 {
+            JuniorExitTicket::default().request(&mut capital, &config, already_queued, 1).unwrap();
+        }
+        let mut split_capital = capital;
+        let mut whole = JuniorExitTicket::default();
+        let slot = 100;
+        whole.request(&mut capital, &config, 10_000, slot).unwrap();
+        assert_eq!(whole.ready_at, slot + notice);
+        for amount in [2_000, 3_000, 5_000] {
+            let mut part = JuniorExitTicket::default();
+            part.request(&mut split_capital, &config, amount, slot).unwrap();
+            assert_eq!((part.ready_at, part.expires_at), (whole.ready_at, whole.expires_at));
+        }
+        assert_eq!(split_capital, capital);
+    }
 }
 
 #[test]
@@ -86,7 +112,7 @@ fn larger_and_smaller_replacements_restart_the_full_notice() {
         assert_eq!(fee, amount / 200);
         assert_eq!(ticket.receipts, amount - fee);
         assert_eq!(capital.queued_receipts, amount - fee);
-        assert!(ticket.ready_at >= now + config.minimum_notice_slots);
+        assert_eq!(ticket.ready_at, now + config.maximum_notice_slots);
         assert_eq!(ticket.expires_at, ticket.ready_at + config.exercise_window_slots);
         assert!(ticket.convert(&mut capital, previous_ready, 0, false).is_err());
         assert_eq!(capital.junior_reserve_shares, 100_000);
@@ -159,17 +185,19 @@ fn verified_restriction_preserves_only_unused_exercise_time() {
 
 #[test]
 fn wiped_generation_keeps_queued_receipts_until_it_is_archived() {
-    // Later generations start without permanent seed receipts, and requests
-    // below 200 receipts pay no seed fee, so one holder can queue everything.
+    // A later generation's first entry locks the permanent minimum, and the
+    // request's one-receipt fee joins it, so one holder can queue every other
+    // receipt (DUSK-007, DUSK-106).
     let (_, config) = setup();
     let mut capital = TrancheCapital {
         generation: 1,
         ..TrancheCapital::default()
     };
-    capital.enter(100, 500_000).unwrap();
+    assert_eq!(capital.enter(1_100, 500_000).unwrap(), 100);
     let mut ticket = JuniorExitTicket::default();
-    assert_eq!(ticket.request(&mut capital, &config, 100, 0).unwrap(), 0);
-    assert_eq!(capital.queued_receipts, capital.junior_receipt_supply);
+    assert_eq!(ticket.request(&mut capital, &config, 100, 0).unwrap(), 1);
+    assert_eq!(capital.permanent_receipts, 1_001);
+    assert_eq!(capital.queued_receipts, capital.junior_receipt_supply - capital.permanent_receipts);
     let mut total = 500_000;
     assert!(capital.absorb_loss(500_000, 50_000, &mut total).unwrap().junior_wiped);
 
@@ -178,6 +206,25 @@ fn wiped_generation_keeps_queued_receipts_until_it_is_archived() {
     let before = capital;
     assert!(ticket.convert(&mut capital, ticket.ready_at, 0, false).is_err());
     assert_eq!(capital, before);
-    assert_eq!(capital.retire_wiped_generation().unwrap().junior_receipt_supply, 100);
+    assert_eq!(capital.retire_wiped_generation().unwrap().junior_receipt_supply, 1_100);
     assert_eq!(capital.generation, 2);
+}
+
+/// DUSK-106: the fee rounds up per request, so splitting an exit into
+/// smaller requests never lowers its total fee. Only a one-receipt request
+/// is free: its last receipt is never taken, so every holder can still exit.
+#[test]
+fn splitting_an_exit_never_lowers_its_total_fee() {
+    let fee = |receipts: u64| {
+        let (mut capital, config) = setup();
+        JuniorExitTicket::default().request(&mut capital, &config, receipts, 0).unwrap()
+    };
+    // The reported split: a 199-receipt request used to pay nothing.
+    assert_eq!([fee(199), fee(200), fee(201), fee(10_000)], [1, 1, 2, 50]);
+    for a in (2..=1_000).step_by(7) {
+        for b in (2..=1_000).step_by(11) {
+            assert!(fee(a) + fee(b) >= fee(a + b), "a={a}, b={b}");
+        }
+    }
+    assert_eq!([fee(1), fee(2)], [0, 1]);
 }

@@ -5,11 +5,16 @@
 // can only come from rounding.
 use super::*;
 include!("hlp_funding.rs");
+include!("sub_nad_prices.rs");
 use crate::{
-    constants::{BPS_DENOMINATOR, DEFAULT_BORROW_APR_NAD, MARKET_LAYOUT_VERSION, MIN_CONCENTRATED_SWAP_FEE_BPS, MIN_HALF_LIFE_MS, NAD},
+    constants::{
+        BPS_DENOMINATOR, DEFAULT_BORROW_APR_NAD, MARKET_LAYOUT_VERSION, MIN_CONCENTRATED_SWAP_FEE_BPS, MIN_HALF_LIFE_MS, NAD,
+        PRICE_SCALE,
+    },
+    math::{Price, Rounding},
     state::{
         AmmConfig, BorrowPosition, ConcentratedCurveParameters, Debt, MarketAsset, MarketConfig, MarketParameterUpdate, ProtocolAuctionSplit,
-        DEFAULT_DAILY_BORROW_BPS, MAX_AMM_AMPLIFICATION_NAD, MIN_CONCENTRATION_RAMP_SLOTS,
+        DEFAULT_DAILY_BORROW_BPS, MAX_AMM_AMPLIFICATION_NAD, MAX_CONCENTRATION_RAMP_STEP_SLOTS, MIN_CONCENTRATION_RAMP_SLOTS,
     },
     transitions::amm::{ConcentratedCurvePoint, SwapRequest},
 };
@@ -64,6 +69,62 @@ enum Shape {
 
 const SHAPES: [Shape; 4] = [Shape::Cpmm, Shape::Moderate, Shape::TailFloor, Shape::Stable];
 
+#[test]
+fn recovered_price_gives_same_liquidation_eligibility_across_refresh_schedules() {
+    use crate::{constants::TARGET_MS_PER_SLOT, transitions::flash_liquidation::LiquidationPositionRef};
+
+    // The quote price, 1e-5 BTC per USDC, is 10,000 nad.
+    let nad = u128::from(NAD);
+    let nearest_nad = |price: u128| (price + nad / 2) / nad;
+    let mut market = seeded_market(PAIRS[0], 1e8, Shape::Cpmm).unwrap();
+    market.config.ema_half_life_ms = 300_000;
+    market.update_at_slot(1).unwrap();
+    assert_eq!(market.risk.cached_spot_quote_price_e18, 10_000 * nad);
+    let mut position = BorrowPosition::default();
+    position.clear_liquidation_auction();
+    market
+        .deposit_collateral(&mut position, MarketAsset::Quote, 10_000_000_000)
+        .unwrap();
+    let capacity = market
+        .position_capacity_quote(&position, MarketAsset::Quote, None, true, 0, Default::default())
+        .unwrap();
+    market
+        .borrow(&mut position, MarketAsset::Base, capacity.max_borrow_amount.unwrap(), 0, 1)
+        .unwrap();
+    // Start with a lower EMA and a recovered spot that holds throughout the interval.
+    market.risk.quote_price_ema_e18 = 9_400 * nad;
+    let position = LiquidationPositionRef::Borrow(&position);
+    let health = |market: &Market| {
+        market
+            .flash_liquidation_health(&position, MarketAsset::Base, Default::default())
+            .unwrap()
+    };
+    assert!(health(&market).eligible().unwrap());
+    let mut frequent = market.clone();
+    let end_slot = 1 + market.config.ema_half_life_ms / TARGET_MS_PER_SLOT;
+    for slot in 2..=end_slot {
+        frequent.update_at_slot(slot).unwrap();
+    }
+    market.update_at_slot(end_slot).unwrap();
+
+    // Each schedule covers half the gap in one half-life. Their exact e18
+    // EMAs differ below a nad, so they agree to the nearest nad.
+    assert_eq!(nearest_nad(market.risk.quote_price_ema_e18), 9_700);
+    assert_eq!(nearest_nad(frequent.risk.quote_price_ema_e18), nearest_nad(market.risk.quote_price_ema_e18));
+    let sparse_health = health(&market);
+    let frequent_health = health(&frequent);
+    // The collateral values differ by no more than that sub-nad EMA gap is
+    // worth on the deposit, plus one atom of flooring.
+    let ema_gap = market.risk.quote_price_ema_e18.abs_diff(frequent.risk.quote_price_ema_e18);
+    let deposit = market.normalize_amount(10_000_000_000, PAIRS[0].quote_decimals).unwrap();
+    let gap_value = market
+        .denormalize_amount_ceil(Price::value_at(deposit, ema_gap, Rounding::Up).unwrap(), PAIRS[0].base_decimals)
+        .unwrap();
+    assert!(frequent_health.collateral_value.abs_diff(sparse_health.collateral_value) <= gap_value + 1);
+    assert!(!sparse_health.eligible().unwrap());
+    assert!(!frequent_health.eligible().unwrap());
+}
+
 /// Largest amplification the protocol admits for a core and fade width.
 fn max_amplification(core_half_width_bps: u16, fade_width_bps: u16) -> u64 {
     let admits = |peak_amplification_nad| {
@@ -107,7 +168,6 @@ fn market_config(shape: Shape) -> MarketConfig {
         curve_depth_ema_half_life_ms: MIN_HALF_LIFE_MS,
         max_daily_borrow_bps: DEFAULT_DAILY_BORROW_BPS,
         global_health_contribution_cap_bps: 15_000,
-        borrow_market_health_floor_bps: BPS_DENOMINATOR,
         amm: AmmConfig {
             peak_amplification_nad: curve.peak_amplification_nad,
             core_half_width_bps: curve.core_half_width_bps,
@@ -127,18 +187,13 @@ fn raw_amount(tokens: f64, decimals: u8) -> Option<u64> {
     (raw < u64::MAX as f64).then_some(raw as u64)
 }
 
-/// A market seeded through `add_liquidity` with `pool_usd` split evenly
-/// between the sides. The configuration is one production accepts; the base
-/// fee is then zeroed so only rounding can move value. `Err` names the
-/// deliberate skip: a side below one atom, a side beyond what a token account
-/// holds, or a first deposit below the permanently locked minimum liquidity.
-/// Any other seeding error fails the test instead of shrinking its coverage.
-fn seeded_market(pair: Pair, pool_usd: f64, shape: Shape) -> std::result::Result<Market, String> {
+/// An empty market of the given mints and shape, with zero base fee.
+fn unseeded_market(base_decimals: u8, quote_decimals: u8, shape: Shape) -> Market {
     let mut market = Market { version: MARKET_LAYOUT_VERSION, ..Market::current_layout() };
     market.base_side.asset_mint = Pubkey::new_unique();
     market.quote_side.asset_mint = Pubkey::new_unique();
-    market.base_side.asset_decimals = pair.base_decimals;
-    market.quote_side.asset_decimals = pair.quote_decimals;
+    market.base_side.asset_decimals = base_decimals;
+    market.quote_side.asset_decimals = quote_decimals;
     market.debt = Debt {
         base_borrow_index_nad: NAD as u128,
         quote_borrow_index_nad: NAD as u128,
@@ -149,6 +204,17 @@ fn seeded_market(pair: Pair, pool_usd: f64, shape: Shape) -> std::result::Result
     market.config = market_config(shape);
     market.config.validate().unwrap();
     market.config.swap_fee_bps = 0;
+    market
+}
+
+/// A market seeded through `add_liquidity` with `pool_usd` split evenly
+/// between the sides. The configuration is one production accepts; the base
+/// fee is then zeroed so only rounding can move value. `Err` names the
+/// deliberate skip: a side below one atom, a side beyond what a token account
+/// holds, or a first deposit below the permanently locked minimum liquidity.
+/// Any other seeding error fails the test instead of shrinking its coverage.
+fn seeded_market(pair: Pair, pool_usd: f64, shape: Shape) -> std::result::Result<Market, String> {
+    let mut market = unseeded_market(pair.base_decimals, pair.quote_decimals, shape);
     let quote_tokens = pool_usd / 2.0 / pair.quote_usd;
     let (Some(base_raw), Some(quote_raw)) = (
         raw_amount(quote_tokens / pair.price, pair.base_decimals),
@@ -710,11 +776,18 @@ fn concentration_ramp_steps_keep_zero_fee_round_trips_bounded() {
                         2,
                     )
                     .unwrap();
-                for step in 1..=4 {
-                    let slot = 2 + MIN_CONCENTRATION_RAMP_SLOTS * step / 4;
+                // Attempts one full step apart apply one bounded step each;
+                // the round trips sample the shape at each quarter.
+                let steps = MIN_CONCENTRATION_RAMP_SLOTS / MAX_CONCENTRATION_RAMP_STEP_SLOTS;
+                for attempt in 1..=steps {
+                    let slot = 2 + MAX_CONCENTRATION_RAMP_STEP_SLOTS * attempt;
                     if market.advance_concentration_ramp(slot).unwrap() {
                         applied_steps += 1;
                     }
+                    if attempt % (steps / 4) != 0 {
+                        continue;
+                    }
+                    let step = attempt / (steps / 4);
                     market.assert_market_invariants().unwrap();
                     let mut zero_fee = market.clone();
                     zero_fee.config.swap_fee_bps = 0;
@@ -729,4 +802,16 @@ fn concentration_ramp_steps_keep_zero_fee_round_trips_bounded() {
     assert!(tally.trips > 1_000, "{tally:?}");
     assert!(tally.overflow_errors.is_empty(), "{:?}", tally.overflow_errors);
     assert_eq!(tally.gains, 0, "{}", tally.worst);
+}
+
+/// DUSK-102: the widest decimal gap market creation accepts still seeds and
+/// trades both ways. With one whole quote token worth $1M, $100 a side is
+/// 1,000 base tokens against 10^15 quote atoms.
+#[test]
+fn a_market_at_the_widest_accepted_decimal_gap_seeds_and_swaps() {
+    let wide = pair("WHOLE/WIDE", 0, 19, 1e-7, 1e6);
+    Market::validate_amount_scale(wide.base_decimals, wide.quote_decimals).unwrap();
+    let mut market = seeded_market(wide, 200.0, Shape::Cpmm).unwrap();
+    assert!(swap(&mut market, MarketAsset::Quote, 10_u64.pow(13), 2).unwrap() > 0);
+    assert!(swap(&mut market, MarketAsset::Base, 10, 3).unwrap() > 0);
 }

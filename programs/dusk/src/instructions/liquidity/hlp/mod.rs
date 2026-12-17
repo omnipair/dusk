@@ -77,17 +77,9 @@ pub(crate) fn validate_hlp_yield_account_pda(
     Ok(())
 }
 
-/// Reconcile a partial direct Token-2022 hLP burn before the next hLP entry or
-/// exit. Historical nested srLP growth is published against the old stored
-/// denominator first; only future growth and principal pricing use the smaller
-/// live supply.
-///
-/// After a complete direct burn no receipt remains to authorize the vault's
-/// final exit. A terminally closed vault holds no value, so its stored supply
-/// simply follows the mint to zero. A live vault is unwound only by the
-/// orphan close (`withdraw_single_sided` for the whole stored supply, signed
-/// by anyone), which keeps the stored supply for that exit; every other entry
-/// and exit rejects until then.
+/// Checkpoint holder yield before recognizing a direct burn. Burned receipts
+/// forfeit principal, so their backed units stay in the principal denominator.
+/// A complete burn of a backed cohort is settled by the orphan close.
 pub(crate) fn reconcile_live_hlp_supply(
     market: &mut Market,
     target_asset: MarketAsset,
@@ -96,20 +88,29 @@ pub(crate) fn reconcile_live_hlp_supply(
 ) -> Result<()> {
     market.checkpoint_hlp_yield_from_srlp(target_asset)?;
     let terminal = market.hlp_terminally_closed(target_asset);
-    let stored_supply = match target_asset {
-        MarketAsset::Base => &mut market.base_hlp_vault.hlp_supply,
-        MarketAsset::Quote => &mut market.quote_hlp_vault.hlp_supply,
+    let vault = match target_asset {
+        MarketAsset::Base => &mut market.base_hlp_vault,
+        MarketAsset::Quote => &mut market.quote_hlp_vault,
     };
-    require_gte!(*stored_supply, live_mint_supply, ErrorCode::InvalidHlpMintSupply);
-    if *stored_supply > 0 && live_mint_supply == 0 {
+    let burned = vault
+        .hlp_supply
+        .checked_sub(live_mint_supply)
+        .ok_or(ErrorCode::InvalidHlpMintSupply)?;
+    if vault.hlp_supply > 0 && live_mint_supply == 0 {
         require!(terminal || orphan_close, ErrorCode::InvalidHlpMintSupply);
         if orphan_close {
             return Ok(());
         }
     }
-    if live_mint_supply < *stored_supply {
-        *stored_supply = live_mint_supply;
+    if terminal {
+        vault.forfeited_hlp_supply = 0;
+    } else {
+        vault.forfeited_hlp_supply = vault
+            .forfeited_hlp_supply
+            .checked_add(burned)
+            .ok_or(ErrorCode::SupplyOverflow)?;
     }
+    vault.hlp_supply = live_mint_supply;
     Ok(())
 }
 

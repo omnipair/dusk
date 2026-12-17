@@ -202,9 +202,15 @@ test("hung preview simulations can time out or abort without accepting a late re
 });
 
 test("order fees use 10 bps, round up, and reject non-u64 values", async () => {
-  const { calculateOrderProtocolFee, ORDER_PROTOCOL_FEE_BPS, orderProtocolFeeAccounts } = await import("../dist/delegate.js");
+  const { calculateOrderProtocolFee, entryOrderProtocolFeeDeposit, ORDER_PROTOCOL_FEE_BPS, orderProtocolFeeAccounts } = await import("../dist/delegate.js");
   const { getAssociatedTokenAddressSync, TOKEN_2022_PROGRAM_ID } = await import("@solana/spl-token");
   assert.equal(ORDER_PROTOCOL_FEE_BPS, 10n);
+  assert.equal(entryOrderProtocolFeeDeposit(1000, 20000), 2n);
+  const notice = { effective: { transferFeeBasisPoints: 1000, maximumFee: 50n, epoch: 0n } };
+  assert.equal(entryOrderProtocolFeeDeposit(1000, 20000, notice), 4n);
+  const pending = { transferFeeBasisPoints: 5000, maximumFee: 50n, epoch: 2n };
+  assert.equal(entryOrderProtocolFeeDeposit(1000, 20000, { ...notice, pending }), 5n);
+  assert.throws(() => entryOrderProtocolFeeDeposit(-1000, -20000), /marginAmount must be an unsigned 64-bit integer/);
   assert.equal(calculateOrderProtocolFee(0), 0n);
   assert.equal(calculateOrderProtocolFee(1), 1n);
   assert.equal(calculateOrderProtocolFee(1_001), 2n);
@@ -221,14 +227,22 @@ test("leverage trigger prices normalize token decimals and retain checked arithm
   const { calculateLeverageCloseoutPrice } = await import("../dist/delegate.js");
   for (const [debtDecimals, collateralDecimals] of [[6, 9], [9, 6], [6, 6], [18, 0], [0, 18]]) {
     assert.equal(calculateLeverageCloseoutPrice(2n * 10n ** BigInt(debtDecimals),
-      10n ** BigInt(collateralDecimals), debtDecimals, collateralDecimals), 2_000_000_000n);
+      10n ** BigInt(collateralDecimals), debtDecimals, collateralDecimals), 2_000_000_000_000_000_000n);
   }
-  assert.equal(calculateLeverageCloseoutPrice(1, 3, 6, 6), 333_333_333n);
+  assert.equal(calculateLeverageCloseoutPrice(1, 3, 6, 6), 333_333_333_333_333_333n);
   assert.equal(calculateLeverageCloseoutPrice(0, 1, 6, 6), 0n);
   assert.throws(() => calculateLeverageCloseoutPrice(1, 0, 6, 6));
   assert.throws(() => calculateLeverageCloseoutPrice(1, 1, 0, 255), /u128/);
-  assert.throws(() => calculateLeverageCloseoutPrice(1, 1, 255, 0), /u128/);
-  assert.throws(() => calculateLeverageCloseoutPrice(0xffffffffffffffffn, 1, 6, 6));
+  assert.throws(() => calculateLeverageCloseoutPrice(1, 1, 255, 0), /below one unit/);
+  // Only the price must fit a u128 (Nemesis P154-IF-02): 1,000 USDC for 10
+  // tokens of an 18-decimal mint is 100, and 360 SOL for 18 such tokens 20,
+  // though PRICE_SCALE times the 12- and 9-decimal gaps exceeds u128.
+  assert.equal(calculateLeverageCloseoutPrice(1_000_000_000n, 10n ** 19n, 6, 18), 100n * 10n ** 18n);
+  assert.equal(calculateLeverageCloseoutPrice(360_000_000_000n, 18n * 10n ** 18n, 9, 18), 20n * 10n ** 18n);
+  assert.equal(calculateLeverageCloseoutPrice(0xffffffffffffffffn, 0xffffffffffffffffn, 0, 19), 10n ** 37n);
+  // Triggers and limits are u128, so a price past u64 is returned; the amounts stay u64.
+  assert.equal(calculateLeverageCloseoutPrice(0xffffffffffffffffn, 1, 6, 6), 0xffffffffffffffffn * 10n ** 18n);
+  assert.throws(() => calculateLeverageCloseoutPrice(0x10000000000000000n, 1, 6, 6));
   assert.throws(() => calculateLeverageCloseoutPrice(1, 1, -1, 6));
 });
 

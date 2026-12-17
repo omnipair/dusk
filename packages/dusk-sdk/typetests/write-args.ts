@@ -203,7 +203,7 @@ export async function composites(): Promise<void> {
   };
   const leverage = { positionId: key, marginAmount: 1n, multiplierBps: 20_000, minCollateralOut: 1n };
   await write.referredOpenLeverage({ ...leverage, debtAsset: "quote" }, { ...referral, accounts: leverageAccounts });
-  await write.referredOpenLeverage({ ...leverage, debtAsset: 1, limitPriceNad: 0n, positionOwner: null }, { ...referral, accounts: leverageAccounts });
+  await write.referredOpenLeverage({ ...leverage, debtAsset: 1, limitPriceE18: 0n, positionOwner: null }, { ...referral, accounts: leverageAccounts });
   // @ts-expect-error the debt side is "base", "quote", 0 or 1
   await write.referredOpenLeverage({ ...leverage, debtAsset: 2 }, { ...referral, accounts: leverageAccounts });
 

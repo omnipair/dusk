@@ -126,7 +126,7 @@ pub(super) fn set_hlp_yield_recipient<'info>(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn claim_hlp_yield_if_available<'info>(
     accrued_swap_fee_amount: u64,
-    accrued_interest_amount: u64,
+    accrued_interest_amount: u128,
     reserve_cash: u64,
     dusk_program: AccountInfo<'info>,
     event_authority: AccountInfo<'info>,

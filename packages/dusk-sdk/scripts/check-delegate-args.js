@@ -50,14 +50,14 @@ test("createOrderInstruction encodes the same bytes as before, for every integer
   // What the client sent before this check existed: BN arguments through
   // Anchor, with the same accounts.
   const expected = await program.methods
-    .createLeverageOrder({ orderId: new BN(7), kind: 2, triggerPriceNad: new BN("1500000000"), closeBps: 5_000, minOwnerPayout: new BN(42) })
+    .createLeverageOrder({ orderId: new BN(7), kind: 2, triggerPriceE18: new BN("1500000000000000000"), closeBps: 5_000, minOwnerPayout: new BN(42) })
     .accounts({ market, leveragePosition, order, owner, systemProgram: SystemProgram.programId })
     .remainingAccounts([])
     .instruction();
-  for (const [orderId, triggerPriceNad] of [
-    [7n, 1_500_000_000n],
-    [7, 1_500_000_000],
-    ["7", "1500000000"],
+  for (const [orderId, triggerPriceE18] of [
+    [7n, 1_500_000_000_000_000_000n],
+    [7, "1500000000000000000"],
+    ["7", "1500000000000000000"],
   ]) {
     const instruction = await orders.createOrderInstruction({
       market,
@@ -65,7 +65,7 @@ test("createOrderInstruction encodes the same bytes as before, for every integer
       positionId,
       orderId,
       kind: "stopLoss",
-      triggerPriceNad,
+      triggerPriceE18,
       closeBps: 5_000,
       minOwnerPayout: 42n,
     });
@@ -74,7 +74,7 @@ test("createOrderInstruction encodes the same bytes as before, for every integer
 });
 
 test("createOrderInstruction rejects an unknown kind instead of encoding kind 0", async () => {
-  const params = { market, owner, positionId, orderId: 1n, minOwnerPayout: 1n, triggerPriceNad: 1n, closeBps: 10_000 };
+  const params = { market, owner, positionId, orderId: 1n, minOwnerPayout: 1n, triggerPriceE18: 1n, closeBps: 10_000 };
   await rejectsInput(
     orders.createOrderInstruction({ ...params, kind: "takeprofit" }),
     "createLeverageOrder",
@@ -87,17 +87,17 @@ test("createOrderInstruction rejects an unknown kind instead of encoding kind 0"
 });
 
 test("order ids and triggers are checked before an address is derived from them", async () => {
-  const params = { market, owner, positionId, kind: "takeProfit", orderId: 1n, minOwnerPayout: 1n, triggerPriceNad: 1n, closeBps: 10_000 };
+  const params = { market, owner, positionId, kind: "takeProfit", orderId: 1n, minOwnerPayout: 1n, triggerPriceE18: 1n, closeBps: 10_000 };
   await rejectsInput(orders.createOrderInstruction({ ...params, orderId: "1.5" }), "createLeverageOrder", "orderId", /unsigned 64-bit integer .*received string "1.5"/);
   await rejectsInput(orders.createOrderInstruction({ ...params, orderId: -1n }), "createLeverageOrder", "orderId", /between 0 and 18446744073709551615, received -1/);
   await rejectsInput(orders.createOrderInstruction({ ...params, orderId: 2n ** 64n }), "createLeverageOrder", "orderId", /between 0 and 18446744073709551615/);
-  await rejectsInput(orders.createOrderInstruction({ ...params, triggerPriceNad: undefined }), "createLeverageOrder", "triggerPriceNad", /missing field "triggerPriceNad"/);
+  await rejectsInput(orders.createOrderInstruction({ ...params, triggerPriceE18: undefined }), "createLeverageOrder", "triggerPriceE18", /missing field "triggerPriceE18"/);
   await rejectsInput(orders.createOrderInstruction({ ...params, minOwnerPayout: undefined }), "createLeverageOrder", "minOwnerPayout", /missing field "minOwnerPayout"/);
   await rejectsInput(orders.cancelOrderInstruction({ owner, market, positionId, orderId: 2 ** 53 }), "cancelLeverageOrder", "orderId", /received number 9007199254740992/);
 });
 
 test("closeBps keeps its range check", async () => {
-  const params = { market, owner, positionId, kind: "takeProfit", orderId: 1n, minOwnerPayout: 1n, triggerPriceNad: 1n };
+  const params = { market, owner, positionId, kind: "takeProfit", orderId: 1n, minOwnerPayout: 1n, triggerPriceE18: 1n };
   for (const closeBps of [0, 10_001, 1.5]) {
     await assert.rejects(orders.createOrderInstruction({ ...params, closeBps }), /closeBps must be between 1 and 10000/);
   }
@@ -114,6 +114,18 @@ test("cancelOrderInstruction encodes the same bytes as before, however the order
   await assert.rejects(orders.cancelOrderInstruction({ owner, orderId: 9n }), /needs `order`, or `leveragePosition`/);
 });
 
+test("yield settlement requires the owner's signature only when requested", async () => {
+  const instruction = program.idl.instructions.find((ix) => ix.name === "settleHlpOrderYield");
+  const accounts = Object.fromEntries(instruction.accounts.map((account, i) => [account.name, key(i + 10)]));
+  accounts.owner = owner;
+  const args = { orderId: 1n };
+  const ordinary = await orders.instruction("settleHlpOrderYield", args, { accounts });
+  const authorized = await orders.instruction("settleHlpOrderYield", args, { accounts, authorizeYieldSettlement: true });
+  assert.equal(ordinary.keys.some((meta) => meta.pubkey.equals(owner) && meta.isSigner), false);
+  assert.deepEqual(authorized.keys.slice(0, -1), ordinary.keys);
+  assert.deepEqual(authorized.keys.at(-1), { pubkey: owner, isSigner: true, isWritable: false });
+});
+
 const entryArgs = {
   orderId: 11n,
   positionId,
@@ -123,10 +135,11 @@ const entryArgs = {
   minMarginAmount: 990_000n,
   executorBounty: 5_000n,
   multiplierBps: 30_000n,
-  limitPriceNad: 2_000_000_000n,
+  limitPriceE18: 2_000_000_000_000_000_000n,
   minCollateralOut: 1n,
   expiryUnixTimestamp: 1_900_000_000n,
   referrer: null,
+  minOwnerRefundOut: 0n,
 };
 const entryAccounts = {
   market,

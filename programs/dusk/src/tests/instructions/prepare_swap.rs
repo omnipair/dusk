@@ -111,3 +111,48 @@ fn launch_guard_classifies_leverage_open_and_close() {
         .is_err());
     }
 }
+
+#[test]
+fn launch_guard_rejects_a_launch_buy_bundled_with_hlp_recovery() {
+    let market = guarded_market();
+    let market_key = Pubkey::new_unique();
+    let swap = crate::instruction::Swap::DISCRIMINATOR;
+    let begin = crate::instruction::BeginHlpFlash::DISCRIMINATOR;
+    let settle = crate::instruction::SettleHlpFlash::DISCRIMINATOR;
+    let close = crate::instruction::CloseInsolventHlp::DISCRIMINATOR;
+    // begin -> protected buy -> settle in one transaction.
+    assert!(run_guard(
+        &market,
+        market_key,
+        &[
+            (crate::ID, market_key, begin),
+            (crate::ID, market_key, swap),
+            (crate::ID, market_key, settle),
+        ],
+        1,
+        100,
+    )
+    .is_err());
+    // A native terminal close followed by a protected buy.
+    assert!(run_guard(
+        &market,
+        market_key,
+        &[(crate::ID, market_key, close), (crate::ID, market_key, swap)],
+        1,
+        100,
+    )
+    .is_err());
+    // After the launch window the same bundle is allowed.
+    assert!(run_guard(
+        &market,
+        market_key,
+        &[
+            (crate::ID, market_key, begin),
+            (crate::ID, market_key, swap),
+            (crate::ID, market_key, settle),
+        ],
+        1,
+        200,
+    )
+    .is_ok());
+}

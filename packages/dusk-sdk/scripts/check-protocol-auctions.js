@@ -20,6 +20,18 @@ test("raw mint units round payment up and preserve treasury/staking totals", () 
     assert.equal(result.treasuryAmount + result.stakingVaultAmount, expected);
   }
 });
+test("split purchases pay staking its exact share (DUSK-110)", () => {
+  for (const bps of [1, 3333, 5000, 9999]) {
+    let state = { ...auction, virtualSoldReserve: 1_000_000_000n, virtualPaymentReserve: 1_000_000n, soldRatePerDay: 0n };
+    let paid = 0n, staking = 0n;
+    for (let i = 0; i < 100; i++) {
+      const result = quote({ auction: state, soldNetAmount: 1n, stakingVaultBps: bps });
+      paid += result.paymentAmount; staking += result.stakingVaultAmount; state = result.nextState;
+    }
+    assert.equal(staking, paid * BigInt(bps) / 10_000n);
+    assert.equal(state.stakingRemainderBps, paid * BigInt(bps) % 10_000n);
+  }
+});
 test("fractional emission survives purchases and large idle intervals stay finite", () => {
   const initial = { ...auction, virtualSoldReserve: 10_000n, virtualPaymentReserve: 10_000n, soldRatePerDay: 1n };
   const first = quote({ auction: initial, soldNetAmount: 1n, currentSlot: 10n + day - 1n });
@@ -36,5 +48,6 @@ test("rejects invalid amounts, regressed clocks, exhausted reserves and integer 
   assert.throws(() => quote({ stakingVaultBps: 10_001 }));
   assert.throws(() => quote({ auction: { ...auction, virtualPaymentReserve: 0n } }));
   assert.throws(() => quote({ auction: { ...auction, streamRemainder: day } }));
+  assert.throws(() => quote({ auction: { ...auction, stakingRemainderBps: 10_000n } }));
   assert.throws(() => quote({ auction: { ...auction, virtualPaymentReserve: (1n << 128n) - 1n } }));
 });
