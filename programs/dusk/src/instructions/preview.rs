@@ -630,6 +630,52 @@ impl<'info> PreviewBorrowPositionCapacity<'info> {
     }
 }
 
+#[derive(Accounts)]
+pub struct PreviewOutflowRoom<'info> {
+    #[account(
+        constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion,
+        seeds = [
+            MARKET_V2_SEED_PREFIX,
+            market.base_side.asset_mint.as_ref(),
+            market.quote_side.asset_mint.as_ref(),
+            market.params_hash.as_ref(),
+        ],
+        bump = market.bump
+    )]
+    pub market: Box<Account<'info, Market>>,
+    /// Holds the global cap share the market mirrors at its next accrual.
+    #[account(seeds = [FUTARCHY_AUTHORITY_SEED_PREFIX], bump = futarchy_authority.bump)]
+    pub futarchy_authority: Box<Account<'info, FutarchyAuthority>>,
+}
+
+impl<'info> PreviewOutflowRoom<'info> {
+    /// Outflow circuit breaker room now, under the global cap share the next
+    /// metered instruction applies. Reads only the breaker state, so it needs
+    /// no oracle.
+    pub fn handle(ctx: Context<Self>) -> Result<PreviewOutflow> {
+        let market: &Market = &ctx.accounts.market;
+        let cap_bps = ctx.accounts.futarchy_authority.outflow_cap_bps;
+        let slot = Clock::get()?.slot;
+        let outflow = market.outflow_available(slot, cap_bps, crate::state::OutflowKind::Outflow)?;
+        let borrow = market.outflow_available(slot, cap_bps, crate::state::OutflowKind::Borrow)?;
+        let mut state = *market.outflow;
+        state.advance(slot, 0)?;
+        state.cap_bps = cap_bps;
+        let daily_cap = |side: usize| u64::try_from(state.cap_nad(0, side) / u128::from(NAD)).unwrap_or(u64::MAX);
+        Ok(PreviewOutflow {
+            withdrawals_paused: market.outflow.withdrawals_paused,
+            base_cash: outflow[0][0],
+            base_custody: outflow[0][1],
+            base_borrow: borrow[0][0].min(borrow[0][1]),
+            quote_cash: outflow[1][0],
+            quote_custody: outflow[1][1],
+            quote_borrow: borrow[1][0].min(borrow[1][1]),
+            base_daily_cap: daily_cap(0),
+            quote_daily_cap: daily_cap(1),
+        })
+    }
+}
+
 impl<'info> PreviewMarket<'info> {
     pub fn handle_preview(ctx: Context<Self>) -> Result<MarketPreview> {
         ctx.accounts.market.update()?;
@@ -694,29 +740,6 @@ impl<'info> PreviewMarket<'info> {
                 base_collateral: preview_leverage_collateral(market, MarketAsset::Base)?,
                 quote_collateral: preview_leverage_collateral(market, MarketAsset::Quote)?,
             },
-        })
-    }
-
-    /// Outflow circuit breaker room now. Reads only the breaker state, so it
-    /// needs no oracle.
-    pub fn handle_preview_outflow(ctx: Context<Self>) -> Result<PreviewOutflow> {
-        let market: &Market = &ctx.accounts.market;
-        let slot = Clock::get()?.slot;
-        let outflow = market.outflow_available(slot, crate::state::OutflowKind::Outflow)?;
-        let borrow = market.outflow_available(slot, crate::state::OutflowKind::Borrow)?;
-        let mut state = *market.outflow;
-        state.advance(slot, 0)?;
-        let daily_cap = |side: usize| u64::try_from(state.cap_nad(0, side) / u128::from(NAD)).unwrap_or(u64::MAX);
-        Ok(PreviewOutflow {
-            withdrawals_paused: market.outflow.withdrawals_paused,
-            base_cash: outflow[0][0],
-            base_custody: outflow[0][1],
-            base_borrow: borrow[0][0].min(borrow[0][1]),
-            quote_cash: outflow[1][0],
-            quote_custody: outflow[1][1],
-            quote_borrow: borrow[1][0].min(borrow[1][1]),
-            base_daily_cap: daily_cap(0),
-            quote_daily_cap: daily_cap(1),
         })
     }
 }

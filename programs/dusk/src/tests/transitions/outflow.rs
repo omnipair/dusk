@@ -118,7 +118,7 @@ fn capacity_refills_linearly_over_a_day() {
     f.wait(12 * HOUR);
     // In its first day the floor follows the 900,000 balance at once, so the
     // cap is 90,000 and half a day refills 45,000 of the 100,000 used.
-    let available = f.market.outflow_available(f.slot, OutflowKind::Outflow).unwrap()[BASE][0];
+    let available = f.market.outflow_available(f.slot, f.market.outflow.cap_bps, OutflowKind::Outflow).unwrap()[BASE][0];
     assert_eq!(available, 35_000);
     f.apply(out(BASE, R, 35_000), OutflowKind::Outflow).unwrap();
     assert_eq!(
@@ -234,7 +234,7 @@ fn self_liquidation_then_redeposit_launders_no_credit() {
     // Custody room is the cap (10% of 1,075,000) plus the repaid debt's EMA
     // value (50,000 at 1:1), the swap-at-EMA residual. Excluding liquidations
     // would leave the whole 75,000 re-deposit as credit: 182,500.
-    let room = f.market.outflow_available(f.slot, OutflowKind::Outflow).unwrap()[BASE][1];
+    let room = f.market.outflow_available(f.slot, f.market.outflow.cap_bps, OutflowKind::Outflow).unwrap()[BASE][1];
     assert_eq!(room, 157_500);
 }
 
@@ -276,7 +276,7 @@ fn the_floor_is_set_only_across_a_slot_boundary() {
     market.commit_outflows(&seeded, &empty, OutflowKind::Outflow, 6).unwrap();
     // Inside the seed slot the removed seed sizes nothing.
     assert_eq!(market.outflow.sides[0].meters[0].floor_nad, 0);
-    assert_eq!(market.outflow_available(6, OutflowKind::Outflow).unwrap()[0], [0, 0]);
+    assert_eq!(market.outflow_available(6, market.outflow.cap_bps, OutflowKind::Outflow).unwrap()[0], [0, 0]);
     market.commit_outflows(&empty, &empty, OutflowKind::Outflow, 7).unwrap();
     assert_eq!(market.outflow.sides[0].meters[0].floor_nad, 0);
 }
@@ -396,7 +396,8 @@ fn a_transfer_fee_withheld_in_a_vault_is_not_custody() {
     let key = Pubkey::new_unique();
     let owner = anchor_spl::token_2022::Token2022::id();
     let mut lamports = 1;
-    let info = AccountInfo::new(&key, false, false, &mut lamports, &mut data, &owner, false, 0);
+    // Writable, as a vault an instruction can move must be.
+    let info = AccountInfo::new(&key, false, true, &mut lamports, &mut data, &owner, false, 0);
     let mut market = Market::current_layout();
     market.base_side.reserve_vault = key;
     let snapshot = CustodySnapshot::take(&market, std::slice::from_ref(&info), &[]).unwrap();
@@ -528,4 +529,29 @@ fn every_custody_entry_point_is_metered_with_its_kind() {
     }
     // A handler that returns early must still be metered on that path.
     assert_eq!(body("withdraw_single_sided").matches("OutflowKind::Outflow,").count(), 2);
+}
+
+#[test]
+fn breaker_decay_tracks_the_exponential_at_every_half_life() {
+    let half_lives = [
+        OUTFLOW_PRICE_EMA_HALF_LIFE_MS,
+        OUTFLOW_CREDIT_HALF_LIFE_MS,
+        OUTFLOW_FLOOR_FALL_HALF_LIFE_MS,
+        OUTFLOW_FLOOR_RISE_HALF_LIFE_MS,
+    ];
+    for half_life in half_lives {
+        for slots in [1u64, 2, 37, 150, 1_000, 9_000, 54_000, 216_000, 864_000, 5_000_000] {
+            let dt = slots_to_ms(1, 1 + slots).unwrap();
+            let exact = (-(dt as f64) / half_life as f64).exp2() * NAD as f64;
+            let got = decay_nad(1, 1 + slots, half_life) as f64;
+            assert!(
+                (got - exact).abs() <= 200.0,
+                "half-life {half_life} ms, {slots} slots: {got} vs {exact}"
+            );
+        }
+        // A whole number of half-lives halves exactly.
+        let slots_per_half_life = half_life / slots_to_ms(1, 2).unwrap();
+        assert_eq!(decay_nad(1, 1 + 2 * slots_per_half_life, half_life), NAD / 4);
+    }
+    assert_eq!(decay_nad(5, 5, OUTFLOW_CREDIT_HALF_LIFE_MS), NAD);
 }

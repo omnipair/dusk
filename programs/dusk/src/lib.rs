@@ -824,8 +824,8 @@ pub mod dusk {
 
     /// Outflow circuit breaker room per side: what one withdrawal or borrow
     /// can take now before it reverts.
-    pub fn preview_outflow(ctx: Context<PreviewMarket>) -> Result<PreviewOutflow> {
-        PreviewMarket::handle_preview_outflow(ctx)
+    pub fn preview_outflow(ctx: Context<PreviewOutflowRoom>) -> Result<PreviewOutflow> {
+        PreviewOutflowRoom::handle(ctx)
     }
 
     pub fn preview_hlp_order_trigger(

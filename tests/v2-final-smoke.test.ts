@@ -4934,6 +4934,10 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       baseYieldAccount,quoteYieldAccount,tokenProgram:TOKEN_PROGRAM_ID,token2022Program:TOKEN_2022_PROGRAM_ID,
       eventAuthority:eventAuthority(),program:DUSK_PROGRAM_ID};
     const balance = await getAccount(connection as any, f.ownerSrlpAccount, undefined, TOKEN_2022_PROGRAM_ID);
+    // The outflow breaker caps exits by a floor set from a balance that stood
+    // across a slot boundary; in the market's opening slot it has none yet.
+    svm.warpToSlot(svm.getClock().slot + 1n);
+    svm.expireBlockhash();
     await connection.sendTransaction(await program.methods.removeLiquidity({srlpAmount:new BN(balance.amount.toString()),
       minBaseAmountOut:new BN(0),minQuoteAmountOut:new BN(0)}).accounts(liquidityAccounts).transaction(),[payer]);
     const empty = accountCoder.decode("Market",Buffer.from(svm.getAccount(f.market)!.data)) as any;
@@ -7038,7 +7042,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     };
     const room = async () => {
       const decoded = program.coder.types.decode("previewOutflow", await simulateReturnData(
-        await program.methods.previewOutflow().accounts({ market: fixture.market }).transaction())) as any;
+        await program.methods.previewOutflow().accounts({ market: fixture.market, futarchyAuthority }).transaction())) as any;
       return {
         paused: decoded.withdrawals_paused ?? decoded.withdrawalsPaused,
         base: BigInt((decoded.base_cash ?? decoded.baseCash).toString()),
@@ -7052,10 +7056,13 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     svm.expireBlockhash();
     const srlp = (await getAccount(connection as any, fixture.ownerSrlpAccount, undefined, TOKEN_2022_PROGRAM_ID)).amount;
     expect(await failureOf(async () => connection.sendTransaction(await removeTx(srlp), [payer]))).to.include("OutflowLimitExceeded");
+    // The preview applies the new 10% share before any instruction accrues it.
     const before = await room();
     trackV2Instruction("previewOutflow", this.test?.title);
+    const baseReserve = (await getAccount(connection as any, fixture.baseReserveVault)).amount;
     expect(before.paused).to.equal(false);
-    expect(before.base > 0n && before.base < 100_000n).to.equal(true);
+    expect(before.base > baseReserve / 20n, `room ${before.base} of ${baseReserve}`).to.equal(true);
+    expect(before.base < baseReserve / 5n, `room ${before.base} of ${baseReserve}`).to.equal(true);
     await connection.sendTransaction(await removeTx(srlp / 20n), [payer]);
     trackV2Instruction("removeLiquidity", this.test?.title);
 
@@ -7084,7 +7091,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     await connection.sendTransaction(await lower(1), [payer]);
     trackV2Instruction("lowerOutflowCap", this.test?.title);
     const cut = (await room()).base;
-    expect(cut < uncut).to.equal(true);
+    expect(cut < uncut, `cut ${cut} uncut ${uncut}`).to.equal(true);
     svm.expireBlockhash();
     expect(await failureOf(async () => connection.sendTransaction(await lower(2), [payer]))).to.include("InvalidParameterUpdate");
     await connection.sendTransaction(await guard(payer.publicKey, false, true), [payer]);

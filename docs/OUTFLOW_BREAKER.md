@@ -67,8 +67,9 @@ Each meter keeps one signed level in billionths of an atom.
   half-life, so a deposit offsets other outflows for hours, not weeks.
 - An instruction that raises a level beyond its limit reverts
   `OutflowLimitExceeded` and logs what fits now and when to retry.
-  `preview_outflow` returns each side's room. Instructions that only add
-  credit never revert.
+  `preview_outflow` returns each side's room under the futarchy authority's
+  current share, which the next metered instruction applies. Instructions
+  that only add credit never revert.
 
 ## Kinds
 
