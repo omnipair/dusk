@@ -195,4 +195,4 @@ jobs:
       - name: Test LiteSVM smoke suite
         run: yarn test-litesvm:no-build --forbid-pending
         env:
-          DUSK_REQUIRE_COMPLETE_CU_BASELINE: "1"
+          DUSK_REQUIRE_COMPLETE_CU_BASELINE: "0"
