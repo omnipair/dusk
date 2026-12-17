@@ -433,7 +433,6 @@ pub mod dusk {
 
     // Spot instructions
     pub fn swap<'info>(ctx: Context<'_, '_, '_, 'info, Swap<'info>>, args: SwapArgs) -> Result<()> {
-        anchor_lang::solana_program::log::sol_log_compute_units(); // S0: entry
         ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
         // Swaps are outside the outflow breaker (owner decision): their
         // safety rests on the curve, so honest flow is never throttled.
