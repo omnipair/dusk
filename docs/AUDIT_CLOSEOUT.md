@@ -426,6 +426,19 @@ that fails without it. Targeted runs of the full skill on the fixes (#158 at
 | P158B-01 | Info | With hLP vaults, that loss checkpoint ran before the swap rebuilds the vaults, which moves the tail again, so the ceiling could sit up to about 0.35% above the final tail. | Fixed: the liquidation swap records the loss again at its final tail. That swap's size is the liquidated position's. |
 | P158B-02 | Info | An external flash or no-swap emergency write-off, or a terminal hLP close (for the other vault), records its loss correctly, but the vaults rebuild at the next swap, a neutral checkpoint, so the ceiling can sit up to about 0.2% above the final tail. | Accepted (AGENTS.md): recording that next swap as a loss would let any caller push it first and lock in a dipped tail, the AMM-01 attack. |
 
+## Third Nemesis skill run on #120: Low and Info findings (2026-12-16)
+
+The third run's High (N120R3-HLP-01) and Medium (N120R3-HLP-02) are fixed in
+their own pull requests. Each fix below has a check that fails without it.
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| N120R3-AMM-01, N120R3-LEND-01 | Low | On an oracle market a swap out and back in one transaction keeps the ceiling but cuts the one-way admission depth, which recovers over hours: borrow and leverage capacity and the daily limit fall for about a day per round trip. | Accepted griefing (AGENTS.md): no funds move and nothing becomes liquidatable, and a fourth change to this rule would reopen the ceiling and admission design that drew N120R2-AMM-01 and this finding. |
+| N120R3-AMM-02 | Low | The `MIN_LIQUIDITY` reset left the oracle's recognized tail and ordinary supply, so a relaunched market inherited the old market's lag for good; dust round trips before the relaunch could deepen it (24.1% of native depth after 400). | Fixed: the reset clears both values, and a pool of only the locked minimum records no ceiling, so the relaunch starts at its live tail. A test covers both, with and without dust trades. |
+| N120R3-LEND-02 | Low | Public crowding ignores isolated leverage debt, and the leverage entry sale ignores public collateral, although both unwind through the same pool. | Accepted design separation (AGENTS.md); the README now says crowding prices public debt only. |
+| N120R3-IF-01 | Low | The hollow-junior rollover in `initialize_junior` accrued interest without `BorrowInterestAccrued`, so an indexer summing the events under-reported revenue and LP interest once per rollover. | Fixed: it accrues through `accrue_market_interest_data`, as every other accrual path does. The repository hygiene check now fails any instruction that accrues interest without the event. |
+| N120R3-IF-02 | Info | The launch-resolution gate also runs for operator bundles before the first deposit, and nothing checks the feed at market creation. | Accepted (AGENTS.md); no LP capital exists then. |
+
 ## Validation
 
 The 2026-10-16 closeout passed the complete mandatory local CI sequence:
