@@ -19,7 +19,7 @@ use crate::{
     state::{
         Market, OutflowKind, OutflowState, OUTFLOW_BORROW_SHARE_BPS, OUTFLOW_CASH_METER, OUTFLOW_COLLATERAL_VAULT,
         OUTFLOW_CREDIT_HALF_LIFE_MS, OUTFLOW_CUSTODY_METER, OUTFLOW_FLOOR_FALL_HALF_LIFE_MS,
-        OUTFLOW_FLOOR_RISE_HALF_LIFE_MS, OUTFLOW_FLOOR_WARMUP_MS, OUTFLOW_OPERATOR_FLOOR_BPS,
+        OUTFLOW_FLOOR_RISE_HALF_LIFE_MS, OUTFLOW_FLOOR_WARMUP_MS, OUTFLOW_OPERATOR_FLOOR_BPS, OUTFLOW_RESERVE_VAULT,
     },
 };
 
@@ -538,12 +538,14 @@ impl Market {
     }
 
     /// A swap is not metered, but the floors follow the reserves it moves:
-    /// advance the breaker clock and record the post-swap balances of the
-    /// canonical vaults among `reserves`. Nothing is booked or refused.
-    pub(crate) fn observe_swap_reserves<'info>(&mut self, reserves: &[AccountInfo<'info>], slot: u64) -> Result<()> {
-        let observed = CustodySnapshot::take(self, reserves, &[])?.before;
+    /// advance the breaker clock (the elapsed interval closes on the stored
+    /// balances), then record the post-swap `[base, quote]` reserve vault
+    /// balances. Nothing is booked or refused.
+    pub(crate) fn observe_swap_reserves(&mut self, reserves: [u64; 2], slot: u64) -> Result<()> {
         self.advance_outflow_to(slot)?;
-        self.record_outflow_observations(&observed);
+        for (side, balance) in reserves.into_iter().enumerate() {
+            self.outflow.sides[side].observed[OUTFLOW_RESERVE_VAULT] = balance;
+        }
         Ok(())
     }
 

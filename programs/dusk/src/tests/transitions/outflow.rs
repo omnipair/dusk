@@ -195,15 +195,8 @@ fn an_unpriced_liquidation_input_offsets_nothing() {
 #[test]
 fn a_swap_moves_the_floor_without_being_metered() {
     let mut f = Fixture::new(POOL);
-    let key = Pubkey::new_unique();
-    f.market.base_side.reserve_vault = key;
-    let owner = Token::id();
-    let mut lamports = 1;
-    let mut data = vec![0u8; 165];
-    data[64..72].copy_from_slice(&200_000u64.to_le_bytes());
-    let info = AccountInfo::new(&key, false, true, &mut lamports, &mut data, &owner, false, 0);
     // Swaps take the base reserve from 1,000,000 to 200,000: observed, not booked.
-    f.market.observe_swap_reserves(std::slice::from_ref(&info), f.slot).unwrap();
+    f.market.observe_swap_reserves([200_000, 1_000_000], f.slot).unwrap();
     assert_eq!(f.market.outflow.sides[BASE].observed[R], 200_000);
     assert_eq!(f.level_atoms(BASE, OUTFLOW_CASH_METER), 0);
     // Two quiet days later the floor is 200,000 + 800,000 / 16, so the cap is
@@ -213,7 +206,7 @@ fn a_swap_moves_the_floor_without_being_metered() {
     assert_eq!(f.market.outflow.cap_nad(OUTFLOW_CASH_METER, BASE), 25_000 * NAD as u128);
     // The swap handler records its reserves after every swap.
     let swap = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/instructions/spot/swap.rs"));
-    assert!(swap.contains(".observe_swap_reserves(&reserves, current_slot)?;"));
+    assert!(swap.contains(".observe_swap_reserves(reserves, current_slot)?;"));
 }
 
 #[test]
