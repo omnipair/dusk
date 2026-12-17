@@ -40,7 +40,8 @@ The artifact is `dusk-mainnet-release-<commit>`. Download the artifact from a
 **successful complete main push run** into `target/mainnet-release`, then
 checkout that exact commit. PR bundles prove the candidate; the post-merge
 bundle binds the actual main commit, including a squash or merge commit.
-Artifacts expire after 90 days; retain the reviewed bundle in release storage.
+Main-push and manual builds keep this artifact 90 days, pull-request builds 3
+days; retain the main bundle in release storage.
 Fetch `origin/main` before checking out the merged release commit locally.
 
 For the same reproducible local build, install Docker, Anchor 0.31.1,
