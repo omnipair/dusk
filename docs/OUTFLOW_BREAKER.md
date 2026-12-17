@@ -106,9 +106,10 @@ no operator parameter sets its speed.
   markets can be paused in one transaction.
 - **Reduce-only** blocks every risk-increasing action: borrowing, opening or
   increasing leverage, hLP deposits, liquidity seeding, collateral withdrawal
-  with debt. A leverage position takes profit only by closing:
-  `decrease_leverage` applies its whole swap output to the debt and returns at
-  most rounding dust, so it needs no reduce-only gate.
+  with debt. A leverage position takes profit only by closing or by
+  repaying all its debt: while debt remains, `decrease_leverage` applies its
+  whole swap output to the debt and returns at most rounding dust, so it needs
+  no reduce-only gate. A surplus beyond that is still metered by the breaker.
 - Guard flags are optional per call: `None` leaves a flag as it is, so a
   futarchy call that only clears an operator cap cannot unpause by accident.
 
