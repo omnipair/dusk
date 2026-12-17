@@ -16225,6 +16225,17 @@ export type Dusk = {
           {
             "name": "full",
             "type": "bool"
+          },
+          {
+            "name": "referenceEquity",
+            "docs": [
+              "A partial rescue's vault equity in target-token atoms, judged at the",
+              "quote on the vault's EMA-point claims with its short at the symmetric",
+              "EMA. Settle resumes the vault with it, so nothing that runs between",
+              "begin and settle changes what the vault keeps (Nemesis N120R3-HLP-01).",
+              "Zero for a full terminal session."
+            ],
+            "type": "u64"
           }
         ]
       }

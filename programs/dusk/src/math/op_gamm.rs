@@ -411,6 +411,57 @@ impl BoundedOracleCurve {
         mul_div_u128(middle as u128, PRICE_SCALE, ONE as u128)
     }
 
+    /// The point a fee-free swap from `start` reaches where the bounded mark
+    /// equals `price_e18` (Nemesis N120R3-HLP-01, C1). A guided swap leaves the
+    /// native curve through `start`, so this point keeps U(start) on the fixed
+    /// band coefficients; the native curve rebuilt through a pushed point
+    /// would move with the push.
+    #[inline(never)]
+    pub(crate) fn invariant_point_at_price_e18(
+        &self,
+        start: ConcentratedCurvePoint,
+        price_e18: u128,
+    ) -> Result<ConcentratedCurvePoint> {
+        require!(price_e18 > 0, ErrorCode::InvalidSettlementPrice);
+        let middle = |v: I| v.lo + (v.hi - v.lo) / 2;
+        // Invert ln(mark/center) = 2t + clamp(lambda (log_reference - 2t), +-ln(M)).
+        // The mark rises with t, so exactly one region holds the root.
+        let target = I::ratio(price_e18, self.center)?.ln()?;
+        let unclipped = target
+            .sub(self.log_reference.mul(self.lambda)?)?
+            .div(I::UNIT.sub(self.lambda)?.scale(2)?)?;
+        let correction = middle(self.log_reference.sub(unclipped.scale(2)?)?.mul(self.lambda)?);
+        let t = if correction > middle(self.log_cap) {
+            target.sub(self.log_cap)?.divide_integer(2)?
+        } else if correction < -middle(self.log_cap) {
+            target.add(self.log_cap)?.divide_integer(2)?
+        } else {
+            unclipped
+        };
+        // U(point) - U(start) = ln(x/x0) + native(t) - native(t0) + integral(t0, t) = 0.
+        let start_t = self.coordinate(start)?;
+        let growth = self
+            .native_primitive(start_t)?
+            .sub(self.native_primitive(t)?)?
+            .sub(self.integral(start_t, t)?)?
+            .exp()?;
+        let (a, b, d) = self.coefficients(middle(t))?;
+        let u = t.exp()?;
+        // quote/base = (Y/X) center / PRICE_SCALE with X = A/u + B, Y = A u + D.
+        let ratio = a
+            .mul(u)?
+            .add(d)?
+            .div(a.div(u)?.add(b)?)?
+            .mul(I::ratio(self.center, PRICE_SCALE)?)?;
+        let base_reserve = mul_div_u128(start.base_reserve, growth.lo.max(0) as u128, ONE as u128)?;
+        let quote_reserve = mul_div_u128(base_reserve, ratio.lo.max(0) as u128, ONE as u128)?;
+        require!(base_reserve > 0 && quote_reserve > 0, ErrorCode::InsufficientLiquidity);
+        Ok(ConcentratedCurvePoint {
+            base_reserve,
+            quote_reserve,
+        })
+    }
+
     fn exponent(&self, region: i128) -> Result<(I, I)> {
         let correction = self.log_reference.sub(I::point(region).scale(2)?)?.mul(self.lambda)?;
         if correction.lo > self.log_cap.hi {

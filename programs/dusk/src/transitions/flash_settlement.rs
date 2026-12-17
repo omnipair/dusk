@@ -170,6 +170,9 @@ impl Market {
     ) -> Result<(LiquidationLossAllocation, u64)> {
         let current = self.liquidation_debt_allocation(&position.as_ref(), asset, allocation.shares)?;
         require!(current == allocation, ErrorCode::InvalidLiquidationSession);
+        // A settle may bind a report its begin did not observe, and a pool
+        // loss moves the mark (Nemesis P160F-01).
+        let start_mark_e18 = self.operation_start_mark_e18()?;
         let before_curve = self.curve_reserves_nad()?;
         let inventory_before = self.ordinary_inventory_point_nad()?;
         let collateral_before = position.as_ref().collateral(asset);
@@ -246,6 +249,7 @@ impl Market {
         } else {
             self.finalize_debt_repayment(slot, before_curve)?;
         }
+        self.cap_risk_at_operation_start(start_mark_e18)?;
         self.reconcile_liquidation_position(position, asset, allocation.remaining_debt)?;
         Ok((loss, protocol_paid))
     }

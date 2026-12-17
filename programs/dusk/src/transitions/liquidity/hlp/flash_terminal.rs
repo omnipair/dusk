@@ -22,6 +22,9 @@ impl Market {
         slot: u64,
     ) -> Result<HlpFlashTerminalSettlement> {
         require!(quote.full, ErrorCode::InvalidLiquidationSession);
+        // The loss absorption and the curve rebase below move the mark; begin
+        // bound the report without observing it (Nemesis P160F-01).
+        let start_mark_e18 = self.operation_start_mark_e18()?;
         let inventory_before = self.ordinary_inventory_point_nad()?;
         let target = MarketAsset::try_from_code(quote.target_asset)?;
         let borrowed = target.opposite();
@@ -171,6 +174,7 @@ impl Market {
             other_quote = target_receipt;
         }
         self.finalize_amm_transition_and_observe_risk(slot)?;
+        self.cap_risk_at_operation_start(start_mark_e18)?;
         self.assert_market_invariants()?;
         Ok(HlpFlashTerminalSettlement {
             base,
