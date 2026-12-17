@@ -1121,7 +1121,8 @@ pub struct OutflowSide {
     pub operator_cap: u64,
 }
 
-#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
+#[cfg_attr(feature = "idl-build", derive(AnchorSerialize, AnchorDeserialize))]
 pub struct OutflowState {
     /// Guardian or futarchy pause: every metered outflow that adds risk or
     /// removes assets reverts; borrower liquidations keep running (swaps are

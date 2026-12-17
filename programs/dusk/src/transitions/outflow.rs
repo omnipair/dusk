@@ -51,6 +51,84 @@ fn decay_nad(last: u64, slot: u64, half_life_ms: u64) -> u64 {
     series >> halvings
 }
 
+// Fixed Borsh layout (363 bytes) in one read and one write: the derived
+// field-by-field codec cost about 3k CU on every instruction that loads a
+// market. Field order is the derived layout the IDL publishes, pinned by a
+// unit test against a derived twin.
+#[cfg(not(feature = "idl-build"))]
+impl AnchorSerialize for OutflowState {
+    fn serialize<W: std::io::Write>(&self, writer: &mut W) -> std::io::Result<()> {
+        let mut bytes = [0u8; Self::INIT_SPACE];
+        let mut at = 0;
+        let mut put = |field: &[u8]| {
+            bytes[at..at + field.len()].copy_from_slice(field);
+            at += field.len();
+        };
+        put(&[u8::from(self.withdrawals_paused)]);
+        put(&self.cap_bps.to_le_bytes());
+        put(&self.last_slot.to_le_bytes());
+        for value in self.pending_unit.iter().flatten() {
+            put(&value.to_le_bytes());
+        }
+        for side in &self.sides {
+            for meter in &side.meters {
+                put(&meter.level_nad.to_le_bytes());
+                put(&meter.floor_nad.to_le_bytes());
+                put(&meter.floor_init_slot.to_le_bytes());
+            }
+            for observed in side.observed {
+                put(&observed.to_le_bytes());
+            }
+            put(side.leverage_vault.as_ref());
+            put(&side.operator_cap.to_le_bytes());
+        }
+        writer.write_all(&bytes)
+    }
+}
+
+#[cfg(not(feature = "idl-build"))]
+impl AnchorDeserialize for OutflowState {
+    fn deserialize_reader<R: std::io::Read>(reader: &mut R) -> std::io::Result<Self> {
+        fn fixed<const N: usize>(field: &[u8]) -> [u8; N] {
+            field.try_into().expect("fixed-width field")
+        }
+        let mut bytes = [0u8; Self::INIT_SPACE];
+        reader.read_exact(&mut bytes)?;
+        let mut at = 0;
+        let mut take = |len: usize| {
+            at += len;
+            &bytes[at - len..at]
+        };
+        let withdrawals_paused = match take(1)[0] {
+            0 => false,
+            1 => true,
+            _ => return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid bool")),
+        };
+        let mut state = Self {
+            withdrawals_paused,
+            cap_bps: u16::from_le_bytes(fixed(take(2))),
+            last_slot: u64::from_le_bytes(fixed(take(8))),
+            ..Self::default()
+        };
+        for value in state.pending_unit.iter_mut().flatten() {
+            *value = i128::from_le_bytes(fixed(take(16)));
+        }
+        for side in &mut state.sides {
+            for meter in &mut side.meters {
+                meter.level_nad = i128::from_le_bytes(fixed(take(16)));
+                meter.floor_nad = u128::from_le_bytes(fixed(take(16)));
+                meter.floor_init_slot = u64::from_le_bytes(fixed(take(8)));
+            }
+            for observed in &mut side.observed {
+                *observed = u64::from_le_bytes(fixed(take(8)));
+            }
+            side.leverage_vault = Pubkey::new_from_array(fixed(take(32)));
+            side.operator_cap = u64::from_le_bytes(fixed(take(8)));
+        }
+        Ok(state)
+    }
+}
+
 /// Balances of the six canonical custody vaults, `[side][reserve, collateral,
 /// leverage]`; `None` when the vault is not among the instruction's accounts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -570,3 +570,49 @@ fn breaker_decay_tracks_the_exponential_at_every_half_life() {
     }
     assert_eq!(decay_nad(5, 5, OUTFLOW_CREDIT_HALF_LIFE_MS), NAD);
 }
+
+#[test]
+fn the_batched_breaker_codec_is_the_derived_borsh_layout() {
+    // Derived Borsh, which the IDL describes, over the same fields.
+    #[derive(AnchorSerialize)]
+    struct Twin {
+        withdrawals_paused: bool,
+        cap_bps: u16,
+        last_slot: u64,
+        pending_unit: [[i128; 2]; 2],
+        sides: [crate::state::OutflowSide; 2],
+    }
+    let mut state = OutflowState {
+        withdrawals_paused: true,
+        cap_bps: 0x0102,
+        last_slot: 0x0304_0506_0708_090a,
+        pending_unit: [[-1, 2 << 70], [i128::MIN, i128::MAX]],
+        ..OutflowState::default()
+    };
+    for (index, side) in state.sides.iter_mut().enumerate() {
+        let seed = index as u64 * 1_000 + 1;
+        for (m, meter) in side.meters.iter_mut().enumerate() {
+            meter.level_nad = -((seed + m as u64) as i128) << 64;
+            meter.floor_nad = u128::from(seed + 10 + m as u64) << 80;
+            meter.floor_init_slot = seed + 20 + m as u64;
+        }
+        side.observed = [seed + 30, seed + 31, seed + 32];
+        side.leverage_vault = Pubkey::new_unique();
+        side.operator_cap = seed + 40;
+    }
+    let twin = Twin {
+        withdrawals_paused: state.withdrawals_paused,
+        cap_bps: state.cap_bps,
+        last_slot: state.last_slot,
+        pending_unit: state.pending_unit,
+        sides: state.sides,
+    };
+    let derived = twin.try_to_vec().unwrap();
+    assert_eq!(state.try_to_vec().unwrap(), derived);
+    assert_eq!(derived.len(), OutflowState::INIT_SPACE);
+    assert_eq!(OutflowState::try_from_slice(&derived).unwrap(), state);
+    // A flag byte other than 0 or 1 is rejected, as derived Borsh rejects it.
+    let mut invalid = derived;
+    invalid[0] = 2;
+    assert!(OutflowState::try_from_slice(&invalid).is_err());
+}
