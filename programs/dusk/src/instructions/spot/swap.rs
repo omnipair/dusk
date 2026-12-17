@@ -347,6 +347,14 @@ impl<'info> Swap<'info> {
             &mut event_instruction,
         )?;
 
+        // Swaps are outside the outflow breaker, but its floors follow the
+        // reserve balances they leave.
+        let reserves = [
+            ctx.accounts.reserve_in_vault.to_account_info(),
+            ctx.accounts.reserve_out_vault.to_account_info(),
+        ];
+        ctx.accounts.market.observe_swap_reserves(&reserves, current_slot)?;
+
         Ok(())
     }
 }

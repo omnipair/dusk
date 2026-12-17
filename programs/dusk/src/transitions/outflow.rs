@@ -182,8 +182,7 @@ impl OutflowState {
         self.cap_nad(meter, side) * Self::limit_share_bps(kind) / u128::from(BPS_DENOMINATOR)
     }
 
-    /// Advance the breaker clock to `slot`: price EMA, floors, refill and
-    /// credit decay. Every step uses only state stored by earlier
+    /// Advance the breaker clock to `slot`: floors, refill and credit decay. Every step uses only state stored by earlier
     /// instructions, so nothing done in the current slot moves it.
     pub fn advance(&mut self, slot: u64) -> Result<()> {
         let last = self.last_slot;
@@ -218,10 +217,10 @@ impl OutflowState {
                         state.floor_nad = if age_ms < OUTFLOW_FLOOR_WARMUP_MS {
                             obs
                         } else {
-                            obs + (state.floor_nad - obs) * fall_alpha / NAD_U128
+                            obs + (state.floor_nad - obs).saturating_mul(fall_alpha) / NAD_U128
                         };
                     } else if obs > state.floor_nad {
-                        state.floor_nad = obs - (obs - state.floor_nad) * rise_alpha / NAD_U128;
+                        state.floor_nad = obs - (obs - state.floor_nad).saturating_mul(rise_alpha) / NAD_U128;
                     }
                     if state.floor_nad == 0 {
                         state.floor_init_slot = 0;
@@ -234,7 +233,7 @@ impl OutflowState {
                         *level = i128::try_from(remaining).map_err(|_| ErrorCode::MarketMathOverflow)?;
                     } else if self.sides[side].meters[meter].level_nad < 0 {
                         let level = &mut self.sides[side].meters[meter].level_nad;
-                        let credit = level.unsigned_abs() * credit_alpha / NAD_U128;
+                        let credit = level.unsigned_abs().saturating_mul(credit_alpha) / NAD_U128;
                         *level = -i128::try_from(credit).map_err(|_| ErrorCode::MarketMathOverflow)?;
                     }
                 }
@@ -457,6 +456,16 @@ impl Market {
             }
         }
         self.record_outflow_observations(after);
+        Ok(())
+    }
+
+    /// A swap is not metered, but the floors follow the reserves it moves:
+    /// advance the breaker clock and record the post-swap balances of the
+    /// canonical vaults among `reserves`. Nothing is booked or refused.
+    pub(crate) fn observe_swap_reserves<'info>(&mut self, reserves: &[AccountInfo<'info>], slot: u64) -> Result<()> {
+        let observed = CustodySnapshot::take(self, reserves, &[])?.before;
+        self.advance_outflow_to(slot)?;
+        self.record_outflow_observations(&observed);
         Ok(())
     }
 

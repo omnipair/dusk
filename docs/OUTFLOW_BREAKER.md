@@ -82,7 +82,9 @@ Each meter keeps one signed level in billionths of an atom.
 
 Swaps are not metered (owner decision, 2026-12-17): honest trading is never
 throttled, and a swap's safety rests on the curve paying no more than it
-should. An hLP recovery that runs inside a swap is unmetered with it.
+should. An hLP recovery that runs inside a swap is unmetered with it. A swap
+still records its two reserve balances (nothing booked, nothing refused), so
+the floors follow the reserves swaps leave.
 Liquidations are booked, not excluded: excluding them would let a
 self-liquidation release collateral uncounted and a re-deposit of it buy
 fresh credit. An honest liquidation books its bonus net of fees plus the
