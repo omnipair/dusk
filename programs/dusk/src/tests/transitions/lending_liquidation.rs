@@ -429,9 +429,10 @@ proptest! {
     }
 }
 
-/// CI seed `cc df3198ab…` in proptest-regressions: 1 bps of a 7,173-atom debt
-/// at a 1.1229 index rounds to a 1-atom cap, while one share takes 2 atoms off
-/// the aggregate debt. The cap is refused; one share at 2 atoms liquidates.
+/// Proptest shrank CI seed `cc df3198ab…` (an unshrunk base-debt case) to this
+/// input: 1 bps of a 7,173-atom quote debt at a 1.1229 index rounds to a
+/// 1-atom cap, while one share takes 2 atoms off the aggregate debt. The cap
+/// is refused; one share at 2 atoms liquidates.
 #[test]
 fn a_cap_below_one_shares_aggregate_cost_is_refused_and_one_share_liquidates() {
     let (market, borrow_position) =
