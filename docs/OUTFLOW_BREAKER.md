@@ -75,22 +75,18 @@ Each meter keeps one signed level in billionths of an atom.
 
 | Kind | Instructions | Booking | Limit |
 |---|---|---|---|
-| Swap | `swap` | signed excess at the breaker EMA: output value minus input value; a positive excess raises the output side, a negative one credits the input side (never more than the raw input) | cap |
 | Borrow | `borrow` | raw | half the cap, so exits always keep the other half |
 | Outflow | LP exits and deposits, collateral, leverage, repays, revenue claims | raw | cap |
-| Liquidation | flash liquidation (begin + settle as one unit), emergency liquidation | signed excess at the risk EMA | never refused |
+| Liquidation | flash liquidation (begin + settle as one unit), emergency liquidation | signed excess at the risk EMA: output value minus input value; a positive excess raises the output side, a negative one credits the input side (never more than the raw input) | never refused |
 | hLP rescue | hLP flash (begin + settle), `close_insolvent_hlp` | as Liquidation | never refused by the cap; stopped by the pause |
 
-Honest swaps pay a fee, so they credit; a pump and its dump inside the EMA's
-lag net exactly. A swap that takes the pool for one atom (the v1 back-run)
-counts in full. Liquidations are booked, not excluded: excluding them would let
-a self-liquidation release collateral uncounted and a re-deposit of it buy
+Swaps are not metered (owner decision, 2026-12-17): honest trading is never
+throttled, and a swap's safety rests on the curve paying no more than it
+should. An hLP recovery that runs inside a swap is unmetered with it.
+Liquidations are booked, not excluded: excluding them would let a
+self-liquidation release collateral uncounted and a re-deposit of it buy
 fresh credit. An honest liquidation books its bonus net of fees plus the
 owner's leftover equity.
-
-The breaker EMA has a protocol-fixed 1 h half-life. It observes the AMM's last
-trade price over each elapsed interval, so the current slot cannot move it and
-no operator parameter sets its speed.
 
 ## Guardian, pause and reduce-only
 
@@ -102,7 +98,8 @@ no operator parameter sets its speed.
   unfreeze, and cannot move funds.
 - **Pause** stops every outflow that adds risk or removes assets: borrows, LP
   exits, collateral withdrawals, leverage payouts, revenue claims and hLP
-  rescues. Swaps and borrower/leverage liquidations keep running; deposits,
+  rescues. Borrower/leverage liquidations keep running (swaps are not
+  metered, so they run too); deposits,
   repays and margin adds keep working. The pause is per market; several
   markets can be paused in one transaction.
 - **Reduce-only** blocks every risk-increasing action: borrowing, opening or
@@ -117,8 +114,9 @@ no operator parameter sets its speed.
 ## Guarantee
 
 Per side and meter, over a window of length T: net metered raw outflow ≤
-`cap × (1 + T / 24 h)` + credit outstanding at the window start + swap or
-liquidation legs paid at no more than their EMA value. Any 24 h span can see up
+`cap × (1 + T / 24 h)` + credit outstanding at the window start +
+liquidation legs paid at no more than their risk-EMA value. Value that leaves
+through swaps is outside this bound. Any 24 h span can see up
 to about twice the cap (burst plus refill), as with every token bucket. A bug
 inside a liquidation path is booked but not stopped in that instruction; it
 then blocks later outflows.
@@ -135,18 +133,22 @@ and whole-pool wind-downs excluded):
 | 20% | 1.2% | 12 h |
 
 About 81% of hits are one withdrawal larger than the whole daily cap; the user
-takes what fits and returns. Swaps hit 5 times out of 248,400 swaps with a
-positive excess. Live Dusk markets never hit.
+takes what fits and returns. Live Dusk markets never hit. (While swaps were
+still metered by their excess over a 1 h EMA, they hit 5 times out of 248,400
+swaps with a positive excess.)
 
 The v1 exploit (26 pools, $165.6k of $186.3k cash drained in one bundle each)
-replays to at most $18.4k on day one. On stORE/USDC the bundle reverts at
-`remove_liquidity`, after the borrow consumed the attacker's own deposit
-credit.
+replays to at most $18.4k on day one through metered instructions. On
+stORE/USDC the bundle reverts at `remove_liquidity`, after the borrow consumed
+the attacker's own deposit credit. A curve or pricing bug that pays out through
+swaps is not bounded (residual 1).
 
 ## Residuals
 
-1. A bug that pays a swap or a liquidation at no more than the EMA value (for
-   example at a stale EMA in a crash) is not counted.
+1. Swaps are not metered: a bug that makes the curve pay out more than it
+   should drains through swaps without any cap. A liquidation paid at no more
+   than its risk-EMA value (for example at a stale EMA in a crash) is not
+   counted either.
 2. A bug inside a liquidation path is booked, not stopped.
 3. While paused or at the cap, a position can only repay or add margin; a close
    that pays out waits and the position may be liquidated meanwhile.
@@ -168,6 +170,3 @@ credit.
    as an outflow, as it really leaves custody. Under the pause, or with the
    meter exactly at its cap, such a move can revert; the position can repay
    with outside funds instead.
-10. The breaker EMA is not reset when an AMM is wiped and re-seeded at a new
-   price; it catches up with its 1 h half-life, and swaps in that window count
-   or credit the gap.

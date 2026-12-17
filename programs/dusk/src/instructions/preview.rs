@@ -659,7 +659,7 @@ impl<'info> PreviewOutflowRoom<'info> {
         let outflow = market.outflow_available(slot, cap_bps, crate::state::OutflowKind::Outflow)?;
         let borrow = market.outflow_available(slot, cap_bps, crate::state::OutflowKind::Borrow)?;
         let mut state = *market.outflow;
-        state.advance(slot, 0)?;
+        state.advance(slot)?;
         state.cap_bps = cap_bps;
         let daily_cap = |side: usize| u64::try_from(state.cap_nad(0, side) / u128::from(NAD)).unwrap_or(u64::MAX);
         Ok(PreviewOutflow {

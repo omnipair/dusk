@@ -362,7 +362,7 @@ Each borrow position stores a liquidation CF per debt asset. It is size-aware: i
 
 ## Outflow circuit breaker
 
-Every instruction that moves assets into or out of market custody is metered by the physical balance change of the market's canonical vaults. Per side, cash-spending outflows must fit 10% of a pessimistic cash floor per 24 hours and every outflow 10% of the custody floor (protocol share set by the futarchy authority; an optional smaller absolute cap set by the operator). Over the cap the instruction reverts and the user retries as capacity refills; `preview_outflow` shows what fits. A guardian key can switch reduce-only and a per-market withdrawal pause on, never off. This is the one intended limit on exits besides the pause; it is not a market-health gate. Design, measurements and residuals: `docs/OUTFLOW_BREAKER.md`.
+Every instruction that moves assets into or out of market custody, except swaps, is metered by the physical balance change of the market's canonical vaults (swaps are left to the curve, so trading is never throttled). Per side, cash-spending outflows must fit 10% of a pessimistic cash floor per 24 hours and every outflow 10% of the custody floor (protocol share set by the futarchy authority; an optional smaller absolute cap set by the operator). Over the cap the instruction reverts and the user retries as capacity refills; `preview_outflow` shows what fits. A guardian key can switch reduce-only and a per-market withdrawal pause on, never off. This is the one intended limit on exits besides the pause; it is not a market-health gate. Design, measurements and residuals: `docs/OUTFLOW_BREAKER.md`.
 
 ## Market health is priced, not gated
 

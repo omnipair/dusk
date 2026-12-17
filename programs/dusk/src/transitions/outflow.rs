@@ -2,9 +2,10 @@
 //! and `docs/OUTFLOW_BREAKER.md` for the design and its measured bounds.
 //!
 //! Invariant, per side s and meter m (cash or custody), over a trailing day:
-//! pure outflows − pure inflows + positive mixed excess (output s) − negative
-//! mixed excess (input s) ≤ cap(m, s), where the cap is a share of the meter's
-//! pessimistic floor. Liquidation units are booked but never refused.
+//! outflows − inflows ≤ cap(m, s), where the cap is a share of the meter's
+//! pessimistic floor. Swaps are not metered. Liquidation units are booked at
+//! their net value at the risk EMA (output excess over the input's value,
+//! negative excess as input credit) but never refused.
 // Meters and sides index parallel 2 x 2 arrays.
 #![allow(clippy::needless_range_loop)]
 
@@ -14,12 +15,11 @@ use anchor_spl::{token::Token, token_2022::Token2022};
 use crate::{
     constants::{BPS_DENOMINATOR, MS_PER_DAY, NAD, NATURAL_LOG_OF_TWO_NAD, PRICE_SCALE},
     errors::ErrorCode,
-    math::{mul_div_ceil_u128, mul_div_u128, price_ema, slots_to_ms},
+    math::{mul_div_ceil_u128, mul_div_u128, slots_to_ms},
     state::{
         Market, OutflowKind, OutflowState, OUTFLOW_BORROW_SHARE_BPS, OUTFLOW_CASH_METER, OUTFLOW_COLLATERAL_VAULT,
         OUTFLOW_CREDIT_HALF_LIFE_MS, OUTFLOW_CUSTODY_METER, OUTFLOW_FLOOR_FALL_HALF_LIFE_MS,
         OUTFLOW_FLOOR_RISE_HALF_LIFE_MS, OUTFLOW_FLOOR_WARMUP_MS, OUTFLOW_OPERATOR_FLOOR_BPS,
-        OUTFLOW_PRICE_EMA_HALF_LIFE_MS,
     },
 };
 
@@ -185,8 +185,7 @@ impl OutflowState {
     /// Advance the breaker clock to `slot`: price EMA, floors, refill and
     /// credit decay. Every step uses only state stored by earlier
     /// instructions, so nothing done in the current slot moves it.
-    /// `seed_price_e18` initializes the price EMA when it is unset.
-    pub fn advance(&mut self, slot: u64, seed_price_e18: u128) -> Result<()> {
+    pub fn advance(&mut self, slot: u64) -> Result<()> {
         let last = self.last_slot;
         require_gte!(slot, last, ErrorCode::InvalidArgument);
         let elapsed_ms = if last == 0 {
@@ -194,21 +193,6 @@ impl OutflowState {
         } else {
             slots_to_ms(last, slot).ok_or(ErrorCode::InvalidArgument)?
         };
-
-        // Price EMA: the price that stood over the elapsed interval.
-        if self.price_ema_e18 == 0 {
-            self.price_ema_e18 = seed_price_e18;
-            self.price_ema_remainder_nad = 0;
-        } else if elapsed_ms > 0 && self.observed_price_e18 > 0 {
-            let alpha = decay_nad(last, slot, OUTFLOW_PRICE_EMA_HALF_LIFE_MS);
-            let (price, remainder) = price_ema(
-                (self.price_ema_e18, self.price_ema_remainder_nad),
-                self.observed_price_e18,
-                alpha,
-            );
-            self.price_ema_e18 = price;
-            self.price_ema_remainder_nad = remainder;
-        }
 
         if elapsed_ms > 0 {
             // One decay factor per half-life, shared by every meter.
@@ -265,8 +249,7 @@ impl Market {
     /// Advances the breaker clock alone, before a cap changes, so elapsed
     /// refill closes under the cap that applied to it.
     pub(crate) fn advance_outflow_to(&mut self, slot: u64) -> Result<()> {
-        let seed = self.outflow_seed_price();
-        self.outflow.advance(slot, seed)
+        self.outflow.advance(slot)
     }
 
     /// Operator lowers its absolute cap at once; a side left `None` keeps its
@@ -290,14 +273,6 @@ impl Market {
         Ok(())
     }
 
-    fn outflow_seed_price(&self) -> u128 {
-        if self.amm.price_ema_e18 > 0 {
-            self.amm.price_ema_e18
-        } else {
-            self.amm.last_trade_price_e18
-        }
-    }
-
     /// Meters one instruction. `before` is read before its handler ran and
     /// `after` once it returned Ok. Reverts `OutflowLimitExceeded` or
     /// `WithdrawalsPaused` as the kind requires.
@@ -311,8 +286,7 @@ impl Market {
         if kind == OutflowKind::None {
             return Ok(());
         }
-        let seed = self.outflow_seed_price();
-        self.outflow.advance(slot, seed)?;
+        self.outflow.advance(slot)?;
         // `[meter][side]` signed raw custody change: the cash meter leaves the
         // lending collateral vault out.
         let mut deltas = [[0i128; 2]; 2];
@@ -331,10 +305,7 @@ impl Market {
         if self.outflow.withdrawals_paused {
             let removes = deltas.iter().flatten().any(|delta| *delta < 0);
             let stopped = match kind {
-                OutflowKind::Swap
-                | OutflowKind::Liquidation
-                | OutflowKind::LiquidationBegin
-                | OutflowKind::LiquidationSettle => false,
+                OutflowKind::Liquidation | OutflowKind::LiquidationBegin | OutflowKind::LiquidationSettle => false,
                 OutflowKind::HlpRescue | OutflowKind::HlpRescueBegin | OutflowKind::HlpRescueSettle => true,
                 _ => removes,
             };
@@ -364,24 +335,18 @@ impl Market {
             self.outflow.pending_unit = [[0; 2]; 2];
         }
 
-        let mixed_price = match kind {
-            OutflowKind::Swap => Some(self.outflow.price_ema_e18),
-            kind if kind.books_as_liquidation() => Some(if self.risk.base_price_ema_e18 > 0 {
-                self.risk.base_price_ema_e18
-            } else {
-                self.outflow.price_ema_e18
-            }),
-            _ => None,
-        };
+        // An unset risk EMA prices the input at nothing (counted against
+        // the unit); a liquidation is never refused either way.
+        let mixed_price = kind.books_as_liquidation().then_some(self.risk.base_price_ema_e18);
         let mut before_levels = [[0i128; 2]; 2];
         for meter in 0..2 {
             for side in 0..2 {
                 before_levels[meter][side] = self.outflow.sides[side].meters[meter].level_nad;
             }
         }
-        // Book each meter. Swaps and liquidation units of the mixed shape
-        // (one side out, the other in) count the output's excess over the
-        // input's EMA value; everything else counts raw.
+        // Book each meter. Liquidation units of the mixed shape (one side
+        // out, the other in) count the output's excess over the input's
+        // risk-EMA value; everything else counts raw.
         let mut raised = [[false; 2]; 2];
         for meter in 0..2 {
             let d = deltas[meter];
@@ -503,9 +468,6 @@ impl Market {
                 }
             }
         }
-        if self.amm.last_trade_price_e18 > 0 {
-            self.outflow.observed_price_e18 = self.amm.last_trade_price_e18;
-        }
     }
 
     /// Room a metered outflow of `kind` has now, `[side][meter]` in raw
@@ -513,7 +475,7 @@ impl Market {
     /// under the global `cap_bps`, as the market's next accrual mirrors it.
     pub fn outflow_available(&self, slot: u64, cap_bps: u16, kind: OutflowKind) -> Result<[[u64; 2]; 2]> {
         let mut state = *self.outflow;
-        state.advance(slot, self.outflow_seed_price())?;
+        state.advance(slot)?;
         state.cap_bps = cap_bps;
         let mut available = [[0u64; 2]; 2];
         for side in 0..2 {

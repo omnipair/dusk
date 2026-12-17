@@ -1086,9 +1086,6 @@ pub const OUTFLOW_FLOOR_RISE_HALF_LIFE_MS: u64 = 12 * MS_PER_DAY / 5;
 /// balance, so a seed held for one slot and then removed cannot leave a cap
 /// sized on it.
 pub const OUTFLOW_FLOOR_WARMUP_MS: u64 = MS_PER_DAY;
-/// Half-life of the breaker's own price EMA, which values swaps. It is a
-/// protocol constant so no operator parameter sets how fast it can be moved.
-pub const OUTFLOW_PRICE_EMA_HALF_LIFE_MS: u64 = 60 * 60 * 1_000;
 
 pub const OUTFLOW_CASH_METER: usize = 0;
 pub const OUTFLOW_CUSTODY_METER: usize = 1;
@@ -1126,19 +1123,13 @@ pub struct OutflowSide {
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
 pub struct OutflowState {
-    /// Guardian or futarchy pause: every outflow that adds risk or removes
-    /// assets reverts; swaps and borrower liquidations keep running.
+    /// Guardian or futarchy pause: every metered outflow that adds risk or
+    /// removes assets reverts; borrower liquidations keep running (swaps are
+    /// not metered).
     pub withdrawals_paused: bool,
     /// Mirror of `FutarchyAuthority::outflow_cap_bps`.
     pub cap_bps: u16,
     pub last_slot: u64,
-    /// Breaker price EMA (quote per base at the market amount scale) and its
-    /// signed remainder, as in `math::risk::price_ema`.
-    pub price_ema_e18: u128,
-    pub price_ema_remainder_nad: i32,
-    /// `amm.last_trade_price_e18` at the end of the last metered instruction:
-    /// the price that stood over the next elapsed interval.
-    pub observed_price_e18: u128,
     /// Begin half of the flash liquidation or hLP flash unit open in this
     /// transaction, `[meter][side]`, raw atoms; settled by the paired settle.
     pub pending_unit: [[i128; 2]; 2],
@@ -1153,10 +1144,9 @@ impl anchor_lang::Space for Box<OutflowState> {
 /// What an instruction is, for the breaker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutflowKind {
-    /// Moves no custody (checked by a test of the entry-point list).
+    /// Not metered: moves no custody, or is a swap, which the breaker
+    /// excludes (checked by a test of the entry-point list).
     None,
-    /// Signed excess at the breaker EMA; may fill a meter to its cap.
-    Swap,
     /// Pure; may fill a meter to `OUTFLOW_BORROW_SHARE_BPS` of its cap.
     Borrow,
     /// Pure; may fill a meter to its cap.

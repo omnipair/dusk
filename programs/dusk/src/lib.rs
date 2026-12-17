@@ -434,7 +434,9 @@ pub mod dusk {
     // Spot instructions
     pub fn swap<'info>(ctx: Context<'_, '_, '_, 'info, Swap<'info>>, args: SwapArgs) -> Result<()> {
         ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
-        ledger_checked!(ctx, market, OutflowKind::Swap, Swap::handle_swap(ctx, args))
+        // Swaps are outside the outflow breaker (owner decision): their
+        // safety rests on the curve, so honest flow is never throttled.
+        ledger_checked!(ctx, market, OutflowKind::None, Swap::handle_swap(ctx, args))
     }
 
     /// Quote the fixed net payment for vault-wide atomic external hLP recovery.

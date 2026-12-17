@@ -160,43 +160,36 @@ fn borrows_may_fill_only_half_the_cap() {
 }
 
 #[test]
-fn an_honest_swap_never_counts_and_a_drain_swap_counts_its_excess() {
+fn a_liquidation_counts_only_its_output_excess_over_the_inputs_risk_ema_value() {
     let mut f = Fixture::new(POOL);
-    // 300,000 out for 301,000 in at a 1:1 EMA: three caps of output, no excess.
-    f.apply(swap(BASE, 301_000, 300_000), OutflowKind::Swap).unwrap();
-    assert!(f.level_atoms(QUOTE, OUTFLOW_CASH_METER) <= 0);
-    // A v1-style back-run: one atom in, the cap plus one out.
-    let level = f.level_atoms(QUOTE, OUTFLOW_CASH_METER);
-    let drain = 100_000 - level as i64 + 2;
-    assert_eq!(
-        f.apply(swap(BASE, 1, drain), OutflowKind::Swap).unwrap_err(),
-        error!(ErrorCode::OutflowLimitExceeded)
-    );
+    // 300,000 quote out for 301,000 base in at a 1:1 risk EMA: no excess, and
+    // the 1,000 base overpaid is credit.
+    f.apply(swap(BASE, 301_000, 300_000), OutflowKind::Liquidation).unwrap();
+    assert_eq!(f.level_atoms(QUOTE, OUTFLOW_CASH_METER), 0);
+    assert_eq!(f.level_atoms(BASE, OUTFLOW_CASH_METER), -1_000);
+    // One atom in, two caps out: the excess is booked, never refused.
+    f.apply(swap(BASE, 1, 200_001), OutflowKind::Liquidation).unwrap();
+    assert_eq!(f.level_atoms(QUOTE, OUTFLOW_CASH_METER), 200_000);
 }
 
 #[test]
-fn a_pump_overpay_credits_the_side_its_dump_later_draws() {
+fn a_liquidation_overpay_credits_the_side_a_later_excess_draws() {
     let mut f = Fixture::new(POOL);
-    // Buy base paying 150,000 quote for 100,000 base worth 100,000 at the EMA:
-    // 50,000 of quote credit.
-    f.apply(swap(QUOTE, 150_000, 100_000), OutflowKind::Swap).unwrap();
+    // 150,000 quote in for 100,000 base worth 100,000 at the risk EMA.
+    f.apply(swap(QUOTE, 150_000, 100_000), OutflowKind::Liquidation).unwrap();
     assert_eq!(f.level_atoms(QUOTE, OUTFLOW_CASH_METER), -50_000);
-    // Sell it back at the pumped price: 150,000 quote for 100,000 base, an
-    // excess of 50,000 that the pump's overpay covers exactly.
-    f.apply(swap(BASE, 100_000, 150_000), OutflowKind::Swap).unwrap();
+    // 150,000 quote out for 100,000 base: an excess of 50,000 the credit covers.
+    f.apply(swap(BASE, 100_000, 150_000), OutflowKind::Liquidation).unwrap();
     assert_eq!(f.level_atoms(QUOTE, OUTFLOW_CASH_METER), 0);
 }
 
 #[test]
-fn an_unpriced_swap_input_offsets_nothing() {
+fn an_unpriced_liquidation_input_offsets_nothing() {
     let mut f = Fixture::new(POOL);
-    f.market.outflow.price_ema_e18 = 0;
-    f.market.amm.price_ema_e18 = 0;
-    f.market.amm.last_trade_price_e18 = 0;
-    assert_eq!(
-        f.apply(swap(BASE, 1_000_000, 100_001), OutflowKind::Swap).unwrap_err(),
-        error!(ErrorCode::OutflowLimitExceeded)
-    );
+    f.market.risk.base_price_ema_e18 = 0;
+    f.apply(swap(BASE, 1_000_000, 100_001), OutflowKind::Liquidation).unwrap();
+    assert_eq!(f.level_atoms(QUOTE, OUTFLOW_CASH_METER), 100_001);
+    assert_eq!(f.level_atoms(BASE, OUTFLOW_CASH_METER), 0);
 }
 
 #[test]
@@ -311,7 +304,7 @@ fn a_rise_recovers_about_87_percent_in_seven_days() {
 }
 
 #[test]
-fn the_pause_stops_outflows_and_hlp_rescues_but_not_swaps_liquidations_or_deposits() {
+fn the_pause_stops_outflows_and_hlp_rescues_but_not_liquidations_or_deposits() {
     let mut f = Fixture::new(POOL);
     f.market.outflow.withdrawals_paused = true;
     assert_eq!(
@@ -327,7 +320,6 @@ fn the_pause_stops_outflows_and_hlp_rescues_but_not_swaps_liquidations_or_deposi
         error!(ErrorCode::WithdrawalsPaused)
     );
     f.apply(inn(BASE, R, 10), OutflowKind::Outflow).unwrap();
-    f.apply(swap(BASE, 1_000, 999), OutflowKind::Swap).unwrap();
     f.apply(out(BASE, C, 0), OutflowKind::LiquidationBegin).unwrap();
     f.apply(out(QUOTE, R, 10), OutflowKind::LiquidationSettle).unwrap();
 }
@@ -444,7 +436,7 @@ fn v1_store_bundle_stops_at_remove_liquidity() {
     let atoms = |x: f64| (x * 1e6).round() as i64;
     let mut f = Fixture::new([[atoms(53.58) as u64, 0, 0], [atoms(3_098.52) as u64, 0, 0]]);
     let price = 83.74f64;
-    f.market.outflow.price_ema_e18 = (price * 1e18) as u128;
+    f.market.risk.base_price_ema_e18 = (price * 1e18) as u128;
     let mut add = [[0; 3]; 2];
     add[BASE][R] = atoms(53.58);
     add[QUOTE][R] = atoms(4_486.70);
@@ -473,7 +465,6 @@ fn every_custody_entry_point_is_metered_with_its_kind() {
         ("open_liquidity_gates", "Outflow"),
         ("remove_liquidity", "Outflow"),
         ("harvest", "Outflow"),
-        ("swap", "Swap"),
         ("begin_hlp_flash", "HlpRescueBegin"),
         ("settle_hlp_flash", "HlpRescueSettle"),
         ("close_insolvent_hlp", "HlpRescue"),
@@ -497,8 +488,9 @@ fn every_custody_entry_point_is_metered_with_its_kind() {
         ("deposit_single_sided", "Outflow"),
         ("withdraw_single_sided", "Outflow"),
     ];
-    // Wrapped for the ledger check but moving no custody.
-    const UNMETERED: &[&str] = &["execute_operator_change", "initialize_yield_accounts"];
+    // Wrapped for the ledger check but not metered: these move no custody,
+    // and swaps are outside the breaker by the owner's decision.
+    const UNMETERED: &[&str] = &["execute_operator_change", "initialize_yield_accounts", "swap"];
     let lib = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lib.rs"));
     let body = |name: &str| {
         let start = lib
@@ -534,7 +526,6 @@ fn every_custody_entry_point_is_metered_with_its_kind() {
 #[test]
 fn breaker_decay_tracks_the_exponential_at_every_half_life() {
     let half_lives = [
-        OUTFLOW_PRICE_EMA_HALF_LIFE_MS,
         OUTFLOW_CREDIT_HALF_LIFE_MS,
         OUTFLOW_FLOOR_FALL_HALF_LIFE_MS,
         OUTFLOW_FLOOR_RISE_HALF_LIFE_MS,

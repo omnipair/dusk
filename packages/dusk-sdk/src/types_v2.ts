@@ -20843,8 +20843,9 @@ export type Dusk = {
           {
             "name": "withdrawalsPaused",
             "docs": [
-              "Guardian or futarchy pause: every outflow that adds risk or removes",
-              "assets reverts; swaps and borrower liquidations keep running."
+              "Guardian or futarchy pause: every metered outflow that adds risk or",
+              "removes assets reverts; borrower liquidations keep running (swaps are",
+              "not metered)."
             ],
             "type": "bool"
           },
@@ -20858,26 +20859,6 @@ export type Dusk = {
           {
             "name": "lastSlot",
             "type": "u64"
-          },
-          {
-            "name": "priceEmaE18",
-            "docs": [
-              "Breaker price EMA (quote per base at the market amount scale) and its",
-              "signed remainder, as in `math::risk::price_ema`."
-            ],
-            "type": "u128"
-          },
-          {
-            "name": "priceEmaRemainderNad",
-            "type": "i32"
-          },
-          {
-            "name": "observedPriceE18",
-            "docs": [
-              "`amm.last_trade_price_e18` at the end of the last metered instruction:",
-              "the price that stood over the next elapsed interval."
-            ],
-            "type": "u128"
           },
           {
             "name": "pendingUnit",
