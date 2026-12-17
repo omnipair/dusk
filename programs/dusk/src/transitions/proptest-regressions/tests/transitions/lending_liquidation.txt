@@ -1,0 +1,4 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+cc df3198abc5baea8f3fc13141d37c82a3b02c47b9c387286424427424addf3ddc
