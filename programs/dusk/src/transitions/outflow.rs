@@ -14,7 +14,7 @@ use anchor_spl::{token::Token, token_2022::Token2022};
 use crate::{
     constants::{BPS_DENOMINATOR, MS_PER_DAY, NAD, NATURAL_LOG_OF_TWO_NAD, PRICE_SCALE},
     errors::ErrorCode,
-    math::{mul_div_ceil_u128, mul_div_u128, price_ema, slots_to_ms, Rounding},
+    math::{mul_div_ceil_u128, mul_div_u128, price_ema, slots_to_ms},
     state::{
         Market, OutflowKind, OutflowState, OUTFLOW_BORROW_SHARE_BPS, OUTFLOW_CASH_METER, OUTFLOW_COLLATERAL_VAULT,
         OUTFLOW_CREDIT_HALF_LIFE_MS, OUTFLOW_CUSTODY_METER, OUTFLOW_FLOOR_FALL_HALF_LIFE_MS,
@@ -298,35 +298,6 @@ impl Market {
         }
     }
 
-    /// Converts `amount` raw atoms of side `from` into raw atoms of the other
-    /// side at `price_e18` (quote per base at the market amount scale) with
-    /// one multiply-divide: the amount scale cancels, so base to quote is
-    /// `amount * price * 10^(dq - db) / 1e18` and quote to base is
-    /// `amount * 1e18 * 10^(db - dq) / price`. `None` when the price is unset
-    /// or the value does not fit; callers count that against the actor.
-    fn outflow_convert(&self, from: usize, amount: u128, price_e18: u128, rounding: Rounding) -> Option<u128> {
-        if price_e18 == 0 {
-            return None;
-        }
-        let decimals = [self.base_side.asset_decimals, self.quote_side.asset_decimals];
-        let (from_decimals, to_decimals) = (decimals[from], decimals[1 - from]);
-        let (numerator, mut denominator) = if from == 0 {
-            (price_e18, PRICE_SCALE)
-        } else {
-            (PRICE_SCALE, price_e18)
-        };
-        let mut value = amount;
-        if to_decimals >= from_decimals {
-            value = value.checked_mul(10u128.checked_pow(u32::from(to_decimals - from_decimals))?)?;
-        } else {
-            denominator = denominator.checked_mul(10u128.checked_pow(u32::from(from_decimals - to_decimals))?)?;
-        }
-        match rounding {
-            Rounding::Up => mul_div_ceil_u128(value, numerator, denominator).ok(),
-            Rounding::Down => mul_div_u128(value, numerator, denominator).ok(),
-        }
-    }
-
     /// Meters one instruction. `before` is read before its handler ran and
     /// `after` once it returned Ok. Reverts `OutflowLimitExceeded` or
     /// `WithdrawalsPaused` as the kind requires.
@@ -431,19 +402,47 @@ impl Market {
                 let (out_side, in_side) = if d[0] < 0 { (0, 1) } else { (1, 0) };
                 let out = d[out_side].unsigned_abs();
                 let inn = d[in_side].unsigned_abs();
-                // The input valued in output units rounding down, so the
-                // excess rounds against the actor; an unpriceable input
-                // offsets nothing.
-                let offset = self.outflow_convert(in_side, inn, price, Rounding::Down).unwrap_or(0);
-                if out > offset {
-                    let excess = (out - offset).saturating_mul(NAD_U128);
+                // `rate = (n, d)` values input atoms in output atoms at the
+                // market amount scale, which cancels: base to quote is
+                // price * 10^(dq - db) / 1e18 and quote to base its exact
+                // inverse. The input's value rounds down, so the excess rounds
+                // against the actor; an unpriceable input offsets nothing.
+                let decimals = [self.base_side.asset_decimals, self.quote_side.asset_decimals];
+                let rate = (price > 0)
+                    .then(|| {
+                        let (mut n, mut d) = if in_side == 0 {
+                            (price, PRICE_SCALE)
+                        } else {
+                            (PRICE_SCALE, price)
+                        };
+                        let (from, to) = (decimals[in_side], decimals[out_side]);
+                        if to >= from {
+                            n = n.checked_mul(10u128.checked_pow(u32::from(to - from))?)?;
+                        } else {
+                            d = d.checked_mul(10u128.checked_pow(u32::from(from - to))?)?;
+                        }
+                        Some((n, d))
+                    })
+                    .flatten();
+                // out > floor(inn * n / d) exactly when out * d > inn * n, so
+                // the branch needs no division where the products fit.
+                let offset = |(n, d): (u128, u128)| mul_div_u128(inn, n, d).unwrap_or(0);
+                let excess_shape = match rate {
+                    None => true,
+                    Some((n, d)) => match (out.checked_mul(d), inn.checked_mul(n)) {
+                        (Some(out_value), Some(in_value)) => out_value > in_value,
+                        _ => out > offset((n, d)),
+                    },
+                };
+                if excess_shape {
+                    let excess = (out - rate.map_or(0, offset)).saturating_mul(NAD_U128);
                     let level = &mut self.outflow.sides[out_side].meters[meter].level_nad;
                     *level = level.saturating_add(i128::try_from(excess).unwrap_or(i128::MAX));
                     raised[meter][out_side] = true;
                 } else {
-                    // Credit = input − output valued in input units (rounded
-                    // up), never more than the raw input.
-                    let used = self.outflow_convert(out_side, out, price, Rounding::Up).unwrap_or(inn);
+                    // Credit = input − output valued in input units (the
+                    // inverse rate, rounded up), never more than the raw input.
+                    let used = rate.map_or(inn, |(n, d)| mul_div_ceil_u128(out, d, n).unwrap_or(inn));
                     let credit = inn.saturating_sub(used).saturating_mul(NAD_U128);
                     let level = &mut self.outflow.sides[in_side].meters[meter].level_nad;
                     *level = level.saturating_sub(i128::try_from(credit).unwrap_or(i128::MAX));
