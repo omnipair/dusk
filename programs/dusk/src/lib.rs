@@ -84,23 +84,17 @@ macro_rules! ledger_checked {
             bumps,
         } = $ctx;
         let kind: crate::state::OutflowKind = $kind;
-        anchor_lang::solana_program::log::sol_log_compute_units();
         let snapshot = outflow_snapshot!(accounts, remaining_accounts, kind, $($market).+);
-        anchor_lang::solana_program::log::sol_log_compute_units();
         {
             let $ctx = Context::new(program_id, &mut *accounts, remaining_accounts, bumps);
             $handler?;
         }
-        anchor_lang::solana_program::log::sol_log_compute_units();
         let market = &mut accounts.$($market).+;
         if market.tranches.queued_receipts > 0 || market.tranches.restricted_since != 0 {
             market.sync_junior_restriction(Clock::get()?.slot)?;
         }
         market.assert_interest_ledgers()?;
-        anchor_lang::solana_program::log::sol_log_compute_units();
-        let result = outflow_commit!(snapshot, market, kind);
-        anchor_lang::solana_program::log::sol_log_compute_units();
-        result
+        outflow_commit!(snapshot, market, kind)
     }};
 }
 
@@ -134,7 +128,6 @@ macro_rules! outflow_snapshot {
             None
         } else {
             let named = anchor_lang::ToAccountInfos::to_account_infos(&*$accounts);
-            anchor_lang::solana_program::log::sol_log_compute_units();
             Some(crate::transitions::CustodySnapshot::take(
                 &$accounts.$($market).+,
                 &named,
@@ -440,7 +433,6 @@ pub mod dusk {
 
     // Spot instructions
     pub fn swap<'info>(ctx: Context<'_, '_, '_, 'info, Swap<'info>>, args: SwapArgs) -> Result<()> {
-        anchor_lang::solana_program::log::sol_log_compute_units();
         ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
         ledger_checked!(ctx, market, OutflowKind::Swap, Swap::handle_swap(ctx, args))
     }
