@@ -353,41 +353,7 @@ impl<'info> Swap<'info> {
             ctx.accounts.reserve_in_vault.to_account_info(),
             ctx.accounts.reserve_out_vault.to_account_info(),
         ];
-        anchor_lang::solana_program::log::sol_log_compute_units(); // A: before observe
         ctx.accounts.market.observe_swap_reserves(&reserves, current_slot)?;
-        anchor_lang::solana_program::log::sol_log_compute_units(); // B: after observe
-        {
-            let market: &Market = &ctx.accounts.market;
-            let _snap = crate::transitions::CustodySnapshot::take(market, &reserves, &[])?;
-            anchor_lang::solana_program::log::sol_log_compute_units(); // C: after a second snapshot
-            let mut direct = [0u64; 2];
-            for (i, info) in reserves.iter().enumerate() {
-                let data = info.try_borrow_data()?;
-                direct[i] = u64::from_le_bytes(data[64..72].try_into().unwrap());
-            }
-            anchor_lang::solana_program::log::sol_log_compute_units(); // D: after direct reads
-            let mut state = *market.outflow;
-            state.advance(current_slot)?;
-            anchor_lang::solana_program::log::sol_log_compute_units(); // E: after same-slot advance on a copy
-            let market_info = ctx.accounts.market.to_account_info();
-            let data = market_info.try_borrow_data()?;
-            let decoded = Market::try_deserialize(&mut &data[..])?;
-            anchor_lang::solana_program::log::sol_log_compute_units(); // F: after full Market decode
-            let mut sink = Vec::with_capacity(data.len());
-            decoded.try_serialize(&mut sink)?;
-            anchor_lang::solana_program::log::sol_log_compute_units(); // G: after full Market encode
-            let tail = &sink[sink.len() - crate::state::OutflowState::INIT_SPACE..];
-            let state2 = crate::state::OutflowState::try_from_slice(tail)?;
-            anchor_lang::solana_program::log::sol_log_compute_units(); // H: after OutflowState decode
-            let mut buf = Vec::with_capacity(400);
-            AnchorSerialize::serialize(&state2, &mut buf)?;
-            anchor_lang::solana_program::log::sol_log_compute_units(); // I: after OutflowState encode
-            let fa_info = ctx.accounts.futarchy_authority.to_account_info();
-            let fa_data = fa_info.try_borrow_data()?;
-            let _fa = FutarchyAuthority::try_deserialize(&mut &fa_data[..])?;
-            anchor_lang::solana_program::log::sol_log_compute_units(); // J: after FutarchyAuthority decode
-            let _keep = (direct, state.last_slot, buf.len(), sink.len());
-        }
 
         Ok(())
     }

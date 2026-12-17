@@ -5253,7 +5253,6 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(ordinary.amm.last_observation_slot.toString()).to.equal(sameSlot.toString());
 
     const sameSlotMeasurement = await swapBaseForQuote(fixture);
-    console.log("CU-PROBE cpmm_same_slot " + sameSlotMeasurement.computeUnits + "\n" + ((svm.getTransaction(Buffer.from((sameSlotMeasurement as any).signature, "base64")) as any)?.logs?.() ?? ["no logs"]).filter((l: string) => l.includes("consumption") || l.includes("invoke") || l.includes("success")).join("\n"));
     expect(svm.getClock().slot).to.equal(sameSlot);
     recordSwapComputeScenario("cpmm_same_slot", sameSlotMeasurement);
     trackV2Instruction("swap", this.test?.title);
