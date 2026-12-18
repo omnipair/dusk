@@ -2,10 +2,10 @@
 //! and `docs/OUTFLOW_BREAKER.md` for the design and its measured bounds.
 //!
 //! Invariant, per side s and meter m (cash or custody), over a trailing day:
-//! outflows − inflows ≤ cap(m, s), where the cap is a share of the meter's
-//! pessimistic floor. Swaps are not metered. Liquidation units are booked at
-//! their net value at the risk EMA (output excess over the input's value,
-//! negative excess as input credit) but never refused.
+//! metered outflows ≤ cap(m, s), where the cap is a share of the meter's
+//! pessimistic floor. Inflows never add room, so no deposit can buy room for
+//! a later exit. Swaps, liquidations and hLP rescues are not metered; their
+//! balances only feed the floors. No input of the breaker is a price.
 // Meters and sides index parallel 2 x 2 arrays.
 #![allow(clippy::needless_range_loop)]
 
@@ -13,13 +13,13 @@ use anchor_lang::prelude::*;
 use anchor_spl::{token::Token, token_2022::Token2022};
 
 use crate::{
-    constants::{BPS_DENOMINATOR, MS_PER_DAY, NAD, NATURAL_LOG_OF_TWO_NAD, PRICE_SCALE},
+    constants::{BPS_DENOMINATOR, MS_PER_DAY, NAD, NATURAL_LOG_OF_TWO_NAD},
     errors::ErrorCode,
-    math::{mul_div_ceil_u128, mul_div_u128, slots_to_ms},
+    math::{mul_div_u128, slots_to_ms},
     state::{
         Market, OutflowKind, OutflowState, OUTFLOW_BORROW_SHARE_BPS, OUTFLOW_CASH_METER, OUTFLOW_COLLATERAL_VAULT,
-        OUTFLOW_CREDIT_HALF_LIFE_MS, OUTFLOW_CUSTODY_METER, OUTFLOW_FLOOR_FALL_HALF_LIFE_MS,
-        OUTFLOW_FLOOR_RISE_HALF_LIFE_MS, OUTFLOW_FLOOR_WARMUP_MS, OUTFLOW_OPERATOR_FLOOR_BPS, OUTFLOW_RESERVE_VAULT,
+        OUTFLOW_CUSTODY_METER, OUTFLOW_FLOOR_FALL_HALF_LIFE_MS, OUTFLOW_FLOOR_RISE_HALF_LIFE_MS,
+        OUTFLOW_FLOOR_WARMUP_MS, OUTFLOW_OPERATOR_FLOOR_BPS, OUTFLOW_RESERVE_VAULT,
     },
 };
 
@@ -51,7 +51,7 @@ fn decay_nad(last: u64, slot: u64, half_life_ms: u64) -> u64 {
     series >> halvings
 }
 
-// Fixed Borsh layout (363 bytes) in one read and one write: the derived
+// Fixed Borsh layout (299 bytes) in one read and one write: the derived
 // field-by-field codec cost about 3k CU on every instruction that loads a
 // market. Field order is the derived layout the IDL publishes, pinned by a
 // unit test against a derived twin.
@@ -67,9 +67,6 @@ impl AnchorSerialize for OutflowState {
         put(&[u8::from(self.withdrawals_paused)]);
         put(&self.cap_bps.to_le_bytes());
         put(&self.last_slot.to_le_bytes());
-        for value in self.pending_unit.iter().flatten() {
-            put(&value.to_le_bytes());
-        }
         for side in &self.sides {
             for meter in &side.meters {
                 put(&meter.level_nad.to_le_bytes());
@@ -110,12 +107,9 @@ impl AnchorDeserialize for OutflowState {
             last_slot: u64::from_le_bytes(fixed(take(8))),
             ..Self::default()
         };
-        for value in state.pending_unit.iter_mut().flatten() {
-            *value = i128::from_le_bytes(fixed(take(16)));
-        }
         for side in &mut state.sides {
             for meter in &mut side.meters {
-                meter.level_nad = i128::from_le_bytes(fixed(take(16)));
+                meter.level_nad = u128::from_le_bytes(fixed(take(16)));
                 meter.floor_nad = u128::from_le_bytes(fixed(take(16)));
                 meter.floor_init_slot = u64::from_le_bytes(fixed(take(8)));
             }
@@ -254,14 +248,15 @@ impl OutflowState {
         }
     }
 
-    /// Room an outflow of `kind` has on one meter now, in billionths of an
-    /// atom: its limit minus the used level (credit adds room).
+    /// Limit an outflow of `kind` may fill the level of one meter to, in
+    /// billionths of an atom.
     pub fn limit_nad(&self, meter: usize, side: usize, kind: OutflowKind) -> u128 {
         self.cap_nad(meter, side) * Self::limit_share_bps(kind) / u128::from(BPS_DENOMINATOR)
     }
 
-    /// Advance the breaker clock to `slot`: floors, refill and credit decay. Every step uses only state stored by earlier
-    /// instructions, so nothing done in the current slot moves it.
+    /// Advance the breaker clock to `slot`: floors and refill. Every step uses
+    /// only state stored by earlier instructions, so nothing done in the
+    /// current slot moves it.
     pub fn advance(&mut self, slot: u64) -> Result<()> {
         let last = self.last_slot;
         require_gte!(slot, last, ErrorCode::InvalidArgument);
@@ -275,7 +270,6 @@ impl OutflowState {
             // One decay factor per half-life, shared by every meter.
             let fall_alpha = u128::from(decay_nad(last, slot, OUTFLOW_FLOOR_FALL_HALF_LIFE_MS));
             let rise_alpha = u128::from(decay_nad(last, slot, OUTFLOW_FLOOR_RISE_HALF_LIFE_MS));
-            let credit_alpha = u128::from(decay_nad(last, slot, OUTFLOW_CREDIT_HALF_LIFE_MS));
             for side in 0..2 {
                 let observed = self.sides[side].observed;
                 let cash_obs = u128::from(observed[0]) + u128::from(observed[2]);
@@ -305,14 +299,9 @@ impl OutflowState {
                     }
                     if self.sides[side].meters[meter].level_nad > 0 {
                         let cap = self.cap_nad(meter, side);
-                        let level = &mut self.sides[side].meters[meter].level_nad;
                         let released = mul_div_u128(cap, u128::from(elapsed_ms), u128::from(MS_PER_DAY))?;
-                        let remaining = (*level as u128).saturating_sub(released);
-                        *level = i128::try_from(remaining).map_err(|_| ErrorCode::MarketMathOverflow)?;
-                    } else if self.sides[side].meters[meter].level_nad < 0 {
                         let level = &mut self.sides[side].meters[meter].level_nad;
-                        let credit = level.unsigned_abs().saturating_mul(credit_alpha) / NAD_U128;
-                        *level = -i128::try_from(credit).map_err(|_| ErrorCode::MarketMathOverflow)?;
+                        *level = level.saturating_sub(released);
                     }
                 }
             }
@@ -382,154 +371,59 @@ impl Market {
         if self.outflow.withdrawals_paused {
             let removes = deltas.iter().flatten().any(|delta| *delta < 0);
             let stopped = match kind {
-                OutflowKind::Liquidation | OutflowKind::LiquidationBegin | OutflowKind::LiquidationSettle => false,
-                OutflowKind::HlpRescue | OutflowKind::HlpRescueBegin | OutflowKind::HlpRescueSettle => true,
+                OutflowKind::Liquidation => false,
+                OutflowKind::HlpRescue => true,
                 _ => removes,
             };
             require!(!stopped, ErrorCode::WithdrawalsPaused);
         }
 
-        if matches!(kind, OutflowKind::LiquidationBegin | OutflowKind::HlpRescueBegin) {
-            for meter in 0..2 {
-                for side in 0..2 {
-                    let pending = &mut self.outflow.pending_unit[meter][side];
-                    *pending = pending
-                        .checked_add(deltas[meter][side])
-                        .ok_or(ErrorCode::MarketMathOverflow)?;
-                }
-            }
+        // Liquidations and hLP rescues are never metered: their input repays
+        // what the market is already owed, and weighing it against their
+        // output would read a price users can move. Their balances still feed
+        // the floors.
+        if matches!(kind, OutflowKind::Liquidation | OutflowKind::HlpRescue) {
             self.record_outflow_observations(after);
             return Ok(());
         }
-        if matches!(kind, OutflowKind::LiquidationSettle | OutflowKind::HlpRescueSettle) {
-            for meter in 0..2 {
-                for side in 0..2 {
-                    deltas[meter][side] = deltas[meter][side]
-                        .checked_add(self.outflow.pending_unit[meter][side])
-                        .ok_or(ErrorCode::MarketMathOverflow)?;
-                }
-            }
-            self.outflow.pending_unit = [[0; 2]; 2];
-        }
 
-        // An unset risk EMA prices the input at nothing (counted against
-        // the unit); a liquidation is never refused either way.
-        let mixed_price = kind.books_as_liquidation().then_some(self.risk.base_price_ema_e18);
-        let mut before_levels = [[0i128; 2]; 2];
+        // Every other instruction raises each meter by its raw outflow. An
+        // inflow lowers nothing: a deposit cannot buy room for a later exit.
+        let bps = u128::from(BPS_DENOMINATOR);
         for meter in 0..2 {
             for side in 0..2 {
-                before_levels[meter][side] = self.outflow.sides[side].meters[meter].level_nad;
-            }
-        }
-        // Book each meter. Liquidation units of the mixed shape (one side
-        // out, the other in) count the output's excess over the input's
-        // risk-EMA value; everything else counts raw.
-        let mut raised = [[false; 2]; 2];
-        for meter in 0..2 {
-            let d = deltas[meter];
-            // Both meters see the same change unless a collateral vault moved:
-            // book the custody meter as the cash meter was booked.
-            if meter == OUTFLOW_CUSTODY_METER && d == deltas[OUTFLOW_CASH_METER] {
-                for side in 0..2 {
-                    let change = self.outflow.sides[side].meters[OUTFLOW_CASH_METER].level_nad
-                        - before_levels[OUTFLOW_CASH_METER][side];
-                    let level = &mut self.outflow.sides[side].meters[meter].level_nad;
-                    *level = level.checked_add(change).ok_or(ErrorCode::MarketMathOverflow)?;
-                    raised[meter][side] = raised[OUTFLOW_CASH_METER][side];
+                let delta = deltas[meter][side];
+                if delta >= 0 {
+                    continue;
                 }
-                continue;
-            }
-            let mixed_shape = (d[0] < 0 && d[1] > 0) || (d[0] > 0 && d[1] < 0);
-            if let (Some(price), true) = (mixed_price, mixed_shape) {
-                let (out_side, in_side) = if d[0] < 0 { (0, 1) } else { (1, 0) };
-                let out = d[out_side].unsigned_abs();
-                let inn = d[in_side].unsigned_abs();
-                // `rate = (n, d)` values input atoms in output atoms at the
-                // market amount scale, which cancels: base to quote is
-                // price * 10^(dq - db) / 1e18 and quote to base its exact
-                // inverse. The input's value rounds down, so the excess rounds
-                // against the actor; an unpriceable input offsets nothing.
-                let decimals = [self.base_side.asset_decimals, self.quote_side.asset_decimals];
-                let rate = (price > 0)
-                    .then(|| {
-                        let (mut n, mut d) = if in_side == 0 {
-                            (price, PRICE_SCALE)
-                        } else {
-                            (PRICE_SCALE, price)
-                        };
-                        let (from, to) = (decimals[in_side], decimals[out_side]);
-                        if to >= from {
-                            n = n.checked_mul(10u128.checked_pow(u32::from(to - from))?)?;
-                        } else {
-                            d = d.checked_mul(10u128.checked_pow(u32::from(from - to))?)?;
-                        }
-                        Some((n, d))
-                    })
-                    .flatten();
-                // out > floor(inn * n / d) exactly when out * d > inn * n, so
-                // the branch needs no division where the products fit.
-                let offset = |(n, d): (u128, u128)| mul_div_u128(inn, n, d).unwrap_or(0);
-                let excess_shape = match rate {
-                    None => true,
-                    Some((n, d)) => match (out.checked_mul(d), inn.checked_mul(n)) {
-                        (Some(out_value), Some(in_value)) => out_value > in_value,
-                        _ => out > offset((n, d)),
-                    },
-                };
-                if excess_shape {
-                    let excess = (out - rate.map_or(0, offset)).saturating_mul(NAD_U128);
-                    let level = &mut self.outflow.sides[out_side].meters[meter].level_nad;
-                    *level = level.saturating_add(i128::try_from(excess).unwrap_or(i128::MAX));
-                    raised[meter][out_side] = true;
-                } else {
-                    // Credit = input − output valued in input units (the
-                    // inverse rate, rounded up), never more than the raw input.
-                    let used = rate.map_or(inn, |(n, d)| mul_div_ceil_u128(out, d, n).unwrap_or(inn));
-                    let credit = inn.saturating_sub(used).saturating_mul(NAD_U128);
-                    let level = &mut self.outflow.sides[in_side].meters[meter].level_nad;
-                    *level = level.saturating_sub(i128::try_from(credit).unwrap_or(i128::MAX));
-                }
-                continue;
-            }
-            for side in 0..2 {
-                let change = d[side].checked_mul(NAD as i128).ok_or(ErrorCode::MarketMathOverflow)?;
-                let level = &mut self.outflow.sides[side].meters[meter].level_nad;
-                *level = level.checked_sub(change).ok_or(ErrorCode::MarketMathOverflow)?;
-                raised[meter][side] = d[side] < 0;
-            }
-        }
-
-        if !kind.books_as_liquidation() {
-            for meter in 0..2 {
-                for side in 0..2 {
-                    if !raised[meter][side] {
-                        continue;
-                    }
-                    let level = self.outflow.sides[side].meters[meter].level_nad;
-                    // level > limit_nad, compared without dividing.
-                    let bps = u128::from(BPS_DENOMINATOR);
-                    let over = level > 0
-                        && level.unsigned_abs().saturating_mul(bps * bps)
-                            > self
-                                .outflow
-                                .cap_scaled(meter, side)
-                                .saturating_mul(OutflowState::limit_share_bps(kind));
-                    if over {
-                        let cap = self.outflow.cap_nad(meter, side);
-                        let limit = self.outflow.limit_nad(meter, side, kind);
-                        let available = (limit as i128 - before_levels[meter][side]).max(0) as u128 / NAD_U128;
-                        let wait_seconds = ((level.unsigned_abs() - limit) * u128::from(MS_PER_DAY / 1_000))
-                            .checked_div(cap)
-                            .map_or(u64::MAX, |seconds| u64::try_from(seconds).unwrap_or(u64::MAX));
-                        msg!(
-                            "Outflow cap reached: side {} meter {} available now {} atoms, retry in {} s",
-                            side,
-                            meter,
-                            available,
-                            wait_seconds
-                        );
-                        return err!(ErrorCode::OutflowLimitExceeded);
-                    }
+                let before = self.outflow.sides[side].meters[meter].level_nad;
+                let level = delta
+                    .unsigned_abs()
+                    .checked_mul(NAD_U128)
+                    .and_then(|outflow| before.checked_add(outflow))
+                    .ok_or(ErrorCode::MarketMathOverflow)?;
+                self.outflow.sides[side].meters[meter].level_nad = level;
+                // level > limit_nad, compared without dividing.
+                let over = level.saturating_mul(bps * bps)
+                    > self
+                        .outflow
+                        .cap_scaled(meter, side)
+                        .saturating_mul(OutflowState::limit_share_bps(kind));
+                if over {
+                    let cap = self.outflow.cap_nad(meter, side);
+                    let limit = self.outflow.limit_nad(meter, side, kind);
+                    let available = limit.saturating_sub(before) / NAD_U128;
+                    let wait_seconds = ((level - limit) * u128::from(MS_PER_DAY / 1_000))
+                        .checked_div(cap)
+                        .map_or(u64::MAX, |seconds| u64::try_from(seconds).unwrap_or(u64::MAX));
+                    msg!(
+                        "Outflow cap reached: side {} meter {} available now {} atoms, retry in {} s",
+                        side,
+                        meter,
+                        available,
+                        wait_seconds
+                    );
+                    return err!(ErrorCode::OutflowLimitExceeded);
                 }
             }
         }
@@ -569,8 +463,8 @@ impl Market {
         let mut available = [[0u64; 2]; 2];
         for side in 0..2 {
             for meter in 0..2 {
-                let limit = state.limit_nad(meter, side, kind) as i128;
-                let room = limit.saturating_sub(state.sides[side].meters[meter].level_nad).max(0) as u128 / NAD_U128;
+                let limit = state.limit_nad(meter, side, kind);
+                let room = limit.saturating_sub(state.sides[side].meters[meter].level_nad) / NAD_U128;
                 available[side][meter] = u64::try_from(room).unwrap_or(u64::MAX);
             }
         }

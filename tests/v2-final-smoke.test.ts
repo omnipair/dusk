@@ -7050,7 +7050,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       };
     };
 
-    // Two days later the deposit's credit has decayed: the LP can take about
+    // Two days later the floor stands on the deposit: the LP can take about
     // 10% of each side per day, not its whole position.
     svm.warpToSlot(svm.getClock().slot + 864_000n);
     svm.expireBlockhash();

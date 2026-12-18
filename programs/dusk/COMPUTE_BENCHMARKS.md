@@ -31,6 +31,13 @@ Measured against the PR #120 branch in one LiteSVM run each:
 The checked-in swap-scenario baselines were re-measured on this binary with the
 ceilings off, after the full suite passed.
 
+2026-12-19: liquidations and hLP rescues left the breaker and inflows stopped
+adding room, which only removes work: the breaker state is one batched 299-byte
+read and write, a liquidation or rescue only records its vault balances, and
+the clock no longer decays credit. The figures above are from the 2026-12-17
+binary; the checked-in ceilings were re-checked by the LiteSVM suite on the
+new one.
+
 ## Multi-family parameter proposals (2026-10-07)
 
 This retained measurement used seven families. The current ABI has eight,

@@ -461,7 +461,7 @@ pub mod dusk {
         ledger_checked!(
             ctx,
             accounts.market,
-            OutflowKind::HlpRescueBegin,
+            OutflowKind::HlpRescue,
             BeginHlpFlash::handle(ctx, args)
         )
     }
@@ -475,7 +475,7 @@ pub mod dusk {
         ledger_checked!(
             ctx,
             accounts.market,
-            OutflowKind::HlpRescueSettle,
+            OutflowKind::HlpRescue,
             SettleHlpFlash::handle(ctx)
         )
     }
@@ -513,7 +513,7 @@ pub mod dusk {
         ledger_checked!(
             ctx,
             accounts.market,
-            OutflowKind::LiquidationBegin,
+            OutflowKind::Liquidation,
             BeginFlashLiquidation::handle(ctx, args)
         )
     }
@@ -585,7 +585,7 @@ pub mod dusk {
         ledger_checked!(
             ctx,
             accounts.market,
-            OutflowKind::LiquidationSettle,
+            OutflowKind::Liquidation,
             SettleFlashLiquidation::handle(ctx)
         )
     }

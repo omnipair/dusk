@@ -5,6 +5,11 @@ payout math. The outflow breaker does not try to find the failure. It bounds
 its physical result: how much of a market's custody can leave per day. A
 guardian key can pause withdrawals and switch on reduce-only at once.
 
+The breaker is the last line of defense, so it stays minimal and reads no
+input a user can move (owner rule, 2026-12-19). It reads no price, and a
+deposit never adds room. A V1 lesson: risk features that read
+user-movable state were used to exploit it.
+
 Code: `OutflowState` and its constants in `state/market.rs`, `transitions/outflow.rs`
 (meter math), the `ledger_checked!` / `outflow_metered!` wrappers in `lib.rs`,
 `instructions/market/set_reduce_only.rs` (guardian, pause, operator cap) and
@@ -19,8 +24,9 @@ custody-moving instruction runs and again after it returns, and books the
 difference. Only the spendable balance counts: a Token-2022 transfer fee
 withheld in a vault belongs to the mint's withdraw authority, who can sweep it
 at any time. Nothing else counts: a token account an attacker creates with the
-Market PDA as owner is ignored, and moves between the market's own vaults net
-to zero. The breaker never asks what an instruction meant to do.
+Market PDA as owner is ignored, and moves between one side's vaults within one
+instruction net to zero. The breaker never asks what an instruction meant to
+do.
 
 Two meters per side:
 
@@ -58,37 +64,44 @@ rise from $18.4k to $33.4k).
 
 ## The level
 
-Each meter keeps one signed level in billionths of an atom.
+Each meter keeps one level of used room in billionths of an atom.
 
-- Outflows raise it, inflows lower it: net, not gross. Borrowing and repaying
-  in a loop cannot fill it, and neither can depositing and withdrawing.
-- A positive level refills at `cap` per 24 h.
-- A negative level is credit from recent inflows. It decays with a 6 h
-  half-life, so a deposit offsets other outflows for hours, not weeks.
+- Outflows raise it: gross, not net. An inflow lowers nothing, so no deposit
+  can buy room for a later exit, its own withdrawal included.
+- It refills at `cap` per 24 h, and only by that refill.
 - An instruction that raises a level beyond its limit reverts
   `OutflowLimitExceeded` and logs what fits now and when to retry.
   `preview_outflow` returns each side's room under the futarchy authority's
   current share, which the next metered instruction applies. Instructions
-  that only add credit never revert.
+  that only add assets never revert on the cap.
 
 ## Kinds
 
-| Kind | Instructions | Booking | Limit |
+| Kind | Instructions | Counted | Limit |
 |---|---|---|---|
-| Borrow | `borrow` | raw | half the cap, so exits always keep the other half |
-| Outflow | LP exits and deposits, collateral, leverage, repays, revenue claims | raw | cap |
-| Liquidation | flash liquidation (begin + settle as one unit), emergency liquidation | signed excess at the risk EMA: output value minus input value; a positive excess raises the output side, a negative one credits the input side (never more than the raw input) | never refused |
-| hLP rescue | hLP flash (begin + settle), `close_insolvent_hlp` | as Liquidation | never refused by the cap; stopped by the pause |
+| Borrow | `borrow` | raw outflow | half the cap, so exits always keep the other half |
+| Outflow | LP exits and deposits, collateral, leverage, repays, revenue claims | raw outflow | cap |
+| Liquidation | flash liquidation (both halves), emergency liquidation | nothing | none; runs during the pause |
+| hLP rescue | hLP flash (both halves), `close_insolvent_hlp` | nothing | none; stopped by the pause |
 
-Swaps are not metered (owner decision, 2026-12-17): honest trading is never
-throttled, and a swap's safety rests on the curve paying no more than it
-should. An hLP recovery that runs inside a swap is unmetered with it. A swap
-still records its two reserve balances (nothing booked, nothing refused), so
-the floors follow the reserves swaps leave.
-Liquidations are booked, not excluded: excluding them would let a
-self-liquidation release collateral uncounted and a re-deposit of it buy
-fresh credit. An honest liquidation books its bonus net of fees plus the
-owner's leftover equity.
+Swaps, liquidations and hLP rescues are not metered (owner decisions,
+2026-12-17 for swaps, 2026-12-18 for the rest). Each trades one asset for
+another, so counting it fairly means weighing its input against its output at
+some price, and every price available on chain is one users can move: the
+pool's own reserves, or an average of them over time. A breaker input that a
+user can move is a lever, both to buy room and to block other people's exits.
+Their safety rests on their own pricing. An hLP recovery that runs inside a
+swap is unmetered with it.
+
+Their balances still feed the floors: a swap records its two reserve balances,
+and a liquidation or rescue the vaults it moved, so the floors follow what
+they leave. Nothing is booked and nothing is refused.
+
+A deposit adds no room because deposit room is the lever an unmetered exit
+opens: a self-liquidation takes collateral out unmetered, and depositing the
+same collateral again would buy fresh room for the price of the liquidation
+fee (independent breaker finding F1: 182,500 of room on a 107,500 cap in the
+unit replay).
 
 ## Guardian, pause and reduce-only
 
@@ -100,9 +113,9 @@ owner's leftover equity.
   unfreeze, and cannot move funds.
 - **Pause** stops every outflow that adds risk or removes assets: borrows, LP
   exits, collateral withdrawals, leverage payouts, revenue claims and hLP
-  rescues. Borrower/leverage liquidations keep running (swaps are not
-  metered, so they run too); deposits,
-  repays and margin adds keep working. The pause is per market; several
+  rescues, either half of an hLP flash included. Borrower and leverage
+  liquidations keep running, and so do swaps; deposits, repays and margin adds
+  keep working. The pause is per market; several
   markets can be paused in one transaction.
 - **Reduce-only** blocks every risk-increasing action: borrowing, opening or
   increasing leverage, hLP deposits, liquidity seeding, collateral withdrawal
@@ -115,53 +128,59 @@ owner's leftover equity.
 
 ## Guarantee
 
-Per side and meter, over a window of length T: net metered raw outflow ≤
-`cap × (1 + T / 24 h)` + credit outstanding at the window start +
-liquidation legs paid at no more than their risk-EMA value. Value that leaves
-through swaps is outside this bound. Any 24 h span can see up
-to about twice the cap (burst plus refill), as with every token bucket. A bug
-inside a liquidation path is booked but not stopped in that instruction; it
-then blocks later outflows.
+Per side and meter, over a window of length T: metered raw outflow ≤
+`cap × (1 + T / 24 h)`, whatever flowed in meanwhile. Value that leaves through
+swaps, liquidations or hLP rescues is outside this bound. Any 24 h span can see
+up to about twice the cap (burst plus refill), as with every token bucket.
 
 ## Measured
 
-Replaying Omnipair v1 history (79 pools, 10,587 active pool-days; dust pools
-and whole-pool wind-downs excluded):
+Replaying Omnipair v1 history (79 pools, 10,587 active pool-days; swaps and
+liquidations unmetered; every instruction over its limit counted and
+reverted, no retry modeled; dust pools and whole-pool wind-downs excluded):
 
-| Share | Pool-days with a revert | LP exits that hit: refill-only wait (median) |
-|---|---|---|
-| 5% | 2.0% | 83 h |
-| 10% | 1.6% | 33 h |
-| 20% | 1.2% | 12 h |
+| Share | Pool-days with a revert | Reverted instructions | LP exits that hit: refill-only wait (median) |
+|---|---|---|---|
+| 5% | 2.6% | 809 | 46 h |
+| 10% | 1.9% | 539 | 23 h |
+| 20% | 1.4% | 368 | 11 h |
 
-About 81% of hits are one withdrawal larger than the whole daily cap; the user
-takes what fits and returns. Live Dusk markets never hit. (While swaps were
-still metered by their excess over a 1 h EMA, they hit 5 times out of 248,400
-swaps with a positive excess.)
+At 10%, 41% of reverts are one outflow larger than the whole daily cap; the
+user takes what fits and returns. Gross metering reverts about half again as
+often as the netted meter it replaced (539 against 353 at 10%): mostly borrows
+(383 against 228; a repay no longer frees borrow room) and collateral
+withdrawals (53 against 27; a deposit no longer offsets its own withdrawal).
+LP exits barely change (103 against 98). Live Dusk markets never hit.
 
 The v1 exploit (26 pools, $165.6k of $186.3k cash drained in one bundle each)
 replays to at most $18.4k on day one through metered instructions. On
-stORE/USDC the bundle reverts at `remove_liquidity`, after the borrow consumed
-the attacker's own deposit credit. A curve or pricing bug that pays out through
-swaps is not bounded (residual 1).
+stORE/USDC the bundle now reverts at the borrow: the flash-funded liquidity
+add buys no room. A bug that pays out through swaps, liquidations or hLP
+rescues is not bounded (residuals 1 and 2).
 
 ## Residuals
 
 1. Swaps are not metered: a bug that makes the curve pay out more than it
-   should drains through swaps without any cap. A liquidation paid at no more
-   than its risk-EMA value (for example at a stale EMA in a crash) is not
-   counted either.
-2. A bug inside a liquidation path is booked, not stopped.
+   should drains through swaps without any cap.
+2. Liquidations and hLP rescues are not metered: a bug in either path drains
+   without any cap. The pause stops hLP rescues; nothing stops liquidations.
+   A self-liquidation also takes its own collateral out unmetered.
 3. While paused or at the cap, a position can only repay or add margin; a close
    that pays out waits and the position may be liquidated meanwhile.
 4. Big exits drain geometrically: an LP owning 50% of a side needs about 7 days
    at 10% if nobody else moves; 90% needs about 22 days.
-5. A fresh deposit is protected only once its credit decays (about a day).
+5. Anyone can fill a meter by depositing and withdrawing their own tokens, in
+   one transaction and with borrowed funds if they like: the withdrawal uses
+   room and the deposit gives none back. Every other exit on that side then
+   waits for the refill, and repeating it as room refills keeps them waiting
+   for the cost of transaction fees. Accepted by the owner (2026-12-19) over
+   deposit room, which an unmetered exit turns into a lever (F1). A deposit
+   made by mistake also leaves only at the cap.
 6. The share is mirrored at accrual: an instruction that does not accrue reads
    the previous share until the market's next accrual. The accrual that
    changes it first closes the elapsed refill under the old share.
-7. hLP rescues (hLP flash, `close_insolvent_hlp`) are booked like
-   liquidations and never refused by the cap, only stopped by the pause.
+7. A repay frees no borrow room: borrow-repay loops fill the borrow half of a
+   meter for a day.
 8. The lending collateral vault has no meter of its own: a bug in a
    collateral path can take up to the custody cap, which also counts the
    reserve (with 1,000,000 in reserve and 100,000 of collateral, all of the

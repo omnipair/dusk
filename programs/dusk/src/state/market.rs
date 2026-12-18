@@ -1056,12 +1056,13 @@ impl anchor_lang::Space for Box<MarketSide> {
 }
 
 // Outflow circuit breaker state. Every instruction that moves an asset into or
-// out of market custody is metered by the physical balance change of the
-// market's canonical vaults (reserve, lending collateral and leverage
-// collateral, per side). Two meters per side bound what can leave within a
-// day, measured against a pessimistic balance that falls quickly and rises
-// slowly: the cash meter watches the reserve and leverage collateral vaults,
-// the custody meter all three. See `transitions/outflow.rs` and
+// out of market custody, except swaps, liquidations and hLP rescues, is
+// metered by the physical balance change of the market's canonical vaults
+// (reserve, lending collateral and leverage collateral, per side). Two meters
+// per side bound what can leave within a day, measured against a pessimistic
+// balance that falls quickly and rises slowly: the cash meter watches the
+// reserve and leverage collateral vaults, the custody meter all three. Inflows
+// never add room, and no meter reads a price. See `transitions/outflow.rs` and
 // `docs/OUTFLOW_BREAKER.md`.
 /// Default share of a meter's floor that may leave per 24 hours (10%). The
 /// futarchy authority may change the protocol-wide share; each market mirrors
@@ -1074,10 +1075,6 @@ pub const OUTFLOW_BORROW_SHARE_BPS: u16 = BPS_DENOMINATOR / 2;
 /// this share of its floor per 24 hours (unless the protocol share is lower),
 /// so an operator can slow exits but never freeze them.
 pub const OUTFLOW_OPERATOR_FLOOR_BPS: u16 = 500;
-/// Net-inflow credit decays with this half-life: depositing and withdrawing
-/// the same tokens nets out for hours, but a deposit stops offsetting other
-/// outflows within about a day.
-pub const OUTFLOW_CREDIT_HALF_LIFE_MS: u64 = 6 * 60 * 60 * 1_000;
 /// The floor follows a lower balance with this half-life ...
 pub const OUTFLOW_FLOOR_FALL_HALF_LIFE_MS: u64 = 12 * 60 * 60 * 1_000;
 /// ... and a higher one with this half-life (about 87% of a rise in 7 days).
@@ -1095,9 +1092,9 @@ pub const OUTFLOW_LEVERAGE_VAULT: usize = 2;
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
 pub struct OutflowMeter {
-    /// Used capacity (positive) or recent net-inflow credit (negative), in
-    /// billionths of a raw token atom.
-    pub level_nad: i128,
+    /// Used capacity in billionths of a raw token atom: raised by every metered
+    /// outflow, lowered only by the linear refill, never by an inflow.
+    pub level_nad: u128,
     /// Pessimistic balance of the vaults this meter watches, in billionths of
     /// a raw token atom.
     pub floor_nad: u128,
@@ -1125,15 +1122,12 @@ pub struct OutflowSide {
 #[cfg_attr(feature = "idl-build", derive(AnchorSerialize, AnchorDeserialize))]
 pub struct OutflowState {
     /// Guardian or futarchy pause: every metered outflow that adds risk or
-    /// removes assets reverts; borrower liquidations keep running (swaps are
-    /// not metered).
+    /// removes assets reverts, and so does every hLP rescue; liquidations and
+    /// swaps keep running.
     pub withdrawals_paused: bool,
     /// Mirror of `FutarchyAuthority::outflow_cap_bps`.
     pub cap_bps: u16,
     pub last_slot: u64,
-    /// Begin half of the flash liquidation or hLP flash unit open in this
-    /// transaction, `[meter][side]`, raw atoms; settled by the paired settle.
-    pub pending_unit: [[i128; 2]; 2],
     /// `[base, quote]`.
     pub sides: [OutflowSide; 2],
 }
@@ -1148,34 +1142,16 @@ pub enum OutflowKind {
     /// Not metered: moves no custody, or is a swap, which the breaker
     /// excludes (checked by a test of the entry-point list).
     None,
-    /// Pure; may fill a meter to `OUTFLOW_BORROW_SHARE_BPS` of its cap.
+    /// May fill a meter to `OUTFLOW_BORROW_SHARE_BPS` of its cap.
     Borrow,
-    /// Pure; may fill a meter to its cap.
+    /// May fill a meter to its cap.
     Outflow,
-    /// Borrower or leverage liquidation, booked at the risk EMA and never
-    /// blocked, not even by the pause.
+    /// Borrower or leverage liquidation, either half of a flash liquidation
+    /// included: not metered and not stopped by the pause.
     Liquidation,
-    LiquidationBegin,
-    LiquidationSettle,
-    /// hLP rescue, booked like a liquidation, never blocked by the cap but
+    /// hLP rescue, either half of an hLP flash included: not metered, but
     /// stopped by the pause.
     HlpRescue,
-    HlpRescueBegin,
-    HlpRescueSettle,
-}
-
-impl OutflowKind {
-    pub(crate) const fn books_as_liquidation(self) -> bool {
-        matches!(
-            self,
-            Self::Liquidation
-                | Self::LiquidationBegin
-                | Self::LiquidationSettle
-                | Self::HlpRescue
-                | Self::HlpRescueBegin
-                | Self::HlpRescueSettle
-        )
-    }
 }
 
 #[cfg(test)]

@@ -20758,10 +20758,10 @@ export type Dusk = {
           {
             "name": "levelNad",
             "docs": [
-              "Used capacity (positive) or recent net-inflow credit (negative), in",
-              "billionths of a raw token atom."
+              "Used capacity in billionths of a raw token atom: raised by every metered",
+              "outflow, lowered only by the linear refill, never by an inflow."
             ],
-            "type": "i128"
+            "type": "u128"
           },
           {
             "name": "floorNad",
@@ -20844,8 +20844,8 @@ export type Dusk = {
             "name": "withdrawalsPaused",
             "docs": [
               "Guardian or futarchy pause: every metered outflow that adds risk or",
-              "removes assets reverts; borrower liquidations keep running (swaps are",
-              "not metered)."
+              "removes assets reverts, and so does every hLP rescue; liquidations and",
+              "swaps keep running."
             ],
             "type": "bool"
           },
@@ -20859,24 +20859,6 @@ export type Dusk = {
           {
             "name": "lastSlot",
             "type": "u64"
-          },
-          {
-            "name": "pendingUnit",
-            "docs": [
-              "Begin half of the flash liquidation or hLP flash unit open in this",
-              "transaction, `[meter][side]`, raw atoms; settled by the paired settle."
-            ],
-            "type": {
-              "array": [
-                {
-                  "array": [
-                    "i128",
-                    2
-                  ]
-                },
-                2
-              ]
-            }
           },
           {
             "name": "sides",
