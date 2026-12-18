@@ -366,7 +366,7 @@ Decided with the user on 2026-12-11. No action is gated on market health: borrow
 
 Market-wide risk is priced instead:
 
-- Crowding: a new borrower's CF is priced as if all existing debt were liquidated first through the pessimistic tail curve, so each new loan pays for the depth earlier loans use. Where other borrowers' debt reaches the curve's debt reserve, the terms quote no capacity (Nemesis R3-LEND-04).
+- Crowding: a new borrower's CF is priced as if all existing public (fixed) debt were liquidated first through the pessimistic tail curve, so each new loan pays for the depth earlier public loans use. Isolated leverage debt is kept out of public crowding by design (Nemesis N120R3-LEND-02; see AGENTS.md). Where other borrowers' debt reaches the curve's debt reserve, the terms quote no capacity (Nemesis R3-LEND-04).
 - Interest: the borrow rate rises with utilization (`docs/BORROW_RATE_CONTROLLER.md`).
 - Junior: junior absorbs losses before senior, and its income share pays it for that.
 

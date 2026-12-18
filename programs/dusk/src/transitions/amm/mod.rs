@@ -470,6 +470,10 @@ impl Market {
             self.amm.retention_target_stale = false;
             self.amm.deferred_controller_target.clear();
             self.risk = Default::default();
+            // The oracle ceiling belongs to the LPs who left; a relaunch starts
+            // at its own live tail (Nemesis N120R3-AMM-02).
+            self.oracle.recognized_tail_liquidity = 0;
+            self.oracle.recognized_ordinary_supply = 0;
             self.advance_curve_revision()?;
             self.risk_revision = self.curve_revision;
             self.last_update_slot = current_slot;

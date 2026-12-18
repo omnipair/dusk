@@ -468,6 +468,19 @@ more Low, fixed, and one doc figure, corrected. The other findings follow the us
 | P160G-01 | Low | Final re-audit: the native terminal close (`close_insolvent_hlp`) only advances the clock before it absorbs the loss and rebases the curve, so it hid a just-bound report the same way: it pushes the base mark down and hid base rises from the quote directional EMA, up to 2.5% above the reported mark (48 of 96 rows). In 4 rows the quote-vault band opened where the honest order refused, and in 4 borrow capacity on quote collateral was 14.3% higher. The close is permissionless and pays a bounty. | Fixed: the native close reads its start mark before the waterfall and caps at it after its end observation. Every other operation observes the bound report before it moves the mark (`update`, leverage's observation after prepare), moves it only through a capped trade, or leaves it where it is (partial flash settle, proportional LP and junior-seed moves); ramp and recenter are OEB-05. |
 | P160F-02 | Info | AGENTS.md overstated how long a lower but valid report closes rescues by about one half-life. | Fixed: about 0, 1 and 2.3 directional half-lives after a 1%, 2% and 5% low report. |
 
+## Third Nemesis skill run on #120: Low and Info findings (2026-12-16)
+
+The third run's High (N120R3-HLP-01) and Medium (N120R3-HLP-02) are fixed in
+their own pull requests. Each fix below has a check that fails without it.
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| N120R3-AMM-01, N120R3-LEND-01 | Low | On an oracle market a swap out and back in one transaction keeps the ceiling but cuts the one-way admission depth, which recovers over hours: borrow and leverage capacity and the daily limit fall for about a day per round trip. | Accepted griefing (AGENTS.md): no funds move and nothing becomes liquidatable, and a fourth change to this rule would reopen the ceiling and admission design that drew N120R2-AMM-01 and this finding. |
+| N120R3-AMM-02 | Low | The `MIN_LIQUIDITY` reset left the oracle's recognized tail and ordinary supply, so a relaunched market inherited the old market's lag for good; dust round trips before the relaunch could deepen it (24.1% of native depth after 400). | Fixed: the reset clears both values, and a pool of only the locked minimum records no ceiling, so the relaunch starts at its live tail. A test covers both, with and without dust trades. |
+| N120R3-LEND-02 | Low | Public crowding ignores isolated leverage debt, and the leverage entry sale ignores public collateral, although both unwind through the same pool. | Accepted design separation (AGENTS.md); the README now says crowding prices public debt only. |
+| N120R3-IF-01 | Low | The hollow-junior rollover in `initialize_junior` accrued interest without `BorrowInterestAccrued`, so an indexer summing the events under-reported revenue and LP interest once per rollover. | Fixed: it accrues through `accrue_market_interest_data`, as every other accrual path does. The repository hygiene check now fails any instruction that accrues interest without the event. |
+| N120R3-IF-02 | Info | The launch-resolution gate also runs for operator bundles before the first deposit, and nothing checks the feed at market creation. | Accepted (AGENTS.md); no LP capital exists then. |
+
 ## Validation
 
 The 2026-10-16 closeout passed the complete mandatory local CI sequence:
