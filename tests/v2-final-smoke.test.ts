@@ -1332,7 +1332,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       .remainingAccounts(oracleAccounts)
       .transaction();
     await connection.sendTransaction(tx, [payer]);
-    standOutflowFloors(fixture.market);
+    standOutflowBalances(fixture.market);
 
     return {
       ...fixture,
@@ -1340,13 +1340,17 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     };
   }
 
-  // The outflow breaker sets a side's floor only from a balance that stood
-  // across a slot boundary, so in a market's opening slot every exit meets a
-  // zero cap. Scenario markets start as if their seed had stood: each floor is
-  // the balance the seeding instruction recorded, as the next slot would set
-  // it. The real first-slot rule is covered by the program's unit tests and
-  // the outflow scenario.
-  function standOutflowFloors(marketAddress: PublicKey) {
+  // The outflow breaker meters gross outflow against a floor that follows the
+  // vault balances over days, and sets a side's floor only from a balance that
+  // stood across a slot boundary. Scenarios test accounting within one slot or
+  // a few, so where they need it the harness lets the breaker stand on the
+  // balances the last metered instruction recorded, as days without outflow
+  // would: each floor is that balance and every meter has refilled. Market
+  // seeding does this, so exits in the opening slot meet a cap; a scenario
+  // that exits a whole pool calls it again first, as the breaker would spread
+  // that exit over days. The real rules are covered by the program's unit
+  // tests and the outflow scenario.
+  function standOutflowBalances(marketAddress: PublicKey) {
     const account = svm.getAccount(marketAddress);
     expect(account).to.not.equal(null);
     const market = accountCoder.decode("Market", Buffer.from(account!.data)) as any;
@@ -1355,9 +1359,12 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       const [reserve, collateral, leverage] = side.observed.map((value: { toString(): string }) => BigInt(value.toString()));
       const cash = reserve + leverage;
       for (const [meter, balance] of [cash, cash + collateral].entries()) {
+        side.meters[meter].level_nad = new BN(0);
         if (balance === 0n) continue;
         side.meters[meter].floor_nad = new BN((balance * 1_000_000_000n).toString());
-        side.meters[meter].floor_init_slot = new BN((slot + 1n).toString());
+        if (side.meters[meter].floor_init_slot.isZero()) {
+          side.meters[meter].floor_init_slot = new BN((slot + 1n).toString());
+        }
       }
     }
     // Market exceeds Anchor's generic encoder buffer; use its generated layout.
@@ -2440,6 +2447,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         program: DUSK_PROGRAM_ID,
       }).transaction();
       await connection.sendTransaction(exitHlp, [payer]);
+      // The whole pool leaves next; the breaker would spread that over days.
+      standOutflowBalances(fixture.market);
       const srlp = await getAccount(connection as any, fixture.ownerSrlpAccount, undefined, TOKEN_2022_PROGRAM_ID);
       const exitSrlp = await program.methods.removeLiquidity({
         srlpAmount: new BN(srlp.amount.toString()),
@@ -3505,7 +3514,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       })
       .transaction();
     await connection.sendTransaction(addLiquidityTx, [payer]);
-    standOutflowFloors(fixture.market);
+    standOutflowBalances(fixture.market);
 
     await updateInterestRevenue(10_000, 5_000);
     const referralPartner = await configureReferralPartner(payer.publicKey, 7_500);
@@ -4967,8 +4976,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       baseYieldAccount,quoteYieldAccount,tokenProgram:TOKEN_PROGRAM_ID,token2022Program:TOKEN_2022_PROGRAM_ID,
       eventAuthority:eventAuthority(),program:DUSK_PROGRAM_ID};
     const balance = await getAccount(connection as any, f.ownerSrlpAccount, undefined, TOKEN_2022_PROGRAM_ID);
-    // The outflow breaker caps exits by a floor set from a balance that stood
-    // across a slot boundary; in the market's opening slot it has none yet.
+    // The last senior exit takes the whole pool, swapped balances included;
+    // the breaker would spread it over days.
+    standOutflowBalances(f.market);
     svm.warpToSlot(svm.getClock().slot + 1n);
     svm.expireBlockhash();
     await connection.sendTransaction(await program.methods.removeLiquidity({srlpAmount:new BN(balance.amount.toString()),
@@ -10218,6 +10228,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(wiped.quote_side.fees.ledger.deficit.gtn(0)).to.equal(true);
     expect(wiped.base_side.fees.ledger.deficit.isZero()).to.equal(true);
 
+    // The wipe left only a sliver of quote cash, and the harvest pays nearly
+    // all of it at once; the breaker would spread that over days.
+    standOutflowBalances(f.market);
     // Harvest (price-free prelude): credited interest is paid from the
     // remaining quote cash.
     svm.expireBlockhash();
