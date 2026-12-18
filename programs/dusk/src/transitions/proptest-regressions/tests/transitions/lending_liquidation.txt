@@ -1,0 +1,4 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+cc df3198abc5baea8f3fc13141d37c82a3b02c47b9c387286424427424addf3ddc # shrinks to liquidate_base = false, debt_cash = 1182963, collateral_cash = 1000000, borrow_bps = 54, interest_bps = 1229, repay_bps = 1
