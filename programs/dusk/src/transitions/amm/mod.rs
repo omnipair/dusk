@@ -332,6 +332,29 @@ impl Market {
         Ok(())
     }
 
+    /// The base mark a non-trade operation starts from, zero when the market
+    /// has none (no curve, a wiped one, or no usable report).
+    pub(crate) fn operation_start_mark_e18(&self) -> Result<u128> {
+        if !self.amm.initialized || self.curve_wiped() || self.oracle_price_unavailable() {
+            return Ok(0);
+        }
+        Ok(self
+            .current_concentrated_spot_prices_e18()?
+            .map_or(0, |spot| spot.base_e18))
+    }
+
+    /// After a non-trade operation that moved the mark has observed its end
+    /// (cached as the spot), cap the directional EMAs at the mark it started
+    /// from, as a trade does: a report bound before it and never observed
+    /// must not be hidden behind the move (Nemesis P160F-01).
+    pub(crate) fn cap_risk_at_operation_start(&mut self, start_base_e18: u128) -> Result<()> {
+        if !self.amm.initialized || self.curve_wiped() || self.oracle_price_unavailable() {
+            return Ok(());
+        }
+        let end_base_e18 = self.risk.cached_spot_base_price_e18;
+        self.risk.cap_at_trade_start(start_base_e18, end_base_e18)
+    }
+
     /// Reuse a current risk price only when repayment leaves both the executable
     /// reserves and refreshed curve geometry unchanged. Always checkpoint depth
     /// and the protected floor, including changes from accrued hLP funding.
@@ -3451,6 +3474,42 @@ impl Risk {
             admission_curve_depth_nad,
             last_snapshot_slot: current_slot,
         })
+    }
+
+    /// Caps the directional EMAs at the mark a trade started from, for the
+    /// asset whose price the trade raised (the other asset's start is above
+    /// its final mark, already observed). An oracle report, accrual or a
+    /// recenter may have moved the mark since the last observation; the
+    /// trade's own push must not hide that mark (Nemesis P160E-01). Applied
+    /// after the trade's observation integrated the interval, in place and in
+    /// its own frame, off the swap's. A zero start is no mark: earlier checks
+    /// refuse it, and capping at it would write the uninitialised sentinel.
+    #[inline(never)]
+    pub(crate) fn cap_at_trade_start(&mut self, start_base_e18: u128, final_base_e18: u128) -> Result<()> {
+        if start_base_e18 == 0 || start_base_e18 == final_base_e18 {
+            return Ok(());
+        }
+        if start_base_e18 < final_base_e18 {
+            (
+                self.directional_base_price_ema_e18,
+                self.directional_base_price_ema_remainder_nad,
+            ) = (
+                self.directional_base_price_ema_e18,
+                self.directional_base_price_ema_remainder_nad,
+            )
+                .min((start_base_e18, 0));
+        } else {
+            let start_quote_e18 = Price::invert(start_base_e18, Rounding::Down)?;
+            (
+                self.directional_quote_price_ema_e18,
+                self.directional_quote_price_ema_remainder_nad,
+            ) = (
+                self.directional_quote_price_ema_e18,
+                self.directional_quote_price_ema_remainder_nad,
+            )
+                .min((start_quote_e18, 0));
+        }
+        Ok(())
     }
 }
 

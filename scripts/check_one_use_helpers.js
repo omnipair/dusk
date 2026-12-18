@@ -459,7 +459,18 @@ const acceptedOneUseHelpers = new Map([
   ],
   // Flash session boundaries are pure accounting kernels, separately exercised
   // without token CPIs; instructions bind them to custody and atomic settlement.
-  ["programs/dusk/src/transitions/liquidity/hlp/flash.rs", new Set(["begin_hlp_flash_recovery", "settle_hlp_flash_recovery"])],
+  // The frozen-vault rescue's EMA-point claims (curve point, reserves and
+  // pro-rata) and its quote band each keep their own SBF frame off the large
+  // quote body, and are tested directly (Nemesis N120R3-HLP-01).
+  [
+    "programs/dusk/src/transitions/liquidity/hlp/flash.rs",
+    new Set([
+      "begin_hlp_flash_recovery",
+      "settle_hlp_flash_recovery",
+      "hlp_flash_claims_nad",
+      "require_frozen_hlp_rescue_price",
+    ]),
+  ],
   ["programs/dusk/src/transitions/liquidity/hlp/flash_terminal.rs", new Set(["settle_terminal_hlp_flash"])],
   // Emergency inventory preparation must remain separate from executable
   // swaps: a virtual pricing endpoint must never become an hLP/reserve plan.
@@ -668,6 +679,10 @@ acceptedOneUseHelpers.set("programs/dusk/src/math/op_gamm.rs", new Set([
   "raw_coefficients", "build_bands", "coordinate_uncached", "native_geometry_at",
   "historical_mark_nad", "native_primitive_uncached", "analytic_residual",
   "cpmm_integral", "taylor_cell", "elasticity", "native_seed", "solve_output", "taylor_quotient_integral",
+  // Inverts the bounded mark and composes the invariant from the curve's
+  // private coordinate, primitive and integral; tested against the swap
+  // engine's endpoint (Nemesis N120R3-HLP-01, C1).
+  "invariant_point_at_price_e18",
 ]));
 // Keep the rare four-limb path out of inlined Q56 arithmetic (the combined
 // SBF body exceeded LLVM branch range). Log range reduction owns its series
