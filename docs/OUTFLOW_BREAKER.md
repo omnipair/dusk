@@ -6,9 +6,12 @@ its physical result: how much of a market's custody can leave per day. A
 guardian key can pause withdrawals and switch on reduce-only at once.
 
 The breaker is the last line of defense, so it stays minimal and reads no
-input a user can move (owner rule, 2026-12-19). It reads no price, and a
-deposit never adds room. A V1 lesson: risk features that read
-user-movable state were used to exploit it.
+input a user can move to loosen it (owner rule, 2026-12-19). It reads no
+price, and a deposit never adds room. Its one user-moved input is the vault
+balances behind its floors: a floor follows a fall within hours but a rise
+only over days, so moving balances tightens the cap quickly and loosens it
+slowly. A V1 lesson: risk features that read user-movable state were used to
+exploit it.
 
 Code: `OutflowState` and its constants in `state/market.rs`, `transitions/outflow.rs`
 (meter math), the `ledger_checked!` / `outflow_metered!` wrappers in `lib.rs`,
@@ -169,25 +172,30 @@ rescues is not bounded (residuals 1 and 2).
    that pays out waits and the position may be liquidated meanwhile.
 4. Big exits drain geometrically: an LP owning 50% of a side needs about 7 days
    at 10% if nobody else moves; 90% needs about 22 days.
-5. Anyone can fill a meter by depositing and withdrawing their own tokens, in
-   one transaction and with borrowed funds if they like: the withdrawal uses
-   room and the deposit gives none back. Every other exit on that side then
-   waits for the refill, and repeating it as room refills keeps them waiting
-   for the cost of transaction fees. Accepted by the owner (2026-12-19) over
-   deposit room, which an unmetered exit turns into a lever (F1). A deposit
-   made by mistake also leaves only at the cap.
+5. Anyone can keep a meter full by depositing and withdrawing their own
+   tokens: each withdrawal uses room and the deposit gives none back. Capital
+   of about 1% of the cap is enough (cycled a hundred times it fills the
+   meter), and small cycles as it refills keep it full for as long as they
+   are repeated, for transaction fees. Every other exit on that side waits
+   meanwhile; nothing in the breaker stops it, and an operator can use it to
+   hold exits through its own cap notice (Nemesis G-01). Accepted by the
+   owner (2026-12-19) over deposit room, which an unmetered exit turns into a
+   lever (F1). A deposit made by mistake also leaves only at the cap.
 6. The share is mirrored at accrual: an instruction that does not accrue reads
    the previous share until the market's next accrual. The accrual that
    changes it first closes the elapsed refill under the old share.
 7. A repay frees no borrow room: borrow-repay loops fill the borrow half of a
    meter for a day.
-8. The lending collateral vault has no meter of its own: a bug in a
+8. Until a side's floor is set (a new market's first slot, or after the side
+   emptied), every metered outflow on it reverts, taking back a deposit made
+   in that slot included.
+9. The lending collateral vault has no meter of its own: a bug in a
    collateral path can take up to the custody cap, which also counts the
    reserve (with 1,000,000 in reserve and 100,000 of collateral, all of the
    collateral). Splitting it out made collateral exits wait more in the v1
    replay (51 vs 29 hits).
-9. For a Token-2022 transfer-fee asset, the fee charged when an instruction
-   moves it between two market vaults (a leverage decrease or close) counts
-   as an outflow, as it really leaves custody. Under the pause, or with the
-   meter exactly at its cap, such a move can revert; the position can repay
-   with outside funds instead.
+10. For a Token-2022 transfer-fee asset, the fee charged when an instruction
+    moves it between two market vaults (a leverage decrease or close) counts
+    as an outflow, as it really leaves custody. Under the pause, or with the
+    meter exactly at its cap, such a move can revert; the position can repay
+    with outside funds instead.

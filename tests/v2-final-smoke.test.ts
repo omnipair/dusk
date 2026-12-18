@@ -1332,11 +1332,43 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       .remainingAccounts(oracleAccounts)
       .transaction();
     await connection.sendTransaction(tx, [payer]);
+    standOutflowFloors(fixture.market);
 
     return {
       ...fixture,
       ...ownerAccounts,
     };
+  }
+
+  // The outflow breaker sets a side's floor only from a balance that stood
+  // across a slot boundary, so in a market's opening slot every exit meets a
+  // zero cap. Scenario markets start as if their seed had stood: each floor is
+  // the balance the seeding instruction recorded, as the next slot would set
+  // it. The real first-slot rule is covered by the program's unit tests and
+  // the outflow scenario.
+  function standOutflowFloors(marketAddress: PublicKey) {
+    const account = svm.getAccount(marketAddress);
+    expect(account).to.not.equal(null);
+    const market = accountCoder.decode("Market", Buffer.from(account!.data)) as any;
+    const slot = BigInt(market.outflow.last_slot.toString());
+    for (const side of market.outflow.sides) {
+      const [reserve, collateral, leverage] = side.observed.map((value: { toString(): string }) => BigInt(value.toString()));
+      const cash = reserve + leverage;
+      for (const [meter, balance] of [cash, cash + collateral].entries()) {
+        if (balance === 0n) continue;
+        side.meters[meter].floor_nad = new BN((balance * 1_000_000_000n).toString());
+        side.meters[meter].floor_init_slot = new BN((slot + 1n).toString());
+      }
+    }
+    // Market exceeds Anchor's generic encoder buffer; use its generated layout.
+    const body = Buffer.alloc(account!.data.length - 8);
+    const length = (accountCoder as any).accountLayouts.get("Market").layout.encode(market, body);
+    const data = Buffer.concat([
+      (accountCoder as any).accountDiscriminator("Market"),
+      body.subarray(0, length),
+    ]);
+    expect(data.length).to.equal(account!.data.length);
+    svm.setAccount(marketAddress, { ...account!, data: new Uint8Array(data) });
   }
 
   function normalizedTestOracle(lambda = 2500) {
@@ -3473,6 +3505,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       })
       .transaction();
     await connection.sendTransaction(addLiquidityTx, [payer]);
+    standOutflowFloors(fixture.market);
 
     await updateInterestRevenue(10_000, 5_000);
     const referralPartner = await configureReferralPartner(payer.publicKey, 7_500);
