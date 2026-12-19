@@ -1290,17 +1290,7 @@ impl ConcentratedHlpTransition {
         market: &Market,
         point: crate::transitions::amm::ConcentratedCurvePoint,
     ) -> Result<Self> {
-        let priced = self.final_ordinary_point_nad(market)?;
-        let inventory = crate::transitions::amm::ConcentratedCurvePoint {
-            base_reserve: priced
-                .base_reserve
-                .checked_add_signed(-self.final_base_pricing_offset_nad)
-                .ok_or(ErrorCode::BrokenInvariant)?,
-            quote_reserve: priced
-                .quote_reserve
-                .checked_add_signed(-self.final_quote_pricing_offset_nad)
-                .ok_or(ErrorCode::BrokenInvariant)?,
-        };
+        let inventory = self.final_inventory_point_nad(market)?;
         self.pricing_translated = true;
         let point = point.within_inventory(inventory)?;
         (self.final_base_pricing_offset_nad, self.final_quote_pricing_offset_nad) =
@@ -1333,6 +1323,16 @@ impl ConcentratedHlpTransition {
         &self,
         market: &Market,
     ) -> Result<crate::transitions::amm::ConcentratedCurvePoint> {
+        self.final_inventory_point_nad(market)?
+            .shifted(self.final_base_pricing_offset_nad, self.final_quote_pricing_offset_nad)
+    }
+
+    /// The ordinary inventory this plan leaves. Its point is priced from it
+    /// with the plan's own remainder only: the market's remainder was fitted
+    /// to the inventory before the plan, and the vaults' rebuild can leave
+    /// less inventory than either remainder, so neither is applied to it on
+    /// the way to the fit.
+    fn final_inventory_point_nad(&self, market: &Market) -> Result<crate::transitions::amm::ConcentratedCurvePoint> {
         use crate::transitions::amm::{CurveReservesNad, HlpCurveBasis};
         let basis = HlpCurveBasis::from_inventory(
             CurveReservesNad {
@@ -1351,14 +1351,7 @@ impl ConcentratedHlpTransition {
             market.normalize_amount(u128::from(self.final_base_hlp_live), market.quote_side.asset_decimals)?,
             market.normalize_amount(u128::from(self.final_quote_hlp_live), market.base_side.asset_decimals)?,
         )?;
-        market.frozen_adjusted_ordinary(&basis)?.shifted(
-            self.final_base_pricing_offset_nad
-                .checked_sub(market.amm.hlp_funding_base_pricing_offset_nad)
-                .ok_or(ErrorCode::MarketMathOverflow)?,
-            self.final_quote_pricing_offset_nad
-                .checked_sub(market.amm.hlp_funding_quote_pricing_offset_nad)
-                .ok_or(ErrorCode::MarketMathOverflow)?,
-        )
+        market.frozen_adjusted_inventory(&basis)
     }
 
     pub(crate) fn debt_deltas(&self) -> (i128, i128) {

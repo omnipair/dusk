@@ -689,3 +689,269 @@ fn within_inventory_never_scales_up() {
         ConcentratedCurvePoint { base_reserve: 200_000, quote_reserve: 150_000 }
     );
 }
+
+/// The slot of a dip and the write-off after it.
+const DIP_SLOT: u64 = 2;
+
+/// The pool of the 3x-dip liveness report: 5,000M a side with 30 bps fees,
+/// oracle-guided at `lambda` (0: native), compounding `compounding` of the
+/// LP fee, and 500M single-sided hLP entries on the vaults in `vaults` (1
+/// base, 2 quote, 3 both).
+fn dip_pool(lambda: u16, compounding: u16, vaults: u8) -> Market {
+    let mut m = test_market(5_000_000_000, 5_000_000_000);
+    m.config.swap_fee_bps = 30;
+    m.config.curve_depth_ema_half_life_ms = 600_000;
+    m.config.settlement_divergence_bps = 10_000;
+    m.config.amm.compounding_fee_bps = compounding;
+    if lambda > 0 {
+        let price = spot_e18(&m);
+        m.oracle.policy = OraclePolicy { lambda_bps: lambda, adjustment_cap_nad: 2 * NAD, ..OraclePolicy::default() };
+        m.oracle.runtime =
+            RuntimePricing::bind(m.oracle.policy, OracleObservation { price_e18: price, ..OracleObservation::default() });
+        m.checkpoint_oracle_risk_depth(false).unwrap();
+    }
+    m.observe_current_risk(SLOT).unwrap();
+    for (mask, target) in [(1_u8, MarketAsset::Base), (2, MarketAsset::Quote)] {
+        if vaults & mask != 0 {
+            m.deposit_single_sided(target, 500_000_000, 1).unwrap();
+            m.finalize_amm_transition_and_observe_risk(SLOT).unwrap();
+        }
+    }
+    m
+}
+
+/// A spot swap at `DIP_SLOT`; `None`, with `m` unchanged, if it is refused.
+fn dip_swap(m: &mut Market, asset_in: MarketAsset, amount: u64) -> Option<u64> {
+    let mut trial = m.clone();
+    let mut prepared = SwapRequest {
+        current_slot: DIP_SLOT,
+        current_unix_timestamp: 0,
+        asset_in,
+        reserve_credit: amount,
+        protocol_fee_bps: 0,
+    }
+    .prepare(&mut trial)
+    .ok()?;
+    let out = prepared.quote.amount_out;
+    prepared.finalize_state(&mut trial, DIP_SLOT, 0, ProtocolAuctionSplit::default()).ok()?;
+    *m = trial;
+    Some(out)
+}
+
+#[derive(Clone, Copy, Debug)]
+enum DipRoute {
+    /// `settle_with_amm`: the collateral is sold through the curve and the
+    /// shortfall written off in the same swap.
+    Amm,
+    /// The EMA inventory settlement.
+    Emergency,
+    /// An external flash full close with a shortfall; the vaults rebuild at
+    /// the next swap.
+    External,
+}
+
+/// Write off a whole leverage position at `DIP_SLOT`. Returns the spot the
+/// route keeps (the sale's own endpoint, or the spot before it), or `None`
+/// when the route's quote refuses before anything changes, as for a sale
+/// the debt side's cash cannot pay.
+fn dip_write_off(
+    m: &mut Market,
+    position: &mut LeveragePosition,
+    debt_asset: MarketAsset,
+    route: DipRoute,
+) -> Result<Option<u128>> {
+    let before = spot_e18(m);
+    let collateral = position.collateral_amount;
+    match route {
+        DipRoute::Amm => {
+            let allocation =
+                m.liquidation_debt_allocation(&LiquidationPositionRef::Leverage(position), debt_asset, position.debt_shares)?;
+            let Ok(mut swap) = SwapRequest {
+                current_slot: DIP_SLOT,
+                current_unix_timestamp: 0,
+                asset_in: debt_asset.opposite(),
+                reserve_credit: collateral,
+                protocol_fee_bps: 0,
+            }
+            .prepare_with_cash_policy(m, SwapCashPolicy::LiquidationQuote) else {
+                return Ok(None);
+            };
+            let trade_end = swap.quote.reserve_end_price_e18;
+            let policy = SwapCashPolicy::SettleLiquidation {
+                debt_asset,
+                isolated: true,
+                full: true,
+                shares: allocation.shares,
+                principal_removed: allocation.principal,
+                debt_reduced: allocation.debt,
+                repayment: swap.quote.amount_out.min(allocation.debt),
+                junior_loss_cap: None,
+            };
+            if swap.bind_liquidation(m, policy).is_err() {
+                return Ok(None);
+            }
+            let credit =
+                LeverageSwapFeeCredit::from_total_actual_credit(&swap.leverage_quote(), swap.quote.fee.claimable_fee_debit)?;
+            let state = swap.apply(m, policy, credit, DIP_SLOT, 0, ProtocolAuctionSplit::default(), None)?;
+            assert!(state.lifecycle.socialized_principal_loss > 0, "the fixture needs a write-off");
+            Ok(Some(trade_end))
+        }
+        DipRoute::Emergency => {
+            let Ok(mut prepared) = m.prepare_emergency_liquidation(
+                &LiquidationPositionRef::Leverage(position),
+                debt_asset,
+                collateral,
+                true,
+                fee(),
+                fee(),
+                fee(),
+                0,
+                DIP_SLOT,
+                0,
+            ) else {
+                return Ok(None);
+            };
+            assert!(prepared.quote.loss.principal_written_off > 0, "the fixture needs a write-off");
+            m.apply_emergency_liquidation(
+                &mut LiquidationPositionMut::Leverage(position),
+                debt_asset,
+                &mut prepared,
+                DIP_SLOT,
+                0,
+                ProtocolAuctionSplit::default(),
+            )?;
+            Ok(Some(before))
+        }
+        DipRoute::External => {
+            let Ok(q) =
+                m.quote_flash_liquidation(&LiquidationPositionRef::Leverage(position), debt_asset, 0, true, fee(), fee(), fee())
+            else {
+                return Ok(None);
+            };
+            let allocation =
+                m.liquidation_debt_allocation(&LiquidationPositionRef::Leverage(position), debt_asset, q.debt_shares_to_burn)?;
+            let (loss, _) = m.settle_flash_recovery(
+                &mut LiquidationPositionMut::Leverage(position),
+                debt_asset,
+                allocation,
+                q.collateral_debit,
+                q.repayment,
+                true,
+                DIP_SLOT,
+            )?;
+            assert!(loss.principal_written_off > 0, "the fixture needs a write-off");
+            Ok(Some(before))
+        }
+    }
+}
+
+/// A write-off at a deep dip with hLP vaults settles on every route, keeps
+/// spot, and leaves the pool tradable and exitable. The write-off fits its
+/// unpriced remainder to the inventory before the vaults' rebuild, and the
+/// rebuild then moves inventory between the vaults and the ordinary LPs. The
+/// rebuild's plan priced its point through its own inventory plus that old
+/// remainder, which can be negative although the plan's point is not: a
+/// 900M/500M close at a 3x dip on the lambda-0.5 pool with both vaults
+/// reverted with `BrokenInvariant` (base inventory 20.70e21 nad, remainder
+/// -28.55e21), and so did the emergency settlement there, both routes at 4x
+/// on the native pool with the vault opposite the debt, at 2x and 3x with a
+/// 777.8M debt, and with fee compounding. Fitting the plan's point went
+/// through its own unfitted remainder the same way, so once such a write-off
+/// settled, the first swap the other way could revert (lambda 0.5, both
+/// vaults, compounding, emergency). Both now read the plan's inventory
+/// directly. A refused dip or quote skips a case; the witnesses must run.
+#[test]
+fn a_write_off_at_a_deep_dip_with_hlp_vaults_stays_live() {
+    let mut settled = Vec::new();
+    let mut failures = Vec::new();
+    for lambda in [0_u16, 5_000, 9_999] {
+        for compounding in [0_u16, 5_000] {
+            for vaults in [1_u8, 2, 3] {
+                for debt_asset in [MarketAsset::Quote, MarketAsset::Base] {
+                    for (debt, collateral) in [(900_000_000_u64, 500_000_000_u64), (777_777_777, 700_000_001)] {
+                        // The native curve reaches the case only at 4x.
+                        for dip in if lambda == 0 { &[2_u64, 3, 4][..] } else { &[2, 3][..] } {
+                            let dip = *dip;
+                            let mut dipped = dip_pool(lambda, compounding, vaults);
+                            let position = seeded_position(&mut dipped, debt_asset, debt, collateral);
+                            // The guided curve refuses some of these dips.
+                            if dip_swap(&mut dipped, debt_asset.opposite(), dip * 5_000_000_000).is_none() {
+                                continue;
+                            }
+                            for route in [DipRoute::Amm, DipRoute::Emergency, DipRoute::External] {
+                                let label = format!(
+                                    "lambda {lambda} compounding {compounding} vaults {vaults} {debt_asset:?}-debt {debt} {dip}x {route:?}"
+                                );
+                                let mut m = dipped.clone();
+                                let mut position = position.clone();
+                                let kept = match dip_write_off(&mut m, &mut position, debt_asset, route) {
+                                    Ok(Some(kept)) => kept,
+                                    Ok(None) => continue,
+                                    Err(e) => {
+                                        failures.push(format!("{label}: {e:?}"));
+                                        continue;
+                                    }
+                                };
+                                assert!(same_spot(kept, spot_e18(&m)), "{label}: kept {kept}, spot {}", spot_e18(&m));
+                                assert!(
+                                    m.amm.hlp_funding_base_pricing_offset_nad <= 0 && m.amm.hlp_funding_quote_pricing_offset_nad <= 0,
+                                    "{label}: a positive remainder"
+                                );
+                                let (point, inventory) = (m.ordinary_curve_point_nad().unwrap(), m.ordinary_inventory_point_nad().unwrap());
+                                assert!(
+                                    point.base_reserve <= inventory.base_reserve && point.quote_reserve <= inventory.quote_reserve,
+                                    "{label}: {point:?} beyond {inventory:?}"
+                                );
+                                m.assert_market_invariants().unwrap_or_else(|e| panic!("{label}: {e:?}"));
+                                // Swaps both ways (a hundredth of the priced
+                                // input coordinate; an external write-off's
+                                // first swap rebuilds the vaults), an LP exit
+                                // and each vault's exit.
+                                let (priced_base, priced_quote) = priced(&m);
+                                for (asset_in, coordinate) in [(MarketAsset::Base, priced_base), (MarketAsset::Quote, priced_quote)] {
+                                    let mut t = m.clone();
+                                    let amount = u64::try_from(coordinate / 100).unwrap().max(1);
+                                    if dip_swap(&mut t, asset_in, amount).is_none() {
+                                        failures.push(format!("{label}: {asset_in:?} in"));
+                                    }
+                                }
+                                let ordinary = m.base_side.shares.srlp_supply
+                                    - crate::constants::MIN_LIQUIDITY
+                                    - m.base_hlp_vault.srlp_shares
+                                    - m.quote_hlp_vault.srlp_shares;
+                                let mut t = m.clone();
+                                t.remove_liquidity(ordinary / 2).unwrap_or_else(|e| panic!("{label}: LP exit {e:?}"));
+                                t.finalize_amm_transition_and_observe_risk(DIP_SLOT).unwrap_or_else(|e| panic!("{label}: LP exit {e:?}"));
+                                for (target, supply) in [(MarketAsset::Base, m.base_hlp_vault.hlp_supply), (MarketAsset::Quote, m.quote_hlp_vault.hlp_supply)] {
+                                    if supply > 0 {
+                                        let mut t = m.clone();
+                                        t.withdraw_single_sided(target, supply / 2).unwrap_or_else(|e| panic!("{label}: {target:?} hLP exit {e:?}"));
+                                        t.finalize_amm_transition_and_observe_risk(DIP_SLOT)
+                                            .unwrap_or_else(|e| panic!("{label}: {target:?} hLP exit {e:?}"));
+                                    }
+                                }
+                                settled.push(label);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    // The cases that reverted run here; a refused dip must not skip them.
+    for witness in [
+        "lambda 5000 compounding 0 vaults 3 Quote-debt 900000000 3x Amm",
+        "lambda 5000 compounding 0 vaults 3 Base-debt 900000000 3x Amm",
+        "lambda 5000 compounding 0 vaults 3 Quote-debt 900000000 3x Emergency",
+        "lambda 5000 compounding 5000 vaults 3 Quote-debt 900000000 3x Amm",
+        "lambda 5000 compounding 5000 vaults 3 Quote-debt 900000000 3x Emergency",
+        "lambda 5000 compounding 5000 vaults 3 Base-debt 900000000 3x Emergency",
+        "lambda 0 compounding 0 vaults 1 Quote-debt 900000000 4x Amm",
+        "lambda 0 compounding 0 vaults 2 Base-debt 900000000 4x Emergency",
+        "lambda 9999 compounding 0 vaults 3 Quote-debt 777777777 3x Emergency",
+    ] {
+        assert!(settled.iter().any(|label| label == witness), "{witness} did not run");
+    }
+}
+
