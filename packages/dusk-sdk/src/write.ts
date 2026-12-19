@@ -1577,7 +1577,9 @@ export class DuskWrite {
 
   /** After a complete leverage repayment, return the collateral the outflow breaker's room allows
    * (`outflowPayoutRoom`). The rest stays in the open position; the withdrawal that empties it closes
-   * the position. Set `minCollateralOut` to what the room covers, or a partial payout reverts. */
+   * the position. Set `minCollateralOut` to what the room covers, or a partial payout reverts. The
+   * preview applies the futarchy authority's current share, the program the market's own until its
+   * next interest accrual, so right after a share change the room can differ; allow for it. */
   async withdrawRepaidLeverageInstruction(params: WithdrawRepaidLeverageParams): Promise<TransactionInstruction> {
     const market = address(params.market);
     const collateralMint = address(params.collateralMint);

@@ -194,9 +194,15 @@ export function claimableInterest(input: {
 /** Interest a harvest pays now: claimable interest limited by the asset's
  * reserve cash and, when `outflowRoom` is given (`outflowPayoutRoom` of a
  * `previewOutflow`), by the outflow breaker's room left after the holder's
- * owed swap fees, which a harvest pays first. Without `outflowRoom` the
- * breaker is not counted and the result can exceed what a harvest pays.
- * Unpaid interest stays claimable and is not lost. */
+ * owed swap fees, which a harvest pays first. `swapFeeOwed` must be all
+ * the swap fees the harvest will pay the holder: the stored
+ * `accruedSwapFeeAmount` plus what the holder earned since its checkpoint,
+ * including unallocated fees the harvest first carries into the index. The
+ * stored amount alone can be short, which overstates the interest; a larger
+ * value only understates it. Without `outflowRoom` the breaker is not
+ * counted and the result can exceed what a harvest pays. A share raised by
+ * the futarchy authority applies to a market from its next accrual, which a
+ * harvest runs first. Unpaid interest stays claimable and is not lost. */
 export function harvestableInterest(input: {
   claimable: bigint;
   market: Pick<Market, "baseSide" | "quoteSide">;
