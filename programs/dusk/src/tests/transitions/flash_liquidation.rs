@@ -716,6 +716,12 @@ fn external_write_off_gap_earns_no_bonus_and_quotes_from_the_published_point() {
         let q = market.quote_flash_liquidation(&LiquidationPositionRef::Leverage(&position), asset, 0, true,
             fee, fee, fee).unwrap();
         let allocation = market.liquidation_debt_allocation(&LiquidationPositionRef::Leverage(&position), asset, position.debt_shares).unwrap();
+        // The share move above left the cache stale; the spot the write-off
+        // must keep is the one a zero-loss checkpoint reads at this point.
+        let mut rebuilt = market.clone();
+        let point = rebuilt.pricing_point_before_loss().unwrap();
+        rebuilt.finalize_amm_socialized_loss_and_observe_risk(1, point).unwrap();
+        let spot_before = rebuilt.current_concentrated_spot_price_e18().unwrap().unwrap();
         let (loss, _) = market.settle_flash_recovery(&mut LiquidationPositionMut::Leverage(&mut position), asset, allocation, q.collateral_debit, q.repayment, true, 1).unwrap();
         assert!(loss.principal_written_off > 0);
         // The vault borrowing the written-off asset lost srLP claim, not debt.
@@ -723,15 +729,20 @@ fn external_write_off_gap_earns_no_bonus_and_quotes_from_the_published_point() {
         assert!(vault.write_off_recovery_exempt > 0, "{asset:?}");
         let gap_after = crate::transitions::liquidity::hlp_recovery_gaps(&market).unwrap()[target.code() as usize];
         assert_eq!(vault.write_off_recovery_exempt, gap_after - gap_before);
-        // Until a rebuild, quotes start from the published point.
+        // The write-off kept the price (losses never move the price). Until a
+        // rebuild, quotes start from that published point, whether or not the
+        // pending exemption anchors them: the loss left an unpriced remainder,
+        // and the pricing offsets anchor the quote on their own.
         let published = market.current_concentrated_spot_price_e18().unwrap();
+        let spot_after = published.unwrap();
+        assert!(spot_after.abs_diff(spot_before) <= spot_before / 1_000_000_000, "{asset:?}: {spot_before} -> {spot_after}");
         let quote = market.quote_leverage_swap(MarketAsset::Base, 1_000, 1).unwrap();
         let mut book = market.clone();
         book.base_hlp_vault.write_off_recovery_exempt = 0;
         book.quote_hlp_vault.write_off_recovery_exempt = 0;
         let unanchored = book.quote_leverage_swap(MarketAsset::Base, 1_000, 1).unwrap();
         assert_eq!(Some(quote.start_price_e18), published, "{asset:?}");
-        assert_ne!(Some(unanchored.start_price_e18), published, "{asset:?}");
+        assert_eq!(Some(unanchored.start_price_e18), published, "{asset:?}");
     }
 }
 
@@ -1105,4 +1116,41 @@ fn an_amm_settled_write_off_records_the_tail_after_the_hlp_rebuild() {
             );
         }
     }
+}
+
+/// `seeded_position` books its share rounding as the Borrow kernel does. Once
+/// interest has moved the index, an amount lent can owe one atom more; without
+/// that atom in the live reserve the fixture starts off the virtual-reserve
+/// invariant and every write-off from it reverts, which read as an emergency
+/// liveness bug.
+#[test]
+fn a_position_seeded_at_an_accrued_index_keeps_the_virtual_reserve() {
+    let (asset, fee) = (MarketAsset::Quote, LeverageCollateralFee::default());
+    let mut market = test_market(5_000_000_000, 5_000_000_000);
+    // Seeded at index 1.0, this debt carries the index up through accrual.
+    seeded_position(&mut market, asset, 100_000_000, 200_000_000);
+    let slot = 90 * 24 * 3_600_000 / crate::constants::TARGET_MS_PER_SLOT;
+    market.accrue_interest_to_slot(slot).unwrap();
+    market.refresh_risk_at_slot(slot).unwrap();
+    assert!(market.debt.quote_borrow_index_nad > NAD as u128);
+    // The first amount from 1,020,000,000 whose shares owe one atom more.
+    let (amount, mut market, mut position) = (1_020_000_000..1_020_001_000)
+        .find_map(|amount| {
+            let mut seeded = market.clone();
+            let before = seeded.debt.isolated_debt(asset).unwrap();
+            let position = seeded_position(&mut seeded, asset, amount, 1_000_000_000);
+            (seeded.debt.isolated_debt(asset).unwrap() - before == u128::from(amount) + 1).then_some((amount, seeded, position))
+        })
+        .unwrap();
+    // The next instruction recognizes the atom as interest when it accrues.
+    market.accrue_interest_to_slot(slot).unwrap();
+    market.assert_market_invariants().unwrap();
+    let mut prepared = market
+        .prepare_emergency_liquidation(&LiquidationPositionRef::Leverage(&position), asset, 1_000_000_000, true, fee, fee, fee, 0, slot, 0)
+        .unwrap();
+    market
+        .apply_emergency_liquidation(&mut LiquidationPositionMut::Leverage(&mut position), asset, &mut prepared, slot, 0, ProtocolAuctionSplit::default())
+        .unwrap();
+    assert_eq!(position.debt_shares, 0, "amount {amount}");
+    market.assert_market_invariants().unwrap();
 }

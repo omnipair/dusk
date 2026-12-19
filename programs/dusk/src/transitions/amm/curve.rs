@@ -1349,16 +1349,16 @@ impl ConcentratedCurvePoint {
         })
     }
 
-    /// The largest point on this point's price ray that the inventory can
-    /// back on both axes, scaled down or up. Every curve shape is homogeneous
-    /// in its reserves at a fixed center, so scaling keeps the spot price and
-    /// changes only depth; scaling up re-prices an unpriced remainder once
-    /// both axes hold one. The scaled coordinate rounds down, never above the
-    /// inventory.
+    /// This point if the inventory backs it on both axes, else the point on
+    /// its price ray where the inventory runs out. Every curve shape is
+    /// homogeneous in its reserves at a fixed center, so scaling keeps the
+    /// spot price and changes only depth. It never scales up: inventory
+    /// beyond the point stays an unpriced remainder, since re-pricing it adds
+    /// depth wherever a caller left the curve, and a round trip around that
+    /// collects it (Nemesis N120R3-HLP-02). The scaled coordinate rounds down,
+    /// never above the inventory.
     pub(crate) fn within_inventory(self, inventory: Self) -> Result<Self> {
-        if self.base_reserve == inventory.base_reserve && self.quote_reserve <= inventory.quote_reserve
-            || self.quote_reserve == inventory.quote_reserve && self.base_reserve <= inventory.base_reserve
-        {
+        if self.base_reserve <= inventory.base_reserve && self.quote_reserve <= inventory.quote_reserve {
             return Ok(self);
         }
         require!(

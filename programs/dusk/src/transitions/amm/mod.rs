@@ -298,14 +298,14 @@ impl Market {
     /// Socialized-loss checkpoint for concentrated curve state. Accrued unpaid interest has already
     /// been removed from curve reserves, so only actual executable-liquidity
     /// loss consumes protected profit.
-    /// `before` is the ordinary inventory before the loss; the unpriced
-    /// funding remainder shrinks in proportion to it.
+    /// `before` is the priced point before the loss; the curve keeps it,
+    /// shrunk to the inventory left (`keep_pricing_point_after_loss`).
     pub(crate) fn checkpoint_amm_socialized_loss_raw(
         &mut self,
         current_slot: u64,
-        before: ConcentratedCurvePoint,
+        before: PricingPoint,
     ) -> Result<(SpotPrices, u128)> {
-        self.rescale_unpriced_funding_inventory(before)?;
+        self.keep_pricing_point_after_loss(before)?;
         self.refresh_concentrated_curve_cache(current_slot, true)
     }
 
@@ -316,7 +316,7 @@ impl Market {
     pub(crate) fn finalize_amm_socialized_loss_and_observe_risk(
         &mut self,
         current_slot: u64,
-        before: ConcentratedCurvePoint,
+        before: PricingPoint,
     ) -> Result<()> {
         if self.base_side.shares.srlp_supply == MIN_LIQUIDITY {
             return self.finalize_amm_transition_and_observe_risk(current_slot);
@@ -330,6 +330,29 @@ impl Market {
         self.observe_risk_from_concentrated_curve(spot, curve_depth_nad, current_slot)?;
         self.risk_revision = self.curve_revision;
         Ok(())
+    }
+
+    /// The base mark a non-trade operation starts from, zero when the market
+    /// has none (no curve, a wiped one, or no usable report).
+    pub(crate) fn operation_start_mark_e18(&self) -> Result<u128> {
+        if !self.amm.initialized || self.curve_wiped() || self.oracle_price_unavailable() {
+            return Ok(0);
+        }
+        Ok(self
+            .current_concentrated_spot_prices_e18()?
+            .map_or(0, |spot| spot.base_e18))
+    }
+
+    /// After a non-trade operation that moved the mark has observed its end
+    /// (cached as the spot), cap the directional EMAs at the mark it started
+    /// from, as a trade does: a report bound before it and never observed
+    /// must not be hidden behind the move (Nemesis P160F-01).
+    pub(crate) fn cap_risk_at_operation_start(&mut self, start_base_e18: u128) -> Result<()> {
+        if !self.amm.initialized || self.curve_wiped() || self.oracle_price_unavailable() {
+            return Ok(());
+        }
+        let end_base_e18 = self.risk.cached_spot_base_price_e18;
+        self.risk.cap_at_trade_start(start_base_e18, end_base_e18)
     }
 
     /// Reuse a current risk price only when repayment leaves both the executable
@@ -447,6 +470,10 @@ impl Market {
             self.amm.retention_target_stale = false;
             self.amm.deferred_controller_target.clear();
             self.risk = Default::default();
+            // The oracle ceiling belongs to the LPs who left; a relaunch starts
+            // at its own live tail (Nemesis N120R3-AMM-02).
+            self.oracle.recognized_tail_liquidity = 0;
+            self.oracle.recognized_ordinary_supply = 0;
             self.advance_curve_revision()?;
             self.risk_revision = self.curve_revision;
             self.last_update_slot = current_slot;
@@ -1720,35 +1747,6 @@ impl Market {
         Ok(())
     }
 
-    /// A loss takes inventory from the priced point and the unpriced funding
-    /// remainder alike: scale each axis's remainder by that axis's inventory
-    /// after the loss over `before`, as srLP flows do, so spot moves by the
-    /// loss's share of inventory rather than of the priced coordinate.
-    pub(crate) fn rescale_unpriced_funding_inventory(&mut self, before: ConcentratedCurvePoint) -> Result<()> {
-        if self.amm.hlp_funding_base_pricing_offset_nad == 0 && self.amm.hlp_funding_quote_pricing_offset_nad == 0 {
-            return Ok(());
-        }
-        let after = self.ordinary_inventory_point_nad()?;
-        let scale = |offset: i128, after: u128, before: u128| -> Result<i128> {
-            if offset == 0 || before == 0 || after >= before {
-                return Ok(offset);
-            }
-            let magnitude = mul_div_u128(offset.unsigned_abs(), after, before)?;
-            Ok(-i128::try_from(magnitude).map_err(|_| ErrorCode::MarketMathOverflow)?)
-        };
-        self.amm.hlp_funding_base_pricing_offset_nad = scale(
-            self.amm.hlp_funding_base_pricing_offset_nad,
-            after.base_reserve,
-            before.base_reserve,
-        )?;
-        self.amm.hlp_funding_quote_pricing_offset_nad = scale(
-            self.amm.hlp_funding_quote_pricing_offset_nad,
-            after.quote_reserve,
-            before.quote_reserve,
-        )?;
-        Ok(())
-    }
-
     /// A loss that leaves less inventory on an axis than its unpriced
     /// remainder would make that priced coordinate zero or negative, and the
     /// curve could not be rebuilt. Only then is the remainder cut to half the
@@ -1774,25 +1772,28 @@ impl Market {
         Ok(())
     }
 
-    // Called after terminal ownership and loss accounting. Exclude only the
-    // funding payout; collateral recovery and principal losses remain real
-    // changes to inventory. The translation creates no redeemable claim.
-    #[inline(never)]
-    pub(crate) fn exclude_hlp_funding_payment_from_pricing(&mut self, asset: MarketAsset, paid: u64) -> Result<()> {
-        // A wiped market has no pricing point to keep.
-        if paid == 0 || self.curve_wiped() {
+    /// The priced point a write-off, close or rescue keeps: the ordinary
+    /// priced point before it (none on a wiped market).
+    pub(crate) fn pricing_point_before_loss(&self) -> Result<PricingPoint> {
+        if self.curve_wiped() {
+            return Ok(PricingPoint(ConcentratedCurvePoint::default()));
+        }
+        self.ordinary_curve_point_nad().map(PricingPoint)
+    }
+
+    /// No write-off, close or rescue moves the executable price or adds
+    /// depth: after its reserve and loss accounting the priced point is
+    /// `before`, scaled down its price ray only as far as the inventory left
+    /// requires. Recovered collateral, written-off debt, paid funding and
+    /// principal losses change what LPs own, not the price; inventory the
+    /// point no longer covers stays an unpriced remainder. A loss that moved
+    /// the price could be traded around in the same transaction (Omnipair v1;
+    /// Nemesis N120R3-HLP-02).
+    pub(crate) fn keep_pricing_point_after_loss(&mut self, before: PricingPoint) -> Result<()> {
+        if self.curve_wiped() {
             return Ok(());
         }
-        let mut reserves = self.curve_reserves_nad()?;
-        let paid = self.normalize_amount(u128::from(paid), self.side(asset).asset_decimals)?;
-        let reserve = if asset == MarketAsset::Base {
-            &mut reserves.base
-        } else {
-            &mut reserves.quote
-        };
-        *reserve = reserve.checked_add(paid).ok_or(ErrorCode::ReserveOverflow)?;
-        let point = self.frozen_adjusted_ordinary(&self.hlp_curve_basis_from_reserves_nad(reserves)?)?;
-        self.preserve_hlp_pricing_point(point)
+        self.preserve_hlp_pricing_point(before.0)
     }
 
     pub(crate) fn current_concentrated_curve_geometry(&self) -> Result<Option<ConcentratedCurveGeometry>> {
@@ -3452,6 +3453,42 @@ impl Risk {
             last_snapshot_slot: current_slot,
         })
     }
+
+    /// Caps the directional EMAs at the mark a trade started from, for the
+    /// asset whose price the trade raised (the other asset's start is above
+    /// its final mark, already observed). An oracle report, accrual or a
+    /// recenter may have moved the mark since the last observation; the
+    /// trade's own push must not hide that mark (Nemesis P160E-01). Applied
+    /// after the trade's observation integrated the interval, in place and in
+    /// its own frame, off the swap's. A zero start is no mark: earlier checks
+    /// refuse it, and capping at it would write the uninitialised sentinel.
+    #[inline(never)]
+    pub(crate) fn cap_at_trade_start(&mut self, start_base_e18: u128, final_base_e18: u128) -> Result<()> {
+        if start_base_e18 == 0 || start_base_e18 == final_base_e18 {
+            return Ok(());
+        }
+        if start_base_e18 < final_base_e18 {
+            (
+                self.directional_base_price_ema_e18,
+                self.directional_base_price_ema_remainder_nad,
+            ) = (
+                self.directional_base_price_ema_e18,
+                self.directional_base_price_ema_remainder_nad,
+            )
+                .min((start_base_e18, 0));
+        } else {
+            let start_quote_e18 = Price::invert(start_base_e18, Rounding::Down)?;
+            (
+                self.directional_quote_price_ema_e18,
+                self.directional_quote_price_ema_remainder_nad,
+            ) = (
+                self.directional_quote_price_ema_e18,
+                self.directional_quote_price_ema_remainder_nad,
+            )
+                .min((start_quote_e18, 0));
+        }
+        Ok(())
+    }
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
@@ -3464,6 +3501,15 @@ pub struct RetentionTarget {
 
 #[cfg(feature = "benchmark")]
 pub(crate) use swap::LendingSwapSettlement;
+
+/// The priced point a write-off, close or rescue keeps. Only
+/// `Market::pricing_point_before_loss` and a liquidation trade's own endpoint
+/// (in `PreparedSwap::finalize_state`) make one, so an inventory point cannot
+/// be kept by mistake: keeping the inventory would re-price the whole unpriced
+/// remainder at the current point and move the price as Omnipair v1 did
+/// (Nemesis LKP-04).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PricingPoint(ConcentratedCurvePoint);
 
 #[cfg(test)]
 include!("../../tests/support/amm.rs");

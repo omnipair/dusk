@@ -254,8 +254,16 @@ Regressions cover exact payment-only point/cache/price equality on both tails,
 both vaults settling once with unchanged full NAV, partial and full hLP exits,
 ordinary LP mint/burn with active and closed vaults, and repeated fee-free
 round trips. Idle update observations equal the first swap's starting price.
-Native and flash terminal closes share the same funding-only pricing
-adjustment; collateral recovery and principal losses still change inventory.
+Native and flash terminal closes keep the priced point they found, shrunk
+only as far as the inventory left requires (losses never move the price,
+2026-12-16). The paid funding, recovered collateral and principal losses change
+inventory, not the price. An earlier rule re-added the paid funding to the
+pricing point at the close: spot jumped about 17% wherever the keeper left the
+curve, and a push inside the flash close, reversed after, took up to 14% of the
+vault (Nemesis N120R3-HLP-02). The offsets
+`hlp_funding_*_pricing_offset_nad` therefore hold any unpriced remainder, from
+funding payments and from kept losses alike; they keep their names so the
+account layout does not change.
 
 ## Validation and compute cost
 

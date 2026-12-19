@@ -1624,3 +1624,56 @@ fn an_unplaceable_recenter_bucket_never_freezes_the_market() {
         hlp_deposit(&mut market.clone(), MarketAsset::Quote, 10_000 * NAD, s).unwrap();
     }
 }
+
+/// Nemesis N120R3-AMM-02: a relaunched oracle market starts at its own live
+/// tail. The reset clears the old LPs' ceiling, and a pool of only the locked
+/// minimum records none, so dust round trips before the relaunch cannot carry
+/// a lagged ceiling into it. Before the fix the relaunch kept 97.45% (no dust
+/// trades) and 24.1% (400 compounding dust round trips) of native depth.
+#[test]
+fn relaunched_oracle_market_starts_at_its_live_tail() {
+    for pump_dust in [false, true] {
+        let mut market = market_with_liquidity(AmmConfig::default());
+        market.config.swap_fee_bps = 100;
+        market.config.amm.compounding_fee_bps = 10_000;
+        market.prepare_amm_for_swap(1).unwrap();
+        bind_test_oracle(&mut market, 5_000, PRICE_SCALE);
+        // Ordinary fee compounding: the documented, accepted lag.
+        for _ in 0..10 {
+            let out = oracle_test_trade(&mut market, MarketAsset::Base, 300_000 * NAD).unwrap();
+            oracle_test_trade(&mut market, MarketAsset::Quote, out).unwrap();
+        }
+        let tail = market.amm.concentrated_curve_cache.tail_liquidity;
+        assert!(market.oracle.recognized_tail_liquidity < tail, "the old market carries a lag");
+        // Every LP leaves: the reset path.
+        let supply = market.base_side.shares.srlp_supply;
+        market.remove_liquidity(supply - MIN_LIQUIDITY).unwrap();
+        market.finalize_amm_transition_and_observe_risk(3).unwrap();
+        assert!(!market.amm.initialized);
+        assert_eq!(market.oracle.recognized_ordinary_supply, 0);
+        assert_eq!(market.oracle.recognized_tail_liquidity, 0);
+        if pump_dust {
+            // A swap re-initializes the AMM on the dust; compounding swaps
+            // then grow the dust tail without new shares.
+            let dust_quote = market.curve_reserve(MarketAsset::Quote).unwrap();
+            for _ in 0..400 {
+                let out = oracle_test_trade(&mut market, MarketAsset::Quote, dust_quote).unwrap();
+                oracle_test_trade(&mut market, MarketAsset::Base, out).unwrap();
+            }
+            assert_eq!(market.oracle.recognized_ordinary_supply, 0, "dust records no ceiling");
+        }
+        let base_dust = market.curve_reserve(MarketAsset::Base).unwrap();
+        let quote_dust = market.curve_reserve(MarketAsset::Quote).unwrap();
+        market
+            .add_liquidity(base_dust * 1_000_000_000, quote_dust * 1_000_000_000)
+            .unwrap();
+        market.finalize_amm_transition_and_observe_risk(4).unwrap();
+        let cache = market.amm.concentrated_curve_cache;
+        let native = cache.tail_liquidity + cache.concentrated_liquidity;
+        assert_eq!(
+            market.recognized_oracle_depth(native).unwrap(),
+            native,
+            "pump_dust={pump_dust}: the relaunch did not start at its live tail"
+        );
+    }
+}
