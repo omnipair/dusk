@@ -645,12 +645,12 @@ fn terminal_flash_closes_principal_loss_and_unpaid_interest_without_external_cov
                 if principal_loss {
                     // Model an existing pooled principal writeoff, which has
                     // already reduced both asset claims without returning cash.
-                    let inventory = m.ordinary_inventory_point_nad().unwrap();
+                    let pricing = m.pricing_point_before_loss().unwrap();
                     for asset in [MarketAsset::Base, MarketAsset::Quote] {
                         m.side_mut(asset).reserves.cash_reserve -= 800_000_000_000;
                         m.side_mut(asset).reserves.live_reserve -= 800_000_000_000;
                     }
-                    m.rebase_concentrated_curve_after_terminal_hlp_loss(inventory).unwrap();
+                    m.rebase_concentrated_curve_after_terminal_hlp_loss(pricing).unwrap();
                 }
                 let fee = LeverageCollateralFee::default();
                 let q = m.quote_hlp_flash_recovery(target, fee, fee).unwrap();
@@ -716,16 +716,18 @@ fn partial_flash_payment_covers_the_released_collateral() {
     assert!(checked > 0);
 }
 
+/// Both terminal closes keep the priced point from before the close, scaled
+/// down its price ray only as far as the inventory left requires. Paid
+/// funding, recovered collateral and written-off debt change what LPs own, not
+/// the price (losses never move the price; Nemesis N120R3-HLP-02, S2).
 #[test]
-fn terminal_paths_exclude_paid_funding_from_pricing() {
+fn terminal_paths_keep_the_pre_close_point() {
     for flash in [false, true] {
         for amplification in [1, 4, 10] {
             for target in [MarketAsset::Base, MarketAsset::Quote] {
                 let mut market = market_for_flash(amplification, target, 15_000);
-                let offsets_before = (
-                    market.amm.hlp_funding_base_pricing_offset_nad,
-                    market.amm.hlp_funding_quote_pricing_offset_nad,
-                );
+                let before = market.ordinary_curve_point_nad().unwrap();
+                let spot = base_spot(&market);
                 let interest_paid = if flash {
                     let fee = LeverageCollateralFee::default();
                     let quote = market.quote_hlp_flash_recovery(target, fee, fee).unwrap();
@@ -748,38 +750,12 @@ fn terminal_paths_exclude_paid_funding_from_pricing() {
                 };
                 assert!(interest_paid > 0);
                 let point = market.ordinary_curve_point_nad().unwrap();
-                // Preserve every other terminal cash flow and ownership change.
-                // Only the paid funding bill is excluded from trading principal.
-                let mut without_payment = market.clone();
-                without_payment.amm.hlp_funding_base_pricing_offset_nad = offsets_before.0;
-                without_payment.amm.hlp_funding_quote_pricing_offset_nad = offsets_before.1;
-                let borrowed = target.opposite();
-                let mut reserves = without_payment.curve_reserves_nad().unwrap();
-                let paid = market
-                    .normalize_amount(
-                        u128::from(interest_paid),
-                        market.side(borrowed).asset_decimals,
-                    )
-                    .unwrap();
-                if borrowed == MarketAsset::Base {
-                    reserves.base += paid;
-                } else {
-                    reserves.quote += paid;
-                }
-                // The pre-payment point, scaled down its price ray so it never
-                // exceeds the inventory that remains after the payment.
-                let expected = without_payment
-                    .frozen_adjusted_ordinary(
-                        &without_payment
-                            .hlp_curve_basis_from_reserves_nad(reserves)
-                            .unwrap(),
-                    )
-                    .unwrap()
-                    .within_inventory(market.ordinary_inventory_point_nad().unwrap())
-                    .unwrap();
-                assert_eq!(
-                    point, expected,
-                    "flash={flash} amp={amplification} target={target:?}"
+                let expected = before.within_inventory(market.ordinary_inventory_point_nad().unwrap()).unwrap();
+                assert_eq!(point, expected, "flash={flash} amp={amplification} target={target:?}");
+                let after = base_spot(&market);
+                assert!(
+                    after.abs_diff(spot) <= spot / 1_000_000_000,
+                    "flash={flash} amp={amplification} target={target:?}: spot {spot} -> {after}"
                 );
                 market.assert_market_invariants().unwrap();
             }
@@ -2680,11 +2656,11 @@ fn a_push_back_leaves_the_emas_as_an_honest_observation_would() {
     assert!(rows >= 30, "too few rows: {rows}");
 }
 
-/// Nemesis P160F-01: a terminal hLP flash close moves the mark (loss
-/// absorption and curve rebase), and begin binds the report without observing
-/// it. The close records the mark it started from, so a report bound before it
-/// is not hidden behind the close's lift (+8.4% on a flat curve guided at
-/// lambda 0.5, +1.6% at 0.9, +0.2% on a 10x curve): after the close and a
+/// Nemesis P160F-01: begin binds the report without observing it. Before
+/// losses kept the price, the close lifted the mark (+8.4% on a flat curve
+/// guided at lambda 0.5, +1.6% at 0.9, +0.2% on a 10x curve) and could hide
+/// that report; now it keeps the mark, and still caps at the mark it started
+/// from (a remainder cut by `bound_unpriced_funding_inventory` moves it): after the close and a
 /// borrow's bind and update, the directional base EMA is where an honest
 /// update before the close leaves it, the report's mark. The auditor's PoC.
 #[test]
@@ -2710,7 +2686,7 @@ fn a_terminal_flash_close_records_the_mark_it_started_from() {
             let mut honest = m.clone();
             honest.update_at_slot(2).unwrap();
             close(&mut honest);
-            assert!(base_spot(&attack) > base_spot(&m), "the close lifts the mark");
+            assert_eq!(base_spot(&attack), base_spot(&m), "the close keeps the mark (losses keep the price)");
             for x in [&mut attack, &mut honest] {
                 feed.clone().bind(x, report, 2);
                 x.update_at_slot(2).unwrap();
@@ -2724,9 +2700,10 @@ fn a_terminal_flash_close_records_the_mark_it_started_from() {
 
 /// Nemesis P160G-01: the native terminal close (`close_insolvent_hlp`) only
 /// advances the clock before it absorbs the loss and rebases the curve, so a
-/// report bound in the same instruction was never observed; the close pushed
-/// the base mark down and hid a base rise from the quote directional EMA (up
-/// to 2.5% above the reported mark). The handler reads the start mark before
+/// report bound in the same instruction was never observed; before losses
+/// kept the price, the close pushed the base mark down and hid a base rise
+/// from the quote directional EMA (up to 2.5% above the reported mark). It now
+/// keeps the mark; the handler still reads the start mark before
 /// the waterfall and caps at it after the end observation; this runs its
 /// market steps in the same order. After the close, a borrow's bind and
 /// update, both directional EMAs are where an honest update before the close
@@ -2747,8 +2724,8 @@ fn a_native_terminal_close_records_the_mark_it_started_from() {
                 let start = m.operation_start_mark_e18().unwrap();
                 let plan = m.prepare_terminal_hlp_waterfall(MarketAsset::Base, 2, 0, 0).unwrap();
                 plan.consume(m, u64::MAX).unwrap();
-                let inventory = m.ordinary_inventory_point_nad().unwrap();
-                m.finalize_amm_socialized_loss_and_observe_risk(2, inventory).unwrap();
+                let pricing = m.pricing_point_before_loss().unwrap();
+                m.finalize_amm_socialized_loss_and_observe_risk(2, pricing).unwrap();
                 m.cap_risk_at_operation_start(start).unwrap();
             };
             let mut attack = m.clone();
@@ -2756,7 +2733,7 @@ fn a_native_terminal_close_records_the_mark_it_started_from() {
             let mut honest = m.clone();
             honest.update_at_slot(2).unwrap();
             close(&mut honest);
-            assert_ne!(base_spot(&attack), base_spot(&m), "the close moves the mark");
+            assert_eq!(base_spot(&attack), base_spot(&m), "the close keeps the mark (losses keep the price)");
             for x in [&mut attack, &mut honest] {
                 feed.clone().bind(x, report, 2);
                 x.update_at_slot(2).unwrap();
@@ -2775,8 +2752,9 @@ fn a_native_terminal_close_records_the_mark_it_started_from() {
 }
 
 /// Nemesis P160F-01: a flash-liquidation settle may bind a report its begin
-/// did not observe, and a pool loss moves the mark (here a base write-off
-/// lifts the base price). The settle records the mark it started from: after
+/// did not observe. A pool loss used to move the mark (here a base write-off
+/// lifted the base price); it now keeps it, and the settle still records the
+/// mark it started from: after
 /// it, and a borrow's bind and update, the directional base EMA is where an
 /// honest update before the settle leaves it.
 #[test]
@@ -2816,7 +2794,7 @@ fn a_loss_bearing_flash_liquidation_settle_records_the_mark_it_started_from() {
             let mut honest = m.clone();
             honest.update_at_slot(2).unwrap();
             settle(&mut honest);
-            assert!(base_spot(&attack) > start, "the loss lifts the base mark");
+            assert_eq!(base_spot(&attack), start, "the loss keeps the base mark (losses keep the price)");
             for x in [&mut attack, &mut honest] {
                 feed.clone().bind(x, report, 2);
                 x.update_at_slot(2).unwrap();
@@ -2825,5 +2803,266 @@ fn a_loss_bearing_flash_liquidation_settle_records_the_mark_it_started_from() {
             assert_eq!(dir(&attack), dir(&honest), "amp {amplification} lambda {lambda} report {report_ppm}");
             assert_eq!(dir(&attack), (start, 0));
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Losses never move the price (2026-12-16): the hLP close and rescue paths.
+// An attacker pushes before or inside a close or rescue and trades back to the
+// start spot. The close keeps the price and adds no depth, so the round trip
+// earns what it would earn with no close: nothing, after fees.
+// ---------------------------------------------------------------------------
+
+/// A 1M-a-side pool with a `vault`-atom hLP vault on `target` (the other vault
+/// 20k) whose debt grew by `funding_bps`, on this shape, EMAs at spot.
+fn lkp_market(target: MarketAsset, amplification: u64, lambda_bps: u16, vault: u64, funding_bps: u128) -> Market {
+    let mut m = Market::current_layout();
+    m.base_side.asset_decimals = 6;
+    m.quote_side.asset_decimals = 6;
+    m.debt.base_borrow_index_nad = u128::from(NAD);
+    m.debt.quote_borrow_index_nad = u128::from(NAD);
+    m.add_liquidity(1_000_000_000_000, 1_000_000_000_000).unwrap();
+    let (base, quote) = if target == MarketAsset::Base { (vault, 20_000_000_000) } else { (20_000_000_000, vault) };
+    m.deposit_single_sided(MarketAsset::Base, base, 1).unwrap();
+    m.deposit_single_sided(MarketAsset::Quote, quote, 1).unwrap();
+    m.config.amm.peak_amplification_nad = amplification * NAD;
+    let (core, fade) = if amplification == 1 { (0, 0) } else if amplification < 500 { (100, 400) } else { (10, 40) };
+    m.config.amm.core_half_width_bps = core;
+    m.config.amm.fade_width_bps = fade;
+    m.config.swap_fee_bps = 30;
+    *m.amm = AmmState::default();
+    m.prepare_amm_for_swap(1).unwrap();
+    if lambda_bps > 0 {
+        let spot = m.current_concentrated_spot_price_e18().unwrap().unwrap();
+        m.oracle.policy = crate::state::OraclePolicy {
+            lambda_bps,
+            adjustment_cap_nad: 2 * NAD,
+            ..crate::state::OraclePolicy::default()
+        };
+        m.oracle.runtime = crate::state::RuntimePricing::bind(
+            m.oracle.policy,
+            crate::state::OracleObservation { price_e18: spot, ..crate::state::OracleObservation::default() },
+        );
+        m.checkpoint_oracle_risk_depth(false).unwrap();
+    }
+    m.risk.base_price_ema_e18 = PRICE_SCALE;
+    m.risk.quote_price_ema_e18 = PRICE_SCALE;
+    m.observe_current_risk(1).unwrap();
+    match target.opposite() {
+        MarketAsset::Base => m.debt.base_borrow_index_nad += u128::from(NAD) * funding_bps / 10_000,
+        MarketAsset::Quote => m.debt.quote_borrow_index_nad += u128::from(NAD) * funding_bps / 10_000,
+    }
+    m.recognize_interest(target.opposite()).unwrap();
+    pin_emas_to_spot(&mut m);
+    m
+}
+
+/// `lkp_market` with a 200k target vault frozen at rest.
+fn lkp_frozen(target: MarketAsset, amplification: u64, lambda_bps: u16, funding_bps: u128) -> Market {
+    let mut m = lkp_market(target, amplification, lambda_bps, 200_000_000_000, funding_bps);
+    let basis = m.hlp_curve_basis_from_reserves_nad(m.curve_reserves_nad().unwrap()).unwrap();
+    m.freeze_hlp_vault_from_basis(target, &basis).unwrap();
+    pin_emas_to_spot(&mut m);
+    m
+}
+
+/// `lkp_frozen` (base target, funding 10,050) with an unpriced base remainder
+/// of `remainder` tokens and a genuine fall of `fall_bps` since the freeze,
+/// EMAs at the new spot: a close or rescue there could re-price the remainder.
+fn lkp_with_remainder(amplification: u64, lambda_bps: u16, remainder: u128, fall_bps: i128) -> Market {
+    let mut m = lkp_frozen(MarketAsset::Base, amplification, lambda_bps, 10_050);
+    let nad = m.normalize_amount(1_000_000, 6).unwrap();
+    m.amm.hlp_funding_base_pricing_offset_nad = -((remainder * nad) as i128);
+    let priced = m.pricing_point_before_loss().unwrap();
+    m.rebase_concentrated_curve_after_terminal_hlp_loss(priced).unwrap();
+    pin_emas_to_spot(&mut m);
+    let target = (base_spot(&m) as i128 * (10_000 - fall_bps) / 10_000) as u128;
+    let (input, amount) = lkp_toward(&m, target);
+    frozen_rescue_trade(&mut m, input, amount, 1);
+    pin_emas_to_spot(&mut m);
+    m
+}
+
+/// The trade that brings the base spot to `target_e18`, to 1000 atoms,
+/// treating an unreadable spot as reached.
+fn lkp_toward(market: &Market, target_e18: u128) -> (MarketAsset, u64) {
+    let spot = |m: &Market| m.current_concentrated_spot_prices_e18().ok().flatten().map(|s| s.base_e18);
+    let input = if target_e18 > spot(market).unwrap_or(target_e18) { MarketAsset::Quote } else { MarketAsset::Base };
+    let reached = |amount: u64| -> bool {
+        let mut c = market.clone();
+        try_rescue_trade(&mut c, input, amount, 1).is_none_or(|_| match spot(&c) {
+            None => true,
+            Some(s) => if input == MarketAsset::Quote { s >= target_e18 } else { s <= target_e18 },
+        })
+    };
+    let (mut low, mut high) = (0_u64, 2_000_000_000_000_u64);
+    while high - low > 1_000 {
+        let mid = low + (high - low) / 2;
+        if reached(mid) { high = mid } else { low = mid }
+    }
+    (input, low)
+}
+
+/// Value in quote atoms at the start prices `p0`.
+fn lkp_value(m: &Market, p0: HlpCurvePrices, asset: MarketAsset, amount: i128) -> i128 {
+    let atom = m.normalize_amount(1, 6).unwrap() as i128;
+    let v = engine::asset_value_in_target_nad_with_prices(m, p0, asset, amount.unsigned_abs() as u64, MarketAsset::Quote)
+        .unwrap() as i128
+        / atom;
+    if amount < 0 { -v } else { v }
+}
+
+/// Attacker P&L at the start prices of an optional push, the close (a terminal
+/// flash with the push before the quote or between begin and settle, or the
+/// native close after the push), then a trade back to the start spot.
+fn lkp_close_round_trip(
+    start: &Market,
+    target: MarketAsset,
+    push: Option<(MarketAsset, u64)>,
+    flash: bool,
+    before_quote: bool,
+) -> Option<i128> {
+    let fee = LeverageCollateralFee::default();
+    let p0 = current_hlp_curve_prices(start).unwrap();
+    let s0 = base_spot(start);
+    let mut m = start.clone();
+    let mut pnl = 0_i128;
+    let do_push = |m: &mut Market, pnl: &mut i128| -> Option<()> {
+        if let Some((input, amount)) = push {
+            let out = try_rescue_trade(m, input, amount, 1)?;
+            *pnl += lkp_value(m, p0, input.opposite(), out as i128) - lkp_value(m, p0, input, amount as i128);
+        }
+        Some(())
+    };
+    if flash {
+        if before_quote {
+            do_push(&mut m, &mut pnl)?;
+        }
+        let q = m.quote_hlp_flash_recovery(target, fee, fee).ok().filter(|q| q.full)?;
+        m.begin_hlp_flash_recovery(q).ok()?;
+        if !before_quote {
+            do_push(&mut m, &mut pnl)?;
+        }
+        m.settle_terminal_hlp_flash(q, u64::MAX, 1).ok()?;
+        pnl += lkp_value(&m, p0, target, q.collateral_credit as i128)
+            - lkp_value(&m, p0, target.opposite(), q.reserve_credit as i128);
+    } else {
+        do_push(&mut m, &mut pnl)?;
+        let receipt = m.prepare_terminal_hlp_waterfall(target, 1, 0, 0).and_then(|p| p.consume(&mut m, u64::MAX)).ok()?;
+        pnl += lkp_value(&m, p0, target.opposite(), receipt.caller_bounty as i128);
+    }
+    let (input, amount) = lkp_toward(&m, s0);
+    if amount > 0 {
+        let out = try_rescue_trade(&mut m, input, amount, 1)?;
+        pnl += lkp_value(&m, p0, input.opposite(), out as i128) - lkp_value(&m, p0, input, amount as i128);
+    }
+    m.assert_market_invariants().unwrap();
+    Some(pnl)
+}
+
+/// Worst attacker gain over the honest close, pushes of 10% and 40% of the
+/// pool both ways, and how many pushed closes ran.
+fn lkp_worst_close_extra(start: &Market, target: MarketAsset, flash: bool, before_quote: bool) -> (i128, usize) {
+    let honest = lkp_close_round_trip(start, target, None, flash, before_quote).expect("honest close");
+    let mut worst = i128::MIN;
+    let mut ran = 0;
+    for input in [MarketAsset::Quote, MarketAsset::Base] {
+        for amount in [100_000_000_000_u64, 400_000_000_000] {
+            if let Some(pnl) = lkp_close_round_trip(start, target, Some((input, amount)), flash, before_quote) {
+                worst = worst.max(pnl - honest);
+                ran += 1;
+            }
+        }
+    }
+    (worst, ran)
+}
+
+/// Nemesis N120R3-HLP-02: a push between begin and settle of a terminal flash,
+/// reversed after, earned up to 14% of the vault: settle priced the payment
+/// it had paid out as interest and jumped the price. It now earns nothing, on
+/// native, concentrated and oracle-guided curves, and where the vault froze
+/// before a fall with an unpriced remainder in the pool (the close may not
+/// re-price it: `within_inventory` only shrinks).
+#[test]
+fn a_push_inside_a_terminal_flash_never_pays() {
+    let mut cases: Vec<(String, Market)> = [(1_u64, 0_u16), (4, 0), (10, 0), (500, 0), (1, 5_000), (1, 9_990)]
+        .into_iter()
+        .map(|(amp, lambda)| (format!("amp {amp} lambda {lambda}"), lkp_frozen(MarketAsset::Base, amp, lambda, 10_500)))
+        .collect();
+    cases.push(("quote target amp 4".into(), lkp_frozen(MarketAsset::Quote, 4, 0, 10_500)));
+    cases.push(("500x, remainder, fall".into(), lkp_with_remainder(500, 0, 300_000, 3_000)));
+    for (label, start) in cases {
+        let target = if label.starts_with("quote") { MarketAsset::Quote } else { MarketAsset::Base };
+        let (worst, ran) = lkp_worst_close_extra(&start, target, true, false);
+        assert!(ran >= 2, "{label}: too few pushed closes ran");
+        assert!(worst <= 0, "{label}: a push inside the flash earned {worst}");
+    }
+}
+
+/// Nemesis S2 (found by the HLP-02 study): the native close priced the
+/// absorbed collateral at once, so a push down before it, bought back after,
+/// earned up to 10% of the vault. The close now keeps the price.
+#[test]
+fn a_push_before_a_native_close_never_pays() {
+    for (amp, lambda) in [(1_u64, 0_u16), (4, 0), (10, 0), (1, 5_000), (1, 9_990)] {
+        let start = lkp_frozen(MarketAsset::Base, amp, lambda, 10_500);
+        let (worst, ran) = lkp_worst_close_extra(&start, MarketAsset::Base, false, false);
+        assert!(ran >= 2, "amp {amp} lambda {lambda}: too few pushed closes ran");
+        assert!(worst <= 0, "amp {amp} lambda {lambda}: a push before the native close earned {worst}");
+    }
+}
+
+/// Nemesis S4 (found by the HLP-02 study): a push before the terminal quote
+/// moved base into a frozen vault's live claim, and the keeper took the 5%
+/// discount on the extra. The discount is now judged on the EMA-point claims.
+#[test]
+fn a_push_before_the_terminal_quote_earns_no_extra_discount() {
+    for (amp, lambda) in [(50_u64, 0_u16), (500, 0), (10, 9_990)] {
+        let start = lkp_frozen(MarketAsset::Base, amp, lambda, 10_500);
+        let (worst, ran) = lkp_worst_close_extra(&start, MarketAsset::Base, true, true);
+        assert!(ran >= 2, "amp {amp} lambda {lambda}: too few pushed closes ran");
+        assert!(worst <= 0, "amp {amp} lambda {lambda}: a push before the quote earned {worst}");
+    }
+}
+
+/// Nemesis S3 (found by the HLP-02 study): with an unpriced remainder in the
+/// pool and a rise since the freeze, the partial rescue's settle re-priced the
+/// remainder at the pushed point, and a push between begin and settle earned
+/// 1-3% of the vault. `within_inventory` now only shrinks.
+#[test]
+fn a_frozen_rescue_with_an_unpriced_remainder_never_deepens() {
+    for (amp, lambda) in [(1_u64, 0_u16), (4, 0), (500, 0), (1, 9_990)] {
+        let mut m = lkp_market(MarketAsset::Base, amp, lambda, 200_000_000_000, 2_000);
+        let basis = m.hlp_curve_basis_from_reserves_nad(m.curve_reserves_nad().unwrap()).unwrap();
+        m.freeze_hlp_vault_from_basis(MarketAsset::Base, &basis).unwrap();
+        // The other vault pays 50% funding through a swap: that leaves a
+        // remainder; then a genuine 8% rise, EMAs following.
+        m.deposit_single_sided(MarketAsset::Quote, 80_000_000_000, 1).unwrap();
+        m.debt.base_borrow_index_nad += u128::from(NAD) * 5_000 / 10_000;
+        m.recognize_interest(MarketAsset::Base).unwrap();
+        frozen_rescue_trade(&mut m, MarketAsset::Quote, 1_000_000_000, 1);
+        frozen_rescue_trade(&mut m, MarketAsset::Base, 1_000_000_000, 1);
+        pin_emas_to_spot(&mut m);
+        let target = base_spot(&m) * 10_800 / 10_000;
+        let (input, amount) = lkp_toward(&m, target);
+        frozen_rescue_trade(&mut m, input, amount, 1);
+        pin_emas_to_spot(&mut m);
+        assert!(
+            m.amm.hlp_funding_base_pricing_offset_nad != 0 || m.amm.hlp_funding_quote_pricing_offset_nad != 0,
+            "amp {amp} lambda {lambda}: the fixture needs a remainder"
+        );
+        let Some((honest, _)) = rescue_outcome(&m, None, false) else {
+            panic!("amp {amp} lambda {lambda}: no honest rescue");
+        };
+        let mut ran = 0;
+        for input in [MarketAsset::Quote, MarketAsset::Base] {
+            for amount in [10_000_000_000_u64, 100_000_000_000, 400_000_000_000] {
+                if let Some((attack, _)) = rescue_outcome(&m, Some((input, amount)), true) {
+                    assert!(attack <= honest, "amp {amp} lambda {lambda} {input:?} {amount}: {attack} > {honest}");
+                    ran += 1;
+                }
+            }
+        }
+        assert!(ran >= 3, "amp {amp} lambda {lambda}: too few pushed rescues ran");
     }
 }

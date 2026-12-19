@@ -67,6 +67,10 @@ mod position_actions {
     include!("leverage_position_actions.rs");
 }
 
+mod losses_keep_price {
+    include!("losses_keep_price.rs");
+}
+
 use crate::transitions::amm::SwapRequest;
 use crate::transitions::liquidity::prepare_concentrated_hlp_transition_at_current_state;
 use crate::transitions::HlpYieldEligibility;

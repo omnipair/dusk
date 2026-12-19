@@ -170,11 +170,12 @@ impl Market {
     ) -> Result<(LiquidationLossAllocation, u64)> {
         let current = self.liquidation_debt_allocation(&position.as_ref(), asset, allocation.shares)?;
         require!(current == allocation, ErrorCode::InvalidLiquidationSession);
-        // A settle may bind a report its begin did not observe, and a pool
-        // loss moves the mark (Nemesis P160F-01).
+        // A settle may bind a report its begin did not observe; the start
+        // mark caps the directional EMAs even though a pool loss keeps the
+        // priced point (Nemesis P160F-01).
         let start_mark_e18 = self.operation_start_mark_e18()?;
         let before_curve = self.curve_reserves_nad()?;
-        let inventory_before = self.ordinary_inventory_point_nad()?;
+        let pricing_point = self.pricing_point_before_loss()?;
         let collateral_before = position.as_ref().collateral(asset);
         require!(
             collateral_debit > 0 && collateral_debit <= collateral_before,
@@ -245,7 +246,7 @@ impl Market {
                     .saturating_add(gaps_after[index].saturating_sub(gaps_before[index]))
                     .min(gaps_after[index]);
             }
-            self.finalize_amm_socialized_loss_and_observe_risk(slot, inventory_before)?;
+            self.finalize_amm_socialized_loss_and_observe_risk(slot, pricing_point)?;
         } else {
             self.finalize_debt_repayment(slot, before_curve)?;
         }

@@ -22,10 +22,12 @@ impl Market {
         slot: u64,
     ) -> Result<HlpFlashTerminalSettlement> {
         require!(quote.full, ErrorCode::InvalidLiquidationSession);
-        // The loss absorption and the curve rebase below move the mark; begin
-        // bound the report without observing it (Nemesis P160F-01).
+        // The loss absorption and the curve rebase below keep the priced
+        // point, so the mark stays put; begin bound the report without
+        // observing it, so the start mark still caps the directional EMAs
+        // (Nemesis P160F-01).
         let start_mark_e18 = self.operation_start_mark_e18()?;
-        let inventory_before = self.ordinary_inventory_point_nad()?;
+        let pricing_point = self.pricing_point_before_loss()?;
         let target = MarketAsset::try_from_code(quote.target_asset)?;
         let borrowed = target.opposite();
         let vault = match target {
@@ -147,8 +149,7 @@ impl Market {
         self.settle_held_hlp_interest(target, held_use)?;
         self.absorb_funded_credit_loss(borrowed, socialized_loss)?;
         self.clear_frozen_hlp(target)?;
-        self.exclude_hlp_funding_payment_from_pricing(borrowed, loss.interest_paid)?;
-        self.rebase_concentrated_curve_after_terminal_hlp_loss(inventory_before)?;
+        self.rebase_concentrated_curve_after_terminal_hlp_loss(pricing_point)?;
         // A second vault may also be insolvent. Closing this cohort must not
         // require rehedging that other cohort first; its debt and full-value
         // backing remain explicit and can be recovered independently.

@@ -564,7 +564,7 @@ impl HlpTerminalWaterfallPlan {
     /// interest is canceled and, with the principal shortfall and the caller
     /// bounty paid from pool cash, absorbed junior first.
     pub(crate) fn consume(self, market: &mut Market, max_socialized_loss: u64) -> Result<HlpTerminalWaterfallReceipt> {
-        let inventory_before = market.ordinary_inventory_point_nad()?;
+        let pricing_point = market.pricing_point_before_loss()?;
         require_eq!(
             market.curve_revision,
             self.expected_curve_revision,
@@ -694,8 +694,7 @@ impl HlpTerminalWaterfallPlan {
             ErrorCode::LiquidationSocializationExceeded
         );
         market.absorb_funded_credit_loss(borrowed_asset, socialized_loss)?;
-        market.exclude_hlp_funding_payment_from_pricing(borrowed_asset, interest_paid)?;
-        market.rebase_concentrated_curve_after_terminal_hlp_loss(inventory_before)?;
+        market.rebase_concentrated_curve_after_terminal_hlp_loss(pricing_point)?;
         market.assert_virtual_reserve_invariant(MarketAsset::Base)?;
         market.assert_virtual_reserve_invariant(MarketAsset::Quote)?;
         Ok(HlpTerminalWaterfallReceipt {

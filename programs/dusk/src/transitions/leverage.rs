@@ -932,14 +932,14 @@ impl Market {
 
     fn rebase_concentrated_curve_at_current_ordinary_point(
         &mut self,
-        before: crate::transitions::amm::ConcentratedCurvePoint,
+        before: crate::transitions::amm::PricingPoint,
     ) -> Result<u128> {
         if self.curve_wiped() {
             // The loss wiped an asset: no curve remains to rebase. Risk keeps
             // valuing positions on the last curve.
             return Ok(self.amm.curve_depth_per_share_nad);
         }
-        self.rescale_unpriced_funding_inventory(before)?;
+        self.keep_pricing_point_after_loss(before)?;
         self.bound_unpriced_funding_inventory()?;
         let ordinary = self.ordinary_curve_point_nad()?;
         let parameters = self.config.amm.concentrated_curve_parameters()?;
@@ -958,10 +958,10 @@ impl Market {
         self.curve_depth_per_share_nad(curve_depth_nad)
     }
 
-    /// `before` is the ordinary inventory before the terminal loss.
+    /// `before` is the priced point before the terminal close.
     pub(crate) fn rebase_concentrated_curve_after_terminal_hlp_loss(
         &mut self,
-        before: crate::transitions::amm::ConcentratedCurvePoint,
+        before: crate::transitions::amm::PricingPoint,
     ) -> Result<()> {
         let curve_depth_per_share_nad = self.rebase_concentrated_curve_at_current_ordinary_point(before)?;
         self.amm.checkpoint_recenter_or_loss(curve_depth_per_share_nad);
@@ -974,11 +974,16 @@ impl Market {
         self.advance_curve_revision()
     }
 
+    /// `pricing_point` is the priced point the write-off keeps: before the
+    /// whole settlement for an EMA inventory settlement, the trade's own
+    /// endpoint for a liquidation sold through the curve. Only a liquidation
+    /// policy writes off, and only those pass one.
     pub(crate) fn apply_leverage_socialized_loss(
         &mut self,
         debt_asset: MarketAsset,
         transition: LeverageLifecycleTransition,
         _current_slot: u64,
+        pricing_point: Option<crate::transitions::amm::PricingPoint>,
     ) -> Result<HlpSocializedLossRebase> {
         let loss = transition
             .socialized_principal_loss
@@ -993,7 +998,6 @@ impl Market {
             .ok_or(ErrorCode::BrokenInvariant)?;
         let start_prices = hlp_curve_prices_from_base_price_e18(start_price)?;
         let (base_before, quote_before) = current_hlp_signed_navs_with_prices(self, start_prices)?;
-        let inventory_before = self.ordinary_inventory_point_nad()?;
 
         let post_loss_live_reserve = self
             .side(debt_asset)
@@ -1012,15 +1016,12 @@ impl Market {
             .map_or(u64::MAX, |cap| cap.saturating_sub(transition.protocol_written_off));
         self.absorb_funded_credit_loss(debt_asset, pool_loss.min(junior_cap))?;
 
-        // A socialized loss changes the reserve point, not the sticky center
-        // or concentration policy. Reconstruct the unique positive concentrated
-        // curve through that point in O(1); the following algebraic hLP
-        // transition then restores zero opposite-asset exposure. The unpriced
-        // funding remainder is rescaled by this loss alone (`inventory_before`
-        // is taken just before it). An EMA inventory settlement rescales it
-        // once more in its final checkpoint, from before its trade, so there a
-        // write-off shrinks the remainder twice; see `PreparedSwap::apply`.
-        let curve_depth_per_share_nad = self.rebase_concentrated_curve_at_current_ordinary_point(inventory_before)?;
+        // A socialized loss changes the inventory, not the price: the curve
+        // is rebuilt at `pricing_point`, shrunk to the inventory left, at the
+        // sticky center and concentration policy. The following algebraic hLP
+        // transition then restores zero opposite-asset exposure around it.
+        let curve_depth_per_share_nad =
+            self.rebase_concentrated_curve_at_current_ordinary_point(pricing_point.ok_or(ErrorCode::BrokenInvariant)?)?;
         self.amm.checkpoint_recenter_or_loss(curve_depth_per_share_nad);
         if !self.curve_wiped() {
             // As after a terminal hLP loss. A liquidation swap records the

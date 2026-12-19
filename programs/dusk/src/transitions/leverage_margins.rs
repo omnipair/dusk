@@ -62,19 +62,64 @@ impl Market {
     /// (Nemesis R3-LEV-02). In-slot borrowing is added to the slot's starting
     /// principal, so it cannot cancel a repayment. Deposits are left to depth
     /// admission.
+    ///
+    /// The unpriced remainder (`hlp_funding_*_pricing_offset_nad`) comes off
+    /// too. A write-off, close or rescue keeps the price and leaves inventory
+    /// the curve does not price, mostly seized collateral sitting in cash. It
+    /// backs no depth, so the admitted depth does not stand behind it
+    /// (Nemesis LKP-02). The remainder is ordinary inventory, which holds
+    /// cash and the principal lent from this side (fixed and isolated). The
+    /// remainder is taken from that principal first and only the rest comes
+    /// off cash. The hLP vaults' borrowed legs are also in the curve reserve
+    /// and not in cash, but they are synthetic, outside the ordinary point,
+    /// and hold none of the remainder; reading the whole `curve_reserve -
+    /// cash` gap as loans let a vault's leg hide the remainder (Nemesis
+    /// P162-01). Only the ordinary LPs' srLP share of that principal can hold
+    /// the remainder: the vaults' srLP claims own their pro-rata share of the
+    /// loans too (Nemesis P162B-01). The principal is the slot's (outstanding
+    /// at its start plus in-slot borrows), so principal repaid or written off
+    /// within the slot, which already comes off above, does not come off
+    /// twice. With no remainder nothing changes.
     fn admitted_cash(&self, asset: MarketAsset, admitted_depth: u128, current_depth: u128) -> Result<u64> {
-        let unadmitted_reserve = mul_div_ceil_u128(
-            u128::from(self.curve_reserve(asset)?),
-            current_depth - admitted_depth,
-            current_depth,
-        )?;
+        let curve_reserve = self.curve_reserve(asset)?;
+        let unadmitted_reserve =
+            mul_div_ceil_u128(u128::from(curve_reserve), current_depth - admitted_depth, current_depth)?;
         let slot_principal = match asset {
             MarketAsset::Base => self.debt.slot_base_principal,
             MarketAsset::Quote => self.debt.slot_quote_principal,
         };
-        let repaid_in_slot = slot_principal.saturating_sub(self.debt.principal(asset));
-        let cash = u128::from(self.side(asset).reserves.cash_reserve.saturating_sub(repaid_in_slot))
-            .saturating_sub(unadmitted_reserve);
+        let principal = self.debt.principal(asset);
+        let repaid_in_slot = slot_principal.saturating_sub(principal);
+        let unpriced = self.denormalize_amount_ceil(
+            match asset {
+                MarketAsset::Base => self.amm.hlp_funding_base_pricing_offset_nad,
+                MarketAsset::Quote => self.amm.hlp_funding_quote_pricing_offset_nad,
+            }
+            .unsigned_abs(),
+            self.side(asset).asset_decimals,
+        )?;
+        let cash_reserve = self.side(asset).reserves.cash_reserve;
+        let supply = self.base_side.shares.srlp_supply;
+        let ordinary_supply = supply
+            .saturating_sub(self.base_hlp_vault.srlp_shares)
+            .saturating_sub(self.quote_hlp_vault.srlp_shares);
+        let ordinary_lent = if supply == 0 {
+            0
+        } else {
+            u64::try_from(mul_div_u128(
+                u128::from(slot_principal.max(principal)),
+                u128::from(ordinary_supply),
+                u128::from(supply),
+            )?)
+            .map_err(|_| ErrorCode::MarketMathOverflow)?
+        };
+        let unpriced_cash = unpriced.saturating_sub(ordinary_lent);
+        let cash = u128::from(
+            cash_reserve
+                .saturating_sub(repaid_in_slot)
+                .saturating_sub(unpriced_cash),
+        )
+        .saturating_sub(unadmitted_reserve);
         u64::try_from(cash).map_err(|_| ErrorCode::MarketMathOverflow.into())
     }
 

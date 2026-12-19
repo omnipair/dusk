@@ -481,6 +481,43 @@ their own pull requests. Each fix below has a check that fails without it.
 | N120R3-IF-01 | Low | The hollow-junior rollover in `initialize_junior` accrued interest without `BorrowInterestAccrued`, so an indexer summing the events under-reported revenue and LP interest once per rollover. | Fixed: it accrues through `accrue_market_interest_data`, as every other accrual path does. The repository hygiene check now fails any instruction that accrues interest without the event. |
 | N120R3-IF-02 | Info | The launch-resolution gate also runs for operator bundles before the first deposit, and nothing checks the feed at market creation. | Accepted (AGENTS.md); no LP capital exists then. |
 
+## Losses never move the price (2026-12-16)
+
+A review of the Omnipair v1 exploit against Dusk (v1 lessons, Rule 2) found
+the same lever: a write-off rebuilt the curve through the post-loss inventory,
+so the price jumped by the loss's share of the debt side. The study of
+N120R3-HLP-02 found the hLP terminal closes did the same. The user approved
+one rule for every loss path: no write-off, close or rescue moves the
+executable price or adds depth. It ships on its own branch, stacked on #160,
+built with the nemesis-builder method; an independent breaker reviewed the
+design before implementation (LKP rows). Losses are still booked at EMA values,
+junior first, and nothing is gated. Each regression test fails with its piece
+switched off.
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| V1L-RULE2 | High (Critical where one position holds most of a side's debt) | A write-off took the debt off the debt side's curve reserve and rebuilt the curve through the new point, so the price jumped and could be traded back in the same transaction: on a 1M-a-side pool a drain, a 600k write-off and a back-run netted +1.6M to +1.9M, and a 100k write-off +1.42M on the SDK default, as in the v1 exploit. | Fixed: each loss keeps one priced point (before the settlement, or the liquidation trade's endpoint), shrunk only as far as the inventory left requires. The same attacks net -258k to -424k and -6.8M; an honest 600k write-off costs LPs 23.7k instead of 417k and leaves no arbitrage. |
+| N120R3-HLP-02 | Medium | The terminal hLP flash re-added the funding it paid to the pricing point at settle, so spot jumped about 17% wherever the keeper left the curve; a push between begin and settle, reversed after, took up to 14% of the vault from ordinary LPs. | Fixed: both terminal closes keep the point they found. A push inside the flash earns nothing on every curve tested. |
+| S2 | High | Study sibling: the native terminal close priced the absorbed collateral at once (spot x0.79 on a 1x curve), so a push down before it, bought back after, took 7.8-9.9% of the vault. | Fixed by the same rule: the native close keeps the price; the collateral stays as unpriced inventory. |
+| S3 | Medium | Study sibling: `within_inventory` scaled a kept point up once both axes held a remainder, so a frozen vault's partial rescue re-priced the remainder at a pushed point and a push between begin and settle earned 0.4-2.7% of the vault (up to 12% with a large remainder). | Fixed: `within_inventory` never scales up. |
+| S4 | Low | Study sibling: a push before the terminal flash quote moved collateral into the frozen vault's live claim, and the keeper took the 5% discount on the extra: 0.06-0.61% of the vault at 30 bps. | Fixed: the discount is judged on the EMA-point claims and applies to no more than the vault holds there; release and payment stay on the live claims (P160C-01). |
+| LKP-01 | High (design) | The unpriced remainder is permanent and only grows: eight 10% write-offs leave depth x0.43 (x0.94 before), a new LP deposit is 56.5% idle, and one 60% write-off leaves depth x0.40 (x0.79 before). Opposite write-offs do not cancel: a 30% quote-debt and a 30% base-debt write-off leave the inventory balanced at the price, yet 29% of each side idle and depth x0.70 (P162 audit). | Open owner decision, required before production: accept, or redeploy the remainder at the EMA price over time. Documented in AGENTS.md and the README. |
+| LKP-02 | Medium | The leverage reference counted the idle remainder in cash as depth: 2.21x the priced depth after write-offs on both sides. | Fixed: `admitted_cash` takes the remainder off cash, from lent principal first. The first version held only on markets with no hLP vault (P162-01). |
+| LKP-03 | Low | hLP hedges borrow against their pro-rata share of the remainder: a 600k write-off moves a quote vault from 2.0x to 4.97x gross, and new entries reach the funding cash cap about 2.5x sooner. Exits stay open. | Part of the LKP-01 decision; documented. |
+| LKP-04 | Low (failure mode Critical) | The keep functions took a bare curve point, and the old API passed the inventory; passing it now re-prices the whole remainder (spot 1.0 to 0.25, a 391k arbitrage). Four test call sites still passed inventory points. | Fixed: they take a `PricingPoint`, which only `pricing_point_before_loss` and a liquidation trade's endpoint make; every call site was moved to it. |
+| LKP-05 | Info | The optional native booking change (J) breaks a fifth test. | Deferred with J, which the user has not decided; this branch does not include J and J still applies on top. |
+| LKP-06 | Info | Compute not measured: the full terminal flash quote now also solves the EMA point. | Open: measure in CI with `DUSK_REQUIRE_COMPLETE_CU_BASELINE=1` (LiteSVM does not run locally). |
+| P162-01 | Medium | Nemesis audit of the change (#162): the LKP-02 fix took the remainder first from everything in the curve reserve that is not cash, as if it were loans. That gap also holds the hLP vaults' synthetic borrowed legs, which sit outside the ordinary point and hold none of the remainder, so with a vault borrowing that asset nothing came off: after two opposite 300k write-offs the reference was 1.12x (vaults 100k/100k), 1.41x (0/300k) and 1.29x (300k/300k) cash less the remainder, and an hLP deposit could switch the deduction off for an opening. | Fixed: the remainder is taken first from the principal lent from that side (fixed and isolated, as recorded for the slot, so an in-slot repayment or write-off is not taken off twice), then off cash. The reference is at most cash less the part of the remainder the ordinary LPs' share of those loans does not cover (P162B-01); a test covers 0/0, 0/300k, 100k/100k and 300k/300k, with and without a loan on that side. |
+| P162B-01 | Low | Re-audit of the P162-01 fix: the remainder was taken first from all lent principal, but on an hLP market the vaults' srLP claims own their pro-rata share of the loans, so only the ordinary share can hold the remainder; the reference ran x1.10 (vaults 300k/300k, 37% of srLP) to x1.115 (600k/600k) high after a 250k loan on the remainder's side. | Fixed: only the ordinary LPs' srLP share of the principal shields the remainder; markets without hLP vaults do not change. The test adds a 250k loan with vaults active. |
+| P162-02 | Low | Nemesis audit of the change (#162): a liquidation sold through the curve kept its trade endpoint, which already holds the compounded LP fee, and the hLP rebuild after the write-off priced that fee again. With compounding on (off by default) the close ended below the same sale as a plain swap: 3.9e-4 at 100% compounding on a CPMM, 1.6e-4 on a 4x curve, 8.4e-5 on the SDK default; about 18 units of extra arbitrage on a 2M pool. | Fixed: after the hLP rebuild the close keeps the trade endpoint again, in its own `#[inline(never)]` helper, and rebuilds the curve cache when that moved the point. The close lands where the plain sale lands at 0%, 50% and 100% compounding. |
+| P162-03 | Low | Nemesis audit of the change (#162): after every LP exits, the `MIN_LIQUIDITY` reset zeroes the offsets and the next deposit is priced pro rata at the dust's inventory ratio, so the curve restarts at that ratio, not at the kept price. After an honest 600k write-off on a 1M-a-side pool the dust is 1,580 base and 397 quote; a 1M-base deposit must bring 251k quote, the curve starts at 0.251 while the market is at 1.0, and arbitrage back leaves the depositor about 1.004M of the 1.251M it paid in (about 20%). It needs every LP out and zero debt; no holder loses. | Open, for the owner with LKP-01: seed re-entry at the kept price, or dispose of the dust remainder before the reset. |
+
+Not changed by this rule: across a terminal close, the other hLP vault's
+re-hedge moves value between it and ordinary LPs, at most about 0.09% of the
+closed vault at rest and up to 0.6% at 30 bps in a drifted fixture with a
+remainder (R5; it ties to P158B-02). It was measured in the HLP-02 study and
+is the same as before; the user has not decided on it separately.
+
 ## Validation
 
 The 2026-10-16 closeout passed the complete mandatory local CI sequence:
@@ -509,6 +546,10 @@ belongs to the preceding closeout; the focused benchmark regression was rerun
 for this update. Evidence: `.audit/findings/pr45-287652-acceptance-20261017/`.
 
 ## Accepted #287652 tradeoff
+
+**Superseded 2026-12-16** by "Losses never move the price" above: the
+inventory/arbitrage risk accepted here came from the write-off moving the
+price, which it no longer does.
 
 The user accepted residual inventory/arbitrage risk on 2026-10-17 after reviewing
 current fees, concentration, hLP, trading costs and final pool value. V1 shared the
