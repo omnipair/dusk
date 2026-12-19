@@ -2206,10 +2206,17 @@ impl Market {
         // Share-burn rounding in the debt clearance can leave an atom of
         // funding drift; recognition settles it.
         market.recognize_interest(target_asset.opposite())?;
+        let slot = Clock::get().map(|clock| clock.slot).unwrap_or(market.last_update_slot);
+        if receipt.interest_paid > 0 && !market.curve_wiped() {
+            // Paid funding kept the priced point, which can scale it down
+            // after the curve was last fitted. Refit, so risk observes the
+            // final depth rather than the depth before the payment.
+            market.checkpoint_amm_neutral_inventory_raw(slot, None)?;
+            final_spot = None;
+        }
         if let Some(spot) = final_spot {
             // NAV checkpointing changes no curve inputs. Share its exact price
             // with risk rather than evaluating the identical geometry twice.
-            let slot = Clock::get().map(|clock| clock.slot).unwrap_or(market.last_update_slot);
             let curve_depth_nad = market
                 .amm
                 .concentrated_curve_cache

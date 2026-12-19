@@ -328,6 +328,42 @@ fn funding_payment_on_partial_and_full_hlp_exit_keeps_pricing_principal() {
     }
 }
 
+/// An exit that pays funding keeps the priced point, which can scale it down
+/// after the curve was last fitted (0.004% here after 30 days; 0.53% for half
+/// of a 10% vault after 180 days at 20%). Risk observes the refit curve: right
+/// after the exit the observed depth equals a fresh fit of the final state,
+/// not the depth before the payment.
+#[test]
+fn a_funded_hlp_exit_observes_the_refit_depth() {
+    let mut stale_rows = 0;
+    for above in [false, true] {
+        for target in [MarketAsset::Base, MarketAsset::Quote] {
+            let mut market = funding_tail_market(3, above);
+            let slot = 2 + 30 * crate::constants::MS_PER_DAY / crate::constants::TARGET_MS_PER_SLOT;
+            market.update_at_slot(slot).unwrap();
+            let depth_before = market.risk.observed_curve_depth_nad;
+            let supply = if target == MarketAsset::Base {
+                market.base_hlp_vault.hlp_supply
+            } else {
+                market.quote_hlp_vault.hlp_supply
+            };
+            let receipt = market.withdraw_single_sided(target, supply / 2).unwrap();
+            assert!(receipt.interest_paid > 0);
+            let mut fresh = market.clone();
+            fresh.checkpoint_amm_neutral_inventory_raw(slot, None).unwrap();
+            fresh.refresh_risk_at_slot(slot).unwrap();
+            let row = format!("above={above} {target:?}");
+            assert_eq!(market.risk.observed_curve_depth_nad, fresh.risk.observed_curve_depth_nad, "{row}");
+            if fresh.risk.observed_curve_depth_nad != depth_before {
+                stale_rows += 1;
+            }
+        }
+    }
+    // The payment moves the fitted depth in these rows, so a stale fit
+    // would differ from the fresh one.
+    assert!(stale_rows >= 2, "too few rows where the payment moves the depth: {stale_rows}");
+}
+
 #[test]
 fn paid_funding_separation_survives_lp_round_trips_and_both_vault_closures() {
     use crate::transitions::liquidity::prepare_concentrated_hlp_transition_from_end;
