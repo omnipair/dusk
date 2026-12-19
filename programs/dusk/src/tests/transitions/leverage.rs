@@ -223,15 +223,15 @@ fn seeded_position(
     debt_amount: u64,
     collateral_amount: u64,
 ) -> LeveragePosition {
+    let debt_before = market.debt.isolated_debt(debt_asset).unwrap();
     let debt_shares = market.debt.add_isolated_debt(debt_asset, debt_amount).unwrap();
-    match debt_asset {
-        MarketAsset::Base => {
-            market.base_side.reserves.cash_reserve -= debt_amount;
-        }
-        MarketAsset::Quote => {
-            market.quote_side.reserves.cash_reserve -= debt_amount;
-        }
-    }
+    let debt_added = market.debt.isolated_debt(debt_asset).unwrap() - debt_before;
+    // The live reserve counts the indexed debt, not the cash lent: book the
+    // share rounding as the Borrow kernel does, or a fixture seeded at an
+    // accrued index starts off the virtual-reserve invariant.
+    let side = market.side_mut(debt_asset);
+    side.reserves.cash_reserve -= debt_amount;
+    side.reserves.live_reserve = side.reserves.live_reserve + debt_added - u128::from(debt_amount);
     let mut position = empty_position();
     position.initialize(
         Pubkey::new_unique(),
