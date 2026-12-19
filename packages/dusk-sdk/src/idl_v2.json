@@ -12471,6 +12471,19 @@
       ]
     },
     {
+      "name": "RepaidLeveragePartlyWithdrawn",
+      "discriminator": [
+        241,
+        146,
+        193,
+        52,
+        101,
+        134,
+        77,
+        23
+      ]
+    },
+    {
       "name": "RetiredJuniorBurned",
       "discriminator": [
         29,
@@ -22255,6 +22268,51 @@
           {
             "name": "min_quote_amount_out",
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RepaidLeveragePartlyWithdrawn",
+      "docs": [
+        "A repaid leverage position paid out the part of its collateral the outflow",
+        "breaker's room allowed; the rest stays in the open position until a later",
+        "withdrawal empties and closes it."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "position",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "base_received",
+            "type": "u64"
+          },
+          {
+            "name": "quote_received",
+            "type": "u64"
+          },
+          {
+            "name": "collateral_remaining",
+            "type": "u64"
+          },
+          {
+            "name": "metadata",
+            "type": {
+              "defined": {
+                "name": "MarketEventMetadata"
+              }
+            }
           }
         ]
       }

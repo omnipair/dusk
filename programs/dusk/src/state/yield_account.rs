@@ -135,9 +135,12 @@ impl YieldAccount {
         Ok(())
     }
 
-    /// Swap fees are paid in full; interest by the cash-limited amount paid.
-    pub fn clear_claimed(&mut self, interest_paid: u64) -> Result<()> {
-        self.accrued_swap_fee_amount = 0;
+    /// Clear what a harvest paid; the rest stays claimable.
+    pub fn clear_claimed(&mut self, swap_fee_paid: u64, interest_paid: u64) -> Result<()> {
+        self.accrued_swap_fee_amount = self
+            .accrued_swap_fee_amount
+            .checked_sub(swap_fee_paid)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
         self.accrued_interest_amount = self
             .accrued_interest_amount
             .checked_sub(u128::from(interest_paid))

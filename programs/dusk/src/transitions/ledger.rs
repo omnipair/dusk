@@ -332,18 +332,25 @@ impl MarketSide {
         )
     }
 
-    /// Pay a holder's claim: swap fees in full from swap-fee custody, credited
-    /// interest from reserve cash as it allows. Unpaid interest stays
-    /// claimable on the holder's account.
-    pub fn settle_yield_claim(&mut self, yield_account: &mut YieldAccount) -> Result<YieldClaimReceipt> {
-        let swap_fee_amount = yield_account.accrued_swap_fee_amount;
+    /// Pay a holder's claim, at most `max_amount` atoms (the outflow breaker's
+    /// room): swap fees first from swap-fee custody, then credited interest
+    /// from reserve cash as it allows. Whatever is unpaid stays claimable on
+    /// the holder's account.
+    pub fn settle_yield_claim(
+        &mut self,
+        yield_account: &mut YieldAccount,
+        max_amount: u64,
+    ) -> Result<YieldClaimReceipt> {
         require_gte!(
             self.fees.swap_fee_custody_balance,
-            swap_fee_amount,
+            yield_account.accrued_swap_fee_amount,
             ErrorCode::UnbackedFeeLiability
         );
+        let swap_fee_amount = yield_account.accrued_swap_fee_amount.min(max_amount);
         // One harvest pays at most u64::MAX atoms; any excess stays claimable.
-        let interest_request = u64::try_from(yield_account.accrued_interest_amount).unwrap_or(u64::MAX);
+        let interest_request = u64::try_from(yield_account.accrued_interest_amount)
+            .unwrap_or(u64::MAX)
+            .min(max_amount - swap_fee_amount);
         let interest_amount = self.pay_interest(interest_request)?;
         let claim_amount = swap_fee_amount
             .checked_add(interest_amount)
@@ -359,7 +366,7 @@ impl MarketSide {
             .swap_fee_custody_balance
             .checked_sub(swap_fee_amount)
             .ok_or(ErrorCode::MarketMathOverflow)?;
-        yield_account.clear_claimed(interest_amount)?;
+        yield_account.clear_claimed(swap_fee_amount, interest_amount)?;
         self.fees.assert_backed()?;
         Ok(YieldClaimReceipt {
             claim_amount,

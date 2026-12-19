@@ -106,6 +106,7 @@ type DuskEventTypes = [
   TypeNamed<"borrowInterestPaid">,
   TypeNamed<"borrowPositionLiquidated">,
   TypeNamed<"debtFreePositionClosed">,
+  TypeNamed<"repaidLeveragePartlyWithdrawn">,
   TypeNamed<"debtSource">,
   TypeNamed<"feeProfile">,
   TypeNamed<"harvestAuthorityUpdated">,

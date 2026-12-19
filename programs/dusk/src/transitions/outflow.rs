@@ -17,9 +17,9 @@ use crate::{
     errors::ErrorCode,
     math::{mul_div_u128, slots_to_ms},
     state::{
-        Market, OutflowKind, OutflowState, OUTFLOW_BORROW_SHARE_BPS, OUTFLOW_CASH_METER, OUTFLOW_COLLATERAL_VAULT,
-        OUTFLOW_CUSTODY_METER, OUTFLOW_FLOOR_FALL_HALF_LIFE_MS, OUTFLOW_FLOOR_RISE_HALF_LIFE_MS,
-        OUTFLOW_FLOOR_WARMUP_MS, OUTFLOW_OPERATOR_FLOOR_BPS, OUTFLOW_RESERVE_VAULT,
+        Market, MarketAsset, OutflowKind, OutflowState, OUTFLOW_BORROW_SHARE_BPS, OUTFLOW_CASH_METER,
+        OUTFLOW_COLLATERAL_VAULT, OUTFLOW_CUSTODY_METER, OUTFLOW_FLOOR_FALL_HALF_LIFE_MS,
+        OUTFLOW_FLOOR_RISE_HALF_LIFE_MS, OUTFLOW_FLOOR_WARMUP_MS, OUTFLOW_OPERATOR_FLOOR_BPS, OUTFLOW_RESERVE_VAULT,
     },
 };
 
@@ -469,6 +469,20 @@ impl Market {
             }
         }
         Ok(available)
+    }
+
+    /// Raw atoms a payout of `asset` that its holder cannot size (a harvest,
+    /// a referral claim, a repaid leverage withdrawal) may take now: the
+    /// smaller room of that side's two meters under the share the commit
+    /// applies. Such a payout pays at most this and the rest stays owed, so a
+    /// claim larger than one day's cap leaves over several days instead of
+    /// never. Reverts `OutflowLimitExceeded` when nothing fits.
+    pub(crate) fn payout_room(&self, asset: MarketAsset, slot: u64) -> Result<u64> {
+        let side = usize::from(asset == MarketAsset::Quote);
+        let room = self.outflow_available(slot, self.outflow.cap_bps, OutflowKind::Outflow)?[side];
+        let room = room[OUTFLOW_CASH_METER].min(room[OUTFLOW_CUSTODY_METER]);
+        require!(room > 0, ErrorCode::OutflowLimitExceeded);
+        Ok(room)
     }
 }
 

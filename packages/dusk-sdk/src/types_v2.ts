@@ -12477,6 +12477,19 @@ export type Dusk = {
       ]
     },
     {
+      "name": "repaidLeveragePartlyWithdrawn",
+      "discriminator": [
+        241,
+        146,
+        193,
+        52,
+        101,
+        134,
+        77,
+        23
+      ]
+    },
+    {
       "name": "retiredJuniorBurned",
       "discriminator": [
         29,
@@ -22261,6 +22274,51 @@ export type Dusk = {
           {
             "name": "minQuoteAmountOut",
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "repaidLeveragePartlyWithdrawn",
+      "docs": [
+        "A repaid leverage position paid out the part of its collateral the outflow",
+        "breaker's room allowed; the rest stays in the open position until a later",
+        "withdrawal empties and closes it."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "position",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "baseReceived",
+            "type": "u64"
+          },
+          {
+            "name": "quoteReceived",
+            "type": "u64"
+          },
+          {
+            "name": "collateralRemaining",
+            "type": "u64"
+          },
+          {
+            "name": "metadata",
+            "type": {
+              "defined": {
+                "name": "marketEventMetadata"
+              }
+            }
           }
         ]
       }

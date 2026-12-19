@@ -212,6 +212,31 @@ fn collateral_exits_use_custody_room_and_cash_outflows_need_both() {
 }
 
 #[test]
+fn a_payout_room_is_the_smaller_meter_room_and_an_exact_payout_fits() {
+    // Collateral three times the reserve: cash cap 100,000, custody cap 400,000.
+    let mut f = Fixture::new([[1_000_000, 3_000_000, 0], [1_000_000, 0, 0]]);
+    f.apply(out(BASE, C, 350_000), OutflowKind::Outflow).unwrap();
+    // A reserve payout must fit both meters: custody has 50,000 left.
+    assert_eq!(f.market.payout_room(MarketAsset::Base, f.slot).unwrap(), 50_000);
+    assert_eq!(f.market.payout_room(MarketAsset::Quote, f.slot).unwrap(), 100_000);
+    f.apply(out(BASE, R, 50_000), OutflowKind::Outflow).unwrap();
+    assert_eq!(
+        f.market.payout_room(MarketAsset::Base, f.slot).unwrap_err(),
+        error!(ErrorCode::OutflowLimitExceeded)
+    );
+    // The custody floor fell with the exits (cap 360,000); six hours refill
+    // 90,000 of the 400,000 used, and a payout of exactly the room fits.
+    f.wait(6 * HOUR);
+    let room = f.market.payout_room(MarketAsset::Base, f.slot).unwrap();
+    assert!(room > 0);
+    f.apply(out(BASE, R, room as i64), OutflowKind::Outflow).unwrap();
+    assert_eq!(
+        f.apply(out(BASE, R, 1), OutflowKind::Outflow).unwrap_err(),
+        error!(ErrorCode::OutflowLimitExceeded)
+    );
+}
+
+#[test]
 fn leverage_moves_between_reserve_and_leverage_vault_are_internal() {
     let mut f = Fixture::new(POOL);
     let mut open = [[0; 3]; 2];

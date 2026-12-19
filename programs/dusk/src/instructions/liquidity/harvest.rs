@@ -237,14 +237,16 @@ impl<'info> Harvest<'info> {
             }
         };
 
-        // Swap fees are paid in full from swap-fee custody and credited
-        // interest from reserve cash as it allows; both leave the reserve
-        // vault in one transfer. Unpaid interest stays claimable.
+        // Swap fees from swap-fee custody and credited interest from reserve
+        // cash as it allows, together at most the outflow breaker's room;
+        // both leave the reserve vault in one transfer. Whatever is unpaid
+        // stays claimable.
+        let room = ctx.accounts.market.payout_room(market_asset, Clock::get()?.slot)?;
         let receipt = ctx
             .accounts
             .market
             .side_mut(market_asset)
-            .settle_yield_claim(&mut ctx.accounts.yield_account)?;
+            .settle_yield_claim(&mut ctx.accounts.yield_account, room)?;
         let recipient_balance_before = ctx.accounts.recipient_asset_account.amount;
         transfer_checked_with_remaining_accounts(
             ctx.accounts.market.to_account_info(),
