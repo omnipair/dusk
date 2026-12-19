@@ -326,6 +326,7 @@ fn a_harvest_pays_at_most_the_breaker_room_and_keeps_the_rest_claimable() {
     let (mut side, mut account) = side_with_claim();
     let receipt = side.settle_yield_claim(&mut account, 10).unwrap();
     assert_eq!((receipt.swap_fee_amount, receipt.interest_amount), (10, 0));
+    assert_eq!((receipt.swap_fee_remaining, receipt.interest_remaining), (20, 40));
     assert_eq!((account.accrued_swap_fee_amount, account.accrued_interest_amount), (20, 40));
     assert_eq!((side.fees.swap_fee_liability, side.fees.swap_fee_custody_balance), (20, 20));
     side.fees.assert_backed().unwrap();

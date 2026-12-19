@@ -23992,6 +23992,14 @@ export type Dusk = {
                 "name": "marketEventMetadata"
               }
             }
+          },
+          {
+            "name": "swapFeeRemaining",
+            "docs": [
+              "Swap fees still claimable by the holder after this claim: a harvest",
+              "pays at most the outflow breaker's room, swap fees first."
+            ],
+            "type": "u64"
           }
         ]
       }

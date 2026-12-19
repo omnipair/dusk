@@ -280,6 +280,7 @@ impl<'info> Harvest<'info> {
             interest_remaining: receipt.interest_remaining,
             recipient_credit,
             metadata: MarketEventMetadata::new(ctx.accounts.caller.key(), market_key)?,
+            swap_fee_remaining: receipt.swap_fee_remaining,
         });
         Ok(())
     }

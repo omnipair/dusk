@@ -280,6 +280,9 @@ pub struct YieldClaimed {
     /// Total amount credited to the recipient after transfer fees.
     pub recipient_credit: u64,
     pub metadata: MarketEventMetadata,
+    /// Swap fees still claimable by the holder after this claim: a harvest
+    /// pays at most the outflow breaker's room, swap fees first.
+    pub swap_fee_remaining: u64,
 }
 
 #[event]

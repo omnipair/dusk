@@ -85,7 +85,9 @@ Each meter keeps one level of used room in billionths of an atom.
   open position (`RepaidLeveragePartlyWithdrawn`) and closes it once a
   withdrawal empties it. It reverts `OutflowLimitExceeded` only when no room
   is left. Every other outflow is sized by its holder (an operator claim's
-  `max_debit`, withdrawal and exit amounts) and reverts over the limit.
+  `max_debit`, withdrawal and exit amounts; `withdraw_all_collateral` sweeps
+  a position, but `withdraw_collateral` takes an amount) and reverts over the
+  limit. `YieldClaimed` reports the swap fees and interest still owed.
 
 ## Kinds
 

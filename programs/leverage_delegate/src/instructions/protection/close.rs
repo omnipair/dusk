@@ -55,9 +55,10 @@ impl<'info> CloseProtectionOrder<'info> {
             a.quote_mint.key(),
             LeverageDelegateError::InvalidTokenAccount
         );
-        // Swap fees are always payable, so a harvest clears them. Credited
-        // interest is paid as reserve cash allows; what is left stays on the
-        // yield account. Its recipient (the sponsor) harvests it from Dusk
+        // Swap fees are paid first and are always backed, but a harvest pays
+        // at most Dusk's outflow breaker room, so clearing a large amount can
+        // take more than one harvest. Credited interest is paid as reserve
+        // cash allows; what is left stays on the yield account. Its recipient (the sponsor) harvests it from Dusk
         // directly, passing this order as owner and the order's canonical LP
         // account, which anyone can recreate after this close. Dusk only
         // creates a yield account for its market's assets, which binds both

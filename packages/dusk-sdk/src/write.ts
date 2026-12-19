@@ -1575,7 +1575,9 @@ export class DuskWrite {
     }, remainingAccounts: params.remainingAccounts });
   }
 
-  /** Return all collateral after a complete leverage repayment and close the position. */
+  /** After a complete leverage repayment, return the collateral the outflow breaker's room allows
+   * (`outflowPayoutRoom`). The rest stays in the open position; the withdrawal that empties it closes
+   * the position. Set `minCollateralOut` to what the room covers, or a partial payout reverts. */
   async withdrawRepaidLeverageInstruction(params: WithdrawRepaidLeverageParams): Promise<TransactionInstruction> {
     const market = address(params.market);
     const collateralMint = address(params.collateralMint);

@@ -373,6 +373,7 @@ impl MarketSide {
             swap_fee_amount,
             interest_amount,
             interest_remaining: u64::try_from(yield_account.accrued_interest_amount).unwrap_or(u64::MAX),
+            swap_fee_remaining: yield_account.accrued_swap_fee_amount,
             remaining_swap_fee_liability: self.fees.swap_fee_liability,
         })
     }
@@ -510,6 +511,8 @@ pub struct YieldClaimReceipt {
     pub interest_amount: u64,
     /// Credited interest still claimable by the holder.
     pub interest_remaining: u64,
+    /// Swap fees still claimable by the holder.
+    pub swap_fee_remaining: u64,
     pub remaining_swap_fee_liability: u64,
 }
 
