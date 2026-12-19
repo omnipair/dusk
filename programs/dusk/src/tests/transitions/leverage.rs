@@ -144,6 +144,7 @@ fn test_market(base_cash: u64, quote_cash: u64) -> Market {
         last_update_slot: 0,
         reduce_only: false,
         bump: 255,
+        outflow: Default::default(),
     };
     market.prepare_amm_for_swap(0).unwrap();
     market.refresh_risk().unwrap();

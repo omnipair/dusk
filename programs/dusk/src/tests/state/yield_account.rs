@@ -42,10 +42,10 @@ fn cash_limited_claim_keeps_the_unpaid_interest_claimable() {
     account.accrue(10, 3 * YIELD_GROWTH_SCALE_Q64, 5 * YIELD_GROWTH_SCALE_Q64).unwrap();
     assert_eq!(account.accrued_swap_fee_amount, 30);
     assert_eq!(account.accrued_interest_amount, 50);
-    account.clear_claimed(20).unwrap();
+    account.clear_claimed(30, 20).unwrap();
     assert_eq!(account.accrued_swap_fee_amount, 0);
     assert_eq!(account.accrued_interest_amount, 30);
-    assert!(account.clear_claimed(31).is_err());
+    assert!(account.clear_claimed(0, 31).is_err());
 }
 
 #[test]
@@ -67,6 +67,15 @@ fn uncheckpointed_interest_above_u64_still_checkpoints() {
     assert!(account.accrued_interest_amount > u128::from(u64::MAX));
     // Paying a u64 slice leaves the excess claimable.
     let total = account.accrued_interest_amount;
-    account.clear_claimed(u64::MAX).unwrap();
+    account.clear_claimed(0, u64::MAX).unwrap();
     assert_eq!(account.accrued_interest_amount, total - u128::from(u64::MAX));
+}
+
+#[test]
+fn a_room_limited_claim_keeps_the_unpaid_swap_fees_claimable() {
+    let mut account = empty_yield_account();
+    account.accrue(10, 3 * YIELD_GROWTH_SCALE_Q64, 0).unwrap();
+    account.clear_claimed(12, 0).unwrap();
+    assert_eq!(account.accrued_swap_fee_amount, 18);
+    assert!(account.clear_claimed(19, 0).is_err());
 }

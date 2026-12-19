@@ -65,7 +65,7 @@ export async function previewLeverageAction(program: Program<Dusk>, params: Prev
       flow(value.debtAssetMint as PublicKey, amount("ownerDebit"), amount("ownerCredit")); matched++;
     } else if (event.name === "leveragePositionClosed") {
       flow(value.debtAssetMint as PublicKey, 0n, amount("residual")); matched++;
-    } else if (event.name === "debtFreePositionClosed") {
+    } else if (event.name === "debtFreePositionClosed" || event.name === "repaidLeveragePartlyWithdrawn") {
       flow(market.baseSide.assetMint, 0n, amount("baseReceived"));
       flow(market.quoteSide.assetMint, 0n, amount("quoteReceived")); matched++;
     }

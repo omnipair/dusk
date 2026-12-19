@@ -298,3 +298,40 @@ fn invalid_auction_split_is_rejected_before_liabilities_move() {
     assert_eq!(side.fees.protocol_fee_liability().unwrap(), 0);
     assert_eq!(side.fees.buyback_fee_liability().unwrap(), 0);
 }
+
+#[test]
+fn a_harvest_pays_at_most_the_breaker_room_and_keeps_the_rest_claimable() {
+    // 30 of swap fees and 40 of credited interest owed, with cash for all.
+    let side_with_claim = || {
+        let mut side = MarketSide::default();
+        side.fees.swap_fee_custody_balance = 30;
+        side.fees.swap_fee_liability = 30;
+        side.fees.ledger.credited = 40;
+        side.reserves.cash_reserve = 40;
+        side.reserves.live_reserve = 40;
+        let account = crate::state::YieldAccount {
+            accrued_swap_fee_amount: 30,
+            accrued_interest_amount: 40,
+            ..Default::default()
+        };
+        (side, account)
+    };
+    // Room for 35: swap fees first, then 5 of interest.
+    let (mut side, mut account) = side_with_claim();
+    let receipt = side.settle_yield_claim(&mut account, 35).unwrap();
+    assert_eq!((receipt.swap_fee_amount, receipt.interest_amount, receipt.claim_amount), (30, 5, 35));
+    assert_eq!((account.accrued_swap_fee_amount, account.accrued_interest_amount), (0, 35));
+    assert_eq!(side.fees.ledger.credited, 35);
+    // Room for 10: part of the swap fees, which stay owed and backed.
+    let (mut side, mut account) = side_with_claim();
+    let receipt = side.settle_yield_claim(&mut account, 10).unwrap();
+    assert_eq!((receipt.swap_fee_amount, receipt.interest_amount), (10, 0));
+    assert_eq!((receipt.swap_fee_remaining, receipt.interest_remaining), (20, 40));
+    assert_eq!((account.accrued_swap_fee_amount, account.accrued_interest_amount), (20, 40));
+    assert_eq!((side.fees.swap_fee_liability, side.fees.swap_fee_custody_balance), (20, 20));
+    side.fees.assert_backed().unwrap();
+    // Room beyond the claim pays it whole.
+    let (mut side, mut account) = side_with_claim();
+    assert_eq!(side.settle_yield_claim(&mut account, u64::MAX).unwrap().claim_amount, 70);
+    assert_eq!((account.accrued_swap_fee_amount, account.accrued_interest_amount), (0, 0));
+}

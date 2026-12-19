@@ -2316,6 +2316,66 @@
       "args": []
     },
     {
+      "name": "configure_outflow_breaker",
+      "discriminator": [
+        47,
+        174,
+        122,
+        82,
+        228,
+        71,
+        31,
+        123
+      ],
+      "accounts": [
+        {
+          "name": "authority_signer",
+          "signer": true
+        },
+        {
+          "name": "futarchy_authority",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  117,
+                  116,
+                  97,
+                  114,
+                  99,
+                  104,
+                  121,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "ConfigureOutflowBreakerArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "configure_protocol_auction",
       "discriminator": [
         169,
@@ -6130,6 +6190,107 @@
       ]
     },
     {
+      "name": "lower_outflow_cap",
+      "docs": [
+        "The operator lowers its absolute daily outflow cap at once."
+      ],
+      "discriminator": [
+        21,
+        177,
+        105,
+        101,
+        192,
+        251,
+        37,
+        84
+      ],
+      "accounts": [
+        {
+          "name": "operator",
+          "signer": true
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116,
+                  95,
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.base_side.asset_mint",
+                "account": "Market"
+              },
+              {
+                "kind": "account",
+                "path": "market.quote_side.asset_mint",
+                "account": "Market"
+              },
+              {
+                "kind": "account",
+                "path": "market.params_hash",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "event_authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  95,
+                  95,
+                  101,
+                  118,
+                  101,
+                  110,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "LowerOutflowCapArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "open_leverage",
       "discriminator": [
         182,
@@ -7451,6 +7612,100 @@
       }
     },
     {
+      "name": "preview_outflow",
+      "docs": [
+        "Outflow circuit breaker room per side: what one withdrawal or borrow",
+        "can take now before it reverts."
+      ],
+      "discriminator": [
+        138,
+        75,
+        150,
+        120,
+        162,
+        140,
+        136,
+        141
+      ],
+      "accounts": [
+        {
+          "name": "market",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116,
+                  95,
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.base_side.asset_mint",
+                "account": "Market"
+              },
+              {
+                "kind": "account",
+                "path": "market.quote_side.asset_mint",
+                "account": "Market"
+              },
+              {
+                "kind": "account",
+                "path": "market.params_hash",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "futarchy_authority",
+          "docs": [
+            "Holds the global cap share the market mirrors at its next accrual."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  117,
+                  116,
+                  97,
+                  114,
+                  99,
+                  104,
+                  121,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": [],
+      "returns": {
+        "defined": {
+          "name": "PreviewOutflow"
+        }
+      }
+    },
+    {
       "name": "preview_swap",
       "discriminator": [
         98,
@@ -8635,9 +8890,10 @@
       "accounts": [
         {
           "name": "authority_signer",
-          "writable": true,
-          "signer": true,
-          "address": "3YL87sTCrHMB6DYKorE9CCN4dL45kZPahoREcMLDY6QV"
+          "docs": [
+            "The guardian (may only switch it on) or the futarchy authority."
+          ],
+          "signer": true
         },
         {
           "name": "futarchy_authority",
@@ -8845,9 +9101,41 @@
           }
         },
         {
+          "name": "futarchy_authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  117,
+                  116,
+                  97,
+                  114,
+                  99,
+                  104,
+                  121,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
           "name": "authority_signer",
-          "signer": true,
-          "address": "3YL87sTCrHMB6DYKorE9CCN4dL45kZPahoREcMLDY6QV"
+          "docs": [
+            "The guardian (may only switch guards on) or the futarchy authority."
+          ],
+          "signer": true
         },
         {
           "name": "event_authority",
@@ -12014,6 +12302,19 @@
       ]
     },
     {
+      "name": "OutflowCapUpdated",
+      "discriminator": [
+        205,
+        190,
+        189,
+        165,
+        129,
+        217,
+        142,
+        55
+      ]
+    },
+    {
       "name": "ProtocolAuctionConfigUpdated",
       "discriminator": [
         178,
@@ -12167,6 +12468,19 @@
         8,
         235,
         222
+      ]
+    },
+    {
+      "name": "RepaidLeveragePartlyWithdrawn",
+      "discriminator": [
+        241,
+        146,
+        193,
+        52,
+        101,
+        134,
+        77,
+        23
       ]
     },
     {
@@ -12995,6 +13309,26 @@
       "code": 6151,
       "name": "LaunchPriceOutOfRange",
       "msg": "A market must launch at a price from 1e-12 to 1e12 quote per whole base token"
+    },
+    {
+      "code": 6152,
+      "name": "OutflowLimitExceeded",
+      "msg": "Outflow cap reached: try again later or withdraw less; the log says what fits now"
+    },
+    {
+      "code": 6153,
+      "name": "WithdrawalsPaused",
+      "msg": "Withdrawals are paused for this market"
+    },
+    {
+      "code": 6154,
+      "name": "InvalidGuardian",
+      "msg": "Only the guardian or the futarchy authority may change this guard"
+    },
+    {
+      "code": 6155,
+      "name": "InvalidOutflowCap",
+      "msg": "Outflow cap share must be between 1 and 10,000 basis points"
     }
   ],
   "types": [
@@ -14640,6 +14974,22 @@
       }
     },
     {
+      "name": "ConfigureOutflowBreakerArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "guardian",
+            "type": "pubkey"
+          },
+          {
+            "name": "outflow_cap_bps",
+            "type": "u16"
+          }
+        ]
+      }
+    },
+    {
       "name": "ConfigureProtocolAuctionArgs",
       "type": {
         "kind": "struct",
@@ -15855,6 +16205,21 @@
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "guardian",
+            "docs": [
+              "Emergency key: may switch reduce-only and withdrawal pauses on, never",
+              "off. The futarchy authority rotates it and switches guards off."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "outflow_cap_bps",
+            "docs": [
+              "Share of a meter's floor that may leave a market per 24 hours."
+            ],
+            "type": "u16"
           }
         ]
       }
@@ -18475,6 +18840,26 @@
       }
     },
     {
+      "name": "LowerOutflowCapArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "base_amount",
+            "type": {
+              "option": "u64"
+            }
+          },
+          {
+            "name": "quote_amount",
+            "type": {
+              "option": "u64"
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "LpTransferred",
       "docs": [
         "One LP transfer checkpointed by the Dusk Token-2022 transfer hook. Every LP",
@@ -18735,6 +19120,18 @@
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "outflow",
+            "docs": [
+              "Outflow circuit breaker (see `state/outflow.rs`). Last, so every",
+              "earlier field keeps its offset."
+            ],
+            "type": {
+              "defined": {
+                "name": "OutflowState"
+              }
+            }
           }
         ]
       }
@@ -19423,6 +19820,19 @@
                 "type": "u16"
               }
             ]
+          },
+          {
+            "name": "OutflowCap",
+            "fields": [
+              {
+                "name": "base_amount",
+                "type": "u64"
+              },
+              {
+                "name": "quote_amount",
+                "type": "u64"
+              }
+            ]
           }
         ]
       }
@@ -19494,6 +19904,10 @@
           },
           {
             "name": "reduce_only",
+            "type": "bool"
+          },
+          {
+            "name": "withdrawals_paused",
             "type": "bool"
           },
           {
@@ -20313,6 +20727,166 @@
       }
     },
     {
+      "name": "OutflowCapUpdated",
+      "docs": [
+        "The operator's absolute daily outflow cap per side; zero means none."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "base_amount",
+            "type": "u64"
+          },
+          {
+            "name": "quote_amount",
+            "type": "u64"
+          },
+          {
+            "name": "metadata",
+            "type": {
+              "defined": {
+                "name": "MarketEventMetadata"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "OutflowMeter",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "level_nad",
+            "docs": [
+              "Used capacity in billionths of a raw token atom: raised by every metered",
+              "outflow, lowered only by the linear refill, never by an inflow."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "floor_nad",
+            "docs": [
+              "Pessimistic balance of the vaults this meter watches, in billionths of",
+              "a raw token atom."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "floor_init_slot",
+            "docs": [
+              "One plus the slot at which the floor was first set; zero while unset."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "OutflowSide",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "meters",
+            "docs": [
+              "`[cash, custody]`."
+            ],
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "OutflowMeter"
+                  }
+                },
+                2
+              ]
+            }
+          },
+          {
+            "name": "observed",
+            "docs": [
+              "Balances of `[reserve, collateral, leverage]` vaults at the end of the",
+              "last metered instruction that included each."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                3
+              ]
+            }
+          },
+          {
+            "name": "leverage_vault",
+            "docs": [
+              "Canonical leverage collateral vault, `[\"leverage_collateral\", market,",
+              "mint]`, fixed at market creation. The other two keys live in",
+              "`MarketSide`."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "operator_cap",
+            "docs": [
+              "Operator's absolute daily cap in raw atoms; zero means none. The",
+              "effective cap of each meter is the smaller of this and the share cap."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "OutflowState",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "withdrawals_paused",
+            "docs": [
+              "Guardian or futarchy pause: every metered outflow that adds risk or",
+              "removes assets reverts, and so does every hLP rescue; liquidations and",
+              "swaps keep running."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "cap_bps",
+            "docs": [
+              "Mirror of `FutarchyAuthority::outflow_cap_bps`."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "last_slot",
+            "type": "u64"
+          },
+          {
+            "name": "sides",
+            "docs": [
+              "`[base, quote]`."
+            ],
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "OutflowSide"
+                  }
+                },
+                2
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "PositionDebtSidePreview",
       "type": {
         "kind": "struct",
@@ -20732,6 +21306,59 @@
               "collateral atoms times NAD at the current exposure."
             ],
             "type": "u128"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PreviewOutflow",
+      "docs": [
+        "Outflow circuit breaker room now, in raw atoms per side. An outflow from",
+        "the reserve or leverage vault must fit both its side's `cash` and",
+        "`custody` room; a collateral withdrawal only `custody`. Borrows fit",
+        "`borrow`. Larger requests revert; take what fits and retry as it refills."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "withdrawals_paused",
+            "type": "bool"
+          },
+          {
+            "name": "base_cash",
+            "type": "u64"
+          },
+          {
+            "name": "base_custody",
+            "type": "u64"
+          },
+          {
+            "name": "base_borrow",
+            "type": "u64"
+          },
+          {
+            "name": "quote_cash",
+            "type": "u64"
+          },
+          {
+            "name": "quote_custody",
+            "type": "u64"
+          },
+          {
+            "name": "quote_borrow",
+            "type": "u64"
+          },
+          {
+            "name": "base_daily_cap",
+            "docs": [
+              "Each side's cash-meter cap: how much refills per 24 hours."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "quote_daily_cap",
+            "type": "u64"
           }
         ]
       }
@@ -21646,6 +22273,51 @@
       }
     },
     {
+      "name": "RepaidLeveragePartlyWithdrawn",
+      "docs": [
+        "A repaid leverage position paid out the part of its collateral the outflow",
+        "breaker's room allowed; the rest stays in the open position until a later",
+        "withdrawal empties and closes it."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "position",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "base_received",
+            "type": "u64"
+          },
+          {
+            "name": "quote_received",
+            "type": "u64"
+          },
+          {
+            "name": "collateral_remaining",
+            "type": "u64"
+          },
+          {
+            "name": "metadata",
+            "type": {
+              "defined": {
+                "name": "MarketEventMetadata"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "RepayArgs",
       "type": {
         "kind": "struct",
@@ -22026,6 +22698,29 @@
         "fields": [
           {
             "name": "reduce_only",
+            "docs": [
+              "`None` leaves the flag as it is."
+            ],
+            "type": {
+              "option": "bool"
+            }
+          },
+          {
+            "name": "withdrawals_paused",
+            "docs": [
+              "Stops every outflow that adds risk or removes assets; swaps and",
+              "borrower liquidations keep running. `None` leaves it as it is."
+            ],
+            "type": {
+              "option": "bool"
+            }
+          },
+          {
+            "name": "clear_operator_cap",
+            "docs": [
+              "Futarchy authority only: clears the operator's absolute outflow cap,",
+              "so the protocol share applies alone."
+            ],
             "type": "bool"
           }
         ]
@@ -23291,6 +23986,14 @@
                 "name": "MarketEventMetadata"
               }
             }
+          },
+          {
+            "name": "swap_fee_remaining",
+            "docs": [
+              "Swap fees still claimable by the holder after this claim: a harvest",
+              "pays at most the outflow breaker's room, swap fees first."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -23522,7 +24225,7 @@
         "included, is a `u128` with eighteen decimals (`PRICE_SCALE`)."
       ],
       "type": "u8",
-      "value": "24"
+      "value": "25"
     },
     {
       "name": "MARKET_PARAMS_HASH_DOMAIN",

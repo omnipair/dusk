@@ -11,6 +11,33 @@ not claims about the current ABI. The current IDL contains 58 public
 instructions; the checked-in instruction registry is authoritative for the
 current required set.
 
+## Outflow circuit breaker (2026-12-17)
+
+The breaker meters every custody-moving instruction except swaps by the
+physical change of the market's canonical vaults (`docs/OUTFLOW_BREAKER.md`).
+Measured against the PR #120 branch in one LiteSVM run each:
+
+- Ordinary same-slot legacy-SPL swap (`cpmm_same_slot`): 98,717 CU, was
+  96,912 (the 100,000 guard holds). Swaps only load and store the larger
+  market (the breaker state is one batched 363-byte read and write) and record
+  their two reserve balances by a direct vault read.
+- The first swap after time has passed also advances the breaker clock
+  (floors, refill, credit decay): `cpmm_advanced_slot` 133,295, was 126,585.
+- Metered instructions pay for the account scan and booking, roughly 10k to
+  40k CU at their maxima (flash liquidation units the most). `openLeverage`
+  stays the heaviest instruction at 1,063,851 CU (21.5% headroom, was
+  1,062,042).
+
+The checked-in swap-scenario baselines were re-measured on this binary with the
+ceilings off, after the full suite passed.
+
+2026-12-19: liquidations and hLP rescues left the breaker and inflows stopped
+adding room, which only removes work: the breaker state is one batched 299-byte
+read and write, a liquidation or rescue only records its vault balances, and
+the clock no longer decays credit. The figures above are from the 2026-12-17
+binary; the checked-in ceilings were re-checked by the LiteSVM suite on the
+new one.
+
 ## Multi-family parameter proposals (2026-10-07)
 
 This retained measurement used seven families. The current ABI has eight,

@@ -169,7 +169,8 @@ export function accrueGrowthQ64(input: {
  * index from `interestGrowthIndexQ64` read with the account. The index
  * includes interest up to the market's last accrual.
  *
- * A harvest pays `min(claimable, cashReserve)` of the asset's reserve side;
+ * A harvest pays `min(claimable, cashReserve)` of the asset's reserve side,
+ * within the outflow breaker's room after owed swap fees;
  * the rest stays claimable (`harvestableInterest`). */
 export function claimableInterest(input: {
   yieldAccount: Pick<YieldAccount, "tokenKind" | "escrowBalance" | "accruedInterestAmount" | "interestCheckpointQ64" | "interestRemainderQ64">;
@@ -191,12 +192,30 @@ export function claimableInterest(input: {
 }
 
 /** Interest a harvest pays now: claimable interest limited by the asset's
- * reserve cash. Unpaid interest stays claimable and is not lost. */
+ * reserve cash and, when `outflowRoom` is given (`outflowPayoutRoom` of a
+ * `previewOutflow`), by the outflow breaker's room left after the holder's
+ * owed swap fees, which a harvest pays first. `swapFeeOwed` must be all
+ * the swap fees the harvest will pay the holder: the stored
+ * `accruedSwapFeeAmount` plus what the holder earned since its checkpoint,
+ * including unallocated fees the harvest first carries into the index. The
+ * stored amount alone can be short, which overstates the interest; a larger
+ * value only understates it. Without `outflowRoom` the breaker is not
+ * counted and the result can exceed what a harvest pays. A share raised by
+ * the futarchy authority applies to a market from its next accrual, which a
+ * harvest runs first. Unpaid interest stays claimable and is not lost. */
 export function harvestableInterest(input: {
   claimable: bigint;
   market: Pick<Market, "baseSide" | "quoteSide">;
   asset: "base" | "quote";
+  swapFeeOwed?: bigint;
+  outflowRoom?: bigint;
 }): bigint {
   const cash = BigInt((input.asset === "base" ? input.market.baseSide : input.market.quoteSide).reserves.cashReserve.toString());
-  return input.claimable < cash ? input.claimable : cash;
+  let paid = input.claimable < cash ? input.claimable : cash;
+  if (input.outflowRoom !== undefined) {
+    const fees = input.swapFeeOwed ?? 0n;
+    const left = input.outflowRoom > fees ? input.outflowRoom - fees : 0n;
+    if (paid > left) paid = left;
+  }
+  return paid;
 }

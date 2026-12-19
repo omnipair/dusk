@@ -146,6 +146,13 @@ pub(crate) fn accrue_market_interest<'info>(
     let key = market.key();
     accrue_market_interest_data(market, key, current_slot, event_authority.clone())?;
     market.book_protocol_interest(futarchy_authority.protocol_auction_split)?;
+    // The outflow cap share is a protocol setting each market mirrors, so the
+    // instructions that do not take the futarchy account still read it.
+    if market.outflow.cap_bps != futarchy_authority.outflow_cap_bps {
+        // Elapsed refill closes under the share that applied to it.
+        market.advance_outflow_to(current_slot)?;
+        market.outflow.cap_bps = futarchy_authority.outflow_cap_bps;
+    }
     let protocol_markup_bps = futarchy_authority.revenue_share.interest_bps;
     // Elapsed debt and fee ownership close under the previous global setting.
     // The new authority value applies only to this market's future intervals.

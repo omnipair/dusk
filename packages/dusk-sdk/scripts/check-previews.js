@@ -284,6 +284,34 @@ test("hLP capacity helper binds all mints and preserves native status, ceilings 
 });
 
 
+test("outflow preview binds the futarchy authority and gives the payout room per side", async () => {
+  const { createDuskProgram } = await import("../dist/program.js");
+  const { deriveFutarchyAuthorityAddress } = await import("../dist/constants.js");
+  const { outflowPayoutRoom } = await import("../dist/preview.js");
+  const { default: anchor } = await import("@coral-xyz/anchor");
+  const rpcValue = { err: null, logs: [], returnData: null };
+  const { connection, calls } = fixture(rpcValue);
+  const program = createDuskProgram({ connection, programId });
+  const expected = {
+    withdrawalsPaused: false,
+    baseCash: new anchor.BN(900), baseCustody: new anchor.BN(700), baseBorrow: new anchor.BN(450),
+    quoteCash: new anchor.BN(300), quoteCustody: new anchor.BN(800), quoteBorrow: new anchor.BN(150),
+    baseDailyCap: new anchor.BN(1_000), quoteDailyCap: new anchor.BN(2_000),
+  };
+  const encoded = program.coder.types.encode("previewOutflow", expected);
+  rpcValue.returnData = { programId: programId.toBase58(), data: [encoded.toString("base64"), "base64"] };
+  const preview = await new DuskGet(program).previewOutflow({ market: payer, feePayer: payer });
+  assert.equal(preview.baseDailyCap.toString(), "1000");
+  // A payout must fit both meters: the smaller room of its side.
+  assert.equal(outflowPayoutRoom(preview, "base"), 700n);
+  assert.equal(outflowPayoutRoom(preview, "quote"), 300n);
+  const tx = VersionedTransaction.deserialize(Buffer.from(calls[0].params[0], "base64"));
+  const ix = tx.message.compiledInstructions.at(-1);
+  assert.deepEqual(Array.from(ix.accountKeyIndexes, (i) => tx.message.staticAccountKeys[i].toBase58()), [
+    payer, deriveFutarchyAuthorityAddress(programId)[0],
+  ].map((key) => key.toBase58()));
+});
+
 test("hLP flash simulation never inserts budgets ahead of a bound settlement", async () => {
   const { reader, calls } = fixture();
   const discriminator = [1, 3, 5, 7, 2, 4, 6, 8];

@@ -52,10 +52,20 @@ pub struct MarketCreated {
     pub quote_decimals: u8,
 }
 
+/// The operator's absolute daily outflow cap per side; zero means none.
+#[event]
+pub struct OutflowCapUpdated {
+    pub market: Pubkey,
+    pub base_amount: u64,
+    pub quote_amount: u64,
+    pub metadata: MarketEventMetadata,
+}
+
 #[event]
 pub struct MarketReduceOnlyUpdated {
     pub market: Pubkey,
     pub reduce_only: bool,
+    pub withdrawals_paused: bool,
     pub metadata: MarketEventMetadata,
 }
 
@@ -270,6 +280,9 @@ pub struct YieldClaimed {
     /// Total amount credited to the recipient after transfer fees.
     pub recipient_credit: u64,
     pub metadata: MarketEventMetadata,
+    /// Swap fees still claimable by the holder after this claim: a harvest
+    /// pays at most the outflow breaker's room, swap fees first.
+    pub swap_fee_remaining: u64,
 }
 
 #[event]
@@ -999,6 +1012,20 @@ pub struct DebtFreePositionClosed {
     pub leverage: bool,
     pub base_received: u64,
     pub quote_received: u64,
+    pub metadata: MarketEventMetadata,
+}
+
+/// A repaid leverage position paid out the part of its collateral the outflow
+/// breaker's room allowed; the rest stays in the open position until a later
+/// withdrawal empties and closes it.
+#[event]
+pub struct RepaidLeveragePartlyWithdrawn {
+    pub market: Pubkey,
+    pub position: Pubkey,
+    pub owner: Pubkey,
+    pub base_received: u64,
+    pub quote_received: u64,
+    pub collateral_remaining: u64,
     pub metadata: MarketEventMetadata,
 }
 

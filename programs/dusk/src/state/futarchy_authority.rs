@@ -186,6 +186,11 @@ pub struct FutarchyAuthority {
     pub buyback_auction: ProtocolAuctionConfig,
     pub global_reduce_only: bool,
     pub bump: u8,
+    /// Emergency key: may switch reduce-only and withdrawal pauses on, never
+    /// off. The futarchy authority rotates it and switches guards off.
+    pub guardian: Pubkey,
+    /// Share of a meter's floor that may leave a market per 24 hours.
+    pub outflow_cap_bps: u16,
 }
 
 impl FutarchyAuthority {
@@ -198,6 +203,11 @@ impl FutarchyAuthority {
         self.validate_referral_interest_share_cap()?;
         require!(self.protocol_auction_split.is_valid(), ErrorCode::InvalidDistribution);
         self.recipients.validate()?;
+        require_keys_neq!(self.guardian, Pubkey::default(), ErrorCode::InvalidGuardian);
+        require!(
+            (1..=BPS_DENOMINATOR).contains(&self.outflow_cap_bps),
+            ErrorCode::InvalidOutflowCap
+        );
         self.fee_auction.validate()?;
         self.buyback_auction.validate()?;
         // One payout configuration: each lane's treasury is its revenue
@@ -278,6 +288,8 @@ impl FutarchyAuthority {
             )?,
             global_reduce_only: false,
             bump,
+            guardian: crate::constants::REDUCE_ONLY_EMERGENCY_AUTHORITY,
+            outflow_cap_bps: crate::state::DEFAULT_OUTFLOW_CAP_BPS,
         })
     }
 

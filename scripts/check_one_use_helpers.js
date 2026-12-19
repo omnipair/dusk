@@ -416,6 +416,12 @@ const internalDead = declarations.filter(({ crateCalls, recursive }) => crateCal
 // gate: new one-use helpers and stale exceptions both fail. Placement errors
 // are never baselined.
 const acceptedOneUseHelpers = new Map([
+  // The outflow breaker's single commit runs from the metering wrappers in
+  // lib.rs (one macro body), and the operator's instant cap cut is the
+  // lower_outflow_cap boundary, and the swap's reserve observation runs at
+  // the end of the swap handler; all are exercised directly by the breaker
+  // unit tests without Anchor account fixtures.
+  ["programs/dusk/src/transitions/outflow.rs", new Set(["commit_outflows", "lower_outflow_operator_caps", "observe_swap_reserves"])],
   // Keep the shared index capacity search and exact fractional-growth kernel
   // separate from market writes. Boundary tests exercise index overflow,
   // exhausted LP units, fee conservation, repayment, and liquidation recovery.

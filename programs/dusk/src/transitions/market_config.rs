@@ -748,6 +748,16 @@ impl Market {
                     );
                     next.max_daily_borrow_bps = *max_daily_borrow_bps;
                 }
+                MarketParameterUpdate::OutflowCap {
+                    base_amount,
+                    quote_amount,
+                } => {
+                    require!(
+                        self.outflow.sides[0].operator_cap != *base_amount
+                            || self.outflow.sides[1].operator_cap != *quote_amount,
+                        ErrorCode::ParameterUpdateNotMeaningful
+                    );
+                }
                 MarketParameterUpdate::CenterController { adjustment_step_nad } => {
                     require!(
                         self.config.amm.adjustment_step_nad != *adjustment_step_nad,
@@ -804,6 +814,7 @@ impl Market {
         let previous_curve_revision = self.curve_revision;
         let previous_risk_revision = self.risk_revision;
         let previous_last_update_slot = self.last_update_slot;
+        let previous_outflow = *self.outflow;
 
         let apply_result = (|| {
             // No elapsed interest, EMA decay, or risk integration may be
@@ -833,6 +844,15 @@ impl Market {
                         self.quote_side
                             .daily_borrow_bucket
                             .decay_to_slot(quote_limit, current_slot)?;
+                    }
+                    MarketParameterUpdate::OutflowCap {
+                        base_amount,
+                        quote_amount,
+                    } => {
+                        // Close elapsed refill under the old caps first.
+                        self.advance_outflow_to(current_slot)?;
+                        self.outflow.sides[0].operator_cap = *base_amount;
+                        self.outflow.sides[1].operator_cap = *quote_amount;
                     }
                     MarketParameterUpdate::Tranche {
                         junior_income_share_bps,
@@ -923,6 +943,7 @@ impl Market {
             self.curve_revision = previous_curve_revision;
             self.risk_revision = previous_risk_revision;
             self.last_update_slot = previous_last_update_slot;
+            *self.outflow = previous_outflow;
         }
         apply_result
     }

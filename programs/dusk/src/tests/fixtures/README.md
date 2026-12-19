@@ -85,6 +85,18 @@ cache's four square-root bounds, renamed `*_sqrt_price_e18`, move from
 `sqrt(price) * 1e9` to `sqrt(price) * 1e18` by the same factor; every captured
 cache is a CPMM with zero bounds, so their bytes do not change.
 
+Layout 25 appends the outflow circuit breaker state to `Market` (299
+bytes) and the guardian key and outflow cap share to `FutarchyAuthority` (34
+bytes). The breaker starts empty in every Market fixture: no floor, no level,
+no operator cap, no stored leverage vault keys, unpaused. The only other
+changed byte is the layout version (24 to 25), so each `*-layout25.bin` is
+its `*-layout24` predecessor with byte 429 set to 25 and 299 zero bytes
+appended; the SDK batch fixture's Market account is re-encoded the same way.
+`vob-authority-layout25.bin` is `vob-authority-layout18.bin` with the
+emergency key as guardian and a 1,000 bps cap share appended, the values
+`FutarchyAuthority::initialize` sets. The Market fixtures were renamed from
+`*-layout24` to `*-layout25`; the layout-18 authority remains as provenance.
+
 Historical reserve, debt, price and observation inputs otherwise remain
 unchanged. These are test-data conversions, not deployed-account migrations.
 
@@ -97,9 +109,10 @@ unchanged. These are test-data conversions, not deployed-account migrations.
 | `hlp-entry-layout19.bin` | `e59093281c392ff5466ef0e02173b4b266f4201f9175c38e8ba11cb1b7011b1c` |
 | `vob-market-layout19.bin` | `654868b6d03cb7463a9f2e16d68800ed29718aa95745e69918f80008a95f04a7` |
 | `hlp-entry-funding-layout19.bin` | `4c82944234e92dbc8b7e5eb9b1a49791543d49b90c3f7bbffb46db04d07907df` |
-| `hlp-entry-funding-layout24.bin` | `29c670e03203d2f059e1c1dd4bbb0567eabc07dffa3f55386d668490d523742c` |
-| `hlp-entry-layout24.bin` | `40858491a729d60db0171e26c27cbbc92624447e237114d0f6efc5f9bd72ea47` |
-| `vob-market-layout24.bin` | `3bdb31bf215f27ce439f7c12f88d3cfe3c6f0dad77735de188d984cf6591dd87` |
+| `hlp-entry-funding-layout25.bin` | `987077412d366018aac32f83dc81a6962582fa1e9b0a080d979a5d7a126c7de0` |
+| `hlp-entry-layout25.bin` | `4094dc257f817fbdc9a3bdb7bc658a226c0604577e6c21857a8555ce435c8a0b` |
+| `vob-market-layout25.bin` | `921fd797820673b6dbc68d148104cdfcd41ccebab926783416ab1c4199ebe020` |
+| `vob-authority-layout25.bin` | `3b8a4d4878ae18d712032c1f14de282b067c26cf0918ae1e7c19c5ede225d476` |
 
 ## Indexed-funding hLP entry snapshot
 

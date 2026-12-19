@@ -119,10 +119,11 @@ pub(super) fn set_hlp_yield_recipient<'info>(
     )
 }
 
-/// Harvest pays swap fees in full and credited interest as far as reserve
-/// cash allows, refusing a claim that would pay nothing. With no swap fees
-/// and no cash the harvest is skipped: the interest stays on the yield
-/// account for its recipient, the order owner, to harvest from Dusk later.
+/// Harvest pays swap fees first and credited interest as far as reserve cash
+/// allows, together at most Dusk's outflow breaker room, refusing a claim
+/// that would pay nothing. With no swap fees and no cash the harvest is
+/// skipped: the interest stays on the yield account for its recipient, the
+/// order owner, to harvest from Dusk later, as does anything the room left.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn claim_hlp_yield_if_available<'info>(
     accrued_swap_fee_amount: u64,

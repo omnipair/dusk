@@ -89,6 +89,7 @@ fn liquidatable_quote_debt_position() -> (Market, BorrowPosition) {
         last_update_slot: 0,
         reduce_only: false,
         bump: 255,
+        outflow: Default::default(),
     };
     market.prepare_amm_for_swap(0).unwrap();
     market.refresh_risk().unwrap();
@@ -268,6 +269,7 @@ fn market_with_cash_backed_debt(
         last_update_slot: 0,
         reduce_only: false,
         bump: 255,
+        outflow: Default::default(),
     };
     market.recognize_accrued_interest(debt_asset).unwrap();
     market.prepare_amm_for_swap(0).unwrap();
