@@ -688,7 +688,7 @@ impl<'info> CloseLeverage<'info> {
                 ctx.accounts.futarchy_authority.protocol_auction_split,
                 current_slot,
                 current_unix_timestamp,
-                // The residual paid out is checked against any announced fee (DUSK-115).
+                // The residual paid out is checked against any announced fee.
                 leverage_collateral_admission_fee(&ctx.accounts.collateral_mint, current_epoch)?,
             )?
         };

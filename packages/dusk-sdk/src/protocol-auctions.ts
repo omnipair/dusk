@@ -59,7 +59,7 @@ export function quoteProtocolAuction(input: {
   if (amount >= virtualSold) throw new Error("Insufficient virtual auction inventory");
   const remainingSold = virtualSold - amount;
   const paymentAmount = integer(ceilDiv(virtualPayment * amount, remainingSold), U64);
-  // The staking fraction carries to the next settlement, as on chain (DUSK-110).
+  // The staking fraction carries to the next settlement, as on chain.
   const stakingScaled = paymentAmount * BigInt(bps) + stakingCarry;
   const stakingVaultAmount = stakingScaled / 10_000n;
   return {

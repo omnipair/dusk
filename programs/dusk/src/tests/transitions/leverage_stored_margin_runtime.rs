@@ -266,7 +266,7 @@ fn add_flash_liquidity(market: &mut Market, multiple: u64, slot: u64) {
     market.finalize_amm_transition_and_observe_risk(slot).unwrap();
 }
 
-/// Re-audit H-1: liquidity added and removed around an open cannot admit a
+/// Liquidity added and removed around an open cannot admit a
 /// position that is insolvent once the liquidity leaves. Before the fix this
 /// 3x position was admitted against the flash depth with most of the pool's
 /// base as collateral; once the liquidity left, its closeout was 24.65M
@@ -290,12 +290,12 @@ fn flash_liquidity_cannot_admit_leverage_that_is_insolvent_after_its_exit() {
     open_at_multiplier(&mut flashed, MarketAsset::Quote, margin, 30_000, later).unwrap();
 }
 
-/// Re-audit H-1: cash is reserves minus outstanding debt, so scaling it by
+/// Cash is reserves minus outstanding debt, so scaling it by
 /// admitted over current depth let liquidity added in the same slot count in
 /// full against existing debt. The reference stays where it was until the
 /// added depth is admitted. The slot's accrual runs first, as in every
 /// instruction, so the deposit is not also held back as same-slot cash
-/// (R3-LEV-02 is about repaid principal only).
+/// (only principal repaid in the slot is held back).
 #[test]
 fn same_slot_liquidity_does_not_raise_the_leverage_reference() {
     let mut market = calibration_market(100_000, 1);
@@ -316,7 +316,7 @@ fn same_slot_liquidity_does_not_raise_the_leverage_reference() {
     assert!(after <= before && before - after <= before / 10_000, "{before} -> {after}");
 }
 
-/// Nemesis R3-LEV-02: repaying public debt raises reserve cash and
+/// Repaying public debt raises reserve cash and
 /// re-borrowing it lowers it again. An opening between the two, in one
 /// transaction or one slot, must not store the raised reference for the
 /// position's life: principal repaid since the slot's first accrual comes off
@@ -377,7 +377,7 @@ fn borrowed_calibration_market(amp: u64) -> Market {
     market
 }
 
-/// Nemesis LEV-02: a curve shape change at unchanged reserves (a ramp step
+/// A curve shape change at unchanged reserves (a ramp step
 /// or a parameter update) adds depth but no money. The recorded risk depths
 /// rescale with it, so the leverage reference does not read the new depth as
 /// unadmitted cash while the depth EMA catches up.
@@ -405,7 +405,7 @@ fn a_deeper_curve_shape_does_not_shrink_the_leverage_reference() {
     );
 }
 
-/// Nemesis LEV-02 on oracle markets: risk depths are recorded on the
+/// The same on oracle markets: risk depths are recorded on the
 /// oracle's recognized basis, so the current depth is measured on it too.
 /// A recognized tail below the native one is not unadmitted money: the
 /// reference matches the same market without an oracle.
@@ -433,7 +433,7 @@ fn oracle_recognized_depth_is_not_unadmitted_cash() {
     assert_eq!(reference, expected);
 }
 
-/// Nemesis N120-AMM-01: a shape change at unchanged reserves rescales the
+/// A shape change at unchanged reserves rescales the
 /// oracle's recognized tail with the native one. A ramp to a deeper shape and
 /// back leaves the whole depth recognized; before, the shallower return step
 /// kept the deeper shape's smaller tail and lost recognized depth for good.
@@ -471,7 +471,7 @@ fn an_oracle_market_keeps_its_recognized_depth_through_a_shape_change() {
     }
 }
 
-/// Re-audit H-1: the admitted closeout re-quotes the live curve scaled down
+/// The admitted closeout re-quotes the live curve scaled down
 /// to the admitted depth. After a same-slot proportional addition it matches
 /// the closeout of the pool without the addition, on CPMM and concentrated
 /// curves alike, while the live quote still reads the added depth.

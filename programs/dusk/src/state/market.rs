@@ -551,7 +551,7 @@ pub struct Debt {
     pub quote_borrow_apr_fraction_e18: u64,
     pub global_health_base_contribution_for_quote_debt: u64,
     pub global_health_quote_contribution_for_base_debt: u64,
-    /// Sum of the positions' contribution values, in debt nad (DUSK-027).
+    /// Sum of the positions' contribution values, in debt nad.
     pub global_health_base_value_for_quote_debt_nad: u128,
     pub global_health_quote_value_for_base_debt_nad: u128,
     pub base_last_accrual_slot: u64,
@@ -581,8 +581,7 @@ pub struct Debt {
     /// first interest accrual, plus principal borrowed since. Its excess over
     /// current principal is the principal repaid within the slot, which the
     /// leverage reference takes off cash, so cash a transaction raises by
-    /// repaying debt cannot raise the reference a position stores (Nemesis
-    /// R3-LEV-02).
+    /// repaying debt cannot raise the reference a position stores.
     pub slot_base_principal: u64,
     pub slot_quote_principal: u64,
     /// Slot the slot principal was recorded at; 0 before the first accrual.
@@ -641,7 +640,7 @@ pub struct ProtocolAuctionState {
     /// Fractional streamed atoms, with a denominator of nominal slots per day.
     pub stream_remainder: u64,
     /// Fractional staking-vault share of past payments, in basis points of one
-    /// accepted-token atom, paid with the next settlement (DUSK-110).
+    /// accepted-token atom, paid with the next settlement.
     pub staking_remainder_bps: u16,
 }
 
@@ -715,7 +714,7 @@ pub struct HlpVault {
     pub terminal_settled: bool,
     /// Slot of the vault's last yield checkpoint. Swap fees the vault earns
     /// in a slot wait in `unallocated_*_swap_fee_amount` until its first
-    /// checkpoint in a later slot (Nemesis R4-AMM-01).
+    /// checkpoint in a later slot.
     pub fee_slot: u64,
     /// Lowest receipt supply the vault's checkpoints saw in `fee_slot`. In
     /// that slot its srLP earns swap fees only for this many receipts.

@@ -348,8 +348,8 @@ fn terminal_flash_clears_frozen_vault_before_receipt_exit() {
     market.assert_market_invariants().unwrap();
 }
 
-/// A frozen vault's partial rescue waits for spot to sit near its risk EMAs
-/// (Nemesis N120R3-HLP-01). Lets every EMA follow a genuine move first.
+/// A frozen vault's partial rescue waits for spot to sit near its risk EMAs.
+/// Lets every EMA follow a genuine move first.
 fn let_the_emas_follow_spot(market: &mut Market, slot: u64) {
     market.config.ema_half_life_ms = crate::constants::MIN_HALF_LIFE_MS;
     market.config.directional_ema_half_life_ms = crate::constants::MIN_HALF_LIFE_MS;
@@ -719,7 +719,7 @@ fn partial_flash_payment_covers_the_released_collateral() {
 /// Both terminal closes keep the priced point from before the close, scaled
 /// down its price ray only as far as the inventory left requires. Paid
 /// funding, recovered collateral and written-off debt change what LPs own, not
-/// the price (losses never move the price; Nemesis N120R3-HLP-02, S2).
+/// the price (losses never move the price).
 #[test]
 fn terminal_paths_keep_the_pre_close_point() {
     for flash in [false, true] {
@@ -860,11 +860,11 @@ fn recovery_releases_interest_held_while_frozen() {
 }
 
 // ---------------------------------------------------------------------------
-// Nemesis N120R3-HLP-01: a frozen vault's partial rescue at a pushed spot.
+// A frozen vault's partial rescue at a pushed spot.
 // A frozen vault is judged and settled on its claims at the EMA point (on a
-// guided curve, the point a fee-free swap reaches: C1), its short and the
+// guided curve, the point a fee-free swap reaches), its short and the
 // payment valued at the symmetric EMA; settle keeps the pricing point, and the
-// quote runs only within 1% of the EMAs (C2).
+// quote runs only within 1% of the EMAs.
 // ---------------------------------------------------------------------------
 
 /// (peak amplification, oracle weight in bps) of the curves the rescue is
@@ -1170,10 +1170,10 @@ fn after_a_genuine_move(start: &Market, move_bps: i128) -> Market {
     m
 }
 
-/// Nemesis N120R3-HLP-01: a push in either direction before the quote opens no
+/// A push in either direction before the quote opens no
 /// partial rescue on a vault the terminal close faces. A push that lifts the
 /// live value out of the close lands in the partial branch, which reads the
-/// EMA point and refuses. The reported push opened a partial rescue.
+/// EMA point and refuses.
 #[test]
 fn frozen_rescue_push_opens_no_partial_rescue() {
     let fee = LeverageCollateralFee::default();
@@ -1194,7 +1194,7 @@ fn frozen_rescue_push_opens_no_partial_rescue() {
     }
 }
 
-/// Nemesis P160C-01: a terminal flash burns the vault's live srLP shares, so it
+/// A terminal flash burns the vault's live srLP shares, so it
 /// releases and counts exactly the vault's live claims, at rest or after a
 /// genuine move, on every curve, and closes exactly when the native close
 /// would. Reading the EMA point there released up to 2.7x the live claim.
@@ -1233,10 +1233,10 @@ fn frozen_terminal_flash_releases_the_live_claims() {
     assert!(measured >= 18, "too few terminal quotes measured: {measured}");
 }
 
-/// Nemesis N120R3-HLP-01, C1: a swap that pushes spot does not lower a frozen
+/// A swap that pushes spot does not lower a frozen
 /// vault's EMA-point claims, on native and oracle-guided curves alike; swap
 /// fees can only add to them. Reading the point on the native curve rebuilt
-/// through the pushed point cost holders up to 13% on guided curves (BR-01).
+/// through the pushed point cost holders up to 13% on guided curves.
 #[test]
 fn frozen_rescue_claims_ignore_a_push_on_every_curve() {
     for (amplification, lambda) in RESCUE_SHAPES {
@@ -1266,7 +1266,7 @@ fn frozen_rescue_claims_ignore_a_push_on_every_curve() {
     }
 }
 
-/// Nemesis N120R3-HLP-01, C1: the EMA point is where a fee-free swap from the
+/// The EMA point is where a fee-free swap from the
 /// priced point brings the mark to the EMA. Checked against the swap engine's
 /// endpoint on native and oracle-guided curves, with the EMA 5% and 20%
 /// either side.
@@ -1309,10 +1309,10 @@ fn frozen_rescue_ema_point_matches_a_fee_free_swap() {
     }
 }
 
-/// Nemesis N120R3-HLP-01, C1: on a guided curve an oracle move parts the
+/// On a guided curve an oracle move parts the
 /// native price from the mark. With the EMAs at the mark the EMA point is the
 /// priced point, so an honest rescue at rest moves nothing to or from ordinary
-/// LPs. The native point at the EMA moved 1.3-3.5% of the vault (BR-01).
+/// LPs. The native point at the EMA moved 1.3-3.5% of the vault.
 #[test]
 fn frozen_rescue_at_rest_is_fair_after_an_oracle_move() {
     let mut measured = 0;
@@ -1351,9 +1351,9 @@ fn frozen_rescue_at_rest_is_fair_after_an_oracle_move() {
     assert!(measured >= 12, "too few rescues at rest measured: {measured}");
 }
 
-/// Nemesis N120R3-HLP-01, C2: after a genuine move the EMA point trails spot,
+/// After a genuine move the EMA point trails spot,
 /// and a rescue moves that lag's value between the vault and ordinary LPs,
-/// more on a concentrated curve (BR-02: 6% of the vault at a 10% move on a
+/// more on a concentrated curve (6% of the vault at a 10% move on a
 /// 500x curve). The quote admits at most 1% of lag, which bounds the transfer
 /// to `BOUND_BPS` of the vault on every curve; a larger lag waits for the EMAs.
 #[test]
@@ -1388,7 +1388,7 @@ fn frozen_rescue_lag_transfer_is_bounded_by_the_quote_band() {
     }
 }
 
-/// Nemesis N120R3-HLP-01, measured per regime: a push before the quote
+/// Measured per regime: a push before the quote
 /// (inside the band) or between begin and settle adds at most 1 bp of the
 /// vault to the keeper's designed edge, on native curves from 1x to 500x and
 /// on oracle-guided curves up to lambda 0.999, with fees or without. A
@@ -1465,9 +1465,9 @@ fn frozen_rescue_push_extraction_regime_table() {
     }
 }
 
-/// Nemesis N120R3-HLP-01, R1: an honest rescue moves no executable price.
+/// An honest rescue moves no executable price.
 /// Settle used to rebuild the vault at a new point, which moved spot by up to
-/// half the price at large gaps (study S-1).
+/// half the price at large gaps.
 #[test]
 fn frozen_rescue_settle_keeps_the_spot() {
     let fee = LeverageCollateralFee::default();
@@ -1486,7 +1486,7 @@ fn frozen_rescue_settle_keeps_the_spot() {
     }
 }
 
-/// Nemesis N120R3-HLP-01, P160B-02, P160B-05: settle resumes the vault with
+/// Settle resumes the vault with
 /// the equity its quote judged, so a push between begin and settle, a swap
 /// that freezes the vault there, or a sale of an unfrozen vault's target
 /// leaves it the same equity. Read again at settle, the
@@ -1536,8 +1536,8 @@ fn frozen_rescue_settle_ignores_a_push_after_begin() {
     let at_rest = equity_after(&unfrozen, None, true).unwrap();
     let pushed = equity_after(&unfrozen, Some((MarketAsset::Quote, 100_000_000_000)), true).unwrap();
     assert!(close(pushed, at_rest), "frozen after begin: equity {at_rest} -> {pushed}");
-    // An unfrozen vault whose target is sold between begin and settle
-    // (Nemesis P160B-05): the sale paid its holders.
+    // An unfrozen vault whose target is sold between begin and settle:
+    // the sale paid its holders.
     let honest = equity_after(&unfrozen, None, false).unwrap();
     let mut sold = 0;
     for amount in [10_000_000_000_u64, 50_000_000_000, 100_000_000_000] {
@@ -1549,7 +1549,7 @@ fn frozen_rescue_settle_ignores_a_push_after_begin() {
     assert!(sold >= 1, "no unfrozen rescue settled after a sale");
 }
 
-/// Nemesis N120R3-HLP-01, R5: the released collateral is priced at the higher
+/// The released collateral is priced at the higher
 /// of the symmetric EMA and the target's live spot, so a push up inside the
 /// band only raises what the caller pays: the collateral is worth no more at
 /// spot than the discounted payment.
@@ -1579,7 +1579,7 @@ fn frozen_rescue_prices_collateral_at_the_higher_of_ema_and_spot() {
     }
 }
 
-/// Nemesis P160-02: a keeper may sell the released collateral through Dusk
+/// A keeper may sell the released collateral through Dusk
 /// inside the session; settle has no price check to fail.
 #[test]
 fn frozen_rescue_settles_after_the_keeper_sells_collateral_through_dusk() {
@@ -1616,7 +1616,7 @@ fn frozen_after_a_fall_at(amplification: u64, fall_bps: u128) -> Market {
     m
 }
 
-/// Nemesis N120R3-HLP-01, C2: after a genuine fall, pushing spot back toward
+/// After a genuine fall, pushing spot back toward
 /// the lagging symmetric EMA does not open a partial rescue, because the
 /// directional EMA already followed the fall. A band on the symmetric EMA
 /// alone would let that push through.
@@ -1640,7 +1640,7 @@ fn frozen_rescue_refuses_a_push_back_to_a_lagging_ema() {
     }
 }
 
-/// Nemesis N120R3-HLP-01, liveness: after a genuine fall the partial rescue
+/// Liveness: after a genuine fall the partial rescue
 /// waits until the EMAs follow spot, then reopens. The band is the same on
 /// every curve.
 #[test]
@@ -1673,7 +1673,7 @@ fn frozen_rescue_reopens_once_the_emas_follow() {
     }
 }
 
-/// Nemesis P160C-02: after a large fall the rescue reopens only once the
+/// After a large fall the rescue reopens only once the
 /// symmetric base EMA, where the EMA point is read, is within 1% of spot. The
 /// quote-asset check alone reopened it with that EMA 1.4-3.3% above spot,
 /// since the quote EMA averages 1/p.
@@ -1707,7 +1707,7 @@ fn frozen_rescue_reopens_with_the_point_ema_inside_the_band() {
     }
 }
 
-/// Nemesis P160D-01, P160D-02, P160E-02: the band's edges are exact. Each
+/// The band's edges are exact. Each
 /// symmetric EMA may sit at most 1% above its own directional EMA and at most
 /// 1% below the price the other directional EMA implies; nothing else, and
 /// no spot price, enters. A quote vault reads both symmetric EMAs, so all four
@@ -1765,7 +1765,7 @@ fn frozen_rescue_band_boundary() {
     }
 }
 
-/// Nemesis P160D-01: after a genuine move, while the symmetric EMA lags spot
+/// After a genuine move, while the symmetric EMA lags spot
 /// by more than 1%, a push of just under 1% back toward the EMA does not open
 /// the rescue. The old band read spot, so that push admitted about 2% of lag
 /// (1.09% of the vault to the holders on a 500x curve).
@@ -1804,7 +1804,7 @@ fn frozen_rescue_push_back_toward_a_lagging_ema_stays_refused() {
     assert!(checked >= 20, "too few pushes checked: {checked}");
 }
 
-/// Nemesis P160D-02: after a genuine base rise, a frozen quote vault's
+/// After a genuine base rise, a frozen quote vault's
 /// rescue reopens only with the symmetric quote EMA, its own reference,
 /// within 1% of the price the directional base EMA implies. Before, it
 /// reopened up to 2.96% above quote spot after a 200% rise.
@@ -1844,7 +1844,7 @@ fn frozen_quote_rescue_reopens_with_its_ema_inside_the_band() {
     }
 }
 
-/// Nemesis P160D-03: the lag a rescue may still see (just under 1%) moves at
+/// The lag a rescue may still see (just under 1%) moves at
 /// most `BOUND_BPS` of the vault between the vault and ordinary LPs, also for
 /// a vault that has recovered past its debt after a real move, where the
 /// short and the payment at the EMA no longer cancel. Prints the regime table
@@ -1880,7 +1880,7 @@ fn frozen_rescue_lag_transfer_after_real_moves() {
     }
 }
 
-/// Nemesis N120R3-HLP-01: the band only gates a frozen vault's partial
+/// The band only gates a frozen vault's partial
 /// rescue. Terminal closes stay open whatever the spot.
 #[test]
 fn frozen_rescue_band_leaves_terminal_paths_open() {
@@ -1901,7 +1901,7 @@ fn frozen_rescue_band_leaves_terminal_paths_open() {
         .unwrap();
 }
 
-/// Scope pin for Nemesis N120R3-HLP-01: an unfrozen vault is re-hedged at
+/// Scope pin for the frozen band: an unfrozen vault is re-hedged at
 /// every swap, so a push before its partial rescue earns exactly what the
 /// same round trip earns without the rescue.
 #[test]
@@ -1933,7 +1933,7 @@ fn unfrozen_partial_rescue_gains_nothing_from_a_push() {
 }
 
 // ---------------------------------------------------------------------------
-// Nemesis P160E-01: on an oracle-guided curve a genuine move arrives with a
+// On an oracle-guided curve a genuine move arrives with a
 // report. Binding it moves the mark without observing risk, so a caller who
 // posts the report and swaps the mark back in the same transaction used to
 // hide the move from the directional EMAs: the frozen rescue band opened at
@@ -2087,7 +2087,7 @@ fn partial_rescue_quoted(m: &Market, target: MarketAsset, slot: u64) -> bool {
     c.quote_hlp_flash_recovery(target, fee, fee).is_ok_and(|q| !q.full)
 }
 
-/// Nemesis P160E-01 (the audit's PoC 01, 01b and 01c through the real bind):
+/// The push-back attack above, through the real bind:
 /// a report moves a guided mark out of the band; the caller's swap pushes the
 /// mark back to within 1% of the lagging symmetric EMA; the rescue stays
 /// refused, on every guided shape, for base and quote vaults, rises and falls
@@ -2152,7 +2152,7 @@ fn frozen_rescue_refuses_a_report_undone_by_a_push() {
     assert_eq!(edge_open, edges);
 }
 
-/// Nemesis P160E-01 for admission, which values collateral at the lower of the
+/// The same attack on admission, which values collateral at the lower of the
 /// symmetric and directional EMAs. A report moves the collateral's guided
 /// mark down; the caller's swap pushes it back by half, 90% or 99% of the
 /// move; then borrow (and leverage) binds the same report and observes. The
@@ -2257,7 +2257,7 @@ fn a_trade_records_the_mark_it_started_from() {
     }
 }
 
-/// Nemesis P160E-02: a frozen base vault reads only the symmetric base EMA.
+/// A frozen base vault reads only the symmetric base EMA.
 /// After a genuine base rise its rescue opens as soon as the base pair is
 /// inside the band, without waiting for the symmetric quote EMA it never
 /// reads; at that moment the quote is the one a consistent quote EMA would
@@ -2338,7 +2338,7 @@ fn rescue_transfer_nad(market: &Market, target: MarketAsset) -> Option<i128> {
     Some(-(after - before + released - paid))
 }
 
-/// Breaker OEB-01 (accepted residual): before a report, a caller pushes the
+/// Accepted residual: before a report, a caller pushes the
 /// mark against the coming move under the old report, as far as the band's
 /// cross check allows (the push is observed), then binds the report and
 /// rescues, then unwinds the push. The band admits more than 1% of lag
@@ -2422,7 +2422,7 @@ fn a_push_before_the_report_does_not_pay_for_a_rescue() {
     assert!(best_holder_bps <= 1 && best_lp_bps <= 1, "holder {best_holder_bps} bps, LPs {best_lp_bps} bps");
 }
 
-/// Breaker OEB-02: borrowing under the previous report after the price moved
+/// Borrowing under the previous report after the price moved
 /// (any report no older than the last bound one, within `max_age`) is an
 /// oracle-policy matter, out of scope here. A push before the new report adds
 /// nothing to it: the capacity is never above the stale-report borrow's,
@@ -2500,7 +2500,7 @@ fn ppb(a: u128, b: u128) -> u128 {
     a.abs_diff(b) * 1_000_000_000 / b.max(1)
 }
 
-/// Breaker OEB (PoC oeb_01): the start a trade caps at is the live mark after
+/// The start a trade caps at is the live mark after
 /// the trade's own preparation (accrual, ramp, recenter, funding, a report
 /// bound before it), so the cap records only a mark the market held, never a
 /// lower one; and the trade records it. Native and guided curves, frozen or
@@ -2585,7 +2585,7 @@ fn a_trade_starts_at_the_live_mark_and_records_it() {
     assert!(checked >= 80, "too few trades: {checked}");
 }
 
-/// Breaker OEB (PoC oeb_02): on a guided curve, a report followed by a push
+/// On a guided curve, a report followed by a push
 /// back (all of the report's move, or 1.5 times it) leaves every price EMA,
 /// symmetric and directional, both assets, where an honest observation at the
 /// report followed by the same push leaves it: right after, and after the
@@ -2656,13 +2656,13 @@ fn a_push_back_leaves_the_emas_as_an_honest_observation_would() {
     assert!(rows >= 30, "too few rows: {rows}");
 }
 
-/// Nemesis P160F-01: begin binds the report without observing it. Before
+/// Begin binds the report without observing it. Before
 /// losses kept the price, the close lifted the mark (+8.4% on a flat curve
 /// guided at lambda 0.5, +1.6% at 0.9, +0.2% on a 10x curve) and could hide
 /// that report; now it keeps the mark, and still caps at the mark it started
 /// from (a remainder cut by `bound_unpriced_funding_inventory` moves it): after the close and a
 /// borrow's bind and update, the directional base EMA is where an honest
-/// update before the close leaves it, the report's mark. The auditor's PoC.
+/// update before the close leaves it, the report's mark.
 #[test]
 fn a_terminal_flash_close_records_the_mark_it_started_from() {
     let fee = LeverageCollateralFee::default();
@@ -2698,7 +2698,7 @@ fn a_terminal_flash_close_records_the_mark_it_started_from() {
     }
 }
 
-/// Nemesis P160G-01: the native terminal close (`close_insolvent_hlp`) only
+/// The native terminal close (`close_insolvent_hlp`) only
 /// advances the clock before it absorbs the loss and rebases the curve, so a
 /// report bound in the same instruction was never observed; before losses
 /// kept the price, the close pushed the base mark down and hid a base rise
@@ -2751,7 +2751,7 @@ fn a_native_terminal_close_records_the_mark_it_started_from() {
     }
 }
 
-/// Nemesis P160F-01: a flash-liquidation settle may bind a report its begin
+/// A flash-liquidation settle may bind a report its begin
 /// did not observe. A pool loss used to move the mark (here a base write-off
 /// lifted the base price); it now keeps it, and the settle still records the
 /// mark it started from: after
@@ -2977,7 +2977,7 @@ fn lkp_worst_close_extra(start: &Market, target: MarketAsset, flash: bool, befor
     (worst, ran)
 }
 
-/// Nemesis N120R3-HLP-02: a push between begin and settle of a terminal flash,
+/// A push between begin and settle of a terminal flash,
 /// reversed after, earned up to 14% of the vault: settle priced the payment
 /// it had paid out as interest and jumped the price. It now earns nothing, on
 /// native, concentrated and oracle-guided curves, and where the vault froze
@@ -2999,7 +2999,7 @@ fn a_push_inside_a_terminal_flash_never_pays() {
     }
 }
 
-/// Nemesis S2 (found by the HLP-02 study): the native close priced the
+/// The native close priced the
 /// absorbed collateral at once, so a push down before it, bought back after,
 /// earned up to 10% of the vault. The close now keeps the price.
 #[test]
@@ -3012,7 +3012,7 @@ fn a_push_before_a_native_close_never_pays() {
     }
 }
 
-/// Nemesis S4 (found by the HLP-02 study): a push before the terminal quote
+/// A push before the terminal quote
 /// moved base into a frozen vault's live claim, and the keeper took the 5%
 /// discount on the extra. The discount is now judged on the EMA-point claims.
 #[test]
@@ -3025,7 +3025,7 @@ fn a_push_before_the_terminal_quote_earns_no_extra_discount() {
     }
 }
 
-/// Nemesis S3 (found by the HLP-02 study): with an unpriced remainder in the
+/// With an unpriced remainder in the
 /// pool and a rise since the freeze, the partial rescue's settle re-priced the
 /// remainder at the pushed point, and a push between begin and settle earned
 /// 1-3% of the vault. `within_inventory` now only shrinks.

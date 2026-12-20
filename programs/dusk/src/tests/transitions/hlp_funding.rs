@@ -998,7 +998,7 @@ fn zero_loss_checkpoint_never_moves_spot_through_the_funding_remainder() {
 /// A loss on the axis that carries the unpriced remainder never moves spot.
 /// The remainder takes the loss first; the priced point shrinks along its
 /// price ray only once the inventory no longer covers it (losses never move
-/// the price, Omnipair v1 / Nemesis N120R3-HLP-02).
+/// the price, Omnipair v1).
 #[test]
 fn a_loss_on_the_remainder_axis_keeps_the_price() {
     let slots_per_day = crate::constants::MS_PER_DAY / crate::constants::TARGET_MS_PER_SLOT;

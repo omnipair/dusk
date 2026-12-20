@@ -103,7 +103,7 @@ use super::*;
             BPS_DENOMINATOR
         );
         assert_eq!(futarchy.fee_auction.recipients.staking_vault_bps, 0);
-        // DUSK-101: the buyback lane pays the buybacks vault, not the treasury.
+        // The buyback lane pays the buybacks vault, not the treasury.
         assert_eq!(futarchy.buyback_auction.recipients.treasury, buybacks_vault);
         assert_eq!(futarchy.buyback_auction.recipients.staking_vault, staking_vault);
         assert_eq!(futarchy.recipients.team_treasury, team_treasury);
@@ -127,7 +127,7 @@ fn auction_lane_bootstrap_rejects_a_default_payment_mint() {
     assert!(ProtocolAuctionConfig::initialize(Pubkey::new_unique(), treasury, Pubkey::default()).is_ok());
 }
 
-/// DUSK-101: each auction lane pays its v1 revenue wallet, and every path that
+/// Each auction lane pays its v1 revenue wallet, and every path that
 /// changes one changes the other. A lane treasury that drifts from its wallet
 /// fails validation, so settlement cannot pay it.
 #[test]
@@ -165,7 +165,7 @@ fn lane_treasuries_follow_their_revenue_wallets() {
     assert_eq!(drifted.validate().unwrap_err(), error!(ErrorCode::InvalidRecipient));
 }
 
-/// DUSK-104: settlement refuses a bidder among the paid owners; a recipient
+/// Settlement refuses a bidder among the paid owners; a recipient
 /// without a share is not paid and may bid.
 #[test]
 fn auction_paid_owners_skip_recipients_without_a_share() {
@@ -177,7 +177,7 @@ fn auction_paid_owners_skip_recipients_without_a_share() {
     assert_eq!(recipients.paid_owners().collect::<Vec<_>>(), vec![treasury, staking_vault]);
 }
 
-/// DUSK-113: fees sent to a token account the default key owns can never move
+/// Fees sent to a token account the default key owns can never move
 /// again, so every paid revenue recipient must be a real key.
 #[test]
 fn revenue_recipients_reject_the_default_key() {

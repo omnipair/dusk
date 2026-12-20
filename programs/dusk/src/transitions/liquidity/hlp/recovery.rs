@@ -22,7 +22,7 @@ pub(crate) const HLP_RECOVERY_MAX_DISCOUNT_BPS: u16 = 500;
 /// A frozen vault's partial rescue is quoted only while each symmetric risk
 /// EMA is within this of the directional EMAs. It bounds what EMA lag after a
 /// genuine move transfers between the vault and ordinary LPs; it reads no
-/// spot, so pushes can only close it (Nemesis N120R3-HLP-01 C2, P160D-01/02).
+/// spot, so pushes can only close it.
 pub(crate) const HLP_FROZEN_RESCUE_MAX_DIVERGENCE_BPS: u16 = 100;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

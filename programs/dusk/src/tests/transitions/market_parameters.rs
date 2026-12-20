@@ -987,9 +987,8 @@ fn global_health_cap_remains_bounded_after_collateral_appreciates() {
 }
 
 /// Base-debt health after the quote collateral's price moves by
-/// `numerator / denominator`: as stored, as the read before DUSK-027 counted
-/// it (no recorded value), and after every position is written again at the
-/// new price.
+/// `numerator / denominator`: as stored, as a read with no recorded value
+/// counts it, and after every position is written again at the new price.
 fn base_debt_health_after_quote_price_move(
     market: &mut Market,
     positions: &mut [BorrowPosition],
@@ -1022,7 +1021,7 @@ fn base_debt_health_after_quote_price_move(
     (stored, unvalued, market.market_health().unwrap())
 }
 
-/// DUSK-027: once the collateral appreciates, a contribution capped at the
+/// Once the collateral appreciates, a contribution capped at the
 /// old price holds more collateral than its new cap. The room left under
 /// another position's cap must not absorb that excess.
 #[test]
@@ -1588,7 +1587,7 @@ fn concentration_execution_schedules_guarded_intermediate_and_final_shapes() {
     assert_eq!(market.parameter_revisions, [0, 1, 0, 0, 0, 0, 0]);
 }
 
-/// NM-002: progress skipped while no attempt ran is applied in bounded
+/// Progress skipped while no attempt ran is applied in bounded
 /// steps, never in one jump to the clock's position.
 #[test]
 fn concentration_ramp_catches_up_skipped_progress_in_bounded_steps() {
@@ -1635,7 +1634,7 @@ fn concentration_ramp_catches_up_skipped_progress_in_bounded_steps() {
     market.assert_market_invariants().unwrap();
 }
 
-/// NM-002: holding the utilization guard over the window and then releasing
+/// Holding the utilization guard over the window and then releasing
 /// it does not let the next swap apply the whole held-back change at once.
 #[test]
 fn concentration_ramp_held_back_by_a_guard_resumes_in_bounded_steps() {
@@ -2420,8 +2419,8 @@ fn same_slot_borrow_and_repay_loops_do_not_exhaust_the_daily_limit() {
     market.assert_market_invariants().unwrap();
 }
 
-/// A collateral withdrawal is limited by the position alone, so it may lower
-/// market health (Nemesis N5-LEND-01, decided with the user on 2026-12-10).
+/// By design, a collateral withdrawal is limited by the position alone, so it
+/// may lower market health.
 #[test]
 fn a_collateral_withdrawal_may_lower_market_health() {
     let debt_asset = MarketAsset::Quote;

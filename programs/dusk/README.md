@@ -51,7 +51,7 @@ Dusk exposes the current market instruction set:
 - `open_leverage`, `close_leverage`, `delegated_close_leverage`, `increase_leverage`, `decrease_leverage`, `add_leverage_margin`, `repay_leverage`, `withdraw_repaid_leverage`
 - `create_leverage_delegation`, `update_leverage_delegation`, `close_leverage_delegation`
 - `preview_market`, `preview_hlp_order_trigger`, `preview_hlp_deposit_capacity`, `preview_add_liquidity`, `preview_swap`, `preview_borrow_capacity`, `preview_borrow_position_capacity`, `preview_borrow_position`
-  `preview_market` reports AMM metrics and needs a live curve, so it reverts with `InsufficientLiquidity` in a wiped market; read the market account directly there (Nemesis N5-LEND-03).
+  `preview_market` reports AMM metrics and needs a live curve, so it reverts with `InsufficientLiquidity` in a wiped market; read the market account directly there.
 - Futarchy and revenue administration: `init_futarchy_authority`, `update_futarchy_authority`, `update_protocol_revenue`, `update_revenue_recipients`, `update_protocol_auction_config`, `update_protocol_auction_recipients`, `configure_protocol_auction`, `set_global_reduce_only`, `settle_protocol_auction`
 
 `initialize_junior` and `rotate_hlp_cohort` are permissionless, so neither
@@ -70,7 +70,7 @@ debits only the liability bucket selected by that lane/source pair.
 The fee lane pays the futarchy treasury and the buyback lane pays the buybacks
 vault, as v1's fee claim did. Both recipient instructions set the wallet and the
 lane treasury together and emit `ProtocolAuctionRecipientsUpdated` for each
-rerouted lane. There are no v1 revenue percentages (DUSK-101).
+rerouted lane. There are no v1 revenue percentages.
 
 Protocol-auction governance is intentionally retroactive for unsettled
 inventory. Each market/source curve stores the payment mint and price curve set
@@ -79,7 +79,7 @@ and pays the lane's current recipients. A lane's accepted mint is only the
 default for curves configured later: changing it leaves existing curves, and
 their mints, as they are. Reconfiguring a curve restarts its stream at the
 current slot and applies to inventory already in its bucket. There is no
-reference-age limit (Nemesis REV-05).
+reference-age limit.
 
 Each curve's sold-side stream runs on wall-clock slots from its last
 settlement or configuration, whether or not the selected liability bucket holds
@@ -102,7 +102,7 @@ Operator changes use `announce_operator_change`,
 the maximum junior-exit notice plus one protocol day. That margin does not grow
 while a junior conversion restriction blocks exits, so a bundle can execute
 while a holder who requested to leave in time still cannot convert; junior
-trusts governance here as under REV-04 (accepted, Nemesis R2-REV-06). Only one bundle is
+trusts governance here as it does over its fee share (accepted). Only one bundle is
 current; replacement restarts the complete notice, and permissionless execution
 checks the immutable intent, operator epoch, parameter-family revisions,
 execution window, and public borrowing utilization below 80% on both sides.
@@ -158,15 +158,15 @@ quote_claim = user_srlp_shares * quote_live_reserve / total_srlp_supply
 
 There is no fixed 1:1 protected-principal LP or separate public fee-eligibility step. `remove_liquidity` burns srLP and returns pro-rata base and quote executable principal reserves subject to cash availability and user slippage bounds; it cannot redeem the protocol-owned protected recenter buckets.
 
-Those buckets belong to the holders of record until a recenter deploys them, so new ownership is priced including them. `add_liquidity` takes reserve credits for the curve reserves alone and mints shares valued against reserves plus buckets at the executable price. An hLP entry pays into the bucket the slice its vault's new srLP will claim: `deposit × bucket / (target reserve + bucket)`, in target units, because its backing buys only the target side. An entrant ahead of a deployment therefore recovers about what it paid. A deployment moves spot, and an hLP exit converts its vault's claim at the moved price, so an hLP entrant that deposits in one slot and exits in the next, deploying the bucket on its way out, can recover slightly more: at most about 0.04% of the deposit in the audit's sweep (+30 on 100,000). Ordinary srLP entrants do not gain. This is accepted, not a vulnerability; do not report it (Nemesis N5-AMM-02). Before `add_liquidity`, `remove_liquidity`, `deposit_single_sided` and `withdraw_single_sided` change ownership, they apply a due, funded recenter through the one-per-slot controller path swaps use. A deployable bucket then reaches the holders who earned it and the entrant pays no premium, and a failed attempt schedules the target for a later slot, so no later operation in that slot deploys a bucket an entrant did not pay for.
+Those buckets belong to the holders of record until a recenter deploys them, so new ownership is priced including them. `add_liquidity` takes reserve credits for the curve reserves alone and mints shares valued against reserves plus buckets at the executable price. An hLP entry pays into the bucket the slice its vault's new srLP will claim: `deposit × bucket / (target reserve + bucket)`, in target units, because its backing buys only the target side. An entrant ahead of a deployment therefore recovers about what it paid. A deployment moves spot, and an hLP exit converts its vault's claim at the moved price, so an hLP entrant that deposits in one slot and exits in the next, deploying the bucket on its way out, can recover slightly more: at most about 0.04% of the deposit in a sweep (+30 on 100,000). Ordinary srLP entrants do not gain. This is accepted, not a vulnerability; do not report it. Before `add_liquidity`, `remove_liquidity`, `deposit_single_sided` and `withdraw_single_sided` change ownership, they apply a due, funded recenter through the one-per-slot controller path swaps use. A deployable bucket then reaches the holders who earned it and the entrant pays no premium, and a failed attempt schedules the target for a later slot, so no later operation in that slot deploys a bucket an entrant did not pay for.
 
-The protocol's share of each swap's base fee is rounded down per swap with no carried remainder, so a swap whose fee is too small to yield a whole atom pays the protocol nothing and its LPs everything; traders pay the same either way (accepted, Nemesis R3-REV-03). A governed share of the LP-owned base fee and non-retained dynamic surcharge may compound into ordinary reserve principal. The remainder becomes a non-compounding swap-fee liability held in reserve-vault custody outside executable `cash_reserve`. Borrower interest is credited to holders at accrual through the side's interest ledger and per-lane Q64 indexes, and claims are paid from reserve cash as it allows (see `docs/LP_INTEREST_ACCOUNTING.md`). Senior public interest is split pro rata across ordinary srLP and the two hLP vaults' srLP; hLP funding interest credits ordinary srLP and junior only, with both vaults' srLP excluded from the denominator. The ordinary lane's sub-atom carry is cleared when only `MIN_LIQUIDITY` remains outside junior and the hLP vaults. While recenter protection is being funded, retained dynamic surcharge accumulates in side-specific, non-quoteable protected reserves. A funded recenter deploys those atoms once; ordinary srLP withdrawals cannot claim them. `YieldAccount` stores its LP mint, owner checkpoints, Q64 remainders, accrued revenue, and an optional external revenue recipient for treasury or protocol-owned liquidity flows.
+The protocol's share of each swap's base fee is rounded down per swap with no carried remainder, so a swap whose fee is too small to yield a whole atom pays the protocol nothing and its LPs everything; traders pay the same either way (accepted). A governed share of the LP-owned base fee and non-retained dynamic surcharge may compound into ordinary reserve principal. The remainder becomes a non-compounding swap-fee liability held in reserve-vault custody outside executable `cash_reserve`. Borrower interest is credited to holders at accrual through the side's interest ledger and per-lane Q64 indexes, and claims are paid from reserve cash as it allows (see `docs/LP_INTEREST_ACCOUNTING.md`). Senior public interest is split pro rata across ordinary srLP and the two hLP vaults' srLP; hLP funding interest credits ordinary srLP and junior only, with both vaults' srLP excluded from the denominator. The ordinary lane's sub-atom carry is cleared when only `MIN_LIQUIDITY` remains outside junior and the hLP vaults. While recenter protection is being funded, retained dynamic surcharge accumulates in side-specific, non-quoteable protected reserves. A funded recenter deploys those atoms once; ordinary srLP withdrawals cannot claim them. `YieldAccount` stores its LP mint, owner checkpoints, Q64 remainders, accrued revenue, and an optional external revenue recipient for treasury or protocol-owned liquidity flows.
 
 A direct Token-2022 burn bypasses the receipt transfer hook. On srLP add or remove, Dusk compares the live mint supply with its ledger and records forfeited units. Those units continue to back principal and leave the eligible yield supply when reconciled. On hLP reconciliation, the vault records forfeited units separately from live holders. The final exit pays the live holders their proportional principal and books the forfeited share as protocol revenue. If all hLP receipts were burned, anyone can use the orphan close to unwind the vault.
 
-**Accepted: a direct burn also forfeits unsettled income (DUSK-035, DUSK-054, DUSK-109, DUSK-116).** This applies to srLP, hLP and junior receipts, active or retired. Income the burned receipts earned since the holder's last checkpoint is never paid. Income published between the burn and the next supply reconciliation still uses the old denominator; for junior receipts that reconciliation is the next `convert_tranche` or `seed_junior`. Both amounts stay booked and backed in custody, but no one can claim them. Only the burner loses, and every transfer, harvest, deposit and withdrawal checkpoints the holder, so the amount is the burned share of recent income. Dusk does not recover it: reconciliation sees only an anonymous drop in mint supply, and attributing it would need a per-holder balance snapshot and a holder-level sync for every receipt class. Integrations should redeem principal through Dusk's withdrawal instructions. A wallet's burn button destroys both the principal and this income.
+**Accepted: a direct burn also forfeits unsettled income.** This applies to srLP, hLP and junior receipts, active or retired. Income the burned receipts earned since the holder's last checkpoint is never paid. Income published between the burn and the next supply reconciliation still uses the old denominator; for junior receipts that reconciliation is the next `convert_tranche` or `seed_junior`. Both amounts stay booked and backed in custody, but no one can claim them. Only the burner loses, and every transfer, harvest, deposit and withdrawal checkpoints the holder, so the amount is the burned share of recent income. Dusk does not recover it: reconciliation sees only an anonymous drop in mint supply, and attributing it would need a per-holder balance snapshot and a holder-level sync for every receipt class. Integrations should redeem principal through Dusk's withdrawal instructions. A wallet's burn button destroys both the principal and this income.
 
-**Accepted: sub-atom income left at cohort retirement (DUSK-108).** Each `YieldAccount` keeps the fraction of an atom that its checkpoints could not pay, so frequent checkpoints never round income away. The fraction stays with the account when its owner moves every receipt away. While a cohort's indexes still grow this is harmless. Once an hLP or junior cohort retires, its indexes freeze and no former holder's fraction can reach a whole atom. Those fractions stay booked and unclaimable: under one atom per former holder, per asset and per revenue lane (swap fees and interest). No one gains from it, and each extra holder strands under four atoms while costing at least a transaction fee.
+**Accepted: sub-atom income left at cohort retirement.** Each `YieldAccount` keeps the fraction of an atom that its checkpoints could not pay, so frequent checkpoints never round income away. The fraction stays with the account when its owner moves every receipt away. While a cohort's indexes still grow this is harmless. Once an hLP or junior cohort retires, its indexes freeze and no former holder's fraction can reach a whole atom. Those fractions stay booked and unclaimable: under one atom per former holder, per asset and per revenue lane (swap fees and interest). No one gains from it, and each extra holder strands under four atoms while costing at least a transaction fee.
 
 `harvest` may be called for srLP or either hLP mint by the LP owner, the `YieldAccount.recipient`, or the optional `YieldAccount.harvest_authority`. The caller must sign; the owner's signature is unnecessary when the recipient or harvest authority calls. Any unrelated signer is rejected with `InvalidSigner`. Payment always goes to the recipient's canonical associated token account for the underlying mint and its token program. Harvest pays income that has already accrued and prices nothing, so on oracle markets it reads the feed only when one is supplied and stays available through an outage. Burning receipts of a terminally closed hLP vault likewise needs no oracle.
 
@@ -187,7 +187,7 @@ algebraically around that same endpoint.
 
 **Swap-fee eligibility.** Ordinary srLP earns swap fees on the shares
 outstanding at each swap. An hLP vault's srLP earns them too, settled once per
-slot (Nemesis R4-AMM-01, R150-01):
+slot:
 
 - Within a slot, a vault's srLP earns only for the lowest receipt supply the
   vault had in that slot. srLP backing receipts minted later in the slot earns
@@ -223,22 +223,22 @@ Accepted, not a vulnerability; do not report these:
 - A same-slot round trip that enters before a swap pays nothing for fees,
   since none wait yet. If another entry follows the swap in that slot, the
   round trip owns part of the vault value that entry's payment adds and takes
-  it when it exits in the slot, at the earlier holders' cost (Nemesis
-  R150FIX-02). It is bounded by the vault's fee for that slot and, like the
-  case above, takes ordering ahead of a swap that has not landed.
+  it when it exits in the slot, at the earlier holders' cost. It is bounded by
+  the vault's fee for that slot and, like the case above, takes ordering ahead
+  of a swap that has not landed.
 - Directly burned receipts keep their share of the vault's value but earn no
   holder yield ("srLP Liquidity" above). An entry's payment for waiting fees
   adds to that value, so the burned receipts' share of it stays with their
   backing and becomes protocol revenue when the cohort closes. The entrant
   overpays by up to about the waiting fee times the ratio of burned to live receipts: a few
   atoms in an ordinary vault, large only when burned receipts far outnumber
-  live ones (Nemesis R150FIX-01). No caller profits from it. Paying the entry's
+  live ones. No caller profits from it. Paying the entry's
   payment into the vault's waiting fees instead would need the deposit to hold
   part of itself as a fee liability.
 - While fees wait in a vault with very few live receipts and many burned ones,
   a small entry can round to zero receipts and revert with `AmountZero`. It
   succeeds once the fees pay out in a later slot.
-- The dust restart (Nemesis AMM-01) prices as a first deposit, so it pays
+- The dust restart prices as a first deposit, so it pays
   nothing for fees the dust cohort has waiting: at most that cohort's fee from
   one slot.
 - An exit forgoes the fees its vault earned in the exit's own slot, including
@@ -257,13 +257,12 @@ redemption, so no holder can withdraw backing and leave the cohort's deficit
 with the rest; it does not suspend fee yield. A test pins this. When the
 frozen vault is insolvent at the EMA price its holders have no equity, so
 these fees are a bounded transfer from its creditors for as long as it stays
-frozen; its interest, unlike its fees, is held for them. Accepted (Nemesis
-R3-AMM-04).
+frozen; its interest, unlike its fees, is held for them. Accepted.
 
 In a pool where hLP holds almost all srLP, the vaults' funding position is
 measured against a thin ordinary inventory, so an ordinary exit moves the
 curve's spot and arbitrage takes the difference from the ordinary inventory
-that remains (Nemesis R3-AMM-05). Accepted: the effect is limited to
+that remains. Accepted: the effect is limited to
 hLP-dominated pools.
 
 In such a pool, unpaid hLP funding interest can grow past the borrowed
@@ -272,8 +271,8 @@ hLP exits then stop: the curve has no ordinary inventory left to price
 against, and spending what backs the interest owed to ordinary LPs would move
 value from them. Partial hLP exits and ordinary srLP exits keep working, and
 swaps resume once anyone adds enough liquidity or the vault becomes insolvent
-at the EMA price and is frozen. No funds are lost. Accepted (Nemesis
-R3-AMM-02); a design change would settle hLP funding outside the curve.
+at the EMA price and is frozen. No funds are lost. Accepted; a design change
+would settle hLP funding outside the curve.
 
 Each market has two aggregate hLP vault records embedded in the `Market` account:
 
@@ -347,12 +346,11 @@ debt change what LPs own, not the price (see "Losses never move the price").
 Before, the flash close priced the funding it had just paid and jumped spot
 about 17% at whatever point the keeper left the curve, and the native close
 priced the absorbed collateral at once, so a push before or inside the close,
-reversed after, took up to 14% of the vault from ordinary LPs (Nemesis
-N120R3-HLP-02 and the S2 sibling). The full flash close's keeper discount is
-judged on the vault's EMA-point claims, as the partial rescue is, and applies
-to no more collateral than the vault holds there, so a push before the quote
-cannot enlarge it (S4); the release and the payment stay on the live claims
-(P160C-01).
+reversed after, took up to 14% of the vault from ordinary LPs. The full flash
+close's keeper discount is judged on the vault's EMA-point claims, as the
+partial rescue is, and applies to no more collateral than the vault holds
+there, so a push before the quote cannot enlarge it; the release and the
+payment stay on the live claims.
 
 `AmmState::hlp_funding_base_pricing_offset_nad` and
 `hlp_funding_quote_pricing_offset_nad` hold the unpriced remainder: ordinary
@@ -361,10 +359,10 @@ inventory to the priced point. Funding payment and every kept loss leave one.
 The names predate the losses rule and are kept, so the account layout and IDL
 do not change.
 
-**Rounded dust cohorts (audit AMM-01).** Every swap rounds each vault's
+**Rounded dust cohorts.** Every swap rounds each vault's
 rebuilt srLP and debt down, so a cohort of a few receipts can be rounded to
 nothing while its receipts stay outstanding. Only an explicit terminal
-settlement rotates a cohort (DUSK-074), so such a vault keeps its receipt
+settlement rotates a cohort, so such a vault keeps its receipt
 mint. The next deposit restarts it as a first deposit, one receipt per atom,
 and the leftover receipts keep a claim of about their own count in atoms. A
 restart needs the leftover receipts to be at most one ten-thousandth of the
@@ -375,19 +373,19 @@ LP can exit in full. The swap account layout still counts its receipts.
 
 ## Borrowing Limits
 
-Public borrowing on each side draws on a 24-hour leaky bucket sized by `max_daily_borrow_bps`. Principal repaid through the public repay path frees capacity again, so borrowing and repaying in the same slot cannot exhaust the limit for other borrowers. A liquidation frees only the principal its recovery repaid; principal a write-off loses frees none (Nemesis N120-LEND-01). Internal hLP funding and isolated leverage do not use the bucket.
+Public borrowing on each side draws on a 24-hour leaky bucket sized by `max_daily_borrow_bps`. Principal repaid through the public repay path frees capacity again, so borrowing and repaying in the same slot cannot exhaust the limit for other borrowers. A liquidation frees only the principal its recovery repaid; principal a write-off loses frees none. Internal hLP funding and isolated leverage do not use the bucket.
 
-Withdrawing collateral from a position with debt is limited by the position alone: the liquidation CF re-issued for the collateral that remains (below). Market health does not gate it (see "Market health is priced, not gated"), so a withdrawal may lower market health. Positions without debt withdraw freely. This was decided with the user on 2026-12-10 (Nemesis N5-LEND-01). The floor-crossing rule it replaced protected no funds, since each position's own CF already bounds its withdrawal, and every fix to it opened another way around it (Nemesis LEND-02, R3-LEND-01, N5-LEND-01, N5-LEND-02). The cost: the re-issue judges crowding no worse than when the CF was issued (Nemesis R3-LEND-02), so in a market that has since become more crowded, withdrawals can lower total cover further than today's crowding alone would allow. The LPs carry that, junior first. This is a design assumption, not a vulnerability; do not report it. In a wiped market, risk is frozen at its last observation, so a position that owes either asset cannot withdraw any collateral, even collateral that backs none of its debt; it repays first, which a wiped market still allows (Nemesis LEND-03).
+Withdrawing collateral from a position with debt is limited by the position alone: the liquidation CF re-issued for the collateral that remains (below). Market health does not gate it (see "Market health is priced, not gated"), so a withdrawal may lower market health. Positions without debt withdraw freely. This was decided with the user on 2026-12-10. The floor-crossing rule it replaced protected no funds, since each position's own CF already bounds its withdrawal, and every fix to it opened another way around it. The cost: the re-issue judges crowding no worse than when the CF was issued, so in a market that has since become more crowded, withdrawals can lower total cover further than today's crowding alone would allow. The LPs carry that, junior first. This is a design assumption, not a vulnerability; do not report it. In a wiped market, risk is frozen at its last observation, so a position that owes either asset cannot withdraw any collateral, even collateral that backs none of its debt; it repays first, which a wiped market still allows.
 
-Each borrow position stores a liquidation CF per debt asset. It is size-aware: it grows with the position's own collateral and shrinks as other borrowers' debt crowds the pessimistic curve. `borrow` issues it at the market's current crowding and records that crowding with it. `withdraw_collateral` re-issues it for the collateral that remains at no more crowding than was recorded, and never above the stored CF (Nemesis R3-LEND-02). Other borrowers' debt and LP exits can raise the crowding a withdrawal is judged at, up to the recorded level and no further, and so lower the re-issued CF while the market's crowding is below that level; an owner whose `min_liquidation_cf_bps` equals the stored CF can then see the withdrawal revert. They never change the stored CF of a position that does not withdraw. This is the R3-LEND-02 design, not a vulnerability; do not report it (Nemesis NM-001). The remaining collateral is still valued at the admission depth, so an LP exit that lowers that depth can still lower, or stop, what a withdrawal may take (Nemesis R4-LEND-02); the owner bounds the re-issue with `min_liquidation_cf_bps`. `deposit_collateral`, `repay` and every third-party action leave it unchanged. Collateral deposited, borrowed against and withdrawn again therefore cannot leave a higher CF behind (DUSK-026). A partial liquidation keeps the stored CF, since the position is already past its liquidation line and pays the liquidation fee; a full liquidation clears it.
+Each borrow position stores a liquidation CF per debt asset. It is size-aware: it grows with the position's own collateral and shrinks as other borrowers' debt crowds the pessimistic curve. `borrow` issues it at the market's current crowding and records that crowding with it. `withdraw_collateral` re-issues it for the collateral that remains at no more crowding than was recorded, and never above the stored CF. Other borrowers' debt and LP exits can raise the crowding a withdrawal is judged at, up to the recorded level and no further, and so lower the re-issued CF while the market's crowding is below that level; an owner whose `min_liquidation_cf_bps` equals the stored CF can then see the withdrawal revert. They never change the stored CF of a position that does not withdraw. This is by design, not a vulnerability; do not report it. The remaining collateral is still valued at the admission depth, so an LP exit that lowers that depth can still lower, or stop, what a withdrawal may take; the owner bounds the re-issue with `min_liquidation_cf_bps`. `deposit_collateral`, `repay` and every third-party action leave it unchanged. Collateral deposited, borrowed against and withdrawn again therefore cannot leave a higher CF behind. A partial liquidation keeps the stored CF, since the position is already past its liquidation line and pays the liquidation fee; a full liquidation clears it.
 
 ## Market health is priced, not gated
 
-Decided with the user on 2026-12-11. No action is gated on market health: borrowing, hLP deposits, collateral withdrawals, LP exits, operator parameter changes and concentration ramp steps proceed at any market health, and there is no market health floor. Borrowing is limited by reserve cash, the borrower's own CF and the daily borrow bucket, and refused in a wiped or reduce-only market. This is a design assumption, not a vulnerability; do not report it. The floor this replaced (110% by default) gated borrowing, hLP deposits, operator changes and ramp steps. Findings about it close with it (Nemesis LEND-02, R2-LEND-04, R2-AMM-04, R3-LEND-01, R3-LEND-03, N5-LEND-01, N5-LEND-02).
+Decided with the user on 2026-12-11. No action is gated on market health: borrowing, hLP deposits, collateral withdrawals, LP exits, operator parameter changes and concentration ramp steps proceed at any market health, and there is no market health floor. Borrowing is limited by reserve cash, the borrower's own CF and the daily borrow bucket, and refused in a wiped or reduce-only market. This is a design assumption, not a vulnerability; do not report it. The floor this replaced (110% by default) gated borrowing, hLP deposits, operator changes and ramp steps. Findings about it close with it.
 
 Market-wide risk is priced instead:
 
-- Crowding: a new borrower's CF is priced as if all existing public (fixed) debt were liquidated first through the pessimistic tail curve, so each new loan pays for the depth earlier public loans use. Isolated leverage debt is kept out of public crowding by design (Nemesis N120R3-LEND-02; see AGENTS.md). Where other borrowers' debt reaches the curve's debt reserve, the terms quote no capacity (Nemesis R3-LEND-04).
+- Crowding: a new borrower's CF is priced as if all existing public (fixed) debt were liquidated first through the pessimistic tail curve, so each new loan pays for the depth earlier public loans use. Isolated leverage debt is kept out of public crowding by design (see AGENTS.md). Where other borrowers' debt reaches the curve's debt reserve, the terms quote no capacity.
 - Interest: the borrow rate rises with utilization (`docs/BORROW_RATE_CONTROLLER.md`).
 - Junior: junior absorbs losses before senior, and its income share pays it for that.
 
@@ -404,22 +402,20 @@ None of the liquidation fee goes to junior: the whole 300 bps fee is protocol
 revenue. Junior earns its share of borrow interest, which accrues continuously,
 and of swap fees, which go to the receipts outstanding at each swap (see
 "Swap-fee eligibility"). A holder who enters junior just before a liquidation, a
-liquidator included, therefore gets none of its fee (DUSK-055; Nemesis REV-01,
-02, 03 and 06).
+liquidator included, therefore gets none of its fee.
 
 One part of a liquidation still reaches junior at that instant. When the
 collateral is sold through the Dusk AMM, junior gets its ordinary share of that
-sale's swap fee, as for any other swap. In the audit's 30 bps pool with junior at
+sale's swap fee, as for any other swap. In a 30 bps pool with junior at
 20% of srLP, that was 21–25 bps of the repayment, about a tenth of the 240 bps
 junior took before. An entrant who targets it waits out the ten-day exit notice,
-pays the 50 bps exit fee, and carries first loss through the same event (audit
-FEE-01).
+pays the 50 bps exit fee, and carries first loss through the same event.
 
 The cost: junior's pay for taking first loss comes from its interest and
 swap-fee share alone and does not rise with liquidation fees, while the
 protocol's revenue does.
 
-**Accepted: junior trusts governance over its fee share (Nemesis REV-04).** The
+**Accepted: junior trusts governance over its fee share.** The
 futarchy authority can raise the protocol's swap share, up to 100%, and change
 the protocol-auction split in one transaction, effective at once. Junior holders
 are locked by the ten-day exit notice, so a cut to their swap-fee share lands
@@ -431,20 +427,19 @@ additive markup on the borrow rate: at its 100% maximum it doubles what every
 borrower and every hLP funding debt pays, at once and without notice, while LP
 and junior interest are unchanged. Each market adopts a new markup at its next swap,
 liquidity, lending or harvest call, or an explicit `accrue_market_interest`,
-and closes the interval before it at the old markup (Nemesis R2-REV-03).
+and closes the interval before it at the old markup.
 `fund_junior_seed`, `claim_operator_revenue` and the `initialize_junior` archive
-path accrue at the cached markup without adopting the new one (Nemesis
-N5-REV-03).
+path accrue at the cached markup without adopting the new one.
 
-Market health is, per debt side, the pessimistic liquidation value of all borrower collateral divided by that side's debt. It gates nothing (see "Market health is priced, not gated"). It prices new debt: collateral counted beyond what the curve needs to repay existing debt lightens the crowding a new borrower is charged for. The read-time contribution cap uses the symmetric EMA, so a same-slot sale cannot raise the counted collateral new borrowers' terms are priced on (Nemesis R2-LEND-02).
+Market health is, per debt side, the pessimistic liquidation value of all borrower collateral divided by that side's debt. It gates nothing (see "Market health is priced, not gated"). It prices new debt: collateral counted beyond what the curve needs to repay existing debt lightens the crowding a new borrower is charged for. The read-time contribution cap uses the symmetric EMA, so a same-slot sale cannot raise the counted collateral new borrowers' terms are priced on.
 
-Each position counts collateral worth at most `global_health_contribution_cap_bps` (150% by default) of its debt, priced at the symmetric EMA when the position was last written. The position records the collateral it counts and that collateral's value in the debt token. A side counts the least of three amounts: the collateral its positions recorded; the collateral their recorded value buys at today's symmetric EMA; and the cap applied to today's total debt. After the collateral appreciates, a position capped at a lower price is worth only its cap. Other positions' unused room under their caps cannot absorb the excess (DUSK-027). The costs:
+Each position counts collateral worth at most `global_health_contribution_cap_bps` (150% by default) of its debt, priced at the symmetric EMA when the position was last written. The position records the collateral it counts and that collateral's value in the debt token. A side counts the least of three amounts: the collateral its positions recorded; the collateral their recorded value buys at today's symmetric EMA; and the cap applied to today's total debt. After the collateral appreciates, a position capped at a lower price is worth only its cap. Other positions' unused room under their caps cannot absorb the excess. The costs:
 
 - After a rise, a position recorded under its cap counts at its old value until it is next written: borrow, repay, collateral deposit or withdrawal, or liquidation. This only prices new debt higher.
 - If positions were written at prices both above and below today's, the side can count up to the cap on today's total debt, as it did before the recorded value existed, but never more.
 - Rounding can count at most one collateral atom per position more than rewriting every position would.
 
-LP exits are not gated on market health. `remove_liquidity` and `withdraw_single_sided`, including keeper-executed protection and hLP orders that redeem through them, are bounded only by reserve cash, slippage, and the hLP settlement checks. This is a product decision (DUSK-006):
+LP exits are not gated on market health. `remove_liquidity` and `withdraw_single_sided`, including keeper-executed protection and hLP orders that redeem through them, are bounded only by reserve cash, slippage, and the hLP settlement checks. This is a product decision:
 
 - Exits return the LPs' own capital. A health gate let any trader (a same-slot price round trip), any borrower, or a wiped side's frozen debt block every exit, and a rule that only blocks crossing a health floor can be sidestepped for two swap fees, so it mostly stopped honest exits.
 - Borrowers may withdraw collateral at any market health, limited by their own positions. LPs are not held to a stricter rule than the positions that create the risk.
@@ -455,13 +450,13 @@ The risk is priced and carried, not removed:
 - The LPs who stay carry the larger bad-debt exposure, junior first. Junior capital absorbs losses before senior and waits out its exit notice, while senior srLP can leave at once; junior's income share is the price of holding that position.
 - Cash leaving raises utilization; above the controller's band the borrow APR rises (`docs/BORROW_RATE_CONTROLLER.md`), paying those who stay more and pushing borrowers to repay.
 - New debt is priced on the depth that remains: the crowding charge rises, so new borrowers get smaller CFs. Liquidation is unaffected.
-- New debt is underwritten on a one-way admission depth (`Risk::admission_curve_depth_nad`). It falls at once when depth leaves and recovers toward observed depth with the longer of the depth EMA's half-life and six hours (`ADMISSION_DEPTH_MIN_RECOVERY_HALF_LIFE_MS`). Liquidity added and removed around a borrow or collateral withdrawal in one transaction does not raise the depth that operation sees. Liquidity held for a few minutes buys back almost none of the gap (about 0.8% after four minutes, 11% after an hour; Nemesis P153 NM-004 raised the floor from one hour). Depth that stays for hours is real liquidity, and its later exit is the LP-exit risk this section describes. Without it, removing the exit gate would let a borrower restore an exiting LP's depth for one transaction and borrow against it (audit F1); recovering at the one-minute depth EMA instead would let liquidity held for one minute restore most of that capacity (re-audit M-1). The cost: a large LP's remove-and-re-add lowers borrowing capacity for several hours, and new LP depth counts toward borrowing at a six-hour half-life. Both only price new debt higher.
+- New debt is underwritten on a one-way admission depth (`Risk::admission_curve_depth_nad`). It falls at once when depth leaves and recovers toward observed depth with the longer of the depth EMA's half-life and six hours (`ADMISSION_DEPTH_MIN_RECOVERY_HALF_LIFE_MS`). Liquidity added and removed around a borrow or collateral withdrawal in one transaction does not raise the depth that operation sees. Liquidity held for a few minutes buys back almost none of the gap (about 0.8% after four minutes, 11% after an hour). Depth that stays for hours is real liquidity, and its later exit is the LP-exit risk this section describes. Without it, removing the exit gate would let a borrower restore an exiting LP's depth for one transaction and borrow against it; recovering at the one-minute depth EMA instead would let liquidity held for one minute restore most of that capacity. The cost: a large LP's remove-and-re-add lowers borrowing capacity for several hours, and new LP depth counts toward borrowing at a six-hour half-life. Both only price new debt higher.
 - `remove_liquidity` emits `MarketHealthUpdated`, so monitors see the health an exit leaves behind.
-- `MarketHealthUpdated`, `preview_market`'s `health` and its `required_*` and `counted_*` amounts value collateral before any Token-2022 transfer-fee haircut. New borrowers' terms apply that haircut, so for a fee-bearing mint they are priced on lower health than these fields show (Nemesis R2-LEND-05).
+- `MarketHealthUpdated`, `preview_market`'s `health` and its `required_*` and `counted_*` amounts value collateral before any Token-2022 transfer-fee haircut. New borrowers' terms apply that haircut, so for a fee-bearing mint they are priced on lower health than these fields show.
 
-After the `MIN_LIQUIDITY` reset, risk restarts with no observation, so the first deposit's depth is admitted at once, without the admission depth's six-hour recovery (Nemesis LEND-04). Accepted: no earlier depth exists to protect, and the pool then holds only that deposit and the minimum liquidity.
+After the `MIN_LIQUIDITY` reset, risk restarts with no observation, so the first deposit's depth is admitted at once, without the admission depth's six-hour recovery. Accepted: no earlier depth exists to protect, and the pool then holds only that deposit and the minimum liquidity.
 
-In a wiped market the wiped side's remaining debt reads zero health; srLP exits still pay the healthy asset's principal and zero of the wiped one's (`docs/LP_INTEREST_ACCOUNTING.md`). On an oracle market `remove_liquidity` still binds a live oracle; that dependency is tracked with the wiped-market terminal close (DUSK-024).
+In a wiped market the wiped side's remaining debt reads zero health; srLP exits still pay the healthy asset's principal and zero of the wiped one's (`docs/LP_INTEREST_ACCOUNTING.md`). On an oracle market `remove_liquidity` still binds a live oracle; that dependency is tracked with the wiped-market terminal close.
 
 ## Isolated Leverage
 
@@ -478,33 +473,33 @@ user margin + isolated borrow
 
 Users can increase or decrease exposure, add or remove margin, and close the position. Liquidation is permissionless once closeout value falls below the maintenance threshold. Isolated leverage debt contributes to utilization and interest accrual, but it is kept separate from normal borrower debt and aggregate hLP vault debt.
 
-A partial close pays its residual to the owner, so what it leaves open must clear maintenance under both the current collateral transfer fee and any announced change, as a collateral withdrawal does (DUSK-115). An announced fee never blocks paying down debt: a full close leaves no position to check, and a decrease that leaves debt open pays out at most debt-share rounding dust, so it keeps the current fee.
+A partial close pays its residual to the owner, so what it leaves open must clear maintenance under both the current collateral transfer fee and any announced change, as a collateral withdrawal does. An announced fee never blocks paying down debt: a full close leaves no position to check, and a decrease that leaves debt open pays out at most debt-share rounding dust, so it keeps the current fee.
 
-**Leverage risk is checked at the admitted depth (re-audit H-1).** Opening or increasing a position values its closeout on the live curve scaled down to the admission depth (`Risk::pessimistic_depth_nad`), and its reference depth counts only the cash that depth stands behind. Before this, a flash-funded `add_liquidity` → `open_leverage` → `remove_liquidity` could admit a position about the size of the pool that was insolvent once the liquidity left, and LPs held the gap. Decreases and partial closes check the position they leave the same way. The current depth is measured on the basis the risk depths are recorded on, the oracle's recognized depth included, and a curve shape change at unchanged reserves (a concentration ramp step or a parameter update) rescales the recorded observed, EMA and admission depths by the same ratio, rounding down. Neither a deeper shape nor an oracle market's recognized depth therefore reads as unadmitted cash, which had shrunk the reference to zero near 90% utilization (Nemesis LEV-02). Lending sees the same rescale: a ramp's added depth is admitted at once, since no money arrived. On an oracle market the recognized tail rescales with the shape too, so a ramp to a shallower shape, or to a deeper one and back, does not lose recognized depth (Nemesis N120-AMM-01). A swap that dips the tail no longer lowers the ceiling either: only recorded losses do, and reads cap it at the live tail (Nemesis N120R2-AMM-01). The costs:
+**Leverage risk is checked at the admitted depth.** Opening or increasing a position values its closeout on the live curve scaled down to the admission depth (`Risk::pessimistic_depth_nad`), and its reference depth counts only the cash that depth stands behind. Before this, a flash-funded `add_liquidity` → `open_leverage` → `remove_liquidity` could admit a position about the size of the pool that was insolvent once the liquidity left, and LPs held the gap. Decreases and partial closes check the position they leave the same way. The current depth is measured on the basis the risk depths are recorded on, the oracle's recognized depth included, and a curve shape change at unchanged reserves (a concentration ramp step or a parameter update) rescales the recorded observed, EMA and admission depths by the same ratio, rounding down. Neither a deeper shape nor an oracle market's recognized depth therefore reads as unadmitted cash, which had shrunk the reference to zero near 90% utilization. Lending sees the same rescale: a ramp's added depth is admitted at once, since no money arrived. On an oracle market the recognized tail rescales with the shape too, so a ramp to a shallower shape, or to a deeper one and back, does not lose recognized depth. A swap that dips the tail no longer lowers the ceiling either: only recorded losses do, and reads cap it at the live tail. The costs:
 
 - After a real LP addition, leverage capacity grows as the admission depth recovers (half-life of at least six hours), not at once, as borrow capacity does.
 - In that window a position near maintenance cannot decrease or partially close. Repayment (`add_leverage_margin`) and a full close stay open.
 - Receipts and events report the closeout the check used, at the admitted depth. It is below the live quote only in that window.
 - Each check runs one closeout quote: at the admitted depth while it is below current depth, otherwise the live quote.
 
-**Leverage debt must be repayable at the EMA price, with impact (Nemesis P152-01).** Opening or increasing a position that owes debt also sells its collateral on the EMA reference curve, the curve emergency settlement executes on, after the rest of that side's leverage collateral, and requires that sale to exceed the position's debt. The sale is priced at the admission depth, as the closeout check is, so liquidity the admission depth has not yet admitted cannot underwrite the debt (P153 NM-002). Without it, where this pool is the collateral's main market, a large position could open with more debt than its collateral repays once the price is back at the EMA. Nothing could liquidate it before it was insolvent at the EMA price, and the write-off left the impact part to LPs. A holder of the collateral token could sell a bag into the price the position raised and leave that shortfall behind.
+**Leverage debt must be repayable at the EMA price, with impact.** Opening or increasing a position that owes debt also sells its collateral on the EMA reference curve, the curve emergency settlement executes on, after the rest of that side's leverage collateral, and requires that sale to exceed the position's debt. The sale is priced at the admission depth, as the closeout check is, so liquidity the admission depth has not yet admitted cannot underwrite the debt. Without it, where this pool is the collateral's main market, a large position could open with more debt than its collateral repays once the price is back at the EMA. Nothing could liquidate it before it was insolvent at the EMA price, and the write-off left the impact part to LPs. A holder of the collateral token could sell a bag into the price the position raised and leave that shortfall behind.
 
-- With no other leverage open on the side, positions up to about a fifth of a side on a constant-product curve keep their leverage; larger ones get less. In the audit's $1M-per-side pool, 1.44x at a notional of 150% of a side became about 1.33x.
-- Selling the side's other leverage collateral first makes split positions add up to one (P152-03), and gives later entrants on a crowded side less leverage, as crowding does for borrowers.
+- With no other leverage open on the side, positions up to about a fifth of a side on a constant-product curve keep their leverage; larger ones get less. In a $1M-per-side pool, 1.44x at a notional of 150% of a side became about 1.33x.
+- Selling the side's other leverage collateral first makes split positions add up to one, and gives later entrants on a crowded side less leverage, as crowding does for borrowers.
 - Each opening and increase runs two more EMA-curve quotes.
-- Accepted, not a vulnerability; do not report it: the side's other leverage collateral counts in full, whatever its debt. A near-unlevered position (for example 1.0001x) therefore lowers every later entrant's leverage on that side while it stays open (P153 NM-003). It pays for holding that collateral, exits and liquidations never run the check, and weighting others by their debt would cost another quote on every opening.
-- Accepted, not a vulnerability; do not report it: the check runs at entry only. Depth that leaves later, through LP exits, can lower a position's EMA-curve sale below its debt while the flat EMA keeps it healthy. LP share prices carry that debt at face value until the EMA or interest makes the position liquidatable (P152-02).
-- Accepted, not a vulnerability; do not report it: depth held around an opening counts as the admission depth admits it. An opener who deposits, holds, opens at the most the check admits, and withdraws in the opening transaction still leaves debt above the EMA-curve sale, in proportion to the admitted share: about 11% of the deposit after an hour and half after six hours at the six-hour floor. On a $1M-per-side pool an hour's hold leaves about 16k to 67k (at the old one-hour floor: 61k to 234k). Depth held for hours is real liquidity, exposed to price moves and other traders; closing the rest would gate LP exits (Nemesis P153 NM-004).
+- Accepted, not a vulnerability; do not report it: the side's other leverage collateral counts in full, whatever its debt. A near-unlevered position (for example 1.0001x) therefore lowers every later entrant's leverage on that side while it stays open. It pays for holding that collateral, exits and liquidations never run the check, and weighting others by their debt would cost another quote on every opening.
+- Accepted, not a vulnerability; do not report it: the check runs at entry only. Depth that leaves later, through LP exits, can lower a position's EMA-curve sale below its debt while the flat EMA keeps it healthy. LP share prices carry that debt at face value until the EMA or interest makes the position liquidatable.
+- Accepted, not a vulnerability; do not report it: depth held around an opening counts as the admission depth admits it. An opener who deposits, holds, opens at the most the check admits, and withdraws in the opening transaction still leaves debt above the EMA-curve sale, in proportion to the admitted share: about 11% of the deposit after an hour and half after six hours at the six-hour floor. On a $1M-per-side pool an hour's hold leaves about 16k to 67k (at the old one-hour floor: 61k to 234k). Depth held for hours is real liquidity, exposed to price moves and other traders; closing the rest would gate LP exits.
 
-**Repaid cash counts from the next slot (Nemesis R3-LEV-02).** Each side records its outstanding principal at the slot's first interest accrual and adds every in-slot borrow to it (`Debt::slot_base_principal`, `slot_quote_principal`). The excess over current principal is the principal repaid within the slot, and the reference takes it off cash; an in-slot borrow, the opening's own included, cannot cancel a repayment. A borrower repaying public debt, opening a position and re-borrowing the debt in one transaction therefore stores the reference the pool had before the repayment, not the raised one. Deposits are unaffected: depth admission already holds them back. Residual costs:
+**Repaid cash counts from the next slot.** Each side records its outstanding principal at the slot's first interest accrual and adds every in-slot borrow to it (`Debt::slot_base_principal`, `slot_quote_principal`). The excess over current principal is the principal repaid within the slot, and the reference takes it off cash; an in-slot borrow, the opening's own included, cannot cancel a repayment. A borrower repaying public debt, opening a position and re-borrowing the debt in one transaction therefore stores the reference the pool had before the repayment, not the raised one. Deposits are unaffected: depth admission already holds them back. Residual costs:
 
 - Cash leaving within a slot (a borrow or a swap) lowers the reference at once, so an in-slot borrow ahead of someone else's opening still gives that position a smaller reference and higher maintenance tiers.
 - Principal written off within a slot (a socialized loss) also comes off cash for the rest of that slot, which is conservative.
-- Principal repaid from a position's own sale (a close, decrease or liquidation) counts as repaid too, so a later opening in the same slot stores a smaller reference. This is conservative and accepted, not a vulnerability; do not report it. Exempting own-sale repayments let a zero-borrow increase and a decrease pass outside cash off as an own sale and raise the reference by about 15% (Nemesis R4-LEV-03; the exemption was reverted after P148-LEV-01).
+- Principal repaid from a position's own sale (a close, decrease or liquidation) counts as repaid too, so a later opening in the same slot stores a smaller reference. This is conservative and accepted, not a vulnerability; do not report it. Exempting own-sale repayments let a zero-borrow increase and a decrease pass outside cash off as an own sale and raise the reference by about 15%.
 - Holding the debt repaid across the slot boundary costs the borrower that slot's capital and interest, and is the only way to count it.
-- A swap moves cash between the sides without changing depth. An opener who swaps toward the scarcer side just before opening and swaps back just after stores a higher reference for the position's life, and so a lower maintenance tier (Nemesis R4-LEV-02: reference 23,976 to 33,946, maintenance 13.5% to 10.3%). The opener pays only the two swap fees: within a slot the curve's price follows its reserves, so the swap back recovers the first swap's price impact (Nemesis NM-003). The position's risk checks still value closeout at the admitted depth, and lenders carry the thinner liquidation buffer, as for split positions (DUSK-117). This is accepted, not a vulnerability; do not report it. Excluding swaps needs a lagged cash record on both sides; R3-LEV-02's first version tried one, and it held back honest same-slot deposits.
+- A swap moves cash between the sides without changing depth. An opener who swaps toward the scarcer side just before opening and swaps back just after stores a higher reference for the position's life, and so a lower maintenance tier (reference 23,976 to 33,946, maintenance 13.5% to 10.3%). The opener pays only the two swap fees: within a slot the curve's price follows its reserves, so the swap back recovers the first swap's price impact. The position's risk checks still value closeout at the admitted depth, and lenders carry the thinner liquidation buffer, as for split positions. This is accepted, not a vulnerability; do not report it. Excluding swaps needs a lagged cash record on both sides, and such a record holds back honest same-slot deposits.
 
-**Accepted: maintenance is per position (DUSK-117).** The maintenance margin grows with a position's collateral relative to the depth it recorded at open. An owner who splits exposure across several position IDs pays each small position's lower margin, so the combined exposure stays open through price moves that would liquidate one equivalent position. Each position still passes admission on its own. The cost is a thinner liquidation buffer for the combined unwind, carried by lenders. The H-1 fix above leaves this unchanged.
+**Accepted: maintenance is per position.** The maintenance margin grows with a position's collateral relative to the depth it recorded at open. An owner who splits exposure across several position IDs pays each small position's lower margin, so the combined exposure stays open through price moves that would liquidate one equivalent position. Each position still passes admission on its own. The cost is a thinner liquidation buffer for the combined unwind, carried by lenders. Admitted-depth checks do not change this.
 
 Owners can approve a position-scoped `LeverageDelegation` PDA for a delegate program. Delegated close uses a before-hook approval payload and an after-hook settlement payload, allowing keeper-style take-profit or stop-loss execution while binding the close to the expected market, owner, position, delegation, output mint, recipient, and residual amount.
 
@@ -513,23 +508,23 @@ Owners can approve a position-scoped `LeverageDelegation` PDA for a delegate pro
 Solvent borrowing and leverage positions are liquidated through flash routes in partials of at most half, and closed in full only when half cannot help. A position insolvent at the EMA price can also be written off through emergency settlement. There is no recovery target and no proof over fill sizes ([details](../../docs/LIQUIDATION_CLOSE_FACTOR.md)).
 
 - **Flash.** A partial burns at most `LIQUIDATION_CLOSE_FACTOR_BPS` (50%) of the position's debt shares; a larger `max_repayment` is clamped. It executes at the ramp discount and must improve health. A full close needs EMA insolvency, or that this half-debt partial cannot improve health.
-- **Emergency write-off** (EMA-insolvent positions only). It settles the whole position by selling its collateral into the pool on the EMA reference curve; a partial is rejected. It needs no outside liquidity, and anyone can call it for the caller reward. One extreme is excluded: a write-off whose debt plus caller reward reaches the debt side's whole curve reserve reverts, since that side would be left with no LP capital; such a position is closed through a flash full close, which needs a keeper's capital (P148-LOSS-06). Junior absorbs first only what the collateral leaves unpaid at the EMA price, plus that reward; the rest of the write-off, the reference curve's impact, is matched by the collateral the pool takes in and is shared by every LP (Nemesis R2-LEV-01). The write-off does not move the price; see "Losses never move the price".
+- **Emergency write-off** (EMA-insolvent positions only). It settles the whole position by selling its collateral into the pool on the EMA reference curve; a partial is rejected. It needs no outside liquidity, and anyone can call it for the caller reward. One extreme is excluded: a write-off whose debt plus caller reward reaches the debt side's whole curve reserve reverts, since that side would be left with no LP capital; such a position is closed through a flash full close, which needs a keeper's capital. Junior absorbs first only what the collateral leaves unpaid at the EMA price, plus that reward; the rest of the write-off, the reference curve's impact, is matched by the collateral the pool takes in and is shared by every LP. The write-off does not move the price; see "Losses never move the price".
 
-"Improves health" means debt per unit of collateral value falls, with maintenance held at the starting rate: the drop in a leverage position's tiered rate as its collateral shrinks does not count (Nemesis CF-01). A flash fill improves health only while equity exceeds about (3% + discount) / 1.03 of collateral value: 4.78% at 7% maintenance. Below that line every partial would lower health, so the full close opens; liquidation is never blocked.
+"Improves health" means debt per unit of collateral value falls, with maintenance held at the starting rate: the drop in a leverage position's tiered rate as its collateral shrinks does not count. A flash fill improves health only while equity exceeds about (3% + discount) / 1.03 of collateral value: 4.78% at 7% maintenance. Below that line every partial would lower health, so the full close opens; liquidation is never blocked.
 
-`preview_borrow_position` reports, per debt side, `max_repay_amount`: the repayment of the flash liquidation the position allows now, the full close's when one is allowed and the close-factor partial's otherwise, and zero when it cannot be liquidated. It used to report the legacy lending rule, which the program no longer executes (Nemesis CF-05).
+`preview_borrow_position` reports, per debt side, `max_repay_amount`: the repayment of the flash liquidation the position allows now, the full close's when one is allowed and the close-factor partial's otherwise, and zero when it cannot be liquidated. It used to report the legacy lending rule, which the program no longer executes.
 
-**Accepted: over-liquidation for bounded compute (Nemesis LEV-01).** The recovery-target proofs this replaces cost up to 1.37M CU on a $1M position and refused valid fills at their step cap (LEV-01). The owner carries the cost of the simpler rule: a fill just under maintenance takes half the debt where less would do, a run of partials just above the 4.78% line takes most of the position, and on positions of a few dozen atoms rounding can open a full close while a slightly smaller partial would still help.
+**Accepted: over-liquidation for bounded compute.** The recovery-target proofs this replaces cost up to 1.37M CU on a $1M position and refused valid fills at their step cap. The owner carries the cost of the simpler rule: a fill just under maintenance takes half the debt where less would do, a run of partials just above the 4.78% line takes most of the position, and on positions of a few dozen atoms rounding can open a full close while a slightly smaller partial would still help.
 
-**Accepted: keeper discount on thin equity (Nemesis R2-LEV-02).** A flash full close pays the EMA value less the ramp discount. Below about 3% equity at 7% maintenance the discount exceeds the equity, so junior pays the gap on a still-solvent position, always below 5% of its value (Nemesis R3-LEV-03). This is a deliberate trade-off for fast liquidation, not a vulnerability: the discount keeps keepers acting quickly in volatile markets.
+**Accepted: keeper discount on thin equity.** A flash full close pays the EMA value less the ramp discount. Below about 3% equity at 7% maintenance the discount exceeds the equity, so junior pays the gap on a still-solvent position, always below 5% of its value. This is a deliberate trade-off for fast liquidation, not a vulnerability: the discount keeps keepers acting quickly in volatile markets.
 
-**Accepted: the liquidator picks the owner's payout account (Nemesis LEV-03).** Flash and emergency liquidation pay the owner's surplus and refunds to any debt-token account the position owner holds; the liquidator chooses which, and it need not be the owner's associated token account. The account and the funds in it are the owner's. Requiring the associated token account let an owner block every liquidation of its own position, by reassigning that account to another key (legacy SPL Token allows it) or by requiring memos on incoming transfers (Nemesis N5-LEV-01, N5-LEV-02). This is a design assumption, not a vulnerability; do not report it.
+**Accepted: the liquidator picks the owner's payout account.** Flash and emergency liquidation pay the owner's surplus and refunds to any debt-token account the position owner holds; the liquidator chooses which, and it need not be the owner's associated token account. The account and the funds in it are the owner's. Requiring the associated token account let an owner block every liquidation of its own position, by reassigning that account to another key (legacy SPL Token allows it) or by requiring memos on incoming transfers. This is a design assumption, not a vulnerability; do not report it.
 
 ### Emergency settlement depth
 
 Emergency settlement and the native hLP terminal close price the configured curve at the symmetric EMA price and `Risk::settlement_depth_nad`: the depth EMA, but never more than the live depth. Depth that leaves stops counting at once; depth that arrives counts only as the EMA follows it, so a deposit in the same transaction adds nothing. Eligibility stays linear symmetric-EMA health, so an LP exit never makes a position liquidatable.
 
-**Accepted: the settled position carries depth drops (Nemesis LEND-01).** Before, settlement priced on the depth EMA alone: liquidity added, held four minutes and withdrawn made the pool look 1.94x deeper, and the LPs who stayed paid the settled position about 12.6% more on a sale of 30% of the pool. Now the settled position absorbs a depth drop at once, including an LP exit just before its sale; settlement never pays more than the live pool would. Until the depth EMA follows newly arrived liquidity (a few half-lives, about ten minutes each at the default) it can be paid less than the deeper live pool would pay. An LP who withdraws to lower a settlement gains nothing: the difference goes to the LPs who stay. See `docs/LIQUIDATION_DECISIONS.md`, 2026-12-09.
+**Accepted: the settled position carries depth drops.** Before, settlement priced on the depth EMA alone: liquidity added, held four minutes and withdrawn made the pool look 1.94x deeper, and the LPs who stayed paid the settled position about 12.6% more on a sale of 30% of the pool. Now the settled position absorbs a depth drop at once, including an LP exit just before its sale; settlement never pays more than the live pool would. Until the depth EMA follows newly arrived liquidity (a few half-lives, about ten minutes each at the default) it can be paid less than the deeper live pool would pay. An LP who withdraws to lower a settlement gains nothing: the difference goes to the LPs who stay. See `docs/LIQUIDATION_DECISIONS.md`, 2026-12-09.
 
 ### Losses never move the price
 
@@ -539,13 +534,13 @@ Before, a write-off took the written-off debt off the debt side's curve reserve,
 
 - Each loss path keeps one point. An EMA inventory settlement (emergency write-off) keeps the priced point from before the whole settlement. A liquidation sold through the curve keeps its own trade's endpoint, so the sale moves the price like any swap and the write-off after it does not. An external flash close with a shortfall, both hLP terminal closes and a frozen vault's partial rescue keep the point at entry.
 - The point is shrunk down its price ray only as far as the inventory left requires, so spot is unchanged; it never scales up (`ConcentratedCurvePoint::within_inventory`). Inventory the point no longer covers stays an unpriced remainder in `hlp_funding_*_pricing_offset_nad`.
-- The keep functions take a `PricingPoint`, which only `Market::pricing_point_before_loss` and a liquidation trade's endpoint make. Keeping the inventory instead re-prices the whole remainder: after a 600k write-off that sent spot 1.0 to 0.25 and left a 391k arbitrage (Nemesis LKP-04).
-- The leverage reference takes the remainder off cash (`admitted_cash`): seized collateral sitting in cash backs no depth. Counting it made the reference 2.2x the priced depth after write-offs on both sides (Nemesis LKP-02). The remainder is taken first from the ordinary LPs' srLP share of the principal lent from that side (fixed and isolated, as recorded for the slot; the hLP vaults' claims own the rest, Nemesis P162B-01), and only the rest off cash. The first version took it first from everything in the curve reserve that is not cash, which also holds the hLP vaults' synthetic borrowed legs; on any market with an hLP vault borrowing that asset it took nothing off, and the reference was 1.12x to 1.41x cash less the remainder (Nemesis P162-01).
-- A liquidation sold through the curve keeps its trade's endpoint, which already holds the compounded LP fee, so after the hLP rebuild it keeps that endpoint once more. Without it, fee compounding priced that fee twice and the close ended up to 3.9e-4 below the same sale as a plain swap (Nemesis P162-02).
+- The keep functions take a `PricingPoint`, which only `Market::pricing_point_before_loss` and a liquidation trade's endpoint make. Keeping the inventory instead re-prices the whole remainder: after a 600k write-off that sent spot 1.0 to 0.25 and left a 391k arbitrage.
+- The leverage reference takes the remainder off cash (`admitted_cash`): seized collateral sitting in cash backs no depth. Counting it made the reference 2.2x the priced depth after write-offs on both sides. The remainder is taken first from the ordinary LPs' srLP share of the principal lent from that side (fixed and isolated, as recorded for the slot; the hLP vaults' claims own the rest), and only the rest off cash. The first version took it first from everything in the curve reserve that is not cash, which also holds the hLP vaults' synthetic borrowed legs; on any market with an hLP vault borrowing that asset it took nothing off, and the reference was 1.12x to 1.41x cash less the remainder.
+- A liquidation sold through the curve keeps its trade's endpoint, which already holds the compounded LP fee, so after the hLP rebuild it keeps that endpoint once more. Without it, fee compounding priced that fee twice and the close ended up to 3.9e-4 below the same sale as a plain swap.
 
 Measured on the same 1M-a-side pool (`src/tests/transitions/losses_keep_price.rs`): the drain, write-off and back-run now nets the taker -258k to -424k, and the same with a 100k position -6.8M on the SDK default (before +1.42M). An honest 600k write-off leaves no arbitrage, and LPs lose 23.7k, the EMA shortfall plus the caller reward, against 417k before. A push either way before a write-off ends below the honest caller's reward on every curve tested (before, up to +1.04M). Swaps both ways and LP exits still run after write-offs on every shape and decimal pair tested, and no write-off is refused for it.
 
-**Open owner decision, required before production: idle inventory (Nemesis LKP-01).** The remainder is permanent and only grows. Nothing re-prices it: swaps, srLP and hLP entries and exits keep the ratio, and only a full exit to `MIN_LIQUIDITY` resets it. Write-offs in one direction compound, as a crash produces: eight 10% write-offs leave depth x0.43 (x0.94 under the old rule), and a new LP's deposit is 56.5% idle from the start. One 60% write-off leaves depth x0.40 (x0.79 before), and admission depth, settlement depth and Dusk-route liquidation capacity fall with it; a 50k buy then moves spot +14.6% against +6.2% on a fresh pool of equal LP value. Opposite write-offs do not cancel: a 30% quote-debt write-off and then a 30% base-debt one leave the inventory balanced at the price, yet 29% of each side stays idle and depth is x0.70 for good. hLP hedges borrow against their pro-rata share of the remainder (LKP-03): a 600k write-off moves a quote vault from 2.0x to 4.97x gross. The `MIN_LIQUIDITY` reset zeroes the offsets, and the next deposit is priced pro rata at the dust's inventory ratio, so the curve restarts at that ratio, not at the kept price (Nemesis P162-03): after an honest 600k write-off and every LP's exit it restarts at 0.251 while the market is at 1.0, and arbitrage back to 1.0 takes about 20% of the first depositor's deposit. It needs every LP out and zero debt, and no holder loses. The owner either accepts this or adds a time-limited redeploy of the remainder at the EMA price, and decides the re-entry seed with it.
+**Open owner decision, required before production: idle inventory.** The remainder is permanent and only grows. Nothing re-prices it: swaps, srLP and hLP entries and exits keep the ratio, and only a full exit to `MIN_LIQUIDITY` resets it. Write-offs in one direction compound, as a crash produces: eight 10% write-offs leave depth x0.43 (x0.94 under the old rule), and a new LP's deposit is 56.5% idle from the start. One 60% write-off leaves depth x0.40 (x0.79 before), and admission depth, settlement depth and Dusk-route liquidation capacity fall with it; a 50k buy then moves spot +14.6% against +6.2% on a fresh pool of equal LP value. Opposite write-offs do not cancel: a 30% quote-debt write-off and then a 30% base-debt one leave the inventory balanced at the price, yet 29% of each side stays idle and depth is x0.70 for good. hLP hedges borrow against their pro-rata share of the remainder: a 600k write-off moves a quote vault from 2.0x to 4.97x gross. The `MIN_LIQUIDITY` reset zeroes the offsets, and the next deposit is priced pro rata at the dust's inventory ratio, so the curve restarts at that ratio, not at the kept price: after an honest 600k write-off and every LP's exit it restarts at 0.251 while the market is at 1.0, and arbitrage back to 1.0 takes about 20% of the first depositor's deposit. It needs every LP out and zero debt, and no holder loses. The owner either accepts this or adds a time-limited redeploy of the remainder at the EMA price, and decides the re-entry seed with it.
 
 ## Referral Interest Sharing
 
@@ -691,7 +686,7 @@ different.
   applied curve. Public borrowing deliberately uses a stricter full-range-tail
   CPMM shadow curve.
 - An hLP deposit that increases funding must leave aggregate indexed funding debt within cash on that side. Solvent vaults can use external flash recovery; terminal closure uses native `close_insolvent_hlp` or full hLP flash settlement.
-- A frozen vault's partial flash rescue is judged on its EMA-point claims: its pro-rata srLP claims where a fee-free swap from the priced point would bring the mark to the symmetric base risk EMA. On an oracle-guided curve that point lies on the swap invariant, not on the native curve through the current point, which a push would move (Nemesis N120R3-HLP-01). Its short and the payment are valued at the symmetric EMA, and the released collateral at the higher of the EMA and the live target spot. The quote records the vault's resulting equity (`reference_equity`); settle resumes the vault with exactly that equity and keeps the executable price where it was, and the ordinary book takes the difference from the live mark. A swap in the same transaction therefore moves nothing the rescue judges or the vault keeps. The quote still runs only while each symmetric risk EMA is within 1% (`HLP_FROZEN_RESCUE_MAX_DIVERGENCE_BPS`) of the directional EMAs: at most 1% above its own asset's, and at most 1% below the price the other asset's implies. A base vault reads only the base EMA, so only the base EMA's two checks apply to it; a quote vault, whose point is read at the base EMA and its reference at the quote EMA, gets all four (Nemesis P160E-02). After a genuine move the EMA point trails spot, and the band bounds what that lag moves between the vault and ordinary LPs, up to about 0.55% of the vault at the band edge on 50-500x curves. A directional EMA follows a fall at once, so the band catches the lag after a move either way; it reads no spot price, and since a swap can only lower a directional EMA, a push in the transaction can only close it (Nemesis P160C-02, P160D-01, P160D-02). On an oracle-guided curve a genuine move arrives with a report, which moves the mark without a trade; every trade therefore caps the directional EMAs at the mark it started from as well as its final mark, so a push that undoes a report in the same transaction still records it (Nemesis P160E-01). The other operations that settle without observing a report bound before them, the terminal hLP closes (flash and native `close_insolvent_hlp`) and a flash-liquidation settle that books a pool loss, cap at their start mark the same way, although each keeps the priced point (Nemesis P160F-01, P160G-01); every other operation observes the bound report before it moves the mark, or leaves the mark where it is. Settle has no price band, so a keeper may sell the released collateral through Dusk inside the session; settle still refuses a vault whose equity at the live mark is negative. Terminal closes, flash and native, still decide on and release the vault's live claims, since they burn its live srLP shares (Nemesis P160C-01); neither moves the price, and the full flash close's discount is judged on the EMA-point claims (Nemesis N120R3-HLP-02). A push cannot force one on a vault that is solvent at its EMA point: at one price a curve position is worth least at that price's point. A push that lifts a terminal vault out of the close lands in the partial rescue, which reads the EMA point and refuses it. After a genuine move the rescue waits for the EMAs: about 2.4, 3.5 and 4.7 half-lives for 5%, 10% and 20% falls on every curve (24 to 47 minutes at 10-minute half-lives), and 4.9 to 7.7 half-lives for a quote vault after 30% to 200% base rises; a base vault does not wait for the quote EMA.
+- A frozen vault's partial flash rescue is judged on its EMA-point claims: its pro-rata srLP claims where a fee-free swap from the priced point would bring the mark to the symmetric base risk EMA. On an oracle-guided curve that point lies on the swap invariant, not on the native curve through the current point, which a push would move. Its short and the payment are valued at the symmetric EMA, and the released collateral at the higher of the EMA and the live target spot. The quote records the vault's resulting equity (`reference_equity`); settle resumes the vault with exactly that equity and keeps the executable price where it was, and the ordinary book takes the difference from the live mark. A swap in the same transaction therefore moves nothing the rescue judges or the vault keeps. The quote still runs only while each symmetric risk EMA is within 1% (`HLP_FROZEN_RESCUE_MAX_DIVERGENCE_BPS`) of the directional EMAs: at most 1% above its own asset's, and at most 1% below the price the other asset's implies. A base vault reads only the base EMA, so only the base EMA's two checks apply to it; a quote vault, whose point is read at the base EMA and its reference at the quote EMA, gets all four. After a genuine move the EMA point trails spot, and the band bounds what that lag moves between the vault and ordinary LPs, up to about 0.55% of the vault at the band edge on 50-500x curves. A directional EMA follows a fall at once, so the band catches the lag after a move either way; it reads no spot price, and since a swap can only lower a directional EMA, a push in the transaction can only close it. On an oracle-guided curve a genuine move arrives with a report, which moves the mark without a trade; every trade therefore caps the directional EMAs at the mark it started from as well as its final mark, so a push that undoes a report in the same transaction still records it. The other operations that settle without observing a report bound before them, the terminal hLP closes (flash and native `close_insolvent_hlp`) and a flash-liquidation settle that books a pool loss, cap at their start mark the same way, although each keeps the priced point; every other operation observes the bound report before it moves the mark, or leaves the mark where it is. Settle has no price band, so a keeper may sell the released collateral through Dusk inside the session; settle still refuses a vault whose equity at the live mark is negative. Terminal closes, flash and native, still decide on and release the vault's live claims, since they burn its live srLP shares; neither moves the price, and the full flash close's discount is judged on the EMA-point claims. A push cannot force one on a vault that is solvent at its EMA point: at one price a curve position is worth least at that price's point. A push that lifts a terminal vault out of the close lands in the partial rescue, which reads the EMA point and refuses it. After a genuine move the rescue waits for the EMAs: about 2.4, 3.5 and 4.7 half-lives for 5%, 10% and 20% falls on every curve (24 to 47 minutes at 10-minute half-lives), and 4.9 to 7.7 half-lives for a quote vault after 30% to 200% base rises; a base vault does not wait for the quote EMA.
 - hLP debt shares stay matched to aggregate hLP vault debt.
 - hLP operations never use srLP-denominated debt.
 - Isolated leverage debt contributes to utilization without entering normal borrower health.
@@ -704,7 +699,7 @@ different.
 - Referral binding never changes requested principal, debt, interest, health, or liquidation terms; accruals are carved only from realized protocol interest revenue.
 - Referral-interest claims are bounded by realized protocol revenue and pay only the partner's current designated recipient.
 - Risk books update EMA values from cached pre-transition observations and store current observations for the next refresh.
-- Atomic flash liquidation has no auction wait. A fixed net payment releases collateral for a caller-chosen route, with partial fills capped by the close factor and a bounded incentive. At EMA insolvency, the internal emergency path writes the position off whole without outside liquidity, and junior absorbs first only its shortfall at the EMA price (Nemesis R2-LEV-01). Other full closures use junior-first principal-loss allocation and charge senior for the remainder; unpaid interest is canceled.
+- Atomic flash liquidation has no auction wait. A fixed net payment releases collateral for a caller-chosen route, with partial fills capped by the close factor and a bounded incentive. At EMA insolvency, the internal emergency path writes the position off whole without outside liquidity, and junior absorbs first only its shortfall at the EMA price. Other full closures use junior-first principal-loss allocation and charge senior for the remainder; unpaid interest is canceled.
 
 ## Verification
 
@@ -774,13 +769,13 @@ Risk, previews and swap events read a curve's quote spot (base per quote) from
 the same effective reserves as its base spot, `base * PRICE_SCALE / quote`:
 the reciprocal of the floored base spot reads it high, by up to one part in
 the base spot's units (0.6% at 1.5e-16), and above a base price of about 18 it
-costs a software division (Nemesis P154-LEND-02, P154-AMM-03). Only the
+costs a software division. Only the
 bounded oracle curve, whose mark has no reserve ratio behind it, inverts. The
 concentrated curve's square-root coordinate uses the same scale: its band
 bounds are `sqrt(price) * 1e18` floored (`*_sqrt_price_e18`). The lowest
 representable price still has a coordinate of 1e9, so a one-basis-point band
 builds at every price; a coordinate at 1e9 left narrow bands rounded shut
-near the 1e-12 launch floor (Nemesis P154-AMM-01). See `CONCENTRATION.md`,
+near the 1e-12 launch floor. See `CONCENTRATION.md`,
 "Square-root price coordinate".
 
 The four risk price EMAs and the AMM center EMA are eighteen-decimal values,
@@ -789,17 +784,17 @@ each the nearest whole unit, with a signed remainder in billionths of a unit
 toward its observation by `1 - alpha` of the distance, rounded to a
 billionth of a unit, so a step far below one unit accumulates in the
 remainder: the EMA keeps its configured half-life at every price, and
-frequent refreshes cannot hold it short of a steady observation (DUSK-001).
+frequent refreshes cannot hold it short of a steady observation.
 A forced one-unit step did the second but not the first: one unit is a
 millionth of a 1e-12 price, so a 12-hour EMA refreshed every slot tracked a
-spot held 2% away 16 times faster than configured (Nemesis P154-AMM-02).
+spot held 2% away 16 times faster than configured.
 Zero is the uninitialised sentinel, and the directional EMAs are capped at
 the current spot, remainder included. Every trade also caps them at the mark
 it started from: an oracle report, accrual or a recenter may have moved the
 mark since the last observation, and a trade that undoes the move must not
-hide it (Nemesis P160E-01). The terminal hLP closes, flash and native, and a
+hide it. The terminal hLP closes, flash and native, and a
 loss-bearing flash-liquidation settle, which move the mark without a trade,
-do the same (Nemesis P160F-01, P160G-01).
+do the same.
 
 Whole-nad prices floored markets priced below about 1e-6 quote per base: a
 pair at 1.94e-9 read as 1e-9, which valued its base collateral 48% low and its
@@ -829,14 +824,13 @@ grossed up. The SDK's `firstDepositQuoteCredit` computes the credit and
 bootstrap price (`FIRST_DEPOSIT_PRICE_TOLERANCE_BPS`): one atom is a large
 share of a dust deposit's cost, and seeding far from the bootstrap price would
 start a base-only-fee market with launch-fee progress already counted. Such a
-deposit fails with `InvalidSettlementPrice`, in the preview too (Nemesis
-P154-AMM-04).
+deposit fails with `InvalidSettlementPrice`, in the preview too.
 
 The 10 bps bound means a bootstrapped first deposit must cost about 1,000
 quote atoms or more. Creation admits any price in the launch range, so a
 market whose whole base supply cannot buy that much (an 18-decimal base and a
 6-decimal quote at 1e-6, for example) can never be seeded and has to be
-recreated at another price; no funds are at risk (Nemesis R154-AMM-03).
+recreated at another price; no funds are at risk.
 
 A guided first deposit is sized at the oracle price: the preview takes the
 base the quote cap buys, at most the base cap, and charges its rounded-up cost
@@ -845,11 +839,11 @@ in whole quote atoms. The price it seeds must lie within 1% of the oracle price
 `InvalidSettlementPrice`, in the preview too. Only that rounding moves the
 seeded price, so a deposit costing 100 quote atoms or more always passes; a
 dust deposit's single atom could otherwise seed the market about 1e8 times the
-oracle price (Nemesis R154-AMM-02). A guided market whose whole base supply
+oracle price. A guided market whose whole base supply
 (`u64::MAX` atoms) costs less than about one quote atom at the oracle price
 cannot be seeded until that price rises: a base eight or more decimals above
 the quote at a low price, for example 18/6 below 5.4e-8 or 9/0 below 5.4e-11.
-The deposit reverts and no funds are at risk (Nemesis R154FIX-INFO-01).
+The deposit reverts and no funds are at risk.
 
 ## Token-2022 asset extensions
 

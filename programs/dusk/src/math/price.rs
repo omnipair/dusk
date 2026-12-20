@@ -45,8 +45,8 @@ impl<const SCALE: u128> PriceMath<SCALE> {
             }
         }
         // A divisor above u64 takes a software division either way, so one
-        // product and one division beat the two quotients below (Nemesis
-        // P154-HLP-01): a price above about 18 as a divisor, or a reciprocal.
+        // product and one division beat the two quotients below: a price
+        // above about 18 as a divisor, or a reciprocal.
         if denominator > u128::from(u64::MAX) {
             if let Some(product) = numerator.checked_mul(SCALE) {
                 let (quotient, remainder) = div_rem_native(product, denominator);

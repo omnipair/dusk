@@ -13911,7 +13911,7 @@
               "it was recorded, of the contribution beside it. Global health counts",
               "a side's contributions at no more than their value at today's price,",
               "so a contribution capped at a lower price cannot grow past its cap",
-              "when the collateral appreciates (DUSK-027)."
+              "when the collateral appreciates."
             ],
             "type": "u128"
           },
@@ -13934,8 +13934,7 @@
               "(`MarketAsset::code`): other borrowers' effective debt per unit of the",
               "pessimistic curve's debt reserve, in nad. A withdrawal re-issues the CF",
               "for the collateral that remains at no more crowding than this, so later",
-              "debt or LP exits cannot freeze the position's collateral (Nemesis",
-              "R3-LEND-02)."
+              "debt or LP exits cannot freeze the position's collateral."
             ],
             "type": {
               "array": [
@@ -14825,7 +14824,7 @@
           {
             "name": "global_health_base_value_for_quote_debt_nad",
             "docs": [
-              "Sum of the positions' contribution values, in debt nad (DUSK-027)."
+              "Sum of the positions' contribution values, in debt nad."
             ],
             "type": "u128"
           },
@@ -14898,8 +14897,7 @@
               "first interest accrual, plus principal borrowed since. Its excess over",
               "current principal is the principal repaid within the slot, which the",
               "leverage reference takes off cash, so cash a transaction raises by",
-              "repaying debt cannot raise the reference a position stores (Nemesis",
-              "R3-LEV-02)."
+              "repaying debt cannot raise the reference a position stores."
             ],
             "type": "u64"
           },
@@ -16226,7 +16224,7 @@
               "A partial rescue's vault equity in target-token atoms, judged at the",
               "quote on the vault's EMA-point claims with its short at the symmetric",
               "EMA. Settle resumes the vault with it, so nothing that runs between",
-              "begin and settle changes what the vault keeps (Nemesis N120R3-HLP-01).",
+              "begin and settle changes what the vault keeps.",
               "Zero for a full terminal session."
             ],
             "type": "u64"
@@ -16846,7 +16844,7 @@
             "docs": [
               "Slot of the vault's last yield checkpoint. Swap fees the vault earns",
               "in a slot wait in `unallocated_*_swap_fee_amount` until its first",
-              "checkpoint in a later slot (Nemesis R4-AMM-01)."
+              "checkpoint in a later slot."
             ],
             "type": "u64"
           },
@@ -19281,8 +19279,8 @@
             "name": "counted_quote_collateral_for_base_debt_nad",
             "docs": [
               "Quote collateral, at the market amount scale, that health counts for",
-              "base borrow debt: the recorded contribution after the read-time caps",
-              "(DUSK-027), the numerator of `base_debt_health_bps`. 0 with no base",
+              "base borrow debt: the recorded contribution after the read-time caps,",
+              "the numerator of `base_debt_health_bps`. 0 with no base",
               "borrow debt, and not measured (0) where required is `u128::MAX`. Before transfer-fee haircuts."
             ],
             "type": "u128"
@@ -21250,7 +21248,7 @@
             "name": "staking_remainder_bps",
             "docs": [
               "Fractional staking-vault share of past payments, in basis points of one",
-              "accepted-token atom, paid with the next settlement (DUSK-110)."
+              "accepted-token atom, paid with the next settlement."
             ],
             "type": "u16"
           }
@@ -21777,7 +21775,7 @@
       "name": "RevenueRecipients",
       "docs": [
         "Protocol revenue wallets, as in v1. Each auction lane pays its wallet as",
-        "the lane treasury (DUSK-101). Recipient token accounts are validated",
+        "the lane treasury. Recipient token accounts are validated",
         "against these owners."
       ],
       "type": {

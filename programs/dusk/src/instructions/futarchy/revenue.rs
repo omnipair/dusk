@@ -112,7 +112,7 @@ impl<'info> UpdateRevenueRecipients<'info> {
             ..
         } = ctx.accounts;
         // The futarchy treasury and buybacks vault are the fee and buyback
-        // lanes' treasuries, so a new wallet reroutes that lane (DUSK-101).
+        // lanes' treasuries, so a new wallet reroutes that lane.
         let lane_wallets = [
             (ProtocolAuctionLane::Fee, args.futarchy_treasury),
             (ProtocolAuctionLane::Buyback, args.buybacks_vault),

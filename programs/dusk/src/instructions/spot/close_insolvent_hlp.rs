@@ -128,7 +128,7 @@ impl<'info> CloseInsolventHlp<'info> {
         let borrowed_asset = target_asset.opposite();
         // The close keeps the priced point, but `update_and_validate` did
         // not observe the report it bound, so the start mark still caps the
-        // directional EMAs (Nemesis P160G-01).
+        // directional EMAs.
         let start_mark_e18 = ctx.accounts.market.operation_start_mark_e18()?;
         let plan = ctx.accounts.market.prepare_terminal_hlp_waterfall(
             target_asset,

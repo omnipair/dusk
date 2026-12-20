@@ -65,7 +65,7 @@ On 2026-12-11 the layout-23 Market fixtures and the SDK batch fixture dropped
 (6 bytes). Every other value is copied unchanged.
 
 The layout-23 Market fixtures and the SDK batch fixture then gained the two
-hLP vaults' `fee_slot` and `fee_slot_supply` (Nemesis R4-AMM-01; 32 bytes,
+hLP vaults' `fee_slot` and `fee_slot_supply` (32 bytes,
 all zero). `vob-market-layout23.bin`, which only the benchmark tests read,
 was re-encoded for both changes at once.
 

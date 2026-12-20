@@ -21,7 +21,7 @@ pub struct HlpFlashQuote {
     /// A partial rescue's vault equity in target-token atoms, judged at the
     /// quote on the vault's EMA-point claims with its short at the symmetric
     /// EMA. Settle resumes the vault with it, so nothing that runs between
-    /// begin and settle changes what the vault keeps (Nemesis N120R3-HLP-01).
+    /// begin and settle changes what the vault keeps.
     /// Zero for a full terminal session.
     pub reference_equity: u64,
 }
@@ -65,10 +65,10 @@ impl Market {
         };
         require!(reference > 0, ErrorCode::InvalidSettlementPrice);
         // A terminal close burns the vault's live srLP shares, so it is judged
-        // and priced on the live claims, as the native close is (Nemesis
-        // P160C-01). A push cannot force it on a vault solvent at the EMA
-        // point: at one price a curve position is worth least at that price's
-        // point, so moving the live point only raises its value there.
+        // and priced on the live claims, as the native close is. A push cannot
+        // force it on a vault solvent at the EMA point: at one price a curve
+        // position is worth least at that price's point, so moving the live
+        // point only raises its value there.
         let opposite = engine::hlp_full_underlying_amount(self, target, borrowed)?;
         let target_claim = engine::hlp_full_underlying_amount(self, target, target)?;
         let gap = debt.saturating_sub(opposite);
@@ -88,7 +88,7 @@ impl Market {
         // Reuse the native recovery incentive's health bands. Payment is frozen
         // against the symmetric EMA, independently of the route's execution.
         // A gap an external write-off opened earns no discount, as it earns no
-        // swap recovery bonus (DUSK-073, Nemesis N5-AMM-01).
+        // swap recovery bonus.
         let discount_for = |gap: u64, opposite: u64| -> u16 {
             if opposite == 0 {
                 recovery::HLP_RECOVERY_MAX_DISCOUNT_BPS
@@ -109,13 +109,12 @@ impl Market {
             let received = collateral_fee.unwind_credit(target_claim)?;
             let normalized = self.normalize_amount(u128::from(received), self.side(target).asset_decimals)?;
             let fair = Price::value_at(normalized, reference, Rounding::Down)?;
-            // Nemesis N120R3-HLP-02: the discount is judged on the EMA-point
-            // claims, as the partial rescue is, and applies to no more
-            // collateral than the vault holds there, so a push before the
-            // quote cannot enlarge it. Release and payment stay on the live
-            // claims (Nemesis P160C-01). Whether the point exists does not
-            // depend on a push (C1); where it does not, the live claims keep
-            // the close open.
+            // The discount is judged on the EMA-point claims, as the partial
+            // rescue is, and applies to no more collateral than the vault
+            // holds there, so a push before the quote cannot enlarge it.
+            // Release and payment stay on the live claims. Whether the point
+            // exists does not depend on a push; where it does not, the live
+            // claims keep the close open.
             let (point_target, point_opposite) = match self.hlp_flash_claims_nad(target, &risk) {
                 Ok((point_target, point_borrowed)) => (
                     point_target,
@@ -145,16 +144,16 @@ impl Market {
                 reference_equity: 0,
             });
         }
-        // Nemesis N120R3-HLP-01: a partial rescue resumes the hedge, so it is
-        // judged on claims no push moves: a frozen vault's EMA-point claims,
-        // an unfrozen vault's own. A push that lifts a terminal vault's live
-        // value out of the close lands here and fails the equity check.
+        // A partial rescue resumes the hedge, so it is judged on claims no
+        // push moves: a frozen vault's EMA-point claims, an unfrozen vault's
+        // own. A push that lifts a terminal vault's live value out of the
+        // close lands here and fails the equity check.
         let (target_nad, borrowed_nad) = self.hlp_flash_claims_nad(target, &risk)?;
         let opposite = self.denormalize_amount_floor(borrowed_nad, self.side(borrowed).asset_decimals)?;
         let target_claim = self.denormalize_amount_floor(target_nad, self.side(target).asset_decimals)?;
         let gap = debt.saturating_sub(opposite);
         let discount = discount_for(gap, opposite);
-        // Nemesis N120R3-HLP-01 (C2): see `require_frozen_hlp_rescue_price`.
+        // Bound the EMA lag: see `require_frozen_hlp_rescue_price`.
         if self.hlp_frozen(target) {
             self.require_frozen_hlp_rescue_price(&risk, target)?;
         }
@@ -206,7 +205,7 @@ impl Market {
             MarketAsset::Quote => spot.quote_e18,
         });
         // The collateral worth the credit at that price does not depend on
-        // the discount: the search below converts it once (Nemesis P154-HLP-01).
+        // the discount: the search below converts it once.
         let fair = Price::amount_for(normalized_credit, collateral_price, Rounding::Up)?;
         let collateral_at = |discount_bps: u16| -> Result<(u64, u64)> {
             let received = mul_div_ceil_u128(
@@ -267,14 +266,13 @@ impl Market {
         })
     }
 
-    /// Nemesis N120R3-HLP-01. The (target, borrowed) claims, in nad, a flash
-    /// rescue judges and settles a vault on. A frozen vault's pro-rata srLP
-    /// claims are read where a fee-free swap from the priced point P would
-    /// bring the mark to the symmetric base risk EMA: R* = R + P* - P. A swap
-    /// in the same transaction does not move P*: on a native curve it moves P
-    /// along the curve, and on an oracle-guided one along the invariant P*
-    /// shares (C1). An unfrozen vault is re-hedged by every swap and keeps its
-    /// current claims.
+    /// The (target, borrowed) claims, in nad, a flash rescue judges and
+    /// settles a vault on. A frozen vault's pro-rata srLP claims are read
+    /// where a fee-free swap from the priced point P would bring the mark to
+    /// the symmetric base risk EMA: R* = R + P* - P. A swap in the same
+    /// transaction does not move P*: on a native curve it moves P along the
+    /// curve, and on an oracle-guided one along the invariant P* shares. An
+    /// unfrozen vault is re-hedged by every swap and keeps its current claims.
     #[inline(never)]
     fn hlp_flash_claims_nad(&self, target: MarketAsset, risk: &Risk) -> Result<(u128, u128)> {
         let borrowed = target.opposite();
@@ -329,21 +327,21 @@ impl Market {
         })
     }
 
-    /// Nemesis N120R3-HLP-01 (C2). A frozen vault's partial rescue reads its
-    /// claims at the EMA point and prices its payment at the symmetric EMA, so
-    /// a push in the transaction moves neither. EMA lag remains: after a
-    /// genuine move the EMA point trails spot, and a rescue would transfer the
-    /// lag's value between the vault and ordinary LPs, more on a concentrated
-    /// curve. The quote therefore runs only while each symmetric EMA is within
+    /// A frozen vault's partial rescue reads its claims at the EMA point and
+    /// prices its payment at the symmetric EMA, so a push in the transaction
+    /// moves neither. EMA lag remains: after a genuine move the EMA point
+    /// trails spot, and a rescue would transfer the lag's value between the
+    /// vault and ordinary LPs, more on a concentrated curve. The quote
+    /// therefore runs only while each symmetric EMA is within
     /// `HLP_FROZEN_RESCUE_MAX_DIVERGENCE_BPS` of the directional EMAs: at most
     /// that above its own asset's, and at most that below the price the other
     /// asset's implies. A directional EMA follows a fall at once, so this
     /// bounds the lag after a genuine move in either direction. It reads no
     /// spot price: a swap can only lower a directional EMA, so a push in the
-    /// transaction can only close the band (Nemesis P160D-01, P160D-02). On a
-    /// guided curve a genuine move arrives with a report: every trade caps the
-    /// directional EMAs at its start mark too, so a push that undoes the
-    /// report's move still records it (Nemesis P160E-01).
+    /// transaction can only close the band. On a guided curve a genuine move
+    /// arrives with a report: every trade caps the directional EMAs at its
+    /// start mark too, so a push that undoes the report's move still records
+    /// it.
     /// Settle has no band: no amount it applies depends on spot, and a keeper
     /// may sell the released collateral through Dusk inside the session.
     #[inline(never)]
@@ -353,7 +351,7 @@ impl Market {
         // A base vault reads only the symmetric base EMA (its reference, its
         // EMA point and its collateral value), so only the base pair binds it.
         // A quote vault reads both: its point at the base EMA, its reference
-        // at the quote EMA (Nemesis P160E-02).
+        // at the quote EMA.
         let pairs = match target {
             MarketAsset::Base => 1,
             MarketAsset::Quote => 2,
@@ -445,7 +443,7 @@ impl Market {
         );
         self.checkpoint_hlp_yield_from_srlp(MarketAsset::Base)?;
         self.checkpoint_hlp_yield_from_srlp(MarketAsset::Quote)?;
-        // Nemesis N120R3-HLP-01: keep the priced point the unfreeze would move.
+        // Keep the priced point the unfreeze would move.
         let pre = self.ordinary_curve_point_nad()?;
         let risk = self.current_risk_at_slot(slot)?;
         let reference = match target {
@@ -532,8 +530,8 @@ impl Market {
         vault.flash_collateral_debit = 0;
         let plan = engine::prepare_concentrated_hlp_transition_from_end(self, end, false, true, 0, 0)?;
         let receipts = plan.consume(self, crate::transitions::ProtocolCash::Required)?;
-        // Nemesis N120R3-HLP-01: the rescue moves no executable price. The
-        // finalize below still refreshes the cache and observes risk.
+        // The rescue moves no executable price. The finalize below still
+        // refreshes the cache and observes risk.
         self.preserve_hlp_pricing_point(pre)?;
         self.finalize_amm_transition_and_observe_risk(slot)?;
         self.assert_market_invariants()?;

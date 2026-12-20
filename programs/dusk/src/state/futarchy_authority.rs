@@ -43,7 +43,7 @@ impl ProtocolRevenueSource {
 }
 
 /// Protocol revenue wallets, as in v1. Each auction lane pays its wallet as
-/// the lane treasury (DUSK-101). Recipient token accounts are validated
+/// the lane treasury. Recipient token accounts are validated
 /// against these owners.
 #[derive(Clone, Debug, Default, PartialEq, Eq, AnchorSerialize, AnchorDeserialize, InitSpace)]
 pub struct RevenueRecipients {
@@ -58,7 +58,7 @@ pub struct RevenueRecipients {
 impl RevenueRecipients {
     /// Fees land in token accounts these wallets own. The default key can
     /// never sign a token transfer, so fees sent to it would be locked for
-    /// good (DUSK-113).
+    /// good.
     pub fn validate(&self) -> Result<()> {
         for owner in [self.futarchy_treasury, self.buybacks_vault, self.team_treasury] {
             require_keys_neq!(owner, Pubkey::default(), ErrorCode::InvalidRecipient);
@@ -165,7 +165,7 @@ impl ProtocolAuctionConfig {
         require_keys_neq!(self.accepted_mint, Pubkey::default(), ErrorCode::InvalidMint);
         require!(self.recipients.is_valid(), ErrorCode::InvalidDistribution);
         // A paid recipient owning the default key could never move its
-        // proceeds out of the token account they land in (DUSK-113).
+        // proceeds out of the token account they land in.
         for owner in self.recipients.paid_owners() {
             require_keys_neq!(owner, Pubkey::default(), ErrorCode::InvalidRecipient);
         }
@@ -201,7 +201,7 @@ impl FutarchyAuthority {
         self.fee_auction.validate()?;
         self.buyback_auction.validate()?;
         // One payout configuration: each lane's treasury is its revenue
-        // wallet (DUSK-101).
+        // wallet.
         for (lane, wallet) in [
             (ProtocolAuctionLane::Fee, self.recipients.futarchy_treasury),
             (ProtocolAuctionLane::Buyback, self.recipients.buybacks_vault),
@@ -297,8 +297,7 @@ impl FutarchyAuthority {
 
     /// Route a lane's auction proceeds as v1 routed fees: the fee lane pays
     /// the futarchy treasury and the buyback lane the buybacks vault. The
-    /// wallet and the lane treasury are set together, so they never disagree
-    /// (DUSK-101).
+    /// wallet and the lane treasury are set together, so they never disagree.
     pub fn set_lane_treasury(&mut self, lane: ProtocolAuctionLane, treasury: Pubkey) {
         match lane {
             ProtocolAuctionLane::Fee => self.recipients.futarchy_treasury = treasury,

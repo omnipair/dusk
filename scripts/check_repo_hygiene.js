@@ -135,8 +135,7 @@ for (const file of trackedFiles) {
 
   // An instruction's first accrual must emit `BorrowInterestAccrued`; a later
   // accrual in the same slot returns early and never reports the interval.
-  // Only the emitting helper and simulation-only previews may accrue silently
-  // (Nemesis N120R3-IF-01).
+  // Only the emitting helper and simulation-only previews may accrue silently.
   if (
     normalized.startsWith("programs/dusk/src/instructions/") &&
     normalized.endsWith(".rs") &&

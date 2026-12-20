@@ -242,7 +242,7 @@ fn seed_reinvestment_requires_archival_after_a_complete_wipe() {
     assert_eq!(market.tranches.generation, 1);
 }
 
-/// Nemesis N120R2-HLP-01: a rolled-over generation does not open on a dust
+/// A rolled-over generation does not open on a dust
 /// seed. The seed income waits until it brings more than 1,000 shares, so the
 /// generation never opens at a padded receipt price.
 #[test]
@@ -425,7 +425,7 @@ fn seed_interest_above_one_token_transfer_remains_fundable() {
 #[test]
 fn a_liquidation_fee_is_protocol_revenue_and_pays_junior_nothing() {
     // None of the liquidation fee goes to junior, so entering junior just before
-    // a liquidation captures none of it (DUSK-055; Nemesis REV-01, 02, 03 and 06).
+    // a liquidation captures none of it.
     let mut market = market();
     let fee = crate::state::liquidation_fee(100_000, u64::MAX);
     assert_eq!(fee, 3_000);
@@ -459,7 +459,7 @@ fn one_atom_liquidation_fees_all_reach_the_protocol() {
     assert_eq!(fees.interest_protocol_fee_liability + fees.interest_buyback_fee_liability, 5);
 }
 
-/// Nemesis R3-REV-01: a credit loss and the pool it is absorbed from are
+/// A credit loss and the pool it is absorbed from are
 /// valued at the symmetric risk EMA, not the lagging AMM center EMA. With the
 /// center EMA 25% above (quote loss) or 20% below (base loss) a 1:1 market
 /// whose risk EMA sits at spot, junior still burns its fair 500 shares of a
@@ -494,7 +494,7 @@ fn credit_losses_are_valued_at_the_risk_ema_not_the_center_ema() {
     }
 }
 
-/// Nemesis N5-REV-01. A partial junior loss burns reserve shares and keeps
+/// A partial junior loss burns reserve shares and keeps
 /// receipts, so repeated 90% losses with refills between them raise the
 /// receipt price tenfold each time. Once backing per receipt falls to 0.1% of
 /// opening, the generation is archived although it still holds far more than
@@ -545,7 +545,7 @@ fn a_hollow_generation_holding_capital_is_archived_and_junior_refills() {
     assert_eq!(market.tranches.junior_receipt_supply, supply / 10);
 }
 
-/// Nemesis N5-REV-01. The residual leaves first-loss without the exit notice
+/// The residual leaves first-loss without the exit notice
 /// and is paid at the pool's reserve mix, so it waits while a junior exit could
 /// not convert (a pending hLP loss) and while spot is far from the EMA.
 #[test]

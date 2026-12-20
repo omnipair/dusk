@@ -52,7 +52,7 @@ fn hlp_vault_checkpoints_owned_srlp_revenue_into_hlp_indexes() {
     );
 }
 
-/// Nemesis R4-AMM-01: fees earned in a slot wait for the vault's first
+/// Fees earned in a slot wait for the vault's first
 /// checkpoint in a later slot, and within a slot the vault's srLP earns only
 /// for the lowest receipt supply its checkpoints saw.
 #[test]

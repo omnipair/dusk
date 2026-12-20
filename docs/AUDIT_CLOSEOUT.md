@@ -108,7 +108,7 @@ Critical or High finding. Resolved:
 | R2-REV-03 | Info | REV-04 text corrected: the interest setting is an additive borrow-rate markup, not a cut to junior interest. |
 | R2-REV-04 | Info | At a zero staking share, settlement accepts any accepted-mint account as the staking payment account. |
 | R2-REV-05 | Info | Misleading vault-share bound comment corrected; no behaviour change. |
-| R2-LEV-01 | Medium | Decided with the user: emergency settlement writes off EMA-insolvent positions only, whole, and junior absorbs first only the shortfall at the EMA price; the impact part is shared pro rata ([decision](LIQUIDATION_DECISIONS.md#2026-12-09-emergency-settlement-writes-off-insolvent-positions-only-nemesis-r2-lev-01)). |
+| R2-LEV-01 | Medium | Decided with the user: emergency settlement writes off EMA-insolvent positions only, whole, and junior absorbs first only the shortfall at the EMA price; the impact part is shared pro rata ([decision](LIQUIDATION_DECISIONS.md#2026-12-09-emergency-settlement-writes-off-insolvent-positions-only)). |
 | R2-LEV-03 | Low | Closed by R2-LEV-01: emergency settlement has no partials, so same-slot partials cannot reset the reference impact. |
 | R2-AMM-01 | Low | Accepted with the user and documented (CONCENTRATION.md): after the last LP exits, the first swap can take the bucket; no holder loses it. |
 | R2-AMM-02 | Low | Accepted with the user and documented: a one-sided bucket release lets arbitrage take 0.1–4.4% of it. |

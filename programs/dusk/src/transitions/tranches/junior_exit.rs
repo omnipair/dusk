@@ -50,8 +50,7 @@ impl JuniorExitTicket {
         require!(receipts > 0, ErrorCode::AmountZero);
         // The fee rounds up, so splitting an exit across requests never
         // lowers its total fee. The one exception keeps exits open: the last
-        // receipt is never taken, so a one-receipt request pays nothing
-        // (DUSK-106).
+        // receipt is never taken, so a one-receipt request pays nothing.
         let fee = mul_div_ceil_u128(receipts as u128, crate::constants::JUNIOR_EXIT_FEE_BPS as u128, 10_000)?
             .min(u128::from(receipts - 1));
         let fee = u64::try_from(fee).map_err(|_| ErrorCode::MarketMathOverflow)?;

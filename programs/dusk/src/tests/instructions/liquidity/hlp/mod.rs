@@ -275,7 +275,7 @@ fn direct_burn_reconciliation_rejects_external_minting_and_all_burn_zombie() {
     }
 }
 
-/// NM-205: rotation hands the side's receipt mint to the caller, so only a
+/// Rotation hands the side's receipt mint to the caller, so only a
 /// cohort with receipts on record may retire. An idle side, or one whose last
 /// holder exited, keeps its mint; a terminal cohort retires whether its
 /// receipts are still live or were burned directly.

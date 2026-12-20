@@ -412,10 +412,10 @@ impl BoundedOracleCurve {
     }
 
     /// The point a fee-free swap from `start` reaches where the bounded mark
-    /// equals `price_e18` (Nemesis N120R3-HLP-01, C1). A guided swap leaves the
-    /// native curve through `start`, so this point keeps U(start) on the fixed
-    /// band coefficients; the native curve rebuilt through a pushed point
-    /// would move with the push.
+    /// equals `price_e18`. A guided swap leaves the native curve through
+    /// `start`, so this point keeps U(start) on the fixed band coefficients;
+    /// the native curve rebuilt through a pushed point would move with the
+    /// push.
     #[inline(never)]
     pub(crate) fn invariant_point_at_price_e18(
         &self,

@@ -40,7 +40,7 @@ fn native_hlp_first_deposit_prices_backing_before_receipt_mint() {
     }
 }
 
-/// Nemesis AMM-03. Once a recenter bucket reaches its cap (the side's live
+/// Once a recenter bucket reaches its cap (the side's live
 /// LP reserve), what it cannot hold enters LP principal. That credit lands
 /// after an operation priced its hLP transition, so both a swap that retains
 /// surcharge and an hLP deposit that pays a bucket premium must include it,
@@ -112,7 +112,7 @@ fn fund_recenter(market: &mut Market) {
         .credit_protected_recenter_reserve(MarketAsset::Quote, 2_000 * CALIBRATION_UNIT)
         .unwrap();
     market.amm.price_ema_e18 = PRICE_SCALE * 9 / 10;
-    // The sale's slot already made its one controller decision (AMM-02), so
+    // The sale's slot already made its one controller decision, so
     // the funded move lands in the next slot.
     assert!(market.advance_one_amm_controller_target(3).unwrap());
     assert_eq!(market.base_side.reserves.protected_recenter_reserve, 0);

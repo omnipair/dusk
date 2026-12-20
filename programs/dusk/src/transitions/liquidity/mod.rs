@@ -74,10 +74,10 @@ pub(crate) enum SwapCashPolicy {
         /// Most of the write-off junior absorbs first; the rest stays a pro
         /// rata reserve loss. An insolvent write-off caps it at the shortfall
         /// at the EMA price, so the sale's price impact, which the pool's
-        /// inventory gains back, is shared by every LP (Nemesis R2-LEV-01).
-        /// It is stated on the whole debt; settlement deducts the protocol's
-        /// share of the written-off interest, which is not an LP loss
-        /// (Nemesis R3-LEV-01). `None` books the whole write-off junior first.
+        /// inventory gains back, is shared by every LP. It is stated on the
+        /// whole debt; settlement deducts the protocol's share of the
+        /// written-off interest, which is not an LP loss. `None` books the
+        /// whole write-off junior first.
         junior_loss_cap: Option<u64>,
     },
 }
@@ -294,7 +294,7 @@ impl Market {
             let seed = srlp_amount / 1_000 + u64::from(!srlp_amount.is_multiple_of(1_000));
             let creator_amount = srlp_amount.checked_sub(seed).ok_or(ErrorCode::SupplyUnderflow)?;
             // The rounded-up junior seed can take the whole share; the first
-            // depositor must still receive redeemable srLP (DUSK-111).
+            // depositor must still receive redeemable srLP.
             require!(creator_amount > 0, ErrorCode::SlippageExceeded);
             creator_amount
         } else {
@@ -323,7 +323,7 @@ impl Market {
         require!(price > 0, ErrorCode::InvalidSettlementPrice);
         // One quote atom is a large share of a dust deposit's cost: it could
         // seed the market far from its launch price, with launch fee progress
-        // already counted (Nemesis P154-AMM-04, R154-AMM-02). A deposit that
+        // already counted. A deposit that
         // sets its own price is its own reference, at zero tolerance.
         let (launch_price_e18, tolerance_bps) = if self.amm.launch_reference_price_e18 > 0 {
             let required = self.first_deposit_quote_credit(base_credit)?;

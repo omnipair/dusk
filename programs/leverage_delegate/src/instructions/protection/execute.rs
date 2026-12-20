@@ -170,7 +170,7 @@ impl<'info> ExecuteProtectionOrder<'info> {
         );
         // A repayment burns whole debt shares, so repaying the whole allowance
         // can debit up to one share less than it. Only a request for the whole
-        // allowance gets that slack; a donation is exact (Nemesis R4-LEV-04).
+        // allowance gets that slack; a donation is exact.
         let payment_slack =
             if a.order.action == 1 || args.payment_amount != a.order.max_payment_per_execution {
                 0

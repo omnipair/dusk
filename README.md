@@ -348,12 +348,12 @@ wallet and its lane's treasury together, and every lane reroute emits
 `ProtocolAuctionRecipientsUpdated`. A lane's `treasury_bps` and
 `staking_vault_bps` split each payment between that wallet and the staking
 vault. There is no percentage split across the three wallets: v1's revenue
-distribution is removed (DUSK-101), and the team treasury receives the market
+distribution is removed, and the team treasury receives the market
 creation fee.
 
 The staking share of each payment rounds down, and the curve carries the
 fraction (`staking_remainder_bps`) into the next settlement, so splitting a
-purchase never moves staking proceeds to the treasury (DUSK-110). The carry is
+purchase never moves staking proceeds to the treasury. The carry is
 worth under one atom: a change to `staking_vault_bps` keeps it, and
 reconfiguring the curve clears it. Pass the curve's `stakingRemainderBps` to
 `quoteProtocolAuction` for the exact split; the payment amount does not depend
@@ -364,7 +364,7 @@ part or all of its payment would go to itself. Revenue recipients cannot be the
 default key: it can never sign a token transfer, so fees sent there would be
 locked. A staking vault with a zero share may stay unset; settlement then
 accepts any token account of the accepted mint, such as the treasury's, as
-`staking_vault_payment_account`, since it receives nothing (Nemesis R2-REV-04).
+`staking_vault_payment_account`, since it receives nothing.
 
 ## Integrator Notes
 

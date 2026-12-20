@@ -12,7 +12,7 @@ mod exit_tests {
 
 /// A deposit restarts a vault that holds nothing only when it is at least
 /// this many times the dust receipts left in it, so those receipts can take
-/// at most about one basis point of the new cohort (audit AMM-01).
+/// at most about one basis point of the new cohort.
 const HLP_DUST_RESTART_DEPOSIT_MULTIPLE: u128 = 10_000;
 
 impl HlpVault {
@@ -1665,13 +1665,12 @@ impl Market {
             MarketAsset::Quote => market.quote_hlp_vault.principal_supply()?,
         };
         // Swaps can round a dust cohort down to nothing while its receipts
-        // stay outstanding, and only an explicit settlement rotates a cohort
-        // (DUSK-074). Priced against a NAV of zero, every entry would revert
-        // and the side would stay blocked (audit AMM-01). The deposit
-        // restarts such a vault as a first deposit instead; the dust receipts
-        // keep a claim of about their own count in atoms. A terminally settled
-        // cohort still rotates, and the dust may be at most one
-        // ten-thousandth of the deposit.
+        // stay outstanding, and only an explicit settlement rotates a cohort.
+        // Priced against a NAV of zero, every entry would revert and the side
+        // would stay blocked. The deposit restarts such a vault as a first
+        // deposit instead; the dust receipts keep a claim of about their own
+        // count in atoms. A terminally settled cohort still rotates, and the
+        // dust may be at most one ten-thousandth of the deposit.
         let restart = {
             let vault = match target_asset {
                 MarketAsset::Base => &market.base_hlp_vault,
@@ -1721,7 +1720,7 @@ impl Market {
             .ok_or(ErrorCode::MarketMathOverflow)?;
         require!(backing_amount > 0, ErrorCode::AmountZero);
         // Credit the bucket first: a premium past a full bucket enters LP
-        // principal, and the end state below must include it (Nemesis AMM-03).
+        // principal, and the end state below must include it.
         market.credit_protected_recenter_reserve(target_asset, bucket_premium)?;
         let mut end = market.integrated_curve_state_nad()?;
         let value = market.normalize_amount(backing_amount as u128, market.side(target_asset).asset_decimals)?;
@@ -1790,7 +1789,7 @@ impl Market {
             // holders of record, but the payout spreads them over every
             // receipt live at that time. Each new receipt also pays its share
             // of them into the vault's value, and an entrant that stays into
-            // the payout gets exactly that back (Nemesis R150-01).
+            // the payout gets exactly that back.
             let vault = match target_asset {
                 MarketAsset::Base => &market.base_hlp_vault,
                 MarketAsset::Quote => &market.quote_hlp_vault,

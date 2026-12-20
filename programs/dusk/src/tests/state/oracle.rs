@@ -340,7 +340,7 @@ fn publish_time_within_the_skew_tolerance_is_accepted_at_zero_age() {
     }
 }
 
-/// Nemesis N120R2-AMM-02: normalized reports move in whole nad, so a market
+/// Normalized reports move in whole nad, so a market
 /// does not launch while a report (either leg of a ratio) is under 1e-6, a
 /// step over 0.1%. After launch the same report still binds: a later drop is
 /// price risk.

@@ -162,8 +162,7 @@ impl OraclePolicy {
 
     /// Normalized feeds carry whole-nad prices: a report under
     /// `MIN_NORMALIZED_LAUNCH_PRICE_NAD` (1e-6) moves in steps over 0.1%, so a
-    /// market does not launch on one (Nemesis N120R2-AMM-02). Pyth reports
-    /// carry their own exponent.
+    /// market does not launch on one. Pyth reports carry their own exponent.
     pub(crate) fn require_launch_resolution(self, accounts: &[AccountInfo]) -> Result<()> {
         if !matches!(self.format, NORMALIZED_ORACLE_V1 | NORMALIZED_RATIO_V4) {
             return Ok(());

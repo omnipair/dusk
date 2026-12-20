@@ -341,7 +341,7 @@ fn hlp_pool(amplification: u64, base_hlp: u64, quote_hlp: u64) -> Market {
     m
 }
 
-/// Breaker P1: emergency and external-flash write-offs of a 300k position keep
+/// Emergency and external-flash write-offs of a 300k position keep
 /// spot with hLP vaults active on either side, and leave no arbitrage; the
 /// next swap's hLP rebuild hides no jump either. Spot used to move to
 /// 0.51-0.61 and hand arbitrage 59k-107k.
@@ -369,7 +369,7 @@ fn write_offs_keep_spot_with_hlp_vaults_active() {
     }
 }
 
-/// Breaker P4: honest write-offs of 30% of either side keep spot on every
+/// Honest write-offs of 30% of either side keep spot on every
 /// shape and decimal pair, and swaps both ways and LP exits still run after.
 #[test]
 fn write_offs_keep_spot_on_every_shape_and_decimal_pair() {
@@ -442,7 +442,7 @@ fn write_offs_keep_spot_on_every_shape_and_decimal_pair() {
 }
 
 /// Record each side's principal as the next slot's start, so a write-off's
-/// principal no longer counts as repaid within the slot (Nemesis R3-LEV-02).
+/// principal no longer counts as repaid within the slot.
 fn next_slot_principal(m: &mut Market) {
     m.debt.slot_base_principal = m.debt.principal(MarketAsset::Base);
     m.debt.slot_quote_principal = m.debt.principal(MarketAsset::Quote);
@@ -458,7 +458,7 @@ fn remainder_atoms(m: &Market, asset: MarketAsset) -> u128 {
     offset.unsigned_abs().div_ceil(atom)
 }
 
-/// Breaker P5 (Nemesis LKP-02): after write-offs on both sides the leverage
+/// After write-offs on both sides the leverage
 /// reference, which sets maintenance tiers and crowding, stays within the
 /// priced depth. The seized collateral sits in cash but the curve does not
 /// price it, so it is not depth the admitted curve stands behind. Counting it
@@ -489,7 +489,7 @@ fn leverage_reference_stays_within_the_priced_depth_after_write_offs() {
     }
 }
 
-/// Nemesis P162-01: the same with hLP vaults. Their borrowed legs sit in the
+/// The same with hLP vaults. Their borrowed legs sit in the
 /// curve reserve and not in cash, but outside the ordinary point, so they
 /// hold none of the remainder. Reading every non-cash reserve as loans let
 /// a leg hide the remainder: the reference was 1.12x to 1.41x what cash
@@ -525,7 +525,7 @@ fn leverage_reference_excludes_the_remainder_with_hlp_vaults() {
                     let remainder = remainder_atoms(&m, asset);
                     assert!(remainder > 0, "{label}: no {asset:?} remainder");
                     // Only the ordinary LPs' share of the loans can hold the
-                    // remainder (Nemesis P162B-01).
+                    // remainder.
                     let supply = u128::from(m.base_side.shares.srlp_supply);
                     let ordinary = supply
                         - u128::from(m.base_hlp_vault.srlp_shares)
@@ -545,7 +545,7 @@ fn leverage_reference_excludes_the_remainder_with_hlp_vaults() {
     }
 }
 
-/// Breaker P8 (Nemesis LKP-04): the keep functions take a `PricingPoint`,
+/// The keep functions take a `PricingPoint`,
 /// which only `pricing_point_before_loss` or a liquidation trade's endpoint
 /// makes. Passing the inventory, as the old API took, re-priced the whole
 /// remainder: after a 600k write-off it sent spot 1.0 -> 0.25. That call no
@@ -645,7 +645,7 @@ fn a_flash_close_sold_through_the_curve_ends_at_the_trade_endpoint() {
     }
 }
 
-/// Nemesis P162-02: with fee compounding on, the kept trade endpoint already
+/// With fee compounding on, the kept trade endpoint already
 /// holds the compounded fee, and the hLP rebuild after the write-off priced
 /// it again: with 100% compounding the close ended 3.9e-4 below the same
 /// sale as a plain swap (4.2e-5 at the least, the SDK default at 50%). The
@@ -676,8 +676,7 @@ fn a_curve_sold_close_prices_the_compounded_fee_once() {
 
 /// `within_inventory` keeps a point the inventory backs and scales one it
 /// cannot back down its ray; it never scales up. Re-pricing an unpriced
-/// remainder at a point a caller chose added depth a round trip could collect
-/// (Nemesis S3, found by the N120R3-HLP-02 study).
+/// remainder at a point a caller chose added depth a round trip could collect.
 #[test]
 fn within_inventory_never_scales_up() {
     let point = ConcentratedCurvePoint { base_reserve: 400_000, quote_reserve: 300_000 };

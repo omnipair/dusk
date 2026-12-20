@@ -54,7 +54,7 @@ pub(crate) struct HeldInterestUse {
 
 /// Split of newly recognized interest, for the accrual event. One
 /// recognition can exceed `u64::MAX` across its chunks, so the totals are
-/// `u128` like the ledgers they mirror and are never clamped (DUSK-107).
+/// `u128` like the ledgers they mirror and are never clamped.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct InterestCredit {
     pub protocol: u128,
@@ -379,7 +379,7 @@ impl Market {
                 // keeps vault shares under senior supply less MIN_LIQUIDITY.
                 // The min is a defensive bound only; were it ever to bind,
                 // the ordinary-supply subtraction below would revert with
-                // BrokenInvariant (Nemesis R2-REV-05).
+                // BrokenInvariant.
                 let vault_amount = split_with_fraction(
                     senior,
                     combined.min(senior_supply),

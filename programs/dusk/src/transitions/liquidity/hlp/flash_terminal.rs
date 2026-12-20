@@ -24,8 +24,7 @@ impl Market {
         require!(quote.full, ErrorCode::InvalidLiquidationSession);
         // The loss absorption and the curve rebase below keep the priced
         // point, so the mark stays put; begin bound the report without
-        // observing it, so the start mark still caps the directional EMAs
-        // (Nemesis P160F-01).
+        // observing it, so the start mark still caps the directional EMAs.
         let start_mark_e18 = self.operation_start_mark_e18()?;
         let pricing_point = self.pricing_point_before_loss()?;
         let target = MarketAsset::try_from_code(quote.target_asset)?;

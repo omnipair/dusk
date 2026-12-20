@@ -3092,7 +3092,7 @@ export type LeverageDelegate = {
               "it was recorded, of the contribution beside it. Global health counts",
               "a side's contributions at no more than their value at today's price,",
               "so a contribution capped at a lower price cannot grow past its cap",
-              "when the collateral appreciates (DUSK-027)."
+              "when the collateral appreciates."
             ],
             "type": "u128"
           },
@@ -3115,8 +3115,7 @@ export type LeverageDelegate = {
               "(`MarketAsset::code`): other borrowers' effective debt per unit of the",
               "pessimistic curve's debt reserve, in nad. A withdrawal re-issues the CF",
               "for the collateral that remains at no more crowding than this, so later",
-              "debt or LP exits cannot freeze the position's collateral (Nemesis",
-              "R3-LEND-02)."
+              "debt or LP exits cannot freeze the position's collateral."
             ],
             "type": {
               "array": [
@@ -3693,7 +3692,7 @@ export type LeverageDelegate = {
           {
             "name": "globalHealthBaseValueForQuoteDebtNad",
             "docs": [
-              "Sum of the positions' contribution values, in debt nad (DUSK-027)."
+              "Sum of the positions' contribution values, in debt nad."
             ],
             "type": "u128"
           },
@@ -3766,8 +3765,7 @@ export type LeverageDelegate = {
               "first interest accrual, plus principal borrowed since. Its excess over",
               "current principal is the principal repaid within the slot, which the",
               "leverage reference takes off cash, so cash a transaction raises by",
-              "repaying debt cannot raise the reference a position stores (Nemesis",
-              "R3-LEV-02)."
+              "repaying debt cannot raise the reference a position stores."
             ],
             "type": "u64"
           },
@@ -4350,7 +4348,7 @@ export type LeverageDelegate = {
             "docs": [
               "Slot of the vault's last yield checkpoint. Swap fees the vault earns",
               "in a slot wait in `unallocated_*_swap_fee_amount` until its first",
-              "checkpoint in a later slot (Nemesis R4-AMM-01)."
+              "checkpoint in a later slot."
             ],
             "type": "u64"
           },
@@ -5873,7 +5871,7 @@ export type LeverageDelegate = {
             "name": "stakingRemainderBps",
             "docs": [
               "Fractional staking-vault share of past payments, in basis points of one",
-              "accepted-token atom, paid with the next settlement (DUSK-110)."
+              "accepted-token atom, paid with the next settlement."
             ],
             "type": "u16"
           }
@@ -6070,7 +6068,7 @@ export type LeverageDelegate = {
       "name": "revenueRecipients",
       "docs": [
         "Protocol revenue wallets, as in v1. Each auction lane pays its wallet as",
-        "the lane treasury (DUSK-101). Recipient token accounts are validated",
+        "the lane treasury. Recipient token accounts are validated",
         "against these owners."
       ],
       "type": {

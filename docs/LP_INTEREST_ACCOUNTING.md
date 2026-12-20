@@ -60,7 +60,7 @@ unchanged. Depth absorbs claims and repayments.
   the referral, fee and buyback liabilities by the instruction (referral
   first). A write-off drops `ceil(w × Pu / I)`; removing every outstanding
   atom drains `Pu` exactly. A spot swap, an hLP exit and both hLP terminal
-  closes pay the protocol share of funding as cash allows (DUSK-077);
+  closes pay the protocol share of funding as cash allows;
   leverage and liquidation paths require it.
 - **Operator share.** Credited at accrual into `operator_claimable` and paid
   in cash like LP interest. A recipient handoff seals the outgoing
@@ -260,7 +260,7 @@ only as far as the inventory left requires (losses never move the price,
 inventory, not the price. An earlier rule re-added the paid funding to the
 pricing point at the close: spot jumped about 17% wherever the keeper left the
 curve, and a push inside the flash close, reversed after, took up to 14% of the
-vault (Nemesis N120R3-HLP-02). The offsets
+vault. The offsets
 `hlp_funding_*_pricing_offset_nad` therefore hold any unpriced remainder, from
 funding payments and from kept losses alike; they keep their names so the
 account layout does not change.
@@ -344,7 +344,7 @@ Native closure retains seized inventory in the pool; flash closure physically
 releases the quoted target tokens. Native closure books the reference sale's
 impact junior first although it keeps the inventory; unlike the emergency
 write-off it has no EMA cap. This is accepted with the user, not a
-vulnerability (Nemesis R4-LEV-01; `docs/LIQUIDATION_DECISIONS.md`).
+vulnerability (see `docs/LIQUIDATION_DECISIONS.md`).
 Credited claims remain untouched.
 Any flash surplus is credited to the retired cohort's holder index, whose
 receipts remain burnable. Closing one insolvent vault does not require repairing the

@@ -76,7 +76,7 @@ impl Market {
     /// LP reserve: any excess is credited to cash as ordinary LP principal.
     /// Returns that excess. It changes curve reserves after a caller may have
     /// prepared its hLP transition, so a caller that gets a nonzero excess
-    /// must rebuild from the settled reserves (Nemesis AMM-03).
+    /// must rebuild from the settled reserves.
     pub(crate) fn credit_protected_recenter_reserve(&mut self, asset: MarketAsset, amount: u64) -> Result<u64> {
         if amount == 0 {
             return Ok(0);
@@ -346,7 +346,7 @@ impl Market {
     /// After a non-trade operation that moved the mark has observed its end
     /// (cached as the spot), cap the directional EMAs at the mark it started
     /// from, as a trade does: a report bound before it and never observed
-    /// must not be hidden behind the move (Nemesis P160F-01).
+    /// must not be hidden behind the move.
     pub(crate) fn cap_risk_at_operation_start(&mut self, start_base_e18: u128) -> Result<()> {
         if !self.amm.initialized || self.curve_wiped() || self.oracle_price_unavailable() {
             return Ok(());
@@ -439,7 +439,7 @@ impl Market {
                     // Only an hLP position blocks the reset. Unlike
                     // `has_active_hlp`, which also chooses the swap account
                     // layout, dust receipts of a vault that holds nothing do
-                    // not, or they would block the last LP's exit (audit AMM-01).
+                    // not, or they would block the last LP's exit.
                     && self.base_hlp_vault.holds_nothing()
                     && self.quote_hlp_vault.holds_nothing()
                     && self.amm.frozen_hlp_mask == 0,
@@ -447,8 +447,7 @@ impl Market {
             );
             // No LP ownership survives the reset, so the retained bucket
             // returns to cash beside the minimum liquidity, where the first
-            // swap can take most of it; no holder loses it (accepted, Nemesis
-            // R2-AMM-01).
+            // swap can take most of it; no holder loses it (accepted).
             for asset in [MarketAsset::Base, MarketAsset::Quote] {
                 let side = self.side_mut(asset);
                 let bucket = side.reserves.protected_recenter_reserve;
@@ -471,7 +470,7 @@ impl Market {
             self.amm.deferred_controller_target.clear();
             self.risk = Default::default();
             // The oracle ceiling belongs to the LPs who left; a relaunch starts
-            // at its own live tail (Nemesis N120R3-AMM-02).
+            // at its own live tail.
             self.oracle.recognized_tail_liquidity = 0;
             self.oracle.recognized_ordinary_supply = 0;
             self.advance_curve_revision()?;
@@ -565,7 +564,7 @@ impl Market {
             return Ok(false);
         }
 
-        // One move decision per slot (Nemesis AMM-02). The slot's first
+        // One move decision per slot. The slot's first
         // operation decides before its own swap moves the price, and records
         // the slot whether or not it moves; a committed move records it in
         // `commit_concentrated_recenter`. A later operation in the same slot
@@ -588,7 +587,7 @@ impl Market {
             }
             // The slot has decided. Clearing the target here would decide
             // "no move" against a spot pushed within the slot and switch
-            // retention off (Nemesis R2-AMM-05); the next slot reads it.
+            // retention off; the next slot reads it.
             if repeated_slot {
                 return Ok(false);
             }
@@ -661,7 +660,7 @@ impl Market {
         // ordinary inventory is too thin to carry the vaults' pro-rata share
         // of it, the re-split fails. The controller then values the move
         // without the bucket instead of reverting every operation that runs
-        // it (Nemesis R3-AMM-01).
+        // it.
         let bucket_cache = if protected_base > 0 || protected_quote > 0 {
             (|| -> Result<_> {
                 let mut reserves = self.curve_reserves_nad()?;
@@ -888,7 +887,7 @@ impl Market {
         self.amm.concentrated_curve_cache = cache;
         // The oracle's recognized tail moves with the shape too, or a shallower
         // shape (a larger tail) would read as unrecognized depth until shares
-        // arrive (Nemesis N120-AMM-01). Rounding down keeps it conservative.
+        // arrive. Rounding down keeps it conservative.
         if self.oracle.policy.lambda_bps > 0
             && self.oracle.recognized_ordinary_supply > 0
             && prior_cache.tail_liquidity > 0
@@ -903,7 +902,7 @@ impl Market {
         // The shape changed at unchanged reserves, so no money arrived. Rescale
         // the recorded risk depths by the same ratio, rounding down, so the
         // lagging depth EMA and admission depth do not read the new shape's
-        // extra depth as unadmitted liquidity (Nemesis LEV-02). A shallower
+        // extra depth as unadmitted liquidity. A shallower
         // shape lowers them at once. Zero (unset) values stay zero.
         if prior_recognized_depth > 0 {
             let recognized_depth = self.recognized_oracle_depth(curve_depth_nad)?;
@@ -1787,8 +1786,7 @@ impl Market {
     /// requires. Recovered collateral, written-off debt, paid funding and
     /// principal losses change what LPs own, not the price; inventory the
     /// point no longer covers stays an unpriced remainder. A loss that moved
-    /// the price could be traded around in the same transaction (Omnipair v1;
-    /// Nemesis N120R3-HLP-02).
+    /// the price could be traded around in the same transaction (Omnipair v1).
     pub(crate) fn keep_pricing_point_after_loss(&mut self, before: PricingPoint) -> Result<()> {
         if self.curve_wiped() {
             return Ok(());
@@ -3319,8 +3317,7 @@ impl Risk {
     /// Depth that prices emergency settlement: the depth EMA, but never more
     /// than the observed depth, ignoring an unset (zero) value. Depth that
     /// leaves stops counting at once; depth that arrives counts only as the
-    /// EMA follows it, so a deposit in the same transaction adds nothing
-    /// (Nemesis LEND-01).
+    /// EMA follows it, so a deposit in the same transaction adds nothing.
     pub const fn settlement_depth_nad(&self) -> u128 {
         if self.curve_depth_ema_nad == 0 {
             self.observed_curve_depth_nad
@@ -3458,7 +3455,7 @@ impl Risk {
     /// asset whose price the trade raised (the other asset's start is above
     /// its final mark, already observed). An oracle report, accrual or a
     /// recenter may have moved the mark since the last observation; the
-    /// trade's own push must not hide that mark (Nemesis P160E-01). Applied
+    /// trade's own push must not hide that mark. Applied
     /// after the trade's observation integrated the interval, in place and in
     /// its own frame, off the swap's. A zero start is no mark: earlier checks
     /// refuse it, and capping at it would write the uninitialised sentinel.
@@ -3506,8 +3503,7 @@ pub(crate) use swap::LendingSwapSettlement;
 /// `Market::pricing_point_before_loss` and a liquidation trade's own endpoint
 /// (in `PreparedSwap::finalize_state`) make one, so an inventory point cannot
 /// be kept by mistake: keeping the inventory would re-price the whole unpriced
-/// remainder at the current point and move the price as Omnipair v1 did
-/// (Nemesis LKP-04).
+/// remainder at the current point and move the price as Omnipair v1 did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PricingPoint(ConcentratedCurvePoint);
 

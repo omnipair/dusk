@@ -426,7 +426,7 @@ const acceptedOneUseHelpers = new Map([
   ["programs/dusk/src/transitions/amm/compounding.rs", new Set(["prepare_post_settlement_compounding"])],
   // A curve-sold liquidation re-keeps its trade endpoint after the hLP
   // rebuild in its own SBF frame: inlined into `PreparedSwap::apply` the host
-  // suite overflowed a 64 MB test stack (Nemesis P162-02).
+  // suite overflowed a 64 MB test stack.
   ["programs/dusk/src/transitions/amm/swap.rs", new Set(["keep_trade_endpoint_after_rebuild"])],
   // All derived hedge fields must move with a fee-adjusted endpoint; keep the
   // refresh beside the endpoint materialization and signed rounding rules.
@@ -464,7 +464,7 @@ const acceptedOneUseHelpers = new Map([
   // Flash session boundaries are pure accounting kernels, separately exercised
   // without token CPIs; instructions bind them to custody and atomic settlement.
   // The frozen-vault rescue's quote band keeps its own SBF frame off the large
-  // quote body and is tested directly (Nemesis N120R3-HLP-01).
+  // quote body and is tested directly.
   [
     "programs/dusk/src/transitions/liquidity/hlp/flash.rs",
     new Set([
@@ -496,7 +496,7 @@ const acceptedOneUseHelpers = new Map([
       "nested_total_liquidity_root", "sqrt_floor_u512", "build_in",
       // The range's boundary prices are a geometry query the preview reports
       // and the curve tests pin at every shape; point placement compares exact
-      // reserves instead of these floored prices (Nemesis R154-AMM-01).
+      // reserves instead of these floored prices.
       "range_prices_e18"]),
   ],
   [
@@ -683,7 +683,7 @@ acceptedOneUseHelpers.set("programs/dusk/src/math/op_gamm.rs", new Set([
   "cpmm_integral", "taylor_cell", "elasticity", "native_seed", "solve_output", "taylor_quotient_integral",
   // Inverts the bounded mark and composes the invariant from the curve's
   // private coordinate, primitive and integral; tested against the swap
-  // engine's endpoint (Nemesis N120R3-HLP-01, C1).
+  // engine's endpoint.
   "invariant_point_at_price_e18",
 ]));
 // Keep the rare four-limb path out of inlined Q56 arithmetic (the combined
@@ -698,7 +698,7 @@ acceptedOneUseHelpers.set("programs/dusk/src/oracle.rs", new Set(["read", "asser
 // where it re-reads the same few curves; emergency liquidation does.
 acceptedOneUseHelpers.get("programs/dusk/src/oracle.rs").add("memoize_native_geometry");
 // The launch-resolution check re-reads the private feed sources, which only
-// the policy can parse; markets bind it before their first deposit (N120R2-AMM-02).
+// the policy can parse; markets bind it before their first deposit.
 acceptedOneUseHelpers.get("programs/dusk/src/oracle.rs").add("require_launch_resolution");
 // The quote finisher owns fees and final ownership certification in a separate
 // SBF frame; merging it with the solver exceeded the 4 KiB stack contract.

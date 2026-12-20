@@ -168,7 +168,7 @@ fn dust_compounded_swaps_neither_floor_away_nor_round_up_junior_shares() {
     }
     assert!(market.tranches.junior_reserve_shares >= seed);
     // A per-swap ceiling settled a share on almost every dust swap and
-    // reached 2,214 shares here, moving senior principal to junior (DUSK-017).
+    // reached 2,214 shares here, moving senior principal to junior.
     // Only accumulated whole shares settle to junior.
     assert_eq!(market.tranches.junior_reserve_shares, 1_826);
     assert_eq!(market.tranches.junior_receipt_supply, seed);
@@ -207,7 +207,7 @@ fn add_liquidity_accepts_ratio_quote_with_raw_rounding_dust() {
     market.assert_market_invariants().unwrap();
 }
 
-/// DUSK-111: one srLP above MIN_LIQUIDITY is all junior seed, so the first
+/// One srLP above MIN_LIQUIDITY is all junior seed, so the first
 /// depositor would receive nothing redeemable. Two leave it one srLP.
 #[test]
 fn first_deposit_must_leave_the_creator_redeemable_srlp() {

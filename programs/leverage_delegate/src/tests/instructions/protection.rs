@@ -54,9 +54,9 @@ fn a_budget_below_the_lp_cap_caps_the_burn() {
     assert!(!order.accepts_health(30_000, 31_000, 500, 300, 0));
 }
 
-/// Nemesis R4-LEV-04: Dusk burns whole debt shares, so repaying the whole
+/// Dusk burns whole debt shares, so repaying the whole
 /// allowance often debits a little less than it. That still spends the cap;
-/// a debit more than one share short does not (DUSK-046).
+/// a debit more than one share short does not.
 #[test]
 fn a_whole_allowance_repayment_spends_the_cap_despite_share_rounding() {
     use dusk::state::Debt;

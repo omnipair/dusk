@@ -62,10 +62,10 @@ impl InitializeJunior<'_> {
         market.assert_current_version()?;
         let previous_mint = market.junior_mint;
         if market.junior_mint != Pubkey::default() {
-            // A wiped or hollow generation is archived (Nemesis N5-REV-01).
+            // A wiped or hollow generation is archived.
             let slot = Clock::get()?.slot;
             // Close the elapsed interval with its accounting event, as every
-            // other accrual path does (Nemesis N120R3-IF-01).
+            // other accrual path does.
             let market_key = market.key();
             crate::instructions::accounting::accrue_market_interest_data(
                 market,

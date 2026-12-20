@@ -234,7 +234,7 @@ test("leverage trigger prices normalize token decimals and retain checked arithm
   assert.throws(() => calculateLeverageCloseoutPrice(1, 0, 6, 6));
   assert.throws(() => calculateLeverageCloseoutPrice(1, 1, 0, 255), /u128/);
   assert.throws(() => calculateLeverageCloseoutPrice(1, 1, 255, 0), /below one unit/);
-  // Only the price must fit a u128 (Nemesis P154-IF-02): 1,000 USDC for 10
+  // Only the price must fit a u128: 1,000 USDC for 10
   // tokens of an 18-decimal mint is 100, and 360 SOL for 18 such tokens 20,
   // though PRICE_SCALE times the 12- and 9-decimal gaps exceeds u128.
   assert.equal(calculateLeverageCloseoutPrice(1_000_000_000n, 10n ** 19n, 6, 18), 100n * 10n ** 18n);

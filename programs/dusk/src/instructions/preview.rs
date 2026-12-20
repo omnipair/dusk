@@ -940,7 +940,7 @@ impl<'info> PreviewBorrowCapacity<'info> {
             )?,
         };
         let reduce_only = ctx.accounts.futarchy_authority.is_reduce_only(market.reduce_only);
-        // `borrow` also reverts before the market starts (Nemesis R4-LEND-03).
+        // `borrow` also reverts before the market starts.
         let closed = reduce_only || Clock::get()?.unix_timestamp < market.config.start_time;
         let quote = market.borrow_capacity_quote_with_market_fees(
             collateral_asset,
@@ -1095,8 +1095,8 @@ fn preview_position_debt_side(
     let eligible = health.eligible()?;
     // The repayment the flash liquidation would execute now, quoted as
     // `begin_flash_liquidation` quotes it: the full close's when one is
-    // allowed, otherwise the close-factor partial's (Nemesis CF-05). The
-    // debt fee changes only the payment, not the repayment.
+    // allowed, otherwise the close-factor partial's. The debt fee changes
+    // only the payment, not the repayment.
     let max_repay_amount = if eligible {
         let quote = |full| {
             market.quote_flash_liquidation(

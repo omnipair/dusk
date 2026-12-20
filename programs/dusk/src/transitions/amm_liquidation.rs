@@ -112,7 +112,7 @@ impl Market {
         // Emergency settlement writes off a position the EMA prices as
         // insolvent, whole. It needs no outside liquidity, so bad debt always
         // has a path; solvent positions liquidate through flash routes at the
-        // EMA price (Nemesis R2-LEV-01).
+        // EMA price.
         require!(
             health_before.debt > 0 && health_before.debt >= health_before.collateral_value,
             ErrorCode::PositionNotLiquidatable
@@ -162,7 +162,7 @@ impl Market {
         // that value, so the part of the write-off the reference curve's
         // impact adds is matched by the pool's inventory and shared pro rata.
         // Settlement deducts the protocol's share of the written-off interest
-        // from this cap (Nemesis R3-LEV-01).
+        // from this cap.
         let collateral_value = self.liquidation_value_at(asset, collateral_credit, &reads.current_risk(self)?)?;
         let junior_loss_cap = allocation
             .debt

@@ -389,10 +389,10 @@ impl Market {
         // ceil(obligation * 10_000 * PRICE_SCALE / ((10_000 - discount) * price)):
         // the base amount worth the scaled obligation at the discounted price.
         // The product of the price and the discount factor overflows above a
-        // price of about 3.4e34 (Nemesis P154-LEND-01); there nested ceilings
+        // price of about 3.4e34; there nested ceilings
         // give the same integer, ceil(ceil(a / b) / c) = ceil(a / (b c)). Both
         // forms take the wide numerator through `mul_div_ceil_u128`, so neither
-        // overflows where the debit fits (Nemesis R154-LEND-01).
+        // overflows where the debit fits.
         let numerator = 10_000 * PRICE_SCALE;
         let factor = u128::from(10_000 - discount);
         let normalized_collateral = match price.checked_mul(factor) {

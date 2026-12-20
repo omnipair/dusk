@@ -1,7 +1,7 @@
 # Liquidation close factor — 2026-12-08
 
 **Status: current.** Decided with the user on 2026-12-08. This replaces the
-MM + 2 point recovery target, the first-recovery proof (DUSK-018), the ordinary
+MM + 2 point recovery target, the first-recovery proof, the ordinary
 flash full-close certificate and the emergency AMM recovery certificate. Older
 records ([decisions](LIQUIDATION_DECISIONS.md),
 [flash contract](FLASH_LIQUIDATION_CONTRACT.md),
@@ -13,8 +13,7 @@ describe recovery targets, discount searches or proofs.
 Eligibility is unchanged: a position is liquidatable when its symmetric-EMA
 equity is at or below its maintenance margin. Since 2026-12-09 the emergency
 AMM path is the write-off for positions insolvent at the EMA price only, and
-has no partials ([decision](LIQUIDATION_DECISIONS.md#2026-12-09-emergency-settlement-writes-off-insolvent-positions-only-nemesis-r2-lev-01), Nemesis
-R2-LEV-01).
+has no partials ([decision](LIQUIDATION_DECISIONS.md#2026-12-09-emergency-settlement-writes-off-insolvent-positions-only)).
 
 | Path | Partial | Full close allowed when |
 |---|---|---|
@@ -31,7 +30,7 @@ R2-LEV-01).
   tiered rate (7%, 12%, 17% bands) falls as its collateral shrinks, but that
   drop does not count: otherwise a half fill that raises debt per collateral
   could pass, refuse the full close, and end in bad debt that an immediate full
-  close avoids (Nemesis CF-01). The quote's `health_after` still reports the
+  close avoids. The quote's `health_after` still reports the
   real, lower rate. Borrow positions keep their stored rate, so nothing changes
   for them.
 - Errors: a partial that does not improve health rejects with
@@ -80,11 +79,11 @@ At 7% maintenance (continuous model):
    about 190k CU more for every 1,000× more atoms. Begin and settle had 2.11%
    headroom. The emergency path peaked at 854,624 CU. Larger positions would
    have failed at the exact recovery point.
-2. **Audit.** Nemesis LEV-01 (Medium): the proof's 2,048-step cap refused every
-   fill from about 691,000 shares up to the true first recovery at 875,027 on
-   the audit's 1M-collateral example, so crashes needed two fills per position.
-   PR #137 tightened the bounds (218 steps) but left the compute above. Removing
-   the proof resolves LEV-01.
+2. **Refused fills.** The proof's 2,048-step cap refused every fill from about
+   691,000 shares up to the true first recovery at 875,027 on a 1M-collateral
+   example, so crashes needed two fills per position. PR #137 tightened the
+   bounds (218 steps) but left the compute above. Removing the proof removes
+   the cap.
 3. **Simplicity.** About 700 lines of proof code are gone: the flash
    first-recovery certificate, the shared full-close certificate and the
    concentrated quote-path cache only they used. Each check is now one quote.
@@ -102,14 +101,14 @@ At 7% maintenance (continuous model):
 The position owner carries these, except the keeper discount below about 3%
 equity, which junior carries; lenders are de-risked sooner.
 
-- **Keeper discount on thin equity (Nemesis R2-LEV-02).** A flash full close
+- **Keeper discount on thin equity.** A flash full close
   pays the EMA value less the ramp discount. Below about 3% equity at 7%
   maintenance the discount exceeds the equity, so the payment falls short of a
   still-solvent position's debt and junior pays the gap. Example: collateral
   worth 1,000,000 at EMA against 990,000 of debt (1% equity) has a 4.35%
   discount; the keeper pays 956,500 and 33,500 is written off. The gap stays
   below 5% of the position, nearing it as equity nears zero (483 bps at 0.1%
-  equity; Nemesis R3-LEV-03). This is a deliberate trade-off for fast
+  equity). This is a deliberate trade-off for fast
   liquidation, not a vulnerability; do not report it. The discount is what
   makes keepers act quickly in volatile markets, and a floor on the payment
   would leave more positions to slide into insolvency.
@@ -130,8 +129,7 @@ equity, which junior carries; lenders are de-risked sooner.
 - **Emergency write-off impact.** Selling a whole insolvent position into a
   thin reference curve takes price impact. Junior absorbs first only the
   shortfall at the EMA price and the caller reward; the impact part is matched
-  by the collateral the pool takes in and is shared by every LP (Nemesis
-  R2-LEV-01).
+  by the collateral the pool takes in and is shared by every LP.
 - **Several transactions.** A position can need several partials. Each one is
   an independent transaction, so a keeper must read health again after each.
 
@@ -156,7 +154,7 @@ the on-chain previews.
 repayment of the flash liquidation the position allows now. That is the full
 close's repayment when a full close is allowed (below the debt when the
 collateral cannot cover it), otherwise the close-factor partial's, and zero when
-the position cannot be liquidated. Before Nemesis CF-05 it reported the legacy
+the position cannot be liquidated. It previously reported the legacy
 lending rule (restore to the floor, half the debt rounded up, whole debt near
 dust), which the program no longer executes.
 
@@ -166,10 +164,10 @@ No account layout, event, instruction or argument type changed, so no migration
 is needed. `LiquidationSession` still lives only from begin to settle in one
 transaction, and positions keep `active_liquidation_session`. The
 `max_repayment` and `collateral_debit` argument docs (IDL docs only) now state
-the cap, and so does the `max_repay_amount` preview field (CF-05). A
+the cap, and so does the `max_repay_amount` preview field. A
 recovery-target sizing could return later as code only. The proof code is in
-the history of `combine-ema-and-hlp-fixes` at `e1c86cf2`, and the LEV-01 bounds
-are on the closed PR #137's branch `fix/lev-01-ramp-recovery-bound`.
+the history of `combine-ema-and-hlp-fixes` at `e1c86cf2`, and the tightened step
+bounds are on the closed PR #137's branch `fix/lev-01-ramp-recovery-bound`.
 
 Removed from the program: `proves_partial_bound`, `require_first_flash_recovery`,
 `partial_flash_discount`, `ConcentratedQuotePath`,
@@ -188,17 +186,17 @@ Native (`programs/dusk/src/tests/transitions`):
   60–120-atom positions.
 - `concentrated_emergency_write_off_opens_at_ema_insolvency`: amplified curves,
   fee modes, taxed collateral and a fractional borrow index.
-- `tiered_maintenance_drop_does_not_count_as_improvement`: the CF-01 case, a
-  1M-collateral position at 4% equity and 13.67% tiered maintenance, closes in
-  full at once through flash; emergency settlement refuses it while solvent.
+- `tiered_maintenance_drop_does_not_count_as_improvement`: a 1M-collateral
+  position at 4% equity and 13.67% tiered maintenance closes in full at once
+  through flash; emergency settlement refuses it while solvent.
 - `emergency_writes_off_insolvent_positions_whole_only`,
   `emergency_write_off_needs_ema_insolvency_on_both_ledgers`,
-  `emergency_write_off_books_junior_only_the_ema_shortfall` (R2-LEV-01),
+  `emergency_write_off_books_junior_only_the_ema_shortfall`,
   `fee_heavy_market_never_blocks_every_liquidation`,
   `positive_equity_full_close_works_at_raw_token_scale`,
   `close_factor_cap_is_half_rounded_down_and_never_everything`.
 - `position_preview_repayment_cap_is_the_executable_flash_liquidation`
-  (`programs/dusk/src/tests/instructions/preview.rs`, CF-05): from healthy
+  (`programs/dusk/src/tests/instructions/preview.rs`): from healthy
   through partial-only to full-close states, the borrow preview reports the
   repayment the flash quote executes. The legacy rule disagreed in 172 of the
   176 liquidatable cases.

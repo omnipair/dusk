@@ -374,7 +374,7 @@ fn lp_metadata_validation_rejects_bad_or_oversized_uri() {
 }
 
 /// Junior receipts take deterministic metadata from the market's own srLP
-/// record instead of a caller's (DUSK-011), within Metaplex length limits.
+/// record instead of a caller's, within Metaplex length limits.
 #[test]
 fn junior_metadata_is_derived_from_the_srlp_record() {
     let srlp = |name: &str, symbol: &str| InitializeLpMetadataArgs {
@@ -392,7 +392,7 @@ fn junior_metadata_is_derived_from_the_srlp_record() {
 }
 
 /// The one-atom rule alone let a dust first deposit seed far from its launch
-/// price (Nemesis P154-AMM-04: a bootstrap price of 1.3e-9 seeded 48.7% low).
+/// price (a bootstrap price of 1.3e-9 seeded 48.7% low).
 /// At a launch price of a third of a millionth, one whole base token costs
 /// 33.33 quote atoms, so 34 seeds 2% high and 33 seeds 1% low. The seeded
 /// price must also lie within 10 bps of the launch price, in the preview and
@@ -436,7 +436,7 @@ fn first_liquidity_seed_stays_within_ten_bps_of_the_launch_price() {
 
 /// A guided first deposit is sized at the oracle price with its quote rounded
 /// up to a whole atom, and that atom let a dust deposit seed the market about
-/// 1e8 times the oracle price (Nemesis R154-AMM-02). The seeded price must lie
+/// 1e8 times the oracle price. The seeded price must lie
 /// within 1% of the oracle price, in the preview and the deposit alike. At an
 /// oracle price of a third of a millionth one whole base token costs 33.33
 /// quote atoms: one token takes 34 (2% high), and ten take 334 (20 bps high,

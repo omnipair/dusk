@@ -62,7 +62,7 @@ impl TrancheIncome {
     /// indexes. The permanent seed's whole amounts, the revenue carry and all
     /// four sub-atom Q64 remainders move across. The remainders are absolute
     /// 2^-64-atom amounts, and the retired cohort reads only its indexes, so
-    /// dropping them would strand that dust in custody (DUSK-105).
+    /// dropping them would strand that dust in custody.
     pub fn successor(&self, income_share_bps: u16) -> Self {
         Self {
             initialized: true,

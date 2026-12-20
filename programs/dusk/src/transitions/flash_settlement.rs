@@ -172,7 +172,7 @@ impl Market {
         require!(current == allocation, ErrorCode::InvalidLiquidationSession);
         // A settle may bind a report its begin did not observe; the start
         // mark caps the directional EMAs even though a pool loss keeps the
-        // priced point (Nemesis P160F-01).
+        // priced point.
         let start_mark_e18 = self.operation_start_mark_e18()?;
         let before_curve = self.curve_reserves_nad()?;
         let pricing_point = self.pricing_point_before_loss()?;
@@ -312,7 +312,7 @@ impl Market {
                 // Repaid public principal frees the daily borrow capacity
                 // exactly as an ordinary repayment does; every liquidation
                 // route reduces position debt here. Written-off principal
-                // never returned, so it frees none (Nemesis N120-LEND-01).
+                // never returned, so it frees none.
                 self.side_mut(asset)
                     .daily_borrow_bucket
                     .record_repayment(principal_repaid);

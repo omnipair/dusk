@@ -5,17 +5,17 @@
 > results below retain their original assumptions and are not validation of
 > the current policy. See the [current junior-first waterfall](CREDIT_LOSS_WATERFALL.md).
 
-**2026-12-09 superseding policy (R2-LEV-01):** emergency settlement writes off
+**2026-12-09 superseding policy:** emergency settlement writes off
 positions insolvent at the EMA price only, whole, and junior absorbs first only
 the shortfall at the EMA price. The 70%-of-maintenance emergency band, emergency
 partials and the half-sale full-sale permission below are historical. See
-[the entry](#2026-12-09-emergency-settlement-writes-off-insolvent-positions-only-nemesis-r2-lev-01).
+[the entry](#2026-12-09-emergency-settlement-writes-off-insolvent-positions-only).
 
 **2026-12-09 superseding policy:** emergency settlement prices its reference
 curve at the depth EMA but never above the live depth, so depth that leaves
-stops counting at once (Nemesis LEND-01). The 2026-10-16 depth rule below,
+stops counting at once. The 2026-10-16 depth rule below,
 including its ban on `min(observed_depth, ema_depth)`, is historical. See
-[the 2026-12-09 entry](#2026-12-09-settlement-depth-never-exceeds-live-depth-nemesis-lend-01).
+[the 2026-12-09 entry](#2026-12-09-settlement-depth-never-exceeds-live-depth).
 
 **2026-12-08 superseding policy:** partial liquidations take at most half (a
 close factor) and a full close opens only when the position is insolvent or the
@@ -48,7 +48,7 @@ write-off used to rebuild the curve through the post-loss inventory, and a
 drain, write-off and back-run took +1.6M to +1.9M of a 2M pool, as in the
 Omnipair v1 exploit. Inventory the curve no longer prices stays idle; whether
 to accept that or redeploy it at the EMA price over time is an open owner
-decision before production (Nemesis LKP-01). See `programs/dusk/README.md`,
+decision before production. See `programs/dusk/README.md`,
 "Losses never move the price".
 
 ## Close #287652 with accepted inventory/arbitrage risk, 2026-10-17
@@ -768,7 +768,7 @@ not an approved or implemented remedy.
 
 ## 2026-10-16: EMA-priced internal emergency settlement
 
-> The depth part of this entry was superseded on 2026-12-09 (Nemesis LEND-01):
+> The depth part of this entry was superseded on 2026-12-09:
 > settlement now uses the depth EMA capped at the live depth. The price and
 > eligibility rules are unchanged.
 
@@ -800,7 +800,7 @@ The SDK quote/event interface now carries reference price/depth. All required
 local checks passed, including 501 native tests in each profile, 64 SDK tests
 and 135 strict LiteSVM tests; no account migration is introduced.
 
-## 2026-12-09: Settlement depth never exceeds live depth (Nemesis LEND-01)
+## 2026-12-09: Settlement depth never exceeds live depth
 
 Approved by the user. Emergency settlement, and the native hLP terminal close
 that shares its reference, price the reference curve at
@@ -815,7 +815,7 @@ minutes. Liquidity added, held four minutes and withdrawn made the pool look
 1.94x deeper and paid the settled position about 12.6% more on a sale of 30% of
 the pool; a large honest exit does the same without an attacker. The LPs who
 stayed paid the difference. The rule was set while LP exits were gated on market
-health, before DUSK-006 ungated them and before re-audit M-1. Omnipair v1 also
+health, before that gate was removed. Omnipair v1 also
 priced liquidation on the live reserves, so a depth drop counted there at once.
 
 **How.** Depth that leaves stops counting at once. Depth that arrives counts
@@ -842,7 +842,7 @@ Tests: `lp_withdrawal_keeps_eligibility_and_shrinks_the_settlement_reference_at_
 trigger; on the old rule it paid 11,106,313 against a fair 9,648,131) and
 `a_deposit_in_the_settlement_slot_does_not_deepen_it`.
 
-## 2026-12-09: Emergency settlement writes off insolvent positions only (Nemesis R2-LEV-01)
+## 2026-12-09: Emergency settlement writes off insolvent positions only
 
 **Decided with the user on 2026-12-09.** Supersedes the 2026-10-12 emergency AMM
 recovery fallback, the 70%-of-maintenance emergency band and the 2026-12-08
@@ -874,10 +874,10 @@ pro rata; impact only sized the seizure.
   with no LP capital. Such a position is closed through a flash full close,
   which needs a keeper's capital. Accepted with the user on 2026-12-10, not a
   vulnerability; do not report it: it takes one position owing that side's
-  entire LP capital, which is wiped either way (P148-LOSS-06).
+  entire LP capital, which is wiped either way.
 - Junior absorbs first only `debt + caller reward - EMA value of the credited
   collateral - the protocol's share of the written-off interest` (saturating at
-  zero); the protocol absorbs its own interest share (Nemesis R3-LEV-01). The rest of the write-off, the reference
+  zero); the protocol absorbs its own interest share. The rest of the write-off, the reference
   curve's impact, is matched by the collateral the pool takes in and stays a pro
   rata reserve loss shared by every LP, as in v1. Unlike v1, the write-off no
   longer moves the price (2026-12-16, "Losses never move the price" above).
@@ -887,7 +887,7 @@ pro rata; impact only sized the seizure.
   junior is exhausted. Accepted with the user on 2026-12-10, not a
   vulnerability; do not report it. An exact cap there also needs the forfeited
   protocol share, a committed risk refresh and one EMA for both quote valuations,
-  and each attempt opened a new finding (Nemesis R4-LEV-01; P148-LOSS-02 to 04).
+  and each attempt opened a new finding.
 
 **Residual risk (accepted).** A solvent position with thin equity and no
 profitable flash route waits until it is insolvent at the EMA price; the owner
@@ -904,8 +904,7 @@ exact reciprocal, so when the two diverge the junior/senior split moves with
 the gap: with 1.2M of debt, 1M of collateral and 20% junior, a quote EMA 12.5%
 above the base EMA's reciprocal moved 100,000 of loss to senior, and 12.5%
 below moved 100,000 to junior. No value leaves the pool; it is a split between
-LP tranches. Accepted, not a vulnerability; do not report it (P148-LOSS-04,
-Nemesis NM-002).
+LP tranches. Accepted, not a vulnerability; do not report it.
 
 Tests: `emergency_write_off_books_junior_only_the_ema_shortfall` (junior loses
 27,500 with the cap, 227,500 without), `emergency_writes_off_insolvent_positions_whole_only`,

@@ -274,7 +274,7 @@ impl PreparedSwap {
         };
         // Surcharge past a full bucket entered LP principal after the quote
         // prepared its transition and curve, so rebuild both from the settled
-        // reserves, as after a loss (Nemesis AMM-03).
+        // reserves, as after a loss.
         let reserves_moved = socialized_loss || bucket_overflow > 0;
         let fresh_transition;
         let transition = if reserves_moved || inventory.is_some() {
@@ -335,7 +335,7 @@ impl PreparedSwap {
         }
         // The hLP rebuild above completes a write-off: record the loss at the
         // final tail too. Only a liquidation swap writes off, and its size is
-        // the position's (Nemesis P158B-01).
+        // the position's.
         if socialized_loss && inventory.is_none() && !market.curve_wiped() {
             market.checkpoint_oracle_risk_depth(true)?;
         }
@@ -388,7 +388,7 @@ impl PreparedSwap {
             .ok_or(ErrorCode::MarketMathOverflow)?;
         market.observe_risk_from_concentrated_curve(final_spot, depth, current_slot)?;
         // The observation caps the directional EMAs at the final mark; the
-        // market also held the trade start (Nemesis P160E-01).
+        // market also held the trade start.
         market
             .risk
             .cap_at_trade_start(trade_start_price_e18, final_spot.base_e18)?;
@@ -561,7 +561,7 @@ impl SwapRequest {
 /// already holds the compounded LP fee. The hLP rebuild after its write-off
 /// credits that fee and prices the end with it again; keeping the endpoint
 /// once more prices the fee once, so the close lands where the same sale as a
-/// plain swap lands (Nemesis P162-02). The EMA inventory settlement re-keeps
+/// plain swap lands. The EMA inventory settlement re-keeps
 /// its point in its loss checkpoint instead. Returns whether the priced point
 /// moved, so a curve cache built at the old point is rebuilt. Kept out of
 /// `apply`'s frame.
