@@ -89,13 +89,30 @@ Each meter keeps one level of used room in billionths of an atom.
   a position, but `withdraw_collateral` takes an amount) and reverts over the
   limit. `YieldClaimed` reports the swap fees and interest still owed.
 
+- **Closing never waits for the breaker.** `close_leverage`, the delegated
+  close and `decrease_leverage` realize their PnL in the debt token and pay
+  what fits in the payout lane now: a delegated close pays the protocol fee
+  first, then the executor incentive, then the owner. The rest is parked:
+  booked in `LeveragePosition::parked_payout` and the side's
+  `parked_payout_liability`, which custody counts, and paid later by
+  `withdraw_parked_payout` (owner only, pays what fits). A fee the room cannot
+  pay goes to the owner's parked balance. During a pause a close pays nothing
+  and parks everything. A full close keeps the position account until its
+  parked payout is withdrawn. `min_amount_out` and an order's
+  `min_owner_payout` bound what the close realized, paid now or parked, net
+  of one transfer fee.
+- A move between two canonical vaults of one side (a leverage open or close)
+  nets to zero even when the mint charges a transfer fee: an instruction's
+  change counts the fee the destination withholds. Custody and the floors
+  count spendable balances only.
+
 ## Kinds
 
 | Kind | Instructions | Counted | Limit |
 |---|---|---|---|
 | Borrow | `borrow` | raw outflow | half the cap, so exits always keep the other half |
-| Payout | `harvest`, `claim_referral_interest`, `claim_operator_revenue`, `settle_protocol_auction`, `withdraw_repaid_leverage` | raw outflow | half the cap, shared with borrows: no deposit refunds a payout, so a stream of claims or a near-1x leverage loop through `withdraw_repaid_leverage` leaves LP exits and collateral withdrawals the other half |
-| Outflow | LP exits and deposits, collateral, leverage opens, closes and margin, repays | raw outflow | cap |
+| Payout | `harvest`, `claim_referral_interest`, `claim_operator_revenue`, `settle_protocol_auction`, `withdraw_repaid_leverage`, `withdraw_parked_payout`, leverage closes and `decrease_leverage` (which park what does not fit) | raw outflow | half the cap, shared with borrows: no deposit refunds a payout, so a stream of claims or a near-1x leverage loop through `withdraw_repaid_leverage` leaves LP exits and collateral withdrawals the other half |
+| Outflow | LP exits and deposits, collateral, leverage opens and margin, repays | raw outflow | cap |
 | Liquidation | flash liquidation (both halves), emergency liquidation | nothing | none; runs during the pause |
 | hLP rescue | hLP flash (both halves), `close_insolvent_hlp` | nothing | none; stopped by the pause |
 

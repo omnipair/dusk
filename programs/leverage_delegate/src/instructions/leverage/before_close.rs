@@ -167,15 +167,19 @@ impl<'info> BeforeLeverageOrder<'info> {
         } else {
             output_amount
         };
+        // Dusk pays the fees and the owner within the outflow breaker's room
+        // and parks the rest for the owner, so the order's minimum is checked
+        // on what the owner realizes, paid now or parked.
         let payout = quote_delegated_close_payout(
             &ctx.accounts.token_mint.to_account_info(),
             residual,
             selected_closeout,
             incentive_basis,
             clock.epoch,
+            approval.payout_room,
         )?;
         require_gte!(
-            payout.owner_credit,
+            payout.owner_realized_credit,
             order.min_owner_payout,
             LeverageDelegateError::MinimumPayoutNotMet
         );

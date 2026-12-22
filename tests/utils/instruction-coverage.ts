@@ -198,6 +198,7 @@ const DUSK_INSTRUCTIONS = [
   "donateCollateral",
   "withdrawAllCollateral",
   "withdrawRepaidLeverage",
+  "withdrawParkedPayout",
   "withdrawCollateral",
   "borrow",
   "repay",

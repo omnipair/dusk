@@ -16,13 +16,13 @@ fn delegated_payout_caps_fees_at_thin_residual() {
         false,
         0,
     );
-    let payout = quote_delegated_close_payout(&mint, 3, 10_000, 10_000, 0).unwrap();
+    let payout = quote_delegated_close_payout(&mint, 3, 10_000, 10_000, 0, u64::MAX).unwrap();
     assert_eq!(payout.protocol_debit, 3);
     assert_eq!(payout.protocol_credit, 3);
     assert_eq!(payout.executor_debit, 0);
     assert_eq!(payout.owner_credit, 0);
 
-    let payout = quote_delegated_close_payout(&mint, 1_000, 10_000, 10_000, 0).unwrap();
+    let payout = quote_delegated_close_payout(&mint, 1_000, 10_000, 10_000, 0, u64::MAX).unwrap();
     assert_eq!(payout.protocol_debit, 10);
     assert_eq!(payout.executor_debit, 500);
     assert_eq!(payout.owner_credit, 490);
@@ -72,7 +72,7 @@ fn delegated_executor_incentive_is_grossed_up_for_transfer_fees() {
     let mint = AccountInfo::new(&mint_key, false, false, &mut lamports, &mut mint_data, &owner, false, 0);
 
     // 5% of a 10,000 basis is 500 net to the executor.
-    let payout = quote_delegated_close_payout(&mint, 100_000, 10_000, 10_000, 0).unwrap();
+    let payout = quote_delegated_close_payout(&mint, 100_000, 10_000, 10_000, 0, u64::MAX).unwrap();
     assert!(payout.executor_credit >= 500, "executor received {}", payout.executor_credit);
     assert!(payout.executor_debit > 500);
     assert_eq!(
@@ -80,7 +80,52 @@ fn delegated_executor_incentive_is_grossed_up_for_transfer_fees() {
         100_000
     );
     // A residual that cannot fund the gross-up still settles, capped.
-    let thin = quote_delegated_close_payout(&mint, payout.protocol_debit + 300, 10_000, 10_000, 0).unwrap();
+    let thin = quote_delegated_close_payout(&mint, payout.protocol_debit + 300, 10_000, 10_000, 0, u64::MAX).unwrap();
     assert_eq!(thin.executor_debit, 300);
     assert_eq!(thin.owner_debit, 0);
+}
+
+#[test]
+fn a_close_pays_fees_then_the_owner_within_the_room_and_parks_the_rest() {
+    let mint_key = Pubkey::new_unique();
+    let token_program = Token::id();
+    let mut lamports = 0;
+    let mut data = [];
+    let mint = AccountInfo::new(
+        &mint_key,
+        false,
+        false,
+        &mut lamports,
+        &mut data,
+        &token_program,
+        false,
+        0,
+    );
+    // With room for everything the split is the full-room quote.
+    let full = quote_delegated_close_payout(&mint, 1_000, 10_000, 10_000, 0, u64::MAX).unwrap();
+    let roomy = quote_delegated_close_payout(&mint, 1_000, 10_000, 10_000, 0, 1_000).unwrap();
+    assert_eq!(roomy, full);
+    assert_eq!(full.parked, 0);
+    assert_eq!(full.owner_realized_credit, full.owner_credit);
+
+    // Room for the protocol fee and part of the incentive: the rest of the
+    // incentive and the owner's share are parked for the owner.
+    let short = quote_delegated_close_payout(&mint, 1_000, 10_000, 10_000, 0, 300).unwrap();
+    assert_eq!((short.protocol_debit, short.executor_debit, short.owner_debit), (10, 290, 0));
+    assert_eq!(short.parked, 700);
+    assert_eq!(short.owner_realized_credit, 700);
+    assert_eq!(short.protocol_debit + short.executor_debit + short.owner_debit + short.parked, 1_000);
+
+    // Room for both fees and part of the owner's share.
+    let some = quote_delegated_close_payout(&mint, 1_000, 10_000, 10_000, 0, 600).unwrap();
+    assert_eq!((some.protocol_debit, some.executor_debit, some.owner_debit), (10, 500, 90));
+    assert_eq!(some.parked, 400);
+    assert_eq!(some.owner_realized_credit, 490);
+
+    // No room (or a pause): nothing is paid, everything is parked.
+    let none = quote_delegated_close_payout(&mint, 1_000, 10_000, 10_000, 0, 0).unwrap();
+    assert_eq!((none.protocol_debit, none.executor_debit, none.owner_debit), (0, 0, 0));
+    assert_eq!((none.protocol_credit, none.executor_credit, none.owner_credit), (0, 0, 0));
+    assert_eq!(none.parked, 1_000);
+    assert_eq!(none.owner_realized_credit, 1_000);
 }

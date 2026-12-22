@@ -163,6 +163,7 @@ fn empty_position() -> LeveragePosition {
         referral_interest_share_bps: 0,
         debt_asset: 0,
         collateral_amount: 0,
+        parked_payout: 0,
         margin_terms: crate::state::LeverageMarginTerms::default(),
         margin_amount: 0,
         open_notional: 0,
@@ -1446,6 +1447,7 @@ fn full_close_executor_incentive_uses_margin_still_held_after_partial_close() {
         receipt.remaining_closeout_value,
         position.margin_amount,
         0,
+        u64::MAX,
     )
     .unwrap();
     let stale = crate::instructions::quote_delegated_close_payout(
@@ -1454,6 +1456,7 @@ fn full_close_executor_incentive_uses_margin_still_held_after_partial_close() {
         receipt.remaining_closeout_value,
         opening_margin,
         0,
+        u64::MAX,
     )
     .unwrap();
     assert!(held.executor_debit <= (position.margin_amount * 5).div_ceil(100));

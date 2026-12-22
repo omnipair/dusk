@@ -265,6 +265,7 @@ impl<'info> AddLeverageMargin<'info> {
             margin_terms: ctx.accounts.leverage_position.margin_terms,
             closeout_value: receipt.closeout_value,
             owner_credit: 0,
+            parked: 0,
             interest_paid: receipt.interest_paid,
             swap: None,
             metadata: MarketEventMetadata::at_slot(ctx.accounts.owner.key(), market_key, current_slot),

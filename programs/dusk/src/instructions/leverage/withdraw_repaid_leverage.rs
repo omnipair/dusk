@@ -59,12 +59,16 @@ impl<'info> WithdrawRepaidLeverage<'info> {
         // At most the outflow breaker's room; the rest stays in the position,
         // which closes once a withdrawal empties it.
         let held = ctx.accounts.leverage_position.collateral_amount;
+        let parked = ctx.accounts.leverage_position.parked_payout;
+        // An empty position holding a parked payout is emptied by
+        // `withdraw_parked_payout`, which also closes it.
+        require!(held > 0 || parked == 0, ErrorCode::InsufficientAmount);
         let amount = if held > 0 {
             held.min(ctx.accounts.market.payout_room(asset, Clock::get()?.slot)?)
         } else {
             0
         };
-        let closed = amount == held;
+        let closed = amount == held && parked == 0;
         let balance_before = ctx.accounts.owner_collateral_account.amount;
         if amount > 0 {
             transfer_checked_with_remaining_accounts(

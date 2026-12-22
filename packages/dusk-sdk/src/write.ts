@@ -1596,6 +1596,28 @@ export class DuskWrite {
       });
   }
 
+  /** Pay a leverage position's parked payout: debt-asset atoms a close or
+   * decrease realized that the outflow breaker could not pay at once. Pays
+   * what the payout room allows now (`outflowPayoutRoom` of the debt asset);
+   * the rest stays parked, and the withdrawal that empties a position holding
+   * nothing else closes it. Owner only. Set `minDebtOut` to what the room
+   * covers, net of the debt mint's transfer fee. */
+  async withdrawParkedPayoutInstruction(params: WithdrawParkedPayoutParams): Promise<TransactionInstruction> {
+    const market = address(params.market);
+    const debtMint = address(params.debtMint);
+    const programId = this.program.programId;
+    return this.instruction("withdrawParkedPayout",
+      { minDebtOut: integerBN(params.minDebtOut, "minDebtOut") }, {
+        accounts: {
+          market, owner: address(params.owner), debtMint,
+          leveragePosition: address(params.leveragePosition ?? deriveLeveragePositionAddress(market, address(params.owner), address(params.positionId), address(params.namespaceAuthority ?? params.owner), programId)[0]),
+          debtReserveVault: deriveMarketReserveVaultAddress(market, debtMint, programId)[0],
+          ownerDebtAccount: address(params.ownerDebtAccount),
+          tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
+        }, remainingAccounts: params.remainingAccounts,
+      });
+  }
+
   async depositCollateralTransaction(
     params: DepositCollateralParams
   ): Promise<Transaction> {
@@ -2443,6 +2465,18 @@ export interface WithdrawAllCollateralParams extends LendingPositionAccounts {
   ownerQuoteAccount: AddressLike;
   minBaseOut: RawAmount;
   minQuoteOut: RawAmount;
+}
+
+export interface WithdrawParkedPayoutParams {
+  market: AddressLike;
+  owner: AddressLike;
+  namespaceAuthority?: AddressLike;
+  positionId: AddressLike;
+  leveragePosition?: AddressLike;
+  debtMint: AddressLike;
+  ownerDebtAccount: AddressLike;
+  minDebtOut: RawAmount;
+  remainingAccounts?: AccountMeta[];
 }
 
 export interface WithdrawRepaidLeverageParams {

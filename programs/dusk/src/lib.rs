@@ -680,6 +680,20 @@ pub mod dusk {
         )
     }
 
+    /// Pays a leverage position's parked payout within the outflow
+    /// breaker's payout room and closes the position once it is empty.
+    pub fn withdraw_parked_payout<'info>(
+        ctx: Context<'_, '_, '_, 'info, WithdrawParkedPayout<'info>>,
+        args: WithdrawParkedPayoutArgs,
+    ) -> Result<()> {
+        outflow_metered!(
+            ctx,
+            market,
+            OutflowKind::Payout,
+            WithdrawParkedPayout::handle(ctx, args)
+        )
+    }
+
     // Leverage instructions
     pub fn open_leverage<'info>(
         ctx: Context<'_, '_, '_, 'info, OpenLeverage<'info>>,
@@ -706,7 +720,7 @@ pub mod dusk {
         ledger_checked!(
             ctx,
             market,
-            OutflowKind::Outflow,
+            OutflowKind::Payout,
             CloseLeverage::handle_close(ctx, args, clock.slot, clock.epoch, clock.unix_timestamp)
         )
     }
@@ -721,7 +735,7 @@ pub mod dusk {
         ledger_checked!(
             ctx,
             market,
-            OutflowKind::Outflow,
+            OutflowKind::Payout,
             CloseLeverage::handle_delegated_close(ctx, args, clock.slot, clock.epoch, clock.unix_timestamp)
         )
     }
@@ -751,7 +765,7 @@ pub mod dusk {
         ledger_checked!(
             ctx,
             market,
-            OutflowKind::Outflow,
+            OutflowKind::Payout,
             DecreaseLeverage::handle_decrease(ctx, args, clock.slot, clock.unix_timestamp)
         )
     }

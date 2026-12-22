@@ -497,3 +497,16 @@ fn yield_owners_must_be_single_key() {
         assert_eq!(require_single_key_yield_owner(&owner).is_ok(), ok, "{program} {len}");
     }
 }
+
+#[test]
+fn custody_counts_parked_payouts() {
+    // Parked close payouts stay in the reserve vault outside cash.
+    let mut side = crate::state::MarketSide::default();
+    side.reserves.cash_reserve = 1_000;
+    side.reserves.parked_payout_liability = 400;
+    require_reserve_custody(1_400, &side).unwrap();
+    assert_eq!(
+        require_reserve_custody(1_399, &side).unwrap_err(),
+        error!(ErrorCode::UnbackedFeeLiability)
+    );
+}

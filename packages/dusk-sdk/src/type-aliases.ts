@@ -118,6 +118,7 @@ type DuskEventTypes = [
   TypeNamed<"hlpTerminalLiquidated">,
   TypeNamed<"orphanedHlpClosed">,
   TypeNamed<"outflowCapUpdated">,
+  TypeNamed<"parkedPayoutWithdrawn">,
   TypeNamed<"riskRateConfig">,
   TypeNamed<"riskRateUpdate">,
   TypeNamed<"leverageDelegationUpdated">,

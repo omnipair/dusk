@@ -775,7 +775,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       + b(side.reserves.base_hlp_backing_inventory) + b(side.reserves.quote_hlp_backing_inventory)
       + b(side.reserves.protected_recenter_reserve) + b(side.fees.referral_interest_liability)
       + b(side.fees.interest_protocol_fee_liability) + b(side.fees.interest_buyback_fee_liability)
-      + b(side.fees.ledger.protocol_pending);
+      + b(side.fees.ledger.protocol_pending) + b(side.reserves.parked_payout_liability);
   }
 
   function cpiEvent(transaction: Transaction | VersionedTransaction, name: string): any {
@@ -11453,6 +11453,118 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(svm.getAccount(leveragePosition)).to.equal(null);
   });
 
+  // A close realizes its PnL and pays what fits in the payout lane now; the
+  // rest is parked in the position until the owner withdraws it.
+  async function closeQuoteDebtLeverage(fixture: any, leveragePosition: PublicKey, leverageCollateralVault: PublicKey, minAmountOut = 0n) {
+    const tx = await program.methods.closeLeverage({ closeBps: 10_000, debtAsset: 1, minAmountOut: new BN(minAmountOut.toString()) })
+      .accounts({
+        market: fixture.market, futarchyAuthority, positionOwner: payer.publicKey,
+        leveragePosition, debtMint: fixture.quoteMint, collateralMint: fixture.baseMint,
+        debtReserveVault: fixture.quoteReserveVault, collateralReserveVault: fixture.baseReserveVault,
+        leverageCollateralVault,
+        ownerDebtAccount: fixture.ownerQuoteAccount,
+        delegateFeeRecipient: null, delegateExecutorAccount: null,
+        referralPartner: null, referralAccrual: null,
+        leverageDelegation: null, delegatedProgram: null, authority: payer.publicKey,
+        tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
+        eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+      }).transaction();
+    await connection.sendTransaction(tx, [payer]);
+    return tx;
+  }
+
+  function withdrawParkedTx(fixture: any, leveragePosition: PublicKey, minDebtOut = 0n) {
+    return program.methods.withdrawParkedPayout({ minDebtOut: new BN(minDebtOut.toString()) }).accounts({
+      market: fixture.market, owner: payer.publicKey, leveragePosition,
+      debtMint: fixture.quoteMint, debtReserveVault: fixture.quoteReserveVault,
+      ownerDebtAccount: fixture.ownerQuoteAccount,
+      tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
+      eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+    }).transaction();
+  }
+
+  function decodedPosition(address: PublicKey) {
+    return accountCoder.decode("LeveragePosition", Buffer.from(svm.getAccount(address)!.data)) as any;
+  }
+
+  function decodedMarket(address: PublicKey) {
+    return accountCoder.decode("Market", Buffer.from(svm.getAccount(address)!.data)) as any;
+  }
+
+  it("parks what the payout lane cannot pay on a close and withdraws it later", async function () {
+    const fixture = await addBalancedLiquidity(233, marketConfig());
+    const { leveragePosition, leverageCollateralVault } = await openQuoteDebtLeverage(fixture);
+    // 1,000 quote atoms of payout room left: the close pays that and parks the rest.
+    squeezeOutflowRoom(fixture.market, 1, 1_000n);
+    const before = (await getAccount(connection as any, fixture.ownerQuoteAccount)).amount;
+    const closeTx = await closeQuoteDebtLeverage(fixture, leveragePosition, leverageCollateralVault);
+    trackV2Instruction("closeLeverage", this.test?.title);
+    const closed = cpiEvent(closeTx, "leveragePositionClosed");
+    expect((await getAccount(connection as any, fixture.ownerQuoteAccount)).amount - before).to.equal(1_000n);
+    expect(BigInt(closed.residual.toString())).to.equal(1_000n);
+    const parked = BigInt(closed.parked.toString());
+    expect(parked > 0n).to.equal(true);
+    // The account stays open holding only the parked payout, which the
+    // market books outside cash.
+    const held = decodedPosition(leveragePosition);
+    expect(BigInt(held.parked_payout.toString())).to.equal(parked);
+    expect(held.collateral_amount.toString()).to.equal("0");
+    expect(held.debt_shares.toString()).to.equal("0");
+    expect(BigInt(decodedMarket(fixture.market).quote_side.reserves.parked_payout_liability.toString())).to.equal(parked);
+    // The repaid-collateral withdrawal cannot close it while a payout is parked.
+    let repaidRefused: unknown;
+    try {
+      await connection.sendTransaction(await program.methods.withdrawRepaidLeverage({ minCollateralOut: new BN(0) }).accounts({
+        market: fixture.market, owner: payer.publicKey, leveragePosition, collateralMint: fixture.baseMint,
+        collateralVault: leverageCollateralVault, ownerCollateralAccount: fixture.ownerBaseAccount,
+        tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
+        eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+      }).transaction(), [payer]);
+    } catch (error) { repaidRefused = error; }
+    expect(String(repaidRefused)).to.include("InsufficientAmount");
+    expect(svm.getAccount(leveragePosition)).to.not.equal(null);
+
+    // Part of it fits first; the rest stays parked.
+    squeezeOutflowRoom(fixture.market, 1, 400n);
+    svm.expireBlockhash();
+    const partial = await withdrawParkedTx(fixture, leveragePosition);
+    await connection.sendTransaction(partial, [payer]);
+    trackV2Instruction("withdrawParkedPayout", this.test?.title);
+    const first = cpiEvent(partial, "parkedPayoutWithdrawn");
+    expect(BigInt(first.received.toString())).to.equal(400n);
+    expect(BigInt(first.remaining.toString())).to.equal(parked - 400n);
+    expect(first.closed).to.equal(false);
+
+    // With room for the rest, the withdrawal empties the position and closes it.
+    squeezeOutflowRoom(fixture.market, 1, parked);
+    svm.expireBlockhash();
+    const last = await withdrawParkedTx(fixture, leveragePosition, parked - 400n);
+    await connection.sendTransaction(last, [payer]);
+    const second = cpiEvent(last, "parkedPayoutWithdrawn");
+    expect(BigInt(second.received.toString())).to.equal(parked - 400n);
+    expect(second.closed).to.equal(true);
+    expect(svm.getAccount(leveragePosition)).to.equal(null);
+    expect(decodedMarket(fixture.market).quote_side.reserves.parked_payout_liability.toString()).to.equal("0");
+  });
+
+  it("parks a whole close while withdrawals are paused", async function () {
+    const fixture = await addBalancedLiquidity(234, marketConfig());
+    const { leveragePosition, leverageCollateralVault } = await openQuoteDebtLeverage(fixture);
+    editOutflow(fixture.market, (outflow) => { outflow.withdrawals_paused = true; });
+    const before = (await getAccount(connection as any, fixture.ownerQuoteAccount)).amount;
+    const closeTx = await closeQuoteDebtLeverage(fixture, leveragePosition, leverageCollateralVault);
+    const closed = cpiEvent(closeTx, "leveragePositionClosed");
+    // The close completes: nothing leaves, everything is parked.
+    expect((await getAccount(connection as any, fixture.ownerQuoteAccount)).amount).to.equal(before);
+    expect(closed.residual.toString()).to.equal("0");
+    expect(BigInt(decodedPosition(leveragePosition).parked_payout.toString())).to.equal(BigInt(closed.parked.toString()));
+    // The parked payout waits for the pause to end.
+    svm.expireBlockhash();
+    let failure: unknown;
+    try { await connection.sendTransaction(await withdrawParkedTx(fixture, leveragePosition), [payer]); } catch (error) { failure = error; }
+    expect(String(failure)).to.include("WithdrawalsPaused");
+  });
+
   it("opens leverage with mutable transfer-fee collateral and uses the updated fee on close", async function () {
     const baseMint = await createTransferFeeMint(payer.publicKey, 6, 300, 1_000_000n);
     const quoteMint = await createMint(
@@ -12023,6 +12135,71 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       if (mode === "shared-treasury") await resetFutarchyDefaults();
     });
   }
+
+  it("completes a delegated close with no payout room by parking the whole residual", async function () {
+    const fixture = await addBalancedLiquidity(239, marketConfig());
+    const { leveragePosition, leverageCollateralVault } = await openQuoteDebtLeverage(fixture, 5_000, [], 20_000, 1, false);
+    const leverageDelegation = deriveLeverageDelegationAddress(leveragePosition)[0];
+    await connection.sendTransaction(await program.methods
+      .createLeverageDelegation({ debtAsset: 1, delegatedProgram: LEVERAGE_DELEGATE_PROGRAM_ID, approvedActions: LEVERAGE_DELEGATE_CLOSE })
+      .accounts({ market: fixture.market, leveragePosition, leverageDelegation, owner: payer.publicKey,
+        systemProgram: SystemProgram.programId, eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID })
+      .transaction(), [payer]);
+    const orderId = new BN(1);
+    const order = deriveLeverageOrderAddress(leveragePosition, payer.publicKey, orderId)[0];
+    const executor = Keypair.generate();
+    await connection.requestAirdrop(executor.publicKey, LAMPORTS_PER_SOL);
+    const executorTokenAccount = await createAccount(connection as any, payer, fixture.quoteMint, executor.publicKey,
+      Keypair.generate(), undefined, TOKEN_PROGRAM_ID);
+    const feeRecipient = await orderFeeRecipient(fixture.quoteMint, TOKEN_PROGRAM_ID);
+    const ema = (accountCoder.decode("Market", Buffer.from(svm.getAccount(fixture.market)!.data)) as any).risk.base_price_ema_e18;
+    const orderAccounts = { market: fixture.market, leveragePosition, order, owner: payer.publicKey };
+    await connection.sendTransaction(await leverageDelegateProgram.methods
+      .createLeverageOrder({ orderId, kind: ORDER_KIND_TAKE_PROFIT, triggerPriceE18: ema, closeBps: 10_000, minOwnerPayout: new BN(1) })
+      .accounts({ ...orderAccounts, systemProgram: SystemProgram.programId }).transaction(), [payer]);
+    const beforeIx = await leverageDelegateProgram.methods.beforeTakeProfit({ orderId }).accounts({
+      order, market: fixture.market, leveragePosition, leverageDelegation,
+      ownerTokenAccount: fixture.ownerQuoteAccount, feeRecipient, executorTokenAccount, futarchyAuthority,
+      collateralMint: fixture.baseMint, tokenMint: fixture.quoteMint, executor: executor.publicKey,
+    }).instruction();
+    const afterIx = await leverageDelegateProgram.methods.afterCloseOrder({ orderId }).accounts({
+      futarchyAuthority, feeRecipient, order, owner: payer.publicKey, leveragePosition, leverageDelegation,
+      executorTokenAccount, ownerTokenAccount: fixture.ownerQuoteAccount, tokenMint: fixture.quoteMint,
+      executor: executor.publicKey,
+    }).instruction();
+    const closeTx = await program.methods.delegatedCloseLeverage({
+      debtAsset: 1, minAmountOut: new BN(0), closeBps: 10_000,
+      delegated: { beforeIxData: Buffer.from(beforeIx.data), afterIxData: Buffer.from(afterIx.data), beforeAccountsLen: beforeIx.keys.length },
+    }).accounts({
+      market: fixture.market, futarchyAuthority, positionOwner: payer.publicKey, leveragePosition,
+      debtMint: fixture.quoteMint, collateralMint: fixture.baseMint,
+      debtReserveVault: fixture.quoteReserveVault, collateralReserveVault: fixture.baseReserveVault,
+      leverageCollateralVault, ownerDebtAccount: fixture.ownerQuoteAccount,
+      delegateFeeRecipient: feeRecipient, delegateExecutorAccount: executorTokenAccount,
+      referralPartner: null, referralAccrual: null, leverageDelegation,
+      delegatedProgram: LEVERAGE_DELEGATE_PROGRAM_ID, authority: executor.publicKey,
+      tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
+      eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+    }).remainingAccounts([...beforeIx.keys, ...afterIx.keys]).transaction();
+    closeTx.feePayer = executor.publicKey;
+    // No payout room on the debt side: fees and the owner share are parked.
+    squeezeOutflowRoom(fixture.market, 1, 0n);
+    const ownerBefore = (await getAccount(connection as any, fixture.ownerQuoteAccount)).amount;
+    const executorBefore = (await getAccount(connection as any, executorTokenAccount)).amount;
+    const feeBefore = (await getAccount(connection as any, feeRecipient)).amount;
+    await connection.sendTransaction(closeTx, [executor]);
+    trackV2Instruction("delegatedCloseLeverage", this.test?.title);
+    const closed = cpiEvent(closeTx, "leveragePositionClosed");
+    expect((await getAccount(connection as any, fixture.ownerQuoteAccount)).amount).to.equal(ownerBefore);
+    expect((await getAccount(connection as any, executorTokenAccount)).amount).to.equal(executorBefore);
+    expect((await getAccount(connection as any, feeRecipient)).amount).to.equal(feeBefore);
+    expect(closed.residual.toString()).to.equal("0");
+    const parked = BigInt(closed.parked.toString());
+    expect(parked > 0n).to.equal(true);
+    // The unpaid fees are the owner's: the position keeps the whole residual.
+    expect(BigInt(decodedPosition(leveragePosition).parked_payout.toString())).to.equal(parked);
+    expect(svm.getAccount(order)).to.equal(null);
+  });
 
   for (const tokenProgram of [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID]) {
     it(`charges entry-order fees on top of margin and bounty (${tokenProgram.toBase58()})`, async function () {

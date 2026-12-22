@@ -11214,6 +11214,180 @@ export type Dusk = {
       ]
     },
     {
+      "name": "withdrawParkedPayout",
+      "docs": [
+        "Pays a leverage position's parked payout within the outflow",
+        "breaker's payout room and closes the position once it is empty."
+      ],
+      "discriminator": [
+        5,
+        210,
+        137,
+        105,
+        172,
+        232,
+        209,
+        183
+      ],
+      "accounts": [
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116,
+                  95,
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.base_side.asset_mint",
+                "account": "market"
+              },
+              {
+                "kind": "account",
+                "path": "market.quote_side.asset_mint",
+                "account": "market"
+              },
+              {
+                "kind": "account",
+                "path": "market.params_hash",
+                "account": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "leveragePosition",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  108,
+                  101,
+                  118,
+                  101,
+                  114,
+                  97,
+                  103,
+                  101,
+                  95,
+                  112,
+                  111,
+                  115,
+                  105,
+                  116,
+                  105,
+                  111,
+                  110,
+                  95,
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              },
+              {
+                "kind": "account",
+                "path": "leverage_position.owner",
+                "account": "leveragePosition"
+              },
+              {
+                "kind": "account",
+                "path": "leverage_position.namespace_authority",
+                "account": "leveragePosition"
+              },
+              {
+                "kind": "account",
+                "path": "leverage_position.position_id",
+                "account": "leveragePosition"
+              }
+            ]
+          }
+        },
+        {
+          "name": "debtMint"
+        },
+        {
+          "name": "debtReserveVault",
+          "writable": true
+        },
+        {
+          "name": "ownerDebtAccount",
+          "writable": true
+        },
+        {
+          "name": "tokenProgram",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "token2022Program",
+          "address": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        },
+        {
+          "name": "eventAuthority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  95,
+                  95,
+                  101,
+                  118,
+                  101,
+                  110,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "withdrawParkedPayoutArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "withdrawRepaidLeverage",
       "docs": [
         "Returns all remaining collateral to its owner after full leverage repayment."
@@ -12318,6 +12492,19 @@ export type Dusk = {
         217,
         142,
         55
+      ]
+    },
+    {
+      "name": "parkedPayoutWithdrawn",
+      "discriminator": [
+        20,
+        55,
+        203,
+        234,
+        150,
+        223,
+        71,
+        238
       ]
     },
     {
@@ -14739,9 +14926,11 @@ export type Dusk = {
             "type": "u64"
           },
           {
-            "name": "reserved",
+            "name": "payoutRoom",
             "docs": [
-              "Reserved to preserve the position account layout."
+              "Payout lane room the close pays within, in debt-asset atoms, set",
+              "before the delegate callback so Dusk and the delegate split the",
+              "residual the same way. The rest is parked for the owner."
             ],
             "type": "u64"
           }
@@ -17945,6 +18134,16 @@ export type Dusk = {
             "type": "u64"
           },
           {
+            "name": "parkedPayout",
+            "docs": [
+              "Debt-asset atoms a close or decrease realized for the owner that the",
+              "outflow breaker could not pay at once. The owner withdraws them with",
+              "`withdraw_parked_payout`; the account stays open until they are paid.",
+              "Not collateral: never counted in health and never seized."
+            ],
+            "type": "u64"
+          },
+          {
             "name": "marginTerms",
             "type": {
               "defined": {
@@ -18086,6 +18285,17 @@ export type Dusk = {
           },
           {
             "name": "residual",
+            "docs": [
+              "Net debt-token atoms paid to the owner now."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "parked",
+            "docs": [
+              "Debt-token atoms realized but parked by the outflow breaker, owed to",
+              "the owner through `withdraw_parked_payout` (before its transfer fee)."
+            ],
             "type": "u64"
           },
           {
@@ -18349,6 +18559,14 @@ export type Dusk = {
             "name": "ownerCredit",
             "docs": [
               "Net tokens paid to the owner by this update, if any."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "parked",
+            "docs": [
+              "Debt-token atoms this update realized for the owner but parked by the",
+              "outflow breaker, withdrawn later with `withdraw_parked_payout`."
             ],
             "type": "u64"
           },
@@ -20893,6 +21111,60 @@ export type Dusk = {
       }
     },
     {
+      "name": "parkedPayoutWithdrawn",
+      "docs": [
+        "Part or all of a leverage position's parked payout was paid. The account",
+        "closes once nothing is parked, held or owed."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "position",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "debtAssetMint",
+            "type": "pubkey"
+          },
+          {
+            "name": "received",
+            "docs": [
+              "Net debt-token atoms the owner received."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "remaining",
+            "docs": [
+              "Debt-token atoms still parked."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "closed",
+            "type": "bool"
+          },
+          {
+            "name": "metadata",
+            "type": {
+              "defined": {
+                "name": "marketEventMetadata"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "positionDebtSidePreview",
       "type": {
         "kind": "struct",
@@ -22408,6 +22680,16 @@ export type Dusk = {
               "executable cash/live reserves, srLP NAV, and every withdrawal claim."
             ],
             "type": "u64"
+          },
+          {
+            "name": "parkedPayoutLiability",
+            "docs": [
+              "Reserve-vault atoms owed to leverage positions from closes and",
+              "decreases the outflow breaker could not pay at once: the sum of their",
+              "`parked_payout`. Custody-backed, outside cash and live reserves, and",
+              "paid out only by `withdraw_parked_payout`."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -23804,6 +24086,18 @@ export type Dusk = {
           {
             "name": "minLiquidationCfBps",
             "type": "u16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "withdrawParkedPayoutArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "minDebtOut",
+            "type": "u64"
           }
         ]
       }

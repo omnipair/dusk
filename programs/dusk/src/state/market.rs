@@ -1026,6 +1026,11 @@ pub struct Reserves {
     /// future protected recenter. They are custody-backed but excluded from
     /// executable cash/live reserves, srLP NAV, and every withdrawal claim.
     pub protected_recenter_reserve: u64,
+    /// Reserve-vault atoms owed to leverage positions from closes and
+    /// decreases the outflow breaker could not pay at once: the sum of their
+    /// `parked_payout`. Custody-backed, outside cash and live reserves, and
+    /// paid out only by `withdraw_parked_payout`.
+    pub parked_payout_liability: u64,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]

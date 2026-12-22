@@ -21,7 +21,7 @@ use crate::{
     errors::ErrorCode,
     math::{mul_div_u128, slots_to_ms},
     state::{
-        Market, MarketAsset, OutflowKind, OutflowState, OUTFLOW_CASH_METER, OUTFLOW_COLLATERAL_VAULT,
+        LeveragePosition, Market, MarketAsset, OutflowKind, OutflowState, OUTFLOW_CASH_METER, OUTFLOW_COLLATERAL_VAULT,
         OUTFLOW_CUSTODY_METER, OUTFLOW_FLOOR_FALL_HALF_LIFE_MS, OUTFLOW_FLOOR_RISE_HALF_LIFE_MS,
         OUTFLOW_FLOOR_WARMUP_MS, OUTFLOW_LANE_SHARE_BPS, OUTFLOW_OPERATOR_FLOOR_BPS, OUTFLOW_RESERVE_VAULT,
     },
@@ -504,6 +504,55 @@ impl Market {
         let room = room[OUTFLOW_CASH_METER].min(room[OUTFLOW_CUSTODY_METER]);
         require!(room > 0, ErrorCode::OutflowLimitExceeded);
         Ok(room)
+    }
+
+    /// Raw atoms of `asset` a leverage close or decrease may pay its owner
+    /// (and a delegated close its fees) now: the payout room, or 0 when
+    /// nothing fits or withdrawals are paused. Never reverts, because a close
+    /// never waits for the breaker: what does not fit is parked.
+    #[inline(never)]
+    pub(crate) fn close_payout_room(&self, asset: MarketAsset, slot: u64) -> Result<u64> {
+        if self.outflow.withdrawals_paused {
+            return Ok(0);
+        }
+        let side = usize::from(asset == MarketAsset::Quote);
+        let room = self.outflow_available(slot, self.outflow.cap_bps, OutflowKind::Payout)?[side];
+        Ok(room[OUTFLOW_CASH_METER].min(room[OUTFLOW_CUSTODY_METER]))
+    }
+
+    /// Books `amount` of a realized payout in `position`'s debt asset as
+    /// owed to its owner. The tokens stay in the reserve vault, already out of
+    /// cash, and leave only through `withdraw_parked_payout`.
+    pub(crate) fn park_payout(&mut self, position: &mut LeveragePosition, amount: u64) -> Result<()> {
+        if amount == 0 {
+            return Ok(());
+        }
+        let asset = MarketAsset::try_from_code(position.debt_asset)?;
+        position.parked_payout = position
+            .parked_payout
+            .checked_add(amount)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        let reserves = &mut self.side_mut(asset).reserves;
+        reserves.parked_payout_liability = reserves
+            .parked_payout_liability
+            .checked_add(amount)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        Ok(())
+    }
+
+    /// Releases `amount` of `position`'s parked payout as it is paid out.
+    pub(crate) fn release_parked_payout(&mut self, position: &mut LeveragePosition, amount: u64) -> Result<()> {
+        let asset = MarketAsset::try_from_code(position.debt_asset)?;
+        position.parked_payout = position
+            .parked_payout
+            .checked_sub(amount)
+            .ok_or(ErrorCode::BrokenInvariant)?;
+        let reserves = &mut self.side_mut(asset).reserves;
+        reserves.parked_payout_liability = reserves
+            .parked_payout_liability
+            .checked_sub(amount)
+            .ok_or(ErrorCode::BrokenInvariant)?;
+        Ok(())
     }
 }
 

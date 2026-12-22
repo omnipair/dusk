@@ -167,6 +167,37 @@ fn payouts_may_fill_only_half_the_cap() {
 }
 
 #[test]
+fn a_close_payout_room_is_the_payout_room_and_zero_while_paused() {
+    let mut f = Fixture::new(POOL);
+    assert_eq!(f.market.close_payout_room(MarketAsset::Base, f.slot).unwrap(), 50_000);
+    f.apply(out(BASE, R, 50_000), OutflowKind::Payout).unwrap();
+    // Nothing fits: a close parks everything instead of reverting.
+    assert_eq!(f.market.close_payout_room(MarketAsset::Base, f.slot).unwrap(), 0);
+    assert_eq!(f.market.close_payout_room(MarketAsset::Quote, f.slot).unwrap(), 50_000);
+    // A pause pays nothing out of a close either.
+    f.market.outflow.withdrawals_paused = true;
+    assert_eq!(f.market.close_payout_room(MarketAsset::Quote, f.slot).unwrap(), 0);
+}
+
+#[test]
+fn a_parked_payout_moves_the_position_and_its_side_together() {
+    let mut market = Market::current_layout();
+    let mut position = LeveragePosition::deserialize(&mut vec![0u8; LeveragePosition::INIT_SPACE].as_slice()).unwrap();
+    position.debt_asset = MarketAsset::Quote.code();
+    market.park_payout(&mut position, 700).unwrap();
+    market.park_payout(&mut position, 0).unwrap();
+    assert_eq!(position.parked_payout, 700);
+    assert_eq!(market.quote_side.reserves.parked_payout_liability, 700);
+    assert_eq!(market.base_side.reserves.parked_payout_liability, 0);
+    market.release_parked_payout(&mut position, 300).unwrap();
+    assert_eq!((position.parked_payout, market.quote_side.reserves.parked_payout_liability), (400, 400));
+    assert_eq!(
+        market.release_parked_payout(&mut position, 401).unwrap_err(),
+        error!(ErrorCode::BrokenInvariant)
+    );
+}
+
+#[test]
 fn liquidations_and_hlp_rescues_are_never_metered() {
     let mut f = Fixture::new(POOL);
     // Three caps out by liquidation, three by hLP rescue: nothing is booked,
@@ -533,11 +564,12 @@ fn every_custody_entry_point_is_metered_with_its_kind() {
         ("donate_collateral", "Outflow"),
         ("withdraw_all_collateral", "Outflow"),
         ("withdraw_repaid_leverage", "Payout"),
+        ("withdraw_parked_payout", "Payout"),
         ("open_leverage", "Outflow"),
-        ("close_leverage", "Outflow"),
-        ("delegated_close_leverage", "Outflow"),
+        ("close_leverage", "Payout"),
+        ("delegated_close_leverage", "Payout"),
         ("increase_leverage", "Outflow"),
-        ("decrease_leverage", "Outflow"),
+        ("decrease_leverage", "Payout"),
         ("add_leverage_margin", "Outflow"),
         ("repay_leverage", "Outflow"),
         ("deposit_single_sided", "Outflow"),

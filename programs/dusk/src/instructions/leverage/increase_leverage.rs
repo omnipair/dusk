@@ -316,6 +316,7 @@ impl<'info> IncreaseLeverage<'info> {
             margin_terms: ctx.accounts.leverage_position.margin_terms,
             closeout_value: receipt.closeout_value,
             owner_credit: 0,
+            parked: 0,
             interest_paid: receipt.interest_paid,
             swap: Some(swap_event),
             metadata: MarketEventMetadata::at_slot(owner_key, market_key, current_slot),

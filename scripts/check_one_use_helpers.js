@@ -420,8 +420,10 @@ const acceptedOneUseHelpers = new Map([
   // lib.rs (one macro body), and the operator's instant cap cut is the
   // lower_outflow_cap boundary, and the swap's reserve observation runs at
   // the end of the swap handler; all are exercised directly by the breaker
-  // unit tests without Anchor account fixtures.
-  ["programs/dusk/src/transitions/outflow.rs", new Set(["commit_outflows", "lower_outflow_operator_caps", "observe_swap_reserves"])],
+  // unit tests without Anchor account fixtures. Releasing a parked payout
+  // moves the position and its side's liability together, beside the
+  // parking that books them, so the two counters cannot drift apart.
+  ["programs/dusk/src/transitions/outflow.rs", new Set(["commit_outflows", "lower_outflow_operator_caps", "observe_swap_reserves", "release_parked_payout"])],
   // Keep the shared index capacity search and exact fractional-growth kernel
   // separate from market writes. Boundary tests exercise index overflow,
   // exhausted LP units, fee conservation, repayment, and liquidation recovery.

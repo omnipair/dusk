@@ -124,3 +124,8 @@ vault has nine hLP tokens and accrued funding that requires settlement. Tests
 use the derived `hlp-entry-funding-layout24.bin`, accrue that exact slot and
 exercise both first and repeat deposits, credited-interest ownership, share-value
 protection and the post-entry hedge.
+
+On 2026-12-22 the layout-25 Market fixtures and the SDK batch fixture gained
+each side's `parked_payout_liability` (8 bytes each, zero), the reserve-vault
+atoms owed to leverage positions from closes the outflow breaker parked.
+Every other value is copied unchanged.

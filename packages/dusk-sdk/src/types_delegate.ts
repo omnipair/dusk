@@ -3255,9 +3255,11 @@ export type LeverageDelegate = {
             "type": "u64"
           },
           {
-            "name": "reserved",
+            "name": "payoutRoom",
             "docs": [
-              "Reserved to preserve the position account layout."
+              "Payout lane room the close pays within, in debt-asset atoms, set",
+              "before the delegate callback so Dusk and the delegate split the",
+              "residual the same way. The rest is parked for the owner."
             ],
             "type": "u64"
           }
@@ -4896,6 +4898,16 @@ export type LeverageDelegate = {
             "type": "u64"
           },
           {
+            "name": "parkedPayout",
+            "docs": [
+              "Debt-asset atoms a close or decrease realized for the owner that the",
+              "outflow breaker could not pay at once. The owner withdraws them with",
+              "`withdraw_parked_payout`; the account stays open until they are paid.",
+              "Not collateral: never counted in health and never seized."
+            ],
+            "type": "u64"
+          },
+          {
             "name": "marginTerms",
             "type": {
               "defined": {
@@ -6216,6 +6228,16 @@ export type LeverageDelegate = {
               "Physical reserve-vault atoms retained from toxicity surcharge for a",
               "future protected recenter. They are custody-backed but excluded from",
               "executable cash/live reserves, srLP NAV, and every withdrawal claim."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "parkedPayoutLiability",
+            "docs": [
+              "Reserve-vault atoms owed to leverage positions from closes and",
+              "decreases the outflow breaker could not pay at once: the sum of their",
+              "`parked_payout`. Custody-backed, outside cash and live reserves, and",
+              "paid out only by `withdraw_parked_payout`."
             ],
             "type": "u64"
           }
