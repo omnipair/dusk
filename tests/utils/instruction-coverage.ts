@@ -51,10 +51,36 @@ export const PRICED_COMPUTE_SCENARIOS = {
 } as const;
 
 export type PricedComputeScenario = keyof typeof PRICED_COMPUTE_SCENARIOS;
-type ComputeScenario = SwapComputeScenario | PricedComputeScenario;
+
+/**
+ * Trades that take a depth refill step, each measuring the one top-level
+ * Dusk instruction named here. Both markets are 4x concentrated with a base
+ * hLP vault whose paid funding left base inventory unpriced, and collect
+ * every fee in base, so each trade's fee funds a step; the tests assert the
+ * step moved the remainder. `concentrated_hlp` is a native market,
+ * `oracle_hlp` an oracle-guided one.
+ */
+export const DEPTH_REFILL_COMPUTE_SCENARIOS = {
+  refill_spot_concentrated_hlp: "swap",
+  refill_open_leverage_concentrated_hlp: "openLeverage",
+  refill_increase_leverage_concentrated_hlp: "increaseLeverage",
+  refill_decrease_leverage_concentrated_hlp: "decreaseLeverage",
+  refill_partial_close_concentrated_hlp: "closeLeverage",
+  refill_full_close_concentrated_hlp: "closeLeverage",
+  refill_spot_oracle_hlp: "swap",
+  refill_open_leverage_oracle_hlp: "openLeverage",
+  refill_increase_leverage_oracle_hlp: "increaseLeverage",
+  refill_decrease_leverage_oracle_hlp: "decreaseLeverage",
+  refill_partial_close_oracle_hlp: "closeLeverage",
+  refill_full_close_oracle_hlp: "closeLeverage",
+} as const;
+
+export type DepthRefillComputeScenario = keyof typeof DEPTH_REFILL_COMPUTE_SCENARIOS;
+type ComputeScenario = SwapComputeScenario | PricedComputeScenario | DepthRefillComputeScenario;
 const ALL_COMPUTE_SCENARIOS: readonly ComputeScenario[] = [
   ...REQUIRED_SWAP_COMPUTE_SCENARIOS,
   ...(Object.keys(PRICED_COMPUTE_SCENARIOS) as PricedComputeScenario[]),
+  ...(Object.keys(DEPTH_REFILL_COMPUTE_SCENARIOS) as DepthRefillComputeScenario[]),
 ];
 
 /**
@@ -95,29 +121,41 @@ export const ORDINARY_SWAP_COMPUTE_UNIT_LIMIT = 100_000n;
 const COMPUTE_SCENARIO_BASELINES: Partial<
   Record<ComputeScenario, ComputeScenarioBaseline>
 > = {
-  cpmm_same_slot: { measuredMaximum: 98717n, ceiling: 103653n },
-  cpmm_advanced_slot: { measuredMaximum: 133295n, ceiling: 139960n },
-  cpmm_active_debt: { measuredMaximum: 163101n, ceiling: 171257n },
-  concentrated_centered: { measuredMaximum: 152430n, ceiling: 160052n },
-  concentrated_transition: { measuredMaximum: 154008n, ceiling: 161709n },
-  concentrated_tail: { measuredMaximum: 152529n, ceiling: 160156n },
-  dynamic_fee_divergence_stress: { measuredMaximum: 197566n, ceiling: 207445n },
-  dynamic_fee_volatility_stress: { measuredMaximum: 143922n, ceiling: 151119n },
-  retained_surcharge: { measuredMaximum: 254114n, ceiling: 266820n },
-  controller_due_recenter: { measuredMaximum: 268861n, ceiling: 282305n },
-  concentrated_hlp_active: { measuredMaximum: 391372n, ceiling: 410941n },
-  concentrated_hlp_funding_interest: { measuredMaximum: 391372n, ceiling: 410941n },
-  joint_shock_hlp_same_slot: { measuredMaximum: 323749n, ceiling: 339937n },
-  joint_shock_hlp_one_day: { measuredMaximum: 517303n, ceiling: 543169n },
-  hlp_active: { measuredMaximum: 141910n, ceiling: 149006n },
-  token_2022_swap: { measuredMaximum: 111291n, ceiling: 116856n },
-  public_interest_hlp_cpmm: { measuredMaximum: 219755n, ceiling: 230743n },
-  public_interest_hlp_concentrated: { measuredMaximum: 392534n, ceiling: 412161n },
-  hlp_cash_carry: { measuredMaximum: 406611n, ceiling: 426942n },
-  cpmm_sol_usdc_150: { measuredMaximum: 132660n, ceiling: 139293n },
-  concentrated_sol_usdc_150: { measuredMaximum: 187578n, ceiling: 196957n },
-  open_leverage_sol_usdc_150: { measuredMaximum: 253316n, ceiling: 265982n },
-  cpmm_eth_usdc_18_6_decimals: { measuredMaximum: 147182n, ceiling: 154542n },
+  cpmm_same_slot: { measuredMaximum: 94_453n, ceiling: 99_176n },
+  cpmm_advanced_slot: { measuredMaximum: 124_170n, ceiling: 130_379n },
+  cpmm_active_debt: { measuredMaximum: 153_234n, ceiling: 160_896n },
+  concentrated_centered: { measuredMaximum: 147_941n, ceiling: 155_339n },
+  concentrated_transition: { measuredMaximum: 149_545n, ceiling: 157_023n },
+  concentrated_tail: { measuredMaximum: 148_055n, ceiling: 155_458n },
+  dynamic_fee_divergence_stress: { measuredMaximum: 192_853n, ceiling: 202_496n },
+  dynamic_fee_volatility_stress: { measuredMaximum: 134_847n, ceiling: 141_590n },
+  retained_surcharge: { measuredMaximum: 249_510n, ceiling: 261_986n },
+  controller_due_recenter: { measuredMaximum: 257_557n, ceiling: 270_435n },
+  concentrated_hlp_active: { measuredMaximum: 419_534n, ceiling: 440_511n },
+  concentrated_hlp_funding_interest: { measuredMaximum: 419_534n, ceiling: 440_511n },
+  joint_shock_hlp_same_slot: { measuredMaximum: 406_554n, ceiling: 426_882n },
+  joint_shock_hlp_one_day: { measuredMaximum: 540_401n, ceiling: 567_422n },
+  hlp_active: { measuredMaximum: 137_900n, ceiling: 144_795n },
+  token_2022_swap: { measuredMaximum: 107_139n, ceiling: 112_496n },
+  public_interest_hlp_cpmm: { measuredMaximum: 214_887n, ceiling: 225_632n },
+  public_interest_hlp_concentrated: { measuredMaximum: 383_603n, ceiling: 402_784n },
+  hlp_cash_carry: { measuredMaximum: 436_649n, ceiling: 458_482n },
+  cpmm_sol_usdc_150: { measuredMaximum: 125_951n, ceiling: 132_249n },
+  concentrated_sol_usdc_150: { measuredMaximum: 181_267n, ceiling: 190_331n },
+  open_leverage_sol_usdc_150: { measuredMaximum: 234_421n, ceiling: 246_143n },
+  cpmm_eth_usdc_18_6_decimals: { measuredMaximum: 140_469n, ceiling: 147_493n },
+  refill_spot_concentrated_hlp: { measuredMaximum: 291_882n, ceiling: 306_477n },
+  refill_open_leverage_concentrated_hlp: { measuredMaximum: 517_179n, ceiling: 543_038n },
+  refill_increase_leverage_concentrated_hlp: { measuredMaximum: 511_096n, ceiling: 536_651n },
+  refill_decrease_leverage_concentrated_hlp: { measuredMaximum: 572_814n, ceiling: 601_455n },
+  refill_partial_close_concentrated_hlp: { measuredMaximum: 459_018n, ceiling: 481_969n },
+  refill_full_close_concentrated_hlp: { measuredMaximum: 375_884n, ceiling: 394_679n },
+  refill_spot_oracle_hlp: { measuredMaximum: 578_954n, ceiling: 607_902n },
+  refill_open_leverage_oracle_hlp: { measuredMaximum: 825_101n, ceiling: 866_357n },
+  refill_increase_leverage_oracle_hlp: { measuredMaximum: 901_283n, ceiling: 946_348n },
+  refill_decrease_leverage_oracle_hlp: { measuredMaximum: 1_110_696n, ceiling: 1_166_231n },
+  refill_partial_close_oracle_hlp: { measuredMaximum: 746_120n, ceiling: 783_426n },
+  refill_full_close_oracle_hlp: { measuredMaximum: 602_574n, ceiling: 632_703n },
 };
 
 Object.entries(COMPUTE_SCENARIO_BASELINES).forEach(([scenario, baseline]) => {
@@ -385,6 +423,15 @@ export function recordPricedComputeScenario(
   measurement: MeasuredSwapTransaction
 ) {
   recordComputeScenario(scenario, PRICED_COMPUTE_SCENARIOS[scenario], measurement);
+}
+
+/** Attribute one successful transaction that took a depth refill step. Its
+ * ceiling is enforced like the swap scenarios' once a baseline exists. */
+export function recordDepthRefillComputeScenario(
+  scenario: DepthRefillComputeScenario,
+  measurement: MeasuredSwapTransaction
+) {
+  recordComputeScenario(scenario, DEPTH_REFILL_COMPUTE_SCENARIOS[scenario], measurement);
 }
 
 function recordComputeScenario(

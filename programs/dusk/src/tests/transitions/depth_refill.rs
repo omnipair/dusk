@@ -318,6 +318,32 @@ fn dynamic_surcharges_fund_no_step() {
     assert!(nudge_bps < f64::from(m.config.swap_fee_bps), "the step moved spot {nudge_bps:.1} bps");
 }
 
+/// A launch schedule's premium funds no step: at a 20% launch fee over a
+/// 300 bps base rate, a base sale moves half its base fee at the 300 bps
+/// rate, not half the launch fee it paid.
+#[test]
+fn a_launch_premium_funds_no_step() {
+    let (mut m, _) = after_loss(Regime::Sdk, Scenario::OneSide).unwrap();
+    m.config.swap_fee_bps = 300;
+    m.config.start_time = 0;
+    m.config.amm.launch_fee_start_bps = 2_000;
+    m.config.amm.launch_fee_duration_seconds = 86_400;
+    m.config.amm.launch_fee_decay_mode = crate::state::LAUNCH_FEE_DECAY_LINEAR;
+    // Room under the total fee cap for the launch fee.
+    m.config.divergence_fee_share_cap_bps = 0;
+    m.config.volatility_fee_share_cap_bps = 0;
+    let a = atom(&m, MarketAsset::Base);
+    let amount = 10_000_u64;
+    let mut t = m.clone();
+    let (b0, _) = offsets(&t);
+    let (_, fee) = swap_with(&mut t, MarketAsset::Base, amount, SLOT + 1, 0).unwrap();
+    let at_base_rate = (amount * 300).div_ceil(u64::from(BPS_DENOMINATOR));
+    assert!(fee.base_fee_debit > 6 * at_base_rate, "launch fee {} vs the base rate's {at_base_rate}", fee.base_fee_debit);
+    let moved = offsets(&t).0 - b0;
+    let expected = i128::from(at_base_rate) * a / 2;
+    assert!((moved - expected).abs() < a, "moved {moved} vs half the base-rate fee {expected} (half the launch fee: {})", i128::from(fee.base_fee_debit) * a / 2);
+}
+
 /// The step never costs LPs more than the fee they keep. A sale of three
 /// times the priced base mid-refill, then the best trade back at 1.0: what
 /// the step hands the back-runner stays within the LPs' share of the sale's
@@ -979,7 +1005,7 @@ fn depth_refill_survives_write_offs_and_lp_flows_mid_refill() {
 fn depth_refill_toggle_proofs() {
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
-    let tests: [(&str, fn()); 17] = [
+    let tests: [(&str, fn()); 18] = [
         ("oracle risk depth", an_oracle_market_regains_risk_depth_with_the_refill),
         ("ceiling follows the refill", the_risk_ceiling_follows_only_the_refill_on_oracle_paths),
         ("oracle leverage capacity", oracle_leverage_capacity_follows_the_refilled_ceiling),
@@ -989,6 +1015,7 @@ fn depth_refill_toggle_proofs() {
         ("held pushes", a_push_held_any_number_of_slots_never_pays),
         ("LP fee cover", a_step_never_costs_lps_more_than_their_fee),
         ("surcharges fund nothing", dynamic_surcharges_fund_no_step),
+        ("launch premium funds nothing", a_launch_premium_funds_no_step),
         ("records the stepped curve", a_stepping_swap_records_the_curve_the_step_left),
         ("leverage steps after its checks", leverage_trades_step_after_their_checks),
         ("compounding reconciles", compounding_and_the_step_never_double_count),
@@ -1012,13 +1039,15 @@ fn depth_refill_toggle_proofs() {
 // Oracle markets: the recognized risk depth follows the refill.
 // ---------------------------------------------------------------------------
 
-/// Guided at 0.999, 300 bps, after a 100k quote-debt write-off: the market,
-/// its native depth before the loss and right after it. Without dynamic
+/// Guided at 0.999, 300 bps, a production-valid (shortest) depth EMA
+/// half-life, after a 100k quote-debt write-off: the market, its native
+/// depth before the loss and right after it. Without dynamic
 /// fees nothing but the refill adds liquidity, which isolates the ceiling;
 /// with them, surcharges that overflow into principal add some too.
 fn guided_after_loss(dynamic_fees: bool) -> (Market, u128, u128) {
     let mut m = pool(Pool::Guided(9_990));
     m.config.swap_fee_bps = 300;
+    m.config.curve_depth_ema_half_life_ms = crate::constants::MIN_HALF_LIFE_MS;
     if !dynamic_fees {
         m.config.amm.divergence_fee_coefficient_nad = 0;
         m.config.amm.volatility_fee_coefficient_nad = 0;
@@ -1053,8 +1082,9 @@ fn balanced_flow(m: &mut Market) -> u64 {
 /// take within one percent of native. The rest of native's growth is
 /// oracle-priced trading, which the refill does not cause and the ceiling
 /// does not count (without the refill, native still grows to 0.907 and the
-/// ceiling stays at the post-loss tail). The ceiling never passes the tail
-/// before the loss, and no read passes the live depth.
+/// ceiling stays at the post-loss tail). Here, with no push held while steps
+/// land, the ceiling stays below the tail before the loss, and no read
+/// passes the live depth.
 #[test]
 fn an_oracle_market_regains_risk_depth_with_the_refill() {
     let (m, native0, native_loss) = guided_after_loss(false);
@@ -1084,7 +1114,8 @@ fn an_oracle_market_regains_risk_depth_with_the_refill() {
 /// reads then take the live tail. The refill never widens that gap by more
 /// than one step's tail (measured: it narrows it), no read passes the live
 /// depth, and after a full refill the ceiling is still below the tail
-/// before the loss.
+/// before the loss. Both hold for these single pushes, each unwound; a push
+/// held while steps land is not covered.
 #[test]
 fn the_risk_ceiling_follows_only_the_refill_on_oracle_paths() {
     for mode in [SWAP_FEE_COLLECT_INPUT_ASSET, SWAP_FEE_COLLECT_BASE_ONLY, SWAP_FEE_COLLECT_QUOTE_ONLY] {
@@ -1136,7 +1167,10 @@ fn the_risk_ceiling_follows_only_the_refill_on_oracle_paths() {
 /// Leverage capacity on an oracle market follows the restored ceiling: the
 /// curve depth the risk snapshot holds, which borrowing and leverage
 /// admission read, returns with the refill and stays at the post-loss level
-/// without it, and the leverage reference depth rises with it.
+/// without it; the depth EMA, which follows the loss down, is still
+/// climbing behind it right after the flow (above the run without the
+/// refill) and then settles on it; and the leverage reference depth rises
+/// with it.
 #[test]
 fn oracle_leverage_capacity_follows_the_refilled_ceiling() {
     let (m, _, native_loss) = guided_after_loss(false);
@@ -1144,16 +1178,24 @@ fn oracle_leverage_capacity_follows_the_refilled_ceiling() {
         refill_off(off, || {
             let mut t = m.clone();
             t.config.ema_half_life_ms = crate::constants::MIN_HALF_LIFE_MS;
+            let ema_start = t.risk.curve_depth_ema_nad;
             let slot = balanced_flow(&mut t);
+            t.refresh_risk_at_slot(slot).unwrap();
+            let ema_after_flow = t.risk.curve_depth_ema_nad;
             // Let the depth EMA settle on the new depth.
             let later = slot + 1_000_000;
             touch(&mut t, later);
             t.refresh_risk_at_slot(later).unwrap();
             next_slot_principal(&mut t);
-            (t.risk.observed_curve_depth_nad, t.leverage_reference_depth(MarketAsset::Base).unwrap(), depth(&t))
+            let ema = (ema_start, ema_after_flow, t.risk.curve_depth_ema_nad);
+            (t.risk.observed_curve_depth_nad, t.leverage_reference_depth(MarketAsset::Base).unwrap(), depth(&t), ema)
         })
     };
-    let ((observed_on, reference_on, native_on), (observed_off, reference_off, _)) = (run(false), run(true));
+    let ((observed_on, reference_on, native_on, ema_on), (observed_off, reference_off, _, ema_off)) = (run(false), run(true));
+    let close = |a: u128, b: u128| a.abs_diff(b) * 10_000 <= b;
+    assert!(ema_on.0 > observed_on && ema_on.1 < observed_on && ema_on.1 > ema_off.1, "depth EMA {ema_on:?} (without the refill {ema_off:?}) vs observed {observed_on}");
+    assert!(close(ema_on.2, observed_on) && close(ema_off.2, observed_off), "depth EMA settled at {} / {} vs observed {observed_on} / {observed_off}", ema_on.2, ema_off.2);
+    assert!(ema_on.2 > ema_off.2, "depth EMA with the refill {} vs without {}", ema_on.2, ema_off.2);
     assert!(observed_on <= native_on && observed_on * 100 >= native_on * 99, "observed depth {observed_on} vs native {native_on}");
     assert!(observed_off * 10_000 <= native_loss * 10_001, "observed depth without the refill {observed_off} vs post-loss {native_loss}");
     assert!(reference_on > reference_off, "leverage reference {reference_on} vs {reference_off}");

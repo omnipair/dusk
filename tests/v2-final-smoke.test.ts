@@ -122,8 +122,10 @@ import { honorHeapFrameRequests, LiteSVMConnection } from "./utils/litesvm-conne
 import { Metadata } from "@metaplex-foundation/mpl-token-metadata";
 import {
   assertRequiredSwapComputeScenarios,
+  type DepthRefillComputeScenario,
   getCoverageReport,
   LITESVM_COMPUTE_UNIT_LIMIT,
+  recordDepthRefillComputeScenario,
   recordExternalTransferHookComputeUnits,
   recordPricedComputeScenario,
   recordSwapComputeScenario,
@@ -6986,6 +6988,135 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     }
   });
 
+  // A base hLP vault's paid funding leaves base inventory unpriced. With every
+  // fee collected in base, each later spot and leverage trade funds a depth
+  // refill step from that remainder: measure each trade, on a native and an
+  // oracle-guided market, and check its step moved the remainder.
+  it("measures depth refill steps on spot and leverage trades over an unpriced remainder", async function () {
+    this.timeout(120_000);
+    for (const kind of ["concentrated_hlp", "oracle_hlp"] as const) {
+      const config = marketConfig();
+      config.amm.peakAmplificationNad = new BN("4000000000");
+      config.amm.coreHalfWidthBps = 100;
+      config.amm.fadeWidthBps = 400;
+      // Every fee is paid in base, the token the funding leaves idle.
+      config.amm.swapFeeCollectMode = 1;
+      const oracle = kind === "oracle_hlp" ? normalizedTestOracle(2_500) : undefined;
+      // The test oracle reports 3 quote per base; the native market seeds 2.
+      const fixture = await addBalancedLiquidity(kind === "oracle_hlp" ? 911 : 910, config, {
+        baseDeposit: 150_000_000,
+        quoteDeposit: oracle ? 450_000_000 : 300_000_000,
+        minSrlp: 1,
+        baseMint: 1_000_000_000,
+        quoteMint: 2_000_000_000,
+      }, 6, TOKEN_PROGRAM_ID, undefined, oracle ? async (seeded) => oracle.publish(seeded) : undefined, oracle?.policy ?? null);
+      const oracleMetas = oracle?.metas ?? [];
+      await openBaseHedge(fixture, 10_000_000, undefined, oracleMetas);
+      trackV2Instruction("depositSingleSided", this.test?.title);
+      const remaining = [...hlpSwapAccounts(fixture), ...oracleMetas];
+      // A 10% funding premium on the vault's quote debt, as for the active
+      // concentrated hLP swaps. Everything below runs in this slot, so the
+      // report published at creation stays fresh and is never replayed.
+      const accrued = svm.getAccount(fixture.market)!;
+      const accruedMarket = accountCoder.decode("Market", Buffer.from(accrued.data)) as any;
+      accruedMarket.debt.base_borrow_index_nad = new BN("1100000000");
+      accruedMarket.debt.quote_borrow_index_nad = new BN("1100000000");
+      const accruedBody = Buffer.alloc(accrued.data.length - 8);
+      const accruedLength = (accountCoder as any).accountLayouts.get("Market").layout.encode(accruedMarket, accruedBody);
+      svm.setAccount(fixture.market, { ...accrued, data: new Uint8Array(Buffer.concat([
+        (accountCoder as any).accountDiscriminator("Market"), accruedBody.subarray(0, accruedLength),
+      ])) });
+      const baseRemainder = () => BigInt(
+        (accountCoder.decode("Market", Buffer.from(svm.getAccount(fixture.market)!.data)) as any)
+          .amm.hlp_funding_base_pricing_offset_nad.toString()
+      );
+      // Oracle-guided instructions run with the oracle compute budget, as the
+      // SDK sends them.
+      const prepared = (tx: Transaction) => {
+        if (oracle) tx.instructions.unshift(...oracleComputeBudgetInstructions(oracle.policy));
+        return tx;
+      };
+      const swap = (assetIn: "base" | "quote", amount: number) => program.methods
+        .swap({ exactAssetIn: new BN(amount), minAssetOut: new BN(1) })
+        .accounts({
+          market: fixture.market,
+          futarchyAuthority,
+          trader: payer.publicKey,
+          assetInMint: assetIn === "base" ? fixture.baseMint : fixture.quoteMint,
+          assetOutMint: assetIn === "base" ? fixture.quoteMint : fixture.baseMint,
+          reserveInVault: assetIn === "base" ? fixture.baseReserveVault : fixture.quoteReserveVault,
+          reserveOutVault: assetIn === "base" ? fixture.quoteReserveVault : fixture.baseReserveVault,
+          traderAssetInAccount: assetIn === "base" ? fixture.ownerBaseAccount : fixture.ownerQuoteAccount,
+          traderAssetOutAccount: assetIn === "base" ? fixture.ownerQuoteAccount : fixture.ownerBaseAccount,
+          tokenProgram: TOKEN_PROGRAM_ID,
+          token2022Program: TOKEN_2022_PROGRAM_ID,
+          eventAuthority: eventAuthority(),
+          program: DUSK_PROGRAM_ID,
+        })
+        .remainingAccounts(remaining)
+        .transaction();
+      const measure = async (scenario: DepthRefillComputeScenario, tx: Transaction, instruction: string) => {
+        const before = baseRemainder();
+        const measurement = await connection.sendTransactionMeasured(prepared(tx), [payer]);
+        const after = baseRemainder();
+        // The step moves the remainder toward zero and never past it.
+        expect(after > before && after <= 0n, `${scenario}: base remainder ${before} -> ${after}`).to.equal(true);
+        recordDepthRefillComputeScenario(scenario, measurement);
+        trackV2Instruction(instruction, this.test?.title);
+        console.log(`    ${scenario}: ${measurement.computeUnits.toLocaleString()} CU`);
+      };
+
+      // This trade pays the funding, which leaves base unpriced.
+      await connection.sendTransaction(prepared(await swap("quote", 2_000_000)), [payer]);
+      expect(baseRemainder() < 0n, "the paid funding leaves a base remainder").to.equal(true);
+      await measure(`refill_spot_${kind}`, await swap("base", 1_000_000), "swap");
+
+      // Quote debt, base collateral: open, add to, reduce, then close the
+      // position in two halves.
+      const debtAsset = 1;
+      const positionId = Keypair.generate().publicKey;
+      const leveragePosition = deriveLeveragePositionAddress(fixture.market, payer.publicKey, positionId)[0];
+      const common = {
+        market: fixture.market, futarchyAuthority, leveragePosition,
+        debtMint: fixture.quoteMint, collateralMint: fixture.baseMint,
+        debtReserveVault: fixture.quoteReserveVault, collateralReserveVault: fixture.baseReserveVault,
+        leverageCollateralVault: deriveLeverageCollateralVaultAddress(fixture.market, fixture.baseMint)[0],
+        referralPartner: null, referralAccrual: null,
+        tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
+        eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+      };
+      await measure(`refill_open_leverage_${kind}`, await program.methods.openLeverage({
+        positionId, debtAsset, marginAmount: new BN(1_000_000), multiplierBps: new BN(20_000),
+        minCollateralOut: new BN(1), referrer: null, positionOwner: null, limitPriceE18: new BN(0),
+      }).accounts({ ...common, owner: payer.publicKey, payer: payer.publicKey, ownerDebtAccount: fixture.ownerQuoteAccount })
+        .remainingAccounts(remaining).transaction(), "openLeverage");
+      await measure(`refill_increase_leverage_${kind}`, await program.methods.increaseLeverage({
+        debtAsset, debtAmount: new BN(500_000), marginAmount: new BN(500_000), minCollateralOut: new BN(1),
+      }).accounts({ ...common, owner: payer.publicKey, positionOwner: payer.publicKey, ownerDebtAccount: fixture.ownerQuoteAccount })
+        .remainingAccounts(remaining).transaction(), "increaseLeverage");
+      const position = () => accountCoder.decode("LeveragePosition", Buffer.from(svm.getAccount(leveragePosition)!.data)) as any;
+      // A fifth of the collateral repays part of the debt.
+      await measure(`refill_decrease_leverage_${kind}`, await program.methods.decreaseLeverage({
+        debtAsset, collateralAmount: position().collateral_amount.divn(5), minRepayOut: new BN(1),
+        maxSurplusOut: new BN("18446744073709551615"), minSurplusCredit: new BN(0),
+      }).accounts({ ...common, positionOwner: payer.publicKey, owner: payer.publicKey, ownerDebtAccount: fixture.ownerQuoteAccount })
+        .remainingAccounts(remaining).transaction(), "decreaseLeverage");
+      expect(position().debt_shares.isZero(), "the decrease leaves debt to close").to.equal(false);
+      const closeAccounts = {
+        ...common, positionOwner: payer.publicKey, authority: payer.publicKey, ownerDebtAccount: fixture.ownerQuoteAccount,
+        delegateFeeRecipient: null, delegateExecutorAccount: null, leverageDelegation: null, delegatedProgram: null,
+      };
+      for (const [closeBps, scenario] of [
+        [5_000, `refill_partial_close_${kind}`],
+        [10_000, `refill_full_close_${kind}`],
+      ] as const) {
+        await measure(scenario, await program.methods.closeLeverage({ debtAsset, closeBps, minAmountOut: new BN(1) })
+          .accounts(closeAccounts).remainingAccounts(remaining).transaction(), "closeLeverage");
+      }
+      expect(svm.getAccount(leveragePosition)).to.equal(null);
+    }
+  });
+
   it("updates Dusk futarchy revenue, recipients, and authority", async function () {
     await initializeFinalMarket(52);
     const futarchyTreasury = Keypair.generate().publicKey;
@@ -7454,7 +7585,15 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(marketAccount).to.not.equal(null);
     const decoded = accountCoder.decode("Market", Buffer.from(marketAccount!.data)) as any;
     expect(decoded.base_side.fees.swap_protocol_fee_liability.toNumber()).to.equal(0);
-    expect(decoded.base_side.fees.swap_fee_custody_balance.toNumber()).to.equal(0);
+    // Below a 50% protocol share the LPs keep part of every base fee. Selling
+    // the protocol's 3 atoms leaves custody backing exactly the swap-fee
+    // liabilities still owed: the LPs' claimable share.
+    const remainingSwapFeeLiability =
+      BigInt(decoded.base_side.fees.swap_fee_liability.toString()) +
+      BigInt(decoded.base_side.fees.unallocated_swap_fee_liability.toString()) +
+      BigInt(decoded.base_side.fees.swap_buyback_fee_liability.toString());
+    expect(remainingSwapFeeLiability > 0n).to.equal(true);
+    expect(BigInt(decoded.base_side.fees.swap_fee_custody_balance.toString())).to.equal(remainingSwapFeeLiability);
     const baseReserveVault = await getAccount(connection as any, fixture.baseReserveVault);
     expect(baseReserveVault.amount).to.equal(
       BigInt(decoded.base_side.reserves.cash_reserve.toString()) +
