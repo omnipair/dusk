@@ -68,7 +68,7 @@ import {
   VersionedTransaction,
 } from "@solana/web3.js";
 import { expect } from "chai";
-import { ComputeBudget, FailedTransactionMetadata, FeatureSet, LiteSVM } from "litesvm";
+import { ComputeBudget, FailedTransactionMetadata, FeatureSet, LiteSVM } from "./utils/litesvm-web3";
 import {
   DEFAULT_PROTOCOL_REVENUE_SHARE_BPS,
   MARKET_LAYOUT_VERSION,
@@ -205,7 +205,7 @@ function createLiteSvm(computeBudget: ComputeBudget): LiteSVM {
     featureSet.activatedSlot(STRICT_RUNTIME_FEATURE) !== 0n
   ) {
     throw new Error(
-      "LiteSVM stricter ABI/runtime constraints must be active for deterministic tests"
+      `LiteSVM stricter ABI/runtime constraints must be active for deterministic tests (default features ${defaultFeatureCount}, active ${featureSet.getActiveFeaturesCount()})`
     );
   }
   return honorHeapFrameRequests(svm

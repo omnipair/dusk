@@ -50,6 +50,7 @@ export function createBundle(output, binaryDirectory = resolve(ROOT, 'target/dep
       assert.ok(bytes.length > 0);
       if (kind === 'binary') {
         assert.ok(bytes.subarray(0, 4).equals(Buffer.from([127, 69, 76, 70])), `${name} must be an ELF`);
+        assert.ok(bytes.length >= 64 && bytes.readUInt32LE(48) === 3, `${name} must be SBPF v3 (ELF e_flags 3)`);
         assert.ok(bytes.includes(new PublicKey(id).toBuffer()), `${name} binary must contain its compiled ID`);
         if (name === 'dusk') assert.ok(bytes.includes(Buffer.from(sourceCommit)), 'Dusk binary source revision differs');
       }
@@ -89,7 +90,10 @@ export function readBundle(directory, expectedCommit) {
       assert.equal(entry.size, bytes.length);
       assert.equal(entry.sha256, sha256(bytes), `${entry.file} hash differs`);
       if (kind === 'idl') assert.equal(JSON.parse(bytes).address, id);
-      if (kind === 'binary') assert.ok(bytes.includes(new PublicKey(id).toBuffer()), 'Compiled program ID differs');
+      if (kind === 'binary') {
+        assert.ok(bytes.length >= 64 && bytes.readUInt32LE(48) === 3, `${entry.file} must be SBPF v3 (ELF e_flags 3)`);
+        assert.ok(bytes.includes(new PublicKey(id).toBuffer()), 'Compiled program ID differs');
+      }
     }
     assert.equal(row.maxLength, row.binary.size);
   }

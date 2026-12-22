@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import anchor from '@coral-xyz/anchor';
 import { PublicKey, SystemProgram, TransactionInstruction, TransactionMessage, VersionedTransaction, ComputeBudgetProgram } from '@solana/web3.js';
 import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, createInitializeAccount3Instruction, createApproveInstruction, createRevokeInstruction, createTransferCheckedInstruction, createBurnCheckedInstruction } from '@solana/spl-token';
-import { LiteSVM, FeatureSet, ComputeBudget, Clock, Rent, FailedTransactionMetadata } from 'litesvm';
+import { LiteSVM, FeatureSet, ComputeBudget, Clock, Rent, FailedTransactionMetadata } from '../../tests/utils/litesvm-web3.js';
 import { seal, digest, checkedWallets } from './evidence.mjs';
 import { ownerEvidenceTree } from './merkle.mjs';
 
