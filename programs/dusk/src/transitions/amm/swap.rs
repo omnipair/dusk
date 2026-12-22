@@ -377,9 +377,11 @@ impl PreparedSwap {
         // instruction (`depth_refill` below). Liquidations fund no step:
         // their compute is the tightest, and skipping a step only slows the
         // refill.
-        let refilled = inline_depth_refill
-            && self.funds_depth_refill
-            && market.refill_depth_from_fee(fee_asset, quote.fee.base_fee_debit, protocol_fee_bps)?;
+        let refilled = if inline_depth_refill && self.funds_depth_refill {
+            market.refill_depth_from_fee(fee_asset, quote.fee.base_fee_debit, protocol_fee_bps)?
+        } else {
+            None
+        };
         // Fixed-debt clearance can still change reserves after the AMM/hLP leg.
         // Observe the complete operation once, including that final change.
         let before_liquidation = lending
@@ -411,7 +413,10 @@ impl PreparedSwap {
                     .current_concentrated_spot_prices_e18()?
                     .ok_or(ErrorCode::BrokenInvariant)?
             }
-        } else if reserves_moved || inventory.is_some() || rebuild_for_funding || refilled {
+        } else if let Some(stepped) = refilled {
+            // The step is the last change to the curve: its own spot.
+            stepped
+        } else if reserves_moved || inventory.is_some() || rebuild_for_funding {
             market
                 .current_concentrated_spot_prices_e18()?
                 .ok_or(ErrorCode::BrokenInvariant)?
@@ -497,6 +502,16 @@ impl SwapRequest {
         if market.base_side.reserves.live_reserve > 0 && market.quote_side.reserves.live_reserve > 0 {
             market.prepare_amm_for_swap(self.current_slot)?;
         }
+        let funds_depth_refill = matches!(
+            cash_policy,
+            SwapCashPolicy::Spot
+                | SwapCashPolicy::Borrow { .. }
+                | SwapCashPolicy::Decrease { .. }
+                | SwapCashPolicy::Close { .. }
+        );
+        // The step this trade's fee funds refits the curve with the solver
+        // its quote builds.
+        market.oracle.runtime.keeps_quote_solver |= funds_depth_refill;
 
         // Concentrated tail+band markets freeze one curve/ownership settlement.
         // Apply at most one center target derived from an earlier observation
@@ -608,13 +623,7 @@ impl SwapRequest {
                 .ok_or(ErrorCode::SupplyUnderflow)?,
             interest_eligibility,
             cash_policy,
-            funds_depth_refill: matches!(
-                cash_policy,
-                SwapCashPolicy::Spot
-                    | SwapCashPolicy::Borrow { .. }
-                    | SwapCashPolicy::Decrease { .. }
-                    | SwapCashPolicy::Close { .. }
-            ),
+            funds_depth_refill,
             post_fee_curve_cache,
             concentrated_transition: Some(Box::new(transition)),
         }))
