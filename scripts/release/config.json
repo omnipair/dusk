@@ -5,10 +5,10 @@
   "builderImage": "solanafoundation/solana-verifiable-build@sha256:6468b89ae21d87b8eb002f894ac3f3442dbd8bcf5ea93414051e96e00d03b5ab",
   "verifierVersion": "0.4.11",
   "programs": {
-    "dusk": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj",
-    "leverage_delegate": "DeLegABhDLREbDpwwcsbkHvDS5MwqKPAw1CJKoooUXFQ"
+    "dusk": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr",
+    "leverage_delegate": "DeLeg2Ls6rAdG8z3tgt8u8XKJh3La96zVFX2GFYaRsim"
   },
-  "deployer": "EdYBBhu2PU84eNt6r8zPWkaxrxbXVAzVvAz3tR3XveRq",
+  "deployer": "CXuYCbo2g8W2X4bcwmq687u2euqGAzVAQXMdg9YS3Zw3",
   "laterUpgradeAuthority": "4JpPs9Mi11qoj6GthQPiTjUc4gXq8BAoSs3AD6NVjQUZ",
-  "idlAuthority": "EdYBBhu2PU84eNt6r8zPWkaxrxbXVAzVvAz3tR3XveRq"
+  "idlAuthority": "CXuYCbo2g8W2X4bcwmq687u2euqGAzVAQXMdg9YS3Zw3"
 }

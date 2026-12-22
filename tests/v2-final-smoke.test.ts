@@ -135,9 +135,9 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const { AnchorProvider, BN, Program, Wallet } = anchor;
-const DUSK_PROGRAM_ID = new PublicKey("DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj");
+const DUSK_PROGRAM_ID = new PublicKey("Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr");
 const LEVERAGE_DELEGATE_PROGRAM_ID = new PublicKey(
-  "DeLegABhDLREbDpwwcsbkHvDS5MwqKPAw1CJKoooUXFQ"
+  "DeLeg2Ls6rAdG8z3tgt8u8XKJh3La96zVFX2GFYaRsim"
 );
 const OPERATOR_ADAPTER_PROGRAM_ID = new PublicKey("AJZgAHa6yfsoLbJk3jzqj6dPcnei5Pb7heRMGWrZu1fQ");
 const REFERRAL_TRANSFER_HOOK_PROGRAM_ID = new PublicKey(

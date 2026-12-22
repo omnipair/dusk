@@ -14,7 +14,7 @@ use solana_program::{
 };
 
 solana_program::declare_id!("AJZgAHa6yfsoLbJk3jzqj6dPcnei5Pb7heRMGWrZu1fQ");
-const DUSK: Pubkey = pubkey!("DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj");
+const DUSK: Pubkey = pubkey!("Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr");
 entrypoint!(process_instruction);
 
 pub fn process_instruction<'info>(

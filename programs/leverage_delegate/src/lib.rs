@@ -11,7 +11,7 @@ pub use errors::*;
 pub use instructions::*;
 pub use state::*;
 
-declare_id!("DeLegABhDLREbDpwwcsbkHvDS5MwqKPAw1CJKoooUXFQ");
+declare_id!("DeLeg2Ls6rAdG8z3tgt8u8XKJh3La96zVFX2GFYaRsim");
 
 #[program]
 pub mod leverage_delegate {

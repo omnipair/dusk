@@ -5,7 +5,7 @@
  * IDL can be found at `target/idl/leverage_delegate.json`.
  */
 export type LeverageDelegate = {
-  "address": "DeLegABhDLREbDpwwcsbkHvDS5MwqKPAw1CJKoooUXFQ",
+  "address": "DeLeg2Ls6rAdG8z3tgt8u8XKJh3La96zVFX2GFYaRsim",
   "metadata": {
     "name": "leverageDelegate",
     "version": "2.0.0",
@@ -909,7 +909,7 @@ export type LeverageDelegate = {
         },
         {
           "name": "duskProgram",
-          "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
         },
         {
           "name": "token2022Program",
@@ -1273,7 +1273,7 @@ export type LeverageDelegate = {
         },
         {
           "name": "duskProgram",
-          "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
         },
         {
           "name": "token2022Program",
@@ -1483,7 +1483,7 @@ export type LeverageDelegate = {
         },
         {
           "name": "duskProgram",
-          "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
         },
         {
           "name": "protocolFee",
@@ -1704,7 +1704,7 @@ export type LeverageDelegate = {
         },
         {
           "name": "duskProgram",
-          "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
         },
         {
           "name": "protocolFee",
@@ -1959,7 +1959,7 @@ export type LeverageDelegate = {
         },
         {
           "name": "duskProgram",
-          "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
         },
         {
           "name": "protocolFee",
@@ -2347,7 +2347,7 @@ export type LeverageDelegate = {
         },
         {
           "name": "duskProgram",
-          "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
         },
         {
           "name": "tokenProgram",

@@ -7,7 +7,7 @@ export const DEFAULT_PROTOCOL_REVENUE_SHARE_BPS = Number(
   IDL.constants.find(({ name }) => name === "DEFAULT_PROTOCOL_REVENUE_SHARE_BPS")!.value
 );
 
-const DEFAULT_PROGRAM_ID = "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj";
+const DEFAULT_PROGRAM_ID = "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr";
 const MPL_TOKEN_METADATA_PROGRAM_ID = "metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s";
 
 function getProgramIdFromEnv(fallback: string): string {
