@@ -11494,14 +11494,15 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
   it("parks what the payout lane cannot pay on a close and withdraws it later", async function () {
     const fixture = await addBalancedLiquidity(233, marketConfig());
     const { leveragePosition, leverageCollateralVault } = await openQuoteDebtLeverage(fixture);
-    // 1,000 quote atoms of payout room left: the close pays that and parks the rest.
-    squeezeOutflowRoom(fixture.market, 1, 1_000n);
+    // 100 quote atoms of payout room left, below the close's residual: the
+    // close pays that and parks the rest.
+    squeezeOutflowRoom(fixture.market, 1, 100n);
     const before = (await getAccount(connection as any, fixture.ownerQuoteAccount)).amount;
     const closeTx = await closeQuoteDebtLeverage(fixture, leveragePosition, leverageCollateralVault);
     trackV2Instruction("closeLeverage", this.test?.title);
     const closed = cpiEvent(closeTx, "leveragePositionClosed");
-    expect((await getAccount(connection as any, fixture.ownerQuoteAccount)).amount - before).to.equal(1_000n);
-    expect(BigInt(closed.residual.toString())).to.equal(1_000n);
+    expect((await getAccount(connection as any, fixture.ownerQuoteAccount)).amount - before).to.equal(100n);
+    expect(closed.residual.toString()).to.equal("100");
     const parked = BigInt(closed.parked.toString());
     expect(parked > 0n).to.equal(true);
     // The account stays open holding only the parked payout, which the
@@ -11528,20 +11529,24 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     squeezeOutflowRoom(fixture.market, 1, 400n);
     svm.expireBlockhash();
     const partial = await withdrawParkedTx(fixture, leveragePosition);
-    await connection.sendTransaction(partial, [payer]);
+    await connection.sendTransactionMeasured(partial, [payer]);
     trackV2Instruction("withdrawParkedPayout", this.test?.title);
     const first = cpiEvent(partial, "parkedPayoutWithdrawn");
-    expect(BigInt(first.received.toString())).to.equal(400n);
-    expect(BigInt(first.remaining.toString())).to.equal(parked - 400n);
+    const received = BigInt(first.received.toString());
+    expect(received).to.equal(400n);
+    expect(BigInt(first.remaining.toString())).to.equal(parked - received);
     expect(first.closed).to.equal(false);
 
-    // With room for the rest, the withdrawal empties the position and closes it.
-    squeezeOutflowRoom(fixture.market, 1, parked);
+    // With the lane empty again, the withdrawal pays the rest, empties the
+    // position and closes it.
+    editOutflow(fixture.market, (outflow) => {
+      for (const meter of outflow.sides[1].meters) meter.level_nad = new BN(0);
+    });
     svm.expireBlockhash();
-    const last = await withdrawParkedTx(fixture, leveragePosition, parked - 400n);
+    const last = await withdrawParkedTx(fixture, leveragePosition, parked - received);
     await connection.sendTransaction(last, [payer]);
     const second = cpiEvent(last, "parkedPayoutWithdrawn");
-    expect(BigInt(second.received.toString())).to.equal(parked - 400n);
+    expect(BigInt(second.received.toString())).to.equal(parked - received);
     expect(second.closed).to.equal(true);
     expect(svm.getAccount(leveragePosition)).to.equal(null);
     expect(decodedMarket(fixture.market).quote_side.reserves.parked_payout_liability.toString()).to.equal("0");
