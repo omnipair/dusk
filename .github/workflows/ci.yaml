@@ -121,6 +121,21 @@ jobs:
             sleep "$((attempt * 5))"
           done
 
+      # Dependencies of the SBF programs, built once per lockfile. Workspace
+      # crates always rebuild: checkout gives their sources newer mtimes than
+      # any restored artifact, and dusk's build script re-reads the revision.
+      # The release workflow stays uncached so its verifiable build is clean.
+      - name: Cache SBF build
+        uses: actions/cache@v5
+        with:
+          path: |
+            target/sbf-solana-solana
+            target/release
+            tests/fixtures/devnet_oracle/target
+          key: sbf-build-${{ runner.os }}-${{ runner.arch }}-${{ env.SOLANA_VERSION }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            sbf-build-${{ runner.os }}-${{ runner.arch }}-${{ env.SOLANA_VERSION }}-
+
       - name: Cache Anchor CLI
         id: anchor-cache
         uses: actions/cache@v5
