@@ -539,13 +539,14 @@ impl Market {
     /// exit, but no depth. A settled spot swap returns part of it to the
     /// priced point, at the swap's endpoint, from the remainder of the asset
     /// its fee was paid in: at most half the swap's base fee, and never more
-    /// than the LPs' share of that fee. It reads no price and no clock.
+    /// than the part of the LPs' share kept as claimable fees (not
+    /// compounded). It reads no price and no clock.
     ///
     /// A step hands everyone else at most its own size in value, and the
     /// trade that funded it already paid twice that in fees, so no sequence
     /// of trades, held for any number of slots, earns more from the steps
-    /// than half the fees it paid, and LPs never give away more than the fee
-    /// they keep. A market that does not trade does not refill; a market with
+    /// than half the fees it paid, and LPs never give away more than the
+    /// claimable fee they keep. A market that does not trade does not refill; a market with
     /// no swap fee, or whose LPs keep none of it, keeps its remainder idle.
     /// Dynamic surcharges fund nothing: they are largest exactly when a trade
     /// moved furthest, so they would deploy the largest steps at the most
@@ -588,9 +589,16 @@ impl Market {
             let lp_fee = base_fee
                 .checked_sub(fee_bps_floor(base_fee, protocol_fee_bps)?)
                 .ok_or(ErrorCode::FeeMathOverflow)?;
+            // Only the LP fee kept at face funds a step. A compounded fee
+            // lands in the curve at the trade's endpoint, where a pusher who
+            // unwinds takes part of it back, so it cannot cover a step; the
+            // compounded share is rounded up to stay on the safe side.
+            let compounded = u64::try_from(mul_bps_ceil(u128::from(lp_fee), self.config.amm.compounding_fee_bps)?)
+                .map_err(|_| ErrorCode::FeeMathOverflow)?;
+            let kept_lp_fee = lp_fee.saturating_sub(compounded);
             let decimals = self.side(fee_asset).asset_decimals;
             let funded = (self.normalize_amount(u128::from(base_fee), decimals)? / 2)
-                .min(self.normalize_amount(u128::from(lp_fee), decimals)?);
+                .min(self.normalize_amount(u128::from(kept_lp_fee), decimals)?);
             let moved = i128::try_from(offset.unsigned_abs().min(funded)).map_err(|_| ErrorCode::MarketMathOverflow)?;
             if moved == 0 {
                 return Ok(None);
