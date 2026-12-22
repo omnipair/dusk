@@ -31,7 +31,13 @@ impl Market {
             Ok((Some(finalized), receipt))
         } else {
             let before = self.pricing_point_before_loss()?;
-            let receipt = settlement.apply(self, 0)?;
+            let receipt = self.settle_internal_liquidation(
+                settlement.position,
+                settlement.debt_asset,
+                0,
+                settlement.collateral_consumed,
+                settlement.caller_bounty,
+            )?;
             if receipt.liquidation.socialized_loss > 0 {
                 self.finalize_amm_socialized_loss_and_observe_risk(current_slot, before)?;
             } else {
