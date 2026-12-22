@@ -61,16 +61,13 @@ fn max_repay_to_restore_health_with_pricing(
 
 impl Liquidation {
     pub fn new(debt_asset: MarketAsset, repay_credit: u64, max_socialized_loss: u64, terms: LiquidationTerms) -> Self {
-        Self {
+        Self::new_with_pricing(
             debt_asset,
             repay_credit,
             max_socialized_loss,
             terms,
-            pricing: LiquidationPricing::PessimisticReserves,
-            collateral_fee: None,
-            auction_eligibility_fee: None,
-            exact_net_auction_pricing: false,
-        }
+            LiquidationPricing::PessimisticReserves,
+        )
     }
 }
 

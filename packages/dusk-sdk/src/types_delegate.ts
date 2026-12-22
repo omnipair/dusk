@@ -5,7 +5,7 @@
  * IDL can be found at `target/idl/leverage_delegate.json`.
  */
 export type LeverageDelegate = {
-  "address": "DeLegABhDLREbDpwwcsbkHvDS5MwqKPAw1CJKoooUXFQ",
+  "address": "DeLeg2Ls6rAdG8z3tgt8u8XKJh3La96zVFX2GFYaRsim",
   "metadata": {
     "name": "leverageDelegate",
     "version": "2.0.0",
@@ -874,42 +874,42 @@ export type LeverageDelegate = {
                 191,
                 215,
                 212,
-                33,
-                74,
-                68,
-                126,
-                168,
                 251,
-                64,
-                60,
-                251,
-                142,
-                177,
-                167,
-                146,
-                144,
-                83,
-                163,
-                155,
+                99,
+                56,
+                173,
+                153,
+                111,
+                148,
+                21,
+                75,
+                3,
+                218,
+                23,
+                103,
+                79,
+                180,
+                128,
+                81,
+                2,
+                39,
                 161,
-                57,
-                93,
-                175,
-                240,
-                188,
-                80,
-                198,
-                110,
-                6,
-                64,
-                2
+                28,
+                97,
+                171,
+                128,
+                186,
+                27,
+                5,
+                63,
+                183
               ]
             }
           }
         },
         {
           "name": "duskProgram",
-          "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
         },
         {
           "name": "token2022Program",
@@ -1238,42 +1238,42 @@ export type LeverageDelegate = {
                 191,
                 215,
                 212,
-                33,
-                74,
-                68,
-                126,
-                168,
                 251,
-                64,
-                60,
-                251,
-                142,
-                177,
-                167,
-                146,
-                144,
-                83,
-                163,
-                155,
+                99,
+                56,
+                173,
+                153,
+                111,
+                148,
+                21,
+                75,
+                3,
+                218,
+                23,
+                103,
+                79,
+                180,
+                128,
+                81,
+                2,
+                39,
                 161,
-                57,
-                93,
-                175,
-                240,
-                188,
-                80,
-                198,
-                110,
-                6,
-                64,
-                2
+                28,
+                97,
+                171,
+                128,
+                186,
+                27,
+                5,
+                63,
+                183
               ]
             }
           }
         },
         {
           "name": "duskProgram",
-          "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
         },
         {
           "name": "token2022Program",
@@ -1448,42 +1448,42 @@ export type LeverageDelegate = {
                 191,
                 215,
                 212,
-                33,
-                74,
-                68,
-                126,
-                168,
                 251,
-                64,
-                60,
-                251,
-                142,
-                177,
-                167,
-                146,
-                144,
-                83,
-                163,
-                155,
+                99,
+                56,
+                173,
+                153,
+                111,
+                148,
+                21,
+                75,
+                3,
+                218,
+                23,
+                103,
+                79,
+                180,
+                128,
+                81,
+                2,
+                39,
                 161,
-                57,
-                93,
-                175,
-                240,
-                188,
-                80,
-                198,
-                110,
-                6,
-                64,
-                2
+                28,
+                97,
+                171,
+                128,
+                186,
+                27,
+                5,
+                63,
+                183
               ]
             }
           }
         },
         {
           "name": "duskProgram",
-          "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
         },
         {
           "name": "protocolFee",
@@ -1669,42 +1669,42 @@ export type LeverageDelegate = {
                 191,
                 215,
                 212,
-                33,
-                74,
-                68,
-                126,
-                168,
                 251,
-                64,
-                60,
-                251,
-                142,
-                177,
-                167,
-                146,
-                144,
-                83,
-                163,
-                155,
+                99,
+                56,
+                173,
+                153,
+                111,
+                148,
+                21,
+                75,
+                3,
+                218,
+                23,
+                103,
+                79,
+                180,
+                128,
+                81,
+                2,
+                39,
                 161,
-                57,
-                93,
-                175,
-                240,
-                188,
-                80,
-                198,
-                110,
-                6,
-                64,
-                2
+                28,
+                97,
+                171,
+                128,
+                186,
+                27,
+                5,
+                63,
+                183
               ]
             }
           }
         },
         {
           "name": "duskProgram",
-          "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
         },
         {
           "name": "protocolFee",
@@ -1924,42 +1924,42 @@ export type LeverageDelegate = {
                 191,
                 215,
                 212,
-                33,
-                74,
-                68,
-                126,
-                168,
                 251,
-                64,
-                60,
-                251,
-                142,
-                177,
-                167,
-                146,
-                144,
-                83,
-                163,
-                155,
+                99,
+                56,
+                173,
+                153,
+                111,
+                148,
+                21,
+                75,
+                3,
+                218,
+                23,
+                103,
+                79,
+                180,
+                128,
+                81,
+                2,
+                39,
                 161,
-                57,
-                93,
-                175,
-                240,
-                188,
-                80,
-                198,
-                110,
-                6,
-                64,
-                2
+                28,
+                97,
+                171,
+                128,
+                186,
+                27,
+                5,
+                63,
+                183
               ]
             }
           }
         },
         {
           "name": "duskProgram",
-          "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
         },
         {
           "name": "protocolFee",
@@ -2201,35 +2201,35 @@ export type LeverageDelegate = {
                 191,
                 215,
                 212,
-                33,
-                74,
-                68,
-                126,
-                168,
                 251,
-                64,
-                60,
-                251,
-                142,
-                177,
-                167,
-                146,
-                144,
-                83,
-                163,
-                155,
+                99,
+                56,
+                173,
+                153,
+                111,
+                148,
+                21,
+                75,
+                3,
+                218,
+                23,
+                103,
+                79,
+                180,
+                128,
+                81,
+                2,
+                39,
                 161,
-                57,
-                93,
-                175,
-                240,
-                188,
-                80,
-                198,
-                110,
-                6,
-                64,
-                2
+                28,
+                97,
+                171,
+                128,
+                186,
+                27,
+                5,
+                63,
+                183
               ]
             }
           }
@@ -2312,42 +2312,42 @@ export type LeverageDelegate = {
                 191,
                 215,
                 212,
-                33,
-                74,
-                68,
-                126,
-                168,
                 251,
-                64,
-                60,
-                251,
-                142,
-                177,
-                167,
-                146,
-                144,
-                83,
-                163,
-                155,
+                99,
+                56,
+                173,
+                153,
+                111,
+                148,
+                21,
+                75,
+                3,
+                218,
+                23,
+                103,
+                79,
+                180,
+                128,
+                81,
+                2,
+                39,
                 161,
-                57,
-                93,
-                175,
-                240,
-                188,
-                80,
-                198,
-                110,
-                6,
-                64,
-                2
+                28,
+                97,
+                171,
+                128,
+                186,
+                27,
+                5,
+                63,
+                183
               ]
             }
           }
         },
         {
           "name": "duskProgram",
-          "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
         },
         {
           "name": "tokenProgram",
@@ -2681,6 +2681,16 @@ export type LeverageDelegate = {
       "code": 6009,
       "name": "unclaimedYield",
       "msg": "Harvest the order's swap fees before closing it"
+    },
+    {
+      "code": 6010,
+      "name": "protocolFeeEscrowInsufficient",
+      "msg": "The order's protocol fee deposit does not cover the entry fee"
+    },
+    {
+      "code": 6011,
+      "name": "ownerSignatureRequired",
+      "msg": "Yield in a transfer-fee asset is settled only with the order owner's signature"
     }
   ],
   "types": [
@@ -2869,16 +2879,32 @@ export type LeverageDelegate = {
             "type": "i128"
           },
           {
-            "name": "centerPriceNad",
-            "type": "u64"
+            "name": "centerPriceE18",
+            "type": "u128"
           },
           {
-            "name": "priceEmaNad",
-            "type": "u64"
+            "name": "priceEmaE18",
+            "type": "u128"
           },
           {
-            "name": "lastTradePriceNad",
-            "type": "u64"
+            "name": "priceEmaRemainderNad",
+            "docs": [
+              "Signed remainder of `price_ema_e18`, which is the nearest whole unit,",
+              "in billionths of a unit within [-NAD/2, NAD/2): the EMA is",
+              "`price_ema_e18 + price_ema_remainder_nad / NAD`."
+            ],
+            "type": "i32"
+          },
+          {
+            "name": "lastTradePriceE18",
+            "docs": [
+              "Price printed by the last executed trade: the input to the AMM price EMA.",
+              "It is historical by design; controller commits, ramp steps, loss rebases",
+              "and bucket releases change the curve without a trade and leave it as is.",
+              "Readers that need the current executable mark use the curve spot",
+              "(`PreviewSide::spot_price_e18`), not this field."
+            ],
+            "type": "u128"
           },
           {
             "name": "lastObservationSlot",
@@ -2889,12 +2915,12 @@ export type LeverageDelegate = {
             "type": "u64"
           },
           {
-            "name": "launchReferencePriceNad",
+            "name": "launchReferencePriceE18",
             "docs": [
               "Immutable launch price reference bound by the first fully-backed",
               "liquidity seed. Zero is allowed only before that seed."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "launchFeeProgressOffset",
@@ -2926,6 +2952,13 @@ export type LeverageDelegate = {
               "This is a principal-budget target, never a cap on trader fees."
             ],
             "type": "u128"
+          },
+          {
+            "name": "bucketPriceAnchor",
+            "docs": [
+              "A retained-reserve movement awaits an integrated curve rebuild."
+            ],
+            "type": "bool"
           },
           {
             "name": "retentionStopNad",
@@ -3053,12 +3086,43 @@ export type LeverageDelegate = {
             "type": "u64"
           },
           {
+            "name": "globalHealthBaseValueForQuoteDebtNad",
+            "docs": [
+              "Debt-token value, in debt nad at the symmetric EMA price when",
+              "it was recorded, of the contribution beside it. Global health counts",
+              "a side's contributions at no more than their value at today's price,",
+              "so a contribution capped at a lower price cannot grow past its cap",
+              "when the collateral appreciates."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "globalHealthQuoteValueForBaseDebtNad",
+            "type": "u128"
+          },
+          {
             "name": "baseLiquidationCfBps",
             "type": "u16"
           },
           {
             "name": "quoteLiquidationCfBps",
             "type": "u16"
+          },
+          {
+            "name": "liquidationCrowdingNad",
+            "docs": [
+              "Crowding each stored liquidation CF was issued at, per debt asset",
+              "(`MarketAsset::code`): other borrowers' effective debt per unit of the",
+              "pessimistic curve's debt reserve, in nad. A withdrawal re-issues the CF",
+              "for the collateral that remains at no more crowding than this, so later",
+              "debt or LP exits cannot freeze the position's collateral."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
           },
           {
             "name": "baseReferralPartner",
@@ -3099,6 +3163,40 @@ export type LeverageDelegate = {
             "type": "u64"
           },
           {
+            "name": "principalBasis",
+            "docs": [
+              "Principal and share basis immediately after the last borrow, per asset."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          },
+          {
+            "name": "shareBasis",
+            "type": {
+              "array": [
+                "u128",
+                2
+              ]
+            }
+          },
+          {
+            "name": "referralDebtBasis",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "referralDebtBasis"
+                  }
+                },
+                2
+              ]
+            }
+          },
+          {
             "name": "activeLiquidationSession",
             "type": "pubkey"
           },
@@ -3109,14 +3207,6 @@ export type LeverageDelegate = {
           {
             "name": "auctionStartTime",
             "type": "i64"
-          },
-          {
-            "name": "auctionStartPriceNad",
-            "type": "u64"
-          },
-          {
-            "name": "auctionFloorPriceNad",
-            "type": "u64"
           },
           {
             "name": "bump",
@@ -3164,9 +3254,11 @@ export type LeverageDelegate = {
             "type": "u64"
           },
           {
-            "name": "reserved",
+            "name": "payoutRoom",
             "docs": [
-              "Reserved to preserve the position account layout."
+              "Payout lane room the close pays within, in debt-asset atoms, set",
+              "before the delegate callback so Dusk and the delegate split the",
+              "residual the same way. The rest is parked for the owner."
             ],
             "type": "u64"
           }
@@ -3203,19 +3295,25 @@ export type LeverageDelegate = {
             "type": "u128"
           },
           {
-            "name": "coreLowerSqrtPriceNad",
+            "name": "coreLowerSqrtPriceE18",
+            "docs": [
+              "Band bounds on the curve's square-root price coordinate,",
+              "`sqrt(price) * 1e18` floored, the price in quote per base at the",
+              "market amount scale: the core's lower and upper bound, then the",
+              "shoulder's."
+            ],
             "type": "u128"
           },
           {
-            "name": "coreUpperSqrtPriceNad",
+            "name": "coreUpperSqrtPriceE18",
             "type": "u128"
           },
           {
-            "name": "outerLowerSqrtPriceNad",
+            "name": "outerLowerSqrtPriceE18",
             "type": "u128"
           },
           {
-            "name": "outerUpperSqrtPriceNad",
+            "name": "outerUpperSqrtPriceE18",
             "type": "u128"
           }
         ]
@@ -3373,11 +3471,11 @@ export type LeverageDelegate = {
             "type": "u64"
           },
           {
-            "name": "limitPriceNad",
+            "name": "limitPriceE18",
             "docs": [
-              "Conservative all-in Quote-per-Base execution limit."
+              "Conservative all-in Quote-per-Base execution limit, at Dusk's `PRICE_SCALE`."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "minCollateralOut",
@@ -3392,6 +3490,14 @@ export type LeverageDelegate = {
             "type": {
               "option": "pubkey"
             }
+          },
+          {
+            "name": "minOwnerRefundOut",
+            "docs": [
+              "Owner-signed minimum net refund on execution. A permissionless",
+              "executor can only raise it, never lower it."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -3410,11 +3516,11 @@ export type LeverageDelegate = {
             "type": "u8"
           },
           {
-            "name": "triggerPriceNad",
+            "name": "triggerPriceE18",
             "docs": [
-              "Symmetric EMA threshold in whole debt tokens per collateral token, scaled by NAD."
+              "Symmetric EMA threshold in whole debt tokens per collateral token, at Dusk's `PRICE_SCALE`."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "closeBps",
@@ -3586,6 +3692,17 @@ export type LeverageDelegate = {
             "type": "u64"
           },
           {
+            "name": "globalHealthBaseValueForQuoteDebtNad",
+            "docs": [
+              "Sum of the positions' contribution values, in debt nad."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "globalHealthQuoteValueForBaseDebtNad",
+            "type": "u128"
+          },
+          {
             "name": "baseLastAccrualSlot",
             "type": "u64"
           },
@@ -3642,6 +3759,28 @@ export type LeverageDelegate = {
           {
             "name": "leverageQuoteCollateral",
             "type": "u64"
+          },
+          {
+            "name": "slotBasePrincipal",
+            "docs": [
+              "Each side's outstanding principal (fixed plus isolated) at the slot's",
+              "first interest accrual, plus principal borrowed since. Its excess over",
+              "current principal is the principal repaid within the slot, which the",
+              "leverage reference takes off cash, so cash a transaction raises by",
+              "repaying debt cannot raise the reference a position stores."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "slotQuotePrincipal",
+            "type": "u64"
+          },
+          {
+            "name": "slotPrincipalSlot",
+            "docs": [
+              "Slot the slot principal was recorded at; 0 before the first accrual."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -3659,8 +3798,8 @@ export type LeverageDelegate = {
             "type": "u8"
           },
           {
-            "name": "centerPriceNad",
-            "type": "u64"
+            "name": "centerPriceE18",
+            "type": "u128"
           },
           {
             "name": "requiredNad",
@@ -3793,9 +3932,29 @@ export type LeverageDelegate = {
           {
             "name": "interestProtocolFeeLiability",
             "docs": [
-              "Booked protocol interest revenue. Its atoms sit in the reserve vault",
-              "outside `cash_reserve`."
+              "Booked protocol interest and liquidation-fee revenue, both sold through",
+              "the interest auction lanes. Its atoms sit in the reserve vault outside",
+              "`cash_reserve`."
             ],
+            "type": "u64"
+          },
+          {
+            "name": "interestBuybackRemainderBps",
+            "type": "u16"
+          },
+          {
+            "name": "swapBuybackRemainderBps",
+            "type": "u16"
+          },
+          {
+            "name": "hlpInterestFractionQ64",
+            "docs": [
+              "Public senior interest first splits between vault-held and ordinary shares, then between vaults."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "baseHlpInterestFractionQ64",
             "type": "u64"
           },
           {
@@ -3887,14 +4046,6 @@ export type LeverageDelegate = {
             "type": "u16"
           },
           {
-            "name": "revenueDistribution",
-            "type": {
-              "defined": {
-                "name": "revenueDistribution"
-              }
-            }
-          },
-          {
             "name": "protocolAuctionSplit",
             "type": {
               "defined": {
@@ -3925,6 +4076,46 @@ export type LeverageDelegate = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "guardians",
+            "docs": [
+              "Emergency keys: each may switch reduce-only and withdrawal pauses on,",
+              "never off. Members first, unused slots the default key. The futarchy",
+              "authority sets the whole list and switches guards off."
+            ],
+            "type": {
+              "defined": {
+                "name": "guardians"
+              }
+            }
+          },
+          {
+            "name": "outflowCapBps",
+            "docs": [
+              "Share of a meter's floor that may leave a market per 24 hours."
+            ],
+            "type": "u16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "guardians",
+      "docs": [
+        "Guardian slots, members first and unused slots the default key."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "keys",
+            "type": {
+              "array": [
+                "pubkey",
+                5
+              ]
+            }
           }
         ]
       }
@@ -4030,8 +4221,8 @@ export type LeverageDelegate = {
           {
             "name": "debtShares",
             "docs": [
-              "Funding debt used by the hLP vault. It accrues interest and counts",
-              "toward utilization, but is not same-side cash-backed reserve debt."
+              "Indexed hLP funding debt counts toward junior coverage. Only public",
+              "loans and isolated leverage enter cash utilization."
             ],
             "type": "u128"
           },
@@ -4044,6 +4235,17 @@ export type LeverageDelegate = {
           },
           {
             "name": "hlpSupply",
+            "docs": [
+              "Reconciled Token-2022 receipt supply."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "forfeitedHlpSupply",
+            "docs": [
+              "Principal units forfeited by direct burns. These units retain their",
+              "backing until the cohort closes. Only live receipts earn holder yield."
+            ],
             "type": "u64"
           },
           {
@@ -4133,9 +4335,9 @@ export type LeverageDelegate = {
             "type": "u128"
           },
           {
-            "name": "cachedSettlementPriceNad",
+            "name": "cachedSettlementPriceE18",
             "docs": [
-              "Base quoted in quote NAD units for either target asset; zero means unset."
+              "Base price in quote at `PRICE_SCALE`, for either target asset; zero means unset."
             ],
             "type": "u128"
           },
@@ -4164,6 +4366,41 @@ export type LeverageDelegate = {
           {
             "name": "heldQuoteInterest",
             "type": "u64"
+          },
+          {
+            "name": "writeOffRecoveryExempt",
+            "docs": [
+              "Funding gap, in borrowed atoms, opened by an external write-off that",
+              "did not rebuild this vault. It earns no swap recovery bonus; the next",
+              "swap that rebuilds the vault clears it."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "terminalSettled",
+            "docs": [
+              "Set only by a terminal settlement (native close or full flash). A vault",
+              "a swap merely rounded to zero shares is not settled, so its cohort",
+              "cannot be rotated away while its receipts are outstanding."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "feeSlot",
+            "docs": [
+              "Slot of the vault's last yield checkpoint. Swap fees the vault earns",
+              "in a slot wait in `unallocated_*_swap_fee_amount` until its first",
+              "checkpoint in a later slot."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "feeSlotSupply",
+            "docs": [
+              "Lowest receipt supply the vault's checkpoints saw in `fee_slot`. In",
+              "that slot its srLP earns swap fees only for this many receipts."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -4182,6 +4419,17 @@ export type LeverageDelegate = {
       "type": {
         "kind": "struct",
         "fields": [
+          {
+            "name": "protocolBorrowIndexQ64",
+            "docs": [
+              "Cumulative protocol interest per concurrently outstanding debt share."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "protocolIndexFractionQ64",
+            "type": "u64"
+          },
           {
             "name": "publicRecognized",
             "docs": [
@@ -4310,6 +4558,13 @@ export type LeverageDelegate = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "grantGeneration",
+            "docs": [
+              "Position grant generation at owner authorization."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -4388,8 +4643,8 @@ export type LeverageDelegate = {
             "type": "u64"
           },
           {
-            "name": "limitPriceNad",
-            "type": "u64"
+            "name": "limitPriceE18",
+            "type": "u128"
           },
           {
             "name": "minCollateralOut",
@@ -4408,6 +4663,13 @@ export type LeverageDelegate = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "minOwnerRefundOut",
+            "docs": [
+              "Owner-signed minimum net refund enforced on permissionless execution."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -4424,8 +4686,10 @@ export type LeverageDelegate = {
           {
             "name": "minOwnerRefundOut",
             "docs": [
-              "Minimum amount actually credited to the owner on cancel or execution.",
-              "Zero keeps cancellation available when transfer fees consume escrow."
+              "Minimum amount actually credited to the owner. On cancel this is the",
+              "owner's bound; zero keeps cancellation available when transfer fees",
+              "consume escrow. On execution it can only tighten the minimum stored",
+              "at creation."
             ],
             "type": "u64"
           }
@@ -4443,6 +4707,14 @@ export type LeverageDelegate = {
         "fields": [
           {
             "name": "referenceCollateral",
+            "docs": [
+              "Collateral depth the maintenance tiers are sized against. Lifecycle:",
+              "set from the current reference depth at opening, and again when a fully",
+              "repaid position borrows again; every later size increase lowers it to",
+              "min(stored, current depth), so growth can only move the position into",
+              "higher-rate tiers; decreases, margin changes and price moves never",
+              "change it, so shrinking cannot buy back a larger reference."
+            ],
             "type": "u64"
           },
           {
@@ -4508,11 +4780,11 @@ export type LeverageDelegate = {
             "type": "u8"
           },
           {
-            "name": "triggerPriceNad",
+            "name": "triggerPriceE18",
             "docs": [
-              "Symmetric EMA threshold in whole debt tokens per collateral token, scaled by NAD."
+              "Symmetric EMA threshold in whole debt tokens per collateral token, at Dusk's `PRICE_SCALE`."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "closeBps",
@@ -4596,6 +4868,13 @@ export type LeverageDelegate = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "grantGeneration",
+            "docs": [
+              "Position grant generation signed by the owner."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -4642,6 +4921,16 @@ export type LeverageDelegate = {
             "type": "u64"
           },
           {
+            "name": "parkedPayout",
+            "docs": [
+              "Debt-asset atoms a close or decrease realized for the owner that the",
+              "outflow breaker could not pay at once. The owner withdraws them with",
+              "`withdraw_parked_payout`; the account stays open until they are paid.",
+              "Not collateral: never counted in health and never seized."
+            ],
+            "type": "u64"
+          },
+          {
             "name": "marginTerms",
             "type": {
               "defined": {
@@ -4653,14 +4942,17 @@ export type LeverageDelegate = {
             "name": "marginAmount",
             "docs": [
               "Entry equity valued in debt-token atoms, for the collateral still held.",
-              "A partial close releases the sold share in proportion to collateral."
+              "Every collateral debit (decrease, partial close or partial liquidation)",
+              "releases the debited share in proportion to collateral; an increase",
+              "adds its committed margin."
             ],
             "type": "u64"
           },
           {
             "name": "openNotional",
             "docs": [
-              "Entry notional for the collateral still held, released like `margin_amount`."
+              "Entry notional for the collateral still held, maintained like",
+              "`margin_amount`; an increase adds its borrowed amount plus margin."
             ],
             "type": "u64"
           },
@@ -4693,6 +4985,21 @@ export type LeverageDelegate = {
             "type": "u64"
           },
           {
+            "name": "grantGeneration",
+            "docs": [
+              "Owner grant counter for this position incarnation."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "referralDebtBasis",
+            "type": {
+              "defined": {
+                "name": "referralDebtBasis"
+              }
+            }
+          },
+          {
             "name": "activeLiquidationSession",
             "type": "pubkey"
           },
@@ -4707,6 +5014,17 @@ export type LeverageDelegate = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "marginRemainderQ64",
+            "docs": [
+              "Fractional opening basis retained across proportional collateral debits."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "notionalRemainderQ64",
+            "type": "u64"
           }
         ]
       }
@@ -4718,9 +5036,9 @@ export type LeverageDelegate = {
         "Internal curve quantities, risk depths, hLP NAV/exposure, and normalized",
         "debt/collateral values use `max(MIN_AMOUNT_DECIMALS, base_side.asset_decimals,",
         "quote_side.asset_decimals)` decimal places, twelve or more, including",
-        "quantity fields with the historical `_nad` suffix. Prices, rates, and",
-        "per-share ratios always retain nine-decimal NAD scaling. The quantity scale",
-        "is immutable per market."
+        "quantity fields with the historical `_nad` suffix. Prices (`*_e18`) are",
+        "`u128` at `PRICE_SCALE`; rates and per-share ratios retain nine-decimal",
+        "NAD scaling. The quantity scale is immutable per market."
       ],
       "type": {
         "kind": "struct",
@@ -4885,11 +5203,11 @@ export type LeverageDelegate = {
             }
           },
           {
-            "name": "lastMarginalObservationNad",
+            "name": "lastMarginalObservationE18",
             "docs": [
               "Latest trader-visible marginal price committed by a curve mutation."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "curveRevision",
@@ -4916,6 +5234,18 @@ export type LeverageDelegate = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "outflow",
+            "docs": [
+              "Outflow circuit breaker (see `state/outflow.rs`). Last, so every",
+              "earlier field keeps its offset."
+            ],
+            "type": {
+              "defined": {
+                "name": "outflowState"
+              }
+            }
           }
         ]
       }
@@ -4963,10 +5293,6 @@ export type LeverageDelegate = {
           },
           {
             "name": "globalHealthContributionCapBps",
-            "type": "u16"
-          },
-          {
-            "name": "borrowMarketHealthFloorBps",
             "type": "u16"
           },
           {
@@ -5083,7 +5409,8 @@ export type LeverageDelegate = {
           {
             "name": "nextNonce",
             "docs": [
-              "Monotone across authority transfers; a closed proposal PDA cannot be reused."
+              "The owner's announcement nonce. Monotone across authority transfers; a",
+              "closed proposal PDA cannot be reused."
             ],
             "type": "u64"
           },
@@ -5105,6 +5432,15 @@ export type LeverageDelegate = {
           {
             "name": "interestShareBps",
             "type": "u16"
+          },
+          {
+            "name": "nextManagerNonce",
+            "docs": [
+              "The manager's announcement counter; its nonces are",
+              "`MANAGER_NONCE_FLAG | next_manager_nonce`. Also monotone across",
+              "authority and manager changes."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -5115,12 +5451,12 @@ export type LeverageDelegate = {
         "kind": "struct",
         "fields": [
           {
-            "name": "priceNad",
-            "type": "u64"
+            "name": "priceE18",
+            "type": "u128"
           },
           {
-            "name": "confidenceNad",
-            "type": "u64"
+            "name": "confidenceE18",
+            "type": "u128"
           },
           {
             "name": "publishTime",
@@ -5354,6 +5690,135 @@ export type LeverageDelegate = {
           {
             "name": "credited",
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "outflowMeter",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "levelNad",
+            "docs": [
+              "Used capacity in billionths of a raw token atom: raised by every metered",
+              "outflow, lowered only by the linear refill, never by an inflow."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "floorNad",
+            "docs": [
+              "Pessimistic balance of the vaults this meter watches, in billionths of",
+              "a raw token atom."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "floorInitSlot",
+            "docs": [
+              "One plus the slot at which the floor was first set; zero while unset."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "outflowSide",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "meters",
+            "docs": [
+              "`[cash, custody]`."
+            ],
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "outflowMeter"
+                  }
+                },
+                2
+              ]
+            }
+          },
+          {
+            "name": "observed",
+            "docs": [
+              "Balances of `[reserve, collateral, leverage]` vaults at the end of the",
+              "last metered instruction that included each."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                3
+              ]
+            }
+          },
+          {
+            "name": "leverageVault",
+            "docs": [
+              "Canonical leverage collateral vault, `[\"leverage_collateral\", market,",
+              "mint]`, fixed at market creation. The other two keys live in",
+              "`MarketSide`."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "operatorCap",
+            "docs": [
+              "Operator's absolute daily cap in raw atoms; zero means none. The",
+              "effective cap of each meter is the smaller of this and the share cap."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "outflowState",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "withdrawalsPaused",
+            "docs": [
+              "Guardian or futarchy pause: every metered outflow that adds risk or",
+              "removes assets reverts, and so does every hLP rescue; liquidations and",
+              "swaps keep running."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "capBps",
+            "docs": [
+              "Mirror of `FutarchyAuthority::outflow_cap_bps`."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "lastSlot",
+            "type": "u64"
+          },
+          {
+            "name": "sides",
+            "docs": [
+              "`[base, quote]`."
+            ],
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "outflowSide"
+                  }
+                },
+                2
+              ]
+            }
           }
         ]
       }
@@ -5594,6 +6059,14 @@ export type LeverageDelegate = {
               "Fractional streamed atoms, with a denominator of nominal slots per day."
             ],
             "type": "u64"
+          },
+          {
+            "name": "stakingRemainderBps",
+            "docs": [
+              "Fractional staking-vault share of past payments, in basis points of one",
+              "accepted-token atom, paid with the next settlement."
+            ],
+            "type": "u16"
           }
         ]
       }
@@ -5625,6 +6098,53 @@ export type LeverageDelegate = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "pendingCommission",
+            "type": {
+              "defined": {
+                "name": "referralCommissionCarry"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "referralCommissionCarry",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "wholeAtoms",
+            "type": "u128"
+          },
+          {
+            "name": "fractionalUnits",
+            "docs": [
+              "Sub-atom numerator with denominator 10,000 times 2^64."
+            ],
+            "type": "u128"
+          }
+        ]
+      }
+    },
+    {
+      "name": "referralDebtBasis",
+      "docs": [
+        "The accrued protocol component of one position's debt shares. The extra",
+        "numerator units preserve earlier accrual exactly when new shares dilute it."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "indexQ64",
+            "type": "u128"
+          },
+          {
+            "name": "extra",
+            "type": "u128"
           }
         ]
       }
@@ -5667,6 +6187,16 @@ export type LeverageDelegate = {
         "fields": [
           {
             "name": "srlpSupply",
+            "type": "u64"
+          },
+          {
+            "name": "forfeitedSrlpSupply",
+            "docs": [
+              "srLP units burned directly through Token-2022 instead of through",
+              "`remove_liquidity`. Their principal is forfeited and stays in",
+              "`srlp_supply`, like `MIN_LIQUIDITY`, but they are excluded from the",
+              "swap-fee and interest denominators so no new yield accrues to them."
+            ],
             "type": "u64"
           }
         ]
@@ -5723,26 +6253,16 @@ export type LeverageDelegate = {
               "executable cash/live reserves, srLP NAV, and every withdrawal claim."
             ],
             "type": "u64"
-          }
-        ]
-      }
-    },
-    {
-      "name": "revenueDistribution",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "futarchyTreasuryBps",
-            "type": "u16"
           },
           {
-            "name": "buybacksVaultBps",
-            "type": "u16"
-          },
-          {
-            "name": "teamTreasuryBps",
-            "type": "u16"
+            "name": "parkedPayoutLiability",
+            "docs": [
+              "Reserve-vault atoms owed to leverage positions from closes and",
+              "decreases the outflow breaker could not pay at once: the sum of their",
+              "`parked_payout`. Custody-backed, outside cash and live reserves, and",
+              "paid out only by `withdraw_parked_payout`."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -5750,22 +6270,32 @@ export type LeverageDelegate = {
     {
       "name": "revenueRecipients",
       "docs": [
-        "Revenue recipient wallet addresses. Recipient token accounts are derived or",
-        "validated against these owners when protocol fees are claimed."
+        "Protocol revenue wallets, as in v1. Each auction lane pays its wallet as",
+        "the lane treasury. Recipient token accounts are validated",
+        "against these owners."
       ],
       "type": {
         "kind": "struct",
         "fields": [
           {
             "name": "futarchyTreasury",
+            "docs": [
+              "Treasury of the fee auction lane; also receives delegated leverage-close fees."
+            ],
             "type": "pubkey"
           },
           {
             "name": "buybacksVault",
+            "docs": [
+              "Treasury of the buyback auction lane."
+            ],
             "type": "pubkey"
           },
           {
             "name": "teamTreasury",
+            "docs": [
+              "Receives the market creation fee."
+            ],
             "type": "pubkey"
           }
         ]
@@ -5797,28 +6327,48 @@ export type LeverageDelegate = {
         "kind": "struct",
         "fields": [
           {
-            "name": "basePriceEmaNad",
-            "type": "u64"
+            "name": "basePriceEmaE18",
+            "type": "u128"
           },
           {
-            "name": "quotePriceEmaNad",
-            "type": "u64"
+            "name": "quotePriceEmaE18",
+            "type": "u128"
           },
           {
-            "name": "directionalBasePriceEmaNad",
-            "type": "u64"
+            "name": "directionalBasePriceEmaE18",
+            "type": "u128"
           },
           {
-            "name": "directionalQuotePriceEmaNad",
-            "type": "u64"
+            "name": "directionalQuotePriceEmaE18",
+            "type": "u128"
           },
           {
-            "name": "cachedSpotBasePriceNad",
-            "type": "u64"
+            "name": "basePriceEmaRemainderNad",
+            "docs": [
+              "Signed remainders of the four price EMAs above, each the nearest whole",
+              "unit, in billionths of a unit within [-NAD/2, NAD/2)."
+            ],
+            "type": "i32"
           },
           {
-            "name": "cachedSpotQuotePriceNad",
-            "type": "u64"
+            "name": "quotePriceEmaRemainderNad",
+            "type": "i32"
+          },
+          {
+            "name": "directionalBasePriceEmaRemainderNad",
+            "type": "i32"
+          },
+          {
+            "name": "directionalQuotePriceEmaRemainderNad",
+            "type": "i32"
+          },
+          {
+            "name": "cachedSpotBasePriceE18",
+            "type": "u128"
+          },
+          {
+            "name": "cachedSpotQuotePriceE18",
+            "type": "u128"
           },
           {
             "name": "observedCurveDepthNad",
@@ -5831,6 +6381,16 @@ export type LeverageDelegate = {
             "name": "curveDepthEmaNad",
             "docs": [
               "EMA of total active curve depth in market amount units (see Market)."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "admissionCurveDepthNad",
+            "docs": [
+              "One-way depth for admitting new debt: it falls at once to the lowest",
+              "observed depth and recovers with the longer of the depth EMA's half-life",
+              "and six hours, so depth added and removed around a borrow cannot",
+              "underwrite it. Zero before the first observation."
             ],
             "type": "u128"
           },
@@ -5918,6 +6478,49 @@ export type LeverageDelegate = {
           {
             "name": "generation",
             "type": "u64"
+          },
+          {
+            "name": "overburnedLossValue",
+            "docs": [
+              "Value, in the shared market numeraire, by which earlier rounded-up",
+              "loss burns exceeded the losses they covered. It offsets later losses",
+              "so partitioning one loss into many events cannot over-burn junior."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "juniorCompoundCarryQ64",
+            "docs": [
+              "Fraction of one reserve share (Q64) that compounded swap fees owe",
+              "junior beyond `junior_reserve_shares`. Compounding floors junior's",
+              "whole shares and settles the carry once it crosses a share, so how a",
+              "fee stream is split across swaps cannot move senior principal."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "restrictedSlots",
+            "docs": [
+              "Slots, summed over closed intervals, during which a pending hLP loss",
+              "restricted queued junior exits. Junior exit conversion is",
+              "blocked then, and a ticket's exercise window does not run."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "restrictedSince",
+            "docs": [
+              "One plus the slot at which the current restriction began; zero when",
+              "no restriction is active."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "openingReceiptPadding",
+            "docs": [
+              "Unfunded portion of the opening 1,000 receipts, used to normalize the archive threshold."
+            ],
+            "type": "u16"
           }
         ]
       }
@@ -5969,7 +6572,7 @@ export type LeverageDelegate = {
           },
           {
             "name": "seedInterestAmount",
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "seedSwapCheckpoint",
@@ -6048,11 +6651,11 @@ export type LeverageDelegate = {
             "type": "u8"
           },
           {
-            "name": "triggerPriceNad",
+            "name": "triggerPriceE18",
             "docs": [
-              "Symmetric EMA threshold in whole debt tokens per collateral token, scaled by NAD."
+              "Symmetric EMA threshold in whole debt tokens per collateral token, at Dusk's `PRICE_SCALE`."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "closeBps",
@@ -6111,11 +6714,19 @@ export type LeverageDelegate = {
           },
           {
             "name": "accruedSwapFeeAmount",
+            "docs": [
+              "Bounded by the market's u64 swap-fee liability."
+            ],
             "type": "u64"
           },
           {
             "name": "accruedInterestAmount",
-            "type": "u64"
+            "docs": [
+              "Credited interest is tracked in u128 market-wide, so a holder that",
+              "stays uncheckpointed can accrue more than u64::MAX atoms. Harvest pays",
+              "it in u64-sized slices."
+            ],
+            "type": "u128"
           },
           {
             "name": "swapFeeRemainderQ64",

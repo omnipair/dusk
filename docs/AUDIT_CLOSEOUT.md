@@ -45,10 +45,10 @@ Later decisions supersede earlier proposals in the conversation.
 | Predictable entry terms | Stored bands/requirements do not passively change with unrelated activity; new risk rechecks them. Price, interest and the position's own size still affect health. |
 | Position actions | Debt-asset opening/add-to funding; increase size, decrease size, repay debt as increase margin, proportional remove-from-position; lower leverage/1x; no standalone margin withdrawal. SDK sizing, builders and previews exist. UI zaps remain separate work. |
 | Borrowing/leverage liquidation | Symmetric linear EMA eligibility; atomic begin/payment/settle; owner account safety; position locks and fresh shared accounting. Arbitrary external route or buyer funds; internal Dusk payment adapter. [Contract](FLASH_LIQUIDATION_CONTRACT.md). |
-| Partial/full permission | Useful partials; MM+2 recovery cap; affordable 0.5%-to-ramp-ceiling discount; no minimum remaining debt or launch-time dust setting. Emergency at 70% MM; full at EMA insolvency or certified absence of a smaller internal settlement reaching recovery. Failed proof/search is not permission. |
-| Incentives | Ordinary ceiling 0.5%→5% over 2 minutes; health can accelerate it. Emergency 0.3%→1%; bounded even when insolvent. No mandatory time unlock or fixed insurance cleanup bonus. |
+| Partial/full permission | Superseded 2026-12-08 by the [close factor](LIQUIDATION_CLOSE_FACTOR.md): partials take at most half at the ramp discount and must improve health; full close at EMA insolvency or when the half cannot improve health. No minimum remaining debt or launch-time dust setting. Emergency settlement writes off EMA-insolvent positions only, whole (Nemesis R2-LEV-01, 2026-12-09). |
+| Incentives | Ordinary ceiling 0.5%→5% over 2 minutes; health can accelerate it. Emergency write-off reward 1% (it opens only at insolvency). No mandatory time unlock or fixed insurance cleanup bonus. |
 | Fees/insurance/losses | 1% solvent charge on net debt repaid: 0.2% protocol and 0.8% insurance/LP, with target taper. Principal-first recovery; 75% principal-loss coverage bounded by a 50%-per-nominal-day fund budget; unpaid interest canceled; uncovered principal socialized. hLP target allowance retained. |
-| Internal emergency settlement | EMA price and smoothed depth with configured concentration/full fees; real collateral and hLP accounting; cash-funded payouts. Depth withdrawal alone does not change healthy EMA eligibility. [Current economic evidence](calibration/EMA_SETTLEMENT_CLOSEOUT.md). |
+| Internal emergency settlement | EMA price and the depth EMA capped at live depth (Nemesis LEND-01, 2026-12-09) with configured concentration/full fees; real collateral and hLP accounting; cash-funded payouts. Depth withdrawal alone does not change healthy EMA eligibility. [Current economic evidence](calibration/EMA_SETTLEMENT_CLOSEOUT.md). |
 | LP governance delegation | Reusable market balance, one delegate, creation/support rights, partial support withdrawal before queue for direct/delegated support, owner principal/yield control and revocation. Queued support remains locked. Governance Nemesis review and CI correction completed. |
 | Original admission/identity remedies | Freeze authorities and external asset hooks rejected; mutable fees supported; owner-scoped multiple position IDs; canonical atomic LP metadata with ALT launch helpers; owner-owned delegated residuals. [Ledger](audit/V12_FINDINGS.md). |
 | SDK / ABI / events | Margin, action, governance, flash/emergency, hLP recovery, interest-funding and transfer-fee helpers; regenerated IDLs/types; accounting events documented. Any further interface change requires fresh builds and generated SDK interfaces. |
@@ -90,6 +90,502 @@ The surviving economic concern is documented under #287652, closed after the
 map, rejected hypotheses and convergence result. Local logs remain in
 `.audit/findings/pr45-closeout-20261016/`.
 
+## Nemesis round 2 on #120 (2026-12-09)
+
+A second blind Nemesis audit of the consolidated branch at `56e9db6e` found no
+Critical or High finding. Resolved:
+
+| ID | Severity | Resolution |
+| --- | --- | --- |
+| R2-LEND-01 | Medium | Health contributions record their value at the symmetric EMA, so a third-party write at a same-slot pushed price cannot depress a record. |
+| R2-LEND-02 | Low | The read-time contribution cap uses the same symmetric EMA, so a same-slot push cannot raise the counted collateral new borrowers' terms are priced on. (The withdrawal floor and the borrow floor it also protected were removed; N5-LEND-01 and 2026-12-11.) |
+| R2-LEND-03 | Low | Capacity previews in a wiped market quote no new credit and no withdrawal for a position that owes either asset, as execution enforces. |
+| R2-LEND-04 | Low | The hLP deposit-capacity preview reports `NoFundingCapacity` while market health is under the floor. Superseded: the market health floor was removed (2026-12-11). |
+| R2-LEND-05 | Info | Documented: preview and event health amounts exclude the transfer-fee haircut admission applies. |
+| R2-AMM-03 | Info | Documented: against a leader holding consecutive slots, the AMM-02 rule relies on dynamic fees. |
+| R2-AMM-04 | Info | With a mutable-fee mint, only instructions that bind the live mint fees attempt a ramp step; others skip without spending the slot. Superseded: ramp steps no longer check market health, so no mint fees are bound (2026-12-11). |
+| R2-AMM-05 | Info | A decided slot no longer clears an older pending controller target. |
+| R2-REV-03 | Info | REV-04 text corrected: the interest setting is an additive borrow-rate markup, not a cut to junior interest. |
+| R2-REV-04 | Info | At a zero staking share, settlement accepts any accepted-mint account as the staking payment account. |
+| R2-REV-05 | Info | Misleading vault-share bound comment corrected; no behaviour change. |
+| R2-LEV-01 | Medium | Decided with the user: emergency settlement writes off EMA-insolvent positions only, whole, and junior absorbs first only the shortfall at the EMA price; the impact part is shared pro rata ([decision](LIQUIDATION_DECISIONS.md#2026-12-09-emergency-settlement-writes-off-insolvent-positions-only)). |
+| R2-LEV-03 | Low | Closed by R2-LEV-01: emergency settlement has no partials, so same-slot partials cannot reset the reference impact. |
+| R2-AMM-01 | Low | Accepted with the user and documented (CONCENTRATION.md): after the last LP exits, the first swap can take the bucket; no holder loses it. |
+| R2-AMM-02 | Low | Accepted with the user and documented: a one-sided bucket release lets arbitrage take 0.1–4.4% of it. |
+| R2-REV-02 | Low | Accepted with the user and documented (CREDIT_LOSS_WATERFALL.md): a quiet-market block can let an exit window lapse; the holder can request again. |
+| R2-REV-06 | Info | Accepted with the user and documented: the operator-change margin does not grow during a junior block (REV-04 trust). |
+| R2-REV-01 | Low | Design assumption, documented in AGENTS.md and CREDIT_LOSS_WATERFALL.md: junior is first-loss only until its exit notice ends, so a holder with an open window can convert before a pending write-off. |
+| R2-LEV-02 | Low | Trade-off for fast liquidation, documented in AGENTS.md and LIQUIDATION_CLOSE_FACTOR.md: below about 3% equity the keeper discount exceeds equity and junior pays the gap, at most 4.5% of the position. |
+
+Every round-2 finding is now fixed or accepted with the user.
+
+## Nemesis round 3 on #120 (2026-12-09)
+
+A third blind Nemesis audit of the consolidated branch at `a8afc538` found
+one High and one Medium. Resolved:
+
+| ID | Severity | Resolution |
+| --- | --- | --- |
+| R3-AMM-01 | High | When the hLP split cannot place a retained recenter bucket (ordinary srLP too thin to carry the vaults' pro-rata share), the controller values the move without the bucket instead of reverting every operation. |
+| R3-LEV-01 | Medium | The emergency junior cap is net of the protocol's written-off interest share, which the protocol absorbs itself. |
+| R3-LEND-01 | Low | The withdrawal floor test sizes its shadow curve at the depth EMA, so an srLP exit in the same transaction cannot switch the rule off. Superseded: the withdrawal floor rule was removed (N5-LEND-01). |
+| R3-REV-02 | Low | `ConvertExit` without a usable oracle report judges the block at the committed marks instead of reverting. |
+| R3-LEV-02 | Low | Decided with the user: the leverage reference takes principal repaid within the slot off each side's cash (in-slot borrows are added to the slot's starting principal, so they cannot cancel a repayment), so a repay, open and re-borrow in one transaction cannot raise it. Deposits stay with depth admission. |
+| R3-REV-01 | Low | Decided with the user: credit losses and the funded pool they are absorbed from are valued at the symmetric risk EMA, not the lagging center EMA. |
+| R3-AMM-02 | Low | Accepted with the user and documented: in hLP-dominated pools, unpaid funding above cash pauses swaps and full hLP exits until liquidity is added or the vault is frozen; no funds are lost. |
+| R3-LEND-02 | Low | Decided with the user: `borrow` records the crowding its CF was issued at; a withdrawal re-issues the CF at no more than that crowding and never above the stored CF, so later debt and LP exits can lower a withdrawal's CF only by raising crowding back toward the recorded level (NM-001); the collateral is still valued at the admission depth (R4-LEND-02). |
+| R3-LEV-03 | Info | The R2-LEV-02 bound is corrected to below 5%. |
+| R3-LEND-03 | Info | The hLP deposit-capacity preview judges health after the mints' transfer-fee haircuts. Superseded: the market health floor was removed (2026-12-11). |
+| R3-LEND-04 | Info | Effective external debt beyond the pessimistic tail curve quotes no capacity instead of a curve error. |
+| R3-LEND-05 | Info | The new-position borrow preview reports the share-rounded debt the borrow records. |
+| R3-REV-04 | Info | Stale referral, protocol-share and backstop-constant docs corrected. |
+
+R3-REV-03, R3-AMM-03, R3-AMM-04 and R3-AMM-05 are accepted with the user and
+documented (README fee and hLP sections, CONCENTRATION.md). Every round-3
+finding is now fixed or accepted with the user.
+
+## Nemesis round 4 on #120 (2026-12-10)
+
+A fourth blind Nemesis audit of the consolidated branch at `d03fa086` found
+two Mediums and no High. Resolved:
+
+| ID | Severity | Resolution |
+| --- | --- | --- |
+| R4-LEV-01 | Medium | Accepted with the user and documented: the native hLP terminal close books its whole socialized loss junior first, without the emergency write-off's EMA cap. A cap was tried and reverted (see below). |
+| R4-REV-01 | Low | Not reachable: only a loss beyond LP capital records an interest deficit, and the capped caller, the emergency write-off, reverts before its loss gets there (P148-LOSS-06). A reorder was tried and reverted (see below). |
+| R4-LEV-03 | Low | Accepted with the user and documented: a repayment from a position's own sale counts as repaid within the slot, which lowers a later same-slot opening's reference (conservative). An exemption was tried and reverted (see below). |
+| R4-LEND-01 | Low | The cached existing-position capacity projection reports no capacity where the shadow curve cannot supply the external debt, as execution does. |
+| R4-LEV-04 | Low | A protection payment requested at exactly `max_payment_per_execution` spends the cap when its debit is within `ceil(borrow index) + 1` atoms of it. |
+| R4-LEND-02 | Info | Docs corrected: an LP exit lowers the admission depth the remaining collateral is valued at, so it can lower or stop what a withdrawal may take. |
+| R4-LEND-03 | Info | The borrow capacity preview reports none before the market's start time. |
+| R4-REV-02 | Info | The credit-loss doc states that the risk EMA's half-life is also operator-set. |
+| R4-REV-03 | Info | MARKET_OPERATOR.md's policy table gives the operator's share as 0–100% of base interest, as the code allows. |
+| R4-LEV-05 | Info | protection-orders.md states that the entry-order protocol fee is required in full. |
+| R4-LEV-02 | Low | Accepted with the user and documented: a swap round trip around an opening raises its stored reference; the opener pays the two swap fees, and lenders carry the thinner buffer as for DUSK-117. |
+
+R4-AMM-01 (Medium; hLP deposits wrapped around a swap took most of the LP fee,
+accepted earlier as DUSK-078) is fixed without a fee or a block, in its own PR:
+each hLP vault settles swap fees once per slot. Within a slot its srLP earns
+only for the lowest receipt supply it had in the slot, and the fees reach its
+holders at its first activity in a later slot. A same-slot round trip earns
+none of the slot's swap fees. The audit of that PR found that an entry after a
+swap, held into the next slot, shared the waiting fee (R150-01), so an entry
+now also pays for its receipts' share of fees still waiting and gets it back
+at the payout. The accepted residuals, including an entry ahead of a swap
+held into the next slot, are in programs/dusk/README.md, "Swap-fee
+eligibility".
+
+### Nemesis skill run on the R150-01 entry pricing (2026-12-12)
+
+The full `nemesis-auditor` skill on the entry pricing (`721a8f9a`) found it
+exact to 2 to 4 atoms, rounded against the entrant, when no receipts were
+burned directly. The payment returns through later exits, swaps, harvests,
+transfers, retirement, the last-exit drain and the terminal waterfall. Every
+hLP mint goes through `deposit_single_sided`, and only the dust restart skips
+the payment. The webapp's quote simulates the deposit itself. Two Lows and two Infos, all accepted and
+documented in programs/dusk/README.md, "Swap-fee eligibility":
+
+| ID | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| R150FIX-01 | Low | The entry's payment joins the vault's value, which directly burned receipts share without earning fees, so their part goes to the protocol at cohort close. The entrant overpays by up to about the waiting fee times the ratio of burned to live receipts (live 50,000 and burned 50,000: 34 atoms; live 10 and burned 99,990: a quarter of a 1,000,000 deposit). | Accepted: no caller profits, and it is large only when burned receipts far outnumber live ones. |
+| R150FIX-02 | Low | A same-slot round trip entering ahead of a swap pays nothing and takes part of a later same-slot entry's payment when it exits (11 of a 37-atom fee in the PoC). | Accepted: bounded by the vault's fee for that slot, and needs ordering ahead of the swap. |
+| R150FIX-I1 | Info | While fees wait in a vault with very few live and many burned receipts, a small entry can round to zero receipts and revert. | Documented; it succeeds after the next payout. |
+| R150FIX-I2 | Info | The dust restart prices as a first deposit and pays nothing for the dust cohort's waiting fee. | Documented; at most that cohort's fee from one slot. |
+
+### Nemesis skill run on leverage entry impact (2026-12-13)
+
+A proposed docs note (#152) would have accepted that an opening never sells its collateral at the EMA price with impact. The full `nemesis-auditor` skill showed the loss can reach LPs, so the note was replaced by a fix:
+
+| ID | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| P152-01 | Medium | Where the pool is the collateral's main market, an opening could carry more debt than its collateral sells for on the EMA reference curve. It could not be liquidated before insolvency at the EMA price, and the write-off left the impact part to LPs: 87,636 on a $1M-per-side pool, and a holder selling a bag into the raised price gained 79,683. | Fixed: open and increase require the collateral's EMA-curve sale, after the side's other leverage collateral, to exceed the debt. |
+| P152-02 | Low | LP share prices carry such debt at face value while it waits. | No longer created at entry; later depth loss is accepted and documented in programs/dusk/README.md, "Isolated Leverage". |
+| P152-03 | Info | A per-position check is bypassed by splitting into several positions. | The fix sells the side's other leverage collateral first, so splits add up to one position. |
+
+A Nemesis skill run on the fix found:
+
+| ID | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| P153 NM-001 | Low | A wallet-only add at 1x to a fully repaid position reverted: its collateral is not in the side's exposure. | Fixed: a debt-free position skips the sale check. |
+| P153 NM-002 | Medium | The sale was priced at the settlement depth (a one-minute EMA). Liquidity deposited ten minutes earlier and withdrawn after opening underwrote the debt: shortfall 137,542 on the audit's pool. | Fixed: the sale is priced at the admission depth, as the closeout check is. |
+| P153 NM-003 | Low | A near-unlevered position's collateral counts in full as the side's other collateral, lowering later entrants' leverage. | Accepted and documented in programs/dusk/README.md, "Isolated Leverage". |
+
+A second Nemesis skill run on the fix commit confirmed NM-001 and NM-002 closed
+(all twelve of the earlier attack openings are refused) and found:
+
+| ID | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| P153 NM-004 | Medium | The NM-002 attack, sized to what the admission depth had admitted, still paid: a deposit held 10 minutes to 4 hours and withdrawn in the opening transaction left 16k to 348k of debt above the sale on a $1M-per-side pool, because the admission depth recovered with a one-hour half-life. | Fixed with the user: the admission depth's recovery floor is six hours (`ADMISSION_DEPTH_MIN_RECOVERY_HALF_LIFE_MS`) for every admission reader (lending, the closeout check and this sale). An hour's hold now counts about 11% (was 50%). The rest is accepted and documented in programs/dusk/README.md, "Isolated Leverage". New LP depth now takes longer to back new debt. |
+| P153 NM-005 | Low | A dust position whose collateral no longer sells for an atom made the side's other-collateral sale fail, blocking every opening and increase on that side until someone liquidated it. | Fixed: a zero-output sale of the side's other collateral counts as zero; the position's own sale stays strict. |
+| P153 I-1 to I-3 | Info | Scaled-sale rounding, out-of-range inputs and the launch-window fee. | Cleared: within one atom, refused without panics, and only stricter. |
+
+### Audit of the round-4 fixes (#148)
+
+A Nemesis audit of the round-4 fix branch found that three of the fixes
+opened new findings, so they were reverted and their findings documented
+instead:
+
+| ID | Severity | What the fix caused | Outcome |
+| --- | --- | --- | --- |
+| P148-LOSS-01 | Regression | The R4-REV-01 reorder moved loss from senior to junior on the native hLP close (senior +202,161 on a 900k vault). | R4-REV-01 reverted. |
+| P148-LEV-01 | Regression | The R4-LEV-03 exemption let a zero-borrow increase and a decrease pass outside cash off as an own sale (reference +15% at about 0.6% cost). | R4-LEV-03 reverted. |
+| P148-LOSS-02, 03, 05 | Low, Info | Edge gaps in the R4-LEV-01 cap: the forfeited protocol share, stored against refreshed EMA, held-interest sizing. | R4-LEV-01 reverted. |
+| P148-LOSS-04 | Low | The R4-LEV-01 cap and the emergency cap value quote claims at the quote EMA, which is not the base EMA's reciprocal. | The native cap is reverted; the emergency cap's split is documented in LIQUIDATION_DECISIONS.md. |
+| P148-LEV-03 | Info | The R4-LEV-04 slack is not grossed up for the payment mint's transfer fee, so a high fee at a high borrow index falls outside it. | Documented in protection-orders.md; liveness only. |
+
+P148-LEV-02 (a README line about write-offs) is true again after the
+R4-LEV-03 revert. P148-LOSS-06 (Info, pre-existing) is accepted with the
+user and documented: an emergency write-off whose debt plus caller reward
+reaches the debt side's whole curve reserve reverts, leaving the flash full
+close.
+
+### Nemesis skill run on #148 (2026-12-10)
+
+The full `nemesis-auditor` skill, run on the branch at `a7d8d4dd`, found no
+code finding: R4-LEND-01, R4-LEND-03 and R4-LEV-04 hold, and it skipped every
+trade-off this file and AGENTS.md record as accepted. It found four doc claims
+that overstated the code, all corrected:
+
+| ID | Severity | Correction |
+| --- | --- | --- |
+| NM-001 | Low | Other borrowers' debt and LP exits can lower a withdrawal's re-issued CF by raising crowding back toward the recorded level; they never change a stored CF without a withdrawal. |
+| NM-002 | Low | The emergency cap's EMA gap is on base debt (quote collateral), not quote debt, and moved 100,000 at a 12.5% gap in the audit's example; the credit-loss doc no longer calls the valuation consistent for both sides. |
+| NM-003 | Low | A swap round trip within a slot costs the two swap fees only; the swap back recovers the price impact. |
+| NM-004 | Info | The protection slack is `ceil(borrow index) + 1` atoms, and the transfer fee that falls outside it depends on the borrow index (none up to 50% at index 2 or below; 41% at 2.5, 29% at 5). |
+
+## Nemesis skill run on #120 (2026-12-10)
+
+Four auditors ran the full `nemesis-auditor` skill on the consolidated branch at
+`b0a064c3`, one per area. They found one High and seven Lows, and skipped
+every trade-off this file and AGENTS.md record as accepted. Resolved:
+
+| ID | Severity | Resolution |
+| --- | --- | --- |
+| N5-LEV-01 | High | Fixed by removing code: liquidation no longer requires the owner's associated token account, which a legacy SPL Token owner could reassign to block every liquidation of its own position. Any debt-token account the owner holds receives the surplus (LEV-03 is now accepted and documented). |
+| N5-LEV-02 | Low | Fixed by the same change: an owner can no longer block partial liquidations by requiring memos on its associated token account, since the liquidator can pass another account the owner holds. |
+| N5-AMM-01 | Low | Fixed: the hLP flash recovery prices its keeper discount on the funding gap net of the part an external write-off opened, as the swap recovery bonus already does (DUSK-073). A recorded write-off gap a flash settle closes stays recorded until the next swap clears it, which can only lower that swap's bonus. |
+| N5-LEND-01 | Low | Fixed by removing code, decided with the user: collateral withdrawals are no longer gated on market health, only on the position's own CF. The floor-crossing rule protected no funds, a small own repayment switched it off, and it had already produced LEND-02, R3-LEND-01 and N5-LEND-02. The cost is documented: withdrawals can lower total cover under the floor, which pauses new borrowing. |
+| N5-LEND-02 | Low | No longer applies: the withdrawal floor rule was removed (N5-LEND-01). |
+| N5-AMM-02 | Low | Accepted and documented: an hLP entrant that exits through a bucket deployment can recover slightly more than its entry premium (at most about 0.04%). |
+| N5-LEND-03 | Low | Documented: `preview_market` needs a live curve and reverts in a wiped market. |
+| N5-REV-02 | Info | Doc corrected: hLP exits and terminal closes pay the protocol share as cash allows (DUSK-077). |
+| N5-REV-03 | Info | Doc corrected: three accrual paths do not adopt a new protocol markup. |
+| N5-REV-04 | Info | Doc corrected: accrual holds back time it cannot represent; no interest is forgone (DUSK-016). |
+| N5-REV-01 | Low | Fixed, decided with the user on 2026-12-11: a hollow generation (backing per receipt at most 0.1% of opening, or a receipt price the whole pool could not enter within the `u64` supply) is archived while it still holds capital; the 1,000-share limit is removed. The residual is redeemed to its holders' claims without the exit notice, only with no pending hLP loss and spot within `settlement_divergence_bps` of the EMA (`docs/CREDIT_LOSS_WATERFALL.md`, DUSK-097). |
+
+### Market health floor removed (2026-12-11)
+
+Decided with the user: no action is gated on market health. The floor
+(`borrow_market_health_floor_bps`, 110% by default) no longer gates borrowing,
+hLP deposits, operator parameter changes, interest-share increases or
+concentration ramp steps, and the setting is gone. Market-wide risk is priced
+by crowding, the borrow rate and junior instead (`programs/dusk/README.md`,
+"Market health is priced, not gated"). The removal deletes code only: the
+floor checks, the ramp's stored fee haircuts and live-fee binding, and the two
+mint accounts operator execution read for them. Market health remains as a
+reported indicator and as the crowding input to new borrowers' terms.
+R2-LEND-04, R2-AMM-04 and R3-LEND-03 no longer apply.
+
+## Nemesis skill run on 1e18 prices (#154, 2026-12-13)
+
+Prices moved from whole nad (1e9) to 1e18 so low-priced markets value
+correctly (layout 24, launch range 1e-12 to 1e12). Four area runs of the
+full `nemesis-auditor` skill (AMM and price core, lending and leverage, hLP,
+interface) on `5832c865` found one High, three Medium, eight Low and two
+Info. The fixes were decided with the user on 2026-12-13:
+
+| ID | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| P154-AMM-01 | High | The curve's √price coordinate stayed at √p·1e9, about 1,000 units at the 1e-12 floor, so narrow bands rounded onto each other. A 1 bp / 1 bp market near 1e-10 could lock every swap and srLP exit after one large sale. | Fixed (`731439a5`): the coordinate is √p·1e18; every shape builds and trades at centres from 1e-15 to 7e12. |
+| P154-LEND-04 | Medium | Same root: emergency write-offs and the hLP terminal close could not build their EMA reference curve on narrow bands near the floor. | Fixed with P154-AMM-01. |
+| P154-AMM-02 | Medium | The forced one-unit EMA step was a fixed speed: at 1e-12 a 12-hour risk EMA tracked a pushed spot 16 times faster than configured. | Fixed (`8e082fe7`): each price EMA carries a sub-unit remainder, so the half-life holds at every price. |
+| P154-IF-01 | Medium | `anchor build` could not build the IDL: two u128 `#[constant]` literals overflowed i32. | Fixed (`5832c865`): `_u128` suffixes. |
+| P154-AMM-04 | Low | The one-atom first-deposit rule let a dust seed sit 48.7% below the launch price. | Fixed (`45ec13e4`): the seeded price must also be within 10 bps of the launch price. |
+| P154-LEND-01 | Low | The flash debit multiplied price by the discount factor, overflowing above a collateral price of about 3.4e16. | Fixed (`56f65a04`): nested ceilings, no price product. |
+| P154-LEND-02 | Low | The quote risk price was the reciprocal of the floored base spot, high by up to 0.6% at 1.5e-16. | Fixed (`56f65a04`): both spots are floored from the same reserves. |
+| P154-AMM-03, P154-HLP-01, P154-LEND-03 | Low / Info | Extra software u128 divisions on swaps above a price of about 18, hLP quotes and leverage entry. | Fixed (`56f65a04`); LiteSVM measures swaps and a leverage opening at a price of 150 and on an 18/6-decimal market (`23666232`). |
+| P154-IF-02 | Low | `calculateLeverageCloseoutPrice` overflowed its intermediate on wide decimal gaps. | Fixed (`702c6898`): exact bigint, only the price bounded to u128. |
+| P154-IF-03 | Low | `firstDepositQuoteAmount` returned the reserve credit but was documented as the deposit amount. | Fixed (`702c6898`): renamed `firstDepositQuoteCredit`; `firstDepositQuoteDeposit` adds the transfer fee. |
+| P154-IF-04 | Low | Delegate order accounts change layout with no version gate; an old order decodes into wrong values. | Operational, devnet only: cancel open delegate orders before the devnet upgrade. Mainnet deploys a new program. |
+| P154-IF-05 | Info | Doc nits. | Fixed (`702c6898`). |
+
+The LiteSVM run of `5832c865` also hit a 4 KiB stack-frame overflow in the
+leverage delegate's `settle_hlp_order_yield`, from a whole-market reload after
+its CPIs. Fixed (`b0a0128e`): it reads both sides' cash from the account bytes.
+
+### Nemesis re-audit of the #154 fixes (2026-12-13)
+
+Two area runs of the full skill (AMM and price core; lending, leverage, hLP,
+delegate and SDK) on `2296bf71`, with #153, #155 and #156 merged in, checked
+every first-audit fix and the merges at 1e18. No Critical, High or Medium
+issue. Every first-audit finding is closed; P154-AMM-04 was closed only for
+bootstrapped markets, and R154-AMM-02 closes it for guided ones.
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| R154-LEND-01 | Low | The nested flash debit still overflowed an intermediate where the debit fits, on mints 16 or more decimals apart about 1,900 times outside the launch range: a solvent eligible position had no flash route. | Fixed (`91fc62ed`): the exact one-ceiling formula wherever its product fits, nested ceilings only beyond it. |
+| R154-AMM-01 | Low | Once a band is narrower than one 1e-18 unit, `point_at_price_e18` compared the price with floored boundary prices and picked an outer region, so the EMA reference curve started up to 1.24% above its mark (100 to 25,000 times below the launch floor). | Fixed (`91fc62ed`): regions are picked by exact wide comparison of price and reserves. |
+| R154-AMM-02 | Low | A guided first deposit had no bound against the oracle: its quote rounds up to a whole atom, so a dust deposit seeded the center and launch reference 9.98e7 times the oracle price, with launch-fee progress counted. Only the initial-liquidity authority can deposit first. | Fixed: the seeded price must lie within 1% of the oracle price (user decision, 2026-12-13). |
+| R154-AMM-03 | Info | The 10 bps bound needs a first deposit of about 1,000 quote atoms, so a bootstrapped market whose whole base supply buys less can never be seeded. | Documented in `programs/dusk/README.md`; the creator recreates the market, no funds at risk. |
+| R154-INFO-01 | Info | Concentrated hLP quotes above a price of about 340 run about twice the software u128 divisions; no CI compute scenario covers it. | Accepted; worst-case CI compute keeps 23% headroom. |
+| R154-INFO-02 | Info | #153's two EMA-curve sales add about 16 software divisions to an 18/6-decimal leverage opening. | Accepted; measured in CI. |
+| R154-INFO-03 | Info | Stale comment in `flash_collateral_debit_at_price`. | Fixed with R154-LEND-01. |
+| R154-INFO-04 | Info | The borrow preview's liquidation price (`lending/preview.rs`) multiplies the normalized debt by 10,000 and fails above 3.4e34, on the same wide decimal gaps. | Accepted: preview only, no state or check reads it. |
+
+A targeted run of the full skill on the three fixes (`91fc62ed`, `20d627a0`;
+four passes) found no Critical, High, Medium or Low issue. Each fix matched an
+exact reference: 493,848 flash debits, never below the exact ceiling and
+quoted wherever the debit fits; 7.05 million sub-unit curve placements;
+187,103 guided first deposits against the exact 1% rule. It also measured
+R154-AMM-01's old error at up to about 100% at amplification 2,000 with 1 bp
+bands, not 1.24%; the fix closes that too.
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| R154FIX-INFO-01 | Info | A guided market cannot be seeded while `u64::MAX` base atoms cost under about one quote atom at the oracle price (18/6 below 5.4e-8, 9/0 below 5.4e-11). | Documented in `programs/dusk/README.md`: the deposit reverts, no funds are at risk, and the market seeds once the price rises. |
+| R154FIX-INFO-02 | Info | The exact flash debit runs more software divisions than the nested form on 18-decimal markets and on debts above about 34,000 tokens at a 12-decimal scale; results are identical. | Accepted: a few thousand CU at most, and liquidation instructions keep over 80% headroom. |
+
+## Nemesis skill run on the one-quote closeout (#156, 2026-12-13)
+
+#156 quotes the leverage closeout once, at the admitted depth, instead of a
+live quote plus an admitted re-quote, and receipts report that value
+(`openLeverage` max 1,163,975 to 907,725 CU). The full skill (four alternating
+passes) found no Critical, High or Medium issue. Every risk check reads the
+same value as before: with full admission the same quote runs on the same
+input, and below it the code path is unchanged (126 native comparisons
+identical).
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| P156-NM-001 | Low | `LeveragePositionUpdated.closeout_value` is the admitted closeout after an increase, decrease or partial close, but the live quote after added margin, while its doc still said "executable quote". | Fixed: the field doc and IDL docs state each case. |
+| P156-NM-002 | Info | Below full admission a failing live quote no longer reverts the check; at 1-2 atom sizes the admitted value is 0 or 1 atom and the check still reverts, with another error code. | Accepted, no impact. |
+| P156-NM-003 | Info | On oracle-guided markets the removed live quote used to warm the per-instruction solver cache, so equality holds within the solver's tolerance; 5,976 cold and warm comparisons differed nowhere. | Accepted, not exploitable. |
+| P156-NM-004 | Info | Event closeout and equity read below the executable value while an LP addition is unadmitted (a 2x open after a 100x flash add: closeout 0.9-7.3% lower). | Intended. Nothing on-chain or in the keepers reads them; the indexer stores them and the webapp does not display them. |
+
+## Nemesis skill run on the EMA defaults and price-EMA cap (#155, 2026-12-13)
+
+#155 moves every EMA default from one minute to ten and caps the price EMAs
+(risk, directional, AMM center) at three hours; depth and volatility keep one
+minute to twelve hours. The full skill (four passes) found no Critical, High or
+Medium issue. Every path that sets a price-EMA half-life is capped: market
+creation, and operator proposals both when announced and when executed. The
+ten-minute program default reaches only tests and the benchmark.
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| P155-NM-001 | Low (latent) | A market already storing a price EMA above three hours would fail config validation on every swap, and an oracle-bound market could not execute its own fix. | Accepted, unreachable: this program caps creation and updates, and no market or proposal of this version exists on devnet or mainnet. |
+| P155-NM-002 | Low | On such a market a fee change cannot be bundled with the EMA fix, because the fee family validates the whole intermediate config. | Accepted, unreachable for the same reason. The early check also blocks an invalid fee cut combined with a concentration change, so it stays. |
+| P155-NM-003 | Info | An out-of-range price EMA fails with `InvalidMarketConfig` at creation but `InvalidHalfLife` in an operator update. | Accepted; predates #155 and no client relies on either code. |
+| P155-NM-004 | Low | dusk-webapp's create-pool form defaults the center EMA to twelve hours, so its default launch fails on this program, and its docs say "1 minute to 12 hours". | Downstream: the webapp must default to three hours or less before this program ships. |
+| P155-NM-005 | Info | The SDK's `parameterUpdateFromAnchor` throws on a proposal with a price EMA above three hours. | Accepted; no such proposal can exist on this program. |
+| P155-NM-006 | Info | The new defaults change the market address derived from them, so re-running a bootstrap made with the old defaults stops instead of creating a duplicate. | Expected. |
+| P155-NM-007 | Info | `programs/dusk/README.md` said "about a minute", assuming the old one-minute depth EMA. | Fixed. |
+
+## Nemesis skill run on #120 after 1e18 prices (2026-12-14)
+
+Four auditors ran the full skill on the consolidated branch at `fb1c760d`
+(#153 to #156 merged), one per area: AMM and price core, lending and leverage,
+hLP and tranches, interface and SDK. They found one Medium, three Lows and five
+Info IDs (three of them the same doc issue), and skipped every trade-off this
+file and AGENTS.md record as accepted. The P155-NM-004 webapp default has its
+fix open in omnipair/dusk-webapp#279. A targeted run of the full skill on the
+fixes (#157, `eb4f31d3`) found no new code issue; its one Info (P157-01)
+corrected the first estimate of N120-HLP-01's scale, now in the table.
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| N120-AMM-01 | Medium | On an oracle market a shape change kept the recognized tail, which only falls at unchanged share supply, so a ramp to a shallower shape, or to a deeper one and back, cut recognized depth for good (to 0.78% after 20x, peak, 20x), and with it borrow capacity, the daily limit and the EMA reference curve. | Fixed: a shape change rescales the recognized tail with the native tail, as LEV-02 rescales the risk depths. A recenter that deploys the bucket stays conservative, like fee compounding (`docs/OP_GAMM_IMPLEMENTATION_STATUS.md`). |
+| N120-LEND-01 | Low | A liquidation freed the daily borrow bucket by all the principal it removed, written-off principal included, so a write-off reopened same-day capacity. | Fixed: it frees only the principal the recovery repaid. |
+| N120-IF-01 | Low | The SDK's junior rollover builder kept the archive rule from before N5-REV-01 and refused hollow generations the program archives. | Fixed: it mirrors `TrancheCapital::archivable`. |
+| N120-HLP-01 | Low | The `u64` archive rule reads the srLP supply at the rollover, which a deposit can raise, letting a generation that lost about 99% roll over without the notice. The deposit needed depends on the pool's share count: about the pool's size for two tokens near $0.01 at $1M a side (about 1e17 shares), about 80,000 times a $1M SOL/USDC pool. | Accepted, decided with the user on these figures; `docs/CREDIT_LOSS_WATERFALL.md`. |
+| N120-HLP-02 | Info | The rollover redeems the residual without first deploying a due recenter bucket. | Accepted: the residual's share of the bucket is small and nobody profits; the fix would run the full LP update on this path. |
+| N120-AMM-02, N120-LEND-02, N120-IF-02 | Info | The admission depth's docs and a comment said it recovers over one hour; the floor is six hours. | Fixed in the Rust docs and both IDLs. |
+| N120-IF-03 | Info | The delegate's `settle_hlp_order_yield` accepted the market's mints in either order, unlike `create`. | Fixed: it requires market order. |
+
+## Second Nemesis skill run on #120 (2026-12-14)
+
+Four auditors ran the full skill again on the consolidated branch at
+`b68b305d` (#157 merged), one per area, without the first run's notes. They
+found two Mediums, two Lows and three Info IDs (one found twice), all in code
+#157 did not touch, and confirmed every #157 fix. Each fix below has a test
+that fails without it. Targeted runs of the full skill on the fixes (#158 at
+`e9f6c8b2`, then `a94a766f`) found the P158 rows below; the last, on
+`8514fda2`, found nothing new.
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| N120R2-AMM-01 | Medium | On an oracle market every checkpoint kept the lowest native tail it saw, so a swap out and back in one transaction cut recognized depth for good (borrow capacity and the daily limit to about 84% for a round trip the size of the pool, at about 0.5% of the trade), and ordinary trading wore it down slowly. | Fixed: only recorded losses (a socialized loss, an emergency inventory settlement, a terminal hLP close, a relaunch) lower the ceiling to the live tail; neutral checkpoints keep it, scaled by share supply, and reads still cap it at the live tail. A loss recorded during a dip keeps the dip (conservative; `docs/OP_GAMM_IMPLEMENTATION_STATUS.md`). |
+| N120R2-HLP-01 | Medium | A generation opened by a seed of `s` < 1,000 shares starts at `1,000 / s` receipts per share, and the `u64` archive rule read that as a loss, so on pools above about `1.8e16 × s` shares it was archivable at no loss and anyone could force junior out without the notice. A genesis dust seed or an early `compound_junior_seed` after a rollover opened one. This also made N120-HLP-01's documented scale wrong for such generations. | Fixed: both archive rules count from the opening price, and a seed reinvestment that opens a rolled-over generation must bring more than 1,000 shares, as `enter` does. The SDK mirror matches. A padded genesis generation's size cap on very large pools is accepted (`docs/CREDIT_LOSS_WATERFALL.md`). |
+| N120R2-IF-01 | Low | Market creation accepted `settlement_divergence_bps = 0`, which cannot change later; since N5-REV-01 it bands the hollow rollover, which at 0 needs spot to equal the EMA exactly. | Fixed: the program and the SDK require 1 to 10,000. |
+| N120R2-AMM-02 | Low | Normalized oracle feeds carry whole-nad prices, so below about 1e-6 a report moves in steps over 0.1% (100% near 1e-9), skewing guided seeding and OP pricing. Pyth feeds carry an exponent. | Fixed: a market on a normalized feed launches only while each report is at least 1e-6; a later fall below is price risk (AGENTS.md). |
+| N120R2-HLP-I1, N120R2-IF-02 | Info | When every hLP receipt was burned directly, the orphan close pays the caller the vault's undistributed yield, at most one slot's waiting swap fees. | Accepted (AGENTS.md). |
+| N120R2-IF-03 | Info | `close_insolvent_hlp` does not reconcile directly burned receipts, so their share of a solvent wind-down is stranded instead of booked to the protocol; holders get the same per receipt. | Accepted (AGENTS.md). |
+| N120R2-LEND-I1 | Info | #157's daily-bucket test covered only the external flash route. | Fixed: a test covers the emergency route on both assets. |
+| P158-01 | Low | After AMM-01's fix, a write-off settled through the AMM (`settle_with_amm`) never reached a loss checkpoint, since that swap ends on neutral checkpoints, so the ceiling kept its pre-loss value. | Fixed: `apply_leverage_socialized_loss` records the loss where it rebases the curve, as the terminal hLP close does. |
+| P158-02 | Info | The padded genesis cap was documented only at no loss; a partial loss tightens it. | Fixed in `docs/CREDIT_LOSS_WATERFALL.md`. |
+| P158B-01 | Info | With hLP vaults, that loss checkpoint ran before the swap rebuilds the vaults, which moves the tail again, so the ceiling could sit up to about 0.35% above the final tail. | Fixed: the liquidation swap records the loss again at its final tail. That swap's size is the liquidated position's. |
+| P158B-02 | Info | An external flash or no-swap emergency write-off, or a terminal hLP close (for the other vault), records its loss correctly, but the vaults rebuild at the next swap, a neutral checkpoint, so the ceiling can sit up to about 0.2% above the final tail. | Accepted (AGENTS.md): recording that next swap as a loss would let any caller push it first and lock in a dipped tail, the AMM-01 attack. |
+
+## Third Nemesis skill run on #120 (2026-12-15)
+
+Four auditors ran the full skill on the consolidated branch at `2e0b9c5a`
+(#158 merged). They found one High, one Medium, four Lows and one Info, all
+in code #158 did not touch. The High is fixed first, on its own branch, with
+the nemesis-builder method. Two audits of a price band (P160, P160B) showed
+that bounding spot could not contain it, so the rescue was redesigned to
+remove its spot dependence; an independent review before implementation
+(BR), the proof while building, and three targeted audits of the redesign
+(P160C, P160D, P160E) found ten more problems, fixed before merge. An
+independent review of the P160E fix (OEB) added hardening and docs, and left
+three items accepted or out of scope. A merge-gate re-audit (P160F) found one
+more Low, fixed, and one doc figure, corrected. The other findings follow the user's decisions.
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| N120R3-HLP-01 | High | A frozen hLP vault's partial flash rescue was judged and its collateral priced at the risk EMA but re-hedged at the live spot, so a caller could push spot in the same transaction, turn an EMA-insolvent vault (terminal close only) into a partial rescue, and take about 41k from ordinary LPs on a 1M-a-side pool with a 200k frozen vault, skipping junior. | Fixed by removing the spot dependence: a frozen vault is judged on its EMA-point claims (on a guided curve, the point on the swap invariant), its short and the payment at the symmetric EMA, and the collateral at the higher of the EMA and spot. The quote records the resulting `reference_equity`; settle resumes the vault with it and keeps the pricing point. A flat 1% quote band bounds EMA lag. Measured on native 1x to 500x and guided curves up to lambda 0.999: a push before the quote or between begin and settle earns the keeper nothing, and one between begin and settle moves no holder value. Residuals accepted (AGENTS.md). |
+| P160-01 | Medium | The first band (1% of price on every curve) bounded price, not reserves moved: on 4x to 10x curves a push to its edge still took 2-4% of a frozen, EMA-solvent vault. | Superseded: pushes no longer move what the rescue judges; the band now bounds only EMA lag. |
+| P160-02 | Low | Settle checked both spot prices, so it refused the designed capital-free rescue where the keeper sells the released collateral through Dusk inside the session. | Superseded: settle has no price band. |
+| P160-03 | Info | The liveness figures assumed 400 ms slots (the protocol uses 200 ms) and the residual was measured on one curve only. | Fixed: re-measured with 200 ms slots on every curve. |
+| P160B-01 | High | The containment's band (1% divided by peak amplification) used the wrong scale on oracle-guided curves: up to 18.6% of the vault from ordinary LPs at lambda 0.98 and above. | Fixed: the EMA point is read on the swap invariant, so no push moves it. |
+| P160B-02 | High | The one-sided settle let a caller sell the target between begin and settle; on 35-65x curves the frozen vault's holders gained 6-46% of the vault from ordinary LPs. | Fixed: settle resumes the vault with the quote's `reference_equity`. |
+| P160B-03 | Medium | The band divided by amplification stayed shut under normal volatility on concentrated curves, blocking the vault's exits and junior conversions. | Fixed: the band is a flat 1% and reopens after 2.4-4.7 half-lives on every curve. |
+| P160B-04 | Low | Three doc claims about the containment were wrong. | Fixed: docs rewritten for the redesign. |
+| P160B-05 | Low | An unfrozen vault's partial rescue with a target sale between begin and settle moved value from ordinary LPs to the vault's holders. | Fixed: settle resumes every vault with the quote's `reference_equity`. |
+| BR-01 | High | Review before implementation: reading the EMA point on the native curve rebuilt through the current point let a push on a guided curve lower a frozen vault's claims by up to 13% or flip an EMA-solvent vault to terminal. | Fixed before merge: the point is taken on the swap invariant (C1); a test checks it against the swap engine. |
+| BR-02 | High | Review before implementation: without any band, a rescue after a genuine move moved 5-6% of the vault at a 10% move on 50-500x curves. | Fixed before merge: the flat 1% quote band (C2). |
+| P160C-01 | High | Targeted audit of the redesign: the terminal flash quote also read the EMA-point claims, but settle burns the vault's live srLP shares, so a push paid the caller up to 7.3% of the vault and, after a genuine move, a keeper withdrew more than the vault owned (198.7k against a 73.5k live claim on a 500x curve). | Fixed: terminal closes decide on and release the live claims as before, like the native close; only the partial rescue reads the EMA point. A test checks the released amounts and that flash and native closes agree on every curve. |
+| P160C-02 | Low | After a large fall the band reopened with the symmetric base EMA, where the point is read, 1.4-3.3% above spot: the quote EMA averages 1/p. At most 0.32% of the vault moved. | Fixed: the quote also required the symmetric base EMA to be at most 1% above base spot; replaced by the EMA-only band (P160D-01). |
+| P160D-01 | Medium | Second targeted audit: the band compared the EMAs with spot, and the directional EMA only stops a push of more than 1%, so a push of just under 1% back toward a lagging EMA opened the rescue at about 2% of lag. A vault whose claims had grown past its debt then moved up to 1.09% of the vault from ordinary LPs to its holders on a 500x curve, for a 0.004% swap cost. | Fixed: the band compares each symmetric EMA with the directional EMAs only (four checks) and reads no spot. A swap can only lower a directional EMA, so a push can only close the band. Reopen times after falls are unchanged. |
+| P160D-02 | Low | The quote EMA, a quote vault's reference, was bounded only from below: after base rises of 30-200% the rescue reopened with it 1.3-3.0% above quote spot, moving up to 0.49% of the vault. | Fixed by the same band: the quote EMA is now within 1% of its directional EMA (measured 0.99% at reopen). |
+| P160D-03 | Low | The accepted lag figures were measured only on vaults whose payment equals their gap, where the two EMA valuations cancel; a vault past its debt moves more (0.50% at 50x, documented 0.09%). | Fixed: re-measured on every curve after real 3-20% moves and restated in AGENTS.md, the README and the PR; a test bounds it at 0.6% of the vault. The two cross checks of the band follow from the other two for real EMAs (the average of 1/p is never below 1/average(p)) and are kept so the band does not depend on that. |
+| HLP01-BUILD-01 | High | Found while building: reading the EMA-point claims again at settle let a push between begin and settle shift them through the other, unfrozen vault's re-hedge, up to 1.7% of the vault for a push of 40% of the pool, more than the push's fees. | Fixed before merge: settle uses the quote's `reference_equity`. |
+| P160E-01 | Medium | Third targeted audit: on an oracle-guided curve a report moves the mark without a risk observation, and a spot swap observed only its final mark, so a caller who posted a report and pushed the mark back in the same transaction hid the move from the directional EMAs. The rescue band opened at the full lag (up to 5.4% of the vault to ordinary LPs; holders netted up to 0.86% of the vault at a 1 bp fee). Borrow admission, which values collateral at the lower of the symmetric and directional EMAs, did the same: up to 37% more capacity than an honest borrow after the report, and up to 2.0k of bad debt left for a 0.1-0.3k push (6 of 324 measured cases: 30% falls, 5 and 1 bp fees, 10x curves at lambda 0.9 to 0.999, collateral 5% of a pool side). Leverage admission reads the same price. | Fixed: every trade also caps the directional EMAs at the mark it started from, after its observation integrates the elapsed interval (one place, `PreparedSwap::apply`, for spot, leverage and liquidation trades), so a push that undoes a report still records it. Measured: 432 push-backs refused on both vault types, idle 0 and 10 half-lives; honest band-edge rescues still open; admission never above an honest borrow after the report. A cap inside the oracle bind was rejected: after an idle market the next refresh pulled it back (104 of 432 still opened). Review (OEB): the cap runs in place in its own SBF frame and skips a zero start (OEB-04); docs updated (OEB-03). |
+| P160E-02 | Low | The band checked the quote EMA pair for a base vault, which reads only the base EMA, so after base rises of 5-200% a base vault's rescue waited 0.06-1.57 half-lives longer for an EMA it never reads. | Fixed: a base vault checks the base pair only; a quote vault, whose point is read at the base EMA and its reference at the quote EMA, keeps all four. The rescue opens with the base pair (no extra wait), and the transfer at the opening is at most 0.55% of the vault (500x), the band-edge residual. |
+| OEB-01 | Low | Review of the P160E fix: a push before a report, against its coming move and observed under the old report, lets the band admit more than 1% of lag against the post-report mark: up to 1.9% at lambda 0.5, 1.4% at 0.9 and 6.4% at 0.999, where the adjustment clamp keeps the report from moving the pushed mark. Present before the fix. | Accepted (AGENTS.md): the push costs more than the rescue moves, best +0.01% of the vault at zero fee. A test bounds it. |
+| OEB-02 | Info | A borrower may bind any report no older than the last bound one within `max_age`, so borrowing under the old report after a 20-30% fall can leave debt above the collateral's value at the new report. A push before the report never raised capacity above that stale-report borrow and never paid. | Out of scope, oracle policy. A test checks that the push adds nothing. |
+| OEB-05 | Info | A ramp step or a recenter between the oracle bind and a trade is not itself recorded at the bound mark; the trade caps at the mark after it. | Accepted: the caller cannot undo either move, the recorded mark is the executable one, and a recenter moves the mark further in the report's direction. |
+| P160F-01 | Low | Merge-gate re-audit: the trade-start cap covered trades only. A terminal hLP flash close (begin binds the report without observing it; settle absorbs the loss and rebases the curve, and observes only its end) and a flash-liquidation settle that binds a new report and books a pool loss moved the mark without recording their start, so a report bound before them stayed hidden behind their own move: +8.4% on a flat curve guided at lambda 0.5, +1.6% at 0.9, +0.2% on a 10x curve for the close. On a guided curve with a terminal vault waiting, the quote-vault band opened where the honest order refused (2 of 18 rows), and borrow capacity rose 14.3% in 4 of 18 rows (still under the collateral's value). | Fixed: the terminal flash close and the loss-bearing flash-liquidation settle also cap at their start mark, after their end observation. The native close was missed here (P160G-01). |
+| P160G-01 | Low | Final re-audit: the native terminal close (`close_insolvent_hlp`) only advances the clock before it absorbs the loss and rebases the curve, so it hid a just-bound report the same way: it pushes the base mark down and hid base rises from the quote directional EMA, up to 2.5% above the reported mark (48 of 96 rows). In 4 rows the quote-vault band opened where the honest order refused, and in 4 borrow capacity on quote collateral was 14.3% higher. The close is permissionless and pays a bounty. | Fixed: the native close reads its start mark before the waterfall and caps at it after its end observation. Every other operation observes the bound report before it moves the mark (`update`, leverage's observation after prepare), moves it only through a capped trade, or leaves it where it is (partial flash settle, proportional LP and junior-seed moves); ramp and recenter are OEB-05. |
+| P160F-02 | Info | AGENTS.md overstated how long a lower but valid report closes rescues by about one half-life. | Fixed: about 0, 1 and 2.3 directional half-lives after a 1%, 2% and 5% low report. |
+
+## Third Nemesis skill run on #120: Low and Info findings (2026-12-16)
+
+The third run's High (N120R3-HLP-01) and Medium (N120R3-HLP-02) are fixed in
+their own pull requests. Each fix below has a check that fails without it.
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| N120R3-AMM-01, N120R3-LEND-01 | Low | On an oracle market a swap out and back in one transaction keeps the ceiling but cuts the one-way admission depth, which recovers over hours: borrow and leverage capacity and the daily limit fall for about a day per round trip. | Accepted griefing (AGENTS.md): no funds move and nothing becomes liquidatable, and a fourth change to this rule would reopen the ceiling and admission design that drew N120R2-AMM-01 and this finding. |
+| N120R3-AMM-02 | Low | The `MIN_LIQUIDITY` reset left the oracle's recognized tail and ordinary supply, so a relaunched market inherited the old market's lag for good; dust round trips before the relaunch could deepen it (24.1% of native depth after 400). | Fixed: the reset clears both values, and a pool of only the locked minimum records no ceiling, so the relaunch starts at its live tail. A test covers both, with and without dust trades. |
+| N120R3-LEND-02 | Low | Public crowding ignores isolated leverage debt, and the leverage entry sale ignores public collateral, although both unwind through the same pool. | Accepted design separation (AGENTS.md); the README now says crowding prices public debt only. |
+| N120R3-IF-01 | Low | The hollow-junior rollover in `initialize_junior` accrued interest without `BorrowInterestAccrued`, so an indexer summing the events under-reported revenue and LP interest once per rollover. | Fixed: it accrues through `accrue_market_interest_data`, as every other accrual path does. The repository hygiene check now fails any instruction that accrues interest without the event. |
+| N120R3-IF-02 | Info | The launch-resolution gate also runs for operator bundles before the first deposit, and nothing checks the feed at market creation. | Accepted (AGENTS.md); no LP capital exists then. |
+
+## Losses never move the price (2026-12-16)
+
+A review of the Omnipair v1 exploit against Dusk (v1 lessons, Rule 2) found
+the same lever: a write-off rebuilt the curve through the post-loss inventory,
+so the price jumped by the loss's share of the debt side. The study of
+N120R3-HLP-02 found the hLP terminal closes did the same. The user approved
+one rule for every loss path: no write-off, close or rescue moves the
+executable price or adds depth. It ships on its own branch, stacked on #160,
+built with the nemesis-builder method; an independent breaker reviewed the
+design before implementation (LKP rows). Losses are still booked at EMA values,
+junior first, and nothing is gated. Each regression test fails with its piece
+switched off.
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| V1L-RULE2 | High (Critical where one position holds most of a side's debt) | A write-off took the debt off the debt side's curve reserve and rebuilt the curve through the new point, so the price jumped and could be traded back in the same transaction: on a 1M-a-side pool a drain, a 600k write-off and a back-run netted +1.6M to +1.9M, and a 100k write-off +1.42M on the SDK default, as in the v1 exploit. | Fixed: each loss keeps one priced point (before the settlement, or the liquidation trade's endpoint), shrunk only as far as the inventory left requires. The same attacks net -258k to -424k and -6.8M; an honest 600k write-off costs LPs 23.7k instead of 417k and leaves no arbitrage. |
+| N120R3-HLP-02 | Medium | The terminal hLP flash re-added the funding it paid to the pricing point at settle, so spot jumped about 17% wherever the keeper left the curve; a push between begin and settle, reversed after, took up to 14% of the vault from ordinary LPs. | Fixed: both terminal closes keep the point they found. A push inside the flash earns nothing on every curve tested. |
+| S2 | High | Study sibling: the native terminal close priced the absorbed collateral at once (spot x0.79 on a 1x curve), so a push down before it, bought back after, took 7.8-9.9% of the vault. | Fixed by the same rule: the native close keeps the price; the collateral stays as unpriced inventory. |
+| S3 | Medium | Study sibling: `within_inventory` scaled a kept point up once both axes held a remainder, so a frozen vault's partial rescue re-priced the remainder at a pushed point and a push between begin and settle earned 0.4-2.7% of the vault (up to 12% with a large remainder). | Fixed: `within_inventory` never scales up. |
+| S4 | Low | Study sibling: a push before the terminal flash quote moved collateral into the frozen vault's live claim, and the keeper took the 5% discount on the extra: 0.06-0.61% of the vault at 30 bps. | Fixed: the discount is judged on the EMA-point claims and applies to no more than the vault holds there; release and payment stay on the live claims (P160C-01). |
+| LKP-01 | High (design) | The unpriced remainder is permanent and only grows: eight 10% write-offs leave depth x0.43 (x0.94 before), a new LP deposit is 56.5% idle, and one 60% write-off leaves depth x0.40 (x0.79 before). Opposite write-offs do not cancel: a 30% quote-debt and a 30% base-debt write-off leave the inventory balanced at the price, yet 29% of each side idle and depth x0.70 (P162 audit). | Fixed by the depth refill (owner decision, 2026-12-22; DR2 rows below): every spot swap and leverage trade returns `min(remainder, base fee / 2, LP share of the base fee)` of its fee token's remainder to the priced point. Pace on the SDK default: a 60% write-off in about 80 days at 10x daily turnover. The accepted limit is DR2-02. |
+| LKP-02 | Medium | The leverage reference counted the idle remainder in cash as depth: 2.21x the priced depth after write-offs on both sides. | Fixed: `admitted_cash` takes the remainder off cash, from lent principal first. The first version held only on markets with no hLP vault (P162-01). |
+| LKP-03 | Low | hLP hedges borrow against their pro-rata share of the remainder: a 600k write-off moves a quote vault from 2.0x to 4.97x gross, and new entries reach the funding cash cap about 2.5x sooner. Exits stay open. | Eases as the depth refill returns the remainder (LKP-01); documented. |
+| LKP-04 | Low (failure mode Critical) | The keep functions took a bare curve point, and the old API passed the inventory; passing it now re-prices the whole remainder (spot 1.0 to 0.25, a 391k arbitrage). Four test call sites still passed inventory points. | Fixed: they take a `PricingPoint`, which only `pricing_point_before_loss` and a liquidation trade's endpoint make; every call site was moved to it. |
+| LKP-05 | Info | The optional native booking change (J) breaks a fifth test. | Deferred with J, which the user has not decided; this branch does not include J and J still applies on top. |
+| LKP-06 | Info | Compute not measured: the full terminal flash quote now also solves the EMA point. | Open: measure in CI with `DUSK_REQUIRE_COMPLETE_CU_BASELINE=1` (LiteSVM does not run locally). |
+| P162-01 | Medium | Nemesis audit of the change (#162): the LKP-02 fix took the remainder first from everything in the curve reserve that is not cash, as if it were loans. That gap also holds the hLP vaults' synthetic borrowed legs, which sit outside the ordinary point and hold none of the remainder, so with a vault borrowing that asset nothing came off: after two opposite 300k write-offs the reference was 1.12x (vaults 100k/100k), 1.41x (0/300k) and 1.29x (300k/300k) cash less the remainder, and an hLP deposit could switch the deduction off for an opening. | Fixed: the remainder is taken first from the principal lent from that side (fixed and isolated, as recorded for the slot, so an in-slot repayment or write-off is not taken off twice), then off cash. The reference is at most cash less the part of the remainder the ordinary LPs' share of those loans does not cover (P162B-01); a test covers 0/0, 0/300k, 100k/100k and 300k/300k, with and without a loan on that side. |
+| P162B-01 | Low | Re-audit of the P162-01 fix: the remainder was taken first from all lent principal, but on an hLP market the vaults' srLP claims own their pro-rata share of the loans, so only the ordinary share can hold the remainder; the reference ran x1.10 (vaults 300k/300k, 37% of srLP) to x1.115 (600k/600k) high after a 250k loan on the remainder's side. | Fixed: only the ordinary LPs' srLP share of the principal shields the remainder; markets without hLP vaults do not change. The test adds a 250k loan with vaults active. |
+| P162-02 | Low | Nemesis audit of the change (#162): a liquidation sold through the curve kept its trade endpoint, which already holds the compounded LP fee, and the hLP rebuild after the write-off priced that fee again. With compounding on (off by default) the close ended below the same sale as a plain swap: 3.9e-4 at 100% compounding on a CPMM, 1.6e-4 on a 4x curve, 8.4e-5 on the SDK default; about 18 units of extra arbitrage on a 2M pool. | Fixed: after the hLP rebuild the close keeps the trade endpoint again, in its own `#[inline(never)]` helper, and rebuilds the curve cache when that moved the point. The close lands where the plain sale lands at 0%, 50% and 100% compounding. |
+| P162-03 | Low | Nemesis audit of the change (#162): after every LP exits, the `MIN_LIQUIDITY` reset zeroes the offsets and the next deposit is priced pro rata at the dust's inventory ratio, so the curve restarts at that ratio, not at the kept price. After an honest 600k write-off on a 1M-a-side pool the dust is 1,580 base and 397 quote; a 1M-base deposit must bring 251k quote, the curve starts at 0.251 while the market is at 1.0, and arbitrage back leaves the depositor about 1.004M of the 1.251M it paid in (about 20%). It needs every LP out and zero debt; no holder loses. | Open, separate follow-up: seed re-entry at the kept price, or dispose of the dust remainder before the reset. The depth refill shortens the window but does not close it. |
+
+Not changed by this rule: across a terminal close, the other hLP vault's
+re-hedge moves value between it and ordinary LPs, at most about 0.09% of the
+closed vault at rest and up to 0.6% at 30 bps in a drifted fixture with a
+remainder (R5; it ties to P158B-02). It was measured in the HLP-02 study and
+is the same as before; the user has not decided on it separately.
+
+## Depth refill (LKP-01), 2026-12-22
+
+The owner chose to return the idle remainder by trading. Every settled swap
+that is not a liquidation sale moves `min(remainder, base fee / 2, LP share of
+the base fee less its compounded part)` of its fee token's remainder into the priced point: a spot swap
+before the trade is recorded, a leverage trade last, after its position checks.
+Built with the nemesis-builder method. An independent breaker broke round 1 (a
+step per slot: a push held three slots paid), the fee-funded round 2 was broken
+only in a planned variant (DR2-01), and this build closes or records every
+second-round finding. Owner decisions on 2026-12-22: half the base fee, leverage
+trades fund steps too, a governance cap keeps the protocol's swap share below
+half. On oracle markets the step was built to raise the recognized-depth
+ceiling by the tail it returns; that raise was removed (NM-01 below) and waits
+on a stored cap (DR2-06). Each regression fails with the program's step switched off, except
+the two tests that assert no step is taken and the four that assert a step
+leaves the oracle ceiling unchanged (those fail with the raise re-added).
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| DR2-01 | Medium | A planned variant funded steps from half of (base fee + distributed dynamic surcharge). The surcharge is largest where a trade pushed furthest: on the surcharge CPMM one step moved spot 628 bps (972 at a 300% push) and handed the back-runner 20,976, against 8.5 bps and 260 for the base-fee step. It breaks the small-steps rule. | Not adopted: steps are funded by the base fee only (`dynamic_surcharges_fund_no_step`). |
+| DR2-02 | Medium (efficacy) | A write-off while the debt side's cash is drained leaves a sliver priced (578 / 538 atoms against 2.23M idle). Pricing it all needs about 1.5e9 base sold through the sliver; under the flow the sliver carries, the per-swap refit residue outpaces the dust-fee steps and the remainder grew. | Accepted and documented (AGENTS.md, README "Depth refill"): such a market stays idle until LPs exit; a faster source would read a price or be slot-metered, both measured to pay a push. |
+| DR2-03 | Medium (unverified) | Compute: each funding trade with a remainder adds a curve fit, and the new cache missed the runtime geometry memo, so the next curve read in the same instruction rebuilt the geometry. openLeverage was last measured at 1,184,975 CU against the 1.355M test limit. | Fixed in part: the step fits with `prepare_concentrated_cache_and_geometry_at_point` and remembers the geometry. CI then measured the step at +69k to +77k CU on the hLP funding swaps (`concentrated_hlp_active`, `joint_shock_hlp_one_day`, `hlp_cash_carry`). The step now reuses the curve solver its trade's quote built for the same center and policy (kept for the invocation in `RuntimePricing`, one heap block, only for trades that fund a step), reads the spot it leaves off the fitted geometry instead of rebuilding it, and passes its validated parameters to the retention deferral; market state is byte-identical across the regime matrix and refill flows (host step time about -46% on a 4x hLP pool, -25% on a plain 4x pool). Twelve LiteSVM scenarios now measure a spot swap, open, increase, decrease, partial and full close over a funding remainder on a 4x hLP market and an oracle-guided one, each asserting its step moved the remainder. Open: their baselines come from the first full CI run. No compute-based skip is added unless CI needs it. |
+| DR2-04 | Low | The LP-cover argument needed a protocol share of at most half, and `swap_bps` accepted 0..=10,000: at 80% a 300% push left LPs -626 net of the refill, at 100% -1,342. | Fixed twice: a step is at most the LPs' share of the base fee (`a_step_never_costs_lps_more_than_their_fee`), and governance caps the protocol share at 4,999 bps (`MAX_PROTOCOL_SWAP_SHARE_BPS`; initialization, `update_protocol_revenue` and `FutarchyAuthority::validate` refuse more with `InvalidSwapFeeBps`; `the_protocol_swap_share_stays_below_half`). |
+| DR2-05 | Low | A decrease or partial close at the maintenance edge was reverted by its own step (9 atoms of debt refused only because of it), and an open's step lifted the closeout its initial-margin check read (+19 atoms at 40k margin). | Fixed: a leverage trade takes its step last, after its checks and receipt (owner decision: leverage trades fund steps). The maintenance edge and every receipt are identical with the refill on and off (`leverage_trades_step_after_their_checks`). |
+| DR2-06 | Low (efficacy) | On oracle markets the refill restores executable depth (0.899 to 0.991) but recognized risk depth stays at the post-loss tail: a neutral checkpoint never raises the ceiling, as with fee compounding. | Deferred (owner, 2026-12-22: "document and we do later actually in an upgrade"). The raise built for it was removed (NM-01, DR3-01): a step leaves the ceiling unchanged, so on oracle-guided markets borrow and leverage capacity recovers after a loss only through deposits. Planned: one stored field recording what losses took from the ceiling per share, capping the refill's raise at it; a market layout change, bundled with the next one; markets with losses before it start the field at zero. Regressions for the unchanged ceiling: `an_oracle_market_refills_executable_depth_not_risk_depth`, `refill_steps_never_move_the_oracle_ceiling`, `a_compounding_market_keeps_its_ceiling_through_the_refill`, `oracle_capacity_recovers_only_through_deposits`; each fails with the raise re-added. |
+| DR2-07 | Low / Info | The step ran after the swap recorded its end, so the AMM EMA input, volatility and the risk snapshot kept the pre-step price (7.5 bps off spot after a 100% push). | Fixed: a spot swap steps before the trade is recorded; a leverage trade's late step is recorded as a same-slot trade from the leverage trade's end (`a_stepping_swap_records_the_curve_the_step_left`, `leverage_trades_step_after_their_checks`). |
+
+Regime matrix (`depth_refill_regime_matrix`, 294 rows): CPMM, 4x and 500x
+curves; oracle weights 0 and 0.999; dynamic fees on and off; the three
+fee-collect modes; compounding 0, 50% and 100%; protocol shares 0, 20% and
+49.99%; hLP vaults off, on and with a frozen vault; base and quote remainders;
+decimals 6/6, 6/9 and 9/6; pools of 100, 1M and 1B tokens a side; spot swaps
+both ways and every leverage trade. Every row ran and holds the exact step
+size, atom-exact reconciliation of inventory, offsets and priced point, the
+slice bound, the LP-fee cover and, on oracle rows, an unchanged ceiling.
+
+## Nemesis audit of the depth refill (`b4500f93`), 2026-12-22
+
+nemesis-auditor on `b4500f93` (omnipair/dusk#166): Feynman and State passes,
+two targeted passes, converged after pass 4; 1,007 lib tests and 12 PoCs. The
+economic core holds (a step costs LPs at most its slice, the slice at most half
+the fee; liveness across 21,261 differential trades). Dispositions from the
+follow-up round, 2026-12-22; DR3 rows were found while fixing.
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| NM-01 | Medium | The oracle ceiling follows where steps land. Each step adds the native tail at its own point, and on a guided market at 0.999 a trader moves the native point along the oracle path for free. One held 30% push placing honest steps ends the ceiling at 1.0141 of the pre-loss tail (honest: 0.9864); attacker-funded placed cycles at 1.0356; a later push is then recognized up to 1.0025. | Resolved by removing the raise (owner, 2026-12-22): a step leaves the ceiling unchanged, identical with the refill on and off after every trade, including a held 30% push that places the steps (`refill_steps_never_move_the_oracle_ceiling`); a raise waits on the stored cap (DR2-06). Why not a stateless raise: no stateless raise rule keeps the ceiling at or below its pre-loss level per share. Valuing each step at the bound report (`OracleState.runtime` observation `price_e18`: the authenticated feed `bind_oracle` read and replay-checked; no trade moves it), ceiling × step value / priced value, is placement-independent at a fixed report (held pushes 10–40% and placed cycles all end at 0.9956, honest 0.9956) but a report move revalues the remainder against the priced point: honest x1.5 ends at 1.0132, x2 with a held 30% push at 1.0355, x3 with 40% at 1.0601. The committed rule over-raises on a report fall instead (x0.5: 1.0294; a read reached 1.0081). The state does not record the report at the loss, so a later move can revalue any positive raise. Options were (1) value at the report, accepting the report-move excess, bounded by (report ratio − 1) × the refill's raise; (2) a field recording what losses took per share, capping the total raise (a layout change); (3) no raise. The owner chose (3) now and (2) as a later upgrade. |
+| DR3-01 | Medium | A loss the ceiling-to-tail gap absorbs is not taken from the ceiling (`checkpoint_oracle_risk_depth(true)` takes the lesser of the ceiling and the live tail), but the refill gives it back. Guided at 0.999 compounding 50% / 100% of the LP fee: 200 rounds of flow lift the live tail to 1.15 / 1.30 with the ceiling at 1.0; a 100k write-off leaves the ceiling at 1.0; the refill ends it at 1.0897 / 1.0916 of the pre-loss ceiling (at the report value: 1.0851 / 1.0708). Honest flow; reads stay below the live tail (1.34 / 1.69). | Resolved by removing the raise: the ceiling ends where it was before the loss, on and off (`a_compounding_market_keeps_its_ceiling_through_the_refill`). The stored cap must count what losses took from the ceiling, which here is nothing, not the fraction they took from the priced point. |
+| DR3-02 | Low | `base_fee_debit` includes the launch premium (schedule and size), so a launch market took launch-sized steps: at a 20% launch fee over 300 bps a 10k base sale moved 1,000 atoms instead of 150. | Fixed: a step is funded by the base fee at the configured rate, on the quote's own basis and rounding (`a_launch_premium_funds_no_step`; fails when the full fee funds it). |
+| DR3-03 | Info (configuration) | On one-token-fee markets (`SWAP_FEE_COLLECT_BASE_ONLY` / `SWAP_FEE_COLLECT_QUOTE_ONLY`) a remainder in the non-fee token never refills. | Decided (owner, 2026-12-22): a market-configuration rule (README "Depth refill", AGENTS.md). Lending markets use the input-asset fee mode, so both sides refill. Every fee-asset switch rule tried was broken in independent review (a state-dependent fee term hands a lever to whoever flips it), and no conversion is safe. |
+| NM-02 | Low (CI) | On `2f67117b` three LiteSVM CU ceilings fail (+63.9k to +67.7k CU on `concentrated_hlp_active`, `joint_shock_hlp_one_day`, `hlp_cash_carry`) and one smoke assertion expects 0 `swap_fee_custody_balance` where the capped protocol share leaves the LPs' 5 atoms. | Fixed on `ci/depth-refill-compute`, merged (`3b349adc`, `79cf3ae9`): the stale baselines are dropped and twelve refill compute scenarios added (pending their first full CI run), and the smoke expects the LPs' custody left. |
+| NM-03 | Info | hLP funding leaves a one-axis remainder, so on hLP markets steps run on almost every trade (28 of 28 swaps in the PoC). | Acknowledged: the step's compute is the common hLP path; measured on the compute branch. |
+| NM-04 | Info | `FutarchyAuthority::validate` now refuses a stored `swap_bps` at 5,000 or more, so such an authority fails the protocol-auction paths until `update_protocol_revenue` lowers it (update does not validate, so it is recoverable); `scripts/v2/common.ts` copies a previous deployment's share into init. | Deploy prerequisite: lower the live authority's `swap_bps` below 5,000 before the upgrade (README, SDK README). |
+| NM-05 | Info | A leverage trade's late step is recorded as a second same-slot trade, so volatility adds `min(trade, cap) + min(step, cap)` where a spot swap adds `min(trade + step, cap)`. | Accepted: a slightly higher surcharge for the next trader, conservative. |
+| NM-Q1 | Info | The oracle capacity fixture left `curve_depth_ema_half_life_ms` at 0, so the depth EMA never moved. No production impact (60 s to 12 h enforced). | Fixed: `guided_after_loss` uses the shortest valid half-life; `oracle_capacity_recovers_only_through_deposits` asserts the EMA follows the loss down, settles on observed depth with the refill on and off, and rises with a deposit (fails at half-life 0). |
+| NM-Q2 | Info | `refill_depth_after_trade` could be inlined into the four leverage transitions' frames. | Fixed: `#[inline(never)]`. Leverage CU with a remainder is measured on the compute branch. |
+
+## Nemesis release gate on `9bc1911a` (#163 with #166), 2026-12-22
+
+nemesis-auditor on the release head, read-only, PoCs in a scratch export;
+converged after pass 4. Verdict FAIL on one High; the infos are process notes
+for the release (compute baselines pending, an unaudited concurrent worktree,
+the refill suite's stack on Windows).
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| H-1 | High | Compounded fees funded refill steps, so a held push paid on markets compounding more than about half the LP fee. A step at a pushed point costs the LPs nearly its full size, but the cap counted the whole LP share of the base fee, and a compounded fee lands in the curve at the pushed endpoint, where the unwinding pusher takes part of it back. It pays when compounding × (1 − protocol share) > 1/2. On the SDK default after a 600k write-off, a 50x push with 10 round trips in one transaction made +459,766 at 75% compounding (−493,307 with the refill off), +938,466 at 100%. | Fixed with A, the cap (owner, 2026-12-22): a step draws only on the LP fee kept as claimable fees, `min(½ × configured-rate base fee, LP fee − ceil(LP fee × compounding_fee_bps))`, so the pusher's best case is at most −protocol share × fee. Regressions: `a_held_push_with_round_trips_never_pays` (11 regime configurations, compounding 0/50/60/75/100%, protocol shares 0/20/49.99%; 73 attacks pay with the old cap, none with the fix), `lowering_compounding_restarts_a_stuck_refill`, and the capped step in `compounding_and_the_step_never_double_count` and the regime matrix (100% compounding: no step). Consequence, documented as a market-configuration rule: a market compounding 100% of the LP fee does not refill until its compounding is lowered; lending markets compound under 100%. |
+
 ## Validation
 
 The 2026-10-16 closeout passed the complete mandatory local CI sequence:
@@ -119,6 +615,10 @@ for this update. Evidence: `.audit/findings/pr45-287652-acceptance-20261017/`.
 
 ## Accepted #287652 tradeoff
 
+**Superseded 2026-12-16** by "Losses never move the price" above: the
+inventory/arbitrage risk accepted here came from the write-off moving the
+price, which it no longer does.
+
 The user accepted residual inventory/arbitrage risk on 2026-10-17 after reviewing
 current fees, concentration, hLP, trading costs and final pool value. V1 shared the
 inventory-settlement mechanism; equal profitability or safety across versions is
@@ -135,6 +635,8 @@ The 2026-10-16 review is not relabeled as a new audit.
 2. **Coverage limit:** ordinary-eligible positions above the emergency threshold
    can remain unfilled in finite sampling. The current sweep has no emergency-
    eligible residuals, but is not proof of universal or timely cleanup.
+3. **Depth refill oracle ceiling (DR2-06):** deferred to the stored-cap upgrade,
+   a market layout change to bundle with the next one.
 
 No merge, program upgrade, live keeper launch or package publication is performed
 by this closeout. No production account migration is assumed.

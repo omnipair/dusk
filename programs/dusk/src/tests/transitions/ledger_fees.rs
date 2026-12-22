@@ -105,6 +105,7 @@ fn auction_curves_are_isolated_and_inventory_changes_do_not_restart_the_clock() 
         sold_rate_per_day: 100,
         last_update_slot: 0, // Slot zero is a valid configured start.
         stream_remainder: 1,
+        staking_remainder_bps: 1,
     };
     for lane in [ProtocolAuctionLane::Fee, ProtocolAuctionLane::Buyback] {
         for source in [ProtocolRevenueSource::Swap, ProtocolRevenueSource::Interest] {

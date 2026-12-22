@@ -520,6 +520,201 @@ export type Dusk = {
       ]
     },
     {
+      "name": "commitLegacyManifest",
+      "discriminator": [
+        239,
+        182,
+        216,
+        223,
+        41,
+        134,
+        251,
+        172
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true,
+          "address": "EdYBBhu2PU84eNt6r8zPWkaxrxbXVAzVvAz3tR3XveRq"
+        },
+        {
+          "name": "programData",
+          "address": "58HpCNM5jydkig5bhy8BR77DJn2E3KcuD9hruj13mUqz"
+        },
+        {
+          "name": "frozen",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  108,
+                  101,
+                  103,
+                  97,
+                  99,
+                  121,
+                  95,
+                  102,
+                  114,
+                  101,
+                  101,
+                  122,
+                  101
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  103,
+                  104,
+                  33,
+                  254,
+                  53,
+                  66,
+                  172,
+                  146,
+                  108,
+                  179,
+                  114,
+                  56,
+                  133,
+                  170,
+                  139,
+                  129,
+                  24,
+                  11,
+                  46,
+                  78,
+                  178,
+                  50,
+                  184,
+                  47,
+                  5,
+                  123,
+                  200,
+                  48,
+                  237,
+                  243,
+                  13,
+                  186
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "retirement",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  108,
+                  101,
+                  103,
+                  97,
+                  99,
+                  121,
+                  95,
+                  114,
+                  101,
+                  116,
+                  105,
+                  114,
+                  101,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  103,
+                  104,
+                  33,
+                  254,
+                  53,
+                  66,
+                  172,
+                  146,
+                  108,
+                  179,
+                  114,
+                  56,
+                  133,
+                  170,
+                  139,
+                  129,
+                  24,
+                  11,
+                  46,
+                  78,
+                  178,
+                  50,
+                  184,
+                  47,
+                  5,
+                  123,
+                  200,
+                  48,
+                  237,
+                  243,
+                  13,
+                  186
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "eventAuthority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  95,
+                  95,
+                  101,
+                  118,
+                  101,
+                  110,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "beginLegacyRetirementArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "finishLegacyRetirement",
       "discriminator": [
         161,
@@ -948,6 +1143,140 @@ export type Dusk = {
           "type": "u8"
         }
       ]
+    },
+    {
+      "name": "replaceLegacyEvidenceRoot",
+      "discriminator": [
+        205,
+        41,
+        114,
+        113,
+        192,
+        63,
+        61,
+        76
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true,
+          "address": "EdYBBhu2PU84eNt6r8zPWkaxrxbXVAzVvAz3tR3XveRq"
+        },
+        {
+          "name": "programData",
+          "address": "58HpCNM5jydkig5bhy8BR77DJn2E3KcuD9hruj13mUqz"
+        },
+        {
+          "name": "retirement",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  108,
+                  101,
+                  103,
+                  97,
+                  99,
+                  121,
+                  95,
+                  114,
+                  101,
+                  116,
+                  105,
+                  114,
+                  101,
+                  109,
+                  101,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "const",
+                "value": [
+                  103,
+                  104,
+                  33,
+                  254,
+                  53,
+                  66,
+                  172,
+                  146,
+                  108,
+                  179,
+                  114,
+                  56,
+                  133,
+                  170,
+                  139,
+                  129,
+                  24,
+                  11,
+                  46,
+                  78,
+                  178,
+                  50,
+                  184,
+                  47,
+                  5,
+                  123,
+                  200,
+                  48,
+                  237,
+                  243,
+                  13,
+                  186
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "eventAuthority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  95,
+                  95,
+                  101,
+                  118,
+                  101,
+                  110,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "ownerEvidenceRoot",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
     }
   ],
   "accounts": [
@@ -992,6 +1321,32 @@ export type Dusk = {
     }
   ],
   "events": [
+    {
+      "name": "legacyEvidenceRootReplaced",
+      "discriminator": [
+        221,
+        69,
+        113,
+        107,
+        148,
+        197,
+        201,
+        75
+      ]
+    },
+    {
+      "name": "legacyManifestCommitted",
+      "discriminator": [
+        31,
+        121,
+        245,
+        210,
+        119,
+        233,
+        239,
+        111
+      ]
+    },
     {
       "name": "legacyMarketFrozen",
       "discriminator": [
@@ -1184,6 +1539,77 @@ export type Dusk = {
           {
             "name": "receiptSnapshot",
             "type": "bytes"
+          },
+          {
+            "name": "manifestSha256",
+            "docs": [
+              "Digest of the reviewed `BeginLegacyRetirementArgs`, published before",
+              "any custody moves. Zero until committed."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "manifestCommittedSlot",
+            "docs": [
+              "Slot of the latest manifest commitment; begin waits a review window."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "legacyEvidenceRootReplaced",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "previous",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "ownerEvidenceRoot",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "cleanedMask",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "legacyManifestCommitted",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "slot",
+            "type": "u64"
+          },
+          {
+            "name": "manifestSha256",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
           }
         ]
       }

@@ -286,6 +286,7 @@ pub(crate) fn require_reserve_custody(vault_balance: u64, market_side: &MarketSi
         .checked_add(fees.swap_fee_custody_balance)
         .and_then(|value| value.checked_add(hlp_backing_inventory))
         .and_then(|value| value.checked_add(market_side.reserves.protected_recenter_reserve))
+        .and_then(|value| value.checked_add(market_side.reserves.parked_payout_liability))
         .and_then(|value| value.checked_add(fees.referral_interest_liability))
         .and_then(|value| value.checked_add(fees.interest_protocol_fee_liability))
         .and_then(|value| value.checked_add(fees.interest_buyback_fee_liability))
@@ -352,6 +353,20 @@ pub fn validate_owner_lp_account(
         ErrorCode::InvalidTokenAccount
     );
     validate_canonical_lp_token_account_key(owner_lp_account.key(), owner, lp_mint.key())?;
+    Ok(())
+}
+
+/// Yield authority is single-key. A token-program Multisig owner enforces
+/// M-of-N only through its member signers, which harvest and the yield
+/// setters do not count; accepting the multisig address's own signature
+/// would let one retained key bypass the threshold. Such owners are refused.
+pub fn require_single_key_yield_owner(owner: &AccountInfo) -> Result<()> {
+    use spl_token_2022::solana_program::program_pack::Pack;
+    let token_program_owned = *owner.owner == Token::id() || *owner.owner == Token2022::id();
+    require!(
+        !(token_program_owned && owner.data_len() == spl_token_2022::state::Multisig::LEN),
+        ErrorCode::MultisigOwnerUnsupported
+    );
     Ok(())
 }
 

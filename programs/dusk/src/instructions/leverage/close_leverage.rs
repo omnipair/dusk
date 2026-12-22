@@ -6,11 +6,11 @@ use anchor_spl::{
 };
 
 use super::settlement::{
-    invoke_delegated_approval_callback, leverage_collateral_credit, leverage_collateral_fee, leverage_swap_fee_credit,
-    prepare_leverage_swap, record_interest_paid, settle_inline_leverage_hlp, split_delegated_accounts,
-    validate_leverage_futarchy_pda, validate_leverage_market_pda, validate_leverage_mints,
-    validate_leverage_reserve_accounts, DelegatedCallbackBuffers, DelegatedCpiArgs, LEVERAGE_DELEGATE_CLOSE,
-    LEVERAGE_DELEGATE_CLOSE_SETTLED,
+    invoke_delegated_approval_callback, leverage_collateral_admission_fee, leverage_collateral_credit,
+    leverage_collateral_fee, leverage_swap_fee_credit, prepare_leverage_swap, record_interest_paid,
+    settle_inline_leverage_hlp, split_delegated_accounts, validate_leverage_futarchy_pda, validate_leverage_market_pda,
+    validate_leverage_mints, validate_leverage_reserve_accounts, DelegatedCallbackBuffers, DelegatedCpiArgs,
+    LEVERAGE_DELEGATE_CLOSE, LEVERAGE_DELEGATE_CLOSE_SETTLED,
 };
 use crate::{
     constants::*,
@@ -71,16 +71,27 @@ pub struct DelegatedClosePayoutQuote {
     pub executor_credit: u64,
     pub owner_debit: u64,
     pub owner_credit: u64,
+    /// Residual the payout room could not take now: owed to the owner as a
+    /// parked payout, unpaid fees included.
+    pub parked: u64,
+    /// What the owner realizes, paid now plus parked, net of one transfer
+    /// fee on the sum: the amount an order's minimum payout is checked on.
+    pub owner_realized_credit: u64,
 }
 
 /// Split only the realized residual. Protocol and executor payments are capped
 /// by the available proceeds, so a thin but otherwise valid close can settle.
+/// All of it is paid within `payout_room`, the outflow breaker's room for the
+/// close: the protocol fee first, then the executor incentive, then the owner.
+/// Whatever does not fit is parked for the owner, so a close never waits for
+/// the breaker.
 pub fn quote_delegated_close_payout(
     mint_info: &AccountInfo,
     residual: u64,
     execution_value: u64,
     incentive_basis: u64,
     epoch: u64,
+    payout_room: u64,
 ) -> Result<DelegatedClosePayoutQuote> {
     let protocol_target = u64::try_from(
         (execution_value as u128 * DELEGATED_CLOSE_PROTOCOL_FEE_BPS as u128).div_ceil(BPS_DENOMINATOR as u128),
@@ -91,22 +102,43 @@ pub fn quote_delegated_close_payout(
     } else {
         get_transfer_inverse_fee_for_epoch(mint_info, protocol_target, epoch)?
     };
-    let protocol_debit = protocol_target.saturating_add(inverse_fee).min(residual);
+    let protocol_debit = protocol_target
+        .saturating_add(inverse_fee)
+        .min(residual)
+        .min(payout_room);
     let protocol_credit = protocol_debit
         .checked_sub(get_transfer_fee_for_epoch(mint_info, protocol_debit, epoch)?)
         .ok_or(ErrorCode::MarketMathOverflow)?;
     let after_protocol = residual - protocol_debit;
+    let room_after_protocol = payout_room - protocol_debit;
     let executor_target = u64::try_from(
         (incentive_basis as u128 * DELEGATED_CLOSE_EXECUTOR_INCENTIVE_BPS as u128).div_ceil(BPS_DENOMINATOR as u128),
     )
     .map_err(|_| error!(ErrorCode::Overflow))?;
-    let executor_debit = executor_target.min(after_protocol);
+    // Like the protocol fee, the incentive is a net amount: gross it up for
+    // the transfer fee so the executor receives the advertised 5% when the
+    // residual can fund it.
+    let executor_inverse_fee = if executor_target == 0 {
+        0
+    } else {
+        get_transfer_inverse_fee_for_epoch(mint_info, executor_target, epoch)?
+    };
+    let executor_debit = executor_target
+        .saturating_add(executor_inverse_fee)
+        .min(after_protocol)
+        .min(room_after_protocol);
     let executor_credit = executor_debit
         .checked_sub(get_transfer_fee_for_epoch(mint_info, executor_debit, epoch)?)
         .ok_or(ErrorCode::MarketMathOverflow)?;
-    let owner_debit = after_protocol - executor_debit;
+    let owner_share = after_protocol - executor_debit;
+    let owner_debit = owner_share.min(room_after_protocol - executor_debit);
     let owner_credit = owner_debit
         .checked_sub(get_transfer_fee_for_epoch(mint_info, owner_debit, epoch)?)
+        .ok_or(ErrorCode::MarketMathOverflow)?;
+    let parked = owner_share - owner_debit;
+    let owner_realized = owner_share;
+    let owner_realized_credit = owner_realized
+        .checked_sub(get_transfer_fee_for_epoch(mint_info, owner_realized, epoch)?)
         .ok_or(ErrorCode::MarketMathOverflow)?;
     Ok(DelegatedClosePayoutQuote {
         protocol_debit,
@@ -115,6 +147,8 @@ pub fn quote_delegated_close_payout(
         executor_credit,
         owner_debit,
         owner_credit,
+        parked,
+        owner_realized_credit,
     })
 }
 
@@ -333,11 +367,6 @@ impl<'info> CloseLeverage<'info> {
             ErrorCode::InvalidTokenAccount
         );
         require_keys_neq!(
-            fee_recipient.key(),
-            self.owner_debt_account.key(),
-            ErrorCode::InvalidTokenAccount
-        );
-        require_keys_neq!(
             executor_account.key(),
             self.owner_debt_account.key(),
             ErrorCode::InvalidTokenAccount
@@ -425,6 +454,7 @@ impl<'info> CloseLeverage<'info> {
             ctx.accounts.event_authority.to_account_info(),
             &ctx.accounts.futarchy_authority,
         )?;
+        let shares_before = ctx.accounts.leverage_position.debt_shares;
         let close_slice = ctx
             .accounts
             .market
@@ -470,12 +500,15 @@ impl<'info> CloseLeverage<'info> {
                 ctx.accounts.leverage_position.close_approval == Default::default(),
                 ErrorCode::InvalidLeverageDelegation
             );
+            // The breaker state does not change before this instruction's
+            // commit, so the room the delegate splits by is the room paid in.
+            let payout_room = ctx.accounts.market.close_payout_room(debt_asset, current_slot)?;
             ctx.accounts.leverage_position.close_approval = crate::state::CloseApprovalQuote {
                 slot: current_slot,
                 close_bps,
                 collateral_credit: expected_collateral_reserve_credit,
                 selected_output: close_quote.amount_out,
-                reserved: 0,
+                payout_room,
             };
             approved_swap = Some(prepared);
             require_gte!(close_quote.amount_out, debt_amount, ErrorCode::InsufficientAmount);
@@ -501,6 +534,7 @@ impl<'info> CloseLeverage<'info> {
                 close_quote.amount_out,
                 incentive_basis,
                 current_epoch,
+                payout_room,
             )?;
             (expected_residual, Some(payout))
         } else {
@@ -510,6 +544,11 @@ impl<'info> CloseLeverage<'info> {
         // Keep this collection on the heap: 24 public keys consume 768 bytes,
         // which is large enough to push this already-wide SBF handler over its
         // verifier-enforced stack frame limit.
+        let shared_payout = ctx
+            .accounts
+            .delegate_fee_recipient
+            .as_ref()
+            .is_some_and(|fee| fee.key() == ctx.accounts.owner_debt_account.key());
         let mut protected_accounts = Vec::with_capacity(24);
         let hook_account_count = h_lp_accounts.hook_accounts(remaining_accounts).len();
         let before_account_count = usize::from(delegated.before_accounts_len);
@@ -577,6 +616,7 @@ impl<'info> CloseLeverage<'info> {
                 core::mem::take(&mut delegated.before_ix_data),
                 before_accounts,
                 &protected_accounts,
+                shared_payout,
                 &[],
                 LEVERAGE_DELEGATE_CLOSE,
                 market_key,
@@ -678,7 +718,8 @@ impl<'info> CloseLeverage<'info> {
                 ctx.accounts.futarchy_authority.protocol_auction_split,
                 current_slot,
                 current_unix_timestamp,
-                leverage_collateral_fee(&ctx.accounts.collateral_mint, current_epoch)?,
+                // The residual paid out is checked against any announced fee.
+                leverage_collateral_admission_fee(&ctx.accounts.collateral_mint, current_epoch)?,
             )?
         };
 
@@ -695,13 +736,21 @@ impl<'info> CloseLeverage<'info> {
         // Refresh before measuring the position-interest transfer so the
         // referral split cannot count the earlier hLP credit a second time.
 
-        // Pay bounded order fees from the realized residual, then transfer the
-        // remainder directly to an account controlled by the position owner.
+        // Pay bounded order fees from the realized residual, then the owner, all
+        // within the outflow breaker's room; the rest is parked for the owner.
         let debt_token_program = token_program_for_mint(
             &ctx.accounts.debt_mint,
             &ctx.accounts.token_program,
             &ctx.accounts.token_2022_program,
         )?;
+        let (owner_debit, parked) = match expected_payout {
+            Some(payout) => (payout.owner_debit, payout.parked),
+            None => {
+                let room = ctx.accounts.market.close_payout_room(debt_asset, current_slot)?;
+                let paid = receipt.residual.min(room);
+                (paid, receipt.residual - paid)
+            }
+        };
         if let Some(payout) = expected_payout {
             require_eq!(receipt.residual, expected_residual, ErrorCode::BrokenInvariant);
             let fee_recipient = ctx
@@ -710,18 +759,20 @@ impl<'info> CloseLeverage<'info> {
                 .as_deref_mut()
                 .ok_or(ErrorCode::InvalidTokenAccount)?;
             let fee_before = fee_recipient.amount;
-            transfer_checked_with_remaining_accounts_and_instruction(
-                &mut transfer_instruction,
-                ctx.accounts.market.to_account_info(),
-                ctx.accounts.debt_reserve_vault.to_account_info(),
-                fee_recipient.to_account_info(),
-                ctx.accounts.debt_mint.to_account_info(),
-                debt_token_program.clone(),
-                payout.protocol_debit,
-                ctx.accounts.debt_mint.decimals,
-                &[&generate_market_seeds!(ctx.accounts.market)[..]],
-                h_lp_accounts.hook_accounts(ctx.remaining_accounts),
-            )?;
+            if payout.protocol_debit > 0 {
+                transfer_checked_with_remaining_accounts_and_instruction(
+                    &mut transfer_instruction,
+                    ctx.accounts.market.to_account_info(),
+                    ctx.accounts.debt_reserve_vault.to_account_info(),
+                    fee_recipient.to_account_info(),
+                    ctx.accounts.debt_mint.to_account_info(),
+                    debt_token_program.clone(),
+                    payout.protocol_debit,
+                    ctx.accounts.debt_mint.decimals,
+                    &[&generate_market_seeds!(ctx.accounts.market)[..]],
+                    h_lp_accounts.hook_accounts(ctx.remaining_accounts),
+                )?;
+            }
             fee_recipient.reload()?;
             require_eq!(
                 token_account_credit(fee_before, fee_recipient)?,
@@ -734,18 +785,20 @@ impl<'info> CloseLeverage<'info> {
                 .as_deref_mut()
                 .ok_or(ErrorCode::InvalidTokenAccount)?;
             let executor_before = executor_account.amount;
-            transfer_checked_with_remaining_accounts_and_instruction(
-                &mut transfer_instruction,
-                ctx.accounts.market.to_account_info(),
-                ctx.accounts.debt_reserve_vault.to_account_info(),
-                executor_account.to_account_info(),
-                ctx.accounts.debt_mint.to_account_info(),
-                debt_token_program.clone(),
-                payout.executor_debit,
-                ctx.accounts.debt_mint.decimals,
-                &[&generate_market_seeds!(ctx.accounts.market)[..]],
-                h_lp_accounts.hook_accounts(ctx.remaining_accounts),
-            )?;
+            if payout.executor_debit > 0 {
+                transfer_checked_with_remaining_accounts_and_instruction(
+                    &mut transfer_instruction,
+                    ctx.accounts.market.to_account_info(),
+                    ctx.accounts.debt_reserve_vault.to_account_info(),
+                    executor_account.to_account_info(),
+                    ctx.accounts.debt_mint.to_account_info(),
+                    debt_token_program.clone(),
+                    payout.executor_debit,
+                    ctx.accounts.debt_mint.decimals,
+                    &[&generate_market_seeds!(ctx.accounts.market)[..]],
+                    h_lp_accounts.hook_accounts(ctx.remaining_accounts),
+                )?;
+            }
             executor_account.reload()?;
             require_eq!(
                 token_account_credit(executor_before, executor_account)?,
@@ -753,26 +806,60 @@ impl<'info> CloseLeverage<'info> {
                 ErrorCode::BrokenInvariant
             );
         }
+        if shared_payout {
+            ctx.accounts.owner_debt_account.reload()?;
+        }
         let owner_balance_before = ctx.accounts.owner_debt_account.amount;
-        transfer_checked_with_remaining_accounts_and_instruction(
-            &mut transfer_instruction,
-            ctx.accounts.market.to_account_info(),
-            ctx.accounts.debt_reserve_vault.to_account_info(),
-            ctx.accounts.owner_debt_account.to_account_info(),
-            ctx.accounts.debt_mint.to_account_info(),
-            debt_token_program,
-            expected_payout.map_or(receipt.residual, |payout| payout.owner_debit),
-            ctx.accounts.debt_mint.decimals,
-            &[&generate_market_seeds!(ctx.accounts.market)[..]],
-            h_lp_accounts.hook_accounts(remaining_accounts),
-        )?;
+        if owner_debit > 0 {
+            transfer_checked_with_remaining_accounts_and_instruction(
+                &mut transfer_instruction,
+                ctx.accounts.market.to_account_info(),
+                ctx.accounts.debt_reserve_vault.to_account_info(),
+                ctx.accounts.owner_debt_account.to_account_info(),
+                ctx.accounts.debt_mint.to_account_info(),
+                debt_token_program,
+                owner_debit,
+                ctx.accounts.debt_mint.decimals,
+                &[&generate_market_seeds!(ctx.accounts.market)[..]],
+                h_lp_accounts.hook_accounts(remaining_accounts),
+            )?;
+        }
         ctx.accounts.owner_debt_account.reload()?;
         let residual_credit = token_account_credit(owner_balance_before, &ctx.accounts.owner_debt_account)?;
         if let Some(payout) = expected_payout {
             require_eq!(residual_credit, payout.owner_credit, ErrorCode::BrokenInvariant);
         }
-        require_gte!(residual_credit, args.min_amount_out, ErrorCode::SlippageExceeded);
+        // The minimum bounds what the close realized, paid now or parked: the
+        // breaker only times the payout. One transfer fee on the whole.
+        let realized_credit = match expected_payout {
+            Some(payout) => payout.owner_realized_credit,
+            None if parked == 0 => residual_credit,
+            None => receipt
+                .residual
+                .checked_sub(get_transfer_fee_for_epoch(
+                    &ctx.accounts.debt_mint.to_account_info(),
+                    receipt.residual,
+                    current_epoch,
+                )?)
+                .ok_or(ErrorCode::MarketMathOverflow)?,
+        };
+        require_gte!(realized_credit, args.min_amount_out, ErrorCode::SlippageExceeded);
+        ctx.accounts
+            .market
+            .park_payout(&mut ctx.accounts.leverage_position, parked)?;
 
+        let burned = shares_before
+            .checked_sub(ctx.accounts.leverage_position.debt_shares)
+            .ok_or(ErrorCode::DebtMathOverflow)?;
+        let earned_protocol_q64 = ctx.accounts.leverage_position.referral_debt_basis.realize(
+            burned,
+            ctx.accounts
+                .market
+                .side(debt_asset)
+                .fees
+                .ledger
+                .protocol_borrow_index_q64,
+        )?;
         let referral_receipt = record_interest_paid(
             &mut ctx.accounts.market,
             debt_asset,
@@ -784,6 +871,7 @@ impl<'info> CloseLeverage<'info> {
             ctx.accounts.referral_accrual.as_deref_mut(),
             receipt.interest_paid,
             receipt.protocol_paid,
+            earned_protocol_q64,
         )?;
         ctx.accounts.debt_reserve_vault.reload()?;
         ctx.accounts.collateral_reserve_vault.reload()?;
@@ -838,7 +926,7 @@ impl<'info> CloseLeverage<'info> {
                 SwapOrigin::LeverageClose,
                 current_slot,
                 swap_event,
-                receipt.swap.start_price_nad,
+                receipt.swap.start_price_e18,
                 &ctx.accounts.market,
             )?,
             ctx.accounts.event_authority.to_account_info(),
@@ -857,6 +945,7 @@ impl<'info> CloseLeverage<'info> {
                     collateral_sold: receipt.collateral_sold,
                     closeout_value: receipt.closeout_value,
                     residual: residual_credit,
+                    parked,
                     swap: swap_event,
                     metadata: MarketEventMetadata::at_slot(authority_key, market_key, current_slot),
                 },
@@ -881,6 +970,7 @@ impl<'info> CloseLeverage<'info> {
                     margin_terms: ctx.accounts.leverage_position.margin_terms,
                     closeout_value: receipt.remaining_closeout_value,
                     owner_credit: residual_credit,
+                    parked,
                     interest_paid: receipt.interest_paid,
                     swap: Some(swap_event),
                     metadata: MarketEventMetadata::at_slot(authority_key, market_key, current_slot),
@@ -926,6 +1016,7 @@ impl<'info> CloseLeverage<'info> {
                 delegated.after_ix_data,
                 after_accounts,
                 &protected_accounts,
+                shared_payout,
                 &writable_protected_accounts,
                 LEVERAGE_DELEGATE_CLOSE_SETTLED,
                 market_key,
@@ -939,7 +1030,8 @@ impl<'info> CloseLeverage<'info> {
                 residual_credit,
             )?;
         }
-        if is_full_close {
+        // A parked payout keeps the account open until the owner withdraws it.
+        if is_full_close && ctx.accounts.leverage_position.parked_payout == 0 {
             ctx.accounts
                 .leverage_position
                 .close(ctx.accounts.position_owner.to_account_info())?;

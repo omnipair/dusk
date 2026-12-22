@@ -12,6 +12,7 @@ use crate::{
     constants::*,
     errors::ErrorCode,
     state::{
+        leverage_position::{leverage_crowding_rate_nad, leverage_equity_potential},
         BorrowPosition, FlashAmmLiquidationQuote, FlashLiquidationQuote, FutarchyAuthority, LeveragePosition,
         LiquidationHealth, Market, MarketAsset,
     },
@@ -77,7 +78,6 @@ pub struct PreviewHlpOrderTriggerArgs {
 #[derive(Accounts)]
 pub struct PreviewMarket<'info> {
     #[account(
-        mut,
         constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion,
         seeds = [
             MARKET_V2_SEED_PREFIX,
@@ -93,7 +93,6 @@ pub struct PreviewMarket<'info> {
 #[derive(Accounts)]
 pub struct PreviewHlpOrderTrigger<'info> {
     #[account(
-        mut,
         constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion,
         seeds = [
             MARKET_V2_SEED_PREFIX,
@@ -109,7 +108,6 @@ pub struct PreviewHlpOrderTrigger<'info> {
 #[derive(Accounts)]
 pub struct PreviewAddLiquidity<'info> {
     #[account(
-        mut,
         constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion,
         seeds = [
             MARKET_V2_SEED_PREFIX,
@@ -152,7 +150,6 @@ pub struct PreviewSwap<'info> {
 #[derive(Accounts)]
 pub struct PreviewBorrowCapacity<'info> {
     #[account(
-        mut,
         constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion,
         seeds = [
             MARKET_V2_SEED_PREFIX,
@@ -164,6 +161,10 @@ pub struct PreviewBorrowCapacity<'info> {
     )]
     pub market: Box<Account<'info, Market>>,
 
+    /// Borrowing is disabled in global or market reduce-only mode.
+    #[account(seeds = [FUTARCHY_AUTHORITY_SEED_PREFIX], bump = futarchy_authority.bump)]
+    pub futarchy_authority: Box<Account<'info, FutarchyAuthority>>,
+
     pub collateral_asset_mint: Box<InterfaceAccount<'info, Mint>>,
     pub debt_asset_mint: Box<InterfaceAccount<'info, Mint>>,
 }
@@ -171,7 +172,6 @@ pub struct PreviewBorrowCapacity<'info> {
 #[derive(Accounts)]
 pub struct PreviewBorrowPosition<'info> {
     #[account(
-        mut,
         constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion,
         seeds = [
             MARKET_V2_SEED_PREFIX,
@@ -218,6 +218,9 @@ pub struct PreviewBorrowPositionCapacity<'info> {
         constraint = borrow_position.market == market.key() @ ErrorCode::InvalidPositionMarket
     )]
     pub borrow_position: Box<Account<'info, BorrowPosition>>,
+    /// Borrowing is disabled in global or market reduce-only mode.
+    #[account(seeds = [FUTARCHY_AUTHORITY_SEED_PREFIX], bump = futarchy_authority.bump)]
+    pub futarchy_authority: Box<Account<'info, FutarchyAuthority>>,
     pub collateral_asset_mint: Box<InterfaceAccount<'info, Mint>>,
     pub debt_asset_mint: Box<InterfaceAccount<'info, Mint>>,
 }
@@ -230,12 +233,13 @@ pub struct PreviewSide {
     pub quote_hlp_backing_inventory: u64,
     pub srlp_supply: u64,
     pub srlp_exchange_rate_nad: u128,
-    pub spot_price_nad: u64,
-    pub price_ema_nad: u64,
-    pub directional_price_ema_nad: u64,
+    pub spot_price_e18: u128,
+    pub price_ema_e18: u128,
+    pub directional_price_ema_e18: u128,
     pub conservative_depth_nad: u128,
     pub borrow_index_nad: u128,
     pub borrow_apr_nad: u128,
+    /// Indexed fixed and isolated debt divided by that debt plus reserve cash, in basis points.
     pub utilization_bps: u64,
     pub fixed_debt: u128,
     pub isolated_debt: u128,
@@ -253,6 +257,48 @@ pub struct MarketPreview {
     pub liquidity_nad: u128,
     pub health: MarketHealth,
     pub amm: PreviewAmm,
+    pub leverage: PreviewLeverage,
+}
+
+/// Outflow circuit breaker room now, in raw atoms per side. An outflow from
+/// the reserve or leverage vault must fit both its side's `cash` and
+/// `custody` room; a collateral withdrawal only `custody`. Borrows fit
+/// `borrow`. Larger requests revert; take what fits and retry as it refills.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PreviewOutflow {
+    pub withdrawals_paused: bool,
+    pub base_cash: u64,
+    pub base_custody: u64,
+    pub base_borrow: u64,
+    pub quote_cash: u64,
+    pub quote_custody: u64,
+    pub quote_borrow: u64,
+    /// Each side's cash-meter cap: how much refills per 24 hours.
+    pub base_daily_cap: u64,
+    pub quote_daily_cap: u64,
+}
+
+/// What a new leverage position on each collateral asset is admitted
+/// against, from the same functions admission calls.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PreviewLeverage {
+    pub base_collateral: PreviewLeverageCollateral,
+    pub quote_collateral: PreviewLeverageCollateral,
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PreviewLeverageCollateral {
+    /// `Market::leverage_reference_depth`, in collateral atoms. 0 where
+    /// it fails (no cash or no curve depth): leverage admission fails there
+    /// too, and the other two fields read 0.
+    pub reference_depth: u64,
+    /// The crowding curve's equity per collateral atom at the current
+    /// exposure, in NAD: 10% plus a tenth of the exposure's excess over 20%
+    /// of the reference depth.
+    pub crowding_rate_nad: u128,
+    /// `Market::leverage_admission_potential`: cumulative equity in
+    /// collateral atoms times NAD at the current exposure.
+    pub equity_potential_nad: u128,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -266,9 +312,8 @@ pub struct PreviewAmm {
     pub initialized: bool,
     pub executable_base_reserve: u64,
     pub executable_quote_reserve: u64,
-    pub center_price_nad: u64,
-    pub price_ema_nad: u64,
-    pub last_trade_price_nad: u64,
+    pub center_price_e18: u128,
+    pub price_ema_e18: u128,
     pub last_observation_slot: u64,
     pub last_adjustment_slot: u64,
     pub volatility_accumulator_nad: u64,
@@ -288,8 +333,8 @@ pub struct PreviewAmm {
     pub peak_amplification_nad: u64,
     pub core_half_width_bps: u16,
     pub fade_width_bps: u16,
-    pub lower_range_price_nad: u64,
-    pub upper_range_price_nad: u64,
+    pub lower_range_price_e18: u128,
+    pub upper_range_price_e18: u128,
     pub concentrated_curve_branch: u8,
     pub ordinary_base_reserve_nad: u128,
     pub ordinary_quote_reserve_nad: u128,
@@ -348,14 +393,14 @@ pub struct SwapPreview {
     pub divergence_fee_rate_nad: u64,
     pub volatility_fee_rate_nad: u64,
     pub total_fee_rate_nad: u64,
-    pub start_price_nad: u64,
+    pub start_price_e18: u128,
     /// Invariant-preserving executable trade endpoint.
-    pub trade_end_price_nad: u64,
+    pub trade_end_price_e18: u128,
     /// Final executable marginal price. A protected retained surcharge is
     /// non-quoteable, so it does not change this value.
-    pub reserve_end_price_nad: u64,
-    pub center_price_nad: u64,
-    pub price_ema_nad: u64,
+    pub reserve_end_price_e18: u128,
+    pub center_price_e18: u128,
+    pub price_ema_e18: u128,
     pub decayed_volatility_nad: u64,
     pub post_success_volatility_nad: u64,
     pub retention_active: bool,
@@ -369,14 +414,14 @@ pub struct SwapPreview {
     pub retention_hard_cap_nad: u128,
     /// Concentrated range metadata. Zeroes mean the curve has no concentrated
     /// ranges: a CPMM curve, or an AMM that is not yet initialized.
-    pub lower_range_price_nad: u64,
-    pub upper_range_price_nad: u64,
+    pub lower_range_price_e18: u128,
+    pub upper_range_price_e18: u128,
     /// 0=lower tail, 1=lower shoulder, 2=inner band,
     /// 3=upper shoulder, 4=upper tail.
     pub concentrated_curve_branch: u8,
     pub ordinary_base_reserve_nad: u128,
     pub ordinary_quote_reserve_nad: u128,
-    pub final_spot_price_nad: u64,
+    pub final_spot_price_e18: u128,
     pub base_hlp_quote_debt_delta: i128,
     pub quote_hlp_base_debt_delta: i128,
     /// Funding recovery funded exclusively by the stressed hLP.
@@ -403,7 +448,6 @@ pub struct BorrowCapacityPreview {
     pub max_debt_by_daily_limit: u64,
     pub max_debt: u64,
     pub max_borrow_amount: u64,
-    pub borrow_market_health_floor_bps: u16,
     pub global_health_contribution_cap_bps: u16,
     pub projected_borrow_amount: u64,
     pub projected_debt_amount: u64,
@@ -413,7 +457,10 @@ pub struct BorrowCapacityPreview {
     pub projected_effective_existing_debt_nad: u128,
     pub max_cf_bps: u16,
     pub liquidation_cf_bps: u16,
-    pub liquidation_debt_per_collateral_price_nad: u64,
+    pub liquidation_debt_per_collateral_price_e18: u128,
+    /// Global or market reduce-only mode: `max_debt` and `max_borrow_amount`
+    /// are zero because every borrow would revert.
+    pub reduce_only: bool,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -427,10 +474,13 @@ pub struct PositionDebtSidePreview {
     pub health_bps: u64,
     pub max_cf_bps: u16,
     pub liquidation_cf_bps: u16,
-    pub liquidation_reference_price_nad: u64,
+    pub liquidation_reference_price_e18: u128,
     pub liquidation_health_bps: u64,
     pub is_liquidatable: bool,
-    /// Maximum debt-token credit that the current liquidation policy permits.
+    /// Debt-token repayment of the flash liquidation this position allows
+    /// now: a full close's when one is allowed (below the debt when the
+    /// collateral cannot cover it), otherwise the close-factor partial's.
+    /// Zero when the position cannot be liquidated.
     pub max_repay_amount: u64,
     pub liquidation_health: crate::state::LiquidationHealth,
     pub liquidation_rates: Option<crate::state::LiquidationRates>,
@@ -470,8 +520,11 @@ pub struct BorrowPositionCapacityPreview {
     pub collateral_value_nad: u128,
     pub max_cf_bps: u16,
     pub liquidation_cf_bps: u16,
-    pub liquidation_debt_per_collateral_price_nad: u64,
+    pub liquidation_debt_per_collateral_price_e18: u128,
     pub borrow_allowed: bool,
+    /// Global or market reduce-only mode: borrowing is disabled, and
+    /// collateral can leave only once the position has no debt.
+    pub reduce_only: bool,
 }
 
 impl<'info> PreviewBorrowPositionCapacity<'info> {
@@ -495,6 +548,8 @@ impl<'info> PreviewBorrowPositionCapacity<'info> {
             ErrorCode::InvalidArgument
         );
         market.update()?;
+        let reduce_only = ctx.accounts.futarchy_authority.is_reduce_only(market.reduce_only);
+        let has_debt = position.fixed_base_debt(&market.debt)? > 0 || position.fixed_quote_debt(&market.debt)? > 0;
         let current_collateral_amount = position.collateral(collateral_asset);
         let epoch = Clock::get()?.epoch;
         let change = u64::try_from(args.collateral_change.unsigned_abs()).map_err(|_| ErrorCode::MarketMathOverflow)?;
@@ -506,6 +561,7 @@ impl<'info> PreviewBorrowPositionCapacity<'info> {
                 crate::instructions::leverage_collateral_fee(&ctx.accounts.collateral_asset_mint, epoch)?,
             )?;
         } else if args.collateral_change < 0 {
+            require!(!reduce_only || !has_debt, ErrorCode::ReduceOnlyHasDebt);
             market.withdraw_collateral_with_fee(
                 position,
                 collateral_asset,
@@ -533,11 +589,24 @@ impl<'info> PreviewBorrowPositionCapacity<'info> {
         let quote = market.position_capacity_quote_with_market_fees(
             position,
             collateral_asset,
-            args.projected_borrow_amount,
+            args.projected_borrow_amount.or(reduce_only.then_some(0)),
             borrow_capacity,
             Clock::get()?.slot,
             fees,
         )?;
+        // Execution rejects every borrow in reduce-only mode and lets
+        // collateral leave only a debt-free position.
+
+        let (max_borrow_amount, borrow_allowed) = if reduce_only {
+            (quote.max_borrow_amount.map(|_| 0), false)
+        } else {
+            (quote.max_borrow_amount, quote.borrow_allowed)
+        };
+        let max_withdraw_amount = if reduce_only && has_debt {
+            quote.max_withdraw_amount.map(|_| 0)
+        } else {
+            quote.max_withdraw_amount
+        };
         Ok(BorrowPositionCapacityPreview {
             owner: position.owner,
             market: market_key,
@@ -547,15 +616,62 @@ impl<'info> PreviewBorrowPositionCapacity<'info> {
             current_collateral_amount,
             collateral_amount: position.collateral(collateral_asset),
             existing_debt_amount: quote.existing_debt,
-            max_borrow_amount: quote.max_borrow_amount,
-            max_withdraw_amount: quote.max_withdraw_amount,
+            max_borrow_amount,
+            max_withdraw_amount,
             projected_borrow_amount: quote.projected_borrow_amount,
             projected_debt_amount: quote.projected_debt_amount,
             collateral_value_nad: quote.collateral_value_nad,
             max_cf_bps: quote.max_cf_bps,
             liquidation_cf_bps: quote.liquidation_cf_bps,
-            liquidation_debt_per_collateral_price_nad: quote.liquidation_price_nad,
-            borrow_allowed: quote.borrow_allowed,
+            liquidation_debt_per_collateral_price_e18: quote.liquidation_price_e18,
+            borrow_allowed,
+            reduce_only,
+        })
+    }
+}
+
+#[derive(Accounts)]
+pub struct PreviewOutflowRoom<'info> {
+    #[account(
+        constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion,
+        seeds = [
+            MARKET_V2_SEED_PREFIX,
+            market.base_side.asset_mint.as_ref(),
+            market.quote_side.asset_mint.as_ref(),
+            market.params_hash.as_ref(),
+        ],
+        bump = market.bump
+    )]
+    pub market: Box<Account<'info, Market>>,
+    /// Holds the global cap share the market mirrors at its next accrual.
+    #[account(seeds = [FUTARCHY_AUTHORITY_SEED_PREFIX], bump = futarchy_authority.bump)]
+    pub futarchy_authority: Box<Account<'info, FutarchyAuthority>>,
+}
+
+impl<'info> PreviewOutflowRoom<'info> {
+    /// Outflow circuit breaker room now, under the global cap share the next
+    /// metered instruction applies. Reads only the breaker state, so it needs
+    /// no oracle.
+    pub fn handle(ctx: Context<Self>) -> Result<PreviewOutflow> {
+        let market: &Market = &ctx.accounts.market;
+        let cap_bps = ctx.accounts.futarchy_authority.outflow_cap_bps;
+        let slot = Clock::get()?.slot;
+        let outflow = market.outflow_available(slot, cap_bps, crate::state::OutflowKind::Outflow)?;
+        let borrow = market.outflow_available(slot, cap_bps, crate::state::OutflowKind::Borrow)?;
+        let mut state = *market.outflow;
+        state.advance(slot)?;
+        state.cap_bps = cap_bps;
+        let daily_cap = |side: usize| u64::try_from(state.cap_nad(0, side) / u128::from(NAD)).unwrap_or(u64::MAX);
+        Ok(PreviewOutflow {
+            withdrawals_paused: market.outflow.withdrawals_paused,
+            base_cash: outflow[0][0],
+            base_custody: outflow[0][1],
+            base_borrow: borrow[0][0].min(borrow[0][1]),
+            quote_cash: outflow[1][0],
+            quote_custody: outflow[1][1],
+            quote_borrow: borrow[1][0].min(borrow[1][1]),
+            base_daily_cap: daily_cap(0),
+            quote_daily_cap: daily_cap(1),
         })
     }
 }
@@ -575,9 +691,8 @@ impl<'info> PreviewMarket<'info> {
                 initialized: state.initialized,
                 executable_base_reserve: metrics.executable_base_reserve,
                 executable_quote_reserve: metrics.executable_quote_reserve,
-                center_price_nad: state.center_price_nad,
-                price_ema_nad: state.price_ema_nad,
-                last_trade_price_nad: state.last_trade_price_nad,
+                center_price_e18: state.center_price_e18,
+                price_ema_e18: state.price_ema_e18,
                 last_observation_slot: state.last_observation_slot,
                 last_adjustment_slot: state.last_adjustment_slot,
                 volatility_accumulator_nad: state.volatility_accumulator_nad,
@@ -601,8 +716,8 @@ impl<'info> PreviewMarket<'info> {
                 peak_amplification_nad: concentrated_parameters.peak_amplification_nad,
                 core_half_width_bps: concentrated_parameters.core_half_width_bps,
                 fade_width_bps: concentrated_parameters.fade_width_bps,
-                lower_range_price_nad: metrics.lower_range_price_nad,
-                upper_range_price_nad: metrics.upper_range_price_nad,
+                lower_range_price_e18: metrics.lower_range_price_e18,
+                upper_range_price_e18: metrics.upper_range_price_e18,
                 concentrated_curve_branch: metrics.concentrated_curve_branch,
                 ordinary_base_reserve_nad: metrics.ordinary_base_reserve_nad,
                 ordinary_quote_reserve_nad: metrics.ordinary_quote_reserve_nad,
@@ -621,8 +736,26 @@ impl<'info> PreviewMarket<'info> {
             )?,
             health: market.market_health()?,
             amm,
+            leverage: PreviewLeverage {
+                base_collateral: preview_leverage_collateral(market, MarketAsset::Base)?,
+                quote_collateral: preview_leverage_collateral(market, MarketAsset::Quote)?,
+            },
         })
     }
+}
+
+fn preview_leverage_collateral(market: &Market, asset: MarketAsset) -> Result<PreviewLeverageCollateral> {
+    // Admission fails wherever the reference depth does, so the preview
+    // reports zeros there rather than failing the whole market preview.
+    let Ok(reference_depth) = market.leverage_reference_depth(asset) else {
+        return Ok(PreviewLeverageCollateral::default());
+    };
+    let exposure = market.leverage_collateral_exposure(asset);
+    Ok(PreviewLeverageCollateral {
+        reference_depth,
+        crowding_rate_nad: leverage_crowding_rate_nad(exposure, reference_depth)?,
+        equity_potential_nad: leverage_equity_potential(exposure, reference_depth)?,
+    })
 }
 
 impl<'info> PreviewHlpOrderTrigger<'info> {
@@ -777,7 +910,7 @@ impl<'info> PreviewSwap<'info> {
         )?;
         let projected_protected_profit_per_share_nad = quote_market.amm.spendable_protected_profit_nad();
         let market: &Market = quote_market;
-        let concentrated_metadata = market.amm_preview_metrics(quote.reserve_end_price_nad)?;
+        let concentrated_metadata = market.amm_preview_metrics(quote.reserve_end_price_e18)?;
         let (market_side_in, market_side_out) = market.swap_sides(asset_in);
         Ok(SwapPreview {
             asset_in,
@@ -809,11 +942,11 @@ impl<'info> PreviewSwap<'info> {
             divergence_fee_rate_nad: quote.fee.divergence_fee_rate_nad,
             volatility_fee_rate_nad: quote.fee.volatility_fee_rate_nad,
             total_fee_rate_nad: quote.fee.total_fee_rate_nad,
-            start_price_nad: quote.start_price_nad,
-            trade_end_price_nad: quote.end_price_nad,
-            reserve_end_price_nad: quote.reserve_end_price_nad,
-            center_price_nad: market.amm.center_price_nad,
-            price_ema_nad: market.amm.price_ema_nad,
+            start_price_e18: quote.start_price_e18,
+            trade_end_price_e18: quote.end_price_e18,
+            reserve_end_price_e18: quote.reserve_end_price_e18,
+            center_price_e18: market.amm.center_price_e18,
+            price_ema_e18: market.amm.price_ema_e18,
             decayed_volatility_nad: quote.decayed_volatility_nad,
             post_success_volatility_nad: quote.post_success_volatility_nad,
             retention_active: market.amm.retain_dynamic_surcharge,
@@ -825,12 +958,12 @@ impl<'info> PreviewSwap<'info> {
             retention_required_nad: market.amm.retention_required_nad,
             retention_stop_nad: market.amm.retention_stop_nad,
             retention_hard_cap_nad: market.amm.retention_hard_cap_nad,
-            lower_range_price_nad: concentrated_metadata.lower_range_price_nad,
-            upper_range_price_nad: concentrated_metadata.upper_range_price_nad,
+            lower_range_price_e18: concentrated_metadata.lower_range_price_e18,
+            upper_range_price_e18: concentrated_metadata.upper_range_price_e18,
             concentrated_curve_branch: concentrated_metadata.concentrated_curve_branch,
             ordinary_base_reserve_nad: concentrated_metadata.ordinary_base_reserve_nad,
             ordinary_quote_reserve_nad: concentrated_metadata.ordinary_quote_reserve_nad,
-            final_spot_price_nad: concentrated_metadata.final_spot_price_nad,
+            final_spot_price_e18: concentrated_metadata.final_spot_price_e18,
             base_hlp_quote_debt_delta: concentrated_debt_deltas.0,
             quote_hlp_base_debt_delta: concentrated_debt_deltas.1,
             hlp_recovery_target_asset: quote.recovery.target_asset,
@@ -870,13 +1003,17 @@ impl<'info> PreviewBorrowCapacity<'info> {
                 Clock::get()?.epoch,
             )?,
         };
+        let reduce_only = ctx.accounts.futarchy_authority.is_reduce_only(market.reduce_only);
+        // `borrow` also reverts before the market starts.
+        let closed = reduce_only || Clock::get()?.unix_timestamp < market.config.start_time;
         let quote = market.borrow_capacity_quote_with_market_fees(
             collateral_asset,
             args.collateral_amount,
             fees,
-            args.projected_borrow_amount,
+            args.projected_borrow_amount.or(closed.then_some(0)),
             slot,
         )?;
+        let max_debt = if closed { 0 } else { quote.max_debt };
 
         Ok(BorrowCapacityPreview {
             collateral_asset,
@@ -886,19 +1023,19 @@ impl<'info> PreviewBorrowCapacity<'info> {
             max_debt_by_health: quote.max_debt_by_health,
             max_debt_by_cash: quote.max_debt_by_cash,
             max_debt_by_daily_limit: quote.max_debt_by_daily_limit,
-            max_debt: quote.max_debt,
-            max_borrow_amount: quote.max_debt,
-            borrow_market_health_floor_bps: market.config.borrow_market_health_floor_bps,
+            max_debt,
+            max_borrow_amount: max_debt,
             global_health_contribution_cap_bps: market.config.global_health_contribution_cap_bps,
             projected_borrow_amount: quote.projected_debt_amount,
-            projected_debt_amount: quote.projected_debt_amount,
+            projected_debt_amount: quote.projected_debt,
             projected_health_bps: quote.projected_health_bps,
             projected_global_market_health_bps: quote.projected_terms.projected_market_health_bps,
             projected_global_health_contribution: quote.projected_global_health_contribution,
             projected_effective_existing_debt_nad: quote.projected_terms.effective_existing_debt_nad,
             max_cf_bps: quote.projected_terms.max_cf_bps,
             liquidation_cf_bps: quote.projected_terms.liquidation_cf_bps,
-            liquidation_debt_per_collateral_price_nad: quote.liquidation_debt_per_collateral_price_nad,
+            liquidation_debt_per_collateral_price_e18: quote.liquidation_debt_per_collateral_price_e18,
+            reduce_only,
         })
     }
 }
@@ -930,12 +1067,14 @@ impl<'info> PreviewBorrowPosition<'info> {
                 borrow_position,
                 MarketAsset::Base,
                 crate::instructions::leverage_collateral_liquidation_fee(&ctx.accounts.quote_mint, epoch)?,
+                crate::instructions::leverage_collateral_fee(&ctx.accounts.quote_mint, epoch)?,
             )?,
             quote_debt: preview_position_debt_side(
                 market,
                 borrow_position,
                 MarketAsset::Quote,
                 crate::instructions::leverage_collateral_liquidation_fee(&ctx.accounts.base_mint, epoch)?,
+                crate::instructions::leverage_collateral_fee(&ctx.accounts.base_mint, epoch)?,
             )?,
         })
     }
@@ -943,13 +1082,13 @@ impl<'info> PreviewBorrowPosition<'info> {
 
 fn preview_side(market: &Market, asset: MarketAsset, slot: u64) -> Result<PreviewSide> {
     let side = market.side(asset);
-    let price_ema_nad = match asset {
-        MarketAsset::Base => market.risk.base_price_ema_nad,
-        MarketAsset::Quote => market.risk.quote_price_ema_nad,
+    let price_ema_e18 = match asset {
+        MarketAsset::Base => market.risk.base_price_ema_e18,
+        MarketAsset::Quote => market.risk.quote_price_ema_e18,
     };
-    let directional_price_ema_nad = match asset {
-        MarketAsset::Base => market.risk.directional_base_price_ema_nad,
-        MarketAsset::Quote => market.risk.directional_quote_price_ema_nad,
+    let directional_price_ema_e18 = match asset {
+        MarketAsset::Base => market.risk.directional_base_price_ema_e18,
+        MarketAsset::Quote => market.risk.directional_quote_price_ema_e18,
     };
     if !market.amm.initialized
         && market.base_side.shares.srlp_supply == market.quote_side.shares.srlp_supply
@@ -969,13 +1108,16 @@ fn preview_side(market: &Market, asset: MarketAsset, slot: u64) -> Result<Previe
                 MarketAsset::Base => market.debt.base_borrow_apr_nad,
                 MarketAsset::Quote => market.debt.quote_borrow_apr_nad,
             },
-            price_ema_nad,
-            directional_price_ema_nad,
+            price_ema_e18,
+            directional_price_ema_e18,
             ..PreviewSide::default()
         });
     }
     let lending = market.lending_side_preview(asset, slot)?;
-    let prices = market.side_prices_at(asset, market.current_base_price_nad()?)?;
+    let spot = market
+        .current_concentrated_spot_prices_e18()?
+        .ok_or(ErrorCode::BrokenInvariant)?;
+    let prices = market.side_prices_at(asset, spot)?;
 
     Ok(PreviewSide {
         live_reserve: side.reserves.live_reserve,
@@ -984,9 +1126,9 @@ fn preview_side(market: &Market, asset: MarketAsset, slot: u64) -> Result<Previe
         quote_hlp_backing_inventory: side.reserves.quote_hlp_backing_inventory,
         srlp_supply: side.shares.srlp_supply,
         srlp_exchange_rate_nad: side.srlp_exchange_rate_nad()?,
-        spot_price_nad: prices.spot_price_nad,
-        price_ema_nad: prices.price_ema_nad,
-        directional_price_ema_nad,
+        spot_price_e18: prices.spot_price_e18,
+        price_ema_e18: prices.price_ema_e18,
+        directional_price_ema_e18,
         conservative_depth_nad: lending.conservative_depth_nad,
         borrow_index_nad: lending.borrow_index_nad,
         borrow_apr_nad: lending.borrow_apr_nad,
@@ -1000,21 +1142,41 @@ fn preview_side(market: &Market, asset: MarketAsset, slot: u64) -> Result<Previe
     })
 }
 
+/// `collateral_fee` values the collateral for eligibility, as a liquidation
+/// does; `transfer_fee` is the fee the collateral transfer itself pays.
 fn preview_position_debt_side(
     market: &Market,
     borrow_position: &BorrowPosition,
     debt_asset: MarketAsset,
     collateral_fee: crate::transitions::LeverageCollateralFee,
+    transfer_fee: crate::transitions::LeverageCollateralFee,
 ) -> Result<PositionDebtSidePreview> {
     let quote = market.position_debt_side_quote(borrow_position, debt_asset, collateral_fee)?;
 
-    let health = market.flash_liquidation_health(
-        &crate::transitions::flash_liquidation::LiquidationPositionRef::Borrow(borrow_position),
-        debt_asset,
-        collateral_fee,
-    )?;
+    let position = crate::transitions::flash_liquidation::LiquidationPositionRef::Borrow(borrow_position);
+    let health = market.flash_liquidation_health(&position, debt_asset, collateral_fee)?;
 
     let eligible = health.eligible()?;
+    // The repayment the flash liquidation would execute now, quoted as
+    // `begin_flash_liquidation` quotes it: the full close's when one is
+    // allowed, otherwise the close-factor partial's. The debt fee changes
+    // only the payment, not the repayment.
+    let max_repay_amount = if eligible {
+        let quote = |full| {
+            market.quote_flash_liquidation(
+                &position,
+                debt_asset,
+                u64::MAX,
+                full,
+                transfer_fee,
+                collateral_fee,
+                crate::transitions::LeverageCollateralFee::default(),
+            )
+        };
+        quote(true).or_else(|_| quote(false)).map_or(0, |quote| quote.repayment)
+    } else {
+        0
+    };
     Ok(PositionDebtSidePreview {
         debt_asset: quote.debt_asset,
         collateral_asset: quote.collateral_asset,
@@ -1025,10 +1187,10 @@ fn preview_position_debt_side(
         health_bps: quote.health_bps,
         max_cf_bps: quote.max_cf_bps,
         liquidation_cf_bps: quote.liquidation_cf_bps,
-        liquidation_reference_price_nad: quote.liquidation_reference_price_nad,
+        liquidation_reference_price_e18: quote.liquidation_reference_price_e18,
         liquidation_health_bps: quote.liquidation_health_bps,
         is_liquidatable: eligible,
-        max_repay_amount: quote.max_repay_amount,
+        max_repay_amount,
         liquidation_health: health,
         liquidation_rates: if eligible { Some(health.rates()?) } else { None },
     })
@@ -1415,8 +1577,6 @@ impl PreviewEmergencyLiquidation<'_> {
             collateral_fee,
             leverage_collateral_liquidation_fee(&a.collateral_mint, clock.epoch)?,
             debt_fee,
-            clock.unix_timestamp,
-            clock.slot,
         )?;
         a.market.quote_flash_amm_liquidation(
             &position,
@@ -1514,8 +1674,6 @@ impl PreviewFlashLiquidation<'_> {
             leverage_collateral_fee(&a.collateral_mint, clock.epoch)?,
             leverage_collateral_liquidation_fee(&a.collateral_mint, clock.epoch)?,
             leverage_collateral_fee(&a.debt_mint, clock.epoch)?,
-            clock.unix_timestamp,
-            clock.slot,
         )
     }
 }
@@ -1527,6 +1685,7 @@ pub struct PreviewHlpFlash<'info> {
     #[account(constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion)]
     pub market: Box<Account<'info, Market>>,
     pub futarchy_authority: Box<Account<'info, FutarchyAuthority>>,
+    pub target_hlp_mint: Box<InterfaceAccount<'info, Mint>>,
     pub target_mint: Box<InterfaceAccount<'info, Mint>>,
     pub borrowed_mint: Box<InterfaceAccount<'info, Mint>>,
 }
@@ -1557,6 +1716,13 @@ impl PreviewHlpFlash<'_> {
         let clock = Clock::get()?;
         a.market.accrue_interest_to_slot(clock.slot)?;
         a.market.advance_amm_clock(clock.slot)?;
+        require_keys_eq!(
+            a.target_hlp_mint.key(),
+            a.market.side(target).hlp_mint,
+            ErrorCode::InvalidLpMintKey
+        );
+        require!(a.target_hlp_mint.supply > 0, ErrorCode::InsufficientLiquidity);
+        crate::instructions::reconcile_live_hlp_supply(&mut a.market, target, a.target_hlp_mint.supply, false)?;
         a.market.quote_hlp_flash_recovery(
             target,
             leverage_collateral_fee(&a.target_mint, clock.epoch)?,

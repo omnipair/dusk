@@ -1,20 +1,21 @@
 use super::swap::InventorySettlement;
 use crate::{
-    constants::NAD,
     errors::ErrorCode,
     state::*,
     transitions::{
         amm::{ConcentratedCurveGeometry, PreparedSwap, SwapRequest},
         flash_liquidation::LiquidationReads,
+        lending::collateral_curve_base_price_e18,
         liquidity::{prepare_concentrated_hlp_transition_at_current_state, IntegratedCurveState, SwapCashPolicy},
-        AmmSwapQuote, HlpRebalanceReceipt, HlpYieldEligibility,
+        AmmSwapQuote, HlpRebalanceReceipt,
     },
 };
 use anchor_lang::prelude::*;
 
 impl Market {
-    // Only the EMA price/depth and configured shape define these coordinates,
-    // on the native curve: the EMA already observes any oracle adjustment of
+    // Only the EMA price, the settlement depth (`Risk::settlement_depth_nad`:
+    // the depth EMA, never above the live depth) and the configured shape
+    // define these coordinates, on the native curve: the EMA already observes any oracle adjustment of
     // the live market, so the reference never applies the oracle again. hLP
     // cash, claims and debt belong to real settlement, never this quote.
     // `scratch` holds the reference; a previous reference is refreshed in place.
@@ -29,19 +30,16 @@ impl Market {
         reads: &mut LiquidationReads,
     ) -> Result<(&'s Market, IntegratedCurveState, ConcentratedCurveGeometry)> {
         let risk = reads.risk_at_slot(self, current_slot)?;
-        let collateral_price = self.pessimistic_collateral_price_nad(collateral_asset, &risk, false);
+        let collateral_price = self.pessimistic_collateral_price_e18(collateral_asset, &risk, false);
         require_gt!(collateral_price, 0, ErrorCode::InvalidSettlementPrice);
         // The two symmetric EMAs are averaged independently; they are not
-        // generally reciprocals. Use the same collateral direction as health.
-        let price = if collateral_asset == MarketAsset::Base {
-            collateral_price
-        } else {
-            u64::try_from(u128::from(NAD).pow(2) / u128::from(collateral_price))
-                .map_err(|_| ErrorCode::MarketMathOverflow)?
-        };
+        // generally reciprocals. Use the same collateral direction as health,
+        // and the lending curve's rounded-up reciprocal, so quote collateral
+        // never executes above its health mark.
+        let price = collateral_curve_base_price_e18(collateral_asset, collateral_price)?;
         let curve = reads.ema_curve(
             price,
-            risk.curve_depth_ema_nad,
+            risk.settlement_depth_nad(),
             self.config.amm.concentrated_curve_parameters()?,
         )?;
         let (cache, point, geometry) = (curve.cache, curve.center, curve.geometry);
@@ -49,7 +47,7 @@ impl Market {
         reference.oracle.policy.lambda_bps = 0;
         reference.oracle.runtime = RuntimePricing::default();
         reference.amm.initialized = true;
-        reference.amm.center_price_nad = price;
+        reference.amm.center_price_e18 = price;
         reference.amm.concentrated_curve_cache = cache;
         // These shares only affect the discarded virtual fee-compounding end.
         // The real prepared swap separately captures all fee/yield ownership.
@@ -69,7 +67,7 @@ impl Market {
 }
 
 impl SwapRequest {
-    /// Quote only the synthetic EMA-price, smoothed-depth liquidation curve.
+    /// Quote only the synthetic EMA-price, settlement-depth liquidation curve.
     /// This deliberately avoids constructing the real hLP transition, so an
     /// insolvent hLP vault cannot block pricing its own terminal close.
     pub(crate) fn quote_ema_liquidation(
@@ -85,7 +83,7 @@ impl SwapRequest {
             self.current_slot,
             self.current_unix_timestamp,
             reference.dynamic_fee_pre_state(self.current_slot)?,
-            reference.amm.center_price_nad,
+            reference.amm.center_price_e18,
         )?;
         reference
             .quote_concentrated_integrated_with_fee_from_state(
@@ -109,13 +107,12 @@ impl SwapRequest {
     ) -> Result<Box<PreparedSwap>> {
         market.accrue_interest_to_slot(self.current_slot)?;
         market.prepare_amm_for_swap(self.current_slot)?;
+        // Same order as an ordinary swap: apply at most one earlier center
+        // target before freezing the curve this liquidation trades on.
+        market.advance_one_amm_controller_target(self.current_slot)?;
         reads.market_changed();
         let quote = self.quote_ema_liquidation(market, scratch, reads)?;
-        let eligibility = HlpYieldEligibility {
-            srlp_supply: market.base_side.shares.srlp_supply,
-            base_hlp_srlp_shares: market.base_hlp_vault.srlp_shares,
-            quote_hlp_srlp_shares: market.quote_hlp_vault.srlp_shares,
-        };
+        let (eligibility, _) = market.swap_fee_eligibility(self.current_slot)?;
         Ok(Box::new(PreparedSwap {
             quoted_slot: self.current_slot,
             quote,
@@ -130,13 +127,14 @@ impl SwapRequest {
             fee_eligible_srlp_supply: eligibility.srlp_supply,
             interest_eligibility: eligibility,
             cash_policy: SwapCashPolicy::LiquidationQuote,
+            funds_depth_refill: false,
             post_fee_curve_cache: None,
             // Real funding cash floors only; apply reconstructs after settlement.
             concentrated_transition: Some(Box::new(prepare_concentrated_hlp_transition_at_current_state(market)?)),
             inventory_settlement: Some(InventorySettlement {
                 curve_revision: market.curve_revision,
-                actual_start_price_nad: market
-                    .current_concentrated_spot_price_nad()?
+                actual_start_price_e18: market
+                    .current_concentrated_spot_price_e18()?
                     .ok_or(ErrorCode::BrokenInvariant)?,
             }),
         }))

@@ -1,14 +1,15 @@
 use anchor_lang::prelude::*;
 use spl_token_2022::extension::transfer_fee::TransferFee;
 
+use super::amm::SwapRequest;
 use super::liquidity::{
-    current_hlp_signed_navs_with_prices, hlp_curve_prices_from_base_price_nad, IntegratedCurveState, SwapCashPolicy,
+    current_hlp_signed_navs_with_prices, hlp_curve_prices_from_base_price_e18, IntegratedCurveState, SwapCashPolicy,
 };
-use super::{AmmSwapQuote, HlpRebalanceReceipt, SwapFeeBreakdown};
+use super::{flash_liquidation::LiquidationReads, AmmSwapQuote, HlpRebalanceReceipt, SwapFeeBreakdown};
 use crate::{
-    constants::{BPS_DENOMINATOR, LEVERAGE_MAX_MULTIPLIER_BPS, NAD},
+    constants::{BPS_DENOMINATOR, LEVERAGE_MAX_MULTIPLIER_BPS},
     errors::ErrorCode,
-    math::{ceil_div, mul_div_ceil_u128, mul_div_u128, realized_interest_split},
+    math::{ceil_div, mul_div_ceil_u128, mul_div_u128, realized_interest_split, Price, Rounding},
     state::{Debt, LeveragePosition, Market, MarketAsset, ProtocolAuctionSplit},
 };
 
@@ -114,9 +115,9 @@ pub(crate) fn require_leverage_entry_limit(
     debt_asset: MarketAsset,
     notional_amount: u64,
     collateral_amount: u64,
-    limit_price_nad: u64,
+    limit_price_e18: u128,
 ) -> Result<()> {
-    if limit_price_nad == 0 {
+    if limit_price_e18 == 0 {
         return Ok(());
     }
     require!(notional_amount > 0 && collateral_amount > 0, ErrorCode::AmountZero);
@@ -124,41 +125,23 @@ pub(crate) fn require_leverage_entry_limit(
         MarketAsset::Base => (notional_amount, collateral_amount),
         MarketAsset::Quote => (collateral_amount, notional_amount),
     };
-    let base_decimals = market.base_side.asset_decimals;
-    let quote_decimals = market.quote_side.asset_decimals;
-    let (numerator_scale, denominator) = if base_decimals >= quote_decimals {
-        let decimal_scale = 10_u128
-            .checked_pow((base_decimals - quote_decimals) as u32)
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-        (
-            (NAD as u128)
-                .checked_mul(decimal_scale)
-                .ok_or(ErrorCode::MarketMathOverflow)?,
-            base_amount as u128,
-        )
-    } else {
-        let decimal_scale = 10_u128
-            .checked_pow((quote_decimals - base_decimals) as u32)
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-        (
-            NAD as u128,
-            (base_amount as u128)
-                .checked_mul(decimal_scale)
-                .ok_or(ErrorCode::MarketMathOverflow)?,
-        )
-    };
-    let execution_price_nad = u64::try_from(match debt_asset {
+    // A price of the two amounts at the market amount scale: the same
+    // rational as scaling one raw amount by the decimal gap, without a
+    // PRICE_SCALE * 10^gap factor that took the bit-by-bit quotient on wide
+    // gaps.
+    let base = market.normalize_amount(u128::from(base_amount), market.base_side.asset_decimals)?;
+    let quote = market.normalize_amount(u128::from(quote_amount), market.quote_side.asset_decimals)?;
+    let execution_price_e18 = match debt_asset {
         // Base is sold for Quote. Floor so an order cannot pass unless the
         // received Quote-per-Base is at least its lower limit.
-        MarketAsset::Base => mul_div_u128(quote_amount as u128, numerator_scale, denominator)?,
+        MarketAsset::Base => Price::from_reserves(quote, base, Rounding::Down)?,
         // Quote is sold for Base. Ceil so an order cannot pass when its true
         // Quote-per-Base cost is even one atom above its upper limit.
-        MarketAsset::Quote => mul_div_ceil_u128(quote_amount as u128, numerator_scale, denominator)?,
-    })
-    .map_err(|_| ErrorCode::MarketMathOverflow)?;
+        MarketAsset::Quote => Price::from_reserves(quote, base, Rounding::Up)?,
+    };
     let satisfied = match debt_asset {
-        MarketAsset::Base => execution_price_nad >= limit_price_nad,
-        MarketAsset::Quote => execution_price_nad <= limit_price_nad,
+        MarketAsset::Base => execution_price_e18 >= limit_price_e18,
+        MarketAsset::Quote => execution_price_e18 <= limit_price_e18,
     };
     require!(satisfied, ErrorCode::SlippageExceeded);
     Ok(())
@@ -181,11 +164,11 @@ pub struct LeverageSwapQuote {
     pub amount_out: u64,
     /// Curve reserve debit before an output-denominated fee is withheld.
     pub gross_amount_out: u64,
-    pub start_price_nad: u64,
+    pub start_price_e18: u128,
     /// Invariant-preserving trade endpoint; retained principal is excluded.
-    pub end_price_nad: u64,
+    pub end_price_e18: u128,
     /// Final executable-reserve marginal price after retained principal.
-    pub reserve_end_price_nad: u64,
+    pub reserve_end_price_e18: u128,
     pub decayed_volatility_nad: u64,
     pub post_success_volatility_nad: u64,
     /// Nominal claimable fee debit held in the reserve vault but excluded from
@@ -220,6 +203,8 @@ pub(crate) struct LeverageLifecycleTransition {
     pub(crate) protocol_paid: u64,
     /// Protocol share of the interest written off.
     pub(crate) protocol_written_off: u64,
+    /// Bound on the pool loss junior absorbs first (`SettleLiquidation`).
+    pub(crate) junior_loss_cap: Option<u64>,
 }
 
 /// Exact mutable footprint of the reserve/debt lifecycle transition. The
@@ -336,6 +321,18 @@ impl LeverageLifecycleState {
 }
 
 fn commit_leverage_lifecycle_state(market: &mut Market, post: LeverageLifecycleState) {
+    // A lifecycle transition either borrows or repays, so its net principal
+    // increase is what it borrowed.
+    let base_borrowed = post
+        .fixed_base_principal
+        .saturating_add(post.isolated_base_principal)
+        .saturating_sub(market.debt.principal(MarketAsset::Base));
+    let quote_borrowed = post
+        .fixed_quote_principal
+        .saturating_add(post.isolated_quote_principal)
+        .saturating_sub(market.debt.principal(MarketAsset::Quote));
+    market.debt.note_slot_borrow(MarketAsset::Base, base_borrowed);
+    market.debt.note_slot_borrow(MarketAsset::Quote, quote_borrowed);
     market.debt.fixed_base_shares = post.fixed_base_shares;
     market.debt.fixed_quote_shares = post.fixed_quote_shares;
     market.debt.fixed_base_principal = post.fixed_base_principal;
@@ -487,8 +484,10 @@ fn derive_leverage_lifecycle_plan_from_state(
             principal_removed,
             debt_reduced,
             repayment,
+            junior_loss_cap,
         } => {
             require_gt!(shares, 0, ErrorCode::InsufficientDebt);
+            transition.junior_loss_cap = junior_loss_cap;
             require!(debt_asset == asset_in.opposite(), ErrorCode::BrokenInvariant);
             require_gte!(amount_out, repayment, ErrorCode::InsufficientAmount);
             let index = debt.borrow_index(debt_asset);
@@ -736,9 +735,9 @@ impl LeverageSwapQuote {
             reserve_input_credit: quote.fee.reserve_input_credit,
             amount_out: quote.amount_out,
             gross_amount_out: quote.gross_amount_out,
-            start_price_nad: quote.start_price_nad,
-            end_price_nad: quote.end_price_nad,
-            reserve_end_price_nad: quote.reserve_end_price_nad,
+            start_price_e18: quote.start_price_e18,
+            end_price_e18: quote.end_price_e18,
+            reserve_end_price_e18: quote.reserve_end_price_e18,
             decayed_volatility_nad: quote.decayed_volatility_nad,
             post_success_volatility_nad: quote.post_success_volatility_nad,
             fee_credit: quote.fee.claimable_fee_debit,
@@ -933,21 +932,21 @@ impl Market {
 
     fn rebase_concentrated_curve_at_current_ordinary_point(
         &mut self,
-        before: crate::transitions::amm::ConcentratedCurvePoint,
+        before: crate::transitions::amm::PricingPoint,
     ) -> Result<u128> {
         if self.curve_wiped() {
             // The loss wiped an asset: no curve remains to rebase. Risk keeps
             // valuing positions on the last curve.
             return Ok(self.amm.curve_depth_per_share_nad);
         }
-        self.rescale_unpriced_funding_inventory(before)?;
+        self.keep_pricing_point_after_loss(before)?;
         self.bound_unpriced_funding_inventory()?;
         let ordinary = self.ordinary_curve_point_nad()?;
         let parameters = self.config.amm.concentrated_curve_parameters()?;
         self.amm.concentrated_curve_cache = prepare_concentrated_cache_at_point(
             ordinary.base_reserve,
             ordinary.quote_reserve,
-            self.current_curve_center_price_nad()?,
+            self.current_curve_center_price_e18()?,
             parameters,
         )?;
         let curve_depth_nad = self
@@ -959,22 +958,32 @@ impl Market {
         self.curve_depth_per_share_nad(curve_depth_nad)
     }
 
-    /// `before` is the ordinary inventory before the terminal loss.
+    /// `before` is the priced point before the terminal close.
     pub(crate) fn rebase_concentrated_curve_after_terminal_hlp_loss(
         &mut self,
-        before: crate::transitions::amm::ConcentratedCurvePoint,
+        before: crate::transitions::amm::PricingPoint,
     ) -> Result<()> {
         let curve_depth_per_share_nad = self.rebase_concentrated_curve_at_current_ordinary_point(before)?;
         self.amm.checkpoint_recenter_or_loss(curve_depth_per_share_nad);
+        if !self.curve_wiped() {
+            // The loss lowers the oracle ceiling here; the instruction's
+            // later finalize is a neutral checkpoint.
+            self.checkpoint_oracle_risk_depth(true)?;
+        }
         self.defer_amm_retention_target()?;
         self.advance_curve_revision()
     }
 
+    /// `pricing_point` is the priced point the write-off keeps: before the
+    /// whole settlement for an EMA inventory settlement, the trade's own
+    /// endpoint for a liquidation sold through the curve. Only a liquidation
+    /// policy writes off, and only those pass one.
     pub(crate) fn apply_leverage_socialized_loss(
         &mut self,
         debt_asset: MarketAsset,
         transition: LeverageLifecycleTransition,
         _current_slot: u64,
+        pricing_point: Option<crate::transitions::amm::PricingPoint>,
     ) -> Result<HlpSocializedLossRebase> {
         let loss = transition
             .socialized_principal_loss
@@ -985,11 +994,10 @@ impl Market {
         }
         require!(self.amm.initialized, ErrorCode::BrokenInvariant);
         let start_price = self
-            .current_concentrated_spot_price_nad()?
+            .current_concentrated_spot_price_e18()?
             .ok_or(ErrorCode::BrokenInvariant)?;
-        let start_prices = hlp_curve_prices_from_base_price_nad(start_price as u128)?;
+        let start_prices = hlp_curve_prices_from_base_price_e18(start_price)?;
         let (base_before, quote_before) = current_hlp_signed_navs_with_prices(self, start_prices)?;
-        let inventory_before = self.ordinary_inventory_point_nad()?;
 
         let post_loss_live_reserve = self
             .side(debt_asset)
@@ -999,26 +1007,34 @@ impl Market {
             .ok_or(ErrorCode::ReserveUnderflow)?;
         self.side_mut(debt_asset).reserves.live_reserve = post_loss_live_reserve;
         // The settlement already dropped the protocol share of the interest
-        // written off; the rest is a pool loss, junior first.
-        self.absorb_funded_credit_loss(debt_asset, loss.saturating_sub(transition.protocol_written_off))?;
+        // written off; the rest is a pool loss, junior first up to the cap
+        // and pro rata beyond it. The cap counts the whole debt, so the
+        // protocol share it includes comes off it too.
+        let pool_loss = loss.saturating_sub(transition.protocol_written_off);
+        let junior_cap = transition
+            .junior_loss_cap
+            .map_or(u64::MAX, |cap| cap.saturating_sub(transition.protocol_written_off));
+        self.absorb_funded_credit_loss(debt_asset, pool_loss.min(junior_cap))?;
 
-        // A socialized loss changes the reserve point, not the sticky center
-        // or concentration policy. Reconstruct the unique positive concentrated
-        // curve through that point in O(1); the following algebraic hLP
-        // transition then restores zero opposite-asset exposure. The unpriced
-        // funding remainder is rescaled by this loss alone (`inventory_before`
-        // is taken just before it). An EMA inventory settlement rescales it
-        // once more in its final checkpoint, from before its trade, so there a
-        // write-off shrinks the remainder twice; see `PreparedSwap::apply`.
-        let curve_depth_per_share_nad = self.rebase_concentrated_curve_at_current_ordinary_point(inventory_before)?;
+        // A socialized loss changes the inventory, not the price: the curve
+        // is rebuilt at `pricing_point`, shrunk to the inventory left, at the
+        // sticky center and concentration policy. The following algebraic hLP
+        // transition then restores zero opposite-asset exposure around it.
+        let curve_depth_per_share_nad =
+            self.rebase_concentrated_curve_at_current_ordinary_point(pricing_point.ok_or(ErrorCode::BrokenInvariant)?)?;
         self.amm.checkpoint_recenter_or_loss(curve_depth_per_share_nad);
+        if !self.curve_wiped() {
+            // As after a terminal hLP loss. A liquidation swap records the
+            // final tail again after its hLP rebuild.
+            self.checkpoint_oracle_risk_depth(true)?;
+        }
         self.defer_amm_retention_target()?;
         self.advance_curve_revision()?;
 
         let end_price = self
-            .current_concentrated_spot_price_nad()?
+            .current_concentrated_spot_price_e18()?
             .ok_or(ErrorCode::BrokenInvariant)?;
-        let end_prices = hlp_curve_prices_from_base_price_nad(end_price as u128)?;
+        let end_prices = hlp_curve_prices_from_base_price_e18(end_price)?;
         let (base_after, quote_after) = current_hlp_signed_navs_with_prices(self, end_prices)?;
         Ok(HlpSocializedLossRebase {
             base_nav_delta_nad: base_after
@@ -1222,16 +1238,30 @@ impl Market {
             opened_slot,
             bump,
         );
+        position.referral_debt_basis = crate::state::ReferralDebtBasis::default();
+        position.referral_debt_basis.issue(
+            0,
+            debt_shares,
+            self.side(debt_asset).fees.ledger.protocol_borrow_index_q64,
+        )?;
         position.open_curve_revision = self.curve_revision;
         self.retain_leverage_admission(position, collateral_credit, margin_potential_before, true)?;
-        let closeout_value =
-            self.require_position_initial_leverage_health(position, opened_slot, opened_at, collateral_fee)?;
+        let closeout_value = self.require_position_initial_leverage_health(
+            position,
+            opened_slot,
+            opened_at,
+            collateral_fee,
+            protocol_fee_bps,
+        )?;
+        // Debt shares round up, so canonical debt can exceed the borrowed
+        // principal. Report the debt the position actually owes.
+        let debt_amount = position.debt_amount(&self.debt)?;
         let equity = closeout_value
-            .checked_sub(borrowed_amount)
+            .checked_sub(debt_amount)
             .ok_or(ErrorCode::LeverageInitialMarginTooLow)?;
-        Ok(LeverageOpenReceipt {
+        let receipt = LeverageOpenReceipt {
             borrowed_amount,
-            debt_amount: borrowed_amount,
+            debt_amount,
             debt_shares,
             notional,
             collateral_amount: collateral_credit,
@@ -1241,7 +1271,9 @@ impl Market {
             fees,
             base_hlp_rebalance,
             quote_hlp_rebalance,
-        })
+        };
+        self.refill_depth_after_trade(finalized.depth_refill, opened_slot)?;
+        Ok(receipt)
     }
 
     pub fn increase_leverage(
@@ -1261,6 +1293,12 @@ impl Market {
         let swap = prepared_swap.leverage_quote();
         position.require_collateral()?;
         let was_repaid = position.debt_shares == 0;
+        if was_repaid && borrowed_amount > 0 {
+            // A repaid position starts a new borrowing lifecycle; the referral
+            // bound to the old debt does not carry over to it.
+            position.referral_partner = Pubkey::default();
+            position.referral_interest_share_bps = 0;
+        }
         let notional = borrowed_amount
             .checked_add(margin_credit)
             .ok_or(ErrorCode::MarketMathOverflow)?;
@@ -1293,6 +1331,11 @@ impl Market {
         let (base_hlp_rebalance, quote_hlp_rebalance) = (finalized.base_rebalance, finalized.quote_rebalance);
         let added_shares = lifecycle.added_debt_shares;
         require!(borrowed_amount == 0 || added_shares > 0, ErrorCode::BrokenInvariant);
+        position.referral_debt_basis.issue(
+            position.debt_shares,
+            added_shares,
+            self.side(debt_asset).fees.ledger.protocol_borrow_index_q64,
+        )?;
         position.debt_shares = position
             .debt_shares
             .checked_add(added_shares)
@@ -1302,6 +1345,15 @@ impl Market {
             .checked_add(borrowed_amount as u128)
             .ok_or(ErrorCode::DebtMathOverflow)?;
         position.credit_collateral(collateral_credit)?;
+        // The opening basis gains the committed margin and the new notional.
+        position.margin_amount = position
+            .margin_amount
+            .checked_add(margin_credit)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        position.open_notional = position
+            .open_notional
+            .checked_add(notional)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
         if position.debt_shares > 0 {
             // Fully repaid collateral was removed from aggregate exposure. A new
             // borrow must admit the entire position at current depth/crowding.
@@ -1317,8 +1369,9 @@ impl Market {
             current_slot,
             current_unix_timestamp,
             collateral_fee,
+            protocol_fee_bps,
         )?;
-        Ok(LeverageUpdateReceipt {
+        let receipt = LeverageUpdateReceipt {
             borrowed_amount,
             debt_delta: i128::from(borrowed_amount),
             collateral_delta: i128::from(collateral_credit),
@@ -1332,7 +1385,9 @@ impl Market {
             fees,
             base_hlp_rebalance,
             quote_hlp_rebalance,
-        })
+        };
+        self.refill_depth_after_trade(finalized.depth_refill, current_slot)?;
+        Ok(receipt)
     }
 
     pub fn decrease_leverage(
@@ -1383,15 +1438,20 @@ impl Market {
         let pre_finalize_closeout_value = if debt_after == 0 {
             0
         } else {
-            self.post_swap_closeout_quote_with_quote(
-                collateral_asset,
-                swap,
-                collateral_asset,
-                collateral_fee.unwind_credit(collateral_after)?,
-                current_slot,
-                current_unix_timestamp,
-            )?
-            .amount_out
+            let quote = |unwind_credit: u64| -> Result<u64> {
+                Ok(self
+                    .post_swap_closeout_quote_with_quote(
+                        collateral_asset,
+                        swap,
+                        collateral_asset,
+                        unwind_credit,
+                        current_slot,
+                        current_unix_timestamp,
+                    )?
+                    .amount_out)
+            };
+            let unwind_credit = collateral_fee.unwind_credit(collateral_after)?;
+            self.at_admitted_depth(unwind_credit, quote)?
         };
         let maintenance_bps = position.margin_terms.maintenance_bps(collateral_after)?;
         if debt_after > 0 {
@@ -1432,12 +1492,7 @@ impl Market {
         let closeout_value = if clearance.remaining_debt == 0 {
             0
         } else {
-            self.leverage_closeout_value_at_time_with_fee(
-                position,
-                current_slot,
-                current_unix_timestamp,
-                collateral_fee,
-            )?
+            self.leverage_admitted_closeout(position, current_slot, current_unix_timestamp, collateral_fee)?
         };
         if clearance.remaining_debt > 0 {
             require_leverage_not_liquidatable(closeout_value, clearance.remaining_debt, maintenance_bps)?;
@@ -1449,7 +1504,7 @@ impl Market {
                 maintenance_bps,
             )?;
         }
-        Ok(LeverageUpdateReceipt {
+        let receipt = LeverageUpdateReceipt {
             borrowed_amount: 0,
             debt_delta: -i128::from(clearance.debt_reduced),
             collateral_delta: -i128::from(collateral_debit),
@@ -1463,7 +1518,9 @@ impl Market {
             fees,
             base_hlp_rebalance,
             quote_hlp_rebalance,
-        })
+        };
+        self.refill_depth_after_trade(finalized.depth_refill, current_slot)?;
+        Ok(receipt)
     }
 
     pub fn close_leverage(
@@ -1492,6 +1549,9 @@ impl Market {
         )
     }
 
+    /// `collateral_fee` values only what stays open. The residual leaves the
+    /// position, so callers pass the effective fee plus any announced change,
+    /// as for a collateral withdrawal.
     #[allow(clippy::too_many_arguments)]
     pub fn partial_close_leverage(
         &mut self,
@@ -1622,28 +1682,13 @@ impl Market {
         let (remaining_debt_amount, remaining_closeout_value) =
             if let Some(current_unix_timestamp) = partial_close_unix_timestamp {
                 position.require_collateral()?;
-                // Opening metadata describes the collateral still held. A later
-                // full delegated close bills its executor incentive on
-                // `margin_amount`, so release the closed slice's proportional
-                // share instead of charging it again.
-                let collateral_held = u128::from(position.collateral_amount);
-                let collateral_before = collateral_held + u128::from(collateral_sold);
-                let held = |opening: u64| -> Result<u64> {
-                    u64::try_from(mul_div_u128(u128::from(opening), collateral_held, collateral_before)?)
-                        .map_err(|_| ErrorCode::MarketMathOverflow.into())
-                };
-                position.margin_amount = held(position.margin_amount)?;
-                position.open_notional = held(position.open_notional)?;
+                // The collateral debit above already released the closed
+                // slice's share of the opening basis.
                 let remaining_debt = position.debt_amount(&self.debt)?;
                 let remaining_closeout = if !had_debt {
                     0
                 } else {
-                    self.leverage_closeout_value_at_time_with_fee(
-                        position,
-                        current_slot,
-                        current_unix_timestamp,
-                        collateral_fee,
-                    )?
+                    self.leverage_admitted_closeout(position, current_slot, current_unix_timestamp, collateral_fee)?
                 };
                 if had_debt {
                     let maintenance_bps = position.margin_terms.maintenance_bps(position.collateral_amount)?;
@@ -1663,7 +1708,7 @@ impl Market {
                 require_eq!(position.collateral_amount, 0, ErrorCode::BrokenInvariant);
                 (0, 0)
             };
-        Ok(Box::new(LeverageCloseReceipt {
+        let receipt = Box::new(LeverageCloseReceipt {
             debt_repaid: clearance.cash_repaid,
             debt_reduced: clearance.debt_reduced,
             interest_paid: clearance.interest_paid,
@@ -1679,7 +1724,9 @@ impl Market {
             remaining_debt_shares: position.debt_shares,
             remaining_collateral_amount: position.collateral_amount,
             remaining_closeout_value,
-        }))
+        });
+        self.refill_depth_after_trade(finalized.depth_refill, current_slot)?;
+        Ok(receipt)
     }
 
     pub fn add_leverage_margin(
@@ -1857,26 +1904,59 @@ impl Market {
         Ok(amount_out)
     }
 
-    fn require_position_initial_leverage_health(
+    /// Closeout at the admitted depth: the value every risk
+    /// check uses and every receipt reports, so liquidity that can leave
+    /// before the position closes cannot vouch for it. Once depth is fully
+    /// admitted it is the live quote. Either way it runs one quote.
+    pub(crate) fn leverage_admitted_closeout(
         &self,
         position: &LeveragePosition,
         current_slot: u64,
         current_unix_timestamp: i64,
         collateral_fee: LeverageCollateralFee,
     ) -> Result<u64> {
+        let asset = position.collateral_asset()?;
+        let unwind_credit = collateral_fee.unwind_credit(position.collateral_amount)?;
+        self.at_admitted_depth(unwind_credit, |credit| {
+            self.leverage_swap_output_at_time(asset, credit, current_slot, current_unix_timestamp)
+        })
+    }
+
+    /// Quotes a sale of `unwind_credit` on the curve scaled down to the
+    /// admitted depth, k = admitted / current. Scaling every liquidity term
+    /// by k keeps every price and makes a sale of x return k * out(x / k), so
+    /// the live quote runs on x / k, rounded up, and its output is scaled
+    /// down. At full admission this is the live quote. One quote runs
+    /// either way.
+    fn at_admitted_depth(&self, unwind_credit: u64, quote: impl FnOnce(u64) -> Result<u64>) -> Result<u64> {
+        let (admitted_depth, current_depth) = self.leverage_admitted_depth()?;
+        if admitted_depth == current_depth {
+            return quote(unwind_credit);
+        }
+        require_gt!(admitted_depth, 0, ErrorCode::InsufficientLiquidity);
+        let scaled_credit = mul_div_ceil_u128(u128::from(unwind_credit), current_depth, admitted_depth)?;
+        let scaled_credit = u64::try_from(scaled_credit).map_err(|_| ErrorCode::InsufficientLiquidity)?;
+        let scaled_output = mul_div_u128(u128::from(quote(scaled_credit)?), admitted_depth, current_depth)?;
+        u64::try_from(scaled_output).map_err(|_| ErrorCode::MarketMathOverflow.into())
+    }
+
+    fn require_position_initial_leverage_health(
+        &self,
+        position: &LeveragePosition,
+        current_slot: u64,
+        current_unix_timestamp: i64,
+        collateral_fee: LeverageCollateralFee,
+        protocol_fee_bps: u16,
+    ) -> Result<u64> {
         let collateral_asset = position.collateral_asset()?;
         let unwind_credit = collateral_fee.unwind_credit(position.collateral_amount)?;
-        let closeout_value = self.leverage_protection_closeout_value_with_fee(
-            position,
-            current_slot,
-            current_unix_timestamp,
-            collateral_fee,
-        )?;
+        let admitted_closeout =
+            self.leverage_admitted_closeout(position, current_slot, current_unix_timestamp, collateral_fee)?;
         let required_bps = position.margin_terms.initial_bps(position.collateral_amount)?;
         let debt_amount = position.debt_amount(&self.debt)?;
-        require_gt!(closeout_value, debt_amount, ErrorCode::LeverageInitialMarginTooLow);
+        require_gt!(admitted_closeout, debt_amount, ErrorCode::LeverageInitialMarginTooLow);
         require_gte!(
-            equity_bps(closeout_value, debt_amount)?,
+            equity_bps(admitted_closeout, debt_amount)?,
             u128::from(required_bps),
             ErrorCode::LeverageInitialMarginTooLow
         );
@@ -1884,16 +1964,16 @@ impl Market {
         let price = match asset {
             MarketAsset::Base => self
                 .risk
-                .directional_base_price_ema_nad
-                .min(self.risk.base_price_ema_nad),
+                .directional_base_price_ema_e18
+                .min(self.risk.base_price_ema_e18),
             MarketAsset::Quote => self
                 .risk
-                .directional_quote_price_ema_nad
-                .min(self.risk.quote_price_ema_nad),
+                .directional_quote_price_ema_e18
+                .min(self.risk.quote_price_ema_e18),
         };
         require_gt!(price, 0, ErrorCode::InvalidSettlementPrice);
         let amount = self.normalize_amount(u128::from(unwind_credit), self.side(asset).asset_decimals)?;
-        let value = mul_div_u128(amount, u128::from(price), u128::from(NAD))?;
+        let value = Price::value_at(amount, price, Rounding::Down)?;
         let debt = self.normalize_amount(
             u128::from(position.debt_amount(&self.debt)?),
             self.side(asset.opposite()).asset_decimals,
@@ -1909,7 +1989,63 @@ impl Market {
             u128::from(required_bps),
             ErrorCode::LeverageInitialMarginTooLow
         );
-        Ok(closeout_value)
+        // The debt must also be repayable by selling the collateral on the
+        // EMA reference curve, the sale emergency settlement executes, after
+        // the rest of this side's leverage collateral. Where this pool is the
+        // collateral's main market, debt above that sale could not be
+        // liquidated before insolvency and would be written off onto LPs.
+        // Selling the side's other collateral first makes split positions add
+        // up to the whole. A debt-free position has nothing to repay, and its
+        // collateral is not in the side's exposure.
+        if debt_amount > 0 {
+            let exposure = self.leverage_collateral_exposure(collateral_asset);
+            let others = exposure
+                .checked_sub(position.collateral_amount)
+                .ok_or(ErrorCode::BrokenInvariant)?;
+            let (mut scratch, mut reads) = (None, LiquidationReads::default());
+            // New debt is priced at the admission depth, as the closeout check
+            // is, so depth the admission EMA has not yet admitted cannot
+            // underwrite it. Scaling the reference curve's
+            // liquidity by admitted / settlement keeps its prices, and a sale
+            // of x then returns k * out(x / k).
+            let risk = reads.risk_at_slot(self, current_slot)?;
+            let (admitted_depth, settlement_depth) = (risk.pessimistic_depth_nad(), risk.settlement_depth_nad());
+            require_gt!(admitted_depth, 0, ErrorCode::InsufficientLiquidity);
+            let mut ema_curve_sale = |collateral: u64| -> Result<u64> {
+                let reserve_credit = collateral_fee.unwind_credit(collateral)?;
+                if reserve_credit == 0 {
+                    return Ok(0);
+                }
+                let scaled_credit = u64::try_from(mul_div_ceil_u128(
+                    u128::from(reserve_credit),
+                    settlement_depth,
+                    admitted_depth,
+                )?)
+                .map_err(|_| ErrorCode::InsufficientLiquidity)?;
+                let output = SwapRequest {
+                    current_slot,
+                    current_unix_timestamp,
+                    asset_in: collateral_asset,
+                    reserve_credit: scaled_credit,
+                    protocol_fee_bps,
+                }
+                .quote_ema_liquidation(self, &mut scratch, &mut reads)?
+                .amount_out;
+                u64::try_from(mul_div_u128(u128::from(output), admitted_depth, settlement_depth)?)
+                    .map_err(|_| ErrorCode::MarketMathOverflow.into())
+            };
+            let exposure_sale = ema_curve_sale(exposure)?;
+            // Other collateral whose sale rounds to nothing is worth nothing,
+            // so a dust position that no longer sells for an atom cannot block
+            // the side's entries. This position's own sale stays strict.
+            let others_sale = match ema_curve_sale(others) {
+                Err(error) if error == anchor_lang::error::Error::from(ErrorCode::InsufficientOutputAmount) => 0,
+                sale => sale?,
+            };
+            let marginal_sale = exposure_sale.saturating_sub(others_sale);
+            require_gt!(marginal_sale, debt_amount, ErrorCode::LeverageInitialMarginTooLow);
+        }
+        Ok(admitted_closeout)
     }
 
     fn ema_leverage_margin_bps_for_credit(
@@ -2020,7 +2156,7 @@ impl Market {
         state.base_hlp_quote_debt = endpoint.base_hlp_quote_debt;
         state.quote_hlp_base_debt = endpoint.quote_hlp_base_debt;
         let pre_state = DynamicFeePreState {
-            center_price_nad: self.current_curve_center_price_nad()?,
+            center_price_e18: self.current_curve_center_price_e18()?,
             volatility_accumulator_nad: swap.post_success_volatility_nad,
             volatility_last_update_slot: current_slot,
         };
@@ -2097,14 +2233,14 @@ impl Market {
         }
         if self.base_side.reserves.live_reserve > 0 && self.quote_side.reserves.live_reserve > 0 {
             self.advance_amm_clock(current_slot)?;
-            let (_, _, price_nad) = self.checkpoint_hlp_vaults_with_price()?;
+            let (_, _, spot) = self.checkpoint_hlp_vaults_with_price()?;
             let curve_depth_nad = self
                 .amm
                 .concentrated_curve_cache
                 .tail_liquidity
                 .checked_add(self.amm.concentrated_curve_cache.concentrated_liquidity)
                 .ok_or(ErrorCode::InvariantOverflow)?;
-            self.observe_risk_from_concentrated_curve(price_nad, curve_depth_nad, current_slot)?;
+            self.observe_risk_from_concentrated_curve(spot, curve_depth_nad, current_slot)?;
             self.risk_revision = self.curve_revision;
         }
         Ok(())

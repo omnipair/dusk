@@ -11,6 +11,7 @@ pub struct ReferralAccrual {
     pub asset_mint: Pubkey,
     pub amount: u64,
     pub bump: u8,
+    pub pending_commission: crate::state::ReferralCommissionCarry,
 }
 
 impl ReferralAccrual {
@@ -23,6 +24,7 @@ impl ReferralAccrual {
         self.asset_mint = asset_mint;
         self.amount = 0;
         self.bump = bump;
+        self.pending_commission = Default::default();
         Ok(())
     }
 

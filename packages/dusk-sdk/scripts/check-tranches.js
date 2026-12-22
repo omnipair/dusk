@@ -41,6 +41,14 @@ test("both assets share one junior budget while using their own cash constraint"
   assert.throws(() => riskCoverageSignalNad(-1n, 100n, 80n, 20n));
 });
 
+test("hLP consumes shared junior coverage while utilization measures public borrowing", () => {
+  // The lending preview reports 400 total debt: 25 public and 375 funding.
+  assert.equal(riskCoverageSignalNad(20n, 400n, 400n, 100n, 375n), 40_000_000n);
+  assert.equal(riskCoverageSignalNad(20n, 400n, 400n, 100n, 400n), 50_000_000n);
+  assert.equal(riskCoverageSignalNad(20n, 400n, 400n, 0n, 400n), 50_000_000n);
+  assert.throws(() => riskCoverageSignalNad(20n, 400n, 10n, 100n, 11n));
+});
+
 test("creation defaults retain the approved half-life and explicit uncapped rate", () => {
   assert.equal(RISK_RATE_DEFAULTS.halfLifeMs, 1_209_600_000);
   assert.equal(RISK_RATE_DEFAULTS.lowerSignalNad, 50_000_000);
@@ -50,6 +58,45 @@ test("creation defaults retain the approved half-life and explicit uncapped rate
   assert.equal(RISK_RATE_DEFAULTS.initialAprNad, 40_000_000);
   assert.equal("minimumAprNad" in RISK_RATE_DEFAULTS, false);
   assert.equal("maximumAprNad" in RISK_RATE_DEFAULTS, false);
+});
+
+test("the junior rollover builder archives exactly what the program archives", async () => {
+  const key = byte => new PublicKey(new Uint8Array(32).fill(byte));
+  const program = new anchor.Program(IDL, { publicKey: key(1), connection: {}, wallet: { publicKey: key(1) } });
+  const tranches = new DuskTranches(program);
+  const refused = "Current junior capital exceeds the archive threshold";
+  // [backing, receipts, srLP supply, padding, archivable] from
+  // `TrancheCapital::archivable`: the 0.1% rule at any
+  // backing, the u64 receipt-price rule, a generation that meets neither, and
+  // a seed-padded opening, whose rule counts from its opening price.
+  for (const [backing, receipts, supply, padding, archivable] of [
+    [1_000n, 1_000_000_000n, 1_000_000_000_000_000n, 0, true],
+    [5_000_000n, 10_000_000_000_000n, 1_000_000_000_000_000n, 0, true],
+    [2_000n, 3_000_000_000n, 10_000_000_000_000_000n, 0, true],
+    [10_000_000_000_000_000n, 1_000_000_000_000_000_000n, 200_000_000_000_000_000n, 0, true],
+    [10_000_000_000_000_000n, 1_000_000_000_000_000_000n, 100_000_000_000_000_000n, 0, false],
+    [1_000_000_000_000_001n, 1_000_000_000_000_001_000n, 100_000_000_000_000_002n, 999, false],
+    [1_000_000_000n, 1_000_000_000_000_001_000n, 100_000_000_000_000_002n, 999, true],
+    [1_000_000_000_000n, 100_000_000_000_000_000n, 1_000_000_000_000_000_000n, 999, true],
+  ]) {
+    program.account.market.fetch = async () => ({
+      version: MARKET_LAYOUT_VERSION, srlpMint: key(2), juniorMint: key(3),
+      baseSide: { assetMint: key(4), shares: { srlpSupply: new anchor.BN(supply.toString()) } },
+      quoteSide: { assetMint: key(5) },
+      tranches: {
+        juniorReserveShares: new anchor.BN(backing.toString()),
+        juniorReceiptSupply: new anchor.BN(receipts.toString()),
+        openingReceiptPadding: padding, generation: new anchor.BN(0),
+      },
+      oracle: { policy: { lambdaBps: 0 } },
+    });
+    const build = tranches.initialize({ market: key(6), payer: key(1) });
+    if (archivable) {
+      await build.catch(error => assert.notEqual(error.message, refused));
+    } else {
+      await assert.rejects(build, { message: refused });
+    }
+  }
 });
 
 test("junior generations cannot share addresses", () => {

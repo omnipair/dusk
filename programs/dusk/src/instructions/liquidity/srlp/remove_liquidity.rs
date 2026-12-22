@@ -67,6 +67,13 @@ pub struct RemoveLiquidity<'info> {
 }
 
 impl<'info> RemoveLiquidity<'info> {
+    /// Recognize srLP burned directly through Token-2022 before any market
+    /// transition runs, while the supply identity still holds.
+    pub fn reconcile_direct_srlp_burns(&mut self) -> Result<()> {
+        require_keys_eq!(self.market.srlp_mint, self.srlp_mint.key(), ErrorCode::InvalidLpMintKey);
+        self.market.reconcile_live_srlp_supply(self.srlp_mint.supply)
+    }
+
     pub fn validate(&self, args: &RemoveLiquidityArgs) -> Result<()> {
         validate_srlp_market_pda(&self.market, self.market.key())?;
         // No start check: liquidity added before trading opens can leave
@@ -184,18 +191,14 @@ impl<'info> RemoveLiquidity<'info> {
         )?;
 
         // Commit the reserve withdrawal and refresh solvency before payout.
+        // An exit is cash-gated, not health-gated: the depth it removes is a
+        // risk the remaining LPs carry, junior first (README, "LP exits and
+        // market health").
         let receipt = ctx.accounts.market.remove_liquidity(args.srlp_amount)?;
         let current_slot = Clock::get()?.slot;
         ctx.accounts
             .market
             .finalize_amm_transition_and_observe_risk(current_slot)?;
-        let fees = crate::instructions::lending_market_admission_fees(
-            &ctx.accounts.market,
-            &ctx.accounts.base_mint,
-            &ctx.accounts.quote_mint,
-            Clock::get()?.epoch,
-        )?;
-        ctx.accounts.market.assert_market_health_with_fees(fees)?;
 
         // Transfer both reserve outputs and measure the owner's actual credits.
         let base_reserve_balance_before = ctx.accounts.base_reserve_vault.amount;
@@ -269,8 +272,8 @@ impl<'info> RemoveLiquidity<'info> {
             quote_live_reserve: ctx.accounts.market.quote_side.reserves.live_reserve,
             metadata: MarketEventMetadata::new(owner_key, market_key)?,
         });
-        // Event contribution fields mirror the stored gross debt ledger.
-        // The fee-adjusted snapshot above is only the admission guard.
+        // Event contribution fields mirror the stored gross debt ledger, so
+        // indexers see the health an exit leaves behind.
         let health = ctx.accounts.market.market_health()?;
         emit_cpi!(MarketHealthUpdated {
             market: market_key,

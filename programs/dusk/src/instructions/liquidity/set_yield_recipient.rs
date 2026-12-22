@@ -53,6 +53,7 @@ pub struct SetYieldRecipient<'info> {
 
 impl<'info> SetYieldRecipient<'info> {
     pub fn validate(&self, args: &SetYieldRecipientArgs) -> Result<()> {
+        crate::instructions::accounts::require_single_key_yield_owner(&self.owner.to_account_info())?;
         require_keys_neq!(args.recipient, Pubkey::default(), ErrorCode::InvalidRecipient);
         self.market.asset_for_mint(self.asset_mint.key())?;
         match args.token_kind {

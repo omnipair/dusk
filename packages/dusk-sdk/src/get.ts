@@ -52,12 +52,14 @@ import {
   decodePreviewBorrowPositionReturnData,
   decodePreviewBorrowPositionCapacityReturnData,
   decodePreviewMarketReturnData,
+  decodePreviewOutflowReturnData,
   decodePreviewSwapReturnData,
   type AddLiquidityPreview,
   type BorrowCapacityPreview,
   type BorrowPositionPreview,
   type BorrowPositionCapacityPreview,
   type MarketPreview,
+  type OutflowPreview,
   type PreviewReturnData,
   type SwapPreview,
 } from "./preview.js";
@@ -121,6 +123,11 @@ export interface PreviewHlpDepositCapacityParams extends SimulateOptions {
   targetHlpMint: AddressLike;
 }
 
+export interface PreviewOutflowParams extends SimulateOptions {
+  market: AddressLike;
+  futarchyAuthority?: AddressLike;
+}
+
 export interface PreviewSwapParams extends SimulateOptions {
   market: AddressLike;
   futarchyAuthority?: AddressLike;
@@ -139,6 +146,7 @@ export interface PreviewAddLiquidityParams extends SimulateOptions {
 
 export interface PreviewBorrowCapacityParams extends SimulateOptions {
   market: AddressLike;
+  futarchyAuthority?: AddressLike;
   collateralAssetMint: AddressLike;
   debtAssetMint: AddressLike;
   /** Net collateral amount credited to the vault after any deposit transfer fee. */
@@ -153,6 +161,7 @@ export interface PreviewBorrowCapacityParams extends SimulateOptions {
 export interface PreviewBorrowPositionCapacityParams extends SimulateOptions {
   capacityKind: "borrow" | "withdraw";
   market: AddressLike;
+  futarchyAuthority?: AddressLike;
   borrowPosition: AddressLike;
   collateralAssetMint: AddressLike;
   debtAssetMint: AddressLike;
@@ -301,6 +310,18 @@ export class DuskGet {
     return decodePreviewMarketReturnData(await this.simulateReturnData(instruction, options));
   }
 
+  /** Each side's outflow breaker room now, per meter and for the half-cap
+   * lane borrows and payouts share, under the futarchy authority's current
+   * share. `outflowPayoutRoom` reads what a harvest, referral claim or repaid
+   * leverage withdrawal can pay from it. */
+  async previewOutflow(params: PreviewOutflowParams): Promise<OutflowPreview> {
+    const instruction = await this.previewInstruction("previewOutflow", [], { accounts: normalizeAccountKeys({
+      market: params.market,
+      futarchyAuthority: params.futarchyAuthority ?? deriveFutarchyAuthorityAddress(this.program.programId)[0],
+    }) });
+    return decodePreviewOutflowReturnData(await this.simulateReturnData(instruction, params));
+  }
+
   /** Current full-value hedge admission and funding ceiling, including transfer fees.
    * A Ready status is not an amount-specific execution guarantee; simulate the
    * completed deposit transaction to check rounding, slippage and custody.
@@ -364,6 +385,8 @@ export class DuskGet {
       }],
       { accounts: normalizeAccountKeys({
           market: params.market,
+          futarchyAuthority:
+            params.futarchyAuthority ?? deriveFutarchyAuthorityAddress(this.program.programId)[0],
           collateralAssetMint: params.collateralAssetMint,
           debtAssetMint: params.debtAssetMint,
       }) }
@@ -385,6 +408,8 @@ export class DuskGet {
       { accounts: normalizeAccountKeys({
           market: params.market,
           borrowPosition: params.borrowPosition,
+          futarchyAuthority:
+            params.futarchyAuthority ?? deriveFutarchyAuthorityAddress(this.program.programId)[0],
           collateralAssetMint: params.collateralAssetMint,
           debtAssetMint: params.debtAssetMint,
       }) }

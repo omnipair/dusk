@@ -23,7 +23,6 @@ fn sol_usdc_market(hlp_dollars: u64) -> Market {
         curve_depth_ema_half_life_ms: 60_000,
         max_daily_borrow_bps: crate::state::DEFAULT_DAILY_BORROW_BPS,
         global_health_contribution_cap_bps: 15_000,
-        borrow_market_health_floor_bps: 11_000,
         amm: AmmConfig {
             peak_amplification_nad: 5 * NAD,
             core_half_width_bps: 100,
@@ -41,7 +40,7 @@ fn sol_usdc_market(hlp_dollars: u64) -> Market {
     };
     let mut market = Market::current_layout();
     market
-        .initialize(Pubkey::new_unique(), Box::new(side(9)), Box::new(side(6)), config, Pubkey::new_unique(), Pubkey::new_unique(), [0; 32], Pubkey::new_unique(), 200 * NAD, 0, START_SLOT, 255)
+        .initialize(Pubkey::new_unique(), Box::new(side(9)), Box::new(side(6)), config, Pubkey::new_unique(), Pubkey::new_unique(), [0; 32], Pubkey::new_unique(), 200 * PRICE_SCALE, 0, START_SLOT, 255)
         .unwrap();
     let ordinary_dollars = 1_000_000 - 2 * hlp_dollars;
     market

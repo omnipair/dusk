@@ -1,5 +1,5 @@
 {
-  "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj",
+  "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr",
   "metadata": {
     "name": "dusk",
     "version": "2.0.0",
@@ -865,6 +865,14 @@
             },
             {
               "name": "borrowed_token_program"
+            },
+            {
+              "name": "target_hlp_mint",
+              "docs": [
+                "The target vault's current hLP receipt mint, read for its live supply",
+                "so a direct Token-2022 burn is recognized before the session prices",
+                "recovery and cannot go unnoticed during it."
+              ]
             }
           ]
         },
@@ -1472,7 +1480,8 @@
     {
       "name": "claim_operator_revenue",
       "docs": [
-        "Permissionlessly pay earned interest fees to the immutable recipient ATA."
+        "Pay earned interest fees to the immutable recipient ATA. Permissionless,",
+        "a recipient signs to accept a transfer fee or a sponsor covers the shortfall."
       ],
       "discriminator": [
         189,
@@ -1548,6 +1557,16 @@
         {
           "name": "token_2022_program",
           "address": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        },
+        {
+          "name": "fee_sponsor",
+          "signer": true,
+          "optional": true
+        },
+        {
+          "name": "sponsor_asset_account",
+          "writable": true,
+          "optional": true
         },
         {
           "name": "event_authority",
@@ -2297,6 +2316,66 @@
       "args": []
     },
     {
+      "name": "configure_outflow_breaker",
+      "discriminator": [
+        47,
+        174,
+        122,
+        82,
+        228,
+        71,
+        31,
+        123
+      ],
+      "accounts": [
+        {
+          "name": "authority_signer",
+          "signer": true
+        },
+        {
+          "name": "futarchy_authority",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  117,
+                  116,
+                  97,
+                  114,
+                  99,
+                  104,
+                  121,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "ConfigureOutflowBreakerArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "configure_protocol_auction",
       "discriminator": [
         169,
@@ -2776,6 +2855,7 @@
         },
         {
           "name": "leverage_position",
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -4817,35 +4897,35 @@
                   191,
                   215,
                   212,
-                  33,
-                  74,
-                  68,
-                  126,
-                  168,
                   251,
-                  64,
-                  60,
-                  251,
-                  142,
-                  177,
-                  167,
-                  146,
-                  144,
-                  83,
-                  163,
-                  155,
+                  99,
+                  56,
+                  173,
+                  153,
+                  111,
+                  148,
+                  21,
+                  75,
+                  3,
+                  218,
+                  23,
+                  103,
+                  79,
+                  180,
+                  128,
+                  81,
+                  2,
+                  39,
                   161,
-                  57,
-                  93,
-                  175,
-                  240,
-                  188,
-                  80,
-                  198,
-                  110,
-                  6,
-                  64,
-                  2
+                  28,
+                  97,
+                  171,
+                  128,
+                  186,
+                  27,
+                  5,
+                  63,
+                  183
                 ]
               }
             ],
@@ -5000,6 +5080,12 @@
         {
           "name": "token_metadata",
           "writable": true
+        },
+        {
+          "name": "srlp_token_metadata",
+          "docs": [
+            "Junior receipt metadata is derived from it, never from the caller."
+          ]
         },
         {
           "name": "sysvar_instructions",
@@ -6104,6 +6190,107 @@
       ]
     },
     {
+      "name": "lower_outflow_cap",
+      "docs": [
+        "The operator lowers its absolute daily outflow cap at once."
+      ],
+      "discriminator": [
+        21,
+        177,
+        105,
+        101,
+        192,
+        251,
+        37,
+        84
+      ],
+      "accounts": [
+        {
+          "name": "operator",
+          "signer": true
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116,
+                  95,
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.base_side.asset_mint",
+                "account": "Market"
+              },
+              {
+                "kind": "account",
+                "path": "market.quote_side.asset_mint",
+                "account": "Market"
+              },
+              {
+                "kind": "account",
+                "path": "market.params_hash",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "event_authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  95,
+                  95,
+                  101,
+                  118,
+                  101,
+                  110,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "LowerOutflowCapArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "open_leverage",
       "discriminator": [
         182,
@@ -6406,7 +6593,6 @@
       "accounts": [
         {
           "name": "market",
-          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -6479,7 +6665,6 @@
       "accounts": [
         {
           "name": "market",
-          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -6510,6 +6695,39 @@
                 "kind": "account",
                 "path": "market.params_hash",
                 "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "futarchy_authority",
+          "docs": [
+            "Borrowing is disabled in global or market reduce-only mode."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  117,
+                  116,
+                  97,
+                  114,
+                  99,
+                  104,
+                  121,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
               }
             ]
           }
@@ -6552,7 +6770,6 @@
       "accounts": [
         {
           "name": "market",
-          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -6738,6 +6955,39 @@
                 "kind": "account",
                 "path": "borrow_position.position_id",
                 "account": "BorrowPosition"
+              }
+            ]
+          }
+        },
+        {
+          "name": "futarchy_authority",
+          "docs": [
+            "Borrowing is disabled in global or market reduce-only mode."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  117,
+                  116,
+                  97,
+                  114,
+                  99,
+                  104,
+                  121,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
               }
             ]
           }
@@ -7138,6 +7388,9 @@
           "name": "futarchy_authority"
         },
         {
+          "name": "target_hlp_mint"
+        },
+        {
           "name": "target_mint"
         },
         {
@@ -7171,7 +7424,6 @@
       "accounts": [
         {
           "name": "market",
-          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -7317,7 +7569,6 @@
       "accounts": [
         {
           "name": "market",
-          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -7357,6 +7608,100 @@
       "returns": {
         "defined": {
           "name": "MarketPreview"
+        }
+      }
+    },
+    {
+      "name": "preview_outflow",
+      "docs": [
+        "Outflow circuit breaker room per side: what one withdrawal or borrow",
+        "can take now before it reverts."
+      ],
+      "discriminator": [
+        138,
+        75,
+        150,
+        120,
+        162,
+        140,
+        136,
+        141
+      ],
+      "accounts": [
+        {
+          "name": "market",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116,
+                  95,
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.base_side.asset_mint",
+                "account": "Market"
+              },
+              {
+                "kind": "account",
+                "path": "market.quote_side.asset_mint",
+                "account": "Market"
+              },
+              {
+                "kind": "account",
+                "path": "market.params_hash",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "futarchy_authority",
+          "docs": [
+            "Holds the global cap share the market mirrors at its next accrual."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  117,
+                  116,
+                  97,
+                  114,
+                  99,
+                  104,
+                  121,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": [],
+      "returns": {
+        "defined": {
+          "name": "PreviewOutflow"
         }
       }
     },
@@ -8297,6 +8642,12 @@
           "name": "old_hlp_mint"
         },
         {
+          "name": "old_token_metadata",
+          "docs": [
+            "The replacement receipt copies its name, symbol and URI."
+          ]
+        },
+        {
           "name": "new_hlp_mint",
           "writable": true
         },
@@ -8327,6 +8678,40 @@
               {
                 "kind": "account",
                 "path": "old_hlp_mint"
+              }
+            ]
+          }
+        },
+        {
+          "name": "new_cohort",
+          "docs": [
+            "this market has ever used (current or retired) has one, so an empty",
+            "record proves the mint is new to the market's receipt domain."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  108,
+                  112,
+                  95,
+                  99,
+                  111,
+                  104,
+                  111,
+                  114,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              },
+              {
+                "kind": "account",
+                "path": "new_hlp_mint"
               }
             ]
           }
@@ -8505,9 +8890,10 @@
       "accounts": [
         {
           "name": "authority_signer",
-          "writable": true,
-          "signer": true,
-          "address": "3YL87sTCrHMB6DYKorE9CCN4dL45kZPahoREcMLDY6QV"
+          "docs": [
+            "A guardian (may only switch it on) or the futarchy authority."
+          ],
+          "signer": true
         },
         {
           "name": "futarchy_authority",
@@ -8715,9 +9101,41 @@
           }
         },
         {
+          "name": "futarchy_authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  117,
+                  116,
+                  97,
+                  114,
+                  99,
+                  104,
+                  121,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
           "name": "authority_signer",
-          "signer": true,
-          "address": "3YL87sTCrHMB6DYKorE9CCN4dL45kZPahoREcMLDY6QV"
+          "docs": [
+            "A guardian (may only switch guards on) or the futarchy authority."
+          ],
+          "signer": true
         },
         {
           "name": "event_authority",
@@ -9264,6 +9682,14 @@
             },
             {
               "name": "borrowed_token_program"
+            },
+            {
+              "name": "target_hlp_mint",
+              "docs": [
+                "The target vault's current hLP receipt mint, read for its live supply",
+                "so a direct Token-2022 burn is recognized before the session prices",
+                "recovery and cannot go unnoticed during it."
+              ]
             }
           ]
         },
@@ -9693,6 +10119,15 @@
           "signer": true
         },
         {
+          "name": "new_authority_signer",
+          "docs": [
+            "The incoming authority co-signs the handover, proving the key is",
+            "controlled. A mistyped or default key can never sign, so a single",
+            "bad update cannot strand governance."
+          ],
+          "signer": true
+        },
+        {
           "name": "futarchy_authority",
           "writable": true,
           "pda": {
@@ -9786,6 +10221,7 @@
         },
         {
           "name": "leverage_position",
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -10355,6 +10791,38 @@
               }
             ]
           }
+        },
+        {
+          "name": "event_authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  95,
+                  95,
+                  101,
+                  118,
+                  101,
+                  110,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "program"
         }
       ],
       "args": [
@@ -10734,6 +11202,180 @@
           "type": {
             "defined": {
               "name": "WithdrawCollateralArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_parked_payout",
+      "docs": [
+        "Pays a leverage position's parked payout within the outflow",
+        "breaker's payout room and closes the position once it is empty."
+      ],
+      "discriminator": [
+        5,
+        210,
+        137,
+        105,
+        172,
+        232,
+        209,
+        183
+      ],
+      "accounts": [
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116,
+                  95,
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.base_side.asset_mint",
+                "account": "Market"
+              },
+              {
+                "kind": "account",
+                "path": "market.quote_side.asset_mint",
+                "account": "Market"
+              },
+              {
+                "kind": "account",
+                "path": "market.params_hash",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "leverage_position",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  108,
+                  101,
+                  118,
+                  101,
+                  114,
+                  97,
+                  103,
+                  101,
+                  95,
+                  112,
+                  111,
+                  115,
+                  105,
+                  116,
+                  105,
+                  111,
+                  110,
+                  95,
+                  118,
+                  50
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              },
+              {
+                "kind": "account",
+                "path": "leverage_position.owner",
+                "account": "LeveragePosition"
+              },
+              {
+                "kind": "account",
+                "path": "leverage_position.namespace_authority",
+                "account": "LeveragePosition"
+              },
+              {
+                "kind": "account",
+                "path": "leverage_position.position_id",
+                "account": "LeveragePosition"
+              }
+            ]
+          }
+        },
+        {
+          "name": "debt_mint"
+        },
+        {
+          "name": "debt_reserve_vault",
+          "writable": true
+        },
+        {
+          "name": "owner_debt_account",
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "token_2022_program",
+          "address": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        },
+        {
+          "name": "event_authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  95,
+                  95,
+                  101,
+                  118,
+                  101,
+                  110,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "WithdrawParkedPayoutArgs"
             }
           }
         }
@@ -11340,6 +11982,19 @@
       ]
     },
     {
+      "name": "ConcentrationRampScheduled",
+      "discriminator": [
+        103,
+        172,
+        251,
+        204,
+        20,
+        155,
+        96,
+        29
+      ]
+    },
+    {
       "name": "DebtFreePositionClosed",
       "discriminator": [
         220,
@@ -11626,19 +12281,6 @@
       ]
     },
     {
-      "name": "LiquidationAuctionStarted",
-      "discriminator": [
-        137,
-        151,
-        231,
-        92,
-        108,
-        13,
-        215,
-        59
-      ]
-    },
-    {
       "name": "LiquidityAdded",
       "discriminator": [
         154,
@@ -11834,6 +12476,32 @@
       ]
     },
     {
+      "name": "OutflowCapUpdated",
+      "discriminator": [
+        205,
+        190,
+        189,
+        165,
+        129,
+        217,
+        142,
+        55
+      ]
+    },
+    {
+      "name": "ParkedPayoutWithdrawn",
+      "discriminator": [
+        20,
+        55,
+        203,
+        234,
+        150,
+        223,
+        71,
+        238
+      ]
+    },
+    {
       "name": "ProtocolAuctionConfigUpdated",
       "discriminator": [
         178,
@@ -11987,6 +12655,19 @@
         8,
         235,
         222
+      ]
+    },
+    {
+      "name": "RepaidLeveragePartlyWithdrawn",
+      "discriminator": [
+        241,
+        146,
+        193,
+        52,
+        101,
+        134,
+        77,
+        23
       ]
     },
     {
@@ -12454,7 +13135,7 @@
     {
       "code": 6079,
       "name": "UnsupportedAssetDecimals",
-      "msg": "Asset mint decimals exceed Dusk's 9-decimal AMM precision"
+      "msg": "Asset mint decimals are too far apart for one market amount scale"
     },
     {
       "code": 6080,
@@ -12800,6 +13481,46 @@
       "code": 6148,
       "name": "InterestDeficit",
       "msg": "Market has an interest deficit: no new capital, credit or curve-priced exit"
+    },
+    {
+      "code": 6149,
+      "name": "RecipientSignatureRequired",
+      "msg": "Revenue in a transfer-fee asset is claimed only with the recipient's signature"
+    },
+    {
+      "code": 6150,
+      "name": "MultisigOwnerUnsupported",
+      "msg": "Multisig LP owners are not supported for yield; hold LP under a single-key owner"
+    },
+    {
+      "code": 6151,
+      "name": "LaunchPriceOutOfRange",
+      "msg": "A market must launch at a price from 1e-12 to 1e12 quote per whole base token"
+    },
+    {
+      "code": 6152,
+      "name": "OutflowLimitExceeded",
+      "msg": "Outflow cap reached: try again later or withdraw less; the log says what fits now"
+    },
+    {
+      "code": 6153,
+      "name": "WithdrawalsPaused",
+      "msg": "Withdrawals are paused for this market"
+    },
+    {
+      "code": 6154,
+      "name": "InvalidGuardian",
+      "msg": "Only a guardian or the futarchy authority may change this guard"
+    },
+    {
+      "code": 6155,
+      "name": "InvalidOutflowCap",
+      "msg": "Outflow cap share must be between 1 and 10,000 basis points"
+    },
+    {
+      "code": 6156,
+      "name": "InvalidGuardianList",
+      "msg": "Guardians must be 1 to 5 distinct keys, none the default key"
     }
   ],
   "types": [
@@ -13088,16 +13809,32 @@
             "type": "i128"
           },
           {
-            "name": "center_price_nad",
-            "type": "u64"
+            "name": "center_price_e18",
+            "type": "u128"
           },
           {
-            "name": "price_ema_nad",
-            "type": "u64"
+            "name": "price_ema_e18",
+            "type": "u128"
           },
           {
-            "name": "last_trade_price_nad",
-            "type": "u64"
+            "name": "price_ema_remainder_nad",
+            "docs": [
+              "Signed remainder of `price_ema_e18`, which is the nearest whole unit,",
+              "in billionths of a unit within [-NAD/2, NAD/2): the EMA is",
+              "`price_ema_e18 + price_ema_remainder_nad / NAD`."
+            ],
+            "type": "i32"
+          },
+          {
+            "name": "last_trade_price_e18",
+            "docs": [
+              "Price printed by the last executed trade: the input to the AMM price EMA.",
+              "It is historical by design; controller commits, ramp steps, loss rebases",
+              "and bucket releases change the curve without a trade and leave it as is.",
+              "Readers that need the current executable mark use the curve spot",
+              "(`PreviewSide::spot_price_e18`), not this field."
+            ],
+            "type": "u128"
           },
           {
             "name": "last_observation_slot",
@@ -13108,12 +13845,12 @@
             "type": "u64"
           },
           {
-            "name": "launch_reference_price_nad",
+            "name": "launch_reference_price_e18",
             "docs": [
               "Immutable launch price reference bound by the first fully-backed",
               "liquidity seed. Zero is allowed only before that seed."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "launch_fee_progress_offset",
@@ -13145,6 +13882,13 @@
               "This is a principal-budget target, never a cap on trader fees."
             ],
             "type": "u128"
+          },
+          {
+            "name": "bucket_price_anchor",
+            "docs": [
+              "A retained-reserve movement awaits an integrated curve rebuild."
+            ],
+            "type": "bool"
           },
           {
             "name": "retention_stop_nad",
@@ -13311,6 +14055,11 @@
           },
           {
             "name": "max_repayment",
+            "docs": [
+              "Most debt a partial repays. The program clamps it to half the",
+              "position's debt shares (`LIQUIDATION_CLOSE_FACTOR_BPS`); a full close",
+              "ignores it."
+            ],
             "type": "u64"
           },
           {
@@ -13452,10 +14201,6 @@
             "type": "u64"
           },
           {
-            "name": "borrow_market_health_floor_bps",
-            "type": "u16"
-          },
-          {
             "name": "global_health_contribution_cap_bps",
             "type": "u16"
           },
@@ -13492,8 +14237,16 @@
             "type": "u16"
           },
           {
-            "name": "liquidation_debt_per_collateral_price_nad",
-            "type": "u64"
+            "name": "liquidation_debt_per_collateral_price_e18",
+            "type": "u128"
+          },
+          {
+            "name": "reduce_only",
+            "docs": [
+              "Global or market reduce-only mode: `max_debt` and `max_borrow_amount`",
+              "are zero because every borrow would revert."
+            ],
+            "type": "bool"
           }
         ]
       }
@@ -13553,21 +14306,22 @@
             "docs": [
               "Split of the interest recognized by this accrual: protocol share",
               "(paid only), operator and LP credits, and hLP vault public interest",
-              "netted against its funding debt."
+              "netted against its funding debt. Exact `u128` totals: one accrual can",
+              "recognize more than `u64::MAX` atoms."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "operator_credit",
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "lp_credit",
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "vault_netted",
-            "type": "u64"
+            "type": "u128"
           }
         ]
       }
@@ -13677,12 +14431,43 @@
             "type": "u64"
           },
           {
+            "name": "global_health_base_value_for_quote_debt_nad",
+            "docs": [
+              "Debt-token value, in debt nad at the symmetric EMA price when",
+              "it was recorded, of the contribution beside it. Global health counts",
+              "a side's contributions at no more than their value at today's price,",
+              "so a contribution capped at a lower price cannot grow past its cap",
+              "when the collateral appreciates."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "global_health_quote_value_for_base_debt_nad",
+            "type": "u128"
+          },
+          {
             "name": "base_liquidation_cf_bps",
             "type": "u16"
           },
           {
             "name": "quote_liquidation_cf_bps",
             "type": "u16"
+          },
+          {
+            "name": "liquidation_crowding_nad",
+            "docs": [
+              "Crowding each stored liquidation CF was issued at, per debt asset",
+              "(`MarketAsset::code`): other borrowers' effective debt per unit of the",
+              "pessimistic curve's debt reserve, in nad. A withdrawal re-issues the CF",
+              "for the collateral that remains at no more crowding than this, so later",
+              "debt or LP exits cannot freeze the position's collateral."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
           },
           {
             "name": "base_referral_partner",
@@ -13723,6 +14508,40 @@
             "type": "u64"
           },
           {
+            "name": "principal_basis",
+            "docs": [
+              "Principal and share basis immediately after the last borrow, per asset."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          },
+          {
+            "name": "share_basis",
+            "type": {
+              "array": [
+                "u128",
+                2
+              ]
+            }
+          },
+          {
+            "name": "referral_debt_basis",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "ReferralDebtBasis"
+                  }
+                },
+                2
+              ]
+            }
+          },
+          {
             "name": "active_liquidation_session",
             "type": "pubkey"
           },
@@ -13733,14 +14552,6 @@
           {
             "name": "auction_start_time",
             "type": "i64"
-          },
-          {
-            "name": "auction_start_price_nad",
-            "type": "u64"
-          },
-          {
-            "name": "auction_floor_price_nad",
-            "type": "u64"
           },
           {
             "name": "bump",
@@ -13841,11 +14652,19 @@
             "type": "u16"
           },
           {
-            "name": "liquidation_debt_per_collateral_price_nad",
-            "type": "u64"
+            "name": "liquidation_debt_per_collateral_price_e18",
+            "type": "u128"
           },
           {
             "name": "borrow_allowed",
+            "type": "bool"
+          },
+          {
+            "name": "reduce_only",
+            "docs": [
+              "Global or market reduce-only mode: borrowing is disabled, and",
+              "collateral can leave only once the position has no debt."
+            ],
             "type": "bool"
           }
         ]
@@ -14070,6 +14889,10 @@
           {
             "name": "minimum_credit",
             "type": "u64"
+          },
+          {
+            "name": "max_sponsor_debit",
+            "type": "u64"
           }
         ]
       }
@@ -14101,9 +14924,11 @@
             "type": "u64"
           },
           {
-            "name": "reserved",
+            "name": "payout_room",
             "docs": [
-              "Reserved to preserve the position account layout."
+              "Payout lane room the close pays within, in debt-asset atoms, set",
+              "before the delegate callback so Dusk and the delegate split the",
+              "residual the same way. The rest is parked for the owner."
             ],
             "type": "u64"
           }
@@ -14195,19 +15020,25 @@
             "type": "u128"
           },
           {
-            "name": "core_lower_sqrt_price_nad",
+            "name": "core_lower_sqrt_price_e18",
+            "docs": [
+              "Band bounds on the curve's square-root price coordinate,",
+              "`sqrt(price) * 1e18` floored, the price in quote per base at the",
+              "market amount scale: the core's lower and upper bound, then the",
+              "shoulder's."
+            ],
             "type": "u128"
           },
           {
-            "name": "core_upper_sqrt_price_nad",
+            "name": "core_upper_sqrt_price_e18",
             "type": "u128"
           },
           {
-            "name": "outer_lower_sqrt_price_nad",
+            "name": "outer_lower_sqrt_price_e18",
             "type": "u128"
           },
           {
-            "name": "outer_upper_sqrt_price_nad",
+            "name": "outer_upper_sqrt_price_e18",
             "type": "u128"
           }
         ]
@@ -14284,6 +15115,74 @@
               "Successful or rejected steps are attempted at most once per slot."
             ],
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ConcentrationRampScheduled",
+      "docs": [
+        "A proposal scheduled a concentration ramp. `start` is the shape applied",
+        "when it was scheduled; the market's ramp record stops keeping it once a",
+        "step applies. Steps move the applied shape toward `target` on the schedule",
+        "from `start_slot` to `end_slot`, and a ramp held back by a guard catches up",
+        "in bounded steps after `end_slot`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "proposal",
+            "type": "pubkey"
+          },
+          {
+            "name": "start",
+            "type": {
+              "defined": {
+                "name": "ConcentratedCurveParameters"
+              }
+            }
+          },
+          {
+            "name": "target",
+            "type": {
+              "defined": {
+                "name": "ConcentratedCurveParameters"
+              }
+            }
+          },
+          {
+            "name": "start_slot",
+            "type": "u64"
+          },
+          {
+            "name": "end_slot",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ConfigureOutflowBreakerArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "guardians",
+            "docs": [
+              "The whole guardian list: 1 to `MAX_GUARDIANS` distinct keys."
+            ],
+            "type": {
+              "vec": "pubkey"
+            }
+          },
+          {
+            "name": "outflow_cap_bps",
+            "type": "u16"
           }
         ]
       }
@@ -14472,6 +15371,17 @@
             "type": "u64"
           },
           {
+            "name": "global_health_base_value_for_quote_debt_nad",
+            "docs": [
+              "Sum of the positions' contribution values, in debt nad."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "global_health_quote_value_for_base_debt_nad",
+            "type": "u128"
+          },
+          {
             "name": "base_last_accrual_slot",
             "type": "u64"
           },
@@ -14527,6 +15437,28 @@
           },
           {
             "name": "leverage_quote_collateral",
+            "type": "u64"
+          },
+          {
+            "name": "slot_base_principal",
+            "docs": [
+              "Each side's outstanding principal (fixed plus isolated) at the slot's",
+              "first interest accrual, plus principal borrowed since. Its excess over",
+              "current principal is the principal repaid within the slot, which the",
+              "leverage reference takes off cash, so cash a transaction raises by",
+              "repaying debt cannot raise the reference a position stores."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "slot_quote_principal",
+            "type": "u64"
+          },
+          {
+            "name": "slot_principal_slot",
+            "docs": [
+              "Slot the slot principal was recorded at; 0 before the first accrual."
+            ],
             "type": "u64"
           }
         ]
@@ -14613,6 +15545,14 @@
               "prevents wallet payouts; a bounded value permits final 1x rounding."
             ],
             "type": "u64"
+          },
+          {
+            "name": "min_surplus_credit",
+            "docs": [
+              "Minimum debt-token surplus the owner's account must be credited,",
+              "measured after any transfer fee. Zero accepts any surplus."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -14630,8 +15570,8 @@
             "type": "u8"
           },
           {
-            "name": "center_price_nad",
-            "type": "u64"
+            "name": "center_price_e18",
+            "type": "u128"
           },
           {
             "name": "required_nad",
@@ -14764,9 +15704,9 @@
           {
             "name": "collateral_debit",
             "docs": [
-              "Collateral the caller priced. A partial sale debits exactly this",
-              "amount; a full sale debits all live collateral, which must be at least",
-              "this amount."
+              "Collateral the caller priced: a floor on the live collateral, all of",
+              "which the write-off debits. Emergency settlement writes off an",
+              "EMA-insolvent position whole, so `full` must be true."
             ],
             "type": "u64"
           },
@@ -14791,16 +15731,17 @@
         "kind": "struct",
         "fields": [
           {
-            "name": "reference_price_nad",
+            "name": "reference_price_e18",
             "docs": [
-              "Symmetric collateral-price EMA (debt per collateral, NAD), not live spot."
+              "Symmetric collateral-price EMA (debt per collateral, at `PRICE_SCALE`), not live spot."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "reference_depth_nad",
             "docs": [
-              "Smoothed total active curve depth used only for settlement sizing."
+              "Total active curve depth used only for settlement sizing: the depth",
+              "EMA, but never more than the live depth."
             ],
             "type": "u128"
           },
@@ -14838,18 +15779,6 @@
           },
           {
             "name": "fee",
-            "type": {
-              "defined": {
-                "name": "LiquidationFeeAllocation"
-              }
-            }
-          },
-          {
-            "name": "junior_fee_debit",
-            "type": "u64"
-          },
-          {
-            "name": "revenue_fee_debit",
             "type": "u64"
           },
           {
@@ -15128,9 +16057,29 @@
           {
             "name": "interest_protocol_fee_liability",
             "docs": [
-              "Booked protocol interest revenue. Its atoms sit in the reserve vault",
-              "outside `cash_reserve`."
+              "Booked protocol interest and liquidation-fee revenue, both sold through",
+              "the interest auction lanes. Its atoms sit in the reserve vault outside",
+              "`cash_reserve`."
             ],
+            "type": "u64"
+          },
+          {
+            "name": "interest_buyback_remainder_bps",
+            "type": "u16"
+          },
+          {
+            "name": "swap_buyback_remainder_bps",
+            "type": "u16"
+          },
+          {
+            "name": "hlp_interest_fraction_q64",
+            "docs": [
+              "Public senior interest first splits between vault-held and ordinary shares, then between vaults."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "base_hlp_interest_fraction_q64",
             "type": "u64"
           },
           {
@@ -15285,11 +16234,7 @@
           },
           {
             "name": "fee",
-            "type": {
-              "defined": {
-                "name": "LiquidationFeeAllocation"
-              }
-            }
+            "type": "u64"
           },
           {
             "name": "debt_shares_to_burn",
@@ -15361,11 +16306,7 @@
           },
           {
             "name": "fee",
-            "type": {
-              "defined": {
-                "name": "LiquidationFeeAllocation"
-              }
-            }
+            "type": "u64"
           },
           {
             "name": "loss",
@@ -15431,14 +16372,6 @@
             "type": "u16"
           },
           {
-            "name": "revenue_distribution",
-            "type": {
-              "defined": {
-                "name": "RevenueDistribution"
-              }
-            }
-          },
-          {
             "name": "protocol_auction_split",
             "type": {
               "defined": {
@@ -15469,6 +16402,46 @@
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "guardians",
+            "docs": [
+              "Emergency keys: each may switch reduce-only and withdrawal pauses on,",
+              "never off. Members first, unused slots the default key. The futarchy",
+              "authority sets the whole list and switches guards off."
+            ],
+            "type": {
+              "defined": {
+                "name": "Guardians"
+              }
+            }
+          },
+          {
+            "name": "outflow_cap_bps",
+            "docs": [
+              "Share of a meter's floor that may leave a market per 24 hours."
+            ],
+            "type": "u16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Guardians",
+      "docs": [
+        "Guardian slots, members first and unused slots the default key."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "keys",
+            "type": {
+              "array": [
+                "pubkey",
+                5
+              ]
+            }
           }
         ]
       }
@@ -15589,6 +16562,13 @@
           {
             "name": "quote_live_reserve",
             "type": "u128"
+          },
+          {
+            "name": "forfeited_principal",
+            "docs": [
+              "Principal forfeited by direct burns and booked as protocol revenue."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -15826,6 +16806,17 @@
           {
             "name": "full",
             "type": "bool"
+          },
+          {
+            "name": "reference_equity",
+            "docs": [
+              "A partial rescue's vault equity in target-token atoms, judged at the",
+              "quote on the vault's EMA-point claims with its short at the symmetric",
+              "EMA. Settle resumes the vault with it, so nothing that runs between",
+              "begin and settle changes what the vault keeps.",
+              "Zero for a full terminal session."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -16199,8 +17190,9 @@
           {
             "name": "interest_paid",
             "docs": [
-              "Borrowed-asset funding interest credited to srLP after caller bounty and",
-              "transfer fees."
+              "Borrowed-asset funding interest the waterfall recovered, gross, as in",
+              "`BorrowInterestPaid.interest_paid`. The caller bounty is not deducted:",
+              "the waterfall pays it from pool cash and counts it in `socialized_loss`."
             ],
             "type": "u64"
           },
@@ -16214,7 +17206,9 @@
           {
             "name": "socialized_loss",
             "docs": [
-              "Residual funded principal loss. Unpaid interest is reported separately."
+              "Funded capital loss passed to the credit waterfall: principal written",
+              "off, the LP share of canceled interest and any caller bounty paid from",
+              "pool cash. All canceled interest is reported separately."
             ],
             "type": "u64"
           },
@@ -16270,8 +17264,8 @@
           {
             "name": "debt_shares",
             "docs": [
-              "Funding debt used by the hLP vault. It accrues interest and counts",
-              "toward utilization, but is not same-side cash-backed reserve debt."
+              "Indexed hLP funding debt counts toward junior coverage. Only public",
+              "loans and isolated leverage enter cash utilization."
             ],
             "type": "u128"
           },
@@ -16284,6 +17278,17 @@
           },
           {
             "name": "hlp_supply",
+            "docs": [
+              "Reconciled Token-2022 receipt supply."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "forfeited_hlp_supply",
+            "docs": [
+              "Principal units forfeited by direct burns. These units retain their",
+              "backing until the cohort closes. Only live receipts earn holder yield."
+            ],
             "type": "u64"
           },
           {
@@ -16373,9 +17378,9 @@
             "type": "u128"
           },
           {
-            "name": "cached_settlement_price_nad",
+            "name": "cached_settlement_price_e18",
             "docs": [
-              "Base quoted in quote NAD units for either target asset; zero means unset."
+              "Base price in quote at `PRICE_SCALE`, for either target asset; zero means unset."
             ],
             "type": "u128"
           },
@@ -16403,6 +17408,41 @@
           },
           {
             "name": "held_quote_interest",
+            "type": "u64"
+          },
+          {
+            "name": "write_off_recovery_exempt",
+            "docs": [
+              "Funding gap, in borrowed atoms, opened by an external write-off that",
+              "did not rebuild this vault. It earns no swap recovery bonus; the next",
+              "swap that rebuilds the vault clears it."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "terminal_settled",
+            "docs": [
+              "Set only by a terminal settlement (native close or full flash). A vault",
+              "a swap merely rounded to zero shares is not settled, so its cohort",
+              "cannot be rotated away while its receipts are outstanding."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "fee_slot",
+            "docs": [
+              "Slot of the vault's last yield checkpoint. Swap fees the vault earns",
+              "in a slot wait in `unallocated_*_swap_fee_amount` until its first",
+              "checkpoint in a later slot."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "fee_slot_supply",
+            "docs": [
+              "Lowest receipt supply the vault's checkpoints saw in `fee_slot`. In",
+              "that slot its srLP earns swap fees only for this many receipts."
+            ],
             "type": "u64"
           }
         ]
@@ -16468,27 +17508,21 @@
           },
           {
             "name": "futarchy_treasury",
+            "docs": [
+              "Also the fee auction lane's treasury."
+            ],
             "type": "pubkey"
-          },
-          {
-            "name": "futarchy_treasury_bps",
-            "type": "u16"
           },
           {
             "name": "buybacks_vault",
+            "docs": [
+              "Also the buyback auction lane's treasury."
+            ],
             "type": "pubkey"
-          },
-          {
-            "name": "buybacks_vault_bps",
-            "type": "u16"
           },
           {
             "name": "team_treasury",
             "type": "pubkey"
-          },
-          {
-            "name": "team_treasury_bps",
-            "type": "u16"
           },
           {
             "name": "staking_vault",
@@ -16513,14 +17547,6 @@
           {
             "name": "generation",
             "type": "u64"
-          },
-          {
-            "name": "metadata",
-            "type": {
-              "defined": {
-                "name": "InitializeLpMetadataArgs"
-              }
-            }
           }
         ]
       }
@@ -16593,12 +17619,12 @@
             }
           },
           {
-            "name": "bootstrap_price_nad",
+            "name": "bootstrap_price_e18",
             "docs": [
               "Optional final bootstrap price imported by a permissionless launch",
               "adapter. Zero binds the reference to the first fully-backed seed."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "launch_fee_progress_offset",
@@ -16671,6 +17697,17 @@
       "type": {
         "kind": "struct",
         "fields": [
+          {
+            "name": "protocol_borrow_index_q64",
+            "docs": [
+              "Cumulative protocol interest per concurrently outstanding debt share."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "protocol_index_fraction_q64",
+            "type": "u64"
+          },
           {
             "name": "public_recognized",
             "docs": [
@@ -16892,6 +17929,14 @@
               "Exclusive end before adding verified blocked time after ready_at."
             ],
             "type": "u64"
+          },
+          {
+            "name": "restricted_slots_at_request",
+            "docs": [
+              "The market's restricted-slot clock when this ticket was requested.",
+              "Restricted time since then extends the exercise window."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -16980,6 +18025,13 @@
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "grant_generation",
+            "docs": [
+              "Position grant generation at owner authorization."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -17035,6 +18087,14 @@
         "fields": [
           {
             "name": "reference_collateral",
+            "docs": [
+              "Collateral depth the maintenance tiers are sized against. Lifecycle:",
+              "set from the current reference depth at opening, and again when a fully",
+              "repaid position borrows again; every later size increase lowers it to",
+              "min(stored, current depth), so growth can only move the position into",
+              "higher-rate tiers; decreases, margin changes and price moves never",
+              "change it, so shrinking cannot buy back a larger reference."
+            ],
             "type": "u64"
           },
           {
@@ -17112,6 +18172,16 @@
             "type": "u64"
           },
           {
+            "name": "parked_payout",
+            "docs": [
+              "Debt-asset atoms a close or decrease realized for the owner that the",
+              "outflow breaker could not pay at once. The owner withdraws them with",
+              "`withdraw_parked_payout`; the account stays open until they are paid.",
+              "Not collateral: never counted in health and never seized."
+            ],
+            "type": "u64"
+          },
+          {
             "name": "margin_terms",
             "type": {
               "defined": {
@@ -17123,14 +18193,17 @@
             "name": "margin_amount",
             "docs": [
               "Entry equity valued in debt-token atoms, for the collateral still held.",
-              "A partial close releases the sold share in proportion to collateral."
+              "Every collateral debit (decrease, partial close or partial liquidation)",
+              "releases the debited share in proportion to collateral; an increase",
+              "adds its committed margin."
             ],
             "type": "u64"
           },
           {
             "name": "open_notional",
             "docs": [
-              "Entry notional for the collateral still held, released like `margin_amount`."
+              "Entry notional for the collateral still held, maintained like",
+              "`margin_amount`; an increase adds its borrowed amount plus margin."
             ],
             "type": "u64"
           },
@@ -17163,6 +18236,21 @@
             "type": "u64"
           },
           {
+            "name": "grant_generation",
+            "docs": [
+              "Owner grant counter for this position incarnation."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "referral_debt_basis",
+            "type": {
+              "defined": {
+                "name": "ReferralDebtBasis"
+              }
+            }
+          },
+          {
             "name": "active_liquidation_session",
             "type": "pubkey"
           },
@@ -17177,6 +18265,17 @@
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "margin_remainder_q64",
+            "docs": [
+              "Fractional opening basis retained across proportional collateral debits."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "notional_remainder_q64",
+            "type": "u64"
           }
         ]
       }
@@ -17224,6 +18323,17 @@
           },
           {
             "name": "residual",
+            "docs": [
+              "Net debt-token atoms paid to the owner now."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "parked",
+            "docs": [
+              "Debt-token atoms realized but parked by the outflow breaker, owed to",
+              "the owner through `withdraw_parked_payout` (before its transfer fee)."
+            ],
             "type": "u64"
           },
           {
@@ -17476,8 +18586,10 @@
           {
             "name": "closeout_value",
             "docs": [
-              "Executable closeout quote, or zero when unquoted by repayment or an",
-              "operation leaving debt-free collateral. Zero is not a collateral valuation."
+              "Closeout at the admitted depth (the value the risk check used) after an",
+              "increase, decrease or partial close; the live quote after added margin;",
+              "zero when unquoted by repayment or an operation leaving debt-free",
+              "collateral. Zero is not a collateral valuation."
             ],
             "type": "u64"
           },
@@ -17485,6 +18597,14 @@
             "name": "owner_credit",
             "docs": [
               "Net tokens paid to the owner by this update, if any."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "parked",
+            "docs": [
+              "Debt-token atoms this update realized for the owner but parked by the",
+              "outflow breaker, withdrawn later with `withdraw_parked_payout`."
             ],
             "type": "u64"
           },
@@ -17618,72 +18738,6 @@
               "Debt side of the cancelled auction: `0` for base and `1` for quote."
             ],
             "type": "u8"
-          }
-        ]
-      }
-    },
-    {
-      "name": "LiquidationAuctionStarted",
-      "docs": [
-        "A liquidation auction opened on a borrow position."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "market",
-            "type": "pubkey"
-          },
-          {
-            "name": "position",
-            "type": "pubkey"
-          },
-          {
-            "name": "owner",
-            "type": "pubkey"
-          },
-          {
-            "name": "auction_debt_asset",
-            "docs": [
-              "`0` for base debt and `1` for quote debt."
-            ],
-            "type": "u8"
-          },
-          {
-            "name": "auction_start_time",
-            "type": "i64"
-          },
-          {
-            "name": "auction_start_price_nad",
-            "type": "u64"
-          },
-          {
-            "name": "auction_floor_price_nad",
-            "type": "u64"
-          }
-        ]
-      }
-    },
-    {
-      "name": "LiquidationFeeAllocation",
-      "docs": [
-        "Whole spendable atoms. Transfer-fee gross-ups are separate from the net fee",
-        "obligation. The collected fee is never counted again as debt repayment."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "total",
-            "type": "u64"
-          },
-          {
-            "name": "protocol",
-            "type": "u64"
-          },
-          {
-            "name": "junior",
-            "type": "u64"
           }
         ]
       }
@@ -18048,6 +19102,26 @@
       }
     },
     {
+      "name": "LowerOutflowCapArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "base_amount",
+            "type": {
+              "option": "u64"
+            }
+          },
+          {
+            "name": "quote_amount",
+            "type": {
+              "option": "u64"
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "LpTransferred",
       "docs": [
         "One LP transfer checkpointed by the Dusk Token-2022 transfer hook. Every LP",
@@ -18110,9 +19184,9 @@
         "Internal curve quantities, risk depths, hLP NAV/exposure, and normalized",
         "debt/collateral values use `max(MIN_AMOUNT_DECIMALS, base_side.asset_decimals,",
         "quote_side.asset_decimals)` decimal places, twelve or more, including",
-        "quantity fields with the historical `_nad` suffix. Prices, rates, and",
-        "per-share ratios always retain nine-decimal NAD scaling. The quantity scale",
-        "is immutable per market."
+        "quantity fields with the historical `_nad` suffix. Prices (`*_e18`) are",
+        "`u128` at `PRICE_SCALE`; rates and per-share ratios retain nine-decimal",
+        "NAD scaling. The quantity scale is immutable per market."
       ],
       "type": {
         "kind": "struct",
@@ -18277,11 +19351,11 @@
             }
           },
           {
-            "name": "last_marginal_observation_nad",
+            "name": "last_marginal_observation_e18",
             "docs": [
               "Latest trader-visible marginal price committed by a curve mutation."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "curve_revision",
@@ -18308,6 +19382,18 @@
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "outflow",
+            "docs": [
+              "Outflow circuit breaker (see `state/outflow.rs`). Last, so every",
+              "earlier field keeps its offset."
+            ],
+            "type": {
+              "defined": {
+                "name": "OutflowState"
+              }
+            }
           }
         ]
       }
@@ -18518,10 +19604,6 @@
             "type": "u16"
           },
           {
-            "name": "borrow_market_health_floor_bps",
-            "type": "u16"
-          },
-          {
             "name": "amm",
             "type": {
               "defined": {
@@ -18638,8 +19720,8 @@
             "type": "pubkey"
           },
           {
-            "name": "launch_reference_price_nad",
-            "type": "u64"
+            "name": "launch_reference_price_e18",
+            "type": "u128"
           },
           {
             "name": "launch_fee_progress_offset",
@@ -18824,6 +19906,41 @@
           {
             "name": "quote_debt_health_bps",
             "type": "u64"
+          },
+          {
+            "name": "required_quote_collateral_for_base_debt_nad",
+            "docs": [
+              "Quote collateral, at the market amount scale, that the pessimistic",
+              "CPMM copy needs to buy all base borrow debt: the denominator of",
+              "`base_debt_health_bps`. 0 with no base borrow debt; `u128::MAX` where",
+              "no collateral covers the debt (it reaches the copy's base reserve),",
+              "and health is 0."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "required_base_collateral_for_quote_debt_nad",
+            "docs": [
+              "The same for quote borrow debt, in base collateral."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "counted_quote_collateral_for_base_debt_nad",
+            "docs": [
+              "Quote collateral, at the market amount scale, that health counts for",
+              "base borrow debt: the recorded contribution after the read-time caps,",
+              "the numerator of `base_debt_health_bps`. 0 with no base",
+              "borrow debt, and not measured (0) where required is `u128::MAX`. Before transfer-fee haircuts."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "counted_base_collateral_for_quote_debt_nad",
+            "docs": [
+              "The same for quote borrow debt, in base collateral."
+            ],
+            "type": "u128"
           }
         ]
       }
@@ -18965,6 +20082,19 @@
                 "type": "u16"
               }
             ]
+          },
+          {
+            "name": "OutflowCap",
+            "fields": [
+              {
+                "name": "base_amount",
+                "type": "u64"
+              },
+              {
+                "name": "quote_amount",
+                "type": "u64"
+              }
+            ]
           }
         ]
       }
@@ -19013,6 +20143,14 @@
                 "name": "PreviewAmm"
               }
             }
+          },
+          {
+            "name": "leverage",
+            "type": {
+              "defined": {
+                "name": "PreviewLeverage"
+              }
+            }
           }
         ]
       }
@@ -19028,6 +20166,10 @@
           },
           {
             "name": "reduce_only",
+            "type": "bool"
+          },
+          {
+            "name": "withdrawals_paused",
             "type": "bool"
           },
           {
@@ -19111,19 +20253,19 @@
         "kind": "struct",
         "fields": [
           {
-            "name": "spot_price_nad",
+            "name": "spot_price_e18",
             "docs": [
               "Marginal price at this post-swap state. A later controller step or",
               "market update can change it before another trade is quoted."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
-            "name": "price_ema_nad",
+            "name": "price_ema_e18",
             "docs": [
               "Symmetric risk EMA of the spot price."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "swap_fee_growth_index_q64",
@@ -19185,12 +20327,12 @@
             }
           },
           {
-            "name": "limit_price_nad",
+            "name": "limit_price_e18",
             "docs": [
-              "All-in average execution limit in Quote-per-Base NAD. Zero disables the",
+              "All-in average execution limit in Quote per Base at `PRICE_SCALE`. Zero disables the",
               "limit. Long Base requires price <= limit; long Quote requires >= limit."
             ],
-            "type": "u64"
+            "type": "u128"
           }
         ]
       }
@@ -19554,7 +20696,8 @@
           {
             "name": "next_nonce",
             "docs": [
-              "Monotone across authority transfers; a closed proposal PDA cannot be reused."
+              "The owner's announcement nonce. Monotone across authority transfers; a",
+              "closed proposal PDA cannot be reused."
             ],
             "type": "u64"
           },
@@ -19576,6 +20719,15 @@
           {
             "name": "interest_share_bps",
             "type": "u16"
+          },
+          {
+            "name": "next_manager_nonce",
+            "docs": [
+              "The manager's announcement counter; its nonces are",
+              "`MANAGER_NONCE_FLAG | next_manager_nonce`. Also monotone across",
+              "authority and manager changes."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -19586,12 +20738,12 @@
         "kind": "struct",
         "fields": [
           {
-            "name": "price_nad",
-            "type": "u64"
+            "name": "price_e18",
+            "type": "u128"
           },
           {
-            "name": "confidence_nad",
-            "type": "u64"
+            "name": "confidence_e18",
+            "type": "u128"
           },
           {
             "name": "publish_time",
@@ -19837,6 +20989,220 @@
       }
     },
     {
+      "name": "OutflowCapUpdated",
+      "docs": [
+        "The operator's absolute daily outflow cap per side; zero means none."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "base_amount",
+            "type": "u64"
+          },
+          {
+            "name": "quote_amount",
+            "type": "u64"
+          },
+          {
+            "name": "metadata",
+            "type": {
+              "defined": {
+                "name": "MarketEventMetadata"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "OutflowMeter",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "level_nad",
+            "docs": [
+              "Used capacity in billionths of a raw token atom: raised by every metered",
+              "outflow, lowered only by the linear refill, never by an inflow."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "floor_nad",
+            "docs": [
+              "Pessimistic balance of the vaults this meter watches, in billionths of",
+              "a raw token atom."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "floor_init_slot",
+            "docs": [
+              "One plus the slot at which the floor was first set; zero while unset."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "OutflowSide",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "meters",
+            "docs": [
+              "`[cash, custody]`."
+            ],
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "OutflowMeter"
+                  }
+                },
+                2
+              ]
+            }
+          },
+          {
+            "name": "observed",
+            "docs": [
+              "Balances of `[reserve, collateral, leverage]` vaults at the end of the",
+              "last metered instruction that included each."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                3
+              ]
+            }
+          },
+          {
+            "name": "leverage_vault",
+            "docs": [
+              "Canonical leverage collateral vault, `[\"leverage_collateral\", market,",
+              "mint]`, fixed at market creation. The other two keys live in",
+              "`MarketSide`."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "operator_cap",
+            "docs": [
+              "Operator's absolute daily cap in raw atoms; zero means none. The",
+              "effective cap of each meter is the smaller of this and the share cap."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "OutflowState",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "withdrawals_paused",
+            "docs": [
+              "Guardian or futarchy pause: every metered outflow that adds risk or",
+              "removes assets reverts, and so does every hLP rescue; liquidations and",
+              "swaps keep running."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "cap_bps",
+            "docs": [
+              "Mirror of `FutarchyAuthority::outflow_cap_bps`."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "last_slot",
+            "type": "u64"
+          },
+          {
+            "name": "sides",
+            "docs": [
+              "`[base, quote]`."
+            ],
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "OutflowSide"
+                  }
+                },
+                2
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "ParkedPayoutWithdrawn",
+      "docs": [
+        "Part or all of a leverage position's parked payout was paid. The account",
+        "closes once nothing is parked, held or owed."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "position",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "debt_asset_mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "received",
+            "docs": [
+              "Net debt-token atoms the owner received."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "remaining",
+            "docs": [
+              "Debt-token atoms still parked."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "closed",
+            "type": "bool"
+          },
+          {
+            "name": "metadata",
+            "type": {
+              "defined": {
+                "name": "MarketEventMetadata"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "PositionDebtSidePreview",
       "type": {
         "kind": "struct",
@@ -19886,8 +21252,8 @@
             "type": "u16"
           },
           {
-            "name": "liquidation_reference_price_nad",
-            "type": "u64"
+            "name": "liquidation_reference_price_e18",
+            "type": "u128"
           },
           {
             "name": "liquidation_health_bps",
@@ -19900,7 +21266,10 @@
           {
             "name": "max_repay_amount",
             "docs": [
-              "Maximum debt-token credit that the current liquidation policy permits."
+              "Debt-token repayment of the flash liquidation this position allows",
+              "now: a full close's when one is allowed (below the debt when the",
+              "collateral cannot cover it), otherwise the close-factor partial's.",
+              "Zero when the position cannot be liquidated."
             ],
             "type": "u64"
           },
@@ -19959,16 +21328,12 @@
             "type": "u64"
           },
           {
-            "name": "center_price_nad",
-            "type": "u64"
+            "name": "center_price_e18",
+            "type": "u128"
           },
           {
-            "name": "price_ema_nad",
-            "type": "u64"
-          },
-          {
-            "name": "last_trade_price_nad",
-            "type": "u64"
+            "name": "price_ema_e18",
+            "type": "u128"
           },
           {
             "name": "last_observation_slot",
@@ -20047,12 +21412,12 @@
             "type": "u16"
           },
           {
-            "name": "lower_range_price_nad",
-            "type": "u64"
+            "name": "lower_range_price_e18",
+            "type": "u128"
           },
           {
-            "name": "upper_range_price_nad",
-            "type": "u64"
+            "name": "upper_range_price_e18",
+            "type": "u128"
           },
           {
             "name": "concentrated_curve_branch",
@@ -20200,6 +21565,121 @@
       }
     },
     {
+      "name": "PreviewLeverage",
+      "docs": [
+        "What a new leverage position on each collateral asset is admitted",
+        "against, from the same functions admission calls."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "base_collateral",
+            "type": {
+              "defined": {
+                "name": "PreviewLeverageCollateral"
+              }
+            }
+          },
+          {
+            "name": "quote_collateral",
+            "type": {
+              "defined": {
+                "name": "PreviewLeverageCollateral"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "PreviewLeverageCollateral",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "reference_depth",
+            "docs": [
+              "`Market::leverage_reference_depth`, in collateral atoms. 0 where",
+              "it fails (no cash or no curve depth): leverage admission fails there",
+              "too, and the other two fields read 0."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "crowding_rate_nad",
+            "docs": [
+              "The crowding curve's equity per collateral atom at the current",
+              "exposure, in NAD: 10% plus a tenth of the exposure's excess over 20%",
+              "of the reference depth."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "equity_potential_nad",
+            "docs": [
+              "`Market::leverage_admission_potential`: cumulative equity in",
+              "collateral atoms times NAD at the current exposure."
+            ],
+            "type": "u128"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PreviewOutflow",
+      "docs": [
+        "Outflow circuit breaker room now, in raw atoms per side. An outflow from",
+        "the reserve or leverage vault must fit both its side's `cash` and",
+        "`custody` room; a collateral withdrawal only `custody`. Borrows fit",
+        "`borrow`. Larger requests revert; take what fits and retry as it refills."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "withdrawals_paused",
+            "type": "bool"
+          },
+          {
+            "name": "base_cash",
+            "type": "u64"
+          },
+          {
+            "name": "base_custody",
+            "type": "u64"
+          },
+          {
+            "name": "base_borrow",
+            "type": "u64"
+          },
+          {
+            "name": "quote_cash",
+            "type": "u64"
+          },
+          {
+            "name": "quote_custody",
+            "type": "u64"
+          },
+          {
+            "name": "quote_borrow",
+            "type": "u64"
+          },
+          {
+            "name": "base_daily_cap",
+            "docs": [
+              "Each side's cash-meter cap: how much refills per 24 hours."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "quote_daily_cap",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
       "name": "PreviewSide",
       "type": {
         "kind": "struct",
@@ -20229,16 +21709,16 @@
             "type": "u128"
           },
           {
-            "name": "spot_price_nad",
-            "type": "u64"
+            "name": "spot_price_e18",
+            "type": "u128"
           },
           {
-            "name": "price_ema_nad",
-            "type": "u64"
+            "name": "price_ema_e18",
+            "type": "u128"
           },
           {
-            "name": "directional_price_ema_nad",
-            "type": "u64"
+            "name": "directional_price_ema_e18",
+            "type": "u128"
           },
           {
             "name": "conservative_depth_nad",
@@ -20254,6 +21734,9 @@
           },
           {
             "name": "utilization_bps",
+            "docs": [
+              "Indexed fixed and isolated debt divided by that debt plus reserve cash, in basis points."
+            ],
             "type": "u64"
           },
           {
@@ -20694,6 +22177,14 @@
               "Fractional streamed atoms, with a denominator of nominal slots per day."
             ],
             "type": "u64"
+          },
+          {
+            "name": "staking_remainder_bps",
+            "docs": [
+              "Fractional staking-vault share of past payments, in basis points of one",
+              "accepted-token atom, paid with the next settlement."
+            ],
+            "type": "u16"
           }
         ]
       }
@@ -20767,6 +22258,14 @@
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "pending_commission",
+            "type": {
+              "defined": {
+                "name": "ReferralCommissionCarry"
+              }
+            }
           }
         ]
       }
@@ -20811,6 +22310,45 @@
                 "name": "MarketEventMetadata"
               }
             }
+          }
+        ]
+      }
+    },
+    {
+      "name": "ReferralCommissionCarry",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "whole_atoms",
+            "type": "u128"
+          },
+          {
+            "name": "fractional_units",
+            "docs": [
+              "Sub-atom numerator with denominator 10,000 times 2^64."
+            ],
+            "type": "u128"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ReferralDebtBasis",
+      "docs": [
+        "The accrued protocol component of one position's debt shares. The extra",
+        "numerator units preserve earlier accrual exactly when new shares dilute it."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "index_q64",
+            "type": "u128"
+          },
+          {
+            "name": "extra",
+            "type": "u128"
           }
         ]
       }
@@ -21051,6 +22589,51 @@
       }
     },
     {
+      "name": "RepaidLeveragePartlyWithdrawn",
+      "docs": [
+        "A repaid leverage position paid out the part of its collateral the outflow",
+        "breaker's room allowed; the rest stays in the open position until a later",
+        "withdrawal empties and closes it."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "position",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "base_received",
+            "type": "u64"
+          },
+          {
+            "name": "quote_received",
+            "type": "u64"
+          },
+          {
+            "name": "collateral_remaining",
+            "type": "u64"
+          },
+          {
+            "name": "metadata",
+            "type": {
+              "defined": {
+                "name": "MarketEventMetadata"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "RepayArgs",
       "type": {
         "kind": "struct",
@@ -21069,6 +22652,16 @@
         "fields": [
           {
             "name": "srlp_supply",
+            "type": "u64"
+          },
+          {
+            "name": "forfeited_srlp_supply",
+            "docs": [
+              "srLP units burned directly through Token-2022 instead of through",
+              "`remove_liquidity`. Their principal is forfeited and stays in",
+              "`srlp_supply`, like `MIN_LIQUIDITY`, but they are excluded from the",
+              "swap-fee and interest denominators so no new yield accrues to them."
+            ],
             "type": "u64"
           }
         ]
@@ -21125,6 +22718,16 @@
               "executable cash/live reserves, srLP NAV, and every withdrawal claim."
             ],
             "type": "u64"
+          },
+          {
+            "name": "parked_payout_liability",
+            "docs": [
+              "Reserve-vault atoms owed to leverage positions from closes and",
+              "decreases the outflow breaker could not pay at once: the sum of their",
+              "`parked_payout`. Custody-backed, outside cash and live reserves, and",
+              "paid out only by `withdraw_parked_payout`."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -21158,44 +22761,34 @@
       }
     },
     {
-      "name": "RevenueDistribution",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "futarchy_treasury_bps",
-            "type": "u16"
-          },
-          {
-            "name": "buybacks_vault_bps",
-            "type": "u16"
-          },
-          {
-            "name": "team_treasury_bps",
-            "type": "u16"
-          }
-        ]
-      }
-    },
-    {
       "name": "RevenueRecipients",
       "docs": [
-        "Revenue recipient wallet addresses. Recipient token accounts are derived or",
-        "validated against these owners when protocol fees are claimed."
+        "Protocol revenue wallets, as in v1. Each auction lane pays its wallet as",
+        "the lane treasury. Recipient token accounts are validated",
+        "against these owners."
       ],
       "type": {
         "kind": "struct",
         "fields": [
           {
             "name": "futarchy_treasury",
+            "docs": [
+              "Treasury of the fee auction lane; also receives delegated leverage-close fees."
+            ],
             "type": "pubkey"
           },
           {
             "name": "buybacks_vault",
+            "docs": [
+              "Treasury of the buyback auction lane."
+            ],
             "type": "pubkey"
           },
           {
             "name": "team_treasury",
+            "docs": [
+              "Receives the market creation fee."
+            ],
             "type": "pubkey"
           }
         ]
@@ -21227,28 +22820,48 @@
         "kind": "struct",
         "fields": [
           {
-            "name": "base_price_ema_nad",
-            "type": "u64"
+            "name": "base_price_ema_e18",
+            "type": "u128"
           },
           {
-            "name": "quote_price_ema_nad",
-            "type": "u64"
+            "name": "quote_price_ema_e18",
+            "type": "u128"
           },
           {
-            "name": "directional_base_price_ema_nad",
-            "type": "u64"
+            "name": "directional_base_price_ema_e18",
+            "type": "u128"
           },
           {
-            "name": "directional_quote_price_ema_nad",
-            "type": "u64"
+            "name": "directional_quote_price_ema_e18",
+            "type": "u128"
           },
           {
-            "name": "cached_spot_base_price_nad",
-            "type": "u64"
+            "name": "base_price_ema_remainder_nad",
+            "docs": [
+              "Signed remainders of the four price EMAs above, each the nearest whole",
+              "unit, in billionths of a unit within [-NAD/2, NAD/2)."
+            ],
+            "type": "i32"
           },
           {
-            "name": "cached_spot_quote_price_nad",
-            "type": "u64"
+            "name": "quote_price_ema_remainder_nad",
+            "type": "i32"
+          },
+          {
+            "name": "directional_base_price_ema_remainder_nad",
+            "type": "i32"
+          },
+          {
+            "name": "directional_quote_price_ema_remainder_nad",
+            "type": "i32"
+          },
+          {
+            "name": "cached_spot_base_price_e18",
+            "type": "u128"
+          },
+          {
+            "name": "cached_spot_quote_price_e18",
+            "type": "u128"
           },
           {
             "name": "observed_curve_depth_nad",
@@ -21261,6 +22874,16 @@
             "name": "curve_depth_ema_nad",
             "docs": [
               "EMA of total active curve depth in market amount units (see Market)."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "admission_curve_depth_nad",
+            "docs": [
+              "One-way depth for admitting new debt: it falls at once to the lowest",
+              "observed depth and recovers with the longer of the depth EMA's half-life",
+              "and six hours, so depth added and removed around a borrow cannot",
+              "underwrite it. Zero before the first observation."
             ],
             "type": "u128"
           },
@@ -21346,14 +22969,6 @@
           {
             "name": "target_asset",
             "type": "u8"
-          },
-          {
-            "name": "metadata",
-            "type": {
-              "defined": {
-                "name": "InitializeLpMetadataArgs"
-              }
-            }
           }
         ]
       }
@@ -21409,6 +23024,29 @@
         "fields": [
           {
             "name": "reduce_only",
+            "docs": [
+              "`None` leaves the flag as it is."
+            ],
+            "type": {
+              "option": "bool"
+            }
+          },
+          {
+            "name": "withdrawals_paused",
+            "docs": [
+              "Stops every outflow that adds risk or removes assets; swaps and",
+              "borrower liquidations keep running. `None` leaves it as it is."
+            ],
+            "type": {
+              "option": "bool"
+            }
+          },
+          {
+            "name": "clear_operator_cap",
+            "docs": [
+              "Futarchy authority only: clears the operator's absolute outflow cap,",
+              "so the protocol share applies alone."
+            ],
             "type": "bool"
           }
         ]
@@ -21648,11 +23286,11 @@
             "type": "u64"
           },
           {
-            "name": "start_price_nad",
+            "name": "start_price_e18",
             "docs": [
               "Base price used to quote this execution, after any deferred controller step."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "base",
@@ -21855,31 +23493,31 @@
             "type": "u64"
           },
           {
-            "name": "start_price_nad",
-            "type": "u64"
+            "name": "start_price_e18",
+            "type": "u128"
           },
           {
-            "name": "trade_end_price_nad",
+            "name": "trade_end_price_e18",
             "docs": [
               "Invariant-preserving executable trade endpoint."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
-            "name": "reserve_end_price_nad",
+            "name": "reserve_end_price_e18",
             "docs": [
               "Final executable marginal price. A protected retained surcharge is",
               "non-quoteable, so it does not change this value."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
-            "name": "center_price_nad",
-            "type": "u64"
+            "name": "center_price_e18",
+            "type": "u128"
           },
           {
-            "name": "price_ema_nad",
-            "type": "u64"
+            "name": "price_ema_e18",
+            "type": "u128"
           },
           {
             "name": "decayed_volatility_nad",
@@ -21926,16 +23564,16 @@
             "type": "u128"
           },
           {
-            "name": "lower_range_price_nad",
+            "name": "lower_range_price_e18",
             "docs": [
               "Concentrated range metadata. Zeroes mean the curve has no concentrated",
               "ranges: a CPMM curve, or an AMM that is not yet initialized."
             ],
-            "type": "u64"
+            "type": "u128"
           },
           {
-            "name": "upper_range_price_nad",
-            "type": "u64"
+            "name": "upper_range_price_e18",
+            "type": "u128"
           },
           {
             "name": "concentrated_curve_branch",
@@ -21954,8 +23592,8 @@
             "type": "u128"
           },
           {
-            "name": "final_spot_price_nad",
-            "type": "u64"
+            "name": "final_spot_price_e18",
+            "type": "u128"
           },
           {
             "name": "base_hlp_quote_debt_delta",
@@ -22086,6 +23724,49 @@
           {
             "name": "generation",
             "type": "u64"
+          },
+          {
+            "name": "overburned_loss_value",
+            "docs": [
+              "Value, in the shared market numeraire, by which earlier rounded-up",
+              "loss burns exceeded the losses they covered. It offsets later losses",
+              "so partitioning one loss into many events cannot over-burn junior."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "junior_compound_carry_q64",
+            "docs": [
+              "Fraction of one reserve share (Q64) that compounded swap fees owe",
+              "junior beyond `junior_reserve_shares`. Compounding floors junior's",
+              "whole shares and settles the carry once it crosses a share, so how a",
+              "fee stream is split across swaps cannot move senior principal."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "restricted_slots",
+            "docs": [
+              "Slots, summed over closed intervals, during which a pending hLP loss",
+              "restricted queued junior exits. Junior exit conversion is",
+              "blocked then, and a ticket's exercise window does not run."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "restricted_since",
+            "docs": [
+              "One plus the slot at which the current restriction began; zero when",
+              "no restriction is active."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "opening_receipt_padding",
+            "docs": [
+              "Unfunded portion of the opening 1,000 receipts, used to normalize the archive threshold."
+            ],
+            "type": "u16"
           }
         ]
       }
@@ -22177,7 +23858,7 @@
           },
           {
             "name": "seed_interest_amount",
-            "type": "u64"
+            "type": "u128"
           },
           {
             "name": "seed_swap_checkpoint",
@@ -22314,6 +23995,10 @@
           },
           {
             "name": "treasury",
+            "docs": [
+              "Also sets the lane's revenue wallet: the futarchy treasury for the fee",
+              "lane, the buybacks vault for the buyback lane."
+            ],
             "type": {
               "option": "pubkey"
             }
@@ -22363,16 +24048,6 @@
             }
           },
           {
-            "name": "revenue_distribution",
-            "type": {
-              "option": {
-                "defined": {
-                  "name": "RevenueDistribution"
-                }
-              }
-            }
-          },
-          {
             "name": "protocol_auction_split",
             "type": {
               "option": {
@@ -22392,12 +24067,18 @@
         "fields": [
           {
             "name": "futarchy_treasury",
+            "docs": [
+              "Also the fee auction lane's treasury."
+            ],
             "type": {
               "option": "pubkey"
             }
           },
           {
             "name": "buybacks_vault",
+            "docs": [
+              "Also the buyback auction lane's treasury."
+            ],
             "type": {
               "option": "pubkey"
             }
@@ -22443,6 +24124,18 @@
           {
             "name": "min_liquidation_cf_bps",
             "type": "u16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "WithdrawParkedPayoutArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "min_debt_out",
+            "type": "u64"
           }
         ]
       }
@@ -22518,11 +24211,19 @@
           },
           {
             "name": "accrued_swap_fee_amount",
+            "docs": [
+              "Bounded by the market's u64 swap-fee liability."
+            ],
             "type": "u64"
           },
           {
             "name": "accrued_interest_amount",
-            "type": "u64"
+            "docs": [
+              "Credited interest is tracked in u128 market-wide, so a holder that",
+              "stays uncheckpointed can accrue more than u64::MAX atoms. Harvest pays",
+              "it in u64-sized slices."
+            ],
+            "type": "u128"
           },
           {
             "name": "swap_fee_remainder_q64",
@@ -22623,6 +24324,14 @@
                 "name": "MarketEventMetadata"
               }
             }
+          },
+          {
+            "name": "swap_fee_remaining",
+            "docs": [
+              "Swap fees still claimable by the holder after this claim: a harvest",
+              "pays at most the outflow breaker's room, swap fees first."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -22704,8 +24413,8 @@
     {
       "name": "DEFAULT_PROTOCOL_REVENUE_SHARE_BPS",
       "docs": [
-        "Initial DAO share of base swap fees and paid interest, and the protocol",
-        "share of liquidation fees. Governance can override swap and interest shares."
+        "Initial DAO share of base swap fees and paid interest. Governance can",
+        "override both. The liquidation fee is wholly protocol revenue."
       ],
       "type": "u16",
       "value": "2000"
@@ -22743,6 +24452,16 @@
       "value": "4320000"
     },
     {
+      "name": "JUNIOR_MIN_PERMANENT_RECEIPTS",
+      "docs": [
+        "Minimum permanent receipts of every junior generation. Genesis pads a small",
+        "creator seed with virtual permanent receipts up to it, and a rolled-over",
+        "generation's first entry must exceed it and locks that many to the seed."
+      ],
+      "type": "u64",
+      "value": "1000"
+    },
+    {
       "name": "LEVERAGE_COLLATERAL_VAULT_SEED_PREFIX",
       "type": "bytes",
       "value": "[108, 101, 118, 101, 114, 97, 103, 101, 95, 99, 111, 108, 108, 97, 116, 101, 114, 97, 108]"
@@ -22774,9 +24493,8 @@
     {
       "name": "LIQUIDATION_BACKSTOP_CALLER_BPS",
       "docs": [
-        "V1-style keeper reward paid from collateral consumed by the permissionless",
-        "lending-auction floor. This is deliberately independent from the dynamic",
-        "incentive used by externally funded auction bids."
+        "Keeper reward of the removed permissionless lending-auction floor, kept",
+        "only for the benchmark and historical analyses; no instruction pays it."
       ],
       "type": "u16",
       "value": "50"
@@ -22807,6 +24525,17 @@
       "value": "500"
     },
     {
+      "name": "MANAGER_NONCE_FLAG",
+      "docs": [
+        "Manager announcements use their own nonce domain, `MANAGER_NONCE_FLAG |",
+        "next_manager_nonce`, disjoint from the owner's `next_nonce`. A manager",
+        "announcement therefore cannot invalidate an owner bundle prepared at the",
+        "owner's next nonce, and the two domains never share a proposal address."
+      ],
+      "type": "u64",
+      "value": "9223372036854775808"
+    },
+    {
       "name": "MARKET_COLLATERAL_VAULT_SEED_PREFIX",
       "type": "bytes",
       "value": "[109, 97, 114, 107, 101, 116, 95, 99, 111, 108, 108, 97, 116, 101, 114, 97, 108]"
@@ -22828,10 +24557,13 @@
         "Aggregate virtual reserves use u128; physical token amounts remain u64.",
         "Separate hLP funding offsets preserve pricing principal through payment.",
         "Interest is credited at accrual through a per-asset interest ledger and",
-        "per-lane growth indexes."
+        "per-lane growth indexes. Directly burned srLP is tracked as forfeited",
+        "supply on each reserve side, and junior carries the value of rounded-up",
+        "loss burns. Every stored price, the price EMAs and the oracle observation",
+        "included, is a `u128` with eighteen decimals (`PRICE_SCALE`)."
       ],
       "type": "u8",
-      "value": "19"
+      "value": "25"
     },
     {
       "name": "MARKET_PARAMS_HASH_DOMAIN",
@@ -22862,9 +24594,28 @@
       "value": "8500"
     },
     {
+      "name": "MAX_GUARDIANS",
+      "docs": [
+        "Guardian slots in `FutarchyAuthority`: up to this many keys may each",
+        "switch reduce-only and withdrawal pauses on."
+      ],
+      "type": "u8",
+      "value": "5"
+    },
+    {
       "name": "MAX_JUNIOR_INCOME_SHARE_BPS",
       "type": "u16",
       "value": "9000"
+    },
+    {
+      "name": "MAX_LAUNCH_PRICE_E18",
+      "docs": [
+        "Highest price a market may launch at: 1e12 quote per whole base token, at",
+        "`PRICE_SCALE`. Reciprocals of every launch price keep at least six",
+        "significant digits."
+      ],
+      "type": "u128",
+      "value": "1000000000000000000000000000000"
     },
     {
       "name": "MAX_OPERATOR_INTEREST_SHARE_BPS",
@@ -22911,7 +24662,7 @@
         "decimals beyond NAD give each atom of a nine-decimal token 1,000 internal",
         "units, so payouts, which floor to whole atoms, absorb the few units of",
         "rounding that rebuilding a concentrated curve from reserves can leave.",
-        "Prices, rates and ratios remain NAD."
+        "Rates and ratios remain NAD; prices use `PRICE_SCALE`."
       ],
       "type": "u8",
       "value": "12"
@@ -22939,6 +24690,16 @@
       "name": "MIN_JUNIOR_INCOME_SHARE_BPS",
       "type": "u16",
       "value": "1000"
+    },
+    {
+      "name": "MIN_LAUNCH_PRICE_E18",
+      "docs": [
+        "Lowest price a market may launch at: 1e-12 quote per whole base token, at",
+        "`PRICE_SCALE`. Market creation checks a bootstrap price and the first",
+        "deposit checks the price it seeds; later trades may leave this range."
+      ],
+      "type": "u128",
+      "value": "1000000"
     },
     {
       "name": "NAD",
@@ -22969,9 +24730,36 @@
       "value": "2"
     },
     {
+      "name": "ORACLE_FUTURE_TIMESTAMP_TOLERANCE_SECONDS",
+      "docs": [
+        "How far an authenticated oracle publish time may run ahead of the cluster",
+        "clock and still be read as clock skew (at zero age) rather than rejected.",
+        "Kept small: Pyth sequences are publish times, so a forward time briefly",
+        "raises the replay floor for later observations."
+      ],
+      "type": "i64",
+      "value": "2"
+    },
+    {
       "name": "PARAMETER_EXECUTION_MAX_UTILIZATION_BPS",
       "type": "u64",
       "value": "8000"
+    },
+    {
+      "name": "PRICE_DECIMALS",
+      "type": "u8",
+      "value": "18"
+    },
+    {
+      "name": "PRICE_SCALE",
+      "docs": [
+        "Fixed-point scale of every price: quote units per base unit, both at the",
+        "market amount scale, as a `u128` with eighteen decimals (`*_e18`). Every",
+        "price conversion (`math::price`) reads it from here. Rates, ratios and",
+        "weights stay NAD."
+      ],
+      "type": "u128",
+      "value": "1000000000000000000"
     },
     {
       "name": "REFERRAL_ACCRUAL_SEED_PREFIX",

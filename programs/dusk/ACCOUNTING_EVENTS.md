@@ -159,14 +159,15 @@ The auction rows below describe historical data only:
 | `deposit_collateral`, `donate_collateral` | `MarketCollateralDeposited` | `position`, `position_id`, `owner`, collateral, health contributions, liquidation CFs, `auction_debt_asset` |
 | `withdraw_collateral` | `MarketCollateralWithdrawn` | `position`, collateral, health contributions, liquidation CFs, `closed` |
 | `borrow`, `repay` | `MarketDebtUpdated` | `position`, fixed debt shares, health contributions, liquidation CFs, `auction_debt_asset` |
-| `start_liquidation_auction` | `LiquidationAuctionStarted` | auction side, start time, start and floor prices |
+| `start_liquidation_auction` | `LiquidationAuctionStarted` (no longer in the IDL) | auction side, start time, start and floor prices |
 | `fill_liquidation_auction`, `backstop_liquidation_auction` | `BorrowPositionLiquidated` | collateral, fixed debt shares, health contributions, liquidation CFs, `auction_debt_asset`, `closed` |
 | `fill_liquidation_auction`, `backstop_liquidation_auction` on a recovered position | `LiquidationAuctionCancelled` | auction cleared |
 | `withdraw_all_collateral` | `DebtFreePositionClosed` with `leverage = false` | position closed |
+| `withdraw_repaid_leverage` | `DebtFreePositionClosed` with `leverage = true`, or `RepaidLeveragePartlyWithdrawn` when the outflow breaker's room paid only part | position closed, or `collateral_remaining` left in the open position |
 
 The first deposit creates the position with no debt, zero liquidation CFs, no
 referral binding, and no auction. `auction_debt_asset` is `255` when no auction
-is active; current positions retain this inactive sentinel and zero auction
+is active; current positions retain this inactive sentinel and store no auction
 prices. Earlier deployments emitted the historical auction lifecycle above.
 Liquidation incentives use current health without a stored episode or observation event. A side's referral binding is set by `ReferralBound` and clears
 whenever that side's fixed debt shares reach zero. `MarketDebtUpdated`'s
@@ -181,7 +182,7 @@ Every `SwapExecuted` records the market immediately after that execution.
 `srlp_supply` is the internal srLP share supply. `base` and `quote` each report
 the side's spot price and symmetric price EMA, quoting that side's asset in the
 opposite asset exactly as `preview_market` reports them for the same state and
-slot, plus its swap-fee and interest growth indexes. `start_price_nad` is the
+slot, plus its swap-fee and interest growth indexes. `start_price_e18` is the
 Base price used to quote this execution, after any deferred center adjustment.
 A concentrated curve's price is not a function of reserves alone, so both
 prices come from the program. `MarketCreated` carries both assets' mints and
@@ -193,7 +194,7 @@ markets authenticate a current report when the first liquidity is added.
 These are observations at completed swaps, not a continuous market-price feed.
 The post-swap spot is not a promise about a future trade's starting price:
 interest, parameter changes, or a controller step applied before that trade can
-change it. Use the later trade's `start_price_nad` for historical execution
+change it. Use the later trade's `start_price_e18` for historical execution
 pricing. For a live executable quote at a specified input and slot, call
 `preview_swap`; the most recent event alone cannot quote a future trade.
 
@@ -222,8 +223,9 @@ because the hook accepts only each owner's canonical LP token account.
 
 The hook publishes it by self-CPI, like every other Dusk event, when the LP
 mint's extra-account list includes the event authority and the Dusk program.
-Mints initialized with the earlier seven-entry list still transfer normally
-but publish no receipt; track those balances another way.
+Every accepted list includes both (ten entries for srLP, eleven for hLP and
+junior); a hook execution receives at least 15 accounts and rejects fewer, so
+a mint left on the earlier seven-entry list cannot transfer.
 
 Transfers to the same account never reach the hook and report nothing; a
 zero-amount transfer reports amount `0`. Combine this event with the

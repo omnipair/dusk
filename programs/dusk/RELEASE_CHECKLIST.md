@@ -43,10 +43,10 @@ mainnet launch or upgrade.
   only for public lending `borrow`. Isolated leverage and direct or automatic
   hLP funding do not consume the bucket because they do not lend cash out. It
   is not an exact trailing-window sum.
-- Re-check active-hLP prediction on both CPMM and concentration bounds the combined deposited-asset
-  principal plus frozen public-interest claim to
-  `max(one raw target atom, 1 ppm operation-start economic NAV)` through the
-  final joint correction. Confirm funding interest is excluded from both hLP
+- Re-check active-hLP prediction on both CPMM and concentration reaches zero
+  recognized opposite-asset exposure through the final joint correction. No
+  tracking-loss budget is enforced, so the curve tracking loss is uncapped.
+  Confirm funding interest is excluded from both hLP
   claims, is sourced from the payer's burn legs (including exact target-side
   shortfall conversion), and cannot become an additional shared-live debit.
   Include retained surcharge and cap/fail-closed paths.
@@ -56,8 +56,8 @@ mainnet launch or upgrade.
   socialized-loss bounds, protect principal first and cancel unpaid
   funding interest. A retired receipt must remain burnable without requiring
   the other hLP vault to recover first.
-- Reconcile reserve custody as executable cash + swap-fee custody + both
-  source-scoped hLP backing inventories. Re-run the exact 25,631-atom CPMM and
+- Reconcile reserve custody as executable cash + swap-fee custody, and
+  confirm both source-scoped hLP backing inventories are zero. Re-run the exact 25,631-atom CPMM and
   37,886-atom concentrated conservation regressions and the indexed
   debt-share aggregate-funding boundary tests.
 - Re-check public borrowing preserves debt-capped recognized aggregate

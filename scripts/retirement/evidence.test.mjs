@@ -27,7 +27,8 @@ async function fixture() {
     data.writeBigUInt64LE(100n, 64); rows.set(address, raw(data, TOKEN));
   });
   const frozen = { bump: 1, market_sha256: [...Buffer.from(sha(market), 'hex')], clock_bytes: [...clock],
-    vault_amounts: Array.from({ length: 8 }, () => new anchor.BN(99)), receipt_snapshot: Buffer.concat(parts) };
+    vault_amounts: Array.from({ length: 8 }, () => new anchor.BN(99)), receipt_snapshot: Buffer.concat(parts),
+    manifest_sha256: Array(32).fill(0), manifest_committed_slot: new anchor.BN(0) };
   rows.set(freezeAddress, raw(await encode('FrozenLegacyMarket', frozen)));
   return { rows, frozen, clock };
 }

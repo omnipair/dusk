@@ -15,8 +15,8 @@ use crate::{
 };
 
 use crate::instructions::accounts::{
-    require_reserve_custody, token_account_credit, token_program_for_mint, validate_owner_lp_account,
-    validate_swap_fee_custody_accounts,
+    require_reserve_custody, require_single_key_yield_owner, token_account_credit, token_program_for_mint,
+    validate_owner_lp_account, validate_swap_fee_custody_accounts,
 };
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
@@ -95,6 +95,7 @@ impl<'info> Harvest<'info> {
             }
         }
         validate_owner_lp_account(self.owner.key(), &self.lp_mint, &self.owner_lp_account)?;
+        require_single_key_yield_owner(&self.owner)?;
 
         // The owner controls who may trigger settlement. A separate harvest
         // authority can automate claims without becoming the yield recipient.
@@ -209,6 +210,17 @@ impl<'info> Harvest<'info> {
                             (income.swap_growth_q64, income.interest_growth_q64)
                         }
                     } else if let Ok(hlp_asset) = ctx.accounts.market.asset_for_hlp_mint(ctx.accounts.lp_mint.key()) {
+                        // Recognize direct burns before this holder checkpoints,
+                        // so later growth is spread over live receipts only.
+                        let live_supply = ctx.accounts.lp_mint.supply;
+                        if live_supply > 0 {
+                            crate::instructions::reconcile_live_hlp_supply(
+                                &mut ctx.accounts.market,
+                                hlp_asset,
+                                live_supply,
+                                false,
+                            )?;
+                        }
                         ctx.accounts.market.checkpoint_hlp_yield_from_srlp(hlp_asset)?;
                         ctx.accounts.market.hlp_yield_growth_indexes(hlp_asset, market_asset)
                     } else {
@@ -225,14 +237,16 @@ impl<'info> Harvest<'info> {
             }
         };
 
-        // Swap fees are paid in full from swap-fee custody and credited
-        // interest from reserve cash as it allows; both leave the reserve
-        // vault in one transfer. Unpaid interest stays claimable.
+        // Swap fees from swap-fee custody and credited interest from reserve
+        // cash as it allows, together at most the outflow breaker's room;
+        // both leave the reserve vault in one transfer. Whatever is unpaid
+        // stays claimable.
+        let room = ctx.accounts.market.payout_room(market_asset, Clock::get()?.slot)?;
         let receipt = ctx
             .accounts
             .market
             .side_mut(market_asset)
-            .settle_yield_claim(&mut ctx.accounts.yield_account)?;
+            .settle_yield_claim(&mut ctx.accounts.yield_account, room)?;
         let recipient_balance_before = ctx.accounts.recipient_asset_account.amount;
         transfer_checked_with_remaining_accounts(
             ctx.accounts.market.to_account_info(),
@@ -266,6 +280,7 @@ impl<'info> Harvest<'info> {
             interest_remaining: receipt.interest_remaining,
             recipient_credit,
             metadata: MarketEventMetadata::new(ctx.accounts.caller.key(), market_key)?,
+            swap_fee_remaining: receipt.swap_fee_remaining,
         });
         Ok(())
     }

@@ -4,15 +4,19 @@ import { resolve } from 'node:path';
 import { PublicKey } from '@solana/web3.js';
 import { CONFIG, ROOT, git, idlHash, sha256 } from '../release/artifacts.mjs';
 
-export const RETIREMENT_INSTRUCTIONS = ['abort_stale_legacy_freeze', 'begin_legacy_retirement', 'clear_legacy_owner',
-  'finish_legacy_retirement', 'freeze_legacy_market', 'pay_legacy_owner'];
+// Retirement is written for the previously deployed program, named in its own
+// scope; the release config names the successor deployment.
+export const RETIRED_PROGRAM = JSON.parse(readFileSync(resolve(ROOT, 'scripts/retirement/scope.json'), 'utf8')).program;
+
+export const RETIREMENT_INSTRUCTIONS = ['abort_stale_legacy_freeze', 'begin_legacy_retirement', 'clear_legacy_owner', 'commit_legacy_manifest',
+  'finish_legacy_retirement', 'freeze_legacy_market', 'pay_legacy_owner', 'replace_legacy_evidence_root'];
 export function retirementCargoArgs(commit) {
   assert.match(commit, /^[a-f0-9]{40}$/);
   return ['--features', 'production,legacy-retirement', '--config', `env.GIT_REV="${commit}"`,
     '--config', `env.GIT_RELEASE="retirement-${commit.slice(0, 12)}"`];
 }
 export function checkRetirementIdl(idl) {
-  assert.equal(idl.address, CONFIG.programs.dusk);
+  assert.equal(idl.address, RETIRED_PROGRAM);
   assert.deepEqual(idl.instructions.map(row => row.name).sort(), RETIREMENT_INSTRUCTIONS);
 }
 export function createRetirementBundle(output, artifacts) {
@@ -23,7 +27,7 @@ export function createRetirementBundle(output, artifacts) {
   assert.equal(idlHash(idl), idlHash(JSON.parse(readFileSync(resolve(ROOT, 'scripts/retirement/idl.json')))), 'Retirement interface drift');
   const binary = readFileSync(resolve(artifacts, 'dusk.so'));
   assert.ok(binary.subarray(0, 4).equals(Buffer.from([127, 69, 76, 70])));
-  assert.ok(binary.includes(new PublicKey(CONFIG.programs.dusk).toBuffer()));
+  assert.ok(binary.includes(new PublicKey(RETIRED_PROGRAM).toBuffer()));
   assert.ok(binary.includes(Buffer.from(commit)), 'Retirement binary source revision differs');
   mkdirSync(output, { recursive: true });
   const files = {};
@@ -35,7 +39,7 @@ export function createRetirementBundle(output, artifacts) {
   const scope = readFileSync(resolve(ROOT, 'scripts/retirement/scope.json'));
   writeFileSync(resolve(output, 'scope.json'), scope);
   files['scope.json'] = { size: scope.length, sha256: sha256(scope) };
-  const manifest = { schema: 'dusk-retirement-bundle.v1', sourceCommit: commit, program: CONFIG.programs.dusk,
+  const manifest = { schema: 'dusk-retirement-bundle.v1', sourceCommit: commit, program: RETIRED_PROGRAM,
     cluster: CONFIG.cluster, genesisHash: CONFIG.genesisHash, repository: CONFIG.repository, builderImage: CONFIG.builderImage,
     verifierVersion: CONFIG.verifierVersion, arch: 'v0', cargoArgs: retirementCargoArgs(commit), files,
     sdkPublication: false, executionAuthorized: false, nativeRehearsalRequired: true };
@@ -45,7 +49,7 @@ export function createRetirementBundle(output, artifacts) {
 export function readRetirementBundle(directory) {
   const manifest = JSON.parse(readFileSync(resolve(directory, 'manifest.json')));
   assert.equal(manifest.schema, 'dusk-retirement-bundle.v1');
-  assert.equal(manifest.program, CONFIG.programs.dusk);
+  assert.equal(manifest.program, RETIRED_PROGRAM);
   for (const field of ['cluster', 'genesisHash', 'repository', 'builderImage', 'verifierVersion']) assert.equal(manifest[field], CONFIG[field]);
   assert.equal(manifest.arch, 'v0'); assert.equal(manifest.sdkPublication, false);
   assert.equal(manifest.executionAuthorized, false); assert.equal(manifest.nativeRehearsalRequired, true);

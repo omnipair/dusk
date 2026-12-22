@@ -15,6 +15,8 @@ impl HlpVault {
         Ok(())
     }
 
+    /// Checkpoint as the vault's first activity in a new slot, which
+    /// publishes every fee waiting from earlier slots.
     pub fn checkpoint_yield_from_srlp(&mut self, base_side: &MarketSide, quote_side: &MarketSide) -> Result<()> {
         self.checkpoint_yield_from_srlp_shares(
             [
@@ -22,6 +24,7 @@ impl HlpVault {
                 quote_side.fees.swap_fee_growth_index_q64,
             ],
             self.srlp_shares,
+            self.fee_slot + 1,
         )
     }
 }

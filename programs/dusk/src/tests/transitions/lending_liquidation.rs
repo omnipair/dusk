@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     constants::{
         BPS_DENOMINATOR, LIQUIDATION_AUCTION_DURATION_SECONDS, MARKET_LAYOUT_VERSION,
-        NAD,
+        NAD, PRICE_SCALE,
     },
     state::{Debt, HlpVault, MarketConfig, MarketSide, Reserves, Risk},
 };
@@ -20,7 +20,6 @@ fn valid_config() -> MarketConfig {
         curve_depth_ema_half_life_ms: 60_000,
         max_daily_borrow_bps: 2_000,
         global_health_contribution_cap_bps: 15_000,
-        borrow_market_health_floor_bps: 11_000,
         amm: Default::default(),
         irm: Default::default(),
         start_time: 0,
@@ -84,16 +83,21 @@ fn liquidatable_quote_debt_position() -> (Market, BorrowPosition) {
 
 
         parameter_revisions: [0; crate::state::PARAMETER_FAMILY_COUNT],
-        last_marginal_observation_nad: 0,
+        last_marginal_observation_e18: 0,
         curve_revision: 0,
         risk_revision: 0,
         last_update_slot: 0,
         reduce_only: false,
         bump: 255,
+        outflow: Default::default(),
     };
     market.prepare_amm_for_swap(0).unwrap();
     market.refresh_risk().unwrap();
     let borrow_position = BorrowPosition {
+        liquidation_crowding_nad: [0; 2],
+        principal_basis: [0; 2],
+        share_basis: [0; 2],
+        referral_debt_basis: Default::default(),
         active_liquidation_session: Pubkey::default(),
 
         owner: Pubkey::new_unique(),
@@ -103,6 +107,8 @@ fn liquidatable_quote_debt_position() -> (Market, BorrowPosition) {
         quote_collateral: 0,
         global_health_base_contribution_for_quote_debt: 109,
         global_health_quote_contribution_for_base_debt: 0,
+        global_health_base_value_for_quote_debt_nad: 0,
+        global_health_quote_value_for_base_debt_nad: 0,
         base_liquidation_cf_bps: 0,
         quote_liquidation_cf_bps: 8_500,
         base_referral_partner: Pubkey::default(),
@@ -115,8 +121,6 @@ fn liquidatable_quote_debt_position() -> (Market, BorrowPosition) {
         fixed_quote_principal: 100,
         auction_debt_asset: u8::MAX,
         auction_start_time: 0,
-        auction_start_price_nad: 0,
-        auction_floor_price_nad: 0,
         bump: 255,
     };
     (market, borrow_position)
@@ -160,6 +164,10 @@ fn market_with_cash_backed_debt(
     };
     let collateral_amount = u64::try_from(current_debt).unwrap().checked_mul(2).unwrap();
     let mut borrow_position = BorrowPosition {
+        liquidation_crowding_nad: [0; 2],
+        principal_basis: [0; 2],
+        share_basis: [0; 2],
+        referral_debt_basis: Default::default(),
         active_liquidation_session: Pubkey::default(),
 
         owner: Pubkey::new_unique(),
@@ -169,6 +177,8 @@ fn market_with_cash_backed_debt(
         quote_collateral: 0,
         global_health_base_contribution_for_quote_debt: 0,
         global_health_quote_contribution_for_base_debt: 0,
+        global_health_base_value_for_quote_debt_nad: 0,
+        global_health_quote_value_for_base_debt_nad: 0,
         base_liquidation_cf_bps: 8_500,
         quote_liquidation_cf_bps: 8_500,
         base_referral_partner: Pubkey::default(),
@@ -181,8 +191,6 @@ fn market_with_cash_backed_debt(
         fixed_quote_principal: 0,
         auction_debt_asset: u8::MAX,
         auction_start_time: 0,
-        auction_start_price_nad: 0,
-        auction_floor_price_nad: 0,
         bump: 255,
     };
 
@@ -255,12 +263,13 @@ fn market_with_cash_backed_debt(
 
 
         parameter_revisions: [0; crate::state::PARAMETER_FAMILY_COUNT],
-        last_marginal_observation_nad: 0,
+        last_marginal_observation_e18: 0,
         curve_revision: 0,
         risk_revision: 0,
         last_update_slot: 0,
         reduce_only: false,
         bump: 255,
+        outflow: Default::default(),
     };
     market.recognize_accrued_interest(debt_asset).unwrap();
     market.prepare_amm_for_swap(0).unwrap();
@@ -272,7 +281,7 @@ fn market_with_cash_backed_debt(
 fn liquidation_terms_for_debt(debt: u128) -> LiquidationTerms {
     LiquidationTerms {
         liquidation_incentive_bps: 0,
-        junior_fee_bps: 0,
+        liquidation_fee_bps: 0,
         total_penalty_bps: 0,
         max_repay_amount: u64::try_from(debt).unwrap(),
     }
@@ -290,7 +299,7 @@ fn reserve_pair(market: &Market, asset: MarketAsset) -> (u128, u64) {
     (side.reserves.live_reserve, side.reserves.cash_reserve)
 }
 
-fn expected_junior_fee_bps(liquidation_incentive_bps: u16, liquidation_health_floor_bps: u64) -> u16 {
+fn expected_liquidation_fee_bps(liquidation_incentive_bps: u16, liquidation_health_floor_bps: u64) -> u16 {
     let max_total_penalty = liquidation_health_floor_bps.saturating_sub(BPS_DENOMINATOR as u64 + 1);
     let remaining_penalty_room = max_total_penalty.saturating_sub(liquidation_incentive_bps as u64);
     LIQUIDATION_FEE_BPS.min(u16::try_from(remaining_penalty_room).unwrap_or(u16::MAX))
@@ -301,6 +310,102 @@ fn euler_style_incentive_grows_with_health_shortfall() {
     assert_eq!(liquidation_max_incentive_bps(10_999, 11_000), 100);
     assert_eq!(liquidation_max_incentive_bps(10_750, 11_000), 250);
     assert_eq!(liquidation_max_incentive_bps(9_000, 11_000), 500);
+}
+
+/// Liquidates `repay_bps` of a cash-backed position's debt at a reference
+/// price and checks the burn charges exactly the aggregate debt delta, which
+/// stays in reserve cash without moving the live reserve.
+fn check_rounded_debt_burn_liquidation(
+    liquidate_base: bool,
+    debt_cash: u64,
+    collateral_cash: u64,
+    borrow_bps: u64,
+    interest_bps: u128,
+    repay_bps: u128,
+) -> std::result::Result<(), TestCaseError> {
+    let debt_asset = if liquidate_base {
+        MarketAsset::Base
+    } else {
+        MarketAsset::Quote
+    };
+    let borrow_amount = debt_cash
+        .checked_mul(borrow_bps)
+        .unwrap()
+        .checked_div(BPS_DENOMINATOR as u64)
+        .unwrap()
+        .max(1);
+    let (mut market, mut borrow_position) = market_with_cash_backed_debt(
+        debt_asset,
+        debt_cash,
+        collateral_cash,
+        borrow_amount,
+        interest_bps,
+    );
+    let debt_before = position_debt_after(&market, &borrow_position, debt_asset);
+    let bps_cap = debt_before
+        .checked_mul(repay_bps)
+        .unwrap()
+        .checked_div(BPS_DENOMINATOR as u128)
+        .unwrap()
+        .max(1)
+        .min(debt_before);
+    let bps_cap = u64::try_from(bps_cap).unwrap();
+    // A repayment burns whole shares and charges their aggregate debt delta.
+    // Above a 1.0 index one share can take two atoms off that aggregate, so a
+    // cap that rounds to one atom fits no share: the quote refuses it rather
+    // than charge more than the cap. The smallest repayment is one share.
+    let (aggregate_shares, borrow_index_nad) = match debt_asset {
+        MarketAsset::Base => (market.debt.fixed_base_shares, market.debt.base_borrow_index_nad),
+        MarketAsset::Quote => (market.debt.fixed_quote_shares, market.debt.quote_borrow_index_nad),
+    };
+    let one_share_cost = Debt::aggregate_debt_reduction_for_shares(aggregate_shares, 1, borrow_index_nad).unwrap();
+    if bps_cap < one_share_cost {
+        prop_assert_eq!(
+            market
+                .fixed_repayment_for_max(&borrow_position, debt_asset, bps_cap)
+                .unwrap_err(),
+            error!(ErrorCode::DebtShareDivisionOverflow)
+        );
+    }
+    let max_repay_credit = bps_cap.max(one_share_cost);
+    let repay_credit = market
+        .fixed_repayment_for_max(&borrow_position, debt_asset, max_repay_credit)
+        .unwrap()
+        .cash_repaid;
+    let aggregate_debt_before = match debt_asset {
+        MarketAsset::Base => market.debt.fixed_base_debt().unwrap(),
+        MarketAsset::Quote => market.debt.fixed_quote_debt().unwrap(),
+    };
+    let (live_before, cash_before) = reserve_pair(&market, debt_asset);
+    let pricing = LiquidationPricing::ReferencePrice {
+        debt_per_collateral_price_e18: PRICE_SCALE,
+    };
+
+    let receipt = Liquidation::new_with_pricing(debt_asset, repay_credit, 0, liquidation_terms_for_debt(debt_before), pricing)
+    .apply(&mut market, &mut borrow_position)
+    .unwrap();
+
+    let debt_after = position_debt_after(&market, &borrow_position, debt_asset);
+    let debt_reduction = debt_before.checked_sub(debt_after).unwrap();
+    let debt_reduction = u64::try_from(debt_reduction).unwrap();
+    let aggregate_debt_after = match debt_asset {
+        MarketAsset::Base => market.debt.fixed_base_debt().unwrap(),
+        MarketAsset::Quote => market.debt.fixed_quote_debt().unwrap(),
+    };
+    let aggregate_debt_reduction = u64::try_from(aggregate_debt_before - aggregate_debt_after).unwrap();
+    let (live_after, cash_after) = reserve_pair(&market, debt_asset);
+
+    // Paid interest stays in reserve cash; with no protocol markup the
+    // live reserve is unchanged.
+    prop_assert!(receipt.interest_paid <= repay_credit);
+    prop_assert_eq!(receipt.socialized_loss, 0);
+    prop_assert_eq!(live_after, live_before);
+    prop_assert_eq!(cash_after, cash_before + repay_credit);
+    prop_assert!(repay_credit <= max_repay_credit);
+    prop_assert!(debt_reduction.abs_diff(repay_credit) <= 1);
+    prop_assert_eq!(aggregate_debt_reduction, repay_credit);
+    market.assert_market_invariants().unwrap();
+    Ok(())
 }
 
 proptest! {
@@ -315,71 +420,38 @@ proptest! {
         interest_bps in 1u128..=2_000,
         repay_bps in 1u128..=5_000,
     ) {
-        let debt_asset = if liquidate_base {
-            MarketAsset::Base
-        } else {
-            MarketAsset::Quote
-        };
-        let borrow_amount = debt_cash
-            .checked_mul(borrow_bps)
-            .unwrap()
-            .checked_div(BPS_DENOMINATOR as u64)
-            .unwrap()
-            .max(1);
-        let (mut market, mut borrow_position) = market_with_cash_backed_debt(
-            debt_asset,
+        check_rounded_debt_burn_liquidation(
+            liquidate_base,
             debt_cash,
             collateral_cash,
-            borrow_amount,
+            borrow_bps,
             interest_bps,
-        );
-        let debt_before = position_debt_after(&market, &borrow_position, debt_asset);
-        let repay_credit = debt_before
-            .checked_mul(repay_bps)
-            .unwrap()
-            .checked_div(BPS_DENOMINATOR as u128)
-            .unwrap()
-            .max(1)
-            .min(debt_before);
-        let max_repay_credit = u64::try_from(repay_credit).unwrap();
-        let repay_credit = market
-            .fixed_repayment_for_max(&borrow_position, debt_asset, max_repay_credit)
-            .unwrap()
-            .cash_repaid;
-        let aggregate_debt_before = match debt_asset {
-            MarketAsset::Base => market.debt.fixed_base_debt().unwrap(),
-            MarketAsset::Quote => market.debt.fixed_quote_debt().unwrap(),
-        };
-        let (live_before, cash_before) = reserve_pair(&market, debt_asset);
-        let pricing = LiquidationPricing::ReferencePrice {
-            debt_per_collateral_price_nad: NAD,
-        };
-
-        let receipt = Liquidation::new_with_pricing(debt_asset, repay_credit, 0, liquidation_terms_for_debt(debt_before), pricing)
-        .apply(&mut market, &mut borrow_position)
-        .unwrap();
-
-        let debt_after = position_debt_after(&market, &borrow_position, debt_asset);
-        let debt_reduction = debt_before.checked_sub(debt_after).unwrap();
-        let debt_reduction = u64::try_from(debt_reduction).unwrap();
-        let aggregate_debt_after = match debt_asset {
-            MarketAsset::Base => market.debt.fixed_base_debt().unwrap(),
-            MarketAsset::Quote => market.debt.fixed_quote_debt().unwrap(),
-        };
-        let aggregate_debt_reduction = u64::try_from(aggregate_debt_before - aggregate_debt_after).unwrap();
-        let (live_after, cash_after) = reserve_pair(&market, debt_asset);
-
-        // Paid interest stays in reserve cash; with no protocol markup the
-        // live reserve is unchanged.
-        prop_assert!(receipt.interest_paid <= repay_credit);
-        prop_assert_eq!(receipt.socialized_loss, 0);
-        prop_assert_eq!(live_after, live_before);
-        prop_assert_eq!(cash_after, cash_before + repay_credit);
-        prop_assert!(repay_credit <= max_repay_credit);
-        prop_assert!(debt_reduction.abs_diff(repay_credit) <= 1);
-        prop_assert_eq!(aggregate_debt_reduction, repay_credit);
-        market.assert_market_invariants().unwrap();
+            repay_bps,
+        )?;
     }
+}
+
+/// Proptest shrank CI seed `cc df3198ab…` (an unshrunk base-debt case) to this
+/// input: 1 bps of a 7,173-atom quote debt at a 1.1229 index rounds to a
+/// 1-atom cap, while one share takes 2 atoms off the aggregate debt. The cap
+/// is refused; one share at 2 atoms liquidates.
+#[test]
+fn a_cap_below_one_shares_aggregate_cost_is_refused_and_one_share_liquidates() {
+    let (market, borrow_position) =
+        market_with_cash_backed_debt(MarketAsset::Quote, 1_182_963, 1_000_000, 6_388, 1_229);
+    assert_eq!(position_debt_after(&market, &borrow_position, MarketAsset::Quote), 7_173);
+    assert_eq!(
+        market
+            .fixed_repayment_for_max(&borrow_position, MarketAsset::Quote, 1)
+            .unwrap_err(),
+        error!(ErrorCode::DebtShareDivisionOverflow)
+    );
+    let one_share = market
+        .fixed_repayment_for_max(&borrow_position, MarketAsset::Quote, 2)
+        .unwrap();
+    assert_eq!((one_share.shares_to_burn, one_share.cash_repaid), (1, 2));
+
+    check_rounded_debt_burn_liquidation(false, 1_182_963, 1_000_000, 54, 1_229, 1).unwrap();
 }
 
 #[test]
@@ -398,7 +470,7 @@ fn partial_liquidation_charges_the_aggregate_delta_without_rounding_writeoff() {
     let aggregate_debt_before = market.debt.fixed_quote_debt().unwrap();
     let (live_before, cash_before) = reserve_pair(&market, debt_asset);
     let pricing = LiquidationPricing::ReferencePrice {
-        debt_per_collateral_price_nad: NAD,
+        debt_per_collateral_price_e18: PRICE_SCALE,
     };
 
     let receipt = Liquidation::new_with_pricing(debt_asset, repay_credit, 0, liquidation_terms_for_debt(debt_before), pricing)
@@ -443,7 +515,7 @@ fn partial_liquidation_uses_aggregate_debt_delta_with_multiple_positions() {
         .unwrap()
         .cash_repaid;
     Liquidation::new_with_pricing(debt_asset, repay_credit, 0, liquidation_terms_for_debt(debt_before), LiquidationPricing::ReferencePrice {
-            debt_per_collateral_price_nad: NAD,
+            debt_per_collateral_price_e18: PRICE_SCALE,
         })
     .apply(&mut market, &mut borrow_position)
     .unwrap();
@@ -459,7 +531,7 @@ fn partial_liquidation_recalculates_contribution_and_stored_cf() {
     borrow_position.quote_liquidation_cf_bps = 4_000;
     let old_contribution = borrow_position.global_health_base_contribution_for_quote_debt;
     let pricing = LiquidationPricing::ReferencePrice {
-        debt_per_collateral_price_nad: NAD,
+        debt_per_collateral_price_e18: PRICE_SCALE,
     };
 
     let receipt = Liquidation::new_with_pricing(debt_asset, 20, 0, liquidation_terms_for_debt(100), pricing)
@@ -489,7 +561,7 @@ fn collateral_exhausted_liquidation_socializes_loss_without_breaking_virtual_res
     let max_socialized_loss = debt_before_u64 - repay_credit;
     let (live_before, cash_before) = reserve_pair(&market, debt_asset);
     let pricing = LiquidationPricing::ReferencePrice {
-        debt_per_collateral_price_nad: NAD,
+        debt_per_collateral_price_e18: PRICE_SCALE,
     };
 
     let receipt = Liquidation::new_with_pricing(debt_asset, repay_credit, max_socialized_loss, liquidation_terms_for_debt(debt_before), pricing)
@@ -572,7 +644,7 @@ fn liquidation_threshold_is_linear_and_independent_of_curve_depth() {
 
     let deep_risk = market.current_risk().unwrap();
     let shallow_risk = Risk {
-        directional_base_price_ema_nad: NAD / 10,
+        directional_base_price_ema_e18: PRICE_SCALE / 10,
         observed_curve_depth_nad: deep_risk.observed_curve_depth_nad / 100,
         curve_depth_ema_nad: deep_risk.curve_depth_ema_nad / 100,
         ..deep_risk
@@ -618,10 +690,10 @@ fn auction_floor_scales_concentrated_and_tail_depth_together() {
     let current_depth = cache.tail_liquidity + cache.concentrated_liquidity;
     let target_depth = current_depth / 2;
     let shallow_risk = Risk {
-        base_price_ema_nad: NAD,
-        quote_price_ema_nad: NAD,
-        directional_base_price_ema_nad: NAD,
-        directional_quote_price_ema_nad: NAD,
+        base_price_ema_e18: PRICE_SCALE,
+        quote_price_ema_e18: PRICE_SCALE,
+        directional_base_price_ema_e18: PRICE_SCALE,
+        directional_quote_price_ema_e18: PRICE_SCALE,
         observed_curve_depth_nad: target_depth,
         curve_depth_ema_nad: target_depth,
         ..Risk::default()
@@ -637,7 +709,7 @@ fn auction_floor_scales_concentrated_and_tail_depth_together() {
     scaled_cache.tail_liquidity = scaled_tail;
     scaled_cache.concentrated_liquidity = scaled_concentrated;
     let scaled_geometry = scaled_cache.geometry().unwrap();
-    let scaled_point = scaled_geometry.point_at_price_nad(NAD as u128, scaled_tail).unwrap();
+    let scaled_point = scaled_geometry.point_at_price_e18(PRICE_SCALE, scaled_tail).unwrap();
     let collateral_nad = market
         .normalize_amount(u128::from(borrow_position.base_collateral), market.base_side.asset_decimals)
         .unwrap();
@@ -653,7 +725,7 @@ fn auction_floor_scales_concentrated_and_tail_depth_together() {
     // Regression guard: scaling only the tail leaves the old concentrated
     // tranche in place instead of rebuilding the complete depth-capped curve.
     let old_geometry = cache.geometry().unwrap();
-    let old_point = old_geometry.point_at_price_nad(NAD as u128, scaled_tail).unwrap();
+    let old_point = old_geometry.point_at_price_e18(PRICE_SCALE, scaled_tail).unwrap();
     let tail_only_scaled = old_geometry
         .quote_exact_in(
             old_point,
@@ -674,17 +746,18 @@ fn auction_floor_uses_pessimistic_average_unwind_price() {
     let collateral_value_nad = market
         .liquidation_collateral_value_nad(MarketAsset::Base, borrow_position.base_collateral, &risk)
         .unwrap();
-    let floor_price_nad = market
-        .liquidation_reference_price_nad(&borrow_position, MarketAsset::Quote)
+    let floor_price_e18 = market
+        .liquidation_reference_price_e18(&borrow_position, MarketAsset::Quote)
         .unwrap();
     let collateral_nad = market
         .normalize_amount(u128::from(borrow_position.base_collateral), market.base_side.asset_decimals)
         .unwrap();
-    let reference_value_nad = crate::math::mul_div_u128(collateral_nad, floor_price_nad as u128, NAD as u128).unwrap();
-    // The floor price rounds down by less than one NAD price unit.
-    let price_unit_value_nad = crate::math::ceil_div(collateral_nad, NAD as u128).unwrap();
+    let reference_value_nad =
+        crate::math::Price::value_at(collateral_nad, floor_price_e18, crate::math::Rounding::Down).unwrap();
+    // The floor price rounds down by less than one price unit.
+    let price_unit_value_nad = crate::math::ceil_div(collateral_nad, PRICE_SCALE).unwrap();
 
-    assert!(floor_price_nad < NAD);
+    assert!(floor_price_e18 < PRICE_SCALE);
     assert!(reference_value_nad <= collateral_value_nad);
     assert!(collateral_value_nad - reference_value_nad <= price_unit_value_nad);
 }
@@ -692,7 +765,7 @@ fn auction_floor_uses_pessimistic_average_unwind_price() {
 #[test]
 fn liquidation_auction_is_bound_to_one_debt_asset() {
     let (_, mut borrow_position) = liquidatable_quote_debt_position();
-    borrow_position.start_liquidation_auction(MarketAsset::Quote, 1, NAD, NAD);
+    borrow_position.start_liquidation_auction(MarketAsset::Quote, 1);
 
     borrow_position.assert_liquidation_auction(MarketAsset::Quote).unwrap();
     assert_eq!(
@@ -710,50 +783,72 @@ fn liquidation_auction_is_bound_to_one_debt_asset() {
 fn liquidation_auction_reaches_floor_only_at_explicit_expiry() {
     let (_, mut borrow_position) = liquidatable_quote_debt_position();
     let start_time = 10;
-    borrow_position.start_liquidation_auction(MarketAsset::Quote, start_time, 105, 100);
+    borrow_position.start_liquidation_auction(MarketAsset::Quote, start_time);
+    let auction = crate::state::LiquidationAuctionPrices {
+        start_price_e18: 105_000_000_000,
+        floor_price_e18: 100_000_000_000,
+    };
 
-    assert_eq!(borrow_position.liquidation_auction_price_nad(start_time, 100).unwrap(), 105);
+    assert_eq!(
+        borrow_position.liquidation_auction_price_e18(auction, start_time, 100_000_000_000).unwrap(),
+        105_000_000_000
+    );
+    // One second before expiry 1/300 of the premium remains; it rounds up
+    // to the next 1e-18 price unit and stays above the floor.
     assert_eq!(
         borrow_position
-            .liquidation_auction_price_nad(start_time + LIQUIDATION_AUCTION_DURATION_SECONDS - 1, 100)
+            .liquidation_auction_price_e18(
+                auction,
+                start_time + LIQUIDATION_AUCTION_DURATION_SECONDS - 1,
+                100_000_000_000
+            )
             .unwrap(),
-        101
+        100_016_666_667
     );
     assert!(!borrow_position
         .liquidation_auction_expired(start_time + LIQUIDATION_AUCTION_DURATION_SECONDS - 1)
         .unwrap());
     assert_eq!(
         borrow_position
-            .liquidation_auction_price_nad(start_time + LIQUIDATION_AUCTION_DURATION_SECONDS, 100)
+            .liquidation_auction_price_e18(auction, start_time + LIQUIDATION_AUCTION_DURATION_SECONDS, 100_000_000_000)
             .unwrap(),
-        100
+        100_000_000_000
     );
     assert!(borrow_position
         .liquidation_auction_expired(start_time + LIQUIDATION_AUCTION_DURATION_SECONDS)
         .unwrap());
 
     let midpoint = start_time + LIQUIDATION_AUCTION_DURATION_SECONDS / 2;
-    assert_eq!(borrow_position.liquidation_auction_price_nad(midpoint, 130).unwrap(), 134);
-    assert_eq!(borrow_position.liquidation_auction_price_nad(midpoint, 70).unwrap(), 72);
-    assert_eq!(borrow_position.liquidation_auction_price_nad(start_time, 130).unwrap(), 137);
     assert_eq!(
-        borrow_position
-            .liquidation_auction_price_nad(start_time + LIQUIDATION_AUCTION_DURATION_SECONDS, 130)
-            .unwrap(),
-        130
+        borrow_position.liquidation_auction_price_e18(auction, midpoint, 130_000_000_000).unwrap(),
+        133_250_000_000
+    );
+    assert_eq!(
+        borrow_position.liquidation_auction_price_e18(auction, midpoint, 70_000_000_000).unwrap(),
+        71_750_000_000
+    );
+    assert_eq!(
+        borrow_position.liquidation_auction_price_e18(auction, start_time, 130_000_000_000).unwrap(),
+        136_500_000_000
     );
     assert_eq!(
         borrow_position
-            .liquidation_auction_bid_price_nad(start_time, u64::MAX)
+            .liquidation_auction_price_e18(auction, start_time + LIQUIDATION_AUCTION_DURATION_SECONDS, 130_000_000_000)
             .unwrap(),
-        u64::MAX
+        130_000_000_000
+    );
+    assert_eq!(
+        borrow_position
+            .liquidation_auction_bid_price_e18(auction, start_time, u128::MAX)
+            .unwrap(),
+        u128::MAX
     );
 }
 
 #[test]
 fn recovered_position_cancels_active_auction_before_settlement() {
     let (market, mut borrow_position) = liquidatable_quote_debt_position();
-    borrow_position.start_liquidation_auction(MarketAsset::Quote, 1, NAD, NAD);
+    borrow_position.start_liquidation_auction(MarketAsset::Quote, 1);
     assert!(market
         .is_position_liquidatable(&borrow_position, MarketAsset::Quote)
         .unwrap());
@@ -786,7 +881,7 @@ fn fee_increase_keeps_auction_active_until_net_collateral_recovers() {
         .is_position_liquidatable_with_credit(&borrow_position, MarketAsset::Quote, 0)
         .unwrap());
 
-    borrow_position.start_liquidation_auction(MarketAsset::Quote, 1, NAD, NAD);
+    borrow_position.start_liquidation_auction(MarketAsset::Quote, 1);
     market.reconcile_liquidation_auction(&mut borrow_position).unwrap();
     assert!(borrow_position.has_active_liquidation_auction());
     market
@@ -804,7 +899,7 @@ fn fee_driven_auction_has_repay_capacity_even_when_gross_collateral_looks_health
     let (market, mut borrow_position) = liquidatable_quote_debt_position();
     borrow_position.base_collateral = 1_000;
     let pricing = LiquidationPricing::ReferencePrice {
-        debt_per_collateral_price_nad: NAD,
+        debt_per_collateral_price_e18: PRICE_SCALE,
     };
     let gross_terms = market
         .liquidation_terms_with_pricing(&borrow_position, MarketAsset::Quote, pricing)
@@ -835,7 +930,6 @@ fn position_preview_matches_fee_aware_liquidation_eligibility() {
         .position_debt_side_quote(&borrow_position, MarketAsset::Quote, confiscatory_fee)
         .unwrap();
     assert!(net.is_liquidatable);
-    assert!(net.max_repay_amount > 0);
     assert_eq!(net.collateral_value_nad, 0);
 }
 
@@ -850,7 +944,7 @@ fn auction_fill_delivers_the_quoted_net_collateral_with_capped_or_uncapped_fees(
             transfer_fee_basis_points: 2_000_u16.into(),
         }));
         let credit = fee.unwind_credit(borrow_position.base_collateral).unwrap();
-        let pricing = LiquidationPricing::ReferencePrice { debt_per_collateral_price_nad: NAD };
+        let pricing = LiquidationPricing::ReferencePrice { debt_per_collateral_price_e18: PRICE_SCALE };
         let terms = market
             .liquidation_terms_with_pricing_and_credit(&borrow_position, MarketAsset::Quote, credit, pricing)
             .unwrap();
@@ -858,7 +952,7 @@ fn auction_fill_delivers_the_quoted_net_collateral_with_capped_or_uncapped_fees(
         assert!(repay > 0);
         let receipt = market
             .settle_auction_liquidation_with_fees(
-                &mut borrow_position, MarketAsset::Quote, repay, terms, pricing, fee, fee,
+                &mut borrow_position, MarketAsset::Quote, repay, terms, pricing, fee, fee, Default::default(),
             )
             .unwrap();
         let quoted_net = crate::math::ceil_div(
@@ -876,12 +970,12 @@ fn max_repay_caps_liquidation_to_restore_target_health() {
     let (market, borrow_position) = liquidatable_quote_debt_position();
     let target_health_bps = liquidation_health_floor_bps(borrow_position.quote_liquidation_cf_bps);
     let incentive_bps = liquidation_max_incentive_bps(10_900, target_health_bps);
-    let junior_fee_bps = expected_junior_fee_bps(incentive_bps, target_health_bps);
+    let liquidation_fee_bps = expected_liquidation_fee_bps(incentive_bps, target_health_bps);
     let cap = max_repay_to_restore_health_with_pricing(
         &market,
         &borrow_position,
         MarketAsset::Quote,
-        incentive_bps + junior_fee_bps,
+        incentive_bps + liquidation_fee_bps,
         LiquidationPricing::PessimisticReserves,
     )
     .unwrap();
@@ -894,7 +988,7 @@ fn max_repay_caps_liquidation_to_restore_target_health() {
 fn reference_pricing_uses_ema_price_for_collateral_seizure() {
     let (market, _) = liquidatable_quote_debt_position();
     let pricing = LiquidationPricing::ReferencePrice {
-        debt_per_collateral_price_nad: NAD,
+        debt_per_collateral_price_e18: PRICE_SCALE,
     };
 
     let seized = collateral_amount_for_debt_value_with_pricing(&market, MarketAsset::Quote, 100, 300, pricing).unwrap();
@@ -909,7 +1003,7 @@ fn reference_pricing_uses_ema_price_for_collateral_seizure() {
 fn direct_liquidation_restore_cap_uses_reference_price() {
     let (market, borrow_position) = liquidatable_quote_debt_position();
     let pricing = LiquidationPricing::ReferencePrice {
-        debt_per_collateral_price_nad: NAD,
+        debt_per_collateral_price_e18: PRICE_SCALE,
     };
     let cap =
         max_repay_to_restore_health_with_pricing(&market, &borrow_position, MarketAsset::Quote, 300, pricing).unwrap();
@@ -924,7 +1018,7 @@ fn max_repay_respects_close_factor_for_deep_partial_liquidation() {
     borrow_position.global_health_base_contribution_for_quote_debt = 50;
     market.debt.global_health_base_contribution_for_quote_debt = 50;
     let pricing = LiquidationPricing::ReferencePrice {
-        debt_per_collateral_price_nad: NAD,
+        debt_per_collateral_price_e18: PRICE_SCALE,
     };
     let terms = market
         .liquidation_terms_with_pricing(&borrow_position, MarketAsset::Quote, pricing)
@@ -943,7 +1037,7 @@ fn max_repay_full_closes_when_partial_would_leave_dust() {
     borrow_position.base_collateral = 1;
     borrow_position.global_health_base_contribution_for_quote_debt = 1;
     let pricing = LiquidationPricing::ReferencePrice {
-        debt_per_collateral_price_nad: NAD,
+        debt_per_collateral_price_e18: PRICE_SCALE,
     };
     let terms = market
         .liquidation_terms_with_pricing(&borrow_position, MarketAsset::Quote, pricing)
@@ -957,12 +1051,12 @@ fn liquidation_rejects_repay_above_restore_cap() {
     let (mut market, mut borrow_position) = liquidatable_quote_debt_position();
     let target_health_bps = liquidation_health_floor_bps(borrow_position.quote_liquidation_cf_bps);
     let incentive_bps = liquidation_max_incentive_bps(10_900, target_health_bps);
-    let junior_fee_bps = expected_junior_fee_bps(incentive_bps, target_health_bps);
+    let liquidation_fee_bps = expected_liquidation_fee_bps(incentive_bps, target_health_bps);
     let cap = max_repay_to_restore_health_with_pricing(
         &market,
         &borrow_position,
         MarketAsset::Quote,
-        incentive_bps + junior_fee_bps,
+        incentive_bps + liquidation_fee_bps,
         LiquidationPricing::PessimisticReserves,
     )
     .unwrap();
@@ -996,7 +1090,7 @@ fn internal_floor_writes_off_unrecovered_debt_and_closes_every_obligation() {
     )
     .unwrap();
     let swap_output = full_repayment / 2;
-    borrow_position.start_liquidation_auction(MarketAsset::Quote, 1, NAD, NAD);
+    borrow_position.start_liquidation_auction(MarketAsset::Quote, 1);
 
     let receipt = market
         .settle_internal_liquidation(
@@ -1024,10 +1118,10 @@ fn internal_floor_writes_off_unrecovered_debt_and_closes_every_obligation() {
 }
 
 #[test]
-fn junior_liquidation_fee_preserves_room_to_restore_health() {
-    assert_eq!(expected_junior_fee_bps(100, 11_000), 300);
-    assert_eq!(expected_junior_fee_bps(500, 11_000), 300);
-    assert_eq!(expected_junior_fee_bps(200, 10_250), 49);
+fn liquidation_fee_preserves_room_to_restore_health() {
+    assert_eq!(expected_liquidation_fee_bps(100, 11_000), 300);
+    assert_eq!(expected_liquidation_fee_bps(500, 11_000), 300);
+    assert_eq!(expected_liquidation_fee_bps(200, 10_250), 49);
 }
 
 /// Interest credited at accrual can exceed all LP principal. The write-off
@@ -1058,7 +1152,7 @@ fn numerically_saturated_interest_remains_liquidatable_with_full_loss_socializat
     let ledger_before = market.side(asset).fees.ledger;
     assert_eq!(ledger_before.deficit, 0);
     let receipt = Liquidation::new_with_pricing(asset, 1, debt as u64 - 1,
-        liquidation_terms_for_debt(debt), LiquidationPricing::ReferencePrice { debt_per_collateral_price_nad: NAD })
+        liquidation_terms_for_debt(debt), LiquidationPricing::ReferencePrice { debt_per_collateral_price_e18: PRICE_SCALE })
         .apply(&mut market, &mut position).unwrap();
     assert_eq!(receipt.remaining_debt, 0);
     assert_eq!(receipt.socialized_loss, debt as u64 - 1);

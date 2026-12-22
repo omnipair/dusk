@@ -176,8 +176,11 @@ impl<'info> ClaimReferralInterest<'info> {
     }
 
     pub fn handle_claim(ctx: Context<'_, '_, '_, 'info, Self>) -> Result<()> {
+        // At most the outflow breaker's room; the rest stays accrued.
+        let asset = ctx.accounts.market.asset_for_mint(ctx.accounts.asset_mint.key())?;
+        let room = ctx.accounts.market.payout_room(asset, Clock::get()?.slot)?;
+        let amount = ctx.accounts.referral_accrual.amount.min(room);
         // Snapshot both token accounts so transfer effects are measured exactly.
-        let amount = ctx.accounts.referral_accrual.amount;
         let vault_balance_before = ctx.accounts.reserve_vault.amount;
         let recipient_balance_before = ctx.accounts.recipient_token_account.amount;
         let token_program = token_program_for_mint(
@@ -204,7 +207,6 @@ impl<'info> ClaimReferralInterest<'info> {
         let recipient_credit = token_account_credit(recipient_balance_before, &ctx.accounts.recipient_token_account)?;
         require_eq!(vault_debit, amount, ErrorCode::InvalidReferralAccrual);
         ctx.accounts.referral_accrual.claim(vault_debit)?;
-        let asset = ctx.accounts.market.asset_for_mint(ctx.accounts.asset_mint.key())?;
         ctx.accounts
             .market
             .side_mut(asset)

@@ -22,7 +22,11 @@ impl Market {
         slot: u64,
     ) -> Result<HlpFlashTerminalSettlement> {
         require!(quote.full, ErrorCode::InvalidLiquidationSession);
-        let inventory_before = self.ordinary_inventory_point_nad()?;
+        // The loss absorption and the curve rebase below keep the priced
+        // point, so the mark stays put; begin bound the report without
+        // observing it, so the start mark still caps the directional EMAs.
+        let start_mark_e18 = self.operation_start_mark_e18()?;
+        let pricing_point = self.pricing_point_before_loss()?;
         let target = MarketAsset::try_from_code(quote.target_asset)?;
         let borrowed = target.opposite();
         let vault = match target {
@@ -42,8 +46,12 @@ impl Market {
         // With an interest deficit any vault may be wound down; otherwise
         // only an insolvent one closes.
         let wind_down = self.curve_wiped();
-        let collateral_value =
-            self.hlp_ema_collateral_value_in_borrowed(target, quote.collateral_debit, quote.borrowed_claim, slot)?;
+        let collateral_value = self.hlp_ema_collateral_value_in_borrowed(
+            target,
+            quote.collateral_debit,
+            quote.borrowed_claim,
+            Some(slot),
+        )?;
         require!(wind_down || collateral_value <= debt, ErrorCode::HlpNotLiquidatable);
         // Interest the frozen vault held for its creditors covers what the
         // payment leaves unrecovered; the rest goes to its holders.
@@ -103,12 +111,6 @@ impl Market {
             loss.interest_canceled,
             crate::transitions::ProtocolCash::IfCashAllows,
         )?;
-        let fees = &mut self.side_mut(borrowed).fees;
-        fees.ledger.credited = fees
-            .ledger
-            .credited
-            .checked_add(u128::from(loss.surplus))
-            .ok_or(ErrorCode::MarketMathOverflow)?;
         self.base_side.shares.burn(vault.srlp_shares)?;
         self.quote_side.shares.burn(vault.srlp_shares)?;
         let v = match target {
@@ -123,21 +125,30 @@ impl Market {
         v.flash_collateral_debit = 0;
         v.residual_exposure = 0;
         v.last_nav_nad = 0;
-        v.cached_settlement_price_nad = 0;
+        v.cached_settlement_price_e18 = 0;
         v.funding_apr_ema_nad = 0;
         v.funding_apr_ema_last_slot = 0;
-        v.publish_new_interest(borrowed, loss.surplus)?;
-        self.absorb_funded_credit_loss(
-            borrowed,
-            loss.principal_written_off
-                .checked_add(settlement.lp_loss)
-                .ok_or(ErrorCode::MarketMathOverflow)?,
-        )?;
+        v.terminal_settled = true;
+        let surplus = self.credit_hlp_terminal_surplus(target, borrowed, loss.surplus)?;
+        // The cap bounds the whole waterfall debit, including the LP share of
+        // canceled funding interest, not principal alone.
+        let socialized_loss = loss
+            .principal_written_off
+            .checked_add(settlement.lp_loss)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        require_gte!(
+            max_socialized_loss,
+            socialized_loss,
+            ErrorCode::LiquidationSocializationExceeded
+        );
+        // As on the native close, the applied held interest leaves the
+        // credited balances before the loss is absorbed, so the waterfall
+        // sees the LP principal that actually remains.
         require!(wind_down || self.hlp_frozen(target), ErrorCode::BrokenInvariant);
         self.settle_held_hlp_interest(target, held_use)?;
+        self.absorb_funded_credit_loss(borrowed, socialized_loss)?;
         self.clear_frozen_hlp(target)?;
-        self.exclude_hlp_funding_payment_from_pricing(borrowed, loss.interest_paid)?;
-        self.rebase_concentrated_curve_after_terminal_hlp_loss(inventory_before)?;
+        self.rebase_concentrated_curve_after_terminal_hlp_loss(pricing_point)?;
         // A second vault may also be insolvent. Closing this cohort must not
         // require rehedging that other cohort first; its debt and full-value
         // backing remain explicit and can be recovered independently.
@@ -163,12 +174,13 @@ impl Market {
             other_quote = target_receipt;
         }
         self.finalize_amm_transition_and_observe_risk(slot)?;
+        self.cap_risk_at_operation_start(start_mark_e18)?;
         self.assert_market_invariants()?;
         Ok(HlpFlashTerminalSettlement {
             base,
             quote: other_quote,
             loss,
-            surplus: loss.surplus,
+            surplus,
         })
     }
 }

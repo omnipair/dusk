@@ -9,8 +9,8 @@ pub struct LeverageOrder {
     pub open_curve_revision: u64,
     pub order_id: u64,
     pub kind: u8,
-    /// Symmetric EMA threshold in whole debt tokens per collateral token, scaled by NAD.
-    pub trigger_price_nad: u64,
+    /// Symmetric EMA threshold in whole debt tokens per collateral token, at Dusk's `PRICE_SCALE`.
+    pub trigger_price_e18: u128,
     pub close_bps: u16,
     /// Minimum owner credit in debt-token atoms. Zero marks an order awaiting
     /// owner reauthorization. This occupies the former staged margin field.
@@ -33,6 +33,8 @@ pub struct LeverageOrder {
     /// Executed collateral-sale value in debt tokens, before debt repayment.
     pub staged_execution_value: u64,
     pub bump: u8,
+    /// Position grant generation signed by the owner.
+    pub grant_generation: u64,
 }
 
 impl LeverageOrder {
@@ -43,6 +45,16 @@ impl LeverageOrder {
         require_eq!(
             self.open_curve_revision,
             position.open_curve_revision,
+            crate::errors::LeverageDelegateError::InvalidOrder
+        );
+        Ok(())
+    }
+
+    /// Reject an order authorized under an earlier delegation grant.
+    pub fn assert_current_grant(&self, delegation: &dusk::state::LeverageDelegation) -> Result<()> {
+        require_eq!(
+            self.grant_generation,
+            delegation.grant_generation,
             crate::errors::LeverageDelegateError::InvalidOrder
         );
         Ok(())

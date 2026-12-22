@@ -71,7 +71,11 @@ export function assertManifestState(check, manifest, capture) {
   assert.ok(check.alreadyTemporary && check.idlUploaded, 'Temporary binary and IDL required');
   assert.ok(check.frozen, 'Freeze is missing');
   const frozen = capture.bank.accounts.find(row => row.address === freezeAddress)?.account;
-  assert.ok(frozen && check.frozen.data.equals(bytes(frozen)), 'On-chain freeze differs from reviewed capture');
+  // Everything through the receipt snapshot is immutable after freeze; only
+  // the trailing manifest commitment may change before begin.
+  const snapshotOffset = 8 + 1 + 32 + 40 + 64;
+  const frozenPrefix = data => data.length < snapshotOffset + 4 ? data : data.subarray(0, snapshotOffset + 4 + data.readUInt32LE(snapshotOffset));
+  assert.ok(frozen && frozenPrefix(check.frozen.data).equals(frozenPrefix(bytes(frozen))), 'On-chain freeze differs from reviewed capture');
   if (!check.state) {
     assert.equal(sha(check.market.data), Buffer.from(check.frozenState.market_sha256).toString('hex'));
     return;
@@ -189,6 +193,18 @@ async function main() {
     if (!check.frozen) await send('freeze immutable cutoff', [retirementInstruction(check.idl, 'freeze_legacy_market', {}, {},
       [...scope.receiptMints, ...scope.receiptAccounts, ...scope.vaults].map(address => ({ pubkey: key(address), isSigner: false, isWritable: false })))]);
     console.log(JSON.stringify({ frozen: true, next: 'capture; build explicit quote model; review net manifest' })); return;
+  }
+  if (!check.state) {
+    // Publish the reviewed manifest digest, then wait out the on-chain review
+    // window before begin can move claimant custody.
+    const committed = Buffer.from(check.frozenState.manifest_sha256).toString('hex');
+    if (committed !== manifest.onChainManifestSha256) {
+      await send('commit reviewed manifest digest', [retirementInstruction(check.idl, 'commit_legacy_manifest', { args: beginArgs(manifest) }, {})]);
+      console.log(JSON.stringify({ committed: manifest.onChainManifestSha256, next: 'rerun after the one-day manifest review window' })); return;
+    }
+    const ready = BigInt(check.frozenState.manifest_committed_slot.toString()) + 432_000n;
+    const slot = BigInt(await connection.getSlot('finalized'));
+    assert.ok(slot >= ready, `manifest review window ends at slot ${ready}; current slot ${slot}`);
   }
   if (!check.state) await send('begin immutable funded settlement', [retirementInstruction(check.idl, 'begin_legacy_retirement', { args: beginArgs(manifest) }, {},
     [...scope.vaults.map(address => ({ pubkey: key(address), isSigner: false, isWritable: true })), ...scope.mints.map(address => ({ pubkey: key(address), isSigner: false, isWritable: false }))])]);

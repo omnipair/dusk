@@ -31,6 +31,7 @@ import {
 import { assertLpTokenMetadata, type LpTokenMetadataInput } from "./lp-naming.js";
 import { marketParamsHash, type MarketLaunchConfig } from "./market-bootstrap.js";
 import { assertCurrentMarketLayout } from "./market-layout.js";
+import { assertSupportedLaunchPrice } from "./amounts.js";
 import type { Market } from "./type-aliases.js";
 import {
   deriveBorrowPositionAddress,
@@ -55,6 +56,7 @@ import {
 } from "./constants.js";
 import {
   integerBN,
+  integerU128BN,
   type IntegerLike,
 } from "./parameters.js";
 import {
@@ -145,8 +147,9 @@ export interface ReferredOpenLeverageParams {
   /** Leverage multiplier in basis points; 20000 is two times. */
   multiplierBps: RawAmount;
   minCollateralOut: RawAmount;
-  /** Zero, the default, means no limit price. */
-  limitPriceNad?: RawAmount;
+  /** All-in average execution limit, quote per base at `PRICE_SCALE`. Zero,
+   * the default, means no limit price. */
+  limitPriceE18?: RawAmount;
   /** Open on behalf of another owner; defaults to the signing owner. */
   positionOwner?: AddressLike | null;
 }
@@ -326,7 +329,7 @@ export class DuskWrite {
     args: unknown,
     options?: UncheckedBuildOptions
   ): Promise<TransactionInstruction> {
-    return this.uncheckedBuilder(name, args, await this.withOraclePolicy(name, options)).instruction();
+    return this.uncheckedBuilder(name, args, await this.withOraclePolicy(name, options, args)).instruction();
   }
 
   async transaction<N extends DuskInstructionName>(
@@ -334,12 +337,12 @@ export class DuskWrite {
     ...call: DuskBuildCall<N>
   ): Promise<Transaction> {
     const [args, options] = call as [unknown, UncheckedBuildOptions?];
-    return this.uncheckedBuilder(name, args, await this.withOraclePolicy(name, options)).transaction();
+    return this.uncheckedBuilder(name, args, await this.withOraclePolicy(name, options, args)).transaction();
   }
 
   async rpc<N extends DuskInstructionName>(name: N, ...call: DuskBuildCall<N>): Promise<string> {
     const [args, options] = call as [unknown, UncheckedBuildOptions?];
-    return this.uncheckedBuilder(name, args, await this.withOraclePolicy(name, options)).rpc();
+    return this.uncheckedBuilder(name, args, await this.withOraclePolicy(name, options, args)).rpc();
   }
 
   /**
@@ -382,9 +385,14 @@ export class DuskWrite {
 
   private async withOraclePolicy(
     name: DuskInstructionName,
-    options: UncheckedBuildOptions = {}
+    options: UncheckedBuildOptions = {},
+    args?: unknown,
   ): Promise<UncheckedBuildOptions> {
-    if (!ORACLE_READ_INSTRUCTIONS.has(name) || options.oraclePolicy) return options;
+    const action = Array.isArray(args) ? args[0] : args;
+    const convertsJuniorExit = name === "convertTranche" && typeof action === "object" && action !== null && "convertExit" in action;
+    const replacesJuniorCohort = name === "initializeJunior" && options.accounts?.previousCohort != null;
+    const readsOracle = ORACLE_READ_INSTRUCTIONS.has(name) || convertsJuniorExit || replacesJuniorCohort;
+    if (!readsOracle || options.oraclePolicy) return options;
     const nested = options.accounts?.accounts as DuskAccounts | undefined;
     const preview = options.accounts?.preview as DuskAccounts | undefined;
     const market = options.accounts?.market ?? nested?.market ?? preview?.market;
@@ -651,9 +659,9 @@ export class DuskWrite {
         ),
         referrer: null,
         positionOwner: null,
-        limitPriceNad: integerBN(
-          params.limitPriceNad ?? 0,
-          "limitPriceNad"
+        limitPriceE18: integerU128BN(
+          params.limitPriceE18 ?? 0,
+          "limitPriceE18"
         ),
       };
     return this.instruction(
@@ -936,7 +944,7 @@ export class DuskWrite {
     config: MarketLaunchConfig;
     operatorInterestShareBps?: number;
     oracle?: OraclePolicyInput | null;
-    bootstrapPriceNad?: IntegerLike;
+    bootstrapPriceE18?: IntegerLike;
     launchFeeProgressOffset?: number;
   }): Promise<Uint8Array> {
     return marketParamsHash(this.program.coder, {
@@ -944,7 +952,7 @@ export class DuskWrite {
       config: anchorMarketConfig(params.config),
       operatorInterestShareBps: params.operatorInterestShareBps ?? 0,
       oracle: params.oracle == null ? null : oraclePolicy(params.oracle),
-      bootstrapPriceNad: integerBN(params.bootstrapPriceNad ?? 0, "bootstrapPriceNad"),
+      bootstrapPriceE18: params.bootstrapPriceE18 ?? 0,
       launchFeeProgressOffset: params.launchFeeProgressOffset ?? 0,
     });
   }
@@ -980,8 +988,10 @@ export class DuskWrite {
     /** Installed atomically at creation. Omit or pass null for native pricing.
      * Guided first liquidity derives its ratio from the validated current feed. */
     oracle?: OraclePolicyInput | null;
-    /** Native launch-adapter price in NAD. Guided creation requires zero. */
-    bootstrapPriceNad?: IntegerLike;
+    /** Native launch-adapter price, quote per base at `PRICE_SCALE`, from
+     * `MIN_LAUNCH_PRICE_E18` to `MAX_LAUNCH_PRICE_E18`. Zero leaves the price
+     * to the first deposit; guided creation requires zero. */
+    bootstrapPriceE18?: IntegerLike;
     launchFeeProgressOffset?: number;
     lpMetadata: {
       srlp: { name: string; symbol: string; uri: string };
@@ -994,9 +1004,10 @@ export class DuskWrite {
     const baseMint = address(params.baseMint);
     const quoteMint = address(params.quoteMint);
     const oracle = params.oracle == null ? null : oraclePolicy(params.oracle);
-    const bootstrapPriceNad = integerBN(params.bootstrapPriceNad ?? 0, "bootstrapPriceNad");
-    if (oracle && oracle.lambdaBps > 0 && !bootstrapPriceNad.isZero())
-      throw new Error("Oracle-guided markets derive the initial price from the feed; omit bootstrapPriceNad");
+    const bootstrapPriceE18 = integerU128BN(params.bootstrapPriceE18 ?? 0, "bootstrapPriceE18");
+    if (oracle && oracle.lambdaBps > 0 && !bootstrapPriceE18.isZero())
+      throw new Error("Oracle-guided markets derive the initial price from the feed; omit bootstrapPriceE18");
+    if (!bootstrapPriceE18.isZero()) assertSupportedLaunchPrice(BigInt(bootstrapPriceE18.toString()), "bootstrapPriceE18");
     const config = anchorMarketConfig(params.config);
     const launchFeeProgressOffset = params.launchFeeProgressOffset ?? 0;
     const paramsHash = await this.marketParamsHashFor(params);
@@ -1012,7 +1023,7 @@ export class DuskWrite {
         config,
         oracle,
         paramsHash: [...paramsHash],
-        bootstrapPriceNad,
+        bootstrapPriceE18,
         launchFeeProgressOffset,
         srlpMetadata: params.lpMetadata.srlp,
         baseHlpMetadata: params.lpMetadata.baseHlp,
@@ -1177,28 +1188,30 @@ export class DuskWrite {
     return this.hlpLiquidityAction("withdrawSingleSided", params, options);
   }
 
-  /** Begin a fresh hLP receipt cohort after the current vault has terminally closed. */
+  /** Begin a fresh hLP receipt cohort after the current vault has terminally
+   * closed. The new receipt copies the retiring receipt's name, symbol and
+   * URI; the replacement mint may carry only the transfer-hook extension. */
   rotateHlpCohortInstruction(params: {
     payer: AddressLike;
     market: AddressLike;
     oldHlpMint: AddressLike;
     newHlpMint: AddressLike;
     targetAsset: "base" | "quote";
-    metadata: { name: string; symbol: string; uri: string };
   }): Promise<TransactionInstruction> {
     const market = address(params.market);
     const oldHlpMint = address(params.oldHlpMint);
     const newHlpMint = address(params.newHlpMint);
     return this.instruction("rotateHlpCohort", {
       targetAsset: params.targetAsset === "base" ? 0 : 1,
-      metadata: params.metadata,
     }, {
       accounts: {
         payer: address(params.payer),
         market,
         oldHlpMint,
+        oldTokenMetadata: deriveTokenMetadataAddress(oldHlpMint)[0],
         newHlpMint,
         oldCohort: deriveHlpCohortAddress(market, oldHlpMint, this.program.programId)[0],
+        newCohort: deriveHlpCohortAddress(market, newHlpMint, this.program.programId)[0],
         newTokenMetadata: deriveTokenMetadataAddress(newHlpMint)[0],
         sysvarInstructions: SYSVAR_INSTRUCTIONS_PUBKEY,
         token2022Program: TOKEN_2022_PROGRAM_ID,
@@ -1562,7 +1575,11 @@ export class DuskWrite {
     }, remainingAccounts: params.remainingAccounts });
   }
 
-  /** Return all collateral after a complete leverage repayment and close the position. */
+  /** After a complete leverage repayment, return the collateral the outflow breaker's room allows
+   * (`outflowPayoutRoom`). The rest stays in the open position; the withdrawal that empties it closes
+   * the position. Set `minCollateralOut` to what the room covers, or a partial payout reverts. The
+   * preview applies the futarchy authority's current share, the program the market's own until its
+   * next interest accrual, so right after a share change the room can differ; allow for it. */
   async withdrawRepaidLeverageInstruction(params: WithdrawRepaidLeverageParams): Promise<TransactionInstruction> {
     const market = address(params.market);
     const collateralMint = address(params.collateralMint);
@@ -1574,6 +1591,28 @@ export class DuskWrite {
           leveragePosition: address(params.leveragePosition ?? deriveLeveragePositionAddress(market, address(params.owner), address(params.positionId), address(params.namespaceAuthority ?? params.owner), programId)[0]),
           collateralVault: deriveLeverageCollateralVaultAddress(market, collateralMint, programId)[0],
           ownerCollateralAccount: address(params.ownerCollateralAccount),
+          tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
+        }, remainingAccounts: params.remainingAccounts,
+      });
+  }
+
+  /** Pay a leverage position's parked payout: debt-asset atoms a close or
+   * decrease realized that the outflow breaker could not pay at once. Pays
+   * what the payout room allows now (`outflowPayoutRoom` of the debt asset);
+   * the rest stays parked, and the withdrawal that empties a position holding
+   * nothing else closes it. Owner only. Set `minDebtOut` to what the room
+   * covers, net of the debt mint's transfer fee. */
+  async withdrawParkedPayoutInstruction(params: WithdrawParkedPayoutParams): Promise<TransactionInstruction> {
+    const market = address(params.market);
+    const debtMint = address(params.debtMint);
+    const programId = this.program.programId;
+    return this.instruction("withdrawParkedPayout",
+      { minDebtOut: integerBN(params.minDebtOut, "minDebtOut") }, {
+        accounts: {
+          market, owner: address(params.owner), debtMint,
+          leveragePosition: address(params.leveragePosition ?? deriveLeveragePositionAddress(market, address(params.owner), address(params.positionId), address(params.namespaceAuthority ?? params.owner), programId)[0]),
+          debtReserveVault: deriveMarketReserveVaultAddress(market, debtMint, programId)[0],
+          ownerDebtAccount: address(params.ownerDebtAccount),
           tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
         }, remainingAccounts: params.remainingAccounts,
       });
@@ -1838,6 +1877,7 @@ export class DuskWrite {
         ),
         minRepayOut: integerBN(params.minRepayOut, "minRepayOut"),
         maxSurplusOut: integerBN(params.maxSurplusOut ?? 0n, "maxSurplusOut"),
+        minSurplusCredit: integerBN(params.minSurplusCredit ?? 0n, "minSurplusCredit"),
       },
       {
         accounts: {
@@ -2171,6 +2211,9 @@ export interface DecreaseLeverageParams extends LeverageAccounts {
   ownerDebtAccount: AddressLike;
   /** Gross surplus limit; defaults to zero. Use a bounded value for 1x rounding. */
   maxSurplusOut?: RawAmount;
+  /** Minimum surplus credited to `ownerDebtAccount` after transfer fees;
+   * defaults to zero. */
+  minSurplusCredit?: RawAmount;
 }
 
 export interface LeverageMarginParams extends LeverageAccounts {
@@ -2225,8 +2268,9 @@ export interface OpenLeverageParams {
   /** Leverage multiplier in basis points; 20000 is two times. */
   multiplierBps: RawAmount;
   minCollateralOut: RawAmount;
-  /** Zero means no limit price. */
-  limitPriceNad?: RawAmount;
+  /** All-in average execution limit, quote per base at `PRICE_SCALE`. Zero
+   * means no limit price. */
+  limitPriceE18?: RawAmount;
   payer?: AddressLike;
   ownerDebtAccount?: AddressLike;
   leveragePosition?: AddressLike;
@@ -2314,6 +2358,12 @@ function anchorMarketConfig(config: MarketLaunchConfig): DuskDefinedInput<"marke
       && bn(config.amm.adjustmentStepNad as IntegerLike, "adjustmentStepNad").isZero()) {
     throw new Error("concentrated markets require an enabled center controller");
   }
+  // The hollow junior rollover's spot/EMA band: zero would refuse every
+  // rollover on a market that trades.
+  if (!Number.isInteger(config.settlementDivergenceBps)
+      || config.settlementDivergenceBps < 1 || config.settlementDivergenceBps > 10_000) {
+    throw new Error("settlementDivergenceBps must be 1 to 10,000");
+  }
   return {
     swapFeeBps: config.swapFeeBps,
     divergenceFeeShareCapBps: config.divergenceFeeShareCapBps,
@@ -2328,7 +2378,6 @@ function anchorMarketConfig(config: MarketLaunchConfig): DuskDefinedInput<"marke
     curveDepthEmaHalfLifeMs: bn(config.curveDepthEmaHalfLifeMs, "curveDepthEmaHalfLifeMs"),
     maxDailyBorrowBps: config.maxDailyBorrowBps,
     globalHealthContributionCapBps: config.globalHealthContributionCapBps,
-    borrowMarketHealthFloorBps: config.borrowMarketHealthFloorBps,
     // `MarketLaunchConfig` keeps these two loosely typed, so the IDL check
     // validates their fields at run time instead.
     amm: anchorIntegerFields(config.amm, AMM_U64_FIELDS) as DuskDefinedInput<"ammConfig">,
@@ -2376,7 +2425,7 @@ function openLeverageArgs(
   return {
     ...params,
     debtAsset: params.debtAsset === 0 || params.debtAsset === 1 ? params.debtAsset : marketAssetIndex(params.debtAsset),
-    limitPriceNad: params.limitPriceNad ?? 0,
+    limitPriceE18: params.limitPriceE18 ?? 0,
     positionOwner: params.positionOwner ?? null,
     referrer,
   };
@@ -2416,6 +2465,18 @@ export interface WithdrawAllCollateralParams extends LendingPositionAccounts {
   ownerQuoteAccount: AddressLike;
   minBaseOut: RawAmount;
   minQuoteOut: RawAmount;
+}
+
+export interface WithdrawParkedPayoutParams {
+  market: AddressLike;
+  owner: AddressLike;
+  namespaceAuthority?: AddressLike;
+  positionId: AddressLike;
+  leveragePosition?: AddressLike;
+  debtMint: AddressLike;
+  ownerDebtAccount: AddressLike;
+  minDebtOut: RawAmount;
+  remainingAccounts?: AccountMeta[];
 }
 
 export interface WithdrawRepaidLeverageParams {

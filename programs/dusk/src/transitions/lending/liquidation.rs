@@ -8,13 +8,13 @@ pub(crate) fn max_cf_bps_from_liquidation_cf(liquidation_cf_bps: u16) -> u16 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LiquidationPricing {
     PessimisticReserves,
-    ReferencePrice { debt_per_collateral_price_nad: u64 },
+    ReferencePrice { debt_per_collateral_price_e18: u128 },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LiquidationTerms {
     pub liquidation_incentive_bps: u16,
-    pub junior_fee_bps: u16,
+    pub liquidation_fee_bps: u16,
     pub total_penalty_bps: u16,
     pub max_repay_amount: u64,
 }
@@ -25,13 +25,13 @@ pub struct LiquidationReceipt {
     pub interest_paid: u64,
     pub collateral_seized: u64,
     pub collateral_to_liquidator: u64,
-    pub junior_fee_funded: u64,
+    pub liquidation_fee_funded: u64,
     pub socialized_loss: u64,
     pub remaining_debt: u128,
     pub remaining_global_health_contribution: u64,
     pub remaining_liquidation_cf_bps: u16,
     pub liquidation_incentive_bps: u16,
-    pub junior_fee_bps: u16,
+    pub liquidation_fee_bps: u16,
     pub max_repay_amount: u64,
 }
 
@@ -85,27 +85,23 @@ fn position_collateral_value_with_pricing_amount(
             market.linear_liquidation_collateral_value_nad(debt_asset.opposite(), collateral_amount, &risk)
         }
         LiquidationPricing::ReferencePrice {
-            debt_per_collateral_price_nad,
+            debt_per_collateral_price_e18,
         } => {
             let collateral_asset = debt_asset.opposite();
-            require!(debt_per_collateral_price_nad > 0, ErrorCode::InvalidSettlementPrice);
+            require!(debt_per_collateral_price_e18 > 0, ErrorCode::InvalidSettlementPrice);
             let collateral_amount_nad =
                 market.normalize_amount(collateral_amount as u128, market.side(collateral_asset).asset_decimals)?;
-            mul_div_u128(
-                collateral_amount_nad,
-                debt_per_collateral_price_nad as u128,
-                NAD as u128,
-            )
+            Price::value_at(collateral_amount_nad, debt_per_collateral_price_e18, Rounding::Down)
         }
     }
 }
 
 impl Market {
-    pub fn liquidation_reference_price_nad(
+    pub fn liquidation_reference_price_e18(
         &self,
         borrow_position: &BorrowPosition,
         debt_asset: MarketAsset,
-    ) -> Result<u64> {
+    ) -> Result<u128> {
         let risk = self.current_risk()?;
         let collateral_asset = debt_asset.opposite();
         let collateral_amount = position_collateral(borrow_position, debt_asset);
@@ -118,10 +114,10 @@ impl Market {
         let collateral_value_nad = geometry
             .quote_exact_in(point, collateral_amount_nad, direction)?
             .amount_out;
-        let price_nad = mul_div_u128(collateral_value_nad, NAD as u128, collateral_amount_nad)?;
-        let price_nad = u64::try_from(price_nad).map_err(|_| ErrorCode::MarketMathOverflow)?;
-        require!(price_nad > 0, ErrorCode::InvalidSettlementPrice);
-        Ok(price_nad)
+        // An average fill: the value the collateral would sell for, per unit.
+        let price_e18 = Price::from_reserves(collateral_value_nad, collateral_amount_nad, Rounding::Down)?;
+        require!(price_e18 > 0, ErrorCode::InvalidSettlementPrice);
+        Ok(price_e18)
     }
 
     pub fn liquidation_terms_with_pricing_and_credit(
@@ -158,9 +154,9 @@ impl Market {
         let liquidation_incentive_bps = shortfall.max(LIQUIDATION_INCENTIVE_BPS as u64).min(max_for_config) as u16;
         let max_total_penalty = liquidation_health_floor_bps.saturating_sub(BPS_DENOMINATOR as u64 + 1);
         let remaining_penalty_room = max_total_penalty.saturating_sub(liquidation_incentive_bps as u64);
-        let junior_fee_bps = LIQUIDATION_FEE_BPS.min(u16::try_from(remaining_penalty_room).unwrap_or(u16::MAX));
+        let liquidation_fee_bps = LIQUIDATION_FEE_BPS.min(u16::try_from(remaining_penalty_room).unwrap_or(u16::MAX));
         let total_penalty_bps = liquidation_incentive_bps
-            .checked_add(junior_fee_bps)
+            .checked_add(liquidation_fee_bps)
             .ok_or(ErrorCode::MarketMathOverflow)?;
         let max_repay_amount = {
             let debt_before = match debt_asset {
@@ -236,7 +232,7 @@ impl Market {
         };
         Ok(LiquidationTerms {
             liquidation_incentive_bps,
-            junior_fee_bps,
+            liquidation_fee_bps,
             total_penalty_bps,
             max_repay_amount,
         })
@@ -320,7 +316,7 @@ impl Market {
         self.settle_public_debt(debt_asset, cash_repaid, interest_paid, full_repayment.cash_repaid)?;
         borrow_position.set_liquidation_cf_bps(debt_asset, 0);
         borrow_position.clear_referral_binding(debt_asset);
-        self.reconcile_global_health_contribution(borrow_position, debt_asset, 0)?;
+        self.reconcile_global_health_contribution(borrow_position, debt_asset, HealthContribution::default())?;
         borrow_position.clear_liquidation_auction();
 
         Ok(InternalLiquidationReceipt {
@@ -329,13 +325,13 @@ impl Market {
                 interest_paid,
                 collateral_seized: collateral_consumed,
                 collateral_to_liquidator: caller_bounty,
-                junior_fee_funded: 0,
+                liquidation_fee_funded: 0,
                 socialized_loss,
                 remaining_debt: 0,
                 remaining_global_health_contribution: 0,
                 remaining_liquidation_cf_bps: 0,
                 liquidation_incentive_bps: LIQUIDATION_BACKSTOP_CALLER_BPS,
-                junior_fee_bps: 0,
+                liquidation_fee_bps: 0,
                 max_repay_amount: full_repayment.cash_repaid,
             },
             owner_residual,

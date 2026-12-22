@@ -1,3 +1,5 @@
+use crate::math::ceil_div;
+
 #[allow(clippy::assign_op_pattern, clippy::manual_div_ceil)]
 mod wide {
     use uint::construct_uint;
@@ -16,8 +18,8 @@ const MAX_EUCLID_GCD_ITERATIONS: usize = 256;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DynamicFeePath {
     pub amount_in: u64,
-    pub start_price_nad: u64,
-    pub end_price_nad: u64,
+    pub start_price_e18: u128,
+    pub end_price_e18: u128,
     pub current_slot: u64,
     /// Additive outward-distance fee potential, already expressed in raw
     /// input-token units. The swap engine derives it from the invariant's
@@ -379,8 +381,8 @@ pub(crate) fn quote_dynamic_fee(
     )?;
     quote.post_success_volatility_nad = volatility_after_success_nad(
         decayed_volatility_nad,
-        path.start_price_nad,
-        path.end_price_nad,
+        path.start_price_e18,
+        path.end_price_e18,
         config.volatility_shock_cap_nad,
         config.volatility_accumulator_cap_nad,
     )?;

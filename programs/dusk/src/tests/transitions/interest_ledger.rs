@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    constants::{MIN_LIQUIDITY, YIELD_GROWTH_SCALE_Q64},
+    constants::{MIN_LIQUIDITY, PRICE_SCALE, YIELD_GROWTH_SCALE_Q64},
     math::accrue_fee_liability_with_remainder,
     state::{BorrowPosition, LiquidationLossAllocation},
 };
@@ -181,7 +181,7 @@ impl Model {
     /// Credits net of netting, which removes the borrowing vault's credit
     /// from `credited` together with its funding debt.
     fn record_credit(&mut self, code: usize, credited_before: u128, credit: InterestCredit) {
-        self.protocol_accrued[code] += u128::from(credit.protocol);
+        self.protocol_accrued[code] += credit.protocol;
         self.credited_in[code] += self.market.side(asset(code)).fees.ledger.credited - credited_before;
     }
 
@@ -570,7 +570,7 @@ proptest! {
         let mut market = Market::current_layout();
         market.debt.base_borrow_index_nad = NAD as u128;
         market.debt.quote_borrow_index_nad = NAD as u128;
-        market.amm.launch_reference_price_nad = NAD;
+        market.amm.launch_reference_price_e18 = PRICE_SCALE;
         market.protocol_interest_markup_bps = markup;
         market.operator.interest_share_bps = operator_share;
         market.add_liquidity(100_000, 100_000).unwrap();
@@ -667,8 +667,8 @@ proptest! {
         market.config.swap_fee_bps = 30;
         *market.amm = AmmState::default();
         market.prepare_amm_for_swap(1).unwrap();
-        market.risk.base_price_ema_nad = NAD;
-        market.risk.quote_price_ema_nad = NAD;
+        market.risk.base_price_ema_e18 = PRICE_SCALE;
+        market.risk.quote_price_ema_e18 = PRICE_SCALE;
         market.observe_current_risk(1).unwrap();
         let asset_in = if base_in { MarketAsset::Base } else { MarketAsset::Quote };
         let out_asset = asset_in.opposite();
@@ -741,3 +741,32 @@ fn split_carries_conserve_every_accrued_atom() {
     assert!(operator + 1 >= (gross - protocol) * 3 / 10);
 }
 
+
+#[test]
+fn per_slot_vault_interest_carries_its_sub_atom_share() {
+    // A vault holding 30% of senior shares, credited one atom at a time:
+    // flooring each credit used to give it nothing.
+    let mut remainder = 0;
+    let credited: u64 = (0..1_000)
+        .map(|_| split_with_fraction(1, 300, 1_000, &mut remainder).unwrap())
+        .sum();
+    // Q64 truncation can leave the last atom pending.
+    assert!((299..=300).contains(&credited), "credited {credited}");
+    // Whole-atom shares are unchanged.
+    let mut fresh = 0;
+    assert_eq!(split_with_fraction(1_000, 300, 1_000, &mut fresh).unwrap(), 300);
+    assert_eq!(fresh, 0);
+}
+
+#[test]
+fn both_hlp_vaults_receive_their_quarter_of_one_atom_accruals() {
+    let (mut group_carry, mut base_carry) = (0, 0);
+    let (mut base, mut quote) = (0, 0);
+    for _ in 0..400 {
+        let vaults = split_with_fraction(1, 2, 4, &mut group_carry).unwrap();
+        let first = split_with_fraction(vaults, 1, 2, &mut base_carry).unwrap();
+        base += first;
+        quote += vaults - first;
+    }
+    assert_eq!((base, quote), (100, 100));
+}

@@ -294,17 +294,11 @@ impl<'info> WithdrawSingleSided<'info> {
                 ErrorCode::BrokenInvariant
             );
         } else {
+            // Like an srLP exit, an hLP exit is not gated on market health.
             let current_slot = Clock::get()?.slot;
             ctx.accounts
                 .market
                 .finalize_amm_transition_and_observe_risk(current_slot)?;
-            let fees = crate::instructions::lending_market_admission_fees(
-                &ctx.accounts.market,
-                &ctx.accounts.base_mint,
-                &ctx.accounts.quote_mint,
-                Clock::get()?.epoch,
-            )?;
-            ctx.accounts.market.assert_market_health_with_fees(fees)?;
         }
 
         // Burn backing srLP and transfer the released target asset to the owner.
@@ -345,23 +339,23 @@ impl<'info> WithdrawSingleSided<'info> {
             &ctx.accounts.token_program,
             &ctx.accounts.token_2022_program,
         )?;
-        if orphan_close {
-            // The released value stays in the reserve vault and moves from
-            // reserve accounting to protocol fee custody.
-            if receipt.target_amount_out > 0 {
-                let srlp_supply = ctx.accounts.market.base_side.shares.srlp_supply;
-                let split = ctx.accounts.futarchy_authority.protocol_auction_split;
-                ctx.accounts.market.side_mut(target_asset).record_swap_fee_allocation(
-                    receipt.target_amount_out,
-                    0,
-                    0,
-                    0,
-                    BPS_DENOMINATOR,
-                    split,
-                    srlp_supply,
-                )?;
-            }
-        } else if receipt.target_amount_out > 0 {
+        let protocol_revenue = receipt
+            .forfeited_principal
+            .checked_add(if orphan_close { receipt.target_amount_out } else { 0 })
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        if protocol_revenue > 0 {
+            let srlp_supply = ctx.accounts.market.yield_eligible_srlp_supply()?;
+            ctx.accounts.market.side_mut(target_asset).record_swap_fee_allocation(
+                protocol_revenue,
+                0,
+                0,
+                0,
+                BPS_DENOMINATOR,
+                ctx.accounts.futarchy_authority.protocol_auction_split,
+                srlp_supply,
+            )?;
+        }
+        if !orphan_close && receipt.target_amount_out > 0 {
             transfer_checked_with_remaining_accounts(
                 ctx.accounts.market.to_account_info(),
                 target_reserve_vault,
@@ -389,7 +383,7 @@ impl<'info> WithdrawSingleSided<'info> {
                 asset_side: target_asset.code(),
                 hlp_amount: receipt.hlp_amount,
                 srlp_amount: receipt.srlp_amount,
-                protocol_revenue: receipt.target_amount_out,
+                protocol_revenue,
                 debt_repaid: receipt.debt_repaid,
                 interest_paid: receipt.interest_paid,
             });
@@ -402,6 +396,7 @@ impl<'info> WithdrawSingleSided<'info> {
             hlp_amount: receipt.hlp_amount,
             srlp_amount: receipt.srlp_amount,
             amount_out: target_credit,
+            forfeited_principal: receipt.forfeited_principal,
             debt_repaid: receipt.debt_repaid,
             interest_paid: receipt.interest_paid,
             srlp_supply: ctx.accounts.market.base_side.shares.srlp_supply,

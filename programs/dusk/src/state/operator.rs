@@ -8,6 +8,12 @@ use anchor_lang::{prelude::*, solana_program::hash::hashv};
 pub const OPERATOR_PROPOSAL_SEED: &[u8] = b"operator_change";
 #[constant]
 pub const OPERATOR_POLICY_VERSION: u64 = 2;
+/// Manager announcements use their own nonce domain, `MANAGER_NONCE_FLAG |
+/// next_manager_nonce`, disjoint from the owner's `next_nonce`. A manager
+/// announcement therefore cannot invalidate an owner bundle prepared at the
+/// owner's next nonce, and the two domains never share a proposal address.
+#[constant]
+pub const MANAGER_NONCE_FLAG: u64 = 1u64 << 63;
 #[constant]
 pub const OPERATOR_NOTICE_SLOTS: u64 = JUNIOR_MAX_NOTICE_SLOTS + MS_PER_DAY / TARGET_MS_PER_SLOT;
 #[constant]
@@ -85,6 +91,16 @@ pub enum MarketParameterUpdate {
     Tranche {
         junior_income_share_bps: u16,
     },
+    /// Operator's absolute daily outflow cap per side, in raw atoms; zero
+    /// means none. Raising it waits the operator notice; lowering it is
+    /// immediate through `lower_outflow_cap`. Either way each meter keeps at
+    /// least `OUTFLOW_OPERATOR_FLOOR_BPS` of its floor. Shares the
+    /// daily-limit family, so one bundle carries at most one of the two
+    /// daily limits.
+    OutflowCap {
+        base_amount: u64,
+        quote_amount: u64,
+    },
 }
 
 /// One to seven updates, at most one per family, in ascending family order,
@@ -110,7 +126,7 @@ impl MarketParameterUpdate {
             Self::Concentration { .. } => ParameterFamily::Concentration,
             Self::Irm(_) => ParameterFamily::Irm,
             Self::EmaHalfLives { .. } => ParameterFamily::EmaHalfLives,
-            Self::DailyBorrowLimit { .. } => ParameterFamily::DailyBorrowLimit,
+            Self::DailyBorrowLimit { .. } | Self::OutflowCap { .. } => ParameterFamily::DailyBorrowLimit,
             Self::CenterController { .. } => ParameterFamily::CenterController,
             Self::Tranche { .. } => ParameterFamily::Tranche,
         }
@@ -178,13 +194,18 @@ pub struct OperatorState {
     pub manager: Pubkey,
     pub epoch: u64,
     pub revenue_epoch: u64,
-    /// Monotone across authority transfers; a closed proposal PDA cannot be reused.
+    /// The owner's announcement nonce. Monotone across authority transfers; a
+    /// closed proposal PDA cannot be reused.
     pub next_nonce: u64,
     pub pending: Pubkey,
     /// Prevents a manager from replacing an operator-authored bundle.
     pub pending_author: Pubkey,
     pub revenue_recipient: Pubkey,
     pub interest_share_bps: u16,
+    /// The manager's announcement counter; its nonces are
+    /// `MANAGER_NONCE_FLAG | next_manager_nonce`. Also monotone across
+    /// authority and manager changes.
+    pub next_manager_nonce: u64,
 }
 
 impl OperatorState {
@@ -267,6 +288,12 @@ impl OperatorProposal {
 
 #[constant]
 pub const MIN_CONCENTRATION_RAMP_SLOTS: u64 = MS_PER_DAY / TARGET_MS_PER_SLOT;
+
+/// Schedule progress one guarded ramp attempt may apply: 1/200 of the
+/// shortest admitted ramp, about seven minutes at the target slot time.
+/// Progress skipped while no attempt ran, or while a guard rejected one, is
+/// caught up in steps of at most this size instead of one repricing jump.
+pub const MAX_CONCENTRATION_RAMP_STEP_SLOTS: u64 = MIN_CONCENTRATION_RAMP_SLOTS / 200;
 
 /// Scheduled targets do not mutate live geometry until a guarded step succeeds.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]

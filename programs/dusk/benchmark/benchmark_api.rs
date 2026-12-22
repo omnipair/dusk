@@ -4,16 +4,16 @@ use anchor_lang::{prelude::*, AccountDeserialize, AccountSerialize};
 use crate::{
     constants::{
         BPS_DENOMINATOR, LIQUIDATION_AUCTION_DURATION_SECONDS, LIQUIDATION_BACKSTOP_CALLER_BPS,
-        MAX_COLLATERAL_FACTOR_BPS, MAX_REFERRAL_INTEREST_SHARE_BPS, NAD, REFERRAL_ACCRUAL_SEED_PREFIX,
+        MAX_COLLATERAL_FACTOR_BPS, MAX_REFERRAL_INTEREST_SHARE_BPS, REFERRAL_ACCRUAL_SEED_PREFIX,
         REFERRAL_PARTNER_SEED_PREFIX, YIELD_ACCOUNT_SEED_PREFIX,
     },
     errors::ErrorCode,
     instructions::{
         leverage_position_pda, reconcile_live_hlp_supply, BorrowCapacityPreview,
     },
-    math::{ceil_div, health_bps},
+    math::health_bps,
     state::{
-        BorrowPosition, CollateralReceipt, Debt, LeveragePosition, Market, MarketAsset, MarketConfig, MarketSide,
+        BorrowPosition, CollateralReceipt, Debt, LeveragePosition, LiquidationAuctionPrices, Market, MarketAsset, MarketConfig, MarketSide,
         ProtocolAuctionSplit, ReferralAccrual, ReferralInterestQuote, ReferralPartner, Risk, YieldAccount,
         YieldTokenKind,
     },
@@ -57,7 +57,7 @@ pub struct BenchmarkMarketInit {
     pub quote_hlp_srlp_vault: Pubkey,
     pub params_hash: [u8; 32],
     pub initial_liquidity_authority: Pubkey,
-    pub bootstrap_price_nad: u64,
+    pub bootstrap_price_e18: u128,
     pub launch_fee_progress_offset: u16,
     pub bump: u8,
 }
@@ -93,8 +93,8 @@ pub struct BenchmarkSwapExecution {
 pub struct BenchmarkCurveSnapshot {
     pub base_curve_reserve: u64,
     pub quote_curve_reserve: u64,
-    pub spot_price_nad: u64,
-    pub center_price_nad: u64,
+    pub spot_price_e18: u128,
+    pub center_price_e18: u128,
     pub curve_depth_nad: u128,
     pub volatility_accumulator_nad: u64,
     pub last_observation_slot: u64,
@@ -185,8 +185,8 @@ pub struct BenchmarkHlpCheckpoint {
     pub quote_hlp_live_reserve: u64,
     pub residual_exposure: i128,
     pub last_nav_nad: u128,
-    /// Base quoted in quote NAD units for either target asset; zero means unset.
-    pub cached_settlement_price_nad: u128,
+    /// Base price in quote at `PRICE_SCALE` for either target asset; zero means unset.
+    pub cached_settlement_price_e18: u128,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -320,8 +320,8 @@ pub struct BenchmarkBorrowPositionCheckpoint {
     pub quote_referral_interest_share_bps: u16,
     pub auction_debt_asset: u8,
     pub auction_start_time: i64,
-    pub auction_start_price_nad: u64,
-    pub auction_floor_price_nad: u64,
+    pub auction_start_price_e18: u128,
+    pub auction_floor_price_e18: u128,
     pub bump: u8,
 }
 
@@ -363,7 +363,7 @@ pub struct BenchmarkYieldAccountCheckpoint {
     pub swap_fee_checkpoint_q64: u128,
     pub interest_checkpoint_q64: u128,
     pub accrued_swap_fee_amount: u64,
-    pub accrued_interest_amount: u64,
+    pub accrued_interest_amount: u128,
     pub swap_fee_remainder_q64: u64,
     pub interest_remainder_q64: u64,
     pub bump: u8,
@@ -530,7 +530,6 @@ pub struct BenchmarkBorrowRequest {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum BenchmarkBorrowCapacityConstraint {
     Underwriting,
-    GlobalHealthFloor,
     Cash,
     DailyBorrowBucket,
     ReduceOnly,
@@ -551,7 +550,6 @@ pub struct BenchmarkExistingBorrowCapacity {
     pub gross_admissible_max_debt: u128,
     pub actionable_max_debt: u128,
     pub underwriting_max_additional: u64,
-    pub global_health_floor_max_additional: u64,
     pub cash_max_additional: u64,
     pub daily_bucket_max_additional: u64,
     /// `Some(0)` when reduce-only is active; `None` means this boolean gate is
@@ -559,7 +557,6 @@ pub struct BenchmarkExistingBorrowCapacity {
     pub reduce_only_max_additional: Option<u64>,
     pub actionable_max_additional: u64,
     pub current_underwriting_satisfied: bool,
-    pub current_global_health_floor_satisfied: bool,
     pub market_reduce_only: bool,
     pub global_reduce_only: bool,
     pub limiting_constraints: Vec<BenchmarkBorrowCapacityConstraint>,
@@ -584,8 +581,8 @@ pub struct BenchmarkRepayRequest {
     pub debt_asset: MarketAsset,
 }
 
-const BENCHMARK_LIQUIDATION_START_PREMIUM_NUMERATOR: u64 = 105;
-const BENCHMARK_LIQUIDATION_START_PREMIUM_DENOMINATOR: u64 = 100;
+const BENCHMARK_LIQUIDATION_START_PREMIUM_NUMERATOR: u128 = 105;
+const BENCHMARK_LIQUIDATION_START_PREMIUM_DENOMINATOR: u128 = 100;
 
 /// The two executable branches of Dusk's native borrow-position auction.
 ///
@@ -606,9 +603,9 @@ pub struct BenchmarkStartLiquidationAuctionRequest {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BenchmarkLiquidationAuctionReceipt {
     pub debt_asset: MarketAsset,
-    pub reference_price_nad: u64,
-    pub start_price_nad: u64,
-    pub floor_price_nad: u64,
+    pub reference_price_e18: u128,
+    pub start_price_e18: u128,
+    pub floor_price_e18: u128,
     pub start_time: i64,
     /// Earliest whole-second clock accepted by the native floor predicate.
     pub first_floor_unix_timestamp: i64,
@@ -637,7 +634,7 @@ pub struct BenchmarkLiquidationPlanRequest {
 pub struct BenchmarkLiquidationPlan {
     pub phase: BenchmarkLiquidationPhase,
     pub debt_asset: MarketAsset,
-    pub auction_price_nad: u64,
+    pub auction_price_e18: u128,
     pub first_floor_unix_timestamp: i64,
     pub terms: LiquidationTerms,
     pub repay_credit: u64,
@@ -688,7 +685,7 @@ pub struct BenchmarkLiquidationExecuteRequest {
     pub collateral_transfer: BenchmarkTokenTransferOutcome,
     pub collateral_swap_transfer: BenchmarkTokenTransferOutcome,
     pub owner_residual_transfer: BenchmarkTokenTransferOutcome,
-    pub junior_fee_transfer: BenchmarkTokenTransferOutcome,
+    pub liquidation_fee_transfer: BenchmarkTokenTransferOutcome,
     pub min_collateral_recipient_credit: u64,
     pub protocol_auction_split: ProtocolAuctionSplit,
     pub referral_interest_amount: u64,
@@ -702,7 +699,7 @@ pub struct BenchmarkLiquidationExecutionReceipt {
     pub collateral_transfer: BenchmarkTokenTransferOutcome,
     pub collateral_swap_transfer: BenchmarkTokenTransferOutcome,
     pub owner_residual_transfer: BenchmarkTokenTransferOutcome,
-    pub junior_fee_transfer: BenchmarkTokenTransferOutcome,
+    pub liquidation_fee_transfer: BenchmarkTokenTransferOutcome,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -821,7 +818,7 @@ pub struct BenchmarkPrepareLeverageOpenRequest {
     pub margin_transfer: BenchmarkTokenTransferOutcome,
     pub multiplier_bps: u64,
     pub min_collateral_out: u64,
-    pub limit_price_nad: u64,
+    pub limit_price_e18: u128,
     pub requested_referrer: Option<Pubkey>,
     pub policy: BenchmarkLeveragePolicy,
 }
@@ -997,6 +994,8 @@ fn transfer_fee_index(asset: MarketAsset) -> usize {
 /// transaction-wide rollback boundary of the on-chain instruction.
 pub struct BenchmarkBorrowPosition {
     position: Box<BorrowPosition>,
+    /// Prices of the active simulated auction; zero while none is active.
+    auction: LiquidationAuctionPrices,
 }
 
 /// Forkable account-level state for one hLP mint and holder.
@@ -1230,6 +1229,7 @@ impl BenchmarkReferralOwnedState {
             asset_mint: Pubkey::default(),
             amount: 0,
             bump: 0,
+            pending_commission: Default::default(),
         });
         accrual.initialize(partner_key, market_key, asset_mint, accrual_bump)?;
         let state = Self {
@@ -1382,6 +1382,7 @@ impl BenchmarkBorrowPosition {
         require_keys_neq!(owner, Pubkey::default(), ErrorCode::InvalidSigner);
         require_keys_neq!(market, Pubkey::default(), ErrorCode::InvalidPositionMarket);
         let mut position = Box::new(BorrowPosition {
+            liquidation_crowding_nad: [0; 2],
             active_liquidation_session: Pubkey::default(),
 
             owner: Pubkey::default(),
@@ -1391,6 +1392,8 @@ impl BenchmarkBorrowPosition {
             quote_collateral: 0,
             global_health_base_contribution_for_quote_debt: 0,
             global_health_quote_contribution_for_base_debt: 0,
+            global_health_base_value_for_quote_debt_nad: 0,
+            global_health_quote_value_for_base_debt_nad: 0,
             base_liquidation_cf_bps: 0,
             quote_liquidation_cf_bps: 0,
             base_referral_partner: Pubkey::default(),
@@ -1399,27 +1402,36 @@ impl BenchmarkBorrowPosition {
             quote_referral_interest_share_bps: 0,
             fixed_base_shares: 0,
             fixed_quote_shares: 0,
+            principal_basis: Default::default(),
+            share_basis: Default::default(),
+            referral_debt_basis: Default::default(),
             fixed_base_principal: 0,
             fixed_quote_principal: 0,
             auction_debt_asset: u8::MAX,
             auction_start_time: 0,
-            auction_start_price_nad: 0,
-            auction_floor_price_nad: 0,
             bump: 0,
         });
         position.initialize(owner, market, position_id, bump);
-        Ok(Self { position })
+        Ok(Self {
+            position,
+            auction: LiquidationAuctionPrices::default(),
+        })
     }
 
     pub fn from_position_state(position: BorrowPosition) -> Result<Self> {
         require!(position.is_initialized(), ErrorCode::InvalidPositionMarket);
         Ok(Self {
             position: Box::new(position),
+            auction: LiquidationAuctionPrices::default(),
         })
     }
 
     pub fn position(&self) -> &BorrowPosition {
         &self.position
+    }
+
+    pub fn auction(&self) -> LiquidationAuctionPrices {
+        self.auction
     }
 
     pub fn into_position(self) -> BorrowPosition {
@@ -1429,6 +1441,7 @@ impl BenchmarkBorrowPosition {
     pub fn try_fork(&self) -> Result<Self> {
         Ok(Self {
             position: Box::new(clone_borrow_position(&self.position)?),
+            auction: self.auction,
         })
     }
 
@@ -1436,18 +1449,14 @@ impl BenchmarkBorrowPosition {
         let market_key = market.require_market_key()?;
         require!(self.position.is_initialized(), ErrorCode::InvalidPositionMarket);
         self.position.assert_position(self.position.owner, market_key)?;
-        borrow_position_checkpoint(&self.position, &market.market.debt)
+        borrow_position_checkpoint(&self.position, self.auction, &market.market.debt)
     }
 
     pub fn first_liquidation_floor_unix_timestamp(&self) -> Result<i64> {
         self.position
             .active_liquidation_auction_asset()?
             .ok_or(ErrorCode::PositionNotLiquidatable)?;
-        first_liquidation_floor_timestamp(
-            self.position.auction_start_time,
-            self.position.auction_start_price_nad,
-            self.position.auction_floor_price_nad,
-        )
+        first_liquidation_floor_timestamp(self.position.auction_start_time, self.auction)
     }
 }
 
@@ -1475,7 +1484,7 @@ impl BenchmarkMarket {
             init.quote_hlp_srlp_vault,
             init.params_hash,
             init.initial_liquidity_authority,
-            init.bootstrap_price_nad,
+            init.bootstrap_price_e18,
             init.launch_fee_progress_offset,
             clock.slot,
             init.bump,
@@ -1678,14 +1687,10 @@ impl BenchmarkMarket {
             collateral_fee,
             risk: &risk,
             existing_total_debt_nad: preview.total_fixed_debt_nad(debt_asset)?,
-            current_aggregate_contribution: match debt_asset {
-                MarketAsset::Base => preview.debt.global_health_quote_contribution_for_base_debt,
-                MarketAsset::Quote => preview.debt.global_health_base_contribution_for_quote_debt,
-            },
+            current_aggregate_contribution: preview.debt.global_health_contribution(debt_asset),
         };
         let max_debt_by_health = {
-            let current_health = preview.market_health_from_risk_with_fees(&risk, market_fees)?;
-            if collateral_exit_credit == 0 || preview.assert_market_health_snapshot(&current_health).is_err() {
+            if collateral_exit_credit == 0 {
                 0
             } else {
                 let mut low = 0_u64;
@@ -1693,9 +1698,7 @@ impl BenchmarkMarket {
                 while low < high {
                     let midpoint = low + (high - low) / 2 + 1;
                     let (terms, _) = preview_context.terms(midpoint)?;
-                    let accepted = terms.max_debt >= midpoint
-                        && terms.projected_market_health_bps >= preview.config.borrow_market_health_floor_bps as u64;
-                    if accepted {
+                    if terms.max_debt >= midpoint {
                         low = midpoint;
                     } else {
                         high = midpoint - 1;
@@ -1705,6 +1708,8 @@ impl BenchmarkMarket {
             }
         };
         let max_debt = max_debt_by_health.min(max_debt_by_cash).min(max_debt_by_daily_limit);
+        let reduce_only = preview.reduce_only;
+        let max_debt = if reduce_only { 0 } else { max_debt };
         let projected_borrow_amount = projected_borrow_amount.unwrap_or(max_debt);
         let (projected_terms, projected_global_health_contribution) = if collateral_exit_credit == 0 {
             (DynamicBorrowTerms::default(), 0)
@@ -1717,24 +1722,22 @@ impl BenchmarkMarket {
         } else {
             health_bps(collateral_value_nad, projected_debt_nad)?
         };
-        let liquidation_debt_per_collateral_price_nad =
+        let liquidation_debt_per_collateral_price_e18 =
             if collateral_exit_credit == 0 || projected_borrow_amount == 0 || projected_terms.liquidation_cf_bps == 0 {
                 0
             } else {
                 let collateral_nad =
                     preview.normalize_amount(collateral_exit_credit as u128, collateral_side.asset_decimals)?;
                 let debt_nad = preview.normalize_amount(projected_borrow_amount as u128, debt_side.asset_decimals)?;
-                let price = ceil_div(
+                crate::math::Price::from_reserves(
                     debt_nad
                         .checked_mul(BPS_DENOMINATOR as u128)
-                        .and_then(|value| value.checked_mul(NAD as u128))
                         .ok_or(ErrorCode::MarketMathOverflow)?,
                     collateral_nad
                         .checked_mul(projected_terms.liquidation_cf_bps as u128)
                         .ok_or(ErrorCode::MarketMathOverflow)?,
-                )
-                .ok_or(ErrorCode::MarketMathOverflow)?;
-                u64::try_from(price).map_err(|_| ErrorCode::MarketMathOverflow)?
+                    crate::math::Rounding::Up,
+                )?
             };
 
         Ok(BorrowCapacityPreview {
@@ -1747,7 +1750,6 @@ impl BenchmarkMarket {
             max_debt_by_daily_limit,
             max_debt,
             max_borrow_amount: max_debt,
-            borrow_market_health_floor_bps: preview.config.borrow_market_health_floor_bps,
             global_health_contribution_cap_bps: preview.config.global_health_contribution_cap_bps,
             projected_borrow_amount,
             projected_debt_amount: projected_borrow_amount,
@@ -1757,7 +1759,8 @@ impl BenchmarkMarket {
             projected_effective_existing_debt_nad: projected_terms.effective_existing_debt_nad,
             max_cf_bps: projected_terms.max_cf_bps,
             liquidation_cf_bps: projected_terms.liquidation_cf_bps,
-            liquidation_debt_per_collateral_price_nad,
+            liquidation_debt_per_collateral_price_e18,
+            reduce_only,
         })
     }
 
@@ -1842,16 +1845,16 @@ impl BenchmarkMarket {
     }
 
     pub fn curve_snapshot(&self) -> Result<BenchmarkCurveSnapshot> {
-        let spot_price_nad = self
+        let spot_price_e18 = self
             .market
-            .current_concentrated_spot_price_nad()?
+            .current_concentrated_spot_price_e18()?
             .ok_or(ErrorCode::InsufficientLiquidity)?;
         let cache = self.market.amm.concentrated_curve_cache;
         Ok(BenchmarkCurveSnapshot {
             base_curve_reserve: self.market.curve_reserve(MarketAsset::Base)?,
             quote_curve_reserve: self.market.curve_reserve(MarketAsset::Quote)?,
-            spot_price_nad,
-            center_price_nad: self.market.amm.center_price_nad,
+            spot_price_e18,
+            center_price_e18: self.market.amm.center_price_e18,
             curve_depth_nad: cache
                 .tail_liquidity
                 .checked_add(cache.concentrated_liquidity)
@@ -2094,7 +2097,7 @@ impl BenchmarkMarket {
             prepared.request.debt_asset,
             prepared.quote.notional,
             execution.collateral_transfer.destination_credit,
-            prepared.request.limit_price_nad,
+            prepared.request.limit_price_e18,
         )?;
 
         let revenue_before = self.revenue_checkpoint();
@@ -2451,31 +2454,20 @@ impl BenchmarkMarket {
         let expected_referral_partner = next_leverage.position.referral_partner;
         let frozen_share_bps = next_leverage.position.referral_interest_share_bps;
         let asset_mint = next_market.side(debt_asset).asset_mint;
-        let referral = next_leverage.referral.as_mut();
-        let referral_share = if expected_referral_partner == Pubkey::default() {
-            require_eq!(frozen_share_bps, 0, ErrorCode::BrokenInvariant);
-            require!(referral.is_none(), ErrorCode::InvalidReferralPartner);
-            None
-        } else {
-            let referral_state = referral.as_deref().ok_or(ErrorCode::InvalidReferralPartner)?;
-            validate_referral_owned_state(referral_state, self.require_market_key()?, asset_mint)?;
-            require_keys_eq!(
-                referral_state.partner_key,
-                expected_referral_partner,
-                ErrorCode::InvalidReferralPartner
-            );
-            Some(frozen_share_bps)
-        };
-        // Paid interest stays in reserve cash. The referral share comes from
-        // the protocol share the settlement moved to `protocol_pending`.
-        let referral_interest =
-            ReferralInterestQuote::with_protocol_revenue(native.interest_paid, native.protocol_paid, referral_share)?;
-        if referral_interest.referral_amount > 0 {
-            referral
-                .ok_or(ErrorCode::InvalidReferralAccrual)?
-                .accrual
-                .accrue(referral_interest.referral_amount)?;
-        }
+        let burned = leverage.position.debt_shares - next_leverage.position.debt_shares;
+        let earned = next_leverage.position.referral_debt_basis.realize(
+            burned,
+            next_market.side(debt_asset).fees.ledger.protocol_borrow_index_q64,
+        )?;
+        let referral_interest = accrue_benchmark_referral_interest(
+            (expected_referral_partner, frozen_share_bps),
+            next_leverage.referral.as_mut(),
+            self.require_market_key()?,
+            asset_mint,
+            native.interest_paid,
+            native.protocol_paid,
+            earned,
+        )?;
         next_market.side_mut(debt_asset).fees.book_protocol_interest(
             prepared.request.policy.protocol_auction_split,
             referral_interest.referral_amount,
@@ -2791,6 +2783,12 @@ impl BenchmarkMarket {
         // Funding the vault paid stays in reserve cash; the instruction books
         // its protocol share.
         next_market.book_protocol_interest(request.protocol_auction_split)?;
+        if native.forfeited_principal > 0 {
+            let supply = next_market.base_side.shares.srlp_supply;
+            next_market.side_mut(next_external.target_asset).record_swap_fee_allocation(
+                native.forfeited_principal, 0, 0, 0, BPS_DENOMINATOR, request.protocol_auction_split, supply,
+            )?;
+        }
         if native.hlp_supply == 0 {
             next_market.drain_hlp_unallocated_yield(
                 next_external.target_asset,
@@ -2799,7 +2797,6 @@ impl BenchmarkMarket {
             )?;
         }
         next_market.finalize_amm_transition_and_observe_risk(request.clock.slot)?;
-        next_market.assert_market_health_with_fees(self.admission_market_fees())?;
 
         next_external.hlp_vault_srlp_balance = next_external
             .hlp_vault_srlp_balance
@@ -2897,7 +2894,6 @@ impl BenchmarkMarket {
             ErrorCode::SlippageExceeded
         );
         next.finalize_amm_transition_and_observe_risk(request.clock.slot)?;
-        next.assert_market_health_with_fees(self.admission_market_fees())?;
 
         let mut cash = BenchmarkCashFlow::default();
         cash.base.reserve_vault_debit = receipt.base_amount_out;
@@ -2937,6 +2933,7 @@ impl BenchmarkMarket {
             position,
             next_market,
             next_position,
+            None,
             request.clock,
             revenue_before,
             cash,
@@ -2988,6 +2985,7 @@ impl BenchmarkMarket {
             position,
             next_market,
             next_position,
+            None,
             request.clock,
             revenue_before,
             cash,
@@ -3080,6 +3078,7 @@ impl BenchmarkMarket {
             position,
             next_market,
             next_position,
+            None,
             request.clock,
             revenue_before,
             cash,
@@ -3119,6 +3118,10 @@ impl BenchmarkMarket {
         require_eq!(receipt.cash_repaid, repayment.cash_repaid, ErrorCode::BrokenInvariant);
         // Paid interest stays in reserve cash. The referral share comes from
         // the protocol share the settlement moved to `protocol_pending`.
+        let burned = position.position.debt_shares(request.debt_asset) - next_position.debt_shares(request.debt_asset);
+        let earned = next_position.referral_debt_basis[request.debt_asset.code() as usize].realize(
+            burned, next_market.side(request.debt_asset).fees.ledger.protocol_borrow_index_q64,
+        )?;
         let expected_referral = accrue_benchmark_referral_interest(
             referral_binding,
             next_referral.as_mut(),
@@ -3126,7 +3129,8 @@ impl BenchmarkMarket {
             next_market.side(request.debt_asset).asset_mint,
             receipt.interest_paid,
             receipt.protocol_paid,
-        )?;
+            earned,
+        )?.referral_amount;
         require_eq!(
             expected_referral,
             request.referral_interest_amount,
@@ -3145,6 +3149,7 @@ impl BenchmarkMarket {
             position,
             next_market,
             next_position,
+            None,
             request.clock,
             revenue_before,
             cash,
@@ -3171,7 +3176,7 @@ impl BenchmarkMarket {
         let mut next_position = clone_borrow_position(&position.position)?;
         advance_market_to_slot(&mut next_market, request.clock.slot)?;
         next_market.assert_started_at(request.clock.unix_timestamp)?;
-        let reference_price_nad = next_market.liquidation_reference_price_nad(&next_position, request.debt_asset)?;
+        let reference_price_e18 = next_market.liquidation_reference_price_e18(&next_position, request.debt_asset)?;
         let collateral_exit_credit = self
             .mint_transfer_fee(request.debt_asset.opposite())
             .liquidation_eligibility()
@@ -3188,32 +3193,28 @@ impl BenchmarkMarket {
             !next_position.has_active_liquidation_auction(),
             ErrorCode::PositionNotLiquidatable
         );
-        let start_price_nad = reference_price_nad
+        let start_price_e18 = reference_price_e18
             .checked_mul(BENCHMARK_LIQUIDATION_START_PREMIUM_NUMERATOR)
             .and_then(|value| value.checked_div(BENCHMARK_LIQUIDATION_START_PREMIUM_DENOMINATOR))
             .ok_or(ErrorCode::MarketMathOverflow)?;
-        next_position.start_liquidation_auction(
-            request.debt_asset,
-            request.clock.unix_timestamp,
-            start_price_nad,
-            reference_price_nad,
-        );
+        next_position.start_liquidation_auction(request.debt_asset, request.clock.unix_timestamp);
+        let auction = LiquidationAuctionPrices {
+            start_price_e18,
+            floor_price_e18: reference_price_e18,
+        };
         let receipt = BenchmarkLiquidationAuctionReceipt {
             debt_asset: request.debt_asset,
-            reference_price_nad,
-            start_price_nad,
-            floor_price_nad: reference_price_nad,
+            reference_price_e18,
+            start_price_e18,
+            floor_price_e18: reference_price_e18,
             start_time: request.clock.unix_timestamp,
-            first_floor_unix_timestamp: first_liquidation_floor_timestamp(
-                request.clock.unix_timestamp,
-                start_price_nad,
-                reference_price_nad,
-            )?,
+            first_floor_unix_timestamp: first_liquidation_floor_timestamp(request.clock.unix_timestamp, auction)?,
         };
         self.commit_position_execution(
             position,
             next_market,
             next_position,
+            Some(auction),
             request.clock,
             revenue_before,
             BenchmarkCashFlow::default(),
@@ -3235,7 +3236,7 @@ impl BenchmarkMarket {
         let mut next_position = clone_borrow_position(&position.position)?;
         advance_market_to_slot(&mut next_market, request.clock.slot)?;
         next_market.assert_started_at(request.clock.unix_timestamp)?;
-        liquidation_plan(&mut next_market, &mut next_position, request, self.transfer_fees)
+        liquidation_plan(&mut next_market, &mut next_position, position.auction, request, self.transfer_fees)
     }
 
     /// Constructs the exact minimum token-account state consistent with the
@@ -3274,7 +3275,13 @@ impl BenchmarkMarket {
         let mut next_position = clone_borrow_position(&position.position)?;
         advance_market_to_slot(&mut next_market, request.plan.clock.slot)?;
         next_market.assert_started_at(request.plan.clock.unix_timestamp)?;
-        preview_liquidation_on_state(&mut next_market, &mut next_position, request, self.transfer_fees)
+        preview_liquidation_on_state(
+            &mut next_market,
+            &mut next_position,
+            position.auction,
+            request,
+            self.transfer_fees,
+        )
     }
 
     /// Executes bid or floor settlement with the same account-wide rollback
@@ -3307,6 +3314,7 @@ impl BenchmarkMarket {
         let preview = preview_liquidation_on_state(
             &mut next_market,
             &mut next_position,
+            position.auction,
             request.preview,
             self.transfer_fees,
         )?;
@@ -3383,7 +3391,7 @@ impl BenchmarkMarket {
                     ErrorCode::BrokenInvariant
                 );
                 require!(
-                    request.junior_fee_transfer == BenchmarkTokenTransferOutcome::default(),
+                    request.liquidation_fee_transfer == BenchmarkTokenTransferOutcome::default(),
                     ErrorCode::BrokenInvariant
                 );
             }
@@ -3426,7 +3434,19 @@ impl BenchmarkMarket {
         // `preview_liquidation_on_state` already applied the native settlement
         // to the staged account pair. Reconcile token-program outcomes and
         // revenue ownership exactly as the instruction does afterward.
-        let referral_binding = referral_binding(&position.position, preview.plan.debt_asset);
+        let referral_binding = referral_binding(&position.position, debt_asset);
+        let burned = position.position.debt_shares(debt_asset) - next_position.debt_shares(debt_asset);
+        let mut earned = next_position.referral_debt_basis[debt_asset.code() as usize].realize(
+            burned, next_market.side(debt_asset).fees.ledger.protocol_borrow_index_q64,
+        )?;
+        if preview.native.socialized_loss > 0 {
+            let debt_removed = u128::from(preview.native.repaid_amount) + u128::from(preview.native.socialized_loss);
+            let principal_removed = position.position.principal(debt_asset) - next_position.principal(debt_asset);
+            let interest = debt_removed.saturating_sub(u128::from(principal_removed));
+            earned = if interest == 0 { 0 } else {
+                crate::math::mul_div_u128(earned, u128::from(preview.native.interest_paid), interest)?
+            };
+        }
         let expected_referral = accrue_benchmark_referral_interest(
             referral_binding,
             next_referral.as_mut(),
@@ -3434,7 +3454,8 @@ impl BenchmarkMarket {
             next_market.side(preview.plan.debt_asset).asset_mint,
             preview.native.interest_paid,
             protocol_credit,
-        )?;
+            earned,
+        )?.referral_amount;
         require_eq!(
             expected_referral,
             request.referral_interest_amount,
@@ -3463,23 +3484,23 @@ impl BenchmarkMarket {
         )?;
         debit_balance(
             liquidation_collateral_balance_mut(&mut next_balances, collateral_asset),
-            request.junior_fee_transfer.source_debit,
+            request.liquidation_fee_transfer.source_debit,
         )?;
-        // Junior liquidation coverage lands in the reserve vault.
+        // The liquidation fee lands in the reserve vault as protocol revenue.
         credit_balance(
             liquidation_reserve_balance_mut(&mut next_balances, collateral_asset),
-            request.junior_fee_transfer.destination_credit,
+            request.liquidation_fee_transfer.destination_credit,
         )?;
         require_eq!(
-            request.junior_fee_transfer.source_debit,
-            preview.native.junior_fee_funded,
+            request.liquidation_fee_transfer.source_debit,
+            preview.native.liquidation_fee_funded,
             ErrorCode::BrokenInvariant
         );
         require_eq!(
-            request.junior_fee_transfer.destination_credit,
+            request.liquidation_fee_transfer.destination_credit,
             self.transfer_fees[transfer_fee_index(collateral_asset)]
                 .exit()
-                .unwind_credit(preview.native.junior_fee_funded)?,
+                .unwind_credit(preview.native.liquidation_fee_funded)?,
             ErrorCode::BrokenInvariant
         );
 
@@ -3517,12 +3538,13 @@ impl BenchmarkMarket {
         collateral_cash.reserve_vault_credit = request
             .collateral_swap_transfer
             .destination_credit
-            .checked_add(request.junior_fee_transfer.destination_credit)
+            .checked_add(request.liquidation_fee_transfer.destination_credit)
             .ok_or(ErrorCode::MarketMathOverflow)?;
         collateral_cash.collateral_vault_debit = preview.native.collateral_seized;
         collateral_cash.recipient_credit = request.collateral_transfer.destination_credit;
 
-        let position_after = borrow_position_checkpoint(&next_position, &next_market.debt)?;
+        let auction = active_auction_prices(&next_position, position.auction);
+        let position_after = borrow_position_checkpoint(&next_position, auction, &next_market.debt)?;
         let receipt = BenchmarkLiquidationExecutionReceipt {
             plan: preview.plan,
             native: preview.native,
@@ -3530,10 +3552,11 @@ impl BenchmarkMarket {
             collateral_transfer: request.collateral_transfer,
             collateral_swap_transfer: request.collateral_swap_transfer,
             owner_residual_transfer: request.owner_residual_transfer,
-            junior_fee_transfer: request.junior_fee_transfer,
+            liquidation_fee_transfer: request.liquidation_fee_transfer,
         };
         let market = self.commit_market_execution(next_market, clock, revenue_before, cash, receipt)?;
         *position.position = next_position;
+        position.auction = auction;
         *token_balances = next_balances;
         if let Some((current, next)) = referral.zip(next_referral) {
             *current = next;
@@ -3588,22 +3611,34 @@ impl BenchmarkMarket {
         position: &mut BenchmarkBorrowPosition,
         next_market: Market,
         next_position: BorrowPosition,
+        started_auction: Option<LiquidationAuctionPrices>,
         clock: BenchmarkClock,
         revenue_before: BenchmarkRevenueCheckpoint,
         cash: BenchmarkCashFlow,
         receipt: T,
     ) -> Result<BenchmarkPositionExecution<T>> {
-        let position_after = borrow_position_checkpoint(&next_position, &next_market.debt)?;
+        let auction = active_auction_prices(&next_position, started_auction.unwrap_or(position.auction));
+        let position_after = borrow_position_checkpoint(&next_position, auction, &next_market.debt)?;
         let market = self.commit_market_execution(next_market, clock, revenue_before, cash, receipt)?;
         *position.position = next_position;
+        position.auction = auction;
         Ok(BenchmarkPositionExecution { market, position_after })
     }
 }
 
-fn first_liquidation_floor_timestamp(start_time: i64, start_price_nad: u64, floor_price_nad: u64) -> Result<i64> {
+/// An auction a transition cleared keeps no prices.
+fn active_auction_prices(position: &BorrowPosition, prices: LiquidationAuctionPrices) -> LiquidationAuctionPrices {
+    if position.has_active_liquidation_auction() {
+        prices
+    } else {
+        LiquidationAuctionPrices::default()
+    }
+}
+
+fn first_liquidation_floor_timestamp(start_time: i64, auction: LiquidationAuctionPrices) -> Result<i64> {
     require!(start_time > 0, ErrorCode::InvalidArgument);
     require!(
-        start_price_nad >= floor_price_nad && floor_price_nad > 0,
+        auction.start_price_e18 >= auction.floor_price_e18 && auction.floor_price_e18 > 0,
         ErrorCode::InvalidSettlementPrice
     );
     start_time
@@ -3614,11 +3649,12 @@ fn first_liquidation_floor_timestamp(start_time: i64, start_price_nad: u64, floo
 fn liquidation_plan(
     market: &mut Market,
     position: &mut BorrowPosition,
+    auction: LiquidationAuctionPrices,
     request: BenchmarkLiquidationPlanRequest,
     transfer_fees: [BenchmarkMintTransferFee; 2],
 ) -> Result<BenchmarkLiquidationPlan> {
     if request.phase == BenchmarkLiquidationPhase::Floor {
-        return prepare_floor_liquidation_plan(market, position, request, transfer_fees).map(|(plan, _)| plan);
+        return prepare_floor_liquidation_plan(market, position, auction, request, transfer_fees).map(|(plan, _)| plan);
     }
     require!(request.max_repay_credit > 0, ErrorCode::AmountZero);
     require_eq!(request.collateral_reserve_credit, 0, ErrorCode::InvalidArgument);
@@ -3631,11 +3667,11 @@ fn liquidation_plan(
         !position.liquidation_auction_expired(request.clock.unix_timestamp)?,
         ErrorCode::PositionNotLiquidatable
     );
-    let current_reference_price_nad = market.liquidation_reference_price_nad(position, request.debt_asset)?;
-    let auction_price_nad =
-        position.liquidation_auction_bid_price_nad(request.clock.unix_timestamp, current_reference_price_nad)?;
+    let current_reference_price_e18 = market.liquidation_reference_price_e18(position, request.debt_asset)?;
+    let auction_price_e18 =
+        position.liquidation_auction_bid_price_e18(auction, request.clock.unix_timestamp, current_reference_price_e18)?;
     let pricing = LiquidationPricing::ReferencePrice {
-        debt_per_collateral_price_nad: auction_price_nad,
+        debt_per_collateral_price_e18: auction_price_e18,
     };
     let terms = market.liquidation_terms_with_pricing_and_credit(
         position,
@@ -3654,12 +3690,8 @@ fn liquidation_plan(
     Ok(BenchmarkLiquidationPlan {
         phase: BenchmarkLiquidationPhase::Bid,
         debt_asset: request.debt_asset,
-        auction_price_nad,
-        first_floor_unix_timestamp: first_liquidation_floor_timestamp(
-            position.auction_start_time,
-            position.auction_start_price_nad,
-            position.auction_floor_price_nad,
-        )?,
+        auction_price_e18,
+        first_floor_unix_timestamp: first_liquidation_floor_timestamp(position.auction_start_time, auction)?,
         terms,
         repay_credit,
         collateral_consumed: 0,
@@ -3673,6 +3705,7 @@ fn liquidation_plan(
 fn prepare_floor_liquidation_plan(
     market: &mut Market,
     position: &mut BorrowPosition,
+    auction: LiquidationAuctionPrices,
     request: BenchmarkLiquidationPlanRequest,
     transfer_fees: [BenchmarkMintTransferFee; 2],
 ) -> Result<(BenchmarkLiquidationPlan, Option<Box<PreparedSwap>>)> {
@@ -3739,15 +3772,11 @@ fn prepare_floor_liquidation_plan(
     let plan = BenchmarkLiquidationPlan {
         phase: BenchmarkLiquidationPhase::Floor,
         debt_asset: request.debt_asset,
-        auction_price_nad: position.auction_floor_price_nad,
-        first_floor_unix_timestamp: first_liquidation_floor_timestamp(
-            position.auction_start_time,
-            position.auction_start_price_nad,
-            position.auction_floor_price_nad,
-        )?,
+        auction_price_e18: auction.floor_price_e18,
+        first_floor_unix_timestamp: first_liquidation_floor_timestamp(position.auction_start_time, auction)?,
         terms: LiquidationTerms {
             liquidation_incentive_bps: LIQUIDATION_BACKSTOP_CALLER_BPS,
-            junior_fee_bps: 0,
+            liquidation_fee_bps: 0,
             total_penalty_bps: LIQUIDATION_BACKSTOP_CALLER_BPS,
             max_repay_amount: full_repayment,
         },
@@ -3764,11 +3793,12 @@ fn prepare_floor_liquidation_plan(
 fn preview_liquidation_on_state(
     market: &mut Market,
     position: &mut BorrowPosition,
+    auction: LiquidationAuctionPrices,
     request: BenchmarkLiquidationPreviewRequest,
     transfer_fees: [BenchmarkMintTransferFee; 2],
 ) -> Result<BenchmarkLiquidationPreview> {
     if request.plan.phase == BenchmarkLiquidationPhase::Floor {
-        let (plan, mut prepared) = prepare_floor_liquidation_plan(market, position, request.plan, transfer_fees)?;
+        let (plan, mut prepared) = prepare_floor_liquidation_plan(market, position, auction, request.plan, transfer_fees)?;
         let (finalized, internal) = market.settle_backstop_swap(
             prepared.as_deref_mut(),
             crate::transitions::amm::LendingSwapSettlement {
@@ -3798,7 +3828,7 @@ fn preview_liquidation_on_state(
             owner_residual: internal.owner_residual,
         });
     }
-    let plan = liquidation_plan(market, position, request.plan, transfer_fees)?;
+    let plan = liquidation_plan(market, position, auction, request.plan, transfer_fees)?;
     let fee_schedule = transfer_fees[transfer_fee_index(plan.debt_asset.opposite())];
     let native = market.settle_auction_liquidation_with_fees(
         position,
@@ -3806,10 +3836,11 @@ fn preview_liquidation_on_state(
         plan.repay_credit,
         plan.terms,
         LiquidationPricing::ReferencePrice {
-            debt_per_collateral_price_nad: plan.auction_price_nad,
+            debt_per_collateral_price_e18: plan.auction_price_e18,
         },
         fee_schedule.exit(),
         fee_schedule.liquidation_eligibility(),
+        request.plan.protocol_auction_split,
     )?;
     Ok(BenchmarkLiquidationPreview {
         plan,
@@ -4106,15 +4137,20 @@ fn empty_leverage_position() -> LeveragePosition {
         referral_interest_share_bps: 0,
         debt_asset: 0,
         collateral_amount: 0,
+        parked_payout: 0,
         margin_terms: crate::state::LeverageMarginTerms::default(),
         margin_amount: 0,
         open_notional: 0,
+        margin_remainder_q64: 0,
+        notional_remainder_q64: 0,
         debt_principal: 0,
         debt_shares: 0,
         multiplier_bps: 0,
         opened_at: 0,
         opened_slot: 0,
         open_curve_revision: 0,
+        grant_generation: 0,
+        referral_debt_basis: Default::default(),
         bump: 0,
     }
 }
@@ -4328,14 +4364,16 @@ fn leverage_metrics(
         market.side(collateral_asset).asset_decimals,
     )?;
     let spot_value_nad = match collateral_asset {
-        MarketAsset::Base => collateral_nad
-            .checked_mul(closeout_quote.start_price_nad as u128)
-            .and_then(|value| value.checked_div(NAD as u128))
-            .ok_or(ErrorCode::MarketMathOverflow)?,
-        MarketAsset::Quote => collateral_nad
-            .checked_mul(NAD as u128)
-            .and_then(|value| value.checked_div(closeout_quote.start_price_nad as u128))
-            .ok_or(ErrorCode::MarketMathOverflow)?,
+        MarketAsset::Base => crate::math::Price::value_at(
+            collateral_nad,
+            closeout_quote.start_price_e18,
+            crate::math::Rounding::Down,
+        )?,
+        MarketAsset::Quote => crate::math::Price::amount_for(
+            collateral_nad,
+            closeout_quote.start_price_e18,
+            crate::math::Rounding::Down,
+        )?,
     };
     let spot_value = market.denormalize_amount_floor(spot_value_nad, market.side(debt_asset).asset_decimals)?;
     let unwind_impact_bps = if closeout_value >= spot_value || spot_value == 0 {
@@ -4477,7 +4515,7 @@ fn referral_binding(position: &BorrowPosition, debt_asset: MarketAsset) -> (Pubk
     )
 }
 
-/// Clear previously purchased coupons before counting a repayment as fresh LP income.
+/// Book the same position-earned commission and protocol cash as the instruction.
 fn accrue_benchmark_referral_interest(
     binding: (Pubkey, u16),
     referral: Option<&mut BenchmarkReferralOwnedState>,
@@ -4485,25 +4523,22 @@ fn accrue_benchmark_referral_interest(
     asset_mint: Pubkey,
     interest_paid: u64,
     protocol_credit: u64,
-) -> Result<u64> {
-    let interest_share_bps = if binding.0 == Pubkey::default() {
+    earned_protocol_q64: u128,
+) -> Result<ReferralInterestQuote> {
+    if binding.0 == Pubkey::default() {
         require_eq!(binding.1, 0, ErrorCode::BrokenInvariant);
         require!(referral.is_none(), ErrorCode::InvalidReferralPartner);
-        None
-    } else {
-        let referral = referral.as_ref().ok_or(ErrorCode::InvalidReferralPartner)?;
-        validate_referral_owned_state(referral, market_key, asset_mint)?;
-        require_keys_eq!(referral.partner_key, binding.0, ErrorCode::InvalidReferralPartner);
-        Some(binding.1)
-    };
-    let quote = ReferralInterestQuote::with_protocol_revenue(interest_paid, protocol_credit, interest_share_bps)?;
-    if quote.referral_amount > 0 {
-        referral
-            .ok_or(ErrorCode::InvalidReferralAccrual)?
-            .accrual
-            .accrue(quote.referral_amount)?;
+        return ReferralInterestQuote::with_protocol_revenue(interest_paid, protocol_credit, None);
     }
-    Ok(quote.referral_amount)
+    let referral = referral.ok_or(ErrorCode::InvalidReferralPartner)?;
+    validate_referral_owned_state(referral, market_key, asset_mint)?;
+    require_keys_eq!(referral.partner_key, binding.0, ErrorCode::InvalidReferralPartner);
+    let quote = ReferralInterestQuote::with_protocol_revenue_and_carry(
+        interest_paid, protocol_credit, binding.1, earned_protocol_q64,
+        &mut referral.accrual.pending_commission,
+    )?;
+    referral.accrual.accrue(quote.referral_amount)?;
+    Ok(quote)
 }
 
 fn revenue_side_checkpoint(side: &MarketSide) -> BenchmarkRevenueSideCheckpoint {
@@ -4676,7 +4711,7 @@ fn hlp_checkpoint(vault: &crate::state::HlpVault) -> BenchmarkHlpCheckpoint {
         quote_hlp_live_reserve: vault.quote_hlp_live_reserve,
         residual_exposure: vault.residual_exposure,
         last_nav_nad: vault.last_nav_nad,
-        cached_settlement_price_nad: vault.cached_settlement_price_nad,
+        cached_settlement_price_e18: vault.cached_settlement_price_e18,
     }
 }
 
@@ -4703,7 +4738,11 @@ fn market_checkpoint(
     })
 }
 
-fn borrow_position_checkpoint(position: &BorrowPosition, debt: &Debt) -> Result<BenchmarkBorrowPositionCheckpoint> {
+fn borrow_position_checkpoint(
+    position: &BorrowPosition,
+    auction: LiquidationAuctionPrices,
+    debt: &Debt,
+) -> Result<BenchmarkBorrowPositionCheckpoint> {
     Ok(BenchmarkBorrowPositionCheckpoint {
         owner: position.owner,
         market: position.market,
@@ -4724,8 +4763,8 @@ fn borrow_position_checkpoint(position: &BorrowPosition, debt: &Debt) -> Result<
         quote_referral_interest_share_bps: position.quote_referral_interest_share_bps,
         auction_debt_asset: position.auction_debt_asset,
         auction_start_time: position.auction_start_time,
-        auction_start_price_nad: position.auction_start_price_nad,
-        auction_floor_price_nad: position.auction_floor_price_nad,
+        auction_start_price_e18: auction.start_price_e18,
+        auction_floor_price_e18: auction.floor_price_e18,
         bump: position.bump,
     })
 }
@@ -4853,7 +4892,7 @@ impl ExistingPositionCapacityContext<'_> {
                 target_contribution,
             )?,
             self.collateral_fee.haircut_bps(),
-        );
+        )?;
         let projected_total_debt_nad = self
             .market
             .normalize_amount(projected_total_debt, self.market.side(self.debt_asset).asset_decimals)?;
@@ -4864,6 +4903,7 @@ impl ExistingPositionCapacityContext<'_> {
             projected_total_debt_nad,
             projected_aggregate,
             self.risk,
+            None,
         )?;
         Ok(ExistingPositionCapacityProjection {
             projected_position_debt,
@@ -4920,16 +4960,6 @@ fn existing_borrow_capacity_preview(
         0
     };
 
-    let current_health = market.market_health_from_risk_with_fees(&risk, market_fees)?;
-    let current_global_health_floor_satisfied = market.assert_market_health_snapshot(&current_health).is_ok();
-    let global_health_floor_max_additional = if current_global_health_floor_satisfied {
-        maximum_monotone_capacity(search_upper, |amount| {
-            Ok(context.project(amount)?.terms.projected_market_health_bps
-                >= market.config.borrow_market_health_floor_bps as u64)
-        })?
-    } else {
-        0
-    };
     let cash_max_additional = market.side(debt_asset).reserves.cash_reserve;
     let daily_limit = market.daily_limit_for_side(debt_asset, market.config.max_daily_borrow_bps)?;
     let daily_bucket_max_additional = market
@@ -4943,7 +4973,6 @@ fn existing_borrow_capacity_preview(
         None
     };
     let mut actionable_max_additional = underwriting_max_additional
-        .min(global_health_floor_max_additional)
         .min(cash_max_additional)
         .min(daily_bucket_max_additional);
     if let Some(reduce_only_bound) = reduce_only_max_additional {
@@ -4954,10 +4983,6 @@ fn existing_borrow_capacity_preview(
         (
             underwriting_max_additional,
             BenchmarkBorrowCapacityConstraint::Underwriting,
-        ),
-        (
-            global_health_floor_max_additional,
-            BenchmarkBorrowCapacityConstraint::GlobalHealthFloor,
         ),
         (cash_max_additional, BenchmarkBorrowCapacityConstraint::Cash),
         (
@@ -4983,13 +5008,11 @@ fn existing_borrow_capacity_preview(
         gross_admissible_max_debt,
         actionable_max_debt: context.project(actionable_max_additional)?.projected_position_debt,
         underwriting_max_additional,
-        global_health_floor_max_additional,
         cash_max_additional,
         daily_bucket_max_additional,
         reduce_only_max_additional,
         actionable_max_additional,
         current_underwriting_satisfied,
-        current_global_health_floor_satisfied,
         market_reduce_only,
         global_reduce_only,
         limiting_constraints,
@@ -5017,7 +5040,7 @@ struct NewPositionCapacityContext<'a> {
     collateral_fee: LeverageCollateralFee,
     risk: &'a Risk,
     existing_total_debt_nad: u128,
-    current_aggregate_contribution: u64,
+    current_aggregate_contribution: crate::state::HealthContribution,
 }
 
 impl NewPositionCapacityContext<'_> {
@@ -5038,10 +5061,9 @@ impl NewPositionCapacityContext<'_> {
         )?;
         let projected_aggregate = fee_discounted_contribution(
             self.current_aggregate_contribution
-                .checked_add(contribution)
-                .ok_or(ErrorCode::MarketMathOverflow)?,
+                .replacing(crate::state::HealthContribution::default(), contribution)?,
             self.collateral_fee.haircut_bps(),
-        );
+        )?;
         let terms = self.market.dynamic_borrow_terms(
             self.debt_asset,
             self.collateral_fee.unwind_credit(self.collateral_amount)?,
@@ -5049,8 +5071,9 @@ impl NewPositionCapacityContext<'_> {
             projected_total_debt_nad,
             projected_aggregate,
             self.risk,
+            None,
         )?;
-        Ok((terms, contribution))
+        Ok((terms, contribution.collateral))
     }
 }
 

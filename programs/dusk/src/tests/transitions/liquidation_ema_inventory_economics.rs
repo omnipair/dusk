@@ -1,5 +1,5 @@
 // Audit-only counterfactual: no production implementation or policy selection.
-use crate::transitions::liquidity::{current_hlp_signed_navs_with_prices, hlp_curve_prices_from_base_price_nad};
+use crate::transitions::liquidity::{current_hlp_signed_navs_with_prices, hlp_curve_prices_from_base_price_e18};
 
 fn cmp_trade(m: &Market, a: MarketAsset, gross: u64, f: LeverageCollateralFee) -> Result<(Market, u64)> {
     let mut t = m.clone();
@@ -16,8 +16,8 @@ fn cmp_trade(m: &Market, a: MarketAsset, gross: u64, f: LeverageCollateralFee) -
     t.assert_market_invariants()?;
     Ok((t, out))
 }
-fn cmp_value(n: u64, a: MarketAsset, debt: MarketAsset, mark: u64) -> f64 {
-    n as f64 / 1000.0 * if a == debt { 1.0 } else { mark as f64 / NAD as f64 }
+fn cmp_value(n: u64, a: MarketAsset, debt: MarketAsset, mark: u128) -> f64 {
+    n as f64 / 1000.0 * if a == debt { 1.0 } else { mark as f64 / PRICE_SCALE as f64 }
 }
 fn cmp_hlp_fees(v: &HlpVault, asset: MarketAsset) -> f64 {
     let (swap, interest, unalloc) = match asset {
@@ -36,25 +36,25 @@ fn cmp_hlp_fees(v: &HlpVault, asset: MarketAsset) -> f64 {
 }
 // Mark principal with one common external price, not the manipulated spot.
 // Fees are added once, assigned by the native hLP yield indexes.
-fn cmp_nav(m: &Market, debt: MarketAsset, mark: u64) -> Result<[f64; 6]> {
+fn cmp_nav(m: &Market, debt: MarketAsset, mark: u128) -> Result<[f64; 6]> {
     let mut t = m.clone();
     t.checkpoint_hlp_yield_from_srlp(MarketAsset::Base)?;
     t.checkpoint_hlp_yield_from_srlp(MarketAsset::Quote)?;
     let p = if debt == MarketAsset::Quote {
-        u128::from(mark)
+        mark
     } else {
-        u128::from(NAD).pow(2) / u128::from(mark)
+        Price::invert(mark, Rounding::Down)?
     };
-    let (base, quote) = current_hlp_signed_navs_with_prices(&t, hlp_curve_prices_from_base_price_nad(p)?)?;
+    let (base, quote) = current_hlp_signed_navs_with_prices(&t, hlp_curve_prices_from_base_price_e18(p)?)?;
     let bv = if debt == MarketAsset::Base {
         1.0
     } else {
-        mark as f64 / NAD as f64
+        mark as f64 / PRICE_SCALE as f64
     };
     let qv = if debt == MarketAsset::Quote {
         1.0
     } else {
-        mark as f64 / NAD as f64
+        mark as f64 / PRICE_SCALE as f64
     };
     let hbf = cmp_hlp_fees(&t.base_hlp_vault, MarketAsset::Base) * bv
         + cmp_hlp_fees(&t.base_hlp_vault, MarketAsset::Quote) * qv;
@@ -109,9 +109,9 @@ struct CmpVenue {
     debt: u128,
 }
 impl CmpVenue {
-    fn new(mark: u64) -> Self {
+    fn new(mark: u128) -> Self {
         Self {
-            coll: 100_000_000u128 * u128::from(NAD) / u128::from(mark),
+            coll: Price::amount_for(100_000_000, mark, Rounding::Down).unwrap(),
             debt: 100_000_000,
         }
     }
@@ -179,16 +179,16 @@ fn cmp_v1_inventory(
     require_eq!(a.principal, a.debt, ErrorCode::InvalidArgument); // experiment has no accrued interest
     let collateral = debt.opposite();
     let ema = if collateral == MarketAsset::Base {
-        m.risk.base_price_ema_nad
+        m.risk.base_price_ema_e18
     } else {
-        m.risk.quote_price_ema_nad
+        m.risk.quote_price_ema_e18
     };
     let x = u128::from(m.curve_reserve(collateral)?);
     let y = u128::from(m.curve_reserve(debt)?);
     // V1's constant-product same-k virtual reserves; this does not pretend
     // V1 used Dusk's concentration-aware curve.
-    let xe = (x * y * u128::from(NAD) / u128::from(ema)).isqrt();
-    let ye = (x * y * u128::from(ema) / u128::from(NAD)).isqrt();
+    let xe = Price::amount_for(x * y, ema, Rounding::Down)?.isqrt();
+    let ye = Price::value_at(x * y, ema, Rounding::Down)?.isqrt();
     require!(u128::from(a.debt) < ye, ErrorCode::InsufficientLiquidity);
     let base = (u128::from(a.debt) * xe).div_ceil(ye - u128::from(a.debt)) as u64;
     let seized = if full {
@@ -212,14 +212,14 @@ fn cmp_v1_inventory(
         principal_removed: a.principal,
         debt_reduced: a.debt,
         repayment: a.debt,
-
+        junior_loss_cap: None,
     };
     // Hypothetical inventory exchange: cancel receivable, receive collateral.
     // Native ledger kernel ensures no fictional debt-token cash is introduced.
-    let inventory = t.ordinary_inventory_point_nad()?;
+    let pricing = t.pricing_point_before_loss()?;
     t.apply_leverage_lifecycle_transition(policy, collateral, credit, a.debt, a.debt)?;
-    t.apply_liquidation_position(&mut Mut::Leverage(&mut q), debt, a, seized, full)?;
-    t.finalize_amm_socialized_loss_and_observe_risk(2, inventory)?;
+    t.apply_liquidation_position(&mut Mut::Leverage(&mut q), debt, a, seized, full, a.principal)?;
+    t.finalize_amm_socialized_loss_and_observe_risk(2, pricing)?;
     t.assert_market_invariants()?;
     let after = t.flash_liquidation_health(&Ref::Leverage(&q), debt, f)?;
     let improves = full || health.improves(after)?;
@@ -237,7 +237,7 @@ fn audit_ema_inventory_economic_comparison() {
             for debt in [MarketAsset::Base, MarketAsset::Quote] {
                 for size in [1000u64, 15000] {
                     for eq in [600u64, 400] {
-                        for mark in [NAD, NAD * 80 / 100] {
+                        for mark in [PRICE_SCALE, PRICE_SCALE * 80 / 100] {
                             for tbps in [0u16, 50] {
                                 for withdrawal in [0u64, 2500] {
                                     let case = Case {
@@ -417,7 +417,7 @@ fn cmp_current_candidate(
     now: i64,
     slot: u64,
     external: bool,
-    mark: u64,
+    mark: u128,
     t: &mut AuditTotals,
     sizes: &[u64],
     try_flash: bool,
@@ -442,8 +442,6 @@ fn cmp_current_candidate(
                     f,
                     f,
                     f,
-                    now,
-                    slot,
                 ) {
                     Ok(q) => q,
                     Err(_) => continue,
@@ -455,13 +453,13 @@ fn cmp_current_candidate(
                 let mut next = p.clone();
                 let allocation =
                     trial.liquidation_debt_allocation(&Ref::Leverage(&next), side, q.debt_shares_to_burn)?;
-                let budget = q.repayment + q.fee.total + q.owner_surplus;
+                let budget = q.repayment + q.fee + q.owner_surplus;
                 let repaid = if full {
                     budget.min(allocation.debt)
                 } else {
                     allocation.debt
                 };
-                let fee = LiquidationFeeAllocation::quote(repaid, (budget - repaid).min(q.fee.total));
+                let fee = liquidation_fee(repaid, (budget - repaid).min(q.fee));
                 let loss = LiquidationLossAllocation::quote(allocation.principal.min(allocation.debt), allocation.debt, repaid)?;
                 let profit;
                 let mut eligibility = HlpYieldEligibility {
@@ -487,11 +485,9 @@ fn cmp_current_candidate(
                         Err(_) => continue,
                     };
                     eligibility = swap.interest_eligibility;
-                    let owner = budget - repaid - fee.total;
-                    let obligation = repaid
-                        + f.effective_gross_for_credit(fee.junior)?
-                        + f.effective_gross_for_credit(fee.protocol)?
-                        + f.effective_gross_for_credit(owner)?;
+                    let owner = budget - repaid - fee;
+                    let obligation =
+                        repaid + f.effective_gross_for_credit(fee)? + f.effective_gross_for_credit(owner)?;
                     if swap.quote.amount_out < obligation {
                         continue;
                     }
@@ -507,7 +503,7 @@ fn cmp_current_candidate(
                         principal_removed: allocation.principal,
                         debt_reduced: allocation.debt,
                         repayment: repaid,
-
+                        junior_loss_cap: None,
                     };
                     if swap.bind_liquidation(&trial, policy).is_err() {
                         continue;
@@ -528,6 +524,7 @@ fn cmp_current_candidate(
                         allocation,
                         q.collateral_debit,
                         full,
+                        allocation.principal,
                     )?;
                     trial.reconcile_liquidation_position(&mut Mut::Leverage(&mut next), side, allocation.remaining_debt)?;
                 }
@@ -539,7 +536,7 @@ fn cmp_current_candidate(
                 t.writeoff += loss.principal_written_off;
                 t.canceled += loss.interest_canceled;
                 t.rewards += profit;
-                t.fees += fee.total;
+                t.fees += fee;
                 *m = trial;
                 *p = next;
                 return Ok(true);
@@ -599,7 +596,7 @@ fn cmp_current_candidate(
             t.writeoff += q.loss.principal_written_off;
             t.canceled += q.loss.interest_canceled;
             t.rewards += q.reward_credit;
-            t.fees += q.fee.total;
+            t.fees += q.fee;
             *m = trial;
             *p = next;
             return Ok(true);
@@ -611,16 +608,13 @@ fn cmp_current_candidate(
 fn cmp_publish_fee(
     m: &mut Market,
     side: MarketAsset,
-    fee: LiquidationFeeAllocation,
-    _slot: u64,
+    fee: u64,
+    slot: u64,
     e: HlpYieldEligibility,
 ) -> Result<()> {
-    if fee.junior > 0 && m.side(side).fees.junior.initialized {
-        m.record_junior_liquidation_credit(side, fee.junior)?;
-    }
-    m.side_mut(side).record_liquidation_protocol_credit(fee.protocol, ProtocolAuctionSplit::default())?;
-    m.checkpoint_hlp_yield_from_srlp_shares(MarketAsset::Base, e.base_hlp_srlp_shares)?;
-    m.checkpoint_hlp_yield_from_srlp_shares(MarketAsset::Quote, e.quote_hlp_srlp_shares)?;
+    m.record_liquidation_fee(side, fee, ProtocolAuctionSplit::default())?;
+    m.checkpoint_hlp_yield_from_srlp_shares(MarketAsset::Base, e.base_hlp_srlp_shares, slot)?;
+    m.checkpoint_hlp_yield_from_srlp_shares(MarketAsset::Quote, e.quote_hlp_srlp_shares, slot)?;
     Ok(())
 }
 

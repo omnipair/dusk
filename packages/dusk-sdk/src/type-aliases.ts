@@ -11,6 +11,8 @@ type TypeNamed<N extends Dusk["types"][number]["name"]> = Extract<
 type DuskAccountTypes = [
   TypeNamed<"operatorRevenueAccount">,
   TypeNamed<"interestLedger">,
+  TypeNamed<"referralCommissionCarry">,
+  TypeNamed<"referralDebtBasis">,
   TypeNamed<"operatorProposal">,
   TypeNamed<"operatorState">,
   TypeNamed<"concentrationRamp">,
@@ -25,7 +27,6 @@ type DuskAccountTypes = [
   TypeNamed<"liquidationSession">,
   TypeNamed<"liquidationHealth">,
   TypeNamed<"liquidationRates">,
-  TypeNamed<"liquidationFeeAllocation">,
   TypeNamed<"flashLiquidationQuote">,
   TypeNamed<"ammConfig">,
   TypeNamed<"ammState">,
@@ -38,6 +39,7 @@ type DuskAccountTypes = [
   TypeNamed<"feeProfile">,
   TypeNamed<"fees">,
   TypeNamed<"futarchyAuthority">,
+  TypeNamed<"guardians">,
   TypeNamed<"hlpCohort">,
   TypeNamed<"hlpVault">,
   TypeNamed<"riskRateConfig">,
@@ -56,6 +58,9 @@ type DuskAccountTypes = [
   TypeNamed<"marketConfig">,
   TypeNamed<"marketParameterUpdate">,
   TypeNamed<"marketSide">,
+  TypeNamed<"outflowMeter">,
+  TypeNamed<"outflowSide">,
+  TypeNamed<"outflowState">,
   TypeNamed<"proposalMetadataV1">,
   TypeNamed<"protocolAuctionConfig">,
   TypeNamed<"protocolAuctionState">,
@@ -65,7 +70,6 @@ type DuskAccountTypes = [
   TypeNamed<"referralPartner">,
   TypeNamed<"reserveShares">,
   TypeNamed<"reserves">,
-  TypeNamed<"revenueDistribution">,
   TypeNamed<"revenueRecipients">,
   TypeNamed<"revenueShare">,
   TypeNamed<"risk">,
@@ -78,6 +82,8 @@ type DuskEventTypes = [
   TypeNamed<"managerChanged">,
   TypeNamed<"operatorChangeAnnounced">,
   TypeNamed<"operatorChangeResolved">,
+  TypeNamed<"concentrationRampScheduled">,
+  TypeNamed<"concentratedCurveParameters">,
   TypeNamed<"juniorCohortInitialized">,
   TypeNamed<"juniorSeedCompounded">,
   TypeNamed<"juniorSeedFunded">,
@@ -86,7 +92,6 @@ type DuskEventTypes = [
   TypeNamed<"oraclePolicy">,
   TypeNamed<"liquidationHealth">,
   TypeNamed<"liquidationRates">,
-  TypeNamed<"liquidationFeeAllocation">,
   TypeNamed<"liquidationLossAllocation">,
   TypeNamed<"flashLiquidationQuote">,
   TypeNamed<"liquidationPositionState">,
@@ -102,6 +107,7 @@ type DuskEventTypes = [
   TypeNamed<"borrowInterestPaid">,
   TypeNamed<"borrowPositionLiquidated">,
   TypeNamed<"debtFreePositionClosed">,
+  TypeNamed<"repaidLeveragePartlyWithdrawn">,
   TypeNamed<"debtSource">,
   TypeNamed<"feeProfile">,
   TypeNamed<"harvestAuthorityUpdated">,
@@ -112,6 +118,8 @@ type DuskEventTypes = [
   TypeNamed<"hlpRetiredReceiptBurned">,
   TypeNamed<"hlpTerminalLiquidated">,
   TypeNamed<"orphanedHlpClosed">,
+  TypeNamed<"outflowCapUpdated">,
+  TypeNamed<"parkedPayoutWithdrawn">,
   TypeNamed<"riskRateConfig">,
   TypeNamed<"riskRateUpdate">,
   TypeNamed<"leverageDelegationUpdated">,
@@ -122,7 +130,6 @@ type DuskEventTypes = [
   TypeNamed<"leveragePositionUpdated">,
   TypeNamed<"leverageSwapReceipt">,
   TypeNamed<"liquidationAuctionCancelled">,
-  TypeNamed<"liquidationAuctionStarted">,
   TypeNamed<"liquidityAdded">,
   TypeNamed<"liquidityRemoved">,
   TypeNamed<"lpTransferred">,
@@ -178,7 +185,6 @@ type DuskFlashAmmIdl = {
   types: [
   TypeNamed<"flashAmmLiquidationQuote">,
     TypeNamed<"flashLiquidationQuote">,
-    TypeNamed<"liquidationFeeAllocation">,
     TypeNamed<"liquidationHealth">,
     TypeNamed<"liquidationRates">,
   ];
@@ -211,7 +217,6 @@ export type HlpRebalanced = IdlTypes<DuskEventIdl>["hlpRebalanced"];
 export type HlpRetiredReceiptBurned = IdlTypes<DuskEventIdl>["hlpRetiredReceiptBurned"];
 export type OrphanedHlpClosed = IdlTypes<DuskEventIdl>["orphanedHlpClosed"];
 export type LiquidationAuctionCancelled = IdlTypes<DuskEventIdl>["liquidationAuctionCancelled"];
-export type LiquidationAuctionStarted = IdlTypes<DuskEventIdl>["liquidationAuctionStarted"];
 export type LiquidityAdded = IdlTypes<DuskEventIdl>["liquidityAdded"];
 export type LiquidityRemoved = IdlTypes<DuskEventIdl>["liquidityRemoved"];
 export type LpTransferred = IdlTypes<DuskEventIdl>["lpTransferred"];

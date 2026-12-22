@@ -221,6 +221,24 @@ pub struct TrancheCapital {
     /// Escrow remains junior until a successful conversion or cancellation.
     pub queued_receipts: u64,
     pub generation: u64,
+    /// Value, in the shared market numeraire, by which earlier rounded-up
+    /// loss burns exceeded the losses they covered. It offsets later losses
+    /// so partitioning one loss into many events cannot over-burn junior.
+    pub overburned_loss_value: u128,
+    /// Fraction of one reserve share (Q64) that compounded swap fees owe
+    /// junior beyond `junior_reserve_shares`. Compounding floors junior's
+    /// whole shares and settles the carry once it crosses a share, so how a
+    /// fee stream is split across swaps cannot move senior principal.
+    pub junior_compound_carry_q64: u64,
+    /// Slots, summed over closed intervals, during which a pending hLP loss
+    /// restricted queued junior exits. Junior exit conversion is
+    /// blocked then, and a ticket's exercise window does not run.
+    pub restricted_slots: u64,
+    /// One plus the slot at which the current restriction began; zero when
+    /// no restriction is active.
+    pub restricted_since: u64,
+    /// Unfunded portion of the opening 1,000 receipts, used to normalize the archive threshold.
+    pub opening_receipt_padding: u16,
 }
 
 /// Carry sub-basis-point atoms across credits so splitting a payment into many
@@ -245,7 +263,7 @@ pub struct TrancheIncome {
     pub swap_remainder: u64,
     pub interest_remainder: u64,
     pub seed_swap_amount: u64,
-    pub seed_interest_amount: u64,
+    pub seed_interest_amount: u128,
     pub seed_swap_checkpoint: u128,
     pub seed_interest_checkpoint: u128,
     pub seed_swap_remainder: u64,
@@ -262,6 +280,9 @@ pub struct TrancheIncome {
 /// `C + D + I + Δ = curve_reserve + Q + Pu`.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
 pub struct InterestLedger {
+    /// Cumulative protocol interest per concurrently outstanding debt share.
+    pub protocol_borrow_index_q64: u128,
+    pub protocol_index_fraction_q64: u64,
     /// Public fixed and isolated interest outstanding (debt minus principal,
     /// clamped as in `public_unpaid_interest`) as last recognized.
     pub public_recognized: u128,
@@ -296,8 +317,8 @@ impl Default for AmmConfig {
             peak_amplification_nad: NAD,
             core_half_width_bps: 0,
             fade_width_bps: 0,
-            center_ema_half_life_ms: MIN_HALF_LIFE_MS,
-            volatility_half_life_ms: MIN_HALF_LIFE_MS,
+            center_ema_half_life_ms: DEFAULT_EMA_HALF_LIFE_MS,
+            volatility_half_life_ms: DEFAULT_EMA_HALF_LIFE_MS,
             adjustment_step_nad: NAD / 1_000,
             volatility_shock_cap_nad: 0,
             volatility_cap_nad: 0,
@@ -325,7 +346,7 @@ impl Default for AmmConfig {
 pub struct DeferredControllerTarget {
     /// 0 = none, 2 = center move.
     pub kind: u8,
-    pub center_price_nad: u64,
+    pub center_price_e18: u128,
     pub required_nad: u128,
     pub evaluated_base_reserve_nad: u128,
     pub evaluated_quote_reserve_nad: u128,
@@ -342,10 +363,14 @@ pub struct ConcentratedCurveCache {
     pub fade_width_bps: u16,
     pub tail_liquidity: u128,
     pub concentrated_liquidity: u128,
-    pub core_lower_sqrt_price_nad: u128,
-    pub core_upper_sqrt_price_nad: u128,
-    pub outer_lower_sqrt_price_nad: u128,
-    pub outer_upper_sqrt_price_nad: u128,
+    /// Band bounds on the curve's square-root price coordinate,
+    /// `sqrt(price) * 1e18` floored, the price in quote per base at the
+    /// market amount scale: the core's lower and upper bound, then the
+    /// shoulder's.
+    pub core_lower_sqrt_price_e18: u128,
+    pub core_upper_sqrt_price_e18: u128,
+    pub outer_lower_sqrt_price_e18: u128,
+    pub outer_upper_sqrt_price_e18: u128,
 }
 
 /// Embedded mutable state for the concentrated curve, internal signals, and
@@ -362,14 +387,23 @@ pub struct AmmState {
     /// these non-redeemable offsets keep them outside trading principal.
     pub hlp_funding_base_pricing_offset_nad: i128,
     pub hlp_funding_quote_pricing_offset_nad: i128,
-    pub center_price_nad: u64,
-    pub price_ema_nad: u64,
-    pub last_trade_price_nad: u64,
+    pub center_price_e18: u128,
+    pub price_ema_e18: u128,
+    /// Signed remainder of `price_ema_e18`, which is the nearest whole unit,
+    /// in billionths of a unit within [-NAD/2, NAD/2): the EMA is
+    /// `price_ema_e18 + price_ema_remainder_nad / NAD`.
+    pub price_ema_remainder_nad: i32,
+    /// Price printed by the last executed trade: the input to the AMM price EMA.
+    /// It is historical by design; controller commits, ramp steps, loss rebases
+    /// and bucket releases change the curve without a trade and leave it as is.
+    /// Readers that need the current executable mark use the curve spot
+    /// (`PreviewSide::spot_price_e18`), not this field.
+    pub last_trade_price_e18: u128,
     pub last_observation_slot: u64,
     pub last_adjustment_slot: u64,
     /// Immutable launch price reference bound by the first fully-backed
     /// liquidity seed. Zero is allowed only before that seed.
-    pub launch_reference_price_nad: u64,
+    pub launch_reference_price_e18: u128,
     /// Fee-schedule progress already completed by a bootstrap adapter before
     /// the market graduates into GAMM.
     pub launch_fee_progress_offset: u16,
@@ -380,6 +414,8 @@ pub struct AmmState {
     /// Fresh protected-profit target that arms retained surcharge routing.
     /// This is a principal-budget target, never a cap on trader fees.
     pub retention_required_nad: u128,
+    /// A retained-reserve movement awaits an integrated curve rebuild.
+    pub bucket_price_anchor: bool,
     /// Hysteresis threshold below which retention remains armed.
     pub retention_stop_nad: u128,
     /// Maximum protected principal one controller target may request/spend.
@@ -413,17 +449,19 @@ pub struct AmmState {
 impl Default for AmmState {
     fn default() -> Self {
         Self {
+            bucket_price_anchor: false,
             initialized: false,
             concentration_ramp: Default::default(),
             concentrated_curve_cache: ConcentratedCurveCache::default(),
             hlp_funding_base_pricing_offset_nad: 0,
             hlp_funding_quote_pricing_offset_nad: 0,
-            center_price_nad: 0,
-            price_ema_nad: 0,
-            last_trade_price_nad: 0,
+            center_price_e18: 0,
+            price_ema_e18: 0,
+            price_ema_remainder_nad: 0,
+            last_trade_price_e18: 0,
             last_observation_slot: 0,
             last_adjustment_slot: 0,
-            launch_reference_price_nad: 0,
+            launch_reference_price_e18: 0,
             launch_fee_progress_offset: 0,
             volatility_accumulator_nad: 0,
             curve_depth_per_share_nad: 0,
@@ -491,7 +529,6 @@ pub struct MarketConfig {
     pub curve_depth_ema_half_life_ms: u64,
     pub max_daily_borrow_bps: u16,
     pub global_health_contribution_cap_bps: u16,
-    pub borrow_market_health_floor_bps: u16,
     pub amm: AmmConfig,
     pub irm: IrmConfig,
     pub start_time: i64,
@@ -514,6 +551,9 @@ pub struct Debt {
     pub quote_borrow_apr_fraction_e18: u64,
     pub global_health_base_contribution_for_quote_debt: u64,
     pub global_health_quote_contribution_for_base_debt: u64,
+    /// Sum of the positions' contribution values, in debt nad.
+    pub global_health_base_value_for_quote_debt_nad: u128,
+    pub global_health_quote_value_for_base_debt_nad: u128,
     pub base_last_accrual_slot: u64,
     pub quote_last_accrual_slot: u64,
     // Debt tracking (r_debt)
@@ -537,6 +577,15 @@ pub struct Debt {
     /// owners and namespaces; custody donations cannot create exposure credit.
     pub leverage_base_collateral: u64,
     pub leverage_quote_collateral: u64,
+    /// Each side's outstanding principal (fixed plus isolated) at the slot's
+    /// first interest accrual, plus principal borrowed since. Its excess over
+    /// current principal is the principal repaid within the slot, which the
+    /// leverage reference takes off cash, so cash a transaction raises by
+    /// repaying debt cannot raise the reference a position stores.
+    pub slot_base_principal: u64,
+    pub slot_quote_principal: u64,
+    /// Slot the slot principal was recorded at; 0 before the first accrual.
+    pub slot_principal_slot: u64,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]
@@ -561,9 +610,15 @@ pub struct Fees {
     pub unallocated_swap_fee_liability: u64,
     pub swap_protocol_fee_liability: u64,
     pub swap_buyback_fee_liability: u64,
-    /// Booked protocol interest revenue. Its atoms sit in the reserve vault
-    /// outside `cash_reserve`.
+    /// Booked protocol interest and liquidation-fee revenue, both sold through
+    /// the interest auction lanes. Its atoms sit in the reserve vault outside
+    /// `cash_reserve`.
     pub interest_protocol_fee_liability: u64,
+    pub interest_buyback_remainder_bps: u16,
+    pub swap_buyback_remainder_bps: u16,
+    /// Public senior interest first splits between vault-held and ordinary shares, then between vaults.
+    pub hlp_interest_fraction_q64: u64,
+    pub base_hlp_interest_fraction_q64: u64,
     pub interest_buyback_fee_liability: u64,
     pub referral_interest_liability: u64,
     pub fee_swap_auction: ProtocolAuctionState,
@@ -584,6 +639,9 @@ pub struct ProtocolAuctionState {
     pub last_update_slot: u64,
     /// Fractional streamed atoms, with a denominator of nominal slots per day.
     pub stream_remainder: u64,
+    /// Fractional staking-vault share of past payments, in basis points of one
+    /// accepted-token atom, paid with the next settlement.
+    pub staking_remainder_bps: u16,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]
@@ -598,12 +656,16 @@ pub struct HlpVault {
     /// in `r_virtual = r_cash + r_cash_backed_debt + r_hlp_live`.
     pub base_hlp_live_reserve: u64,
     pub quote_hlp_live_reserve: u64,
-    /// Funding debt used by the hLP vault. It accrues interest and counts
-    /// toward utilization, but is not same-side cash-backed reserve debt.
+    /// Indexed hLP funding debt counts toward junior coverage. Only public
+    /// loans and isolated leverage enter cash utilization.
     pub debt_shares: u128,
     /// Raw borrowed token atoms; products and indexed shares stay `u128`.
     pub debt_principal: u64,
+    /// Reconciled Token-2022 receipt supply.
     pub hlp_supply: u64,
+    /// Principal units forfeited by direct burns. These units retain their
+    /// backing until the cohort closes. Only live receipts earn holder yield.
+    pub forfeited_hlp_supply: u64,
     pub residual_exposure: i128,
     pub base_swap_fee_growth_index_q64: u128,
     /// Holder index of interest credited to this vault at accrual.
@@ -630,8 +692,8 @@ pub struct HlpVault {
     pub unallocated_quote_swap_fee_amount: u64,
     pub unallocated_quote_interest_amount: u64,
     pub last_nav_nad: u128,
-    /// Base quoted in quote NAD units for either target asset; zero means unset.
-    pub cached_settlement_price_nad: u128,
+    /// Base price in quote at `PRICE_SCALE`, for either target asset; zero means unset.
+    pub cached_settlement_price_e18: u128,
     /// Smoothed APR of the opposite asset borrowed by this target-asset hLP.
     /// The fixed twelve-hour half-life gives Stop Rate orders stable semantics.
     pub funding_apr_ema_nad: u128,
@@ -642,6 +704,21 @@ pub struct HlpVault {
     /// recovery that unfreezes the vault publishes it to the holders.
     pub held_base_interest: u64,
     pub held_quote_interest: u64,
+    /// Funding gap, in borrowed atoms, opened by an external write-off that
+    /// did not rebuild this vault. It earns no swap recovery bonus; the next
+    /// swap that rebuilds the vault clears it.
+    pub write_off_recovery_exempt: u64,
+    /// Set only by a terminal settlement (native close or full flash). A vault
+    /// a swap merely rounded to zero shares is not settled, so its cohort
+    /// cannot be rotated away while its receipts are outstanding.
+    pub terminal_settled: bool,
+    /// Slot of the vault's last yield checkpoint. Swap fees the vault earns
+    /// in a slot wait in `unallocated_*_swap_fee_amount` until its first
+    /// checkpoint in a later slot.
+    pub fee_slot: u64,
+    /// Lowest receipt supply the vault's checkpoints saw in `fee_slot`. In
+    /// that slot its srLP earns swap fees only for this many receipts.
+    pub fee_slot_supply: u64,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]
@@ -664,9 +741,9 @@ pub struct DailyBorrowBucket {
 /// Internal curve quantities, risk depths, hLP NAV/exposure, and normalized
 /// debt/collateral values use `max(MIN_AMOUNT_DECIMALS, base_side.asset_decimals,
 /// quote_side.asset_decimals)` decimal places, twelve or more, including
-/// quantity fields with the historical `_nad` suffix. Prices, rates, and
-/// per-share ratios always retain nine-decimal NAD scaling. The quantity scale
-/// is immutable per market.
+/// quantity fields with the historical `_nad` suffix. Prices (`*_e18`) are
+/// `u128` at `PRICE_SCALE`; rates and per-share ratios retain nine-decimal
+/// NAD scaling. The quantity scale is immutable per market.
 #[account]
 #[derive(InitSpace, Default)]
 pub struct Market {
@@ -698,7 +775,7 @@ pub struct Market {
     /// daily-borrow-limit, center-controller, and tranche parameter families.
     pub parameter_revisions: [u64; crate::state::PARAMETER_FAMILY_COUNT],
     /// Latest trader-visible marginal price committed by a curve mutation.
-    pub last_marginal_observation_nad: u64,
+    pub last_marginal_observation_e18: u128,
     /// Monotone revision for executable-curve mutations.
     pub curve_revision: u64,
     /// Curve revision represented by the materialized lending-risk snapshot.
@@ -706,6 +783,9 @@ pub struct Market {
     pub last_update_slot: u64,
     pub reduce_only: bool,
     pub bump: u8,
+    /// Outflow circuit breaker (see `state/outflow.rs`). Last, so every
+    /// earlier field keeps its offset.
+    pub outflow: Box<OutflowState>,
 }
 
 // Separate frames keep the largest fixed Borsh value off the caller's stack.
@@ -713,6 +793,17 @@ pub struct Market {
 fn reload_field<T: AnchorDeserialize>(target: &mut T, cursor: &mut &[u8]) -> Result<()> {
     *target = T::deserialize(cursor)?;
     Ok(())
+}
+
+#[inline(never)]
+fn skip_field<T: AnchorDeserialize>(cursor: &mut &[u8]) -> Result<()> {
+    T::deserialize(cursor)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn side_cash_reserve(cursor: &mut &[u8]) -> Result<u64> {
+    Ok(MarketSide::deserialize(cursor)?.reserves.cash_reserve)
 }
 
 impl Market {
@@ -745,13 +836,34 @@ impl Market {
         reload_field(&mut self.protocol_interest_markup_bps, &mut cursor)?;
 
         reload_field(&mut self.parameter_revisions, &mut cursor)?;
-        reload_field(&mut self.last_marginal_observation_nad, &mut cursor)?;
+        reload_field(&mut self.last_marginal_observation_e18, &mut cursor)?;
         reload_field(&mut self.curve_revision, &mut cursor)?;
         reload_field(&mut self.risk_revision, &mut cursor)?;
         reload_field(&mut self.last_update_slot, &mut cursor)?;
         reload_field(&mut self.reduce_only, &mut cursor)?;
         reload_field(&mut self.bump, &mut cursor)?;
+        reload_field(&mut *self.outflow, &mut cursor)?;
         Ok(())
+    }
+
+    /// Both sides' `cash_reserve`, read from account bytes after a CPI
+    /// without decoding the whole market: only the fields that precede them
+    /// (the oracle state, version and srLP mint), then each side, each in its
+    /// own frame. A whole decode holds the market's 2 KB inline part and its
+    /// boxed fields' temporaries at once, which overflowed a 4 KiB SBF frame
+    /// in the leverage delegate; the largest value here is one 1 KB side.
+    /// The caller must bind the account owner/key.
+    #[inline(never)]
+    pub fn cash_reserves_from_account_bytes(data: &[u8]) -> Result<(u64, u64)> {
+        use anchor_lang::Discriminator;
+        require!(data.starts_with(Self::DISCRIMINATOR), ErrorCode::BrokenInvariant);
+        let mut cursor = &data[Self::DISCRIMINATOR.len()..];
+        skip_field::<super::OracleState>(&mut cursor)?;
+        skip_field::<u8>(&mut cursor)?;
+        skip_field::<Pubkey>(&mut cursor)?;
+        let base = side_cash_reserve(&mut cursor)?;
+        let quote = side_cash_reserve(&mut cursor)?;
+        Ok((base, quote))
     }
 
     pub(crate) fn validate_mint_domain(
@@ -856,22 +968,38 @@ macro_rules! generate_market_seeds {
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
 pub struct Risk {
-    pub base_price_ema_nad: u64,
-    pub quote_price_ema_nad: u64,
-    pub directional_base_price_ema_nad: u64,
-    pub directional_quote_price_ema_nad: u64,
-    pub cached_spot_base_price_nad: u64,
-    pub cached_spot_quote_price_nad: u64,
+    pub base_price_ema_e18: u128,
+    pub quote_price_ema_e18: u128,
+    pub directional_base_price_ema_e18: u128,
+    pub directional_quote_price_ema_e18: u128,
+    /// Signed remainders of the four price EMAs above, each the nearest whole
+    /// unit, in billionths of a unit within [-NAD/2, NAD/2).
+    pub base_price_ema_remainder_nad: i32,
+    pub quote_price_ema_remainder_nad: i32,
+    pub directional_base_price_ema_remainder_nad: i32,
+    pub directional_quote_price_ema_remainder_nad: i32,
+    pub cached_spot_base_price_e18: u128,
+    pub cached_spot_quote_price_e18: u128,
     /// Last observed total active curve depth in market amount units (see Market).
     pub observed_curve_depth_nad: u128,
     /// EMA of total active curve depth in market amount units (see Market).
     pub curve_depth_ema_nad: u128,
+    /// One-way depth for admitting new debt: it falls at once to the lowest
+    /// observed depth and recovers with the longer of the depth EMA's half-life
+    /// and six hours, so depth added and removed around a borrow cannot
+    /// underwrite it. Zero before the first observation.
+    pub admission_curve_depth_nad: u128,
     pub last_snapshot_slot: u64,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]
 pub struct ReserveShares {
     pub srlp_supply: u64,
+    /// srLP units burned directly through Token-2022 instead of through
+    /// `remove_liquidity`. Their principal is forfeited and stays in
+    /// `srlp_supply`, like `MIN_LIQUIDITY`, but they are excluded from the
+    /// swap-fee and interest denominators so no new yield accrues to them.
+    pub forfeited_srlp_supply: u64,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]
@@ -897,6 +1025,11 @@ pub struct Reserves {
     /// future protected recenter. They are custody-backed but excluded from
     /// executable cash/live reserves, srLP NAV, and every withdrawal claim.
     pub protected_recenter_reserve: u64,
+    /// Reserve-vault atoms owed to leverage positions from closes and
+    /// decreases the outflow breaker could not pay at once: the sum of their
+    /// `parked_payout`. Custody-backed, outside cash and live reserves, and
+    /// paid out only by `withdraw_parked_payout`.
+    pub parked_payout_liability: u64,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -924,6 +1057,111 @@ impl anchor_lang::Space for Box<AmmState> {
 }
 impl anchor_lang::Space for Box<MarketSide> {
     const INIT_SPACE: usize = MarketSide::INIT_SPACE;
+}
+
+// Outflow circuit breaker state. Every instruction that moves an asset into or
+// out of market custody, except swaps, liquidations and hLP rescues, is
+// metered by the physical balance change of the market's canonical vaults
+// (reserve, lending collateral and leverage collateral, per side). Two meters
+// per side bound what can leave within a day, measured against a pessimistic
+// balance that falls quickly and rises slowly: the cash meter watches the
+// reserve and leverage collateral vaults, the custody meter all three. Inflows
+// never add room, and no meter reads a price. See `transitions/outflow.rs` and
+// `docs/OUTFLOW_BREAKER.md`.
+/// Default share of a meter's floor that may leave per 24 hours (10%). The
+/// futarchy authority may change the protocol-wide share; each market mirrors
+/// it in `OutflowState::cap_bps`.
+pub const DEFAULT_OUTFLOW_CAP_BPS: u16 = 1_000;
+/// Borrows and payouts that no deposit refunds (claims, repaid leverage
+/// withdrawals) may fill at most this share of a meter's cap, so LP exits and
+/// collateral withdrawals always keep at least the rest of each day's capacity.
+pub const OUTFLOW_LANE_SHARE_BPS: u16 = BPS_DENOMINATOR / 2;
+/// However low the operator sets its absolute cap, each meter keeps at least
+/// this share of its floor per 24 hours (unless the protocol share is lower),
+/// so an operator can slow exits but never freeze them.
+pub const OUTFLOW_OPERATOR_FLOOR_BPS: u16 = 500;
+/// The floor follows a lower balance with this half-life ...
+pub const OUTFLOW_FLOOR_FALL_HALF_LIFE_MS: u64 = 12 * 60 * 60 * 1_000;
+/// ... and a higher one with this half-life (about 87% of a rise in 7 days).
+pub const OUTFLOW_FLOOR_RISE_HALF_LIFE_MS: u64 = 12 * MS_PER_DAY / 5;
+/// For this long after the floor is first set it falls instantly to any lower
+/// balance, so a seed held for one slot and then removed cannot leave a cap
+/// sized on it.
+pub const OUTFLOW_FLOOR_WARMUP_MS: u64 = MS_PER_DAY;
+
+pub const OUTFLOW_CASH_METER: usize = 0;
+pub const OUTFLOW_CUSTODY_METER: usize = 1;
+pub const OUTFLOW_RESERVE_VAULT: usize = 0;
+pub const OUTFLOW_COLLATERAL_VAULT: usize = 1;
+pub const OUTFLOW_LEVERAGE_VAULT: usize = 2;
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
+pub struct OutflowMeter {
+    /// Used capacity in billionths of a raw token atom: raised by every metered
+    /// outflow, lowered only by the linear refill, never by an inflow.
+    pub level_nad: u128,
+    /// Pessimistic balance of the vaults this meter watches, in billionths of
+    /// a raw token atom.
+    pub floor_nad: u128,
+    /// One plus the slot at which the floor was first set; zero while unset.
+    pub floor_init_slot: u64,
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
+pub struct OutflowSide {
+    /// `[cash, custody]`.
+    pub meters: [OutflowMeter; 2],
+    /// Balances of `[reserve, collateral, leverage]` vaults at the end of the
+    /// last metered instruction that included each.
+    pub observed: [u64; 3],
+    /// Canonical leverage collateral vault, `["leverage_collateral", market,
+    /// mint]`, fixed at market creation. The other two keys live in
+    /// `MarketSide`.
+    pub leverage_vault: Pubkey,
+    /// Operator's absolute daily cap in raw atoms; zero means none. The
+    /// effective cap of each meter is the smaller of this and the share cap.
+    pub operator_cap: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
+#[cfg_attr(feature = "idl-build", derive(AnchorSerialize, AnchorDeserialize))]
+pub struct OutflowState {
+    /// Guardian or futarchy pause: every metered outflow that adds risk or
+    /// removes assets reverts, and so does every hLP rescue; liquidations and
+    /// swaps keep running.
+    pub withdrawals_paused: bool,
+    /// Mirror of `FutarchyAuthority::outflow_cap_bps`.
+    pub cap_bps: u16,
+    pub last_slot: u64,
+    /// `[base, quote]`.
+    pub sides: [OutflowSide; 2],
+}
+
+impl anchor_lang::Space for Box<OutflowState> {
+    const INIT_SPACE: usize = OutflowState::INIT_SPACE;
+}
+
+/// What an instruction is, for the breaker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutflowKind {
+    /// Not metered: moves no custody, or is a swap, which the breaker
+    /// excludes (checked by a test of the entry-point list).
+    None,
+    /// May fill a meter to `OUTFLOW_LANE_SHARE_BPS` of its cap.
+    Borrow,
+    /// A payout no deposit refunds: a claim (harvest, referral, operator
+    /// revenue, protocol auction) or a repaid leverage withdrawal. May fill a
+    /// meter to `OUTFLOW_LANE_SHARE_BPS` of its cap, so a stream of payouts can
+    /// never take the room LP exits and collateral withdrawals need.
+    Payout,
+    /// May fill a meter to its cap.
+    Outflow,
+    /// Borrower or leverage liquidation, either half of a flash liquidation
+    /// included: not metered and not stopped by the pause.
+    Liquidation,
+    /// hLP rescue, either half of an hLP flash included: not metered, but
+    /// stopped by the pause.
+    HlpRescue,
 }
 
 #[cfg(test)]

@@ -67,6 +67,8 @@ impl<'info> UpdateProtocolAuctionConfig<'info> {
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
 pub struct UpdateProtocolAuctionRecipientsArgs {
     pub lane: ProtocolAuctionLane,
+    /// Also sets the lane's revenue wallet: the futarchy treasury for the fee
+    /// lane, the buybacks vault for the buyback lane.
     pub treasury: Option<Pubkey>,
     pub staking_vault: Option<Pubkey>,
     pub treasury_bps: Option<u16>,
@@ -100,11 +102,12 @@ impl<'info> UpdateProtocolAuctionRecipients<'info> {
         let lane = args.lane;
         let authority = futarchy_authority.key();
         let signer = authority_signer.key();
+        if let Some(treasury) = args.treasury {
+            futarchy_authority.set_lane_treasury(lane, treasury);
+        }
+        futarchy_authority.recipients.validate()?;
         let auction = futarchy_authority.auction_config_mut(lane);
 
-        if let Some(treasury) = args.treasury {
-            auction.recipients.treasury = treasury;
-        }
         if let Some(staking_vault) = args.staking_vault {
             auction.recipients.staking_vault = staking_vault;
         }
@@ -117,7 +120,7 @@ impl<'info> UpdateProtocolAuctionRecipients<'info> {
             auction.recipients.staking_vault_bps = staking_vault_bps;
         }
 
-        require!(auction.recipients.is_valid(), ErrorCode::InvalidDistribution);
+        auction.validate()?;
         let recipients = auction.recipients;
 
         emit_cpi!(ProtocolAuctionRecipientsUpdated {
@@ -203,6 +206,7 @@ impl ConfigureProtocolAuction<'_> {
             sold_rate_per_day: args.params.sold_rate_per_day,
             last_update_slot: current_slot,
             stream_remainder: 0,
+            staking_remainder_bps: 0,
         };
 
         emit_cpi!(ProtocolAuctionConfigured {

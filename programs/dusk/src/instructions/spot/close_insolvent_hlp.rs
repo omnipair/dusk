@@ -126,6 +126,10 @@ impl<'info> CloseInsolventHlp<'info> {
     pub fn handle(ctx: Context<'_, '_, '_, 'info, Self>, args: CloseInsolventHlpArgs, current_slot: u64) -> Result<()> {
         let target_asset = MarketAsset::try_from_code(args.target_asset)?;
         let borrowed_asset = target_asset.opposite();
+        // The close keeps the priced point, but `update_and_validate` did
+        // not observe the report it bound, so the start mark still caps the
+        // directional EMAs.
+        let start_mark_e18 = ctx.accounts.market.operation_start_mark_e18()?;
         let plan = ctx.accounts.market.prepare_terminal_hlp_waterfall(
             target_asset,
             current_slot,
@@ -139,8 +143,9 @@ impl<'info> CloseInsolventHlp<'info> {
             &ctx.accounts.token_2022_program,
         )?;
         let receipt = plan.consume(&mut ctx.accounts.market, args.max_socialized_loss)?;
-        // consume already rebased the curve for its loss.
-        let inventory_after_consume = ctx.accounts.market.ordinary_inventory_point_nad()?;
+        // consume already kept the price for its loss; the final checkpoint
+        // keeps the same point.
+        let pricing_after_consume = ctx.accounts.market.pricing_point_before_loss()?;
 
         if receipt.srlp_burn_amount > 0 {
             token_burn(
@@ -198,7 +203,8 @@ impl<'info> CloseInsolventHlp<'info> {
         )?;
         ctx.accounts
             .market
-            .finalize_amm_socialized_loss_and_observe_risk(current_slot, inventory_after_consume)?;
+            .finalize_amm_socialized_loss_and_observe_risk(current_slot, pricing_after_consume)?;
+        ctx.accounts.market.cap_risk_at_operation_start(start_mark_e18)?;
         // This is the terminal recovery path for an already-insolvent hLP.
         // A changed fee on either market mint can leave global health below
         // the floor; requiring that floor here would strand the debt instead

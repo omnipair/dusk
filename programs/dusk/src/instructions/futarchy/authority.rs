@@ -4,10 +4,7 @@ use bincode::Options;
 
 use crate::{
     account::get_size_with_discriminator,
-    constants::{
-        BPS_DENOMINATOR, FUTARCHY_AUTHORITY_SEED_PREFIX, MAX_REFERRAL_INTEREST_SHARE_BPS,
-        REDUCE_ONLY_EMERGENCY_AUTHORITY,
-    },
+    constants::{FUTARCHY_AUTHORITY_SEED_PREFIX, MAX_REFERRAL_INTEREST_SHARE_BPS},
     errors::ErrorCode,
     state::FutarchyAuthority,
 };
@@ -20,12 +17,11 @@ pub struct InitFutarchyAuthorityArgs {
     /// Global additive interest markup. None uses the protocol default; Some(0) disables markup.
     pub interest_bps: Option<u16>,
     pub max_referral_interest_share_bps: u16,
+    /// Also the fee auction lane's treasury.
     pub futarchy_treasury: Pubkey,
-    pub futarchy_treasury_bps: u16,
+    /// Also the buyback auction lane's treasury.
     pub buybacks_vault: Pubkey,
-    pub buybacks_vault_bps: u16,
     pub team_treasury: Pubkey,
-    pub team_treasury_bps: u16,
     pub staking_vault: Pubkey,
     pub fee_auction_accepted_mint: Pubkey,
     pub buyback_auction_accepted_mint: Pubkey,
@@ -94,14 +90,6 @@ impl<'info> InitFutarchyAuthority<'info> {
             ErrorCode::InvalidReferralInterestShareBps
         );
 
-        let total_percentage = args
-            .futarchy_treasury_bps
-            .checked_add(args.buybacks_vault_bps)
-            .ok_or(ErrorCode::FeeMathOverflow)?
-            .checked_add(args.team_treasury_bps)
-            .ok_or(ErrorCode::FeeMathOverflow)?;
-        require_eq!(total_percentage, BPS_DENOMINATOR, ErrorCode::InvalidDistribution);
-
         let authority = FutarchyAuthority::initialize(
             args.authority,
             args.swap_bps,
@@ -113,10 +101,10 @@ impl<'info> InitFutarchyAuthority<'info> {
             args.staking_vault,
             args.fee_auction_accepted_mint,
             args.buyback_auction_accepted_mint,
-            args.futarchy_treasury_bps,
-            args.buybacks_vault_bps,
-            args.team_treasury_bps,
             ctx.bumps.futarchy_authority,
+            // The verified deployer is the first guardian; the futarchy
+            // authority replaces the list with configure_outflow_breaker.
+            deployer.key(),
         )?;
         futarchy_authority.set_inner(authority);
 
@@ -137,6 +125,11 @@ pub struct UpdateFutarchyAuthority<'info> {
     )]
     pub authority_signer: Signer<'info>,
 
+    /// The incoming authority co-signs the handover, proving the key is
+    /// controlled. A mistyped or default key can never sign, so a single
+    /// bad update cannot strand governance.
+    pub new_authority_signer: Signer<'info>,
+
     #[account(
         mut,
         seeds = [FUTARCHY_AUTHORITY_SEED_PREFIX],
@@ -147,6 +140,16 @@ pub struct UpdateFutarchyAuthority<'info> {
 
 impl<'info> UpdateFutarchyAuthority<'info> {
     pub fn handle_update(ctx: Context<Self>, args: UpdateFutarchyAuthorityArgs) -> Result<()> {
+        require_keys_eq!(
+            args.new_authority,
+            ctx.accounts.new_authority_signer.key(),
+            ErrorCode::InvalidFutarchyAuthority
+        );
+        require_keys_neq!(
+            args.new_authority,
+            Pubkey::default(),
+            ErrorCode::InvalidFutarchyAuthority
+        );
         let futarchy_authority = &mut ctx.accounts.futarchy_authority;
         futarchy_authority.authority = args.new_authority;
 
@@ -161,10 +164,7 @@ pub struct SetGlobalReduceOnlyArgs {
 
 #[derive(Accounts)]
 pub struct SetGlobalReduceOnly<'info> {
-    #[account(
-        mut,
-        address = REDUCE_ONLY_EMERGENCY_AUTHORITY @ ErrorCode::InvalidReduceOnlyAuthority
-    )]
+    /// A guardian (may only switch it on) or the futarchy authority.
     pub authority_signer: Signer<'info>,
 
     #[account(
@@ -178,9 +178,56 @@ pub struct SetGlobalReduceOnly<'info> {
 impl<'info> SetGlobalReduceOnly<'info> {
     pub fn handle_set_global_reduce_only(ctx: Context<Self>, args: SetGlobalReduceOnlyArgs) -> Result<()> {
         let futarchy_authority = &mut ctx.accounts.futarchy_authority;
-        futarchy_authority.global_reduce_only = args.reduce_only;
-        msg!("Global reduce-only mode set to: {}", args.reduce_only);
+        let is_authority = crate::instructions::guard_role(ctx.accounts.authority_signer.key(), futarchy_authority)
+            .ok_or(ErrorCode::InvalidGuardian)?;
+        futarchy_authority.global_reduce_only = crate::instructions::guarded_flag(
+            futarchy_authority.global_reduce_only,
+            Some(args.reduce_only),
+            is_authority,
+        );
+        msg!(
+            "Global reduce-only mode set to: {}",
+            futarchy_authority.global_reduce_only
+        );
 
+        Ok(())
+    }
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone)]
+pub struct ConfigureOutflowBreakerArgs {
+    /// The whole guardian list: 1 to `MAX_GUARDIANS` distinct keys.
+    pub guardians: Vec<Pubkey>,
+    pub outflow_cap_bps: u16,
+}
+
+/// The futarchy authority replaces the guardian list and sets the protocol share of
+/// a market's floor that may leave per day. Markets mirror the share at their
+/// next interest accrual.
+#[derive(Accounts)]
+pub struct ConfigureOutflowBreaker<'info> {
+    #[account(address = futarchy_authority.authority @ ErrorCode::InvalidFutarchyAuthority)]
+    pub authority_signer: Signer<'info>,
+
+    #[account(
+        mut,
+        seeds = [FUTARCHY_AUTHORITY_SEED_PREFIX],
+        bump = futarchy_authority.bump
+    )]
+    pub futarchy_authority: Box<Account<'info, FutarchyAuthority>>,
+}
+
+impl ConfigureOutflowBreaker<'_> {
+    pub fn handle(ctx: Context<Self>, args: ConfigureOutflowBreakerArgs) -> Result<()> {
+        let futarchy_authority = &mut ctx.accounts.futarchy_authority;
+        futarchy_authority.guardians = FutarchyAuthority::guardian_slots(&args.guardians)?;
+        futarchy_authority.outflow_cap_bps = args.outflow_cap_bps;
+        futarchy_authority.validate()?;
+        msg!(
+            "Outflow breaker: {} guardians, daily share {} bps",
+            args.guardians.len(),
+            args.outflow_cap_bps
+        );
         Ok(())
     }
 }

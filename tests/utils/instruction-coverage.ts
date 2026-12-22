@@ -9,7 +9,7 @@ import { PublicKey, Transaction, VersionedTransaction } from "@solana/web3.js";
 type InstructionId = string;
 
 const DUSK_PROGRAM_ID = new PublicKey(
-  "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+  "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
 );
 
 export const REQUIRED_SWAP_COMPUTE_SCENARIOS = [
@@ -35,6 +35,61 @@ export const REQUIRED_SWAP_COMPUTE_SCENARIOS = [
 ] as const;
 
 export type SwapComputeScenario = (typeof REQUIRED_SWAP_COMPUTE_SCENARIOS)[number];
+
+/**
+ * Deterministic scenarios at realistic prices, each measuring the one
+ * top-level Dusk instruction named here: a SOL/USDC-like 9/6-decimal market
+ * at a price of 150 (CPMM swap, concentrated swap, quote-debt openLeverage)
+ * and an ETH/USDC-like 18/6-decimal CPMM swap at 3,000. Prices above about
+ * 18 take u128 paths that the price-2 fixtures above never reach.
+ */
+export const PRICED_COMPUTE_SCENARIOS = {
+  cpmm_sol_usdc_150: "swap",
+  concentrated_sol_usdc_150: "swap",
+  open_leverage_sol_usdc_150: "openLeverage",
+  cpmm_eth_usdc_18_6_decimals: "swap",
+} as const;
+
+export type PricedComputeScenario = keyof typeof PRICED_COMPUTE_SCENARIOS;
+
+/**
+ * Trades that take a depth refill step, each measuring the one top-level
+ * Dusk instruction named here. Both markets are 4x concentrated with a base
+ * hLP vault whose paid funding left base inventory unpriced, and collect
+ * every fee in base, so each trade's fee funds a step; the tests assert the
+ * step moved the remainder. `concentrated_hlp` is a native market,
+ * `oracle_hlp` an oracle-guided one.
+ */
+export const DEPTH_REFILL_COMPUTE_SCENARIOS = {
+  refill_spot_concentrated_hlp: "swap",
+  refill_open_leverage_concentrated_hlp: "openLeverage",
+  refill_increase_leverage_concentrated_hlp: "increaseLeverage",
+  refill_decrease_leverage_concentrated_hlp: "decreaseLeverage",
+  refill_partial_close_concentrated_hlp: "closeLeverage",
+  refill_full_close_concentrated_hlp: "closeLeverage",
+  refill_spot_oracle_hlp: "swap",
+  refill_open_leverage_oracle_hlp: "openLeverage",
+  refill_increase_leverage_oracle_hlp: "increaseLeverage",
+  refill_decrease_leverage_oracle_hlp: "decreaseLeverage",
+  refill_partial_close_oracle_hlp: "closeLeverage",
+  refill_full_close_oracle_hlp: "closeLeverage",
+} as const;
+
+export type DepthRefillComputeScenario = keyof typeof DEPTH_REFILL_COMPUTE_SCENARIOS;
+type ComputeScenario = SwapComputeScenario | PricedComputeScenario | DepthRefillComputeScenario;
+const ALL_COMPUTE_SCENARIOS: readonly ComputeScenario[] = [
+  ...REQUIRED_SWAP_COMPUTE_SCENARIOS,
+  ...(Object.keys(PRICED_COMPUTE_SCENARIOS) as PricedComputeScenario[]),
+  ...(Object.keys(DEPTH_REFILL_COMPUTE_SCENARIOS) as DepthRefillComputeScenario[]),
+];
+
+/**
+ * Scenarios measured and printed before their first baseline exists. A
+ * missing baseline for these does not fail a complete-baseline run. Once a
+ * fully successful CI run prints its candidate, add that line to
+ * COMPUTE_SCENARIO_BASELINES and remove the name here.
+ */
+const PENDING_BASELINE_SCENARIOS: readonly ComputeScenario[] = [];
 
 type ComputeScenarioBaseline = {
   measuredMaximum: bigint;
@@ -64,27 +119,43 @@ type MeasuredSwapTransaction = {
 export const ORDINARY_SWAP_COMPUTE_UNIT_LIMIT = 100_000n;
 
 const COMPUTE_SCENARIO_BASELINES: Partial<
-  Record<SwapComputeScenario, ComputeScenarioBaseline>
+  Record<ComputeScenario, ComputeScenarioBaseline>
 > = {
-  cpmm_same_slot: { measuredMaximum: 90_802n, ceiling: 95_343n },
-  cpmm_advanced_slot: { measuredMaximum: 123_024n, ceiling: 129_176n },
-  cpmm_active_debt: { measuredMaximum: 154_903n, ceiling: 162_649n },
-  concentrated_centered: { measuredMaximum: 144_221n, ceiling: 151_433n },
-  concentrated_transition: { measuredMaximum: 145_825n, ceiling: 153_117n },
-  concentrated_tail: { measuredMaximum: 144_336n, ceiling: 151_553n },
-  dynamic_fee_divergence_stress: { measuredMaximum: 189_202n, ceiling: 198_663n },
-  dynamic_fee_volatility_stress: { measuredMaximum: 133_701n, ceiling: 140_387n },
-  retained_surcharge: { measuredMaximum: 245_805n, ceiling: 258_096n },
-  controller_due_recenter: { measuredMaximum: 243_954n, ceiling: 256_152n },
-  concentrated_hlp_active: { measuredMaximum: 378_100n, ceiling: 397_005n },
-  concentrated_hlp_funding_interest: { measuredMaximum: 378_100n, ceiling: 397_005n },
-  joint_shock_hlp_same_slot: { measuredMaximum: 402_059n, ceiling: 422_162n },
-  joint_shock_hlp_one_day: { measuredMaximum: 498_997n, ceiling: 523_947n },
-  hlp_active: { measuredMaximum: 133_887n, ceiling: 140_582n },
-  token_2022_swap: { measuredMaximum: 103_392n, ceiling: 108_562n },
-  public_interest_hlp_cpmm: { measuredMaximum: 209_116n, ceiling: 219_572n },
-  public_interest_hlp_concentrated: { measuredMaximum: 377_715n, ceiling: 396_601n },
-  hlp_cash_carry: { measuredMaximum: 393_942n, ceiling: 413_640n },
+  cpmm_same_slot: { measuredMaximum: 99_535n, ceiling: 104_512n },
+  cpmm_advanced_slot: { measuredMaximum: 132_702n, ceiling: 139_338n },
+  cpmm_active_debt: { measuredMaximum: 163_247n, ceiling: 171_410n },
+  concentrated_centered: { measuredMaximum: 153_248n, ceiling: 160_911n },
+  concentrated_transition: { measuredMaximum: 154_826n, ceiling: 162_568n },
+  concentrated_tail: { measuredMaximum: 153_373n, ceiling: 161_042n },
+  dynamic_fee_divergence_stress: { measuredMaximum: 198_384n, ceiling: 208_304n },
+  dynamic_fee_volatility_stress: { measuredMaximum: 143_351n, ceiling: 150_519n },
+  retained_surcharge: { measuredMaximum: 254_938n, ceiling: 267_685n },
+  controller_due_recenter: { measuredMaximum: 268_292n, ceiling: 281_707n },
+  concentrated_hlp_active: { measuredMaximum: 422_398n, ceiling: 443_518n },
+  concentrated_hlp_funding_interest: { measuredMaximum: 422_398n, ceiling: 443_518n },
+  joint_shock_hlp_same_slot: { measuredMaximum: 325_104n, ceiling: 341_360n },
+  joint_shock_hlp_one_day: { measuredMaximum: 547_520n, ceiling: 574_896n },
+  hlp_active: { measuredMaximum: 142_684n, ceiling: 149_819n },
+  token_2022_swap: { measuredMaximum: 112_134n, ceiling: 117_741n },
+  public_interest_hlp_cpmm: { measuredMaximum: 219_643n, ceiling: 230_626n },
+  public_interest_hlp_concentrated: { measuredMaximum: 393_841n, ceiling: 413_534n },
+  hlp_cash_carry: { measuredMaximum: 439_206n, ceiling: 461_167n },
+  cpmm_sol_usdc_150: { measuredMaximum: 131_874n, ceiling: 138_468n },
+  concentrated_sol_usdc_150: { measuredMaximum: 186_791n, ceiling: 196_131n },
+  open_leverage_sol_usdc_150: { measuredMaximum: 246_388n, ceiling: 258_708n },
+  cpmm_eth_usdc_18_6_decimals: { measuredMaximum: 146_395n, ceiling: 153_715n },
+  refill_spot_concentrated_hlp: { measuredMaximum: 294_439n, ceiling: 309_161n },
+  refill_open_leverage_concentrated_hlp: { measuredMaximum: 552_230n, ceiling: 579_842n },
+  refill_increase_leverage_concentrated_hlp: { measuredMaximum: 523_224n, ceiling: 549_386n },
+  refill_decrease_leverage_concentrated_hlp: { measuredMaximum: 587_889n, ceiling: 617_284n },
+  refill_partial_close_concentrated_hlp: { measuredMaximum: 475_508n, ceiling: 499_284n },
+  refill_full_close_concentrated_hlp: { measuredMaximum: 392_333n, ceiling: 411_950n },
+  refill_spot_oracle_hlp: { measuredMaximum: 581_460n, ceiling: 610_533n },
+  refill_open_leverage_oracle_hlp: { measuredMaximum: 839_224n, ceiling: 881_186n },
+  refill_increase_leverage_oracle_hlp: { measuredMaximum: 910_534n, ceiling: 956_061n },
+  refill_decrease_leverage_oracle_hlp: { measuredMaximum: 1_122_724n, ceiling: 1_178_861n },
+  refill_partial_close_oracle_hlp: { measuredMaximum: 759_563n, ceiling: 797_542n },
+  refill_full_close_oracle_hlp: { measuredMaximum: 615_976n, ceiling: 646_775n },
 };
 
 Object.entries(COMPUTE_SCENARIO_BASELINES).forEach(([scenario, baseline]) => {
@@ -103,7 +174,7 @@ const computeUnitDetails = new Map<
   InstructionId,
   { count: number; total: bigint; max: bigint }
 >();
-const computeScenarioDetails = new Map<SwapComputeScenario, ComputeScenarioDetail>();
+const computeScenarioDetails = new Map<ComputeScenario, ComputeScenarioDetail>();
 let externalTransferHookCompute: ComputeScenarioDetail | undefined;
 let measuredTransactionCount = 0;
 let measuredTransactionTotal = 0n;
@@ -126,6 +197,7 @@ const DUSK_INSTRUCTIONS = [
   "updateProtocolAuctionRecipients",
   "configureProtocolAuction",
   "setGlobalReduceOnly",
+  "configureOutflowBreaker",
   "configureReferralPartner",
   "initializeReferralAccrual",
   "setReferralRecipient",
@@ -142,6 +214,7 @@ const DUSK_INSTRUCTIONS = [
   "rotateHlpCohort",
   "burnRetiredHlpReceipt",
   "setMarketReduceOnly",
+  "lowerOutflowCap",
   "announceOperatorChange",
   "removeMarketManager",
   "executeOperatorChange",
@@ -163,6 +236,7 @@ const DUSK_INSTRUCTIONS = [
   "donateCollateral",
   "withdrawAllCollateral",
   "withdrawRepaidLeverage",
+  "withdrawParkedPayout",
   "withdrawCollateral",
   "borrow",
   "repay",
@@ -184,6 +258,7 @@ const DUSK_INSTRUCTIONS = [
   "updateLeverageDelegation",
   "closeLeverageDelegation",
   "previewMarket",
+  "previewOutflow",
   "previewHlpOrderTrigger",
   "previewHlpDepositCapacity",
   "previewAddLiquidity",
@@ -338,10 +413,36 @@ export function recordSwapComputeScenario(
   scenario: SwapComputeScenario,
   measurement: MeasuredSwapTransaction
 ) {
+  recordComputeScenario(scenario, "swap", measurement);
+}
+
+/** Attribute one successful transaction to a priced scenario. Its ceiling is
+ * enforced like the swap scenarios' once a baseline exists. */
+export function recordPricedComputeScenario(
+  scenario: PricedComputeScenario,
+  measurement: MeasuredSwapTransaction
+) {
+  recordComputeScenario(scenario, PRICED_COMPUTE_SCENARIOS[scenario], measurement);
+}
+
+/** Attribute one successful transaction that took a depth refill step. Its
+ * ceiling is enforced like the swap scenarios' once a baseline exists. */
+export function recordDepthRefillComputeScenario(
+  scenario: DepthRefillComputeScenario,
+  measurement: MeasuredSwapTransaction
+) {
+  recordComputeScenario(scenario, DEPTH_REFILL_COMPUTE_SCENARIOS[scenario], measurement);
+}
+
+function recordComputeScenario(
+  scenario: ComputeScenario,
+  instruction: InstructionId,
+  measurement: MeasuredSwapTransaction
+) {
   const duskInstructions = topLevelDuskInstructions(measurement.transaction);
-  if (duskInstructions.length !== 1 || duskInstructions[0] !== "swap") {
+  if (duskInstructions.length !== 1 || duskInstructions[0] !== instruction) {
     throw new Error(
-      `${scenario} must measure exactly one top-level Dusk swap; found ${duskInstructions.join(", ") || "none"}`
+      `${scenario} must measure exactly one top-level Dusk ${instruction}; found ${duskInstructions.join(", ") || "none"}`
     );
   }
   const { computeUnits } = measurement;
@@ -420,15 +521,17 @@ export function assertRequiredSwapComputeScenarios() {
     );
   }
 
-  const missing = REQUIRED_SWAP_COMPUTE_SCENARIOS.filter(
+  const missing = ALL_COMPUTE_SCENARIOS.filter(
     (scenario) => !computeScenarioDetails.has(scenario)
   );
   if (missing.length > 0) {
-    throw new Error(`Missing deterministic swap CU scenarios: ${missing.join(", ")}`);
+    throw new Error(`Missing deterministic CU scenarios: ${missing.join(", ")}`);
   }
 
-  const missingBaselines = REQUIRED_SWAP_COMPUTE_SCENARIOS.filter(
-    (scenario) => COMPUTE_SCENARIO_BASELINES[scenario] === undefined
+  const missingBaselines = ALL_COMPUTE_SCENARIOS.filter(
+    (scenario) =>
+      COMPUTE_SCENARIO_BASELINES[scenario] === undefined &&
+      !PENDING_BASELINE_SCENARIOS.includes(scenario)
   );
   if (
     process.env.DUSK_REQUIRE_COMPLETE_CU_BASELINE === "1" &&
@@ -447,7 +550,7 @@ export function assertRequiredSwapComputeScenarios() {
 
 function printComputeScenarioReport() {
   console.log("\nDeterministic Swap-Path Compute Scenarios");
-  REQUIRED_SWAP_COMPUTE_SCENARIOS.forEach((scenario) => {
+  ALL_COMPUTE_SCENARIOS.forEach((scenario) => {
     const detail = computeScenarioDetails.get(scenario);
     const baseline = COMPUTE_SCENARIO_BASELINES[scenario];
     if (!detail) {
@@ -460,7 +563,9 @@ function printComputeScenarioReport() {
         ? `< ${ORDINARY_SWAP_COMPUTE_UNIT_LIMIT.toLocaleString()}`
         : process.env.DUSK_REQUIRE_COMPLETE_CU_BASELINE === "1" && baseline
           ? `≤ ${baseline.ceiling.toLocaleString()}`
-          : "candidate mode; prior ceiling not enforced";
+          : baseline
+            ? "candidate mode; prior ceiling not enforced"
+            : "baseline pending; not enforced";
     console.log(
       `  ✓ ${scenario.padEnd(32)} max ${detail.max
         .toLocaleString()
@@ -471,12 +576,12 @@ function printComputeScenarioReport() {
   });
 
   if (
-    REQUIRED_SWAP_COMPUTE_SCENARIOS.every((scenario) =>
+    ALL_COMPUTE_SCENARIOS.every((scenario) =>
       computeScenarioDetails.has(scenario)
     )
   ) {
     console.log("\nFinished-binary baseline candidates (accept only if the full suite passed):");
-    REQUIRED_SWAP_COMPUTE_SCENARIOS.forEach((scenario) => {
+    ALL_COMPUTE_SCENARIOS.forEach((scenario) => {
       const measuredMaximum = computeScenarioDetails.get(scenario)!.max;
       const ceiling = (measuredMaximum * 105n + 99n) / 100n;
       console.log(

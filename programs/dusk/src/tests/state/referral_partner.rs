@@ -57,3 +57,69 @@ fn tiny_payments_round_down() {
     assert_eq!(quote.protocol_interest_revenue, 0);
     assert_eq!(quote.referral_amount, 0);
 }
+
+#[test]
+fn split_repayments_keep_the_fractional_referral_share() {
+    // A 10,000 bps markup gives the protocol half of every interest atom. At a
+    // 50% referral share, one four-atom payment owes the partner one atom;
+    // two two-atom payments must owe the same.
+    let mut carry = ReferralCommissionCarry::default();
+    let first = ReferralInterestQuote::with_protocol_revenue_and_carry(2, 1, 5_000, crate::constants::YIELD_GROWTH_SCALE_Q64, &mut carry).unwrap();
+    let second = ReferralInterestQuote::with_protocol_revenue_and_carry(2, 1, 5_000, crate::constants::YIELD_GROWTH_SCALE_Q64, &mut carry).unwrap();
+    assert_eq!(first.referral_amount + second.referral_amount, 1);
+    assert_eq!(carry, ReferralCommissionCarry::default());
+    // The share never exceeds the payment's own protocol revenue.
+    let mut carry = ReferralCommissionCarry { fractional_units: 9_999, ..Default::default() };
+    let zero = ReferralInterestQuote::with_protocol_revenue_and_carry(0, 0, 5_000, 0, &mut carry).unwrap();
+    assert_eq!(zero.referral_amount, 0);
+    assert_eq!(carry.fractional_units, 9_999);
+}
+
+#[test]
+fn a_referral_cannot_claim_protocol_revenue_deferred_from_unreferred_debt() {
+    // The shared ledger holds 2N interest atoms with N protocol atoms. Paying
+    // the N unreferred one-atom debts first books zero protocol revenue each,
+    // so each of the N referred one-atom payments books a whole protocol atom.
+    let n = 4;
+    let mut carry = ReferralCommissionCarry::default();
+    let mut referral = 0;
+    for _ in 0..n {
+        referral += ReferralInterestQuote::with_protocol_revenue_and_carry(1, 1, 10_000, crate::constants::YIELD_GROWTH_SCALE_Q64 / 2, &mut carry)
+            .unwrap()
+            .referral_amount;
+    }
+    // Basing the share on the booked atom would pay the partner all N protocol
+    // atoms, including the unreferred half. Each referred payment owns half.
+    assert_eq!(referral, n / 2);
+}
+
+#[test]
+fn historical_markup_and_unfunded_whole_atoms_survive_repayment() {
+    let scale = crate::constants::YIELD_GROWTH_SCALE_Q64;
+    let mut basis = ReferralDebtBasis::default();
+    basis.issue(0, 4, 0).unwrap();
+    basis.issue(4, 4, scale).unwrap();
+    let first = basis.realize(4, scale).unwrap();
+    let second = basis.realize(4, scale).unwrap();
+    assert_eq!(first + second, 4 * scale);
+    let mut pending = ReferralCommissionCarry::default();
+    let unfunded = ReferralInterestQuote::with_protocol_revenue_and_carry(4, 0, 5_000, first, &mut pending).unwrap();
+    assert_eq!(unfunded.referral_amount, 0);
+    let paid = ReferralInterestQuote::with_protocol_revenue_and_carry(4, 2, 5_000, second, &mut pending).unwrap();
+    assert_eq!((paid.referral_amount, pending), (2, ReferralCommissionCarry::default()));
+}
+
+#[test]
+fn full_width_referral_earnings_and_sub_index_markup_stay_payable() {
+    let mut pending = ReferralCommissionCarry::default();
+    let paid = ReferralInterestQuote::with_protocol_revenue_and_carry(
+        u64::MAX, u64::MAX, 10_000, u128::MAX, &mut pending,
+    ).unwrap();
+    assert_eq!(paid.referral_amount, u64::MAX);
+    assert_eq!(pending.whole_atoms, 0);
+    assert_eq!(pending.fractional_units, u128::from(u64::MAX) * 10_000);
+    let mut basis = ReferralDebtBasis::default();
+    basis.issue(0, 10_000_000_000, 0).unwrap();
+    let earned = basis.realize(10_000_000_000, crate::constants::YIELD_GROWTH_SCALE_Q64 / 2_000_000_000).unwrap();
+    assert_eq!(earned >> 64, 4);
+}

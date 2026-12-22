@@ -54,6 +54,7 @@ pub struct SetHarvestAuthority<'info> {
 
 impl<'info> SetHarvestAuthority<'info> {
     pub fn validate(&self, args: &SetHarvestAuthorityArgs) -> Result<()> {
+        crate::instructions::accounts::require_single_key_yield_owner(&self.owner.to_account_info())?;
         if let Some(authority) = args.harvest_authority {
             require_keys_neq!(authority, Pubkey::default(), ErrorCode::InvalidArgument);
         }

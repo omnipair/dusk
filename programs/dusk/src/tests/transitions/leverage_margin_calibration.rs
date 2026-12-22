@@ -186,7 +186,7 @@ fn margin_calibration_native_entry_report() {
                         let candidate_admitted =
                             reference_health >= u128::from(required) && execution_health >= u128::from(required);
                         let old_admitted = market
-                            .require_position_initial_leverage_health(&position, 2, 0, LeverageCollateralFee::default())
+                            .require_position_initial_leverage_health(&position, 2, 0, LeverageCollateralFee::default(), 0)
                             .is_ok();
                         println!("MARGIN_CALIBRATION,{liquidity},{amplification},{},{spend_dollars},{wallet_bps},{notional},{liquidity_reference},{reference_health},{execution_health},{required},{candidate_admitted},{old_admitted}", debt_asset.code());
                         assert_eq!(

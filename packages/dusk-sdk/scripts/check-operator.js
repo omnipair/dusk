@@ -14,7 +14,7 @@ import {
 } from "../dist/parameters.js";
 import IDL from "../dist/idl_v2.js";
 import {DuskOperator} from "../dist/operator-client.js";
-import {deriveOperatorProposalAddress,OPERATOR_NOTICE_SLOTS,JUNIOR_MAX_NOTICE_SLOTS,MARKET_LAYOUT_VERSION} from "../dist/constants.js";
+import {deriveOperatorProposalAddress,MANAGER_NONCE_FLAG,OPERATOR_NOTICE_SLOTS,JUNIOR_MAX_NOTICE_SLOTS,MARKET_LAYOUT_VERSION} from "../dist/constants.js";
 import {operatorChangeV0Transaction} from "../dist/market-launch.js";
 const {Program}=anchor;
 const keys = Array.from(
@@ -169,6 +169,19 @@ assert.throws(() =>
     launchRateLimitAsset: 1,
   })
 );
+// Price EMAs stop at 3 hours; the depth EMA keeps the 12-hour maximum.
+{
+  const priceMax = 3 * 60 * 60 * 1000;
+  const depthMax = 12 * 60 * 60 * 1000;
+  const slowest = { priceMs: priceMax, directionalPriceMs: priceMax, curveDepthMs: depthMax, centerPriceMs: priceMax };
+  emaHalfLivesParameterUpdate(slowest);
+  for (const field of Object.keys(slowest)) {
+    assert.throws(
+      () => emaHalfLivesParameterUpdate({ ...slowest, [field]: slowest[field] + 1 }),
+      new RegExp(`Error: ${field} must`)
+    );
+  }
+}
 // One update per family, deliberately out of order: the SDK sends them in
 // ascending family order, the only order the program accepts.
 const everyFamily = [
@@ -252,6 +265,17 @@ const lookupTable=new AddressLookupTableAccount({key:keys[8],state:{deactivation
   lastExtendedSlotStartIndex:0,authority:keys[0],addresses:announced.instruction.keys.filter(meta=>!meta.isSigner).map(meta=>meta.pubkey)}});
 const versioned=operatorChangeV0Transaction({payer:keys[0],recentBlockhash:keys[9].toBase58(),proposalInstruction:announced.instruction,lookupTables:[lookupTable]});
 assert(versioned.serialize().length<=1_232);
+
+// A manager announces from its own nonce domain, so it cannot consume the
+// owner's next nonce.
+operatorState.manager=keys[5];operatorState.nextManagerNonce=new anchor.BN(3);
+const managerAnnounced=await client.announce({market:keys[1],payer:keys[0],operator:keys[5],metadata:verifiedMetadata,interestShareBps:5});
+const managerNonce=MANAGER_NONCE_FLAG|3n;
+assert.equal(program.coder.instruction.decode(managerAnnounced.instruction.data).data.args.nonce.toString(),managerNonce.toString());
+assert(managerAnnounced.proposal.equals(deriveOperatorProposalAddress(keys[1],new anchor.BN(managerNonce.toString()),program.programId)[0]));
+const ownerAgain=await client.announce({market:keys[1],payer:keys[0],operator:keys[0],metadata:verifiedMetadata,interestShareBps:5});
+assert.equal(program.coder.instruction.decode(ownerAgain.instruction.data).data.args.nonce.toString(),"9");
+operatorState.manager=PublicKey.default;
 
 await assert.rejects(()=>client.announce({market:keys[1],payer:keys[0],operator:keys[0],metadata:verifiedMetadata,nextOperator:keys[8],nextManager:keys[6]}),/clears the manager/);
 const removal=await client.removeManager({market:keys[1],operator:keys[0]});

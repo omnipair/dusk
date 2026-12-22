@@ -43,7 +43,7 @@ pub struct MarketCreated {
     pub oracle: crate::state::OraclePolicy,
     pub params_hash: [u8; 32],
     pub initial_liquidity_authority: Pubkey,
-    pub launch_reference_price_nad: u64,
+    pub launch_reference_price_e18: u128,
     pub launch_fee_progress_offset: u16,
     pub version: u8,
     pub metadata: MarketEventMetadata,
@@ -52,10 +52,20 @@ pub struct MarketCreated {
     pub quote_decimals: u8,
 }
 
+/// The operator's absolute daily outflow cap per side; zero means none.
+#[event]
+pub struct OutflowCapUpdated {
+    pub market: Pubkey,
+    pub base_amount: u64,
+    pub quote_amount: u64,
+    pub metadata: MarketEventMetadata,
+}
+
 #[event]
 pub struct MarketReduceOnlyUpdated {
     pub market: Pubkey,
     pub reduce_only: bool,
+    pub withdrawals_paused: bool,
     pub metadata: MarketEventMetadata,
 }
 
@@ -270,6 +280,9 @@ pub struct YieldClaimed {
     /// Total amount credited to the recipient after transfer fees.
     pub recipient_credit: u64,
     pub metadata: MarketEventMetadata,
+    /// Swap fees still claimable by the holder after this claim: a harvest
+    /// pays at most the outflow breaker's room, swap fees first.
+    pub swap_fee_remaining: u64,
 }
 
 #[event]
@@ -458,7 +471,7 @@ pub struct SwapExecuted {
     /// Internal srLP share supply after the swap.
     pub srlp_supply: u64,
     /// Base price used to quote this execution, after any deferred controller step.
-    pub start_price_nad: u64,
+    pub start_price_e18: u128,
     /// Each side's price, price EMA, and srLP growth indexes after the swap.
     pub base: MarketSideSnapshot,
     pub quote: MarketSideSnapshot,
@@ -470,9 +483,9 @@ pub struct SwapExecuted {
 pub struct MarketSideSnapshot {
     /// Marginal price at this post-swap state. A later controller step or
     /// market update can change it before another trade is quoted.
-    pub spot_price_nad: u64,
+    pub spot_price_e18: u128,
     /// Symmetric risk EMA of the spot price.
-    pub price_ema_nad: u64,
+    pub price_ema_e18: u128,
     /// Per-srLP-share swap-fee growth, scaled by 2^64.
     pub swap_fee_growth_index_q64: u128,
     /// Per-srLP-share interest growth, scaled by 2^64.
@@ -485,13 +498,15 @@ impl MarketSideSnapshot {
     /// can differ from the executable price after the swap, so it is not reused.
     #[inline(always)]
     pub(crate) fn pair(market: &Market) -> Result<(Self, Self)> {
-        let base_price = market.current_base_price_nad()?;
+        let spot = market
+            .current_concentrated_spot_prices_e18()?
+            .ok_or(crate::errors::ErrorCode::BrokenInvariant)?;
         let side = |asset: MarketAsset| -> Result<Self> {
-            let prices: SidePrices = market.side_prices_at(asset, base_price)?;
+            let prices: SidePrices = market.side_prices_at(asset, spot)?;
             let fees = &market.side(asset).fees;
             Ok(Self {
-                spot_price_nad: prices.spot_price_nad,
-                price_ema_nad: prices.price_ema_nad,
+                spot_price_e18: prices.spot_price_e18,
+                price_ema_e18: prices.price_ema_e18,
                 swap_fee_growth_index_q64: fees.swap_fee_growth_index_q64,
                 interest_growth_index_q64: fees.interest_growth_index_q64,
             })
@@ -541,7 +556,7 @@ impl SwapExecuted {
             base_live_reserve: state.base_side.reserves.live_reserve,
             quote_live_reserve: state.quote_side.reserves.live_reserve,
             srlp_supply: state.base_side.shares.srlp_supply,
-            start_price_nad: swap.start_price_nad,
+            start_price_e18: swap.start_price_e18,
             base,
             quote,
         })
@@ -556,7 +571,7 @@ impl SwapExecuted {
         origin: SwapOrigin,
         slot: u64,
         swap: LeverageSwapReceipt,
-        start_price_nad: u64,
+        start_price_e18: u128,
         state: &Market,
     ) -> Result<Self> {
         let (base, quote) = MarketSideSnapshot::pair(state)?;
@@ -587,7 +602,7 @@ impl SwapExecuted {
             base_live_reserve: swap.base_live_reserve,
             quote_live_reserve: swap.quote_live_reserve,
             srlp_supply: state.base_side.shares.srlp_supply,
-            start_price_nad,
+            start_price_e18,
             base,
             quote,
         })
@@ -611,11 +626,12 @@ pub struct BorrowInterestAccrued {
     pub hlp_interest: u128,
     /// Split of the interest recognized by this accrual: protocol share
     /// (paid only), operator and LP credits, and hLP vault public interest
-    /// netted against its funding debt.
-    pub protocol_credit: u64,
-    pub operator_credit: u64,
-    pub lp_credit: u64,
-    pub vault_netted: u64,
+    /// netted against its funding debt. Exact `u128` totals: one accrual can
+    /// recognize more than `u64::MAX` atoms.
+    pub protocol_credit: u128,
+    pub operator_credit: u128,
+    pub lp_credit: u128,
+    pub vault_netted: u128,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -729,7 +745,11 @@ pub struct LeveragePositionClosed {
     pub interest_paid: u64,
     pub collateral_sold: u64,
     pub closeout_value: u64,
+    /// Net debt-token atoms paid to the owner now.
     pub residual: u64,
+    /// Debt-token atoms realized but parked by the outflow breaker, owed to
+    /// the owner through `withdraw_parked_payout` (before its transfer fee).
+    pub parked: u64,
     pub swap: LeverageSwapReceipt,
     pub metadata: MarketEventMetadata,
 }
@@ -750,11 +770,16 @@ pub struct LeveragePositionUpdated {
     pub debt_shares: u128,
     pub collateral_amount: u64,
     pub margin_terms: crate::state::LeverageMarginTerms,
-    /// Executable closeout quote, or zero when unquoted by repayment or an
-    /// operation leaving debt-free collateral. Zero is not a collateral valuation.
+    /// Closeout at the admitted depth (the value the risk check used) after an
+    /// increase, decrease or partial close; the live quote after added margin;
+    /// zero when unquoted by repayment or an operation leaving debt-free
+    /// collateral. Zero is not a collateral valuation.
     pub closeout_value: u64,
     /// Net tokens paid to the owner by this update, if any.
     pub owner_credit: u64,
+    /// Debt-token atoms this update realized for the owner but parked by the
+    /// outflow breaker, withdrawn later with `withdraw_parked_payout`.
+    pub parked: u64,
     /// Interest actually repaid by this action, in debt-token atoms.
     pub interest_paid: u64,
     pub swap: Option<LeverageSwapReceipt>,
@@ -893,19 +918,6 @@ pub struct BorrowPositionLiquidated {
     pub closed: bool,
 }
 
-/// A liquidation auction opened on a borrow position.
-#[event]
-pub struct LiquidationAuctionStarted {
-    pub market: Pubkey,
-    pub position: Pubkey,
-    pub owner: Pubkey,
-    /// `0` for base debt and `1` for quote debt.
-    pub auction_debt_asset: u8,
-    pub auction_start_time: i64,
-    pub auction_start_price_nad: u64,
-    pub auction_floor_price_nad: u64,
-}
-
 /// A fill or backstop found the position healthy again and cleared its
 /// auction without liquidating anything.
 #[event]
@@ -967,6 +979,8 @@ pub struct HlpClosed {
     pub hlp_supply: u64,
     pub base_live_reserve: u128,
     pub quote_live_reserve: u128,
+    /// Principal forfeited by direct burns and booked as protocol revenue.
+    pub forfeited_principal: u64,
 }
 
 #[event]
@@ -976,12 +990,15 @@ pub struct HlpTerminalLiquidated {
     pub target_asset: u8,
     pub debt_closed: u64,
     pub srlp_burned: u64,
-    /// Borrowed-asset funding interest credited to srLP after caller bounty and
-    /// transfer fees.
+    /// Borrowed-asset funding interest the waterfall recovered, gross, as in
+    /// `BorrowInterestPaid.interest_paid`. The caller bounty is not deducted:
+    /// the waterfall pays it from pool cash and counts it in `socialized_loss`.
     pub interest_paid: u64,
     /// Borrowed-asset amount credited to the caller after transfer fees.
     pub caller_bounty: u64,
-    /// Residual funded principal loss. Unpaid interest is reported separately.
+    /// Funded capital loss passed to the credit waterfall: principal written
+    /// off, the LP share of canceled interest and any caller bounty paid from
+    /// pool cash. All canceled interest is reported separately.
     pub socialized_loss: u64,
     pub interest_canceled: u64,
     /// Existing holder tokens remain burnable for zero principal while their
@@ -1002,6 +1019,36 @@ pub struct DebtFreePositionClosed {
     pub leverage: bool,
     pub base_received: u64,
     pub quote_received: u64,
+    pub metadata: MarketEventMetadata,
+}
+
+/// A repaid leverage position paid out the part of its collateral the outflow
+/// breaker's room allowed; the rest stays in the open position until a later
+/// withdrawal empties and closes it.
+#[event]
+pub struct RepaidLeveragePartlyWithdrawn {
+    pub market: Pubkey,
+    pub position: Pubkey,
+    pub owner: Pubkey,
+    pub base_received: u64,
+    pub quote_received: u64,
+    pub collateral_remaining: u64,
+    pub metadata: MarketEventMetadata,
+}
+
+/// Part or all of a leverage position's parked payout was paid. The account
+/// closes once nothing is parked, held or owed.
+#[event]
+pub struct ParkedPayoutWithdrawn {
+    pub market: Pubkey,
+    pub position: Pubkey,
+    pub owner: Pubkey,
+    pub debt_asset_mint: Pubkey,
+    /// Net debt-token atoms the owner received.
+    pub received: u64,
+    /// Debt-token atoms still parked.
+    pub remaining: u64,
+    pub closed: bool,
     pub metadata: MarketEventMetadata,
 }
 

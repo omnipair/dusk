@@ -21,10 +21,12 @@ function fixture() {
   const inactive = { hlpSupply: new anchor.BN(0), residualExposure: new anchor.BN(0) };
   program.account.market.fetch = async () => ({ version: MARKET_LAYOUT_VERSION,
     amm: { frozenHlpMask: 1 }, srlpMint,
+    debt: { baseBorrowIndexNad: new anchor.BN(1_000_000_000), quoteBorrowIndexNad: new anchor.BN(1_000_000_000) },
     baseSide: { assetMint: baseMint, reserveVault: baseReserve, hlpMint: baseHlpMint },
     quoteSide: { assetMint: quoteMint, reserveVault: quoteReserve, hlpMint: quoteHlpMint },
-    baseHlpVault: { srlpVault: baseReserve, debtPrincipal: new anchor.BN(1_000), ...inactive },
-    quoteHlpVault: { srlpVault: quoteReserve, debtPrincipal: new anchor.BN(5_000), ...inactive },
+    // The base-target vault owes 200 of quote funding interest.
+    baseHlpVault: { srlpVault: baseReserve, debtPrincipal: new anchor.BN(1_000), debtShares: new anchor.BN(1_200), ...inactive },
+    quoteHlpVault: { srlpVault: quoteReserve, debtPrincipal: new anchor.BN(5_000), debtShares: new anchor.BN(5_000), ...inactive },
   });
   const client = new DuskHlpLiquidations(program);
   const setup = new TransactionInstruction({ programId: baseMint, keys: [], data: Buffer.alloc(0) });
@@ -92,7 +94,7 @@ test("hLP recovery builders require a socialized-loss cap and an exit floor", as
     exit: holderExit, route: () => [route] }), /positive exit\.minTargetAmountOut/);
 });
 
-test("a reviewed hLP flash quote bounds the plan and its principal write-off", async () => {
+test("a reviewed hLP flash quote bounds the plan and its capital write-off", async () => {
   const { program, client, market, owner, withdrawals, exitOptions, route } = fixture();
   client.preview = async () => { throw new Error("a supplied quote replaces the builder's preview"); };
   let context;
@@ -101,8 +103,9 @@ test("a reviewed hLP flash quote bounds the plan and its principal write-off", a
     exit: { hlpAmount: 25n, minTargetAmountOut: 0n, options: exitOptions },
     route: (ctx) => { context = ctx; return [route]; } });
   const args = beginArgs(program, terminal);
-  // Base-target vault principal 1,000 less recovery 600 + 98.
-  assert.equal(args.maxSocializedLoss.toString(), "302");
+  // Base-target vault principal 1,000 less recovery 600 + 98, plus the 200
+  // of funding interest a terminal settlement may cancel and 1% headroom.
+  assert.equal(args.maxSocializedLoss.toString(), "504");
   assert.equal(args.maxPayment.toString(), "150");
   assert.equal(args.maxCollateralDebit.toString(), "400");
   assert.equal(args.minCollateralCredit.toString(), "390");
@@ -113,7 +116,8 @@ test("a reviewed hLP flash quote bounds the plan and its principal write-off", a
 
   const covered = await client.buildFlash({ market, targetAsset: "base", buyer: owner, allowFull: true,
     quote: quote(true, { borrowedClaim: new anchor.BN(2_000) }), route: () => [route] });
-  assert.equal(beginArgs(program, covered).maxSocializedLoss.toString(), "0");
+  // Principal is covered, but canceled interest still bounds the loss.
+  assert.equal(beginArgs(program, covered).maxSocializedLoss.toString(), "202");
   const partial = await client.buildFlash({ market, targetAsset: "base", buyer: owner, quote: quote(false), route: () => [route] });
   assert.equal(beginArgs(program, partial).maxSocializedLoss.toString(), "0");
   // An explicit cap overrides the derived one.

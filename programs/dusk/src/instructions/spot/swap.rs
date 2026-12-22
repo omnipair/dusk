@@ -84,7 +84,7 @@ pub struct Swap<'info> {
 
 impl<'info> Swap<'info> {
     pub fn handle_swap(mut ctx: Context<'_, '_, '_, 'info, Self>, args: SwapArgs) -> Result<()> {
-        let accounts = &ctx.accounts;
+        let accounts = &mut *ctx.accounts;
         // Read the sysvar once for the complete swap. Unix time only gates the
         // existing launch schedule; AMM/debt economic time below uses its slot.
         // Do not call `Market::assert_started`, which would fetch it again.
@@ -346,6 +346,24 @@ impl<'info> Swap<'info> {
             ctx.accounts.event_authority.to_account_info(),
             &mut event_instruction,
         )?;
+
+        // Swaps are outside the outflow breaker, but its floors follow the
+        // reserve balances they leave, read from the validated canonical
+        // reserve vaults themselves.
+        let balance = |vault: AccountInfo| -> Result<u64> {
+            let data = vault.try_borrow_data()?;
+            let amount = data.get(64..72).ok_or(ErrorCode::InvalidVault)?;
+            Ok(u64::from_le_bytes(
+                amount.try_into().map_err(|_| ErrorCode::InvalidVault)?,
+            ))
+        };
+        let reserve_in = balance(ctx.accounts.reserve_in_vault.to_account_info())?;
+        let reserve_out = balance(ctx.accounts.reserve_out_vault.to_account_info())?;
+        let reserves = match asset_in {
+            MarketAsset::Base => [reserve_in, reserve_out],
+            MarketAsset::Quote => [reserve_out, reserve_in],
+        };
+        ctx.accounts.market.observe_swap_reserves(reserves, current_slot)?;
 
         Ok(())
     }

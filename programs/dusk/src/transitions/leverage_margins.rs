@@ -14,23 +14,111 @@ impl Market {
         }
     }
 
+    /// Curve depth that may underwrite leverage risk, and the current depth.
+    /// Depth added within the admission depth's recovery window is not
+    /// admitted yet; zero admitted depth rejects new risk.
+    ///
+    /// Current depth is measured on the basis the risk depths are recorded
+    /// on, the oracle's recognized depth included, so the two compare like
+    /// for like. A native current depth against a recognized risk depth read
+    /// the gap on oracle markets as unadmitted money for good.
+    pub(crate) fn leverage_admitted_depth(&self) -> Result<(u128, u128)> {
+        let cache = self.amm.concentrated_curve_cache;
+        let current_depth = self.recognized_oracle_depth(
+            cache
+                .tail_liquidity
+                .checked_add(cache.concentrated_liquidity)
+                .ok_or(ErrorCode::MarketMathOverflow)?,
+        )?;
+        require_gt!(current_depth, 0, ErrorCode::InsufficientLiquidity);
+        Ok((self.risk.pessimistic_depth_nad().min(current_depth), current_depth))
+    }
+
     pub fn leverage_reference_depth(&self, collateral_asset: MarketAsset) -> Result<u64> {
-        let cash = self.side(collateral_asset).reserves.cash_reserve;
+        let (admitted_depth, current_depth) = self.leverage_admitted_depth()?;
+        let cash = self.admitted_cash(collateral_asset, admitted_depth, current_depth)?;
         let collateral_value = self.linear_liquidation_collateral_value_nad(collateral_asset, cash, &self.risk)?;
         require_gt!(collateral_value, 0, ErrorCode::InsufficientLiquidity);
-        let debt_side = self.side(collateral_asset.opposite());
-        let debt_cash = self.normalize_amount(u128::from(debt_side.reserves.cash_reserve), debt_side.asset_decimals)?;
-        let cash_depth = mul_div_u128(u128::from(cash), debt_cash.min(collateral_value), collateral_value)?;
-        let cache = self.amm.concentrated_curve_cache;
-        let current_depth = cache
-            .tail_liquidity
-            .checked_add(cache.concentrated_liquidity)
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-        require_gt!(current_depth, 0, ErrorCode::InsufficientLiquidity);
-        let observed = self.risk.pessimistic_depth_nad().min(current_depth);
-        let reference = mul_div_u128(cash_depth, observed, current_depth)?;
+        let debt_asset = collateral_asset.opposite();
+        let debt_cash = self.normalize_amount(
+            u128::from(self.admitted_cash(debt_asset, admitted_depth, current_depth)?),
+            self.side(debt_asset).asset_decimals,
+        )?;
+        let reference = mul_div_u128(u128::from(cash), debt_cash.min(collateral_value), collateral_value)?;
         require_gt!(reference, 0, ErrorCode::InsufficientLiquidity);
         u64::try_from(reference).map_err(|_| ErrorCode::MarketMathOverflow.into())
+    }
+
+    /// Cash that the admitted depth stands behind. Cash
+    /// excludes outstanding debt, so it is not proportional to curve depth:
+    /// scaling it by admitted over current depth would let liquidity added in
+    /// the same slot count in full against existing debt. Instead the curve
+    /// reserves that are not admitted yet come off the cash, so an addition
+    /// contributes nothing until it is admitted.
+    ///
+    /// Principal repaid within the slot also comes off the cash, so cash a
+    /// transaction raises by repaying debt (then re-borrowing it after an
+    /// opening) cannot raise the reference a position stores for its life.
+    /// In-slot borrowing is added to the slot's starting principal, so it
+    /// cannot cancel a repayment. Deposits are left to depth admission.
+    ///
+    /// The unpriced remainder (`hlp_funding_*_pricing_offset_nad`) comes off
+    /// too. A write-off, close or rescue keeps the price and leaves inventory
+    /// the curve does not price, mostly seized collateral sitting in cash. It
+    /// backs no depth, so the admitted depth does not stand behind it. The
+    /// remainder is ordinary inventory, which holds cash and the principal
+    /// lent from this side (fixed and isolated). The remainder is taken from
+    /// that principal first and only the rest comes off cash. The hLP vaults'
+    /// borrowed legs are also in the curve reserve and not in cash, but they
+    /// are synthetic, outside the ordinary point, and hold none of the
+    /// remainder; reading the whole `curve_reserve - cash` gap as loans would
+    /// let a vault's leg hide the remainder. Only the ordinary LPs' srLP share
+    /// of that principal can hold the remainder: the vaults' srLP claims own
+    /// their pro-rata share of the loans too. The principal is the slot's
+    /// (outstanding at its start plus in-slot borrows), so principal repaid
+    /// or written off within the slot, which already comes off above, does
+    /// not come off twice. With no remainder nothing changes.
+    fn admitted_cash(&self, asset: MarketAsset, admitted_depth: u128, current_depth: u128) -> Result<u64> {
+        let curve_reserve = self.curve_reserve(asset)?;
+        let unadmitted_reserve =
+            mul_div_ceil_u128(u128::from(curve_reserve), current_depth - admitted_depth, current_depth)?;
+        let slot_principal = match asset {
+            MarketAsset::Base => self.debt.slot_base_principal,
+            MarketAsset::Quote => self.debt.slot_quote_principal,
+        };
+        let principal = self.debt.principal(asset);
+        let repaid_in_slot = slot_principal.saturating_sub(principal);
+        let unpriced = self.denormalize_amount_ceil(
+            match asset {
+                MarketAsset::Base => self.amm.hlp_funding_base_pricing_offset_nad,
+                MarketAsset::Quote => self.amm.hlp_funding_quote_pricing_offset_nad,
+            }
+            .unsigned_abs(),
+            self.side(asset).asset_decimals,
+        )?;
+        let cash_reserve = self.side(asset).reserves.cash_reserve;
+        let supply = self.base_side.shares.srlp_supply;
+        let ordinary_supply = supply
+            .saturating_sub(self.base_hlp_vault.srlp_shares)
+            .saturating_sub(self.quote_hlp_vault.srlp_shares);
+        let ordinary_lent = if supply == 0 {
+            0
+        } else {
+            u64::try_from(mul_div_u128(
+                u128::from(slot_principal.max(principal)),
+                u128::from(ordinary_supply),
+                u128::from(supply),
+            )?)
+            .map_err(|_| ErrorCode::MarketMathOverflow)?
+        };
+        let unpriced_cash = unpriced.saturating_sub(ordinary_lent);
+        let cash = u128::from(
+            cash_reserve
+                .saturating_sub(repaid_in_slot)
+                .saturating_sub(unpriced_cash),
+        )
+        .saturating_sub(unadmitted_reserve);
+        u64::try_from(cash).map_err(|_| ErrorCode::MarketMathOverflow.into())
     }
 
     pub(crate) fn leverage_admission_potential(&self, asset: MarketAsset) -> Result<u128> {
@@ -94,7 +182,7 @@ impl Market {
             u128::from(before),
         )?;
         position.collateral_amount = remaining;
-        Ok(())
+        position.release_opening_basis(before)
     }
 
     pub fn leverage_reference_protection_health(

@@ -62,7 +62,7 @@ fn cmp_arb(m: &Market, v: &CmpVenue, debt: MarketAsset, f: LeverageCollateralFee
 
 // The old stress helper caps a shock at one side's cash. Extend only the
 // test's exogenous price-path search; every candidate remains a native swap.
-fn native_stress(m: &mut Market, asset: MarketAsset, target: u64, slot: u64) {
+fn native_stress(m: &mut Market, asset: MarketAsset, target: u128, slot: u64) {
     let mut high = m.side(asset).reserves.cash_reserve.max(1);
     let mut upper = None;
     for _ in 0..10 {
@@ -111,8 +111,10 @@ fn ema_admitted_settlement_preserves_reference_and_resource_delta() {
                     });
                     let f = audit_fee(tbps);
                     no_accrual(&mut m, 2);
-                    let p = audit_open(&mut m, side, 15_000_000, 5000, f).unwrap();
-                    let mark = NAD / 2;
+                    // Entry requires the collateral's EMA-curve sale to repay
+                    // the debt; every case admits this size.
+                    let p = audit_open(&mut m, side, 6_000_000, 5000, f).unwrap();
+                    let mark = PRICE_SCALE / 2;
                     no_accrual(&mut m, 3);
                     native_stress(&mut m, side.opposite(), mark, 3);
                     no_accrual(&mut m, 1000);
@@ -122,8 +124,10 @@ fn ema_admitted_settlement_preserves_reference_and_resource_delta() {
                         health.debt >= health.collateral_value,
                         "non-insolvent: {amp} {hlp} {side:?} {tbps}"
                     );
-                    let price = m.pessimistic_collateral_price_nad(side.opposite(), &m.current_risk().unwrap(), false);
-                    let depth = m.current_risk().unwrap().curve_depth_ema_nad;
+                    let price = m.pessimistic_collateral_price_e18(side.opposite(), &m.current_risk().unwrap(), false);
+                    // The depth EMA, never above the live depth.
+                    let depth = m.current_risk().unwrap().settlement_depth_nad();
+                    let ema_depth = m.current_risk().unwrap().curve_depth_ema_nad;
                     let mut baseline_quote = None;
                     let mut baseline_delta = None;
                     for front in [0, 1000, 5000] {
@@ -157,14 +161,22 @@ fn ema_admitted_settlement_preserves_reference_and_resource_delta() {
                                     )
                                     .unwrap();
                                 let q = prep.quote;
+                                // A front-running swap keeps its fee in the pool, so it can
+                                // raise the live depth toward the depth EMA, never past it.
+                                // In an hLP-hedged market it can also round the live depth
+                                // down by a few parts per billion, as the LiteSVM check
+                                // allows. Neither changes what settlement pays.
+                                assert!(q.reference_depth_nad >= depth - depth / 1_000_000 && q.reference_depth_nad <= ema_depth);
+                                assert_eq!(q.reference_depth_nad, fm.current_risk().unwrap().settlement_depth_nad());
                                 if let Some(expected) = baseline_quote {
-                                    assert_eq!(q, expected);
+                                    let mut same_depth = q;
+                                    same_depth.reference_depth_nad = depth;
+                                    assert_eq!(same_depth, expected);
                                 } else {
                                     baseline_quote = Some(q);
                                 }
                                 let resources_before = custody_resources(&t);
-                                assert_eq!(q.reference_price_nad, price);
-                                assert_eq!(q.reference_depth_nad, depth);
+                                assert_eq!(q.reference_price_e18, price);
                                 let ownership = prep.swap.as_ref().unwrap().interest_eligibility;
                                 t.apply_emergency_liquidation(&mut Mut::Leverage(&mut next), side, &mut prep, 1000, 2000, ProtocolAuctionSplit::default())
                                 .unwrap();
@@ -191,7 +203,7 @@ fn ema_admitted_settlement_preserves_reference_and_resource_delta() {
                             let nav = cmp_nav(&end, side, mark).unwrap();
                             let physical = custody_resources(&end);
                             let physical_marked = physical[side.code() as usize] as f64 / 1000.0
-                                + physical[side.opposite().code() as usize] as f64 / 1000.0 * mark as f64 / NAD as f64;
+                                + physical[side.opposite().code() as usize] as f64 / 1000.0 * mark as f64 / PRICE_SCALE as f64;
                             let profit = (out as f64 - cost as f64 + reward as f64) / 1000.0 + reverse;
                             println!("EMA_NATIVE,{amp},{hlp},{},{tbps},{front},{},{price},{depth},{output},{repayment},{writeoff},{reward},{cost},{out},{reverse:.9},{profit:.9},{:.9},{:.9},{:.9},{:.9},{:.9},{:.9},{},{physical_marked:.9}", side.code(), if liq{"emergency"}else{"control"}, nav[0], nav[1], nav[2], nav[3], nav[4], nav[5], next.debt_amount(&end.debt).unwrap());
                         }

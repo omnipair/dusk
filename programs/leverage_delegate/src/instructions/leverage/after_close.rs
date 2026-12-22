@@ -1,5 +1,5 @@
 use super::*;
-use crate::instructions::fees::{order_protocol_fee, OrderProtocolFeePaid};
+use crate::instructions::fees::OrderProtocolFeePaid;
 
 #[derive(Accounts)]
 #[instruction(args: ExecuteOrderArgs)]
@@ -47,6 +47,7 @@ pub struct AfterCloseOrder<'info> {
     #[account(
         constraint = fee_recipient.key() == order.staged_fee_recipient @ LeverageDelegateError::InvalidTokenAccount,
         constraint = fee_recipient.owner == futarchy_authority.recipients.futarchy_treasury @ LeverageDelegateError::InvalidTokenAccount,
+        constraint = fee_recipient.key() == canonical_token_account(&futarchy_authority.recipients.futarchy_treasury, &token_mint.to_account_info()) @ LeverageDelegateError::InvalidTokenAccount,
         constraint = fee_recipient.mint == token_mint.key() @ LeverageDelegateError::InvalidTokenAccount,
     )]
     pub fee_recipient: Box<InterfaceAccount<'info, TokenAccount>>,
@@ -80,11 +81,20 @@ impl<'info> AfterCloseOrder<'info> {
             order.staged_remaining_collateral_amount,
             LeverageDelegateError::InvalidOrder
         );
+        let combined = ctx.accounts.owner_token_account.key() == ctx.accounts.fee_recipient.key();
+        let owner_credit = if combined {
+            order
+                .staged_output_amount
+                .checked_add(order.staged_protocol_fee_credit)
+                .ok_or(LeverageDelegateError::MathOverflow)?
+        } else {
+            order.staged_output_amount
+        };
         require_eq!(
             ctx.accounts.owner_token_account.amount,
             order
                 .staged_owner_balance
-                .checked_add(order.staged_output_amount)
+                .checked_add(owner_credit)
                 .ok_or(LeverageDelegateError::MathOverflow)?,
             LeverageDelegateError::InvalidTokenAccount
         );
@@ -92,7 +102,11 @@ impl<'info> AfterCloseOrder<'info> {
             ctx.accounts.fee_recipient.amount,
             order
                 .staged_fee_balance
-                .checked_add(order.staged_protocol_fee_credit)
+                .checked_add(if combined {
+                    owner_credit
+                } else {
+                    order.staged_protocol_fee_credit
+                })
                 .ok_or(LeverageDelegateError::MathOverflow)?,
             LeverageDelegateError::InvalidTokenAccount
         );
@@ -110,7 +124,9 @@ impl<'info> AfterCloseOrder<'info> {
             owner: order.owner,
             mint: ctx.accounts.token_mint.key(),
             value: order.staged_execution_value,
-            fee: order_protocol_fee(order.staged_execution_value),
+            // The fee actually collected: Dusk caps the debit by the residual
+            // and a transfer fee can reduce its credit.
+            fee: order.staged_protocol_fee_credit,
             debit: order.staged_protocol_fee_debit,
             credited: order.staged_protocol_fee_credit,
         });

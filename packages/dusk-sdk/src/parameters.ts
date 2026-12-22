@@ -17,6 +17,8 @@ const BPS_DENOMINATOR = 10_000;
 export const NAD = 1_000_000_000n;
 export const MIN_PARAMETER_HALF_LIFE_MS = 60_000n;
 export const MAX_PARAMETER_HALF_LIFE_MS = 12n * 60n * 60n * 1_000n;
+/** Longest half-life a price EMA (price, directional, AMM center) may use. */
+export const MAX_PRICE_EMA_HALF_LIFE_MS = 3n * 60n * 60n * 1_000n;
 export const MAX_PARAMETER_FEE_BPS = 5_000;
 export const MAX_CONCENTRATION_AMPLIFICATION_NAD = 2_000n * NAD;
 export const MAX_FEE_COEFFICIENT_NAD = 100n * NAD;
@@ -45,6 +47,7 @@ export const LIQUIDATION_FEE_BPS = 300;
 export const MAX_PARAMETER_UPDATES_PER_PROPOSAL = PARAMETER_FAMILY_COUNT;
 
 const U64_MAX = 0xffff_ffff_ffff_ffffn;
+const U128_MAX = (1n << 128n) - 1n;
 
 // `@coral-xyz/anchor` ships both a CommonJS and an ESM build, and they disagree
 // about how `BN` is reachable: bundlers resolve the ESM build, which has no
@@ -513,21 +516,14 @@ export function emaHalfLivesParameterUpdate(input: {
   curveDepthMs: IntegerLike;
   centerPriceMs: IntegerLike;
 }): ParameterUpdate {
-  const normalize = (value: IntegerLike, label: string) =>
-    toBN(
-      assertRange(
-        toU64BigInt(value, label),
-        MIN_PARAMETER_HALF_LIFE_MS,
-        MAX_PARAMETER_HALF_LIFE_MS,
-        label
-      )
-    );
+  const normalize = (value: IntegerLike, label: string, max: bigint) =>
+    toBN(assertRange(toU64BigInt(value, label), MIN_PARAMETER_HALF_LIFE_MS, max, label));
   return {
     kind: "emaHalfLives",
-    priceMs: normalize(input.priceMs, "priceMs"),
-    directionalPriceMs: normalize(input.directionalPriceMs, "directionalPriceMs"),
-    curveDepthMs: normalize(input.curveDepthMs, "curveDepthMs"),
-    centerPriceMs: normalize(input.centerPriceMs, "centerPriceMs"),
+    priceMs: normalize(input.priceMs, "priceMs", MAX_PRICE_EMA_HALF_LIFE_MS),
+    directionalPriceMs: normalize(input.directionalPriceMs, "directionalPriceMs", MAX_PRICE_EMA_HALF_LIFE_MS),
+    curveDepthMs: normalize(input.curveDepthMs, "curveDepthMs", MAX_PARAMETER_HALF_LIFE_MS),
+    centerPriceMs: normalize(input.centerPriceMs, "centerPriceMs", MAX_PRICE_EMA_HALF_LIFE_MS),
   };
 }
 
@@ -889,6 +885,11 @@ export function integerBN(value: IntegerLike, label = "value"): BN {
   return toBN(toU64BigInt(value, label));
 }
 
+/** `integerBN` for u128 arguments such as prices at `PRICE_SCALE`. */
+export function integerU128BN(value: IntegerLike, label = "value"): BN {
+  return toBN(toUnsignedBigInt(value, label, U128_MAX, "unsigned 128-bit"));
+}
+
 function markdownBytes(markdown: ProposalMarkdown): Uint8Array {
   const bytes = typeof markdown === "string" ? new TextEncoder().encode(markdown) : markdown.slice();
   assertDescriptionLength(bytes.byteLength);
@@ -950,6 +951,10 @@ function assertRange(value: bigint, min: bigint, max: bigint, label: string): bi
 }
 
 function toU64BigInt(value: IntegerLike, label: string): bigint {
+  return toUnsignedBigInt(value, label, U64_MAX, "unsigned 64-bit");
+}
+
+function toUnsignedBigInt(value: IntegerLike, label: string, max: bigint, width: string): bigint {
   if (typeof value === "number" && !Number.isSafeInteger(value)) {
     throw new Error(`${label} must be a safe integer when supplied as a number`);
   }
@@ -957,10 +962,10 @@ function toU64BigInt(value: IntegerLike, label: string): bigint {
   try {
     normalized = BigInt(value.toString());
   } catch {
-    throw new Error(`${label} must be an unsigned 64-bit integer`);
+    throw new Error(`${label} must be an ${width} integer`);
   }
-  if (normalized < 0n || normalized > U64_MAX) {
-    throw new Error(`${label} must be an unsigned 64-bit integer`);
+  if (normalized < 0n || normalized > max) {
+    throw new Error(`${label} must be an ${width} integer`);
   }
   return normalized;
 }
