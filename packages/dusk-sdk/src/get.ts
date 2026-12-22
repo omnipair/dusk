@@ -52,12 +52,14 @@ import {
   decodePreviewBorrowPositionReturnData,
   decodePreviewBorrowPositionCapacityReturnData,
   decodePreviewMarketReturnData,
+  decodePreviewOutflowReturnData,
   decodePreviewSwapReturnData,
   type AddLiquidityPreview,
   type BorrowCapacityPreview,
   type BorrowPositionPreview,
   type BorrowPositionCapacityPreview,
   type MarketPreview,
+  type OutflowPreview,
   type PreviewReturnData,
   type SwapPreview,
 } from "./preview.js";
@@ -119,6 +121,11 @@ export interface PreviewHlpDepositCapacityParams extends SimulateOptions {
   baseMint: AddressLike;
   quoteMint: AddressLike;
   targetHlpMint: AddressLike;
+}
+
+export interface PreviewOutflowParams extends SimulateOptions {
+  market: AddressLike;
+  futarchyAuthority?: AddressLike;
 }
 
 export interface PreviewSwapParams extends SimulateOptions {
@@ -301,6 +308,18 @@ export class DuskGet {
     const instruction = await this.previewInstruction("previewMarket", [], { accounts: normalizeAccountKeys({ market }) });
 
     return decodePreviewMarketReturnData(await this.simulateReturnData(instruction, options));
+  }
+
+  /** Each side's outflow breaker room now, per meter and for the half-cap
+   * lane borrows and payouts share, under the futarchy authority's current
+   * share. `outflowPayoutRoom` reads what a harvest, referral claim or repaid
+   * leverage withdrawal can pay from it. */
+  async previewOutflow(params: PreviewOutflowParams): Promise<OutflowPreview> {
+    const instruction = await this.previewInstruction("previewOutflow", [], { accounts: normalizeAccountKeys({
+      market: params.market,
+      futarchyAuthority: params.futarchyAuthority ?? deriveFutarchyAuthorityAddress(this.program.programId)[0],
+    }) });
+    return decodePreviewOutflowReturnData(await this.simulateReturnData(instruction, params));
   }
 
   /** Current full-value hedge admission and funding ceiling, including transfer fees.

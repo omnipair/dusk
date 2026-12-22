@@ -11,7 +11,7 @@ use crate::{
     events::{LeveragePositionUpdated, LeverageSwapReceipt, MarketEventMetadata, SwapExecuted, SwapOrigin},
     generate_market_seeds,
     state::{FutarchyAuthority, LeveragePosition, Market, MarketAsset, ReferralAccrual, ReferralPartner},
-    token::transfer_checked_with_remaining_accounts,
+    token::{get_transfer_fee_for_epoch, transfer_checked_with_remaining_accounts},
     transitions::liquidity::SwapCashPolicy,
 };
 
@@ -265,9 +265,14 @@ impl<'info> DecreaseLeverage<'info> {
             earned_protocol_q64,
         )?;
 
-        // Return output not needed to burn debt shares, including final 1x rounding.
+        // Return output not needed to burn debt shares, including final 1x
+        // rounding, within the outflow breaker's room; the rest is parked for
+        // the owner, so a decrease never waits for the breaker.
+        let room = ctx.accounts.market.close_payout_room(debt_asset, current_slot)?;
+        let paid = receipt.owner_residual.min(room);
+        let parked = receipt.owner_residual - paid;
         let owner_before = ctx.accounts.owner_debt_account.amount;
-        if receipt.owner_residual > 0 {
+        if paid > 0 {
             transfer_checked_with_remaining_accounts(
                 ctx.accounts.market.to_account_info(),
                 ctx.accounts.debt_reserve_vault.to_account_info(),
@@ -278,7 +283,7 @@ impl<'info> DecreaseLeverage<'info> {
                     &ctx.accounts.token_program,
                     &ctx.accounts.token_2022_program,
                 )?,
-                receipt.owner_residual,
+                paid,
                 ctx.accounts.debt_mint.decimals,
                 &[&generate_market_seeds!(ctx.accounts.market)[..]],
                 h_lp_accounts.hook_accounts(ctx.remaining_accounts),
@@ -286,8 +291,24 @@ impl<'info> DecreaseLeverage<'info> {
         }
         ctx.accounts.owner_debt_account.reload()?;
         let owner_credit = token_account_credit(owner_before, &ctx.accounts.owner_debt_account)?;
-        // The owner bounds the surplus leg independently of the repayment.
-        require_gte!(owner_credit, args.min_surplus_credit, ErrorCode::SlippageExceeded);
+        // The owner bounds the surplus leg independently of the repayment: what
+        // it realized, paid now or parked, net of one transfer fee.
+        let realized_credit = if parked == 0 {
+            owner_credit
+        } else {
+            receipt
+                .owner_residual
+                .checked_sub(get_transfer_fee_for_epoch(
+                    &ctx.accounts.debt_mint.to_account_info(),
+                    receipt.owner_residual,
+                    Clock::get()?.epoch,
+                )?)
+                .ok_or(ErrorCode::MarketMathOverflow)?
+        };
+        require_gte!(realized_credit, args.min_surplus_credit, ErrorCode::SlippageExceeded);
+        ctx.accounts
+            .market
+            .park_payout(&mut ctx.accounts.leverage_position, parked)?;
         // Reconcile physical reserve custody after inline settlement.
         ctx.accounts.debt_reserve_vault.reload()?;
         ctx.accounts.collateral_reserve_vault.reload()?;
@@ -355,6 +376,7 @@ impl<'info> DecreaseLeverage<'info> {
             margin_terms: ctx.accounts.leverage_position.margin_terms,
             closeout_value: receipt.closeout_value,
             owner_credit,
+            parked,
             interest_paid: receipt.interest_paid,
             swap: Some(swap_event),
             metadata: MarketEventMetadata::at_slot(owner_key, market_key, current_slot),

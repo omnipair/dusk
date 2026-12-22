@@ -166,6 +166,7 @@ fn virtual_hlp_context_checkpoints_pending_yield_before_transfer() {
         last_update_slot: 0,
         reduce_only: false,
         bump: 0,
+        outflow: Default::default(),
     };
     market.base_side.shares.srlp_supply = 100;
     market.base_side.fees.swap_fee_custody_balance = 100;

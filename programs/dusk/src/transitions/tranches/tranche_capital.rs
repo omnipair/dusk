@@ -314,10 +314,9 @@ impl TrancheCapital {
     /// a receipt price, measured against its opening, at which the whole pool
     /// could no longer enter without passing the `u64` receipt supply. A
     /// seed-padded opening starts at `unit / opening_backing` receipts per
-    /// share, which alone is no loss (Nemesis N120R2-HLP-01). Partial losses
-    /// only raise the receipt price, so without this a generation that never
-    /// wipes completely could end up unable to take new capital (Nemesis
-    /// N5-REV-01). A wiped generation always qualifies.
+    /// share, which alone is no loss. Partial losses only raise the receipt
+    /// price, so without this a generation that never wipes completely could
+    /// end up unable to take new capital. A wiped generation always qualifies.
     pub fn archivable(&self, total_reserve_shares: u64) -> Result<bool> {
         let backing = u128::from(self.junior_reserve_shares);
         let receipts = u128::from(self.junior_receipt_supply);

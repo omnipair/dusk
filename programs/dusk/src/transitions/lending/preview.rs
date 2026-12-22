@@ -45,7 +45,7 @@ pub(crate) struct BorrowCapacityQuote {
     pub max_debt: u64,
     pub projected_debt_amount: u64,
     /// Debt the projected borrow records after share rounding, which can be
-    /// one atom above the amount drawn (Nemesis R3-LEND-05).
+    /// one atom above the amount drawn.
     pub projected_debt: u64,
     pub projected_health_bps: u64,
     pub projected_terms: DynamicBorrowTerms,
@@ -191,7 +191,7 @@ impl Market {
             current_aggregate_contribution: self.debt.global_health_contribution(debt_asset),
         };
         let max_debt_by_terms = {
-            // A wiped market extends no new credit (Nemesis R2-LEND-03).
+            // A wiped market extends no new credit.
             if self.curve_wiped() {
                 0
             } else {
@@ -484,7 +484,7 @@ impl ExistingPositionCapacityContext<'_> {
                 Ok(quote) => quote.amount_in,
                 // As in `dynamic_borrow_terms`: the shadow curve cannot supply
                 // the external debt, so report no capacity rather than a curve
-                // error (Nemesis R4-LEND-01).
+                // error.
                 Err(_) => {
                     return Ok(PositionBorrowProjection {
                         debt_shares,
@@ -587,7 +587,7 @@ impl Market {
         let zero_draw = requested_borrow_amount.unwrap_or(0) == 0;
         // A wiped market extends no new credit, and a position that owes
         // either asset withdraws nothing until it repays, as execution
-        // enforces (Nemesis R2-LEND-03).
+        // enforces.
         let wiped = self.curve_wiped();
         let wiped_with_debt = wiped && (position.fixed_base_shares > 0 || position.fixed_quote_shares > 0);
         if !borrow_capacity && zero_draw && existing_debt == 0 && !wiped_with_debt {

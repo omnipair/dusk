@@ -73,7 +73,7 @@ test("only a concentrated launch config requires the centre controller", async (
     /center controller/);
 });
 
-test("market creation refuses a settlement divergence outside 1 to 10,000 bps (N120R2-IF-01)", async () => {
+test("market creation refuses a settlement divergence outside 1 to 10,000 bps", async () => {
   const config = defaultMarketLaunchConfig();
   assert.ok(await write.initializeMarketInstruction({ ...creationParams(null), config }));
   for (const settlementDivergenceBps of [0, 10_001]) {

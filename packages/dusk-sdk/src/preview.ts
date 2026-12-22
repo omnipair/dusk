@@ -30,6 +30,7 @@ type DuskPreviewIdl = {
     PreviewTypeNamed<"previewAmm">,
     PreviewTypeNamed<"previewLeverage">,
     PreviewTypeNamed<"previewLeverageCollateral">,
+    PreviewTypeNamed<"previewOutflow">,
     PreviewTypeNamed<"previewSide">,
     PreviewTypeNamed<"swapPreview">,
   ];
@@ -44,6 +45,7 @@ export type BorrowCapacityPreview = DuskPreviewTypes["borrowCapacityPreview"];
 export type BorrowPositionCapacityPreview = DuskPreviewTypes["borrowPositionCapacityPreview"];
 export type BorrowPositionPreview = DuskPreviewTypes["borrowPositionPreview"];
 export type HlpOrderTriggerPreview = DuskPreviewTypes["hlpOrderTriggerPreview"];
+export type OutflowPreview = DuskPreviewTypes["previewOutflow"];
 
 export const PREVIEW_RETURN_TYPES = {
   previewHlpDepositCapacity: "HlpDepositCapacityPreview",
@@ -54,6 +56,7 @@ export const PREVIEW_RETURN_TYPES = {
   previewBorrowPosition: "BorrowPositionPreview",
   previewBorrowPositionCapacity: "BorrowPositionCapacityPreview",
   previewHlpOrderTrigger: "HlpOrderTriggerPreview",
+  previewOutflow: "PreviewOutflow",
 } as const;
 
 export type PreviewInstructionName = keyof typeof PREVIEW_RETURN_TYPES;
@@ -68,6 +71,7 @@ type PreviewReturnByIdlType = {
   BorrowPositionPreview: BorrowPositionPreview;
   BorrowPositionCapacityPreview: BorrowPositionCapacityPreview;
   HlpOrderTriggerPreview: HlpOrderTriggerPreview;
+  PreviewOutflow: OutflowPreview;
 };
 
 export type PreviewReturnForType<T extends PreviewReturnTypeName> = PreviewReturnByIdlType[T];
@@ -123,6 +127,21 @@ export function decodePreviewHlpOrderTriggerReturnData(
   returnData: PreviewReturnData
 ): HlpOrderTriggerPreview {
   return decodePreviewReturnData("HlpOrderTriggerPreview", returnData);
+}
+
+export function decodePreviewOutflowReturnData(returnData: PreviewReturnData): OutflowPreview {
+  return decodePreviewReturnData("PreviewOutflow", returnData);
+}
+
+/** Room a payout of `asset` its holder cannot size (a harvest, a referral
+ * claim, a repaid leverage withdrawal) has now. Payouts share the borrow
+ * lane, half of each meter's cap, so this is the side's borrow room: the
+ * smaller of its two meters. Such a payout pays at most this and leaves the rest
+ * owed; with no room it reverts `OutflowLimitExceeded`. `preview_outflow`
+ * applies the futarchy authority's current share, which a market adopts at
+ * its next interest accrual. */
+export function outflowPayoutRoom(preview: OutflowPreview, asset: "base" | "quote"): bigint {
+  return BigInt((asset === "base" ? preview.baseBorrow : preview.quoteBorrow).toString());
 }
 
 export function decodePreviewBorrowCapacityReturnData(

@@ -56,7 +56,7 @@ export function entryOrderProtocolFeeDeposit(marginAmount: RawAmount, multiplier
  * The arithmetic is exact bigint; only the price must fit a u128, and a
  * nonzero value must price at one unit or more. At 1e18 a
  * collateral with many more decimals than its debt makes the intermediate
- * product far exceed u128 at ordinary prices (Nemesis P154-IF-02). */
+ * product far exceed u128 at ordinary prices. */
 export function calculateLeverageCloseoutPrice(value: RawAmount, collateral: RawAmount,
   debtDecimals: number, collateralDecimals: number): bigint {
   const output = BigInt(integerBN(value, "closeoutValue").toString());
@@ -85,7 +85,7 @@ export function orderProtocolFeeAccounts(treasury: PublicKey, mint: PublicKey,
 }
 
 export const LEVERAGE_DELEGATE_PROGRAM_ID = address(
-  "DeLegABhDLREbDpwwcsbkHvDS5MwqKPAw1CJKoooUXFQ"
+  "DeLeg2Ls6rAdG8z3tgt8u8XKJh3La96zVFX2GFYaRsim"
 );
 
 export type LeverageDelegateProgram = Program<LeverageDelegate>;

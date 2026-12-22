@@ -18,8 +18,10 @@ pub struct CloseApprovalQuote {
     pub close_bps: u16,
     pub collateral_credit: u64,
     pub selected_output: u64,
-    /// Reserved to preserve the position account layout.
-    pub reserved: u64,
+    /// Payout lane room the close pays within, in debt-asset atoms, set
+    /// before the delegate callback so Dusk and the delegate split the
+    /// residual the same way. The rest is parked for the owner.
+    pub payout_room: u64,
 }
 
 #[account]
@@ -35,6 +37,11 @@ pub struct LeveragePosition {
     pub referral_interest_share_bps: u16,
     pub debt_asset: u8,
     pub collateral_amount: u64,
+    /// Debt-asset atoms a close or decrease realized for the owner that the
+    /// outflow breaker could not pay at once. The owner withdraws them with
+    /// `withdraw_parked_payout`; the account stays open until they are paid.
+    /// Not collateral: never counted in health and never seized.
+    pub parked_payout: u64,
     pub margin_terms: LeverageMarginTerms,
     /// Entry equity valued in debt-token atoms, for the collateral still held.
     /// Every collateral debit (decrease, partial close or partial liquidation)

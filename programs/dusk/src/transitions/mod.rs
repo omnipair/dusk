@@ -11,6 +11,7 @@ mod leverage_margins;
 mod liquidation_sizing;
 pub(crate) mod liquidity;
 pub(crate) mod market_config;
+pub(crate) mod outflow;
 pub(crate) mod revenue;
 
 pub use amm::{AmmSwapQuote, HlpRecoveryBreakdown, RetentionTarget, SwapFeeBreakdown};
@@ -25,6 +26,7 @@ pub use lending::{
 };
 pub use leverage::*;
 pub use liquidity::{AddLiquidityReceipt, HlpRebalanceReceipt, HlpYieldEligibility, RemoveLiquidityReceipt};
+pub use outflow::{CustodyBalances, CustodySnapshot};
 
 pub(crate) mod oracle;
 pub mod tranches;

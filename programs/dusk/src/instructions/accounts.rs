@@ -286,6 +286,7 @@ pub(crate) fn require_reserve_custody(vault_balance: u64, market_side: &MarketSi
         .checked_add(fees.swap_fee_custody_balance)
         .and_then(|value| value.checked_add(hlp_backing_inventory))
         .and_then(|value| value.checked_add(market_side.reserves.protected_recenter_reserve))
+        .and_then(|value| value.checked_add(market_side.reserves.parked_payout_liability))
         .and_then(|value| value.checked_add(fees.referral_interest_liability))
         .and_then(|value| value.checked_add(fees.interest_protocol_fee_liability))
         .and_then(|value| value.checked_add(fees.interest_buyback_fee_liability))

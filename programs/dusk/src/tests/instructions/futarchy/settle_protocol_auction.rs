@@ -61,7 +61,7 @@ fn payment_rounds_up_in_raw_mint_units_and_splits_without_loss() {
     assert_eq!(quote.staking_vault_amount, 33);
 }
 
-/// DUSK-110: the staking share's fraction carries across settlements, so
+/// The staking share's fraction carries across settlements, so
 /// splitting a purchase pays staking exactly its configured share of the
 /// total. Before the carry, a 50% split paid staking nothing on 1-atom payments.
 #[test]

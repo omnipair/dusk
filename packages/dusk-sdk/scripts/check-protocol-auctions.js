@@ -20,7 +20,7 @@ test("raw mint units round payment up and preserve treasury/staking totals", () 
     assert.equal(result.treasuryAmount + result.stakingVaultAmount, expected);
   }
 });
-test("split purchases pay staking its exact share (DUSK-110)", () => {
+test("split purchases pay staking its exact share", () => {
   for (const bps of [1, 3333, 5000, 9999]) {
     let state = { ...auction, virtualSoldReserve: 1_000_000_000n, virtualPaymentReserve: 1_000_000n, soldRatePerDay: 0n };
     let paid = 0n, staking = 0n;

@@ -416,6 +416,14 @@ const internalDead = declarations.filter(({ crateCalls, recursive }) => crateCal
 // gate: new one-use helpers and stale exceptions both fail. Placement errors
 // are never baselined.
 const acceptedOneUseHelpers = new Map([
+  // The outflow breaker's single commit runs from the metering wrappers in
+  // lib.rs (one macro body), and the operator's instant cap cut is the
+  // lower_outflow_cap boundary, and the swap's reserve observation runs at
+  // the end of the swap handler; all are exercised directly by the breaker
+  // unit tests without Anchor account fixtures. Releasing a parked payout
+  // moves the position and its side's liability together, beside the
+  // parking that books them, so the two counters cannot drift apart.
+  ["programs/dusk/src/transitions/outflow.rs", new Set(["commit_outflows", "lower_outflow_operator_caps", "observe_swap_reserves", "release_parked_payout"])],
   // Keep the shared index capacity search and exact fractional-growth kernel
   // separate from market writes. Boundary tests exercise index overflow,
   // exhausted LP units, fee conservation, repayment, and liquidation recovery.
@@ -424,6 +432,10 @@ const acceptedOneUseHelpers = new Map([
   // caller's 4 KiB stack. These boundaries are exercised by native liquidation
   // and compound-fee conservation tests and the executable SBF paths.
   ["programs/dusk/src/transitions/amm/compounding.rs", new Set(["prepare_post_settlement_compounding"])],
+  // A curve-sold liquidation re-keeps its trade endpoint after the hLP
+  // rebuild in its own SBF frame: inlined into `PreparedSwap::apply` the host
+  // suite overflowed a 64 MB test stack.
+  ["programs/dusk/src/transitions/amm/swap.rs", new Set(["keep_trade_endpoint_after_rebuild"])],
   // All derived hedge fields must move with a fee-adjusted endpoint; keep the
   // refresh beside the endpoint materialization and signed rounding rules.
   // Bounded fixed-point exp2/log2 kernels are kept separate so their precision,
@@ -459,7 +471,16 @@ const acceptedOneUseHelpers = new Map([
   ],
   // Flash session boundaries are pure accounting kernels, separately exercised
   // without token CPIs; instructions bind them to custody and atomic settlement.
-  ["programs/dusk/src/transitions/liquidity/hlp/flash.rs", new Set(["begin_hlp_flash_recovery", "settle_hlp_flash_recovery"])],
+  // The frozen-vault rescue's quote band keeps its own SBF frame off the large
+  // quote body and is tested directly.
+  [
+    "programs/dusk/src/transitions/liquidity/hlp/flash.rs",
+    new Set([
+      "begin_hlp_flash_recovery",
+      "settle_hlp_flash_recovery",
+      "require_frozen_hlp_rescue_price",
+    ]),
+  ],
   ["programs/dusk/src/transitions/liquidity/hlp/flash_terminal.rs", new Set(["settle_terminal_hlp_flash"])],
   // Emergency inventory preparation must remain separate from executable
   // swaps: a virtual pricing endpoint must never become an hLP/reserve plan.
@@ -483,7 +504,7 @@ const acceptedOneUseHelpers = new Map([
       "nested_total_liquidity_root", "sqrt_floor_u512", "build_in",
       // The range's boundary prices are a geometry query the preview reports
       // and the curve tests pin at every shape; point placement compares exact
-      // reserves instead of these floored prices (Nemesis R154-AMM-01).
+      // reserves instead of these floored prices.
       "range_prices_e18"]),
   ],
   [
@@ -503,7 +524,6 @@ const acceptedOneUseHelpers = new Map([
       // returned integrated quote and error on the swap frame overflows it.
       "prepare_current_hlp_quote_with_distress_freeze",
       "prepare_book_curve_mark",
-      "finalize_amm_trade_after_inventory_checkpoint",
       "advance_one_concentrated_controller_target",
       "apply_concentrated_curve_parameter_update",
       // Oracle/tranche integration exceeds the SBF 4 KiB frame when the
@@ -668,6 +688,10 @@ acceptedOneUseHelpers.set("programs/dusk/src/math/op_gamm.rs", new Set([
   "raw_coefficients", "build_bands", "coordinate_uncached", "native_geometry_at",
   "historical_mark_nad", "native_primitive_uncached", "analytic_residual",
   "cpmm_integral", "taylor_cell", "elasticity", "native_seed", "solve_output", "taylor_quotient_integral",
+  // Inverts the bounded mark and composes the invariant from the curve's
+  // private coordinate, primitive and integral; tested against the swap
+  // engine's endpoint.
+  "invariant_point_at_price_e18",
 ]));
 // Keep the rare four-limb path out of inlined Q56 arithmetic (the combined
 // SBF body exceeded LLVM branch range). Log range reduction owns its series
@@ -681,7 +705,7 @@ acceptedOneUseHelpers.set("programs/dusk/src/oracle.rs", new Set(["read", "asser
 // where it re-reads the same few curves; emergency liquidation does.
 acceptedOneUseHelpers.get("programs/dusk/src/oracle.rs").add("memoize_native_geometry");
 // The launch-resolution check re-reads the private feed sources, which only
-// the policy can parse; markets bind it before their first deposit (N120R2-AMM-02).
+// the policy can parse; markets bind it before their first deposit.
 acceptedOneUseHelpers.get("programs/dusk/src/oracle.rs").add("require_launch_resolution");
 // The quote finisher owns fees and final ownership certification in a separate
 // SBF frame; merging it with the solver exceeded the 4 KiB stack contract.

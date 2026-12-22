@@ -163,6 +163,7 @@ The auction rows below describe historical data only:
 | `fill_liquidation_auction`, `backstop_liquidation_auction` | `BorrowPositionLiquidated` | collateral, fixed debt shares, health contributions, liquidation CFs, `auction_debt_asset`, `closed` |
 | `fill_liquidation_auction`, `backstop_liquidation_auction` on a recovered position | `LiquidationAuctionCancelled` | auction cleared |
 | `withdraw_all_collateral` | `DebtFreePositionClosed` with `leverage = false` | position closed |
+| `withdraw_repaid_leverage` | `DebtFreePositionClosed` with `leverage = true`, or `RepaidLeveragePartlyWithdrawn` when the outflow breaker's room paid only part | position closed, or `collateral_remaining` left in the open position |
 
 The first deposit creates the position with no debt, zero liquidation CFs, no
 referral binding, and no auction. `auction_debt_asset` is `255` when no auction

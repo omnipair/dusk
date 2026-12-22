@@ -75,6 +75,7 @@ fn test_market(base_cash: u64, quote_cash: u64) -> Market {
         last_update_slot: 0,
         reduce_only: false,
         bump: 255,
+        outflow: Default::default(),
     }
 }
 
@@ -418,7 +419,7 @@ fn long_idle_uncapped_interest_saturates_without_corrupting_shared_debt() {
     let slot = slots_for_ms(60 * crate::constants::MS_PER_DAY);
     market.accrue_interest_to_slot(slot).unwrap();
     // Only the time that fits the u64 debt domain is accrued; the clock
-    // stops there and the rest stays pending (DUSK-016).
+    // stops there and the rest stays pending.
     let accrued_to = market.debt.base_last_accrual_slot;
     assert!(accrued_to < slot);
     assert_eq!(market.curve_reserve(MarketAsset::Base).unwrap(), curve);

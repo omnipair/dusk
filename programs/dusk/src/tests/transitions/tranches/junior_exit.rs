@@ -187,7 +187,7 @@ fn verified_restriction_preserves_only_unused_exercise_time() {
 fn wiped_generation_keeps_queued_receipts_until_it_is_archived() {
     // A later generation's first entry locks the permanent minimum, and the
     // request's one-receipt fee joins it, so one holder can queue every other
-    // receipt (DUSK-007, DUSK-106).
+    // receipt.
     let (_, config) = setup();
     let mut capital = TrancheCapital {
         generation: 1,
@@ -210,7 +210,7 @@ fn wiped_generation_keeps_queued_receipts_until_it_is_archived() {
     assert_eq!(capital.generation, 2);
 }
 
-/// DUSK-106: the fee rounds up per request, so splitting an exit into
+/// The fee rounds up per request, so splitting an exit into
 /// smaller requests never lowers its total fee. Only a one-receipt request
 /// is free: its last receipt is never taken, so every holder can still exit.
 #[test]

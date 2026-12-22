@@ -26,7 +26,7 @@ fn tranche_income_encoding_matches_borsh_field_order() {
     }
 }
 
-/// DUSK-105: a wiped generation's replacement keeps the four sub-atom Q64
+/// A wiped generation's replacement keeps the four sub-atom Q64
 /// remainders with the seed and carry, and restarts its indexes and
 /// checkpoints for the new receipts.
 #[test]

@@ -1,7 +1,7 @@
 use crate::{
     constants::*,
     errors::ErrorCode,
-    events::{DebtFreePositionClosed, MarketEventMetadata},
+    events::{DebtFreePositionClosed, MarketEventMetadata, RepaidLeveragePartlyWithdrawn},
     generate_market_seeds,
     instructions::accounts::{require_supported_asset_mint, token_program_for_mint},
     state::{LeveragePosition, Market},
@@ -25,7 +25,7 @@ pub struct WithdrawRepaidLeverage<'info> {
     pub market: Box<Account<'info, Market>>,
     #[account(mut)]
     pub owner: Signer<'info>,
-    #[account(mut, close = owner, seeds = [LEVERAGE_POSITION_SEED_PREFIX, market.key().as_ref(), leverage_position.owner.as_ref(), leverage_position.namespace_authority.as_ref(), leverage_position.position_id.as_ref()], bump = leverage_position.bump,
+    #[account(mut, seeds = [LEVERAGE_POSITION_SEED_PREFIX, market.key().as_ref(), leverage_position.owner.as_ref(), leverage_position.namespace_authority.as_ref(), leverage_position.position_id.as_ref()], bump = leverage_position.bump,
         constraint = leverage_position.owner == owner.key() @ ErrorCode::InvalidSigner,
         constraint = leverage_position.market == market.key() @ ErrorCode::InvalidLeveragePosition)]
     pub leverage_position: Box<Account<'info, LeveragePosition>>,
@@ -56,7 +56,19 @@ impl<'info> WithdrawRepaidLeverage<'info> {
             ErrorCode::InvalidMint
         );
         require_supported_asset_mint(&ctx.accounts.collateral_mint)?;
-        let amount = ctx.accounts.leverage_position.collateral_amount;
+        // At most the outflow breaker's room; the rest stays in the position,
+        // which closes once a withdrawal empties it.
+        let held = ctx.accounts.leverage_position.collateral_amount;
+        let parked = ctx.accounts.leverage_position.parked_payout;
+        // An empty position holding a parked payout is emptied by
+        // `withdraw_parked_payout`, which also closes it.
+        require!(held > 0 || parked == 0, ErrorCode::InsufficientAmount);
+        let amount = if held > 0 {
+            held.min(ctx.accounts.market.payout_room(asset, Clock::get()?.slot)?)
+        } else {
+            0
+        };
+        let closed = amount == held && parked == 0;
         let balance_before = ctx.accounts.owner_collateral_account.amount;
         if amount > 0 {
             transfer_checked_with_remaining_accounts(
@@ -83,23 +95,36 @@ impl<'info> WithdrawRepaidLeverage<'info> {
             .checked_sub(balance_before)
             .ok_or(ErrorCode::MarketMathOverflow)?;
         require_gte!(received, args.min_collateral_out, ErrorCode::SlippageExceeded);
+        let (base_received, quote_received) = if asset == crate::state::MarketAsset::Base {
+            (received, 0)
+        } else {
+            (0, received)
+        };
+        if !closed {
+            ctx.accounts.leverage_position.debit_collateral(amount)?;
+            emit_cpi!(RepaidLeveragePartlyWithdrawn {
+                market: ctx.accounts.market.key(),
+                position: ctx.accounts.leverage_position.key(),
+                owner: ctx.accounts.owner.key(),
+                base_received,
+                quote_received,
+                collateral_remaining: ctx.accounts.leverage_position.collateral_amount,
+                metadata: MarketEventMetadata::new(ctx.accounts.owner.key(), ctx.accounts.market.key())?,
+            });
+            return Ok(());
+        }
         emit_cpi!(DebtFreePositionClosed {
             market: ctx.accounts.market.key(),
             position: ctx.accounts.leverage_position.key(),
             owner: ctx.accounts.owner.key(),
             leverage: true,
-            base_received: if asset == crate::state::MarketAsset::Base {
-                received
-            } else {
-                0
-            },
-            quote_received: if asset == crate::state::MarketAsset::Quote {
-                received
-            } else {
-                0
-            },
+            base_received,
+            quote_received,
             metadata: MarketEventMetadata::new(ctx.accounts.owner.key(), ctx.accounts.market.key())?,
         });
+        ctx.accounts
+            .leverage_position
+            .close(ctx.accounts.owner.to_account_info())?;
         Ok(())
     }
 }

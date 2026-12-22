@@ -62,9 +62,17 @@ impl InitializeJunior<'_> {
         market.assert_current_version()?;
         let previous_mint = market.junior_mint;
         if market.junior_mint != Pubkey::default() {
-            // A wiped or hollow generation is archived (Nemesis N5-REV-01).
+            // A wiped or hollow generation is archived.
             let slot = Clock::get()?.slot;
-            market.accrue_interest_to_slot(slot)?;
+            // Close the elapsed interval with its accounting event, as every
+            // other accrual path does.
+            let market_key = market.key();
+            crate::instructions::accounting::accrue_market_interest_data(
+                market,
+                market_key,
+                slot,
+                ctx.accounts.event_authority.to_account_info(),
+            )?;
             // Authenticate the pre-redemption curve before changing its reserves and supply.
             if market.tranches.junior_reserve_shares > 0 && !market.curve_wiped() {
                 market.bind_current_oracle(ctx.remaining_accounts)?;

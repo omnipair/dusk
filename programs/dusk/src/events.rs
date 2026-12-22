@@ -52,10 +52,20 @@ pub struct MarketCreated {
     pub quote_decimals: u8,
 }
 
+/// The operator's absolute daily outflow cap per side; zero means none.
+#[event]
+pub struct OutflowCapUpdated {
+    pub market: Pubkey,
+    pub base_amount: u64,
+    pub quote_amount: u64,
+    pub metadata: MarketEventMetadata,
+}
+
 #[event]
 pub struct MarketReduceOnlyUpdated {
     pub market: Pubkey,
     pub reduce_only: bool,
+    pub withdrawals_paused: bool,
     pub metadata: MarketEventMetadata,
 }
 
@@ -270,6 +280,9 @@ pub struct YieldClaimed {
     /// Total amount credited to the recipient after transfer fees.
     pub recipient_credit: u64,
     pub metadata: MarketEventMetadata,
+    /// Swap fees still claimable by the holder after this claim: a harvest
+    /// pays at most the outflow breaker's room, swap fees first.
+    pub swap_fee_remaining: u64,
 }
 
 #[event]
@@ -732,7 +745,11 @@ pub struct LeveragePositionClosed {
     pub interest_paid: u64,
     pub collateral_sold: u64,
     pub closeout_value: u64,
+    /// Net debt-token atoms paid to the owner now.
     pub residual: u64,
+    /// Debt-token atoms realized but parked by the outflow breaker, owed to
+    /// the owner through `withdraw_parked_payout` (before its transfer fee).
+    pub parked: u64,
     pub swap: LeverageSwapReceipt,
     pub metadata: MarketEventMetadata,
 }
@@ -760,6 +777,9 @@ pub struct LeveragePositionUpdated {
     pub closeout_value: u64,
     /// Net tokens paid to the owner by this update, if any.
     pub owner_credit: u64,
+    /// Debt-token atoms this update realized for the owner but parked by the
+    /// outflow breaker, withdrawn later with `withdraw_parked_payout`.
+    pub parked: u64,
     /// Interest actually repaid by this action, in debt-token atoms.
     pub interest_paid: u64,
     pub swap: Option<LeverageSwapReceipt>,
@@ -999,6 +1019,36 @@ pub struct DebtFreePositionClosed {
     pub leverage: bool,
     pub base_received: u64,
     pub quote_received: u64,
+    pub metadata: MarketEventMetadata,
+}
+
+/// A repaid leverage position paid out the part of its collateral the outflow
+/// breaker's room allowed; the rest stays in the open position until a later
+/// withdrawal empties and closes it.
+#[event]
+pub struct RepaidLeveragePartlyWithdrawn {
+    pub market: Pubkey,
+    pub position: Pubkey,
+    pub owner: Pubkey,
+    pub base_received: u64,
+    pub quote_received: u64,
+    pub collateral_remaining: u64,
+    pub metadata: MarketEventMetadata,
+}
+
+/// Part or all of a leverage position's parked payout was paid. The account
+/// closes once nothing is parked, held or owed.
+#[event]
+pub struct ParkedPayoutWithdrawn {
+    pub market: Pubkey,
+    pub position: Pubkey,
+    pub owner: Pubkey,
+    pub debt_asset_mint: Pubkey,
+    /// Net debt-token atoms the owner received.
+    pub received: u64,
+    /// Debt-token atoms still parked.
+    pub remaining: u64,
+    pub closed: bool,
     pub metadata: MarketEventMetadata,
 }
 

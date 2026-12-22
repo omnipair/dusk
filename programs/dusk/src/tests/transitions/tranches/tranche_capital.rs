@@ -192,7 +192,7 @@ fn partitioned_losses_burn_the_same_junior_shares_as_one_loss() {
     );
 }
 
-/// Nemesis N5-REV-01: a generation whose receipt price is so high that the
+/// A generation whose receipt price is so high that the
 /// whole pool could no longer enter without passing the `u64` receipt supply
 /// is archivable even before its backing per receipt reaches 0.1% of opening.
 #[test]
@@ -216,7 +216,7 @@ fn a_generation_the_pool_could_not_refill_is_archivable() {
     assert!(!TrancheCapital::default().archivable(1).unwrap());
 }
 
-/// Nemesis N120R2-HLP-01: a one-share seed opens at 1,000 receipts per share.
+/// A one-share seed opens at 1,000 receipts per share.
 /// That price alone is no loss, so the generation is not archivable on a
 /// large pool until a real loss makes it hollow.
 #[test]

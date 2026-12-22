@@ -1,6 +1,6 @@
 // Backstops that must not fail on interest accounting: price-free exits
-// after a recorded deficit (audit AI-001) and terminal hLP closes on a
-// drained borrowed asset (audit AI-002).
+// after a recorded deficit and terminal hLP closes on a
+// drained borrowed asset.
 use super::*;
 use crate::{
     state::AmmState,
@@ -94,7 +94,7 @@ fn wiped_market() -> (Market, BorrowPosition, BorrowPosition) {
     (market, b, c)
 }
 
-/// AI-001: after a deficit every price-free exit still runs through the
+/// After a deficit every price-free exit still runs through the
 /// prelude and finalizer its instruction uses; only swaps, new credit and
 /// new capital refuse.
 #[test]
@@ -257,7 +257,7 @@ fn deficit_keeps_price_free_exits_open() {
     }
 }
 
-/// DUSK-006: an srLP exit is cash-gated, not health-gated. In a wiped market
+/// An srLP exit is cash-gated, not health-gated. In a wiped market
 /// the wiped side's remaining debt reads low health; the exit still pays the
 /// healthy asset's principal.
 #[test]
@@ -305,7 +305,7 @@ fn insolvent_vault_market(markup: u16, cash_left: u64) -> Market {
     market
 }
 
-/// AI-002: the native terminal close of an insolvent vault never fails on
+/// The native terminal close of an insolvent vault never fails on
 /// borrowed-asset cash. The bounty is capped at cash, the protocol share
 /// takes what is left, and the absorbed loss is what actually left cash.
 #[test]
@@ -337,7 +337,7 @@ fn terminal_hlp_close_never_fails_on_drained_borrowed_cash() {
     }
 }
 
-/// AI-002, flash variant: a full flash close settles into drained borrowed
+/// Flash variant: a full flash close settles into drained borrowed
 /// cash at any markup. The vault's borrowed claim tracks its principal, so
 /// the funding paid never exceeds the buyer's credit and the credit covers
 /// the protocol share; the settlement also takes that share only as far as
@@ -367,7 +367,7 @@ fn terminal_hlp_flash_never_fails_on_drained_borrowed_cash() {
 }
 
 
-/// AI-004: a write-off found at recognition is absorbed after the same
+/// A write-off found at recognition is absorbed after the same
 /// accrual's public interest is credited, so the recorded deficit covers it
 /// and the ledger ends with no unrecorded gap.
 #[test]
@@ -592,14 +592,14 @@ fn frozen_hlp_cohort_keeps_earning_swap_fees() {
         .record_swap_fee_allocation(1_000_000, 0, 0, 0, 0, Default::default(), supply)
         .unwrap();
     market.checkpoint_hlp_yield_from_srlp(MarketAsset::Base).unwrap();
-    // The fee waits for the vault's next slot (Nemesis R4-AMM-01).
+    // The fee waits for the vault's next slot.
     assert_eq!(market.base_hlp_vault.base_swap_fee_growth_index_q64, before);
     market.last_update_slot += 1;
     market.checkpoint_hlp_yield_from_srlp(MarketAsset::Base).unwrap();
     assert!(market.base_hlp_vault.base_swap_fee_growth_index_q64 > before);
 }
 
-/// Nemesis R2-LEND-03: a wiped market's capacity previews quote what
+/// A wiped market's capacity previews quote what
 /// execution allows: no new credit, and no withdrawal while the position owes
 /// either asset. A debt-free position still withdraws everything.
 #[test]

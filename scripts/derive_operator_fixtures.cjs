@@ -110,10 +110,15 @@ function encodeAccount(name,value) {
   return Buffer.concat([newCoder.accountDiscriminator(name),body.subarray(0,size)]);
 }
 const oldAuthority=oldCoder.decode('FutarchyAuthority',original('programs/dusk/src/tests/fixtures/vob-authority-20260929.bin'));
-const authority=encodeAccount('FutarchyAuthority',adapt(oldAuthority,{defined:{name:'FutarchyAuthority'}}));
-// The FutarchyAuthority layout has not changed since Market layout 18, so its
-// derived fixture keeps that name; a layout change shows up as a diff here.
-const authorityTarget='programs/dusk/src/tests/fixtures/vob-authority-layout18.bin';
+const adaptedAuthority=adapt(oldAuthority,{defined:{name:'FutarchyAuthority'}});
+// Outflow breaker fields: one listed guardian (the smoke suite's first
+// guardian; unused slots are the default key) and a 10% daily cap share.
+adaptedAuthority.guardians={keys:[new PublicKey('3YL87sTCrHMB6DYKorE9CCN4dL45kZPahoREcMLDY6QV'),...Array(4).fill(PublicKey.default)]};
+adaptedAuthority.outflow_cap_bps=1_000;
+const authority=encodeAccount('FutarchyAuthority',adaptedAuthority);
+// The FutarchyAuthority layout last changed at Market layout 25 (guardian list
+// and outflow cap share), so its derived fixture carries that name.
+const authorityTarget='programs/dusk/src/tests/fixtures/vob-authority-layout25.bin';
 writeFileSync(authorityTarget,authority);
 process.stdout.write(`${authorityTarget} ${createHash('sha256').update(authority).digest('hex')}\n`);
 for(const name of ['hlp-entry','vob-market','hlp-entry-funding']) {

@@ -435,4 +435,14 @@ pub enum ErrorCode {
     MultisigOwnerUnsupported,
     #[msg("A market must launch at a price from 1e-12 to 1e12 quote per whole base token")]
     LaunchPriceOutOfRange,
+    #[msg("Outflow cap reached: try again later or withdraw less; the log says what fits now")]
+    OutflowLimitExceeded,
+    #[msg("Withdrawals are paused for this market")]
+    WithdrawalsPaused,
+    #[msg("Only a guardian or the futarchy authority may change this guard")]
+    InvalidGuardian,
+    #[msg("Outflow cap share must be between 1 and 10,000 basis points")]
+    InvalidOutflowCap,
+    #[msg("Guardians must be 1 to 5 distinct keys, none the default key")]
+    InvalidGuardianList,
 }

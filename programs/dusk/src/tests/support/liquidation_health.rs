@@ -1,6 +1,6 @@
 impl LiquidationHealth {
     /// The former emergency band (equity at most 70% of maintenance). Emergency
-    /// settlement now opens only at EMA insolvency (Nemesis R2-LEV-01); the
+    /// settlement now opens only at EMA insolvency; the
     /// band remains for the liquidation economics analyses.
     pub fn emergency_allowed(&self) -> Result<bool> {
         self.validate()?;

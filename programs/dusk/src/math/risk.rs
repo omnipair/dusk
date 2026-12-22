@@ -51,9 +51,8 @@ pub(crate) fn ema_decay_nad(last_slot: u64, current_slot: u64, half_life_ms: u64
 /// a billionth of a unit. Steps far below one unit accumulate in the
 /// remainder, so the EMA keeps its half-life at every price, and frequent
 /// updates cannot hold it short of a steady observation: while the value
-/// differs from the observation the step is at least one billionth
-/// (DUSK-001, Nemesis P154-AMM-02). Zero is the uninitialised sentinel:
-/// either side at zero yields the observation.
+/// differs from the observation the step is at least one billionth. Zero is
+/// the uninitialised sentinel: either side at zero yields the observation.
 pub(crate) fn price_ema(previous: (u128, i32), observed: u128, alpha_nad: u64) -> (u128, i32) {
     let (value, remainder) = previous;
     if value == 0 || observed == 0 {

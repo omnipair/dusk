@@ -1575,7 +1575,11 @@ export class DuskWrite {
     }, remainingAccounts: params.remainingAccounts });
   }
 
-  /** Return all collateral after a complete leverage repayment and close the position. */
+  /** After a complete leverage repayment, return the collateral the outflow breaker's room allows
+   * (`outflowPayoutRoom`). The rest stays in the open position; the withdrawal that empties it closes
+   * the position. Set `minCollateralOut` to what the room covers, or a partial payout reverts. The
+   * preview applies the futarchy authority's current share, the program the market's own until its
+   * next interest accrual, so right after a share change the room can differ; allow for it. */
   async withdrawRepaidLeverageInstruction(params: WithdrawRepaidLeverageParams): Promise<TransactionInstruction> {
     const market = address(params.market);
     const collateralMint = address(params.collateralMint);
@@ -1587,6 +1591,28 @@ export class DuskWrite {
           leveragePosition: address(params.leveragePosition ?? deriveLeveragePositionAddress(market, address(params.owner), address(params.positionId), address(params.namespaceAuthority ?? params.owner), programId)[0]),
           collateralVault: deriveLeverageCollateralVaultAddress(market, collateralMint, programId)[0],
           ownerCollateralAccount: address(params.ownerCollateralAccount),
+          tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
+        }, remainingAccounts: params.remainingAccounts,
+      });
+  }
+
+  /** Pay a leverage position's parked payout: debt-asset atoms a close or
+   * decrease realized that the outflow breaker could not pay at once. Pays
+   * what the payout room allows now (`outflowPayoutRoom` of the debt asset);
+   * the rest stays parked, and the withdrawal that empties a position holding
+   * nothing else closes it. Owner only. Set `minDebtOut` to what the room
+   * covers, net of the debt mint's transfer fee. */
+  async withdrawParkedPayoutInstruction(params: WithdrawParkedPayoutParams): Promise<TransactionInstruction> {
+    const market = address(params.market);
+    const debtMint = address(params.debtMint);
+    const programId = this.program.programId;
+    return this.instruction("withdrawParkedPayout",
+      { minDebtOut: integerBN(params.minDebtOut, "minDebtOut") }, {
+        accounts: {
+          market, owner: address(params.owner), debtMint,
+          leveragePosition: address(params.leveragePosition ?? deriveLeveragePositionAddress(market, address(params.owner), address(params.positionId), address(params.namespaceAuthority ?? params.owner), programId)[0]),
+          debtReserveVault: deriveMarketReserveVaultAddress(market, debtMint, programId)[0],
+          ownerDebtAccount: address(params.ownerDebtAccount),
           tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
         }, remainingAccounts: params.remainingAccounts,
       });
@@ -2333,7 +2359,7 @@ function anchorMarketConfig(config: MarketLaunchConfig): DuskDefinedInput<"marke
     throw new Error("concentrated markets require an enabled center controller");
   }
   // The hollow junior rollover's spot/EMA band: zero would refuse every
-  // rollover on a market that trades (Nemesis N120R2-IF-01).
+  // rollover on a market that trades.
   if (!Number.isInteger(config.settlementDivergenceBps)
       || config.settlementDivergenceBps < 1 || config.settlementDivergenceBps > 10_000) {
     throw new Error("settlementDivergenceBps must be 1 to 10,000");
@@ -2439,6 +2465,18 @@ export interface WithdrawAllCollateralParams extends LendingPositionAccounts {
   ownerQuoteAccount: AddressLike;
   minBaseOut: RawAmount;
   minQuoteOut: RawAmount;
+}
+
+export interface WithdrawParkedPayoutParams {
+  market: AddressLike;
+  owner: AddressLike;
+  namespaceAuthority?: AddressLike;
+  positionId: AddressLike;
+  leveragePosition?: AddressLike;
+  debtMint: AddressLike;
+  ownerDebtAccount: AddressLike;
+  minDebtOut: RawAmount;
+  remainingAccounts?: AccountMeta[];
 }
 
 export interface WithdrawRepaidLeverageParams {

@@ -72,9 +72,8 @@ impl LiquidationHealth {
     /// position's tiered rate falls as its collateral shrinks, but liquidation
     /// does not count that drop. A fill that raises debt per collateral leaves
     /// lenders more exposed whatever the smaller position's rate, and could
-    /// force partials ending in bad debt that a full close avoids (Nemesis
-    /// CF-01). Borrow positions keep their stored rate, so for them nothing
-    /// changes.
+    /// force partials ending in bad debt that a full close avoids. Borrow
+    /// positions keep their stored rate, so for them nothing changes.
     pub fn improves(&self, after: Self) -> Result<bool> {
         self.validate()?;
         after.validate()?;
@@ -195,7 +194,7 @@ pub struct BorrowPosition {
     /// it was recorded, of the contribution beside it. Global health counts
     /// a side's contributions at no more than their value at today's price,
     /// so a contribution capped at a lower price cannot grow past its cap
-    /// when the collateral appreciates (DUSK-027).
+    /// when the collateral appreciates.
     pub global_health_base_value_for_quote_debt_nad: u128,
     pub global_health_quote_value_for_base_debt_nad: u128,
     pub base_liquidation_cf_bps: u16,
@@ -204,8 +203,7 @@ pub struct BorrowPosition {
     /// (`MarketAsset::code`): other borrowers' effective debt per unit of the
     /// pessimistic curve's debt reserve, in nad. A withdrawal re-issues the CF
     /// for the collateral that remains at no more crowding than this, so later
-    /// debt or LP exits cannot freeze the position's collateral (Nemesis
-    /// R3-LEND-02).
+    /// debt or LP exits cannot freeze the position's collateral.
     pub liquidation_crowding_nad: [u64; 2],
     pub base_referral_partner: Pubkey,
     pub quote_referral_partner: Pubkey,

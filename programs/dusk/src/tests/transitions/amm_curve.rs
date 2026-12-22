@@ -1504,7 +1504,7 @@ fn single_band_curves_reconstruct_beyond_a_512_bit_discriminant() {
     }
 }
 
-/// Nemesis R154-AMM-01: a band narrower than one price unit (1e-18) around its
+/// A band narrower than one price unit (1e-18) around its
 /// center still places the center's point in the band, at the center's spot.
 /// Comparing the price with floored boundary prices rounded a boundary onto
 /// the center and chose a tail formula.

@@ -703,7 +703,7 @@ fn stressed_hlp_recovery_improves_the_matching_swap_and_restores_the_hedge() {
     assert_eq!(ordinary_srlp_shares_after, ordinary_srlp_shares_before);
 }
 
-/// Nemesis R4-AMM-01: hLP receipts minted before a swap and burned after it,
+/// hLP receipts minted before a swap and burned after it,
 /// in one slot, earn none of its fee. Ordinary srLP earns as if they were
 /// never minted, and the earlier holders are paid in the next slot.
 #[test]
@@ -765,7 +765,7 @@ fn same_slot_hlp_entry_and_exit_earn_no_swap_fee() {
     assert_eq!(holder_index(&jit), holder_index(&honest));
 }
 
-/// Nemesis R150-01: hLP receipts minted after a swap, in its slot, pay for
+/// hLP receipts minted after a swap, in its slot, pay for
 /// their share of its waiting fee. An entrant that leaves in the next slot
 /// ends no better than a round trip without the swap, and the earlier
 /// holders keep the whole fee.
@@ -1325,10 +1325,9 @@ fn preview_and_spot_share_the_exact_post_quote_state_lifecycle() {
     assert!(withdrawal.base_amount_out < protected_after.saturating_add(withdrawal.base_amount_out));
 }
 
-/// Nemesis N5-LEND-01, decided with the user on 2026-12-10. A collateral
-/// withdrawal is limited by the position's own liquidation CF alone: market
-/// health does not gate it, so it may lower market health. The capacity
-/// preview reports the same limit execution enforces.
+/// A collateral withdrawal is limited by the position's own liquidation CF
+/// alone, by design: market health does not gate it, so it may lower market
+/// health. The capacity preview reports the same limit execution enforces.
 #[test]
 fn a_withdrawal_is_limited_by_the_position_alone() {
     /// Largest withdrawal the position's own health admits.
@@ -1439,7 +1438,7 @@ fn r2_max_withdraw(market: &Market, position: &BorrowPosition) -> u64 {
     low
 }
 
-/// Nemesis R2-LEND-02. After the collateral appreciated, the read-time
+/// After the collateral appreciated, the read-time
 /// contribution cap priced at the directional EMA, so a same-slot sale raised
 /// the counted collateral and the market health new borrowers' terms are
 /// priced on.
@@ -1491,7 +1490,7 @@ fn a_same_slot_push_does_not_move_the_contribution_cap() {
     }
 }
 
-/// Nemesis R2-LEND-01. A third party's one-atom donation in a slot where it
+/// A third party's one-atom donation in a slot where it
 /// had pushed the price down re-recorded an under-cap position at the
 /// directional price. After the push was reversed the recorded value stayed
 /// low, so market health stayed low (116.88% against 128.86%) and crowded
@@ -1741,7 +1740,7 @@ fn existing_position_capacity_fixture(debt_asset: MarketAsset) -> (Market, Borro
     (market, position)
 }
 
-/// Nemesis CF-05: `max_repay_amount` is the repayment the flash liquidation
+/// `max_repay_amount` is the repayment the flash liquidation
 /// executes now, not the legacy restore-to-floor rule. Debt grows from
 /// healthy through partial-only to full-close states; at every step the
 /// preview reports the full close's repayment when one is allowed, the
@@ -1903,8 +1902,8 @@ fn crowded_quote_debt_market() -> Market {
     market
 }
 
-/// DUSK-026: an existing loan cannot keep a CF issued for transient
-/// collateral. A withdrawal never raises the stored CF (Nemesis R3-LEND-02);
+/// An existing loan cannot keep a CF issued for transient
+/// collateral. A withdrawal never raises the stored CF;
 /// a borrow against a large transient deposit does, and withdrawing that
 /// deposit re-issues the CF of the collateral that remains.
 #[test]
@@ -1960,7 +1959,7 @@ fn new_position_borrow_capacity(market: &Market, collateral: u64) -> u64 {
         .unwrap()
 }
 
-/// Audit F1 (opened by DUSK-006): depth that left cannot be restored for the
+/// Depth that left cannot be restored for the
 /// length of a transaction to underwrite new debt. Borrow capacity and market
 /// health stay where the exit left them, then recover at the depth EMA rate.
 #[test]
@@ -1983,9 +1982,9 @@ fn depth_restored_in_the_same_slot_does_not_underwrite_new_debt() {
     assert!(new_position_borrow_capacity(&later, 300_000) > honest);
 }
 
-/// Re-audit M-1: holding the restored depth for a few minutes does not buy it
+/// Holding the restored depth for a few minutes does not buy it
 /// back. Admission depth recovers with at least a six-hour half-life, even
-/// when the depth EMA uses the one-minute minimum (Nemesis P153 NM-004).
+/// when the depth EMA uses the one-minute minimum.
 #[test]
 fn admission_depth_recovers_no_faster_than_a_six_hour_half_life() {
     let (after_exit, reentered) = exit_then_same_slot_reentry(crowded_quote_debt_market());
@@ -2027,7 +2026,7 @@ fn admission_depth_recovers_no_faster_than_a_six_hour_half_life() {
     assert!(held_capacity * 20 < restored_capacity, "{held_capacity} of {restored_capacity}");
 }
 
-/// Audit F1, withdrawal variant: restored depth does not let a borrower take
+/// Restored depth does not let a borrower take
 /// out collateral the depth that remains does not support.
 #[test]
 fn depth_restored_in_the_same_slot_does_not_free_collateral() {
@@ -2047,7 +2046,7 @@ fn depth_restored_in_the_same_slot_does_not_free_collateral() {
     assert_eq!(withdrawable(&reentered), withdrawable(&after_exit));
 }
 
-/// DUSK-026: a loan drawn against transient collateral cannot withdraw that
+/// A loan drawn against transient collateral cannot withdraw that
 /// collateral once the debt exceeds what the remaining collateral supports.
 #[test]
 fn transient_collateral_does_not_carry_its_cf_to_a_smaller_position() {
@@ -2249,7 +2248,7 @@ fn exhausted_hlp_waterfall_cancels_unpaid_interest_and_keeps_zero_value_receipts
 fn snapshot() -> (Market, Clock) {
     // Derived from the immutable devnet capture and encoded directly with the
     // current layout. No old-account conversion runs in this regression test.
-    let bytes = include_bytes!("../fixtures/hlp-entry-layout24.bin");
+    let bytes = include_bytes!("../fixtures/hlp-entry-layout25.bin");
     let market = Market::try_deserialize(&mut bytes.as_slice()).unwrap();
     let clock = Clock {
         slot: 500_291_305,
@@ -2346,7 +2345,7 @@ fn preview_preserves_native_identity_supply_and_market_restrictions() {
     );
 }
 
-/// NM-204: an empty side's capacity preview quotes a first deposit that
+/// An empty side's capacity preview quotes a first deposit that
 /// borrows the debt atom the deposit requires; a side with receipts quotes
 /// none.
 #[test]
@@ -2510,7 +2509,7 @@ fn market_preview_fits_in_return_data() {
     assert!(size <= 1_024, "MarketPreview serializes to {size} bytes");
 }
 
-/// Nemesis R3-LEND-05. The new-position borrow preview reports the debt the
+/// The new-position borrow preview reports the debt the
 /// borrow records after share rounding, not only the amount drawn.
 #[test]
 fn borrow_preview_reports_the_share_rounded_debt() {
@@ -2532,7 +2531,7 @@ fn borrow_preview_reports_the_share_rounded_debt() {
     assert!(rounded > 0, "the fractional index must round some draws up");
 }
 
-/// Nemesis R3-LEND-04. When other borrowers' effective debt is beyond what
+/// When other borrowers' effective debt is beyond what
 /// the pessimistic tail curve can supply, the terms report no capacity
 /// instead of a curve error, so withdrawals fail with market health and
 /// capacity previews quote zero.
@@ -2548,7 +2547,7 @@ fn debt_beyond_the_shadow_curve_quotes_no_capacity() {
     assert_eq!((terms.max_debt, terms.max_cf_bps, terms.liquidation_cf_bps), (0, 0, 0));
 }
 
-/// Nemesis R3-LEND-02: a 5x-collateralized borrower whose CF was issued
+/// A 5x-collateralized borrower whose CF was issued
 /// before other borrowers crowded the curve keeps it through their later debt
 /// and an exit of half the srLP. The withdrawal re-issue judges crowding no
 /// worse than at issue and never raises the stored CF, so the position can
@@ -2590,10 +2589,10 @@ fn later_crowding_cannot_freeze_a_withdrawal() {
         .unwrap();
 }
 
-/// Nemesis R4-LEND-01: above the exact-search bound the existing-position
+/// Above the exact-search bound the existing-position
 /// capacity preview uses a cached projection. Where other borrowers' debt
 /// reaches the shadow curve's debt reserve it must report no capacity, as
-/// execution does (R3-LEND-04), not revert with a curve error.
+/// execution does, not revert with a curve error.
 #[test]
 fn the_cached_capacity_preview_reports_no_capacity_past_the_shadow_reserve() {
     const U: u64 = 1_000_000;

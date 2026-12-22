@@ -149,11 +149,11 @@ impl Market {
             // A withdrawal re-issues the position's terms for the collateral
             // that remains. The CF grows with the position's own collateral,
             // so keeping one issued for larger, transient collateral would let
-            // debt stay against collateral that never qualified for it
-            // (DUSK-026). The re-issue judges crowding no worse than when the
-            // CF was issued and never raises the stored CF, so other
-            // borrowers' debt and LP exits cannot freeze the collateral; only
-            // the position's own withdrawal lowers it (Nemesis R3-LEND-02).
+            // debt stay against collateral that never qualified for it. The
+            // re-issue judges crowding no worse than when the CF was issued
+            // and never raises the stored CF, so other borrowers' debt and LP
+            // exits cannot freeze the collateral; only the position's own
+            // withdrawal lowers it.
             let liquidation_cf_bps = terms
                 .liquidation_cf_bps
                 .min(borrow_position.liquidation_cf_bps(debt_asset));
@@ -592,8 +592,8 @@ impl Market {
             MarketAsset::Quote => point.quote_reserve,
         };
         let crowding_nad = liquidation_crowding_nad(effective_existing_debt_nad, debt_reserve_nad)?;
-        // A re-issue may judge crowding no worse than it was at issue (Nemesis
-        // R3-LEND-02); a borrow judges it as it is.
+        // A re-issue may judge crowding no worse than it was at issue; a
+        // borrow judges it as it is.
         let effective_existing_debt_nad = match crowding_cap_nad {
             Some(cap) => effective_existing_debt_nad.min(mul_div_u128(cap as u128, debt_reserve_nad, NAD as u128)?),
             None => effective_existing_debt_nad,
@@ -605,7 +605,7 @@ impl Market {
                 Ok(quote) => quote.amount_in,
                 // The shadow curve cannot supply the external debt at all, so
                 // no capacity is left for any collateral: report none rather
-                // than a curve error (Nemesis R3-LEND-04).
+                // than a curve error.
                 Err(_) => {
                     return Ok(DynamicBorrowTerms {
                         max_debt: 0,
@@ -662,11 +662,11 @@ impl Market {
     /// position contributes at most a linear collateral value equal to the
     /// configured multiple of its own debt. The contribution records that
     /// value with its collateral amount, so later reads can cap it again at
-    /// the price of the day (DUSK-027). Both the record and the read use the
+    /// the price of the day. Both the record and the read use the
     /// symmetric EMA: the directional EMA follows a same-slot sale down, so a
     /// third-party write (a one-atom donation, a repayment) at a pushed price
     /// would record a value that undercounts the position after the price
-    /// returns (Nemesis R2-LEND-01).
+    /// returns.
     pub(crate) fn debt_capped_global_health_contribution(
         &self,
         debt_asset: MarketAsset,
@@ -935,11 +935,11 @@ impl Market {
         // At consumption the side counts no more collateral than its recorded
         // value buys at today's price. A position capped at a lower price is
         // then worth its cap, not its stored amount, and the unused room
-        // under other positions' caps cannot absorb the excess (DUSK-027).
+        // under other positions' caps cannot absorb the excess.
         // This undercounts a position recorded under its cap whose
         // collateral has since gained value, until the position is next
         // written. Today's price is the symmetric EMA, as at recording, so a
-        // same-slot sale cannot move the cap (Nemesis R2-LEND-02).
+        // same-slot sale cannot move the cap.
         let counted_value_nad = aggregate_contribution.value_nad.min(contribution_value_cap_nad);
         let collateral_price_e18 = self.pessimistic_collateral_price_e18(collateral_asset, risk, false);
         let current_contribution_cap_nad = if collateral_price_e18 == 0 {
@@ -1435,7 +1435,7 @@ impl Market {
     }
 
     /// Record each side's principal at the slot's first accrual, before the
-    /// slot's first instruction changes it (Nemesis R3-LEV-02).
+    /// slot's first instruction changes it.
     pub(crate) fn record_slot_principal(&mut self, current_slot: u64) {
         if self.debt.slot_principal_slot != current_slot {
             self.debt.slot_base_principal = self.debt.principal(MarketAsset::Base);
@@ -2005,8 +2005,8 @@ pub struct MarketHealth {
     /// The same for quote borrow debt, in base collateral.
     pub required_base_collateral_for_quote_debt_nad: u128,
     /// Quote collateral, at the market amount scale, that health counts for
-    /// base borrow debt: the recorded contribution after the read-time caps
-    /// (DUSK-027), the numerator of `base_debt_health_bps`. 0 with no base
+    /// base borrow debt: the recorded contribution after the read-time caps,
+    /// the numerator of `base_debt_health_bps`. 0 with no base
     /// borrow debt, and not measured (0) where required is `u128::MAX`. Before transfer-fee haircuts.
     pub counted_quote_collateral_for_base_debt_nad: u128,
     /// The same for quote borrow debt, in base collateral.

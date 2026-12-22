@@ -1,5 +1,4 @@
-// Regressions from the accrued-interest recheck (2026-11-16, R-1..R-5),
-// built on the recheck PoCs.
+// Regressions from the accrued-interest recheck (2026-11-16).
 use super::*;
 use crate::state::{AmmState, BorrowPosition};
 use crate::transitions::LeverageCollateralFee;
@@ -89,7 +88,7 @@ fn is_error(result: Result<()>, code: ErrorCode) -> bool {
     matches!(result, Err(error) if error == error!(code))
 }
 
-/// AI-001 recheck: exits run on a wiped market with the ledger asserted;
+/// Exits run on a wiped market with the ledger asserted;
 /// trading, deposits and borrowing refuse.
 #[test]
 fn recheck_exits_after_deficit_keep_the_ledger() {
@@ -118,7 +117,7 @@ fn recheck_exits_after_deficit_keep_the_ledger() {
     assert!(is_error(market.clone().add_liquidity(1_000, 1_000).map(|_| ()), ErrorCode::InterestDeficit));
 }
 
-/// R-1: after a deficit an indebted position cannot withdraw collateral
+/// After a deficit an indebted position cannot withdraw collateral
 /// against the frozen price; repay-then-withdraw still works.
 #[test]
 fn recheck_indebted_withdrawal_refused_after_deficit() {
@@ -145,7 +144,7 @@ fn recheck_indebted_withdrawal_refused_after_deficit() {
     market.assert_market_invariants().unwrap();
 }
 
-/// R-3: whatever the held amount, the terminal close never reverts and the
+/// Whatever the held amount, the terminal close never reverts and the
 /// held interest never becomes a borrowed-asset surplus: what the debt does
 /// not need is published to the holders in the asset it was held in.
 #[test]
@@ -199,7 +198,7 @@ fn recheck_held_interest_never_overpays_the_terminal_close() {
     }
 }
 
-/// R-5: after a deficit an hLP exit that needs a curve price refuses with
+/// After a deficit an hLP exit that needs a curve price refuses with
 /// `InterestDeficit`, and the terminal close stays the vault's exit.
 #[test]
 fn recheck_hlp_exit_after_deficit_refuses_cleanly() {
@@ -220,7 +219,7 @@ fn recheck_hlp_exit_after_deficit_refuses_cleanly() {
     market.withdraw_single_sided(MarketAsset::Base, supply).unwrap();
 }
 
-/// R-2: after a deficit, a vault the terminal close would accept is frozen
+/// After a deficit, a vault the terminal close would accept is frozen
 /// at its EMA marks, so its new interest is held for its creditors.
 #[test]
 fn recheck_insolvent_vault_holds_interest_after_deficit() {
@@ -289,7 +288,8 @@ fn wind_down_never_raises_a_deficit() {
     let supply = market.base_hlp_vault.hlp_supply;
     let plan = market.prepare_terminal_hlp_waterfall(MarketAsset::Base, 2, 0, 0).unwrap();
     plan.consume(&mut market, u64::MAX).unwrap();
-    market.finalize_amm_socialized_loss_and_observe_risk(2, Default::default()).unwrap();
+    let point = market.pricing_point_before_loss().unwrap();
+    market.finalize_amm_socialized_loss_and_observe_risk(2, point).unwrap();
     assert_eq!(deficits(&market), before);
     market.assert_market_invariants().unwrap();
     market.withdraw_single_sided(MarketAsset::Base, supply).unwrap();
@@ -354,7 +354,8 @@ fn native_wind_down_returns_only_the_live_share_of_remaining_principal() {
     for market in [&mut control, &mut burned] {
         let plan = market.prepare_terminal_hlp_waterfall(target, 2, 0, 0).unwrap();
         plan.consume(market, u64::MAX).unwrap();
-        market.finalize_amm_socialized_loss_and_observe_risk(2, Default::default()).unwrap();
+        let point = market.pricing_point_before_loss().unwrap();
+        market.finalize_amm_socialized_loss_and_observe_risk(2, point).unwrap();
         market.assert_market_invariants().unwrap();
     }
     let mut total_credit = 0;
@@ -395,7 +396,8 @@ fn native_wind_down_in_a_wiped_market_needs_no_oracle_observation() {
     let supply = market.base_hlp_vault.hlp_supply;
     let plan = market.prepare_terminal_hlp_waterfall(target, 3, 100, 0).unwrap();
     plan.consume(&mut market, u64::MAX).unwrap();
-    market.finalize_amm_socialized_loss_and_observe_risk(3, Default::default()).unwrap();
+    let point = market.pricing_point_before_loss().unwrap();
+    market.finalize_amm_socialized_loss_and_observe_risk(3, point).unwrap();
     market.assert_market_invariants().unwrap();
     assert!(market.hlp_terminally_closed(target));
     market.withdraw_single_sided(target, supply).unwrap();
@@ -418,7 +420,7 @@ fn solvent_vault_cannot_be_wound_down_in_a_healthy_market() {
     ));
 }
 
-/// Nemesis R3-REV-02. On an oracle market, a conversion check that cannot
+/// On an oracle market, a conversion check that cannot
 /// read a usable report judges at the committed marks, as the recorded
 /// restriction does, instead of reverting `ConvertExit`: an outage cannot
 /// lapse a junior exit window.
@@ -436,7 +438,7 @@ fn junior_conversion_check_survives_an_oracle_outage() {
 
 /// A frozen hLP vault with funding debt holds a loss the terminal waterfall
 /// has not realized: junior conversion is blocked, the restricted-slot clock
-/// runs, and an exit ticket's window is extended by that time (DUSK-020).
+/// runs, and an exit ticket's window is extended by that time.
 #[test]
 fn frozen_hlp_debt_blocks_junior_conversion_and_pauses_the_window() {
     let mut market = amm_market(2_000, 0);

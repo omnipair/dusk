@@ -55,7 +55,7 @@ fn operator_and_protocol_split_carries_conserve_each_accrual() {
 
 /// A recognition above `u64::MAX` is credited in u64 chunks. The event split
 /// reports the exact totals the ledgers receive instead of clamping each
-/// one at `u64::MAX` (DUSK-107).
+/// one at `u64::MAX`.
 #[test]
 fn a_multi_chunk_recognition_reports_exact_totals() {
     let mut market = operator_market(2_000, 3_000, 100_000);

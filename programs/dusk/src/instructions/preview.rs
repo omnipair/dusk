@@ -260,6 +260,24 @@ pub struct MarketPreview {
     pub leverage: PreviewLeverage,
 }
 
+/// Outflow circuit breaker room now, in raw atoms per side. An outflow from
+/// the reserve or leverage vault must fit both its side's `cash` and
+/// `custody` room; a collateral withdrawal only `custody`. Borrows fit
+/// `borrow`. Larger requests revert; take what fits and retry as it refills.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PreviewOutflow {
+    pub withdrawals_paused: bool,
+    pub base_cash: u64,
+    pub base_custody: u64,
+    pub base_borrow: u64,
+    pub quote_cash: u64,
+    pub quote_custody: u64,
+    pub quote_borrow: u64,
+    /// Each side's cash-meter cap: how much refills per 24 hours.
+    pub base_daily_cap: u64,
+    pub quote_daily_cap: u64,
+}
+
 /// What a new leverage position on each collateral asset is admitted
 /// against, from the same functions admission calls.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -612,6 +630,52 @@ impl<'info> PreviewBorrowPositionCapacity<'info> {
     }
 }
 
+#[derive(Accounts)]
+pub struct PreviewOutflowRoom<'info> {
+    #[account(
+        constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion,
+        seeds = [
+            MARKET_V2_SEED_PREFIX,
+            market.base_side.asset_mint.as_ref(),
+            market.quote_side.asset_mint.as_ref(),
+            market.params_hash.as_ref(),
+        ],
+        bump = market.bump
+    )]
+    pub market: Box<Account<'info, Market>>,
+    /// Holds the global cap share the market mirrors at its next accrual.
+    #[account(seeds = [FUTARCHY_AUTHORITY_SEED_PREFIX], bump = futarchy_authority.bump)]
+    pub futarchy_authority: Box<Account<'info, FutarchyAuthority>>,
+}
+
+impl<'info> PreviewOutflowRoom<'info> {
+    /// Outflow circuit breaker room now, under the global cap share the next
+    /// metered instruction applies. Reads only the breaker state, so it needs
+    /// no oracle.
+    pub fn handle(ctx: Context<Self>) -> Result<PreviewOutflow> {
+        let market: &Market = &ctx.accounts.market;
+        let cap_bps = ctx.accounts.futarchy_authority.outflow_cap_bps;
+        let slot = Clock::get()?.slot;
+        let outflow = market.outflow_available(slot, cap_bps, crate::state::OutflowKind::Outflow)?;
+        let borrow = market.outflow_available(slot, cap_bps, crate::state::OutflowKind::Borrow)?;
+        let mut state = *market.outflow;
+        state.advance(slot)?;
+        state.cap_bps = cap_bps;
+        let daily_cap = |side: usize| u64::try_from(state.cap_nad(0, side) / u128::from(NAD)).unwrap_or(u64::MAX);
+        Ok(PreviewOutflow {
+            withdrawals_paused: market.outflow.withdrawals_paused,
+            base_cash: outflow[0][0],
+            base_custody: outflow[0][1],
+            base_borrow: borrow[0][0].min(borrow[0][1]),
+            quote_cash: outflow[1][0],
+            quote_custody: outflow[1][1],
+            quote_borrow: borrow[1][0].min(borrow[1][1]),
+            base_daily_cap: daily_cap(0),
+            quote_daily_cap: daily_cap(1),
+        })
+    }
+}
+
 impl<'info> PreviewMarket<'info> {
     pub fn handle_preview(ctx: Context<Self>) -> Result<MarketPreview> {
         ctx.accounts.market.update()?;
@@ -940,7 +1004,7 @@ impl<'info> PreviewBorrowCapacity<'info> {
             )?,
         };
         let reduce_only = ctx.accounts.futarchy_authority.is_reduce_only(market.reduce_only);
-        // `borrow` also reverts before the market starts (Nemesis R4-LEND-03).
+        // `borrow` also reverts before the market starts.
         let closed = reduce_only || Clock::get()?.unix_timestamp < market.config.start_time;
         let quote = market.borrow_capacity_quote_with_market_fees(
             collateral_asset,
@@ -1095,8 +1159,8 @@ fn preview_position_debt_side(
     let eligible = health.eligible()?;
     // The repayment the flash liquidation would execute now, quoted as
     // `begin_flash_liquidation` quotes it: the full close's when one is
-    // allowed, otherwise the close-factor partial's (Nemesis CF-05). The
-    // debt fee changes only the payment, not the repayment.
+    // allowed, otherwise the close-factor partial's. The debt fee changes
+    // only the payment, not the repayment.
     let max_repay_amount = if eligible {
         let quote = |full| {
             market.quote_flash_liquidation(

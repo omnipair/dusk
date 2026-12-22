@@ -5,7 +5,7 @@
  * IDL can be found at `target/idl/leverage_delegate.json`.
  */
 export type LeverageDelegate = {
-  "address": "DeLegABhDLREbDpwwcsbkHvDS5MwqKPAw1CJKoooUXFQ",
+  "address": "DeLeg2Ls6rAdG8z3tgt8u8XKJh3La96zVFX2GFYaRsim",
   "metadata": {
     "name": "leverageDelegate",
     "version": "2.0.0",
@@ -874,42 +874,42 @@ export type LeverageDelegate = {
                 191,
                 215,
                 212,
-                33,
-                74,
-                68,
-                126,
-                168,
                 251,
-                64,
-                60,
-                251,
-                142,
-                177,
-                167,
-                146,
-                144,
-                83,
-                163,
-                155,
+                99,
+                56,
+                173,
+                153,
+                111,
+                148,
+                21,
+                75,
+                3,
+                218,
+                23,
+                103,
+                79,
+                180,
+                128,
+                81,
+                2,
+                39,
                 161,
-                57,
-                93,
-                175,
-                240,
-                188,
-                80,
-                198,
-                110,
-                6,
-                64,
-                2
+                28,
+                97,
+                171,
+                128,
+                186,
+                27,
+                5,
+                63,
+                183
               ]
             }
           }
         },
         {
           "name": "duskProgram",
-          "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
         },
         {
           "name": "token2022Program",
@@ -1238,42 +1238,42 @@ export type LeverageDelegate = {
                 191,
                 215,
                 212,
-                33,
-                74,
-                68,
-                126,
-                168,
                 251,
-                64,
-                60,
-                251,
-                142,
-                177,
-                167,
-                146,
-                144,
-                83,
-                163,
-                155,
+                99,
+                56,
+                173,
+                153,
+                111,
+                148,
+                21,
+                75,
+                3,
+                218,
+                23,
+                103,
+                79,
+                180,
+                128,
+                81,
+                2,
+                39,
                 161,
-                57,
-                93,
-                175,
-                240,
-                188,
-                80,
-                198,
-                110,
-                6,
-                64,
-                2
+                28,
+                97,
+                171,
+                128,
+                186,
+                27,
+                5,
+                63,
+                183
               ]
             }
           }
         },
         {
           "name": "duskProgram",
-          "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
         },
         {
           "name": "token2022Program",
@@ -1448,42 +1448,42 @@ export type LeverageDelegate = {
                 191,
                 215,
                 212,
-                33,
-                74,
-                68,
-                126,
-                168,
                 251,
-                64,
-                60,
-                251,
-                142,
-                177,
-                167,
-                146,
-                144,
-                83,
-                163,
-                155,
+                99,
+                56,
+                173,
+                153,
+                111,
+                148,
+                21,
+                75,
+                3,
+                218,
+                23,
+                103,
+                79,
+                180,
+                128,
+                81,
+                2,
+                39,
                 161,
-                57,
-                93,
-                175,
-                240,
-                188,
-                80,
-                198,
-                110,
-                6,
-                64,
-                2
+                28,
+                97,
+                171,
+                128,
+                186,
+                27,
+                5,
+                63,
+                183
               ]
             }
           }
         },
         {
           "name": "duskProgram",
-          "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
         },
         {
           "name": "protocolFee",
@@ -1669,42 +1669,42 @@ export type LeverageDelegate = {
                 191,
                 215,
                 212,
-                33,
-                74,
-                68,
-                126,
-                168,
                 251,
-                64,
-                60,
-                251,
-                142,
-                177,
-                167,
-                146,
-                144,
-                83,
-                163,
-                155,
+                99,
+                56,
+                173,
+                153,
+                111,
+                148,
+                21,
+                75,
+                3,
+                218,
+                23,
+                103,
+                79,
+                180,
+                128,
+                81,
+                2,
+                39,
                 161,
-                57,
-                93,
-                175,
-                240,
-                188,
-                80,
-                198,
-                110,
-                6,
-                64,
-                2
+                28,
+                97,
+                171,
+                128,
+                186,
+                27,
+                5,
+                63,
+                183
               ]
             }
           }
         },
         {
           "name": "duskProgram",
-          "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
         },
         {
           "name": "protocolFee",
@@ -1924,42 +1924,42 @@ export type LeverageDelegate = {
                 191,
                 215,
                 212,
-                33,
-                74,
-                68,
-                126,
-                168,
                 251,
-                64,
-                60,
-                251,
-                142,
-                177,
-                167,
-                146,
-                144,
-                83,
-                163,
-                155,
+                99,
+                56,
+                173,
+                153,
+                111,
+                148,
+                21,
+                75,
+                3,
+                218,
+                23,
+                103,
+                79,
+                180,
+                128,
+                81,
+                2,
+                39,
                 161,
-                57,
-                93,
-                175,
-                240,
-                188,
-                80,
-                198,
-                110,
-                6,
-                64,
-                2
+                28,
+                97,
+                171,
+                128,
+                186,
+                27,
+                5,
+                63,
+                183
               ]
             }
           }
         },
         {
           "name": "duskProgram",
-          "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
         },
         {
           "name": "protocolFee",
@@ -2201,35 +2201,35 @@ export type LeverageDelegate = {
                 191,
                 215,
                 212,
-                33,
-                74,
-                68,
-                126,
-                168,
                 251,
-                64,
-                60,
-                251,
-                142,
-                177,
-                167,
-                146,
-                144,
-                83,
-                163,
-                155,
+                99,
+                56,
+                173,
+                153,
+                111,
+                148,
+                21,
+                75,
+                3,
+                218,
+                23,
+                103,
+                79,
+                180,
+                128,
+                81,
+                2,
+                39,
                 161,
-                57,
-                93,
-                175,
-                240,
-                188,
-                80,
-                198,
-                110,
-                6,
-                64,
-                2
+                28,
+                97,
+                171,
+                128,
+                186,
+                27,
+                5,
+                63,
+                183
               ]
             }
           }
@@ -2312,42 +2312,42 @@ export type LeverageDelegate = {
                 191,
                 215,
                 212,
-                33,
-                74,
-                68,
-                126,
-                168,
                 251,
-                64,
-                60,
-                251,
-                142,
-                177,
-                167,
-                146,
-                144,
-                83,
-                163,
-                155,
+                99,
+                56,
+                173,
+                153,
+                111,
+                148,
+                21,
+                75,
+                3,
+                218,
+                23,
+                103,
+                79,
+                180,
+                128,
+                81,
+                2,
+                39,
                 161,
-                57,
-                93,
-                175,
-                240,
-                188,
-                80,
-                198,
-                110,
-                6,
-                64,
-                2
+                28,
+                97,
+                171,
+                128,
+                186,
+                27,
+                5,
+                63,
+                183
               ]
             }
           }
         },
         {
           "name": "duskProgram",
-          "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
         },
         {
           "name": "tokenProgram",
@@ -3092,7 +3092,7 @@ export type LeverageDelegate = {
               "it was recorded, of the contribution beside it. Global health counts",
               "a side's contributions at no more than their value at today's price,",
               "so a contribution capped at a lower price cannot grow past its cap",
-              "when the collateral appreciates (DUSK-027)."
+              "when the collateral appreciates."
             ],
             "type": "u128"
           },
@@ -3115,8 +3115,7 @@ export type LeverageDelegate = {
               "(`MarketAsset::code`): other borrowers' effective debt per unit of the",
               "pessimistic curve's debt reserve, in nad. A withdrawal re-issues the CF",
               "for the collateral that remains at no more crowding than this, so later",
-              "debt or LP exits cannot freeze the position's collateral (Nemesis",
-              "R3-LEND-02)."
+              "debt or LP exits cannot freeze the position's collateral."
             ],
             "type": {
               "array": [
@@ -3255,9 +3254,11 @@ export type LeverageDelegate = {
             "type": "u64"
           },
           {
-            "name": "reserved",
+            "name": "payoutRoom",
             "docs": [
-              "Reserved to preserve the position account layout."
+              "Payout lane room the close pays within, in debt-asset atoms, set",
+              "before the delegate callback so Dusk and the delegate split the",
+              "residual the same way. The rest is parked for the owner."
             ],
             "type": "u64"
           }
@@ -3693,7 +3694,7 @@ export type LeverageDelegate = {
           {
             "name": "globalHealthBaseValueForQuoteDebtNad",
             "docs": [
-              "Sum of the positions' contribution values, in debt nad (DUSK-027)."
+              "Sum of the positions' contribution values, in debt nad."
             ],
             "type": "u128"
           },
@@ -3766,8 +3767,7 @@ export type LeverageDelegate = {
               "first interest accrual, plus principal borrowed since. Its excess over",
               "current principal is the principal repaid within the slot, which the",
               "leverage reference takes off cash, so cash a transaction raises by",
-              "repaying debt cannot raise the reference a position stores (Nemesis",
-              "R3-LEV-02)."
+              "repaying debt cannot raise the reference a position stores."
             ],
             "type": "u64"
           },
@@ -4076,6 +4076,46 @@ export type LeverageDelegate = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "guardians",
+            "docs": [
+              "Emergency keys: each may switch reduce-only and withdrawal pauses on,",
+              "never off. Members first, unused slots the default key. The futarchy",
+              "authority sets the whole list and switches guards off."
+            ],
+            "type": {
+              "defined": {
+                "name": "guardians"
+              }
+            }
+          },
+          {
+            "name": "outflowCapBps",
+            "docs": [
+              "Share of a meter's floor that may leave a market per 24 hours."
+            ],
+            "type": "u16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "guardians",
+      "docs": [
+        "Guardian slots, members first and unused slots the default key."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "keys",
+            "type": {
+              "array": [
+                "pubkey",
+                5
+              ]
+            }
           }
         ]
       }
@@ -4350,7 +4390,7 @@ export type LeverageDelegate = {
             "docs": [
               "Slot of the vault's last yield checkpoint. Swap fees the vault earns",
               "in a slot wait in `unallocated_*_swap_fee_amount` until its first",
-              "checkpoint in a later slot (Nemesis R4-AMM-01)."
+              "checkpoint in a later slot."
             ],
             "type": "u64"
           },
@@ -4881,6 +4921,16 @@ export type LeverageDelegate = {
             "type": "u64"
           },
           {
+            "name": "parkedPayout",
+            "docs": [
+              "Debt-asset atoms a close or decrease realized for the owner that the",
+              "outflow breaker could not pay at once. The owner withdraws them with",
+              "`withdraw_parked_payout`; the account stays open until they are paid.",
+              "Not collateral: never counted in health and never seized."
+            ],
+            "type": "u64"
+          },
+          {
             "name": "marginTerms",
             "type": {
               "defined": {
@@ -5184,6 +5234,18 @@ export type LeverageDelegate = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "outflow",
+            "docs": [
+              "Outflow circuit breaker (see `state/outflow.rs`). Last, so every",
+              "earlier field keeps its offset."
+            ],
+            "type": {
+              "defined": {
+                "name": "outflowState"
+              }
+            }
           }
         ]
       }
@@ -5633,6 +5695,135 @@ export type LeverageDelegate = {
       }
     },
     {
+      "name": "outflowMeter",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "levelNad",
+            "docs": [
+              "Used capacity in billionths of a raw token atom: raised by every metered",
+              "outflow, lowered only by the linear refill, never by an inflow."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "floorNad",
+            "docs": [
+              "Pessimistic balance of the vaults this meter watches, in billionths of",
+              "a raw token atom."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "floorInitSlot",
+            "docs": [
+              "One plus the slot at which the floor was first set; zero while unset."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "outflowSide",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "meters",
+            "docs": [
+              "`[cash, custody]`."
+            ],
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "outflowMeter"
+                  }
+                },
+                2
+              ]
+            }
+          },
+          {
+            "name": "observed",
+            "docs": [
+              "Balances of `[reserve, collateral, leverage]` vaults at the end of the",
+              "last metered instruction that included each."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                3
+              ]
+            }
+          },
+          {
+            "name": "leverageVault",
+            "docs": [
+              "Canonical leverage collateral vault, `[\"leverage_collateral\", market,",
+              "mint]`, fixed at market creation. The other two keys live in",
+              "`MarketSide`."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "operatorCap",
+            "docs": [
+              "Operator's absolute daily cap in raw atoms; zero means none. The",
+              "effective cap of each meter is the smaller of this and the share cap."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "outflowState",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "withdrawalsPaused",
+            "docs": [
+              "Guardian or futarchy pause: every metered outflow that adds risk or",
+              "removes assets reverts, and so does every hLP rescue; liquidations and",
+              "swaps keep running."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "capBps",
+            "docs": [
+              "Mirror of `FutarchyAuthority::outflow_cap_bps`."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "lastSlot",
+            "type": "u64"
+          },
+          {
+            "name": "sides",
+            "docs": [
+              "`[base, quote]`."
+            ],
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "outflowSide"
+                  }
+                },
+                2
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "protectionExecuted",
       "type": {
         "kind": "struct",
@@ -5873,7 +6064,7 @@ export type LeverageDelegate = {
             "name": "stakingRemainderBps",
             "docs": [
               "Fractional staking-vault share of past payments, in basis points of one",
-              "accepted-token atom, paid with the next settlement (DUSK-110)."
+              "accepted-token atom, paid with the next settlement."
             ],
             "type": "u16"
           }
@@ -6062,6 +6253,16 @@ export type LeverageDelegate = {
               "executable cash/live reserves, srLP NAV, and every withdrawal claim."
             ],
             "type": "u64"
+          },
+          {
+            "name": "parkedPayoutLiability",
+            "docs": [
+              "Reserve-vault atoms owed to leverage positions from closes and",
+              "decreases the outflow breaker could not pay at once: the sum of their",
+              "`parked_payout`. Custody-backed, outside cash and live reserves, and",
+              "paid out only by `withdraw_parked_payout`."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -6070,7 +6271,7 @@ export type LeverageDelegate = {
       "name": "revenueRecipients",
       "docs": [
         "Protocol revenue wallets, as in v1. Each auction lane pays its wallet as",
-        "the lane treasury (DUSK-101). Recipient token accounts are validated",
+        "the lane treasury. Recipient token accounts are validated",
         "against these owners."
       ],
       "type": {

@@ -10,9 +10,17 @@ impl Market {
     /// to the live tail. A neutral move (a swap, a recenter, a shape change,
     /// an LP or hLP share move) keeps it: an OP trade that dips the tail cuts
     /// recognized depth only while the dip lasts, since reads still take
-    /// `min(ceiling, tail)` (Nemesis N120R2-AMM-01).
+    /// `min(ceiling, tail)`.
     pub(crate) fn checkpoint_oracle_risk_depth(&mut self, at_loss: bool) -> Result<()> {
         if self.oracle.policy.lambda_bps == 0 || !self.amm.initialized {
+            return Ok(());
+        }
+        // A pool of only the locked minimum liquidity has no LPs to carry a
+        // ceiling. Recording none lets the relaunch deposit's checkpoint take
+        // the live tail, not one pumped on dust.
+        if self.base_side.shares.srlp_supply <= crate::constants::MIN_LIQUIDITY {
+            self.oracle.recognized_tail_liquidity = 0;
+            self.oracle.recognized_ordinary_supply = 0;
             return Ok(());
         }
         let ordinary = self
@@ -108,7 +116,7 @@ impl Market {
         policy.validate()?;
         let observation = policy.read(accounts, clock, self.base_side.asset_mint, self.quote_side.asset_mint)?;
         if self.base_side.shares.srlp_supply == 0 {
-            // Before the guided first deposit only (Nemesis N120R2-AMM-02).
+            // Before the guided first deposit only.
             policy.require_launch_resolution(accounts)?;
         }
         let previous = self.oracle.last_observation;

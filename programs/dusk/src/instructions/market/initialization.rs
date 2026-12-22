@@ -406,6 +406,30 @@ impl<'info> InitializeMarket<'info> {
         ctx.accounts.market.oracle.policy = args.oracle.unwrap_or_default();
         ctx.accounts.market.operator.interest_share_bps = args.operator_interest_share_bps;
         ctx.accounts.market.protocol_interest_markup_bps = ctx.accounts.futarchy_authority.revenue_share.interest_bps;
+        let base_leverage_vault = crate::instructions::leverage::settlement::leverage_collateral_vault_pda(
+            market_key,
+            ctx.accounts.market.base_side.asset_mint,
+        )?
+        .0;
+        let quote_leverage_vault = crate::instructions::leverage::settlement::leverage_collateral_vault_pda(
+            market_key,
+            ctx.accounts.market.quote_side.asset_mint,
+        )?
+        .0;
+        *ctx.accounts.market.outflow = crate::state::OutflowState {
+            cap_bps: ctx.accounts.futarchy_authority.outflow_cap_bps,
+            sides: [
+                crate::state::OutflowSide {
+                    leverage_vault: base_leverage_vault,
+                    ..Default::default()
+                },
+                crate::state::OutflowSide {
+                    leverage_vault: quote_leverage_vault,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
         emit_cpi!(crate::instructions::OperatorChanged {
             market: market_key,
             operator: payer_key,

@@ -4,7 +4,7 @@ use bincode::Options;
 
 use crate::{
     account::get_size_with_discriminator,
-    constants::{FUTARCHY_AUTHORITY_SEED_PREFIX, MAX_REFERRAL_INTEREST_SHARE_BPS, REDUCE_ONLY_EMERGENCY_AUTHORITY},
+    constants::{FUTARCHY_AUTHORITY_SEED_PREFIX, MAX_REFERRAL_INTEREST_SHARE_BPS},
     errors::ErrorCode,
     state::FutarchyAuthority,
 };
@@ -102,6 +102,9 @@ impl<'info> InitFutarchyAuthority<'info> {
             args.fee_auction_accepted_mint,
             args.buyback_auction_accepted_mint,
             ctx.bumps.futarchy_authority,
+            // The verified deployer is the first guardian; the futarchy
+            // authority replaces the list with configure_outflow_breaker.
+            deployer.key(),
         )?;
         futarchy_authority.set_inner(authority);
 
@@ -161,10 +164,7 @@ pub struct SetGlobalReduceOnlyArgs {
 
 #[derive(Accounts)]
 pub struct SetGlobalReduceOnly<'info> {
-    #[account(
-        mut,
-        address = REDUCE_ONLY_EMERGENCY_AUTHORITY @ ErrorCode::InvalidReduceOnlyAuthority
-    )]
+    /// A guardian (may only switch it on) or the futarchy authority.
     pub authority_signer: Signer<'info>,
 
     #[account(
@@ -178,9 +178,56 @@ pub struct SetGlobalReduceOnly<'info> {
 impl<'info> SetGlobalReduceOnly<'info> {
     pub fn handle_set_global_reduce_only(ctx: Context<Self>, args: SetGlobalReduceOnlyArgs) -> Result<()> {
         let futarchy_authority = &mut ctx.accounts.futarchy_authority;
-        futarchy_authority.global_reduce_only = args.reduce_only;
-        msg!("Global reduce-only mode set to: {}", args.reduce_only);
+        let is_authority = crate::instructions::guard_role(ctx.accounts.authority_signer.key(), futarchy_authority)
+            .ok_or(ErrorCode::InvalidGuardian)?;
+        futarchy_authority.global_reduce_only = crate::instructions::guarded_flag(
+            futarchy_authority.global_reduce_only,
+            Some(args.reduce_only),
+            is_authority,
+        );
+        msg!(
+            "Global reduce-only mode set to: {}",
+            futarchy_authority.global_reduce_only
+        );
 
+        Ok(())
+    }
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone)]
+pub struct ConfigureOutflowBreakerArgs {
+    /// The whole guardian list: 1 to `MAX_GUARDIANS` distinct keys.
+    pub guardians: Vec<Pubkey>,
+    pub outflow_cap_bps: u16,
+}
+
+/// The futarchy authority replaces the guardian list and sets the protocol share of
+/// a market's floor that may leave per day. Markets mirror the share at their
+/// next interest accrual.
+#[derive(Accounts)]
+pub struct ConfigureOutflowBreaker<'info> {
+    #[account(address = futarchy_authority.authority @ ErrorCode::InvalidFutarchyAuthority)]
+    pub authority_signer: Signer<'info>,
+
+    #[account(
+        mut,
+        seeds = [FUTARCHY_AUTHORITY_SEED_PREFIX],
+        bump = futarchy_authority.bump
+    )]
+    pub futarchy_authority: Box<Account<'info, FutarchyAuthority>>,
+}
+
+impl ConfigureOutflowBreaker<'_> {
+    pub fn handle(ctx: Context<Self>, args: ConfigureOutflowBreakerArgs) -> Result<()> {
+        let futarchy_authority = &mut ctx.accounts.futarchy_authority;
+        futarchy_authority.guardians = FutarchyAuthority::guardian_slots(&args.guardians)?;
+        futarchy_authority.outflow_cap_bps = args.outflow_cap_bps;
+        futarchy_authority.validate()?;
+        msg!(
+            "Outflow breaker: {} guardians, daily share {} bps",
+            args.guardians.len(),
+            args.outflow_cap_bps
+        );
         Ok(())
     }
 }

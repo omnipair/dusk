@@ -551,7 +551,7 @@ pub struct Debt {
     pub quote_borrow_apr_fraction_e18: u64,
     pub global_health_base_contribution_for_quote_debt: u64,
     pub global_health_quote_contribution_for_base_debt: u64,
-    /// Sum of the positions' contribution values, in debt nad (DUSK-027).
+    /// Sum of the positions' contribution values, in debt nad.
     pub global_health_base_value_for_quote_debt_nad: u128,
     pub global_health_quote_value_for_base_debt_nad: u128,
     pub base_last_accrual_slot: u64,
@@ -581,8 +581,7 @@ pub struct Debt {
     /// first interest accrual, plus principal borrowed since. Its excess over
     /// current principal is the principal repaid within the slot, which the
     /// leverage reference takes off cash, so cash a transaction raises by
-    /// repaying debt cannot raise the reference a position stores (Nemesis
-    /// R3-LEV-02).
+    /// repaying debt cannot raise the reference a position stores.
     pub slot_base_principal: u64,
     pub slot_quote_principal: u64,
     /// Slot the slot principal was recorded at; 0 before the first accrual.
@@ -641,7 +640,7 @@ pub struct ProtocolAuctionState {
     /// Fractional streamed atoms, with a denominator of nominal slots per day.
     pub stream_remainder: u64,
     /// Fractional staking-vault share of past payments, in basis points of one
-    /// accepted-token atom, paid with the next settlement (DUSK-110).
+    /// accepted-token atom, paid with the next settlement.
     pub staking_remainder_bps: u16,
 }
 
@@ -715,7 +714,7 @@ pub struct HlpVault {
     pub terminal_settled: bool,
     /// Slot of the vault's last yield checkpoint. Swap fees the vault earns
     /// in a slot wait in `unallocated_*_swap_fee_amount` until its first
-    /// checkpoint in a later slot (Nemesis R4-AMM-01).
+    /// checkpoint in a later slot.
     pub fee_slot: u64,
     /// Lowest receipt supply the vault's checkpoints saw in `fee_slot`. In
     /// that slot its srLP earns swap fees only for this many receipts.
@@ -784,6 +783,9 @@ pub struct Market {
     pub last_update_slot: u64,
     pub reduce_only: bool,
     pub bump: u8,
+    /// Outflow circuit breaker (see `state/outflow.rs`). Last, so every
+    /// earlier field keeps its offset.
+    pub outflow: Box<OutflowState>,
 }
 
 // Separate frames keep the largest fixed Borsh value off the caller's stack.
@@ -840,6 +842,7 @@ impl Market {
         reload_field(&mut self.last_update_slot, &mut cursor)?;
         reload_field(&mut self.reduce_only, &mut cursor)?;
         reload_field(&mut self.bump, &mut cursor)?;
+        reload_field(&mut *self.outflow, &mut cursor)?;
         Ok(())
     }
 
@@ -1022,6 +1025,11 @@ pub struct Reserves {
     /// future protected recenter. They are custody-backed but excluded from
     /// executable cash/live reserves, srLP NAV, and every withdrawal claim.
     pub protected_recenter_reserve: u64,
+    /// Reserve-vault atoms owed to leverage positions from closes and
+    /// decreases the outflow breaker could not pay at once: the sum of their
+    /// `parked_payout`. Custody-backed, outside cash and live reserves, and
+    /// paid out only by `withdraw_parked_payout`.
+    pub parked_payout_liability: u64,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -1049,6 +1057,111 @@ impl anchor_lang::Space for Box<AmmState> {
 }
 impl anchor_lang::Space for Box<MarketSide> {
     const INIT_SPACE: usize = MarketSide::INIT_SPACE;
+}
+
+// Outflow circuit breaker state. Every instruction that moves an asset into or
+// out of market custody, except swaps, liquidations and hLP rescues, is
+// metered by the physical balance change of the market's canonical vaults
+// (reserve, lending collateral and leverage collateral, per side). Two meters
+// per side bound what can leave within a day, measured against a pessimistic
+// balance that falls quickly and rises slowly: the cash meter watches the
+// reserve and leverage collateral vaults, the custody meter all three. Inflows
+// never add room, and no meter reads a price. See `transitions/outflow.rs` and
+// `docs/OUTFLOW_BREAKER.md`.
+/// Default share of a meter's floor that may leave per 24 hours (10%). The
+/// futarchy authority may change the protocol-wide share; each market mirrors
+/// it in `OutflowState::cap_bps`.
+pub const DEFAULT_OUTFLOW_CAP_BPS: u16 = 1_000;
+/// Borrows and payouts that no deposit refunds (claims, repaid leverage
+/// withdrawals) may fill at most this share of a meter's cap, so LP exits and
+/// collateral withdrawals always keep at least the rest of each day's capacity.
+pub const OUTFLOW_LANE_SHARE_BPS: u16 = BPS_DENOMINATOR / 2;
+/// However low the operator sets its absolute cap, each meter keeps at least
+/// this share of its floor per 24 hours (unless the protocol share is lower),
+/// so an operator can slow exits but never freeze them.
+pub const OUTFLOW_OPERATOR_FLOOR_BPS: u16 = 500;
+/// The floor follows a lower balance with this half-life ...
+pub const OUTFLOW_FLOOR_FALL_HALF_LIFE_MS: u64 = 12 * 60 * 60 * 1_000;
+/// ... and a higher one with this half-life (about 87% of a rise in 7 days).
+pub const OUTFLOW_FLOOR_RISE_HALF_LIFE_MS: u64 = 12 * MS_PER_DAY / 5;
+/// For this long after the floor is first set it falls instantly to any lower
+/// balance, so a seed held for one slot and then removed cannot leave a cap
+/// sized on it.
+pub const OUTFLOW_FLOOR_WARMUP_MS: u64 = MS_PER_DAY;
+
+pub const OUTFLOW_CASH_METER: usize = 0;
+pub const OUTFLOW_CUSTODY_METER: usize = 1;
+pub const OUTFLOW_RESERVE_VAULT: usize = 0;
+pub const OUTFLOW_COLLATERAL_VAULT: usize = 1;
+pub const OUTFLOW_LEVERAGE_VAULT: usize = 2;
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
+pub struct OutflowMeter {
+    /// Used capacity in billionths of a raw token atom: raised by every metered
+    /// outflow, lowered only by the linear refill, never by an inflow.
+    pub level_nad: u128,
+    /// Pessimistic balance of the vaults this meter watches, in billionths of
+    /// a raw token atom.
+    pub floor_nad: u128,
+    /// One plus the slot at which the floor was first set; zero while unset.
+    pub floor_init_slot: u64,
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
+pub struct OutflowSide {
+    /// `[cash, custody]`.
+    pub meters: [OutflowMeter; 2],
+    /// Balances of `[reserve, collateral, leverage]` vaults at the end of the
+    /// last metered instruction that included each.
+    pub observed: [u64; 3],
+    /// Canonical leverage collateral vault, `["leverage_collateral", market,
+    /// mint]`, fixed at market creation. The other two keys live in
+    /// `MarketSide`.
+    pub leverage_vault: Pubkey,
+    /// Operator's absolute daily cap in raw atoms; zero means none. The
+    /// effective cap of each meter is the smaller of this and the share cap.
+    pub operator_cap: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
+#[cfg_attr(feature = "idl-build", derive(AnchorSerialize, AnchorDeserialize))]
+pub struct OutflowState {
+    /// Guardian or futarchy pause: every metered outflow that adds risk or
+    /// removes assets reverts, and so does every hLP rescue; liquidations and
+    /// swaps keep running.
+    pub withdrawals_paused: bool,
+    /// Mirror of `FutarchyAuthority::outflow_cap_bps`.
+    pub cap_bps: u16,
+    pub last_slot: u64,
+    /// `[base, quote]`.
+    pub sides: [OutflowSide; 2],
+}
+
+impl anchor_lang::Space for Box<OutflowState> {
+    const INIT_SPACE: usize = OutflowState::INIT_SPACE;
+}
+
+/// What an instruction is, for the breaker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutflowKind {
+    /// Not metered: moves no custody, or is a swap, which the breaker
+    /// excludes (checked by a test of the entry-point list).
+    None,
+    /// May fill a meter to `OUTFLOW_LANE_SHARE_BPS` of its cap.
+    Borrow,
+    /// A payout no deposit refunds: a claim (harvest, referral, operator
+    /// revenue, protocol auction) or a repaid leverage withdrawal. May fill a
+    /// meter to `OUTFLOW_LANE_SHARE_BPS` of its cap, so a stream of payouts can
+    /// never take the room LP exits and collateral withdrawals need.
+    Payout,
+    /// May fill a meter to its cap.
+    Outflow,
+    /// Borrower or leverage liquidation, either half of a flash liquidation
+    /// included: not metered and not stopped by the pause.
+    Liquidation,
+    /// hLP rescue, either half of an hLP flash included: not metered, but
+    /// stopped by the pause.
+    HlpRescue,
 }
 
 #[cfg(test)]

@@ -21,7 +21,7 @@ import {
 // Each case rewrites only its version byte, so every reader sees otherwise
 // valid current-format bytes.
 const fixture = JSON.parse(
-  readFileSync(new URL("./fixtures/virtual-book-batch-layout24.json", import.meta.url))
+  readFileSync(new URL("./fixtures/virtual-book-batch-layout25.json", import.meta.url))
 );
 const original = Buffer.from(fixture.result.value.accounts[0].data[0], "base64");
 const programId = new PublicKey(fixture.programId);

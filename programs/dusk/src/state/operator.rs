@@ -91,6 +91,16 @@ pub enum MarketParameterUpdate {
     Tranche {
         junior_income_share_bps: u16,
     },
+    /// Operator's absolute daily outflow cap per side, in raw atoms; zero
+    /// means none. Raising it waits the operator notice; lowering it is
+    /// immediate through `lower_outflow_cap`. Either way each meter keeps at
+    /// least `OUTFLOW_OPERATOR_FLOOR_BPS` of its floor. Shares the
+    /// daily-limit family, so one bundle carries at most one of the two
+    /// daily limits.
+    OutflowCap {
+        base_amount: u64,
+        quote_amount: u64,
+    },
 }
 
 /// One to seven updates, at most one per family, in ascending family order,
@@ -116,7 +126,7 @@ impl MarketParameterUpdate {
             Self::Concentration { .. } => ParameterFamily::Concentration,
             Self::Irm(_) => ParameterFamily::Irm,
             Self::EmaHalfLives { .. } => ParameterFamily::EmaHalfLives,
-            Self::DailyBorrowLimit { .. } => ParameterFamily::DailyBorrowLimit,
+            Self::DailyBorrowLimit { .. } | Self::OutflowCap { .. } => ParameterFamily::DailyBorrowLimit,
             Self::CenterController { .. } => ParameterFamily::CenterController,
             Self::Tranche { .. } => ParameterFamily::Tranche,
         }

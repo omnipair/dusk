@@ -162,8 +162,7 @@ impl OraclePolicy {
 
     /// Normalized feeds carry whole-nad prices: a report under
     /// `MIN_NORMALIZED_LAUNCH_PRICE_NAD` (1e-6) moves in steps over 0.1%, so a
-    /// market does not launch on one (Nemesis N120R2-AMM-02). Pyth reports
-    /// carry their own exponent.
+    /// market does not launch on one. Pyth reports carry their own exponent.
     pub(crate) fn require_launch_resolution(self, accounts: &[AccountInfo]) -> Result<()> {
         if !matches!(self.format, NORMALIZED_ORACLE_V1 | NORMALIZED_RATIO_V4) {
             return Ok(());
@@ -394,7 +393,14 @@ pub struct RuntimePricing {
     bound: Option<std::rc::Rc<RuntimeOracleContext>>,
     // An unbound runtime memoizes geometry only once its instruction asks.
     native_geometry: Option<GeometryMemo>,
+    /// Set by a trade whose fee funds a depth refill step: its quote keeps
+    /// the curve solver it built (`solver_slot`), so the step refits the
+    /// curve without rebuilding it.
+    pub(crate) keeps_quote_solver: bool,
+    solver: std::cell::OnceCell<SolverMemo>,
 }
+// One heap block per invocation, made only when a quote keeps a solver.
+type SolverMemo = std::rc::Rc<std::cell::RefCell<Option<crate::transitions::amm::ConcentratedCurveSolver>>>;
 type GeometryMemo = std::rc::Rc<
     std::cell::RefCell<
         Option<(
@@ -487,6 +493,24 @@ impl RuntimePricing {
         }
     }
 
+    /// The curve solver a quote kept for this invocation's depth refill step.
+    /// A quote (`keep`) gets the slot only if its trade funds a step
+    /// (`keeps_quote_solver`), which makes the slot's heap block on first
+    /// use; the step reads the slot only if a quote made it. A kept solver
+    /// carries its center and policy and is reused only for the same ones.
+    pub(crate) fn solver_slot(
+        &self,
+        keep: bool,
+    ) -> Option<std::cell::RefMut<'_, Option<crate::transitions::amm::ConcentratedCurveSolver>>> {
+        let memo = if keep {
+            self.keeps_quote_solver
+                .then(|| self.solver.get_or_init(Default::default))
+        } else {
+            self.solver.get()
+        };
+        memo.map(|memo| memo.borrow_mut())
+    }
+
     pub(crate) fn bind(policy: OraclePolicy, observation: OracleObservation) -> Self {
         Self {
             bound: Some(std::rc::Rc::new(RuntimeOracleContext {
@@ -495,7 +519,7 @@ impl RuntimePricing {
                 curve: Default::default(),
                 geometry: Default::default(),
             })),
-            native_geometry: None,
+            ..Self::default()
         }
     }
     pub(crate) fn observation(&self) -> Result<OracleObservation> {

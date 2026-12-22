@@ -5,7 +5,7 @@ use crate::transitions::{flash_liquidation::LiquidationPositionRef, flash_settle
 /// The close factor replaces the full-close proof: a flash full close is
 /// allowed exactly when the position is insolvent or the largest partial the
 /// close factor allows is refused. Emergency settlement writes off insolvent
-/// positions only, whole (Nemesis R2-LEV-01).
+/// positions only, whole.
 #[test]
 fn full_close_is_allowed_exactly_when_the_close_factor_partial_cannot_help() {
     let (mut flash_partials, mut solvent_flash_fulls, mut write_offs) = (0, 0, 0);
@@ -55,7 +55,7 @@ fn full_close_is_allowed_exactly_when_the_close_factor_partial_cannot_help() {
     assert!(write_offs > 0);
 }
 
-/// Nemesis CF-01. At 30% of its reference depth this position's tiered
+/// At 30% of its reference depth this position's tiered
 /// maintenance is 13.67%; halving the collateral would lower it to 10.29%
 /// while raising debt per collateral (4.00% equity to 1.38%). The liquidation
 /// check holds maintenance at the starting rate, so that half is refused and
@@ -136,7 +136,7 @@ fn full_emergency_sale_takes_live_collateral_above_the_priced_amount() {
     }
 }
 
-/// Nemesis R2-LEV-01. An insolvent position a third of a thin pool's size:
+/// An insolvent position a third of a thin pool's size:
 /// the reference curve's impact cuts the sale output far below the
 /// collateral's EMA value. Junior absorbs first only the shortfall at the
 /// EMA price (with the caller reward); the impact part of the write-off is
@@ -172,7 +172,7 @@ fn emergency_write_off_books_junior_only_the_ema_shortfall() {
     market.assert_virtual_reserve_invariant(asset).unwrap();
 }
 
-/// Nemesis R3-LEV-01. The protocol absorbs its own share of written-off
+/// The protocol absorbs its own share of written-off
 /// interest, so the junior cap excludes it: at every interest markup junior
 /// absorbs exactly the pool's loss at the EMA price and senior pays nothing;
 /// when the protocol's write-off turns the pool's result into a gain, junior
@@ -502,7 +502,7 @@ fn fee_heavy_market_never_blocks_every_liquidation() {
 }
 
 /// Emergency settlement sells nothing partially: it writes off an insolvent
-/// position whole and refuses a solvent one (Nemesis R2-LEV-01).
+/// position whole and refuses a solvent one.
 #[test]
 fn emergency_writes_off_insolvent_positions_whole_only() {
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
@@ -534,7 +534,7 @@ fn emergency_writes_off_insolvent_positions_whole_only() {
 
 /// A solvent position liquidates through flash routes and emergency settlement
 /// refuses it; at EMA insolvency the emergency write-off clears it on both
-/// debt ledgers at the reference curve's output (Nemesis R2-LEV-01).
+/// debt ledgers at the reference curve's output.
 #[test]
 fn emergency_write_off_needs_ema_insolvency_on_both_ledgers() {
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
@@ -599,7 +599,7 @@ fn emergency_write_off_needs_ema_insolvency_on_both_ledgers() {
 }
 
 /// On concentrated and fee-taxed curves the emergency write-off opens exactly
-/// at EMA insolvency and never sells part of a position (Nemesis R2-LEV-01).
+/// at EMA insolvency and never sells part of a position.
 #[test]
 fn concentrated_emergency_write_off_opens_at_ema_insolvency() {
     let mut write_offs = 0;
@@ -673,7 +673,7 @@ fn full_external_recovery_writes_off_all_unrecovered_principal_and_cancels_inter
 }
 
 /// Repaid principal frees the daily borrow capacity; principal a write-off
-/// loses never returned and frees none (Nemesis N120-LEND-01).
+/// loses never returned and frees none.
 #[test]
 fn liquidated_public_principal_frees_daily_borrow_capacity() {
     for (recovery, bucket_after) in [(1_000, 500), (600, 900)] {
@@ -716,6 +716,12 @@ fn external_write_off_gap_earns_no_bonus_and_quotes_from_the_published_point() {
         let q = market.quote_flash_liquidation(&LiquidationPositionRef::Leverage(&position), asset, 0, true,
             fee, fee, fee).unwrap();
         let allocation = market.liquidation_debt_allocation(&LiquidationPositionRef::Leverage(&position), asset, position.debt_shares).unwrap();
+        // The share move above left the cache stale; the spot the write-off
+        // must keep is the one a zero-loss checkpoint reads at this point.
+        let mut rebuilt = market.clone();
+        let point = rebuilt.pricing_point_before_loss().unwrap();
+        rebuilt.finalize_amm_socialized_loss_and_observe_risk(1, point).unwrap();
+        let spot_before = rebuilt.current_concentrated_spot_price_e18().unwrap().unwrap();
         let (loss, _) = market.settle_flash_recovery(&mut LiquidationPositionMut::Leverage(&mut position), asset, allocation, q.collateral_debit, q.repayment, true, 1).unwrap();
         assert!(loss.principal_written_off > 0);
         // The vault borrowing the written-off asset lost srLP claim, not debt.
@@ -723,15 +729,20 @@ fn external_write_off_gap_earns_no_bonus_and_quotes_from_the_published_point() {
         assert!(vault.write_off_recovery_exempt > 0, "{asset:?}");
         let gap_after = crate::transitions::liquidity::hlp_recovery_gaps(&market).unwrap()[target.code() as usize];
         assert_eq!(vault.write_off_recovery_exempt, gap_after - gap_before);
-        // Until a rebuild, quotes start from the published point.
+        // The write-off kept the price (losses never move the price). Until a
+        // rebuild, quotes start from that published point, whether or not the
+        // pending exemption anchors them: the loss left an unpriced remainder,
+        // and the pricing offsets anchor the quote on their own.
         let published = market.current_concentrated_spot_price_e18().unwrap();
+        let spot_after = published.unwrap();
+        assert!(spot_after.abs_diff(spot_before) <= spot_before / 1_000_000_000, "{asset:?}: {spot_before} -> {spot_after}");
         let quote = market.quote_leverage_swap(MarketAsset::Base, 1_000, 1).unwrap();
         let mut book = market.clone();
         book.base_hlp_vault.write_off_recovery_exempt = 0;
         book.quote_hlp_vault.write_off_recovery_exempt = 0;
         let unanchored = book.quote_leverage_swap(MarketAsset::Base, 1_000, 1).unwrap();
         assert_eq!(Some(quote.start_price_e18), published, "{asset:?}");
-        assert_ne!(Some(unanchored.start_price_e18), published, "{asset:?}");
+        assert_eq!(Some(unanchored.start_price_e18), published, "{asset:?}");
     }
 }
 
@@ -762,7 +773,7 @@ fn flash_collateral_debit_rounds_up_by_at_most_one_atom() {
     }
 }
 
-/// Nemesis R154-LEND-01: on a 0/18-decimal market about 1,900x outside the
+/// On a 0/18-decimal market about 1,900x outside the
 /// launch range, the nested debit's intermediates exceeded u128 although the
 /// debit fits. Both regions now quote the exact ceiling (checked in BigInt).
 #[test]
@@ -817,8 +828,8 @@ fn same_slot_hlp_quote_uses_published_price_after_bucket_release() {
 
 /// A write-off that opens an hLP funding gap without rebuilding the vault
 /// records it as exempt, so neither the next swap's recovery bonus nor a
-/// keeper's flash recovery discount is paid on it (DUSK-073, Nemesis
-/// N5-AMM-01). The flash quote used to price its discount from the raw gap.
+/// keeper's flash recovery discount is paid on it. The flash quote used to
+/// price its discount from the raw gap.
 #[test]
 fn a_write_off_gap_earns_no_flash_recovery_discount() {
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
@@ -868,7 +879,7 @@ fn a_write_off_gap_earns_no_flash_recovery_discount() {
     }
 }
 
-/// P154-LEND-04: emergency settlement rebuilds its reference curve at the
+/// Emergency settlement rebuilds its reference curve at the
 /// EMA. With the sqrt coordinate floored at 1e9 a 10 bps band was about 1,000
 /// coordinate units wide at the 1e-12 launch floor and rounded shut, so the
 /// write-off reverted with `InvalidMarketConfig` and bad debt waited for a
@@ -892,7 +903,7 @@ fn emergency_write_off_builds_its_reference_curve_at_the_launch_floor_and_below(
         // Long base against 5,000 quote atoms of debt, insolvent at each EMA.
         // At 1e-15 a thousand base atoms are worth one quote atom, so that
         // case holds a million: a one-atom sale floors to nothing once the
-        // reference curve starts at its mark (Nemesis R154-AMM-01).
+        // reference curve starts at its mark.
         for (ema, collateral) in [(1_000_000_u128, 1_000_u64), (1_000, 1_000_000)] {
             let mut m = market.clone();
             let position = seeded_position(&mut m, MarketAsset::Quote, 5_000, collateral);
@@ -909,7 +920,7 @@ fn emergency_write_off_builds_its_reference_curve_at_the_launch_floor_and_below(
     }
 }
 
-/// Nemesis P154-LEND-01: the flash debit multiplied the price by the
+/// The flash debit multiplied the price by the
 /// discount factor before dividing, which overflowed above a collateral price
 /// of about 3.4e16 (here 4e16, a base atom at 12 decimals worth 40,000 whole
 /// quote tokens) and left an eligible, solvent position without a flash
@@ -959,9 +970,9 @@ fn flash_debit_takes_no_product_of_the_price_and_the_discount() {
 }
 
 
-/// Nemesis N120-LEND-01 on the emergency swap route (N120R2-LEND-I1):
-/// a Borrow-position write-off frees the daily bucket by the principal the
-/// EMA sale repaid, not by the whole principal removed.
+/// On the emergency swap route, a Borrow-position write-off frees the daily
+/// bucket by the principal the EMA sale repaid, not by the whole principal
+/// removed.
 #[test]
 fn an_emergency_write_off_frees_only_the_repaid_principal() {
     let fee = LeverageCollateralFee::default();
@@ -1066,7 +1077,7 @@ fn amm_settled_full_close(market: &mut Market, position: &LeveragePosition, asse
     assert!(finalized.lifecycle.socialized_principal_loss > 0, "a senior write-off");
 }
 
-/// Nemesis P158-01: a full leverage close settled through the AMM
+/// A full leverage close settled through the AMM
 /// (`settle_with_amm`) with a senior write-off lowers the oracle's
 /// recognized-depth ceiling, as the external buyer route does.
 #[test]
@@ -1081,7 +1092,7 @@ fn an_amm_settled_write_off_lowers_the_recognized_ceiling() {
     assert_eq!(market.oracle.recognized_tail_liquidity, tail);
 }
 
-/// Nemesis P158B-01: with hLP vaults the write-off's swap rebuilds them after
+/// With hLP vaults the write-off's swap rebuilds them after
 /// the loss, which moves the tail again. The ceiling ends at or below the
 /// final tail, not at the tail before that rebuild.
 #[test]
@@ -1105,4 +1116,41 @@ fn an_amm_settled_write_off_records_the_tail_after_the_hlp_rebuild() {
             );
         }
     }
+}
+
+/// `seeded_position` books its share rounding as the Borrow kernel does. Once
+/// interest has moved the index, an amount lent can owe one atom more; without
+/// that atom in the live reserve the fixture starts off the virtual-reserve
+/// invariant and every write-off from it reverts, which read as an emergency
+/// liveness bug.
+#[test]
+fn a_position_seeded_at_an_accrued_index_keeps_the_virtual_reserve() {
+    let (asset, fee) = (MarketAsset::Quote, LeverageCollateralFee::default());
+    let mut market = test_market(5_000_000_000, 5_000_000_000);
+    // Seeded at index 1.0, this debt carries the index up through accrual.
+    seeded_position(&mut market, asset, 100_000_000, 200_000_000);
+    let slot = 90 * 24 * 3_600_000 / crate::constants::TARGET_MS_PER_SLOT;
+    market.accrue_interest_to_slot(slot).unwrap();
+    market.refresh_risk_at_slot(slot).unwrap();
+    assert!(market.debt.quote_borrow_index_nad > NAD as u128);
+    // The first amount from 1,020,000,000 whose shares owe one atom more.
+    let (amount, mut market, mut position) = (1_020_000_000..1_020_001_000)
+        .find_map(|amount| {
+            let mut seeded = market.clone();
+            let before = seeded.debt.isolated_debt(asset).unwrap();
+            let position = seeded_position(&mut seeded, asset, amount, 1_000_000_000);
+            (seeded.debt.isolated_debt(asset).unwrap() - before == u128::from(amount) + 1).then_some((amount, seeded, position))
+        })
+        .unwrap();
+    // The next instruction recognizes the atom as interest when it accrues.
+    market.accrue_interest_to_slot(slot).unwrap();
+    market.assert_market_invariants().unwrap();
+    let mut prepared = market
+        .prepare_emergency_liquidation(&LiquidationPositionRef::Leverage(&position), asset, 1_000_000_000, true, fee, fee, fee, 0, slot, 0)
+        .unwrap();
+    market
+        .apply_emergency_liquidation(&mut LiquidationPositionMut::Leverage(&mut position), asset, &mut prepared, slot, 0, ProtocolAuctionSplit::default())
+        .unwrap();
+    assert_eq!(position.debt_shares, 0, "amount {amount}");
+    market.assert_market_invariants().unwrap();
 }

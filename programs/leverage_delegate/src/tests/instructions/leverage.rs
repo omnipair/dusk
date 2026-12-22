@@ -72,6 +72,7 @@ fn recreated_position_requires_owner_to_reauthorize_order() {
         referral_interest_share_bps: 0,
         debt_asset: 0,
         collateral_amount: 1,
+        parked_payout: 0,
         margin_terms: dusk::state::LeverageMarginTerms::at_entry(100).unwrap(),
         margin_amount: 1,
         open_notional: 1,

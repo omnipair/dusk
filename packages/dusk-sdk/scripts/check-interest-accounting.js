@@ -64,6 +64,10 @@ test("claimable interest is the stored amount plus the lane index change, junior
   };
   assert.equal(harvestableInterest({ claimable: 61n, market, asset: "base" }), 50n);
   assert.equal(harvestableInterest({ claimable: 61n, market, asset: "quote" }), 61n);
+  // The breaker's room caps the payout after owed swap fees, which come first.
+  assert.equal(harvestableInterest({ claimable: 61n, market, asset: "quote", swapFeeOwed: 30n, outflowRoom: 40n }), 10n);
+  assert.equal(harvestableInterest({ claimable: 61n, market, asset: "quote", swapFeeOwed: 50n, outflowRoom: 40n }), 0n);
+  assert.equal(harvestableInterest({ claimable: 61n, market, asset: "base", outflowRoom: 1_000n }), 50n);
 });
 
 test("holder interest can exceed a u64 harvest both before and after a checkpoint", () => {

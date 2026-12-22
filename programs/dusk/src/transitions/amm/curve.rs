@@ -420,7 +420,7 @@ fn reserve_ratio_cmp(point: ConcentratedCurvePoint, boundary: ConcentratedCurveP
 
 /// Orders a price at `PRICE_SCALE` against the exact reserve ratio `quote / base`,
 /// not its floor, so a band narrower than one price unit cannot round a
-/// boundary onto the price (Nemesis R154-AMM-01).
+/// boundary onto the price.
 fn compare_price_to_reserves(price_e18: u128, base: u128, quote: u128) -> core::cmp::Ordering {
     wide_product(price_e18, base).cmp(&wide_product(quote, PRICE_SCALE))
 }
@@ -1292,8 +1292,8 @@ fn sqrt_floor_u512(value: U512) -> Result<U512> {
 /// A spot price both ways: quote per base (`base_e18`) and base per quote
 /// (`quote_e18`), each floored from the same reserves. The reciprocal of a
 /// floored base price reads the quote price high, by up to one part in the
-/// base price's units (Nemesis P154-LEND-02), and above a base price of
-/// about 18 it also costs a software division (P154-AMM-03).
+/// base price's units, and above a base price of about 18 it also costs a
+/// software division.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SpotPrices {
     pub base_e18: u128,
@@ -1349,16 +1349,16 @@ impl ConcentratedCurvePoint {
         })
     }
 
-    /// The largest point on this point's price ray that the inventory can
-    /// back on both axes, scaled down or up. Every curve shape is homogeneous
-    /// in its reserves at a fixed center, so scaling keeps the spot price and
-    /// changes only depth; scaling up re-prices an unpriced remainder once
-    /// both axes hold one. The scaled coordinate rounds down, never above the
+    /// This point if the inventory backs it on both axes, else the point on
+    /// its price ray where the inventory runs out. Every curve shape is
+    /// homogeneous in its reserves at a fixed center, so scaling keeps the
+    /// spot price and changes only depth. It never scales up: inventory
+    /// beyond the point stays an unpriced remainder, since re-pricing it adds
+    /// depth wherever a caller left the curve, and a round trip around that
+    /// collects it. The scaled coordinate rounds down, never above the
     /// inventory.
     pub(crate) fn within_inventory(self, inventory: Self) -> Result<Self> {
-        if self.base_reserve == inventory.base_reserve && self.quote_reserve <= inventory.quote_reserve
-            || self.quote_reserve == inventory.quote_reserve && self.base_reserve <= inventory.base_reserve
-        {
+        if self.base_reserve <= inventory.base_reserve && self.quote_reserve <= inventory.quote_reserve {
             return Ok(self);
         }
         require!(

@@ -17,19 +17,30 @@ export function assertEncryptedMount(images, mount, imageInfo) {
 function plist(command, args) {
   return JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', '-'], { input: execFileSync(command, args) }));
 }
+// Windows keeps the signers in the user's DPAPI vault (`%USERPROFILE%\.dusk-deploy`,
+// readable only by that user and SYSTEM); `dusk-vault.ps1` decrypts them into the
+// vault's scratch folder for the length of one command and wipes them after.
+export function windowsVaultScratch() {
+  return realpathSync(join(process.env.USERPROFILE ?? '', '.dusk-deploy', 'scratch'));
+}
 export function localSigners(mount) {
   assert.ok(!process.env.CI, 'Signing is local only');
-  assert.equal(process.platform, 'darwin', 'Local signer requires the encrypted macOS disk image');
   mount = realpathSync(mount);
-  const images = plist('hdiutil', ['info', '-plist']);
-  const image = images.images.find(image => image['system-entities']?.some(entity => entity['mount-point'] === mount));
-  assert.ok(image, 'Mount the encrypted deployment disk image first');
-  assertEncryptedMount(images, mount, plist('hdiutil', ['imageinfo', '-plist', image['image-path']]));
+  if (process.platform === 'win32') {
+    assert.ok(mount.startsWith(windowsVaultScratch() + sep), 'Signers must come from the DPAPI vault scratch folder');
+  } else {
+    assert.equal(process.platform, 'darwin', 'Local signer requires the encrypted macOS disk image or the Windows DPAPI vault');
+    const images = plist('hdiutil', ['info', '-plist']);
+    const image = images.images.find(image => image['system-entities']?.some(entity => entity['mount-point'] === mount));
+    assert.ok(image, 'Mount the encrypted deployment disk image first');
+    assertEncryptedMount(images, mount, plist('hdiutil', ['imageinfo', '-plist', image['image-path']]));
+  }
   const files = { deployer: join(mount, 'private/deployer-keypair.json'),
     ...Object.fromEntries(Object.keys(CONFIG.programs).map(name => [name, join(mount, `private/programs/${name}-keypair.json`)])) };
   for (const [name, file] of Object.entries(files)) {
     assert.ok(realpathSync(file).startsWith(mount + sep), 'Signer resolves outside the encrypted image');
-    assert.equal(statSync(file).mode & 0o077, 0, 'Signer must be readable only by its owner');
+    // Windows has no POSIX mode bits; the vault folder's ACL is the owner-only check there.
+    if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o077, 0, 'Signer must be readable only by its owner');
     const publicKey = execFileSync('solana-keygen', ['pubkey', file], { encoding: 'utf8' }).trim();
     assert.equal(publicKey, name === 'deployer' ? CONFIG.deployer : CONFIG.programs[name], `${name} signer ID differs`);
   }

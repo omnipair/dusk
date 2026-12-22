@@ -48,6 +48,9 @@ export async function previewLeverageAction(program: Program<Dusk>, params: Prev
     flows.set(key, { mint, debit: old.debit + debit, credit: old.credit + credit });
   };
   let matched = 0;
+  // Debt-asset atoms the action realized but the outflow breaker parked in the
+  // position, owed to the owner through `withdrawParkedPayout`.
+  let parked = 0n;
   for (const group of simulation.value.innerInstructions ?? []) for (const ix of group.instructions) {
     // RPCs return either explicit program IDs or compiled indexes for inner instructions.
     const raw = ix as unknown as { programId?: string | PublicKey; programIdIndex?: number; data?: string };
@@ -63,16 +66,23 @@ export async function previewLeverageAction(program: Program<Dusk>, params: Prev
     const amount = (field: string) => BigInt(String(value[field] ?? 0));
     if (event.name === "leveragePositionUpdated") {
       flow(value.debtAssetMint as PublicKey, amount("ownerDebit"), amount("ownerCredit")); matched++;
+      parked += amount("parked");
     } else if (event.name === "leveragePositionClosed") {
       flow(value.debtAssetMint as PublicKey, 0n, amount("residual")); matched++;
-    } else if (event.name === "debtFreePositionClosed") {
+      parked += amount("parked");
+    } else if (event.name === "parkedPayoutWithdrawn") {
+      flow(value.debtAssetMint as PublicKey, 0n, amount("received")); matched++;
+    } else if (event.name === "debtFreePositionClosed" || event.name === "repaidLeveragePartlyWithdrawn") {
       flow(market.baseSide.assetMint, 0n, amount("baseReceived"));
       flow(market.quoteSide.assetMint, 0n, amount("quoteReceived")); matched++;
     }
   }
   if (!matched) throw new Error("RPC did not return the position action's CPI events; cannot quote wallet cash flows");
+  // A closed position stays open while it holds a parked payout: no
+  // collateral, no debt, nothing to measure.
+  const holdsCollateral = position !== null && BigInt(position.collateralAmount.toString()) > 0n;
   let metrics = null;
-  if (position) {
+  if (position && holdsCollateral) {
     const debtIsBase = position.debtAsset === 0;
     const heldSide = debtIsBase ? market.quoteSide : market.baseSide;
     const debtSide = debtIsBase ? market.baseSide : market.quoteSide;
@@ -86,7 +96,9 @@ export async function previewLeverageAction(program: Program<Dusk>, params: Prev
   }
   return { slot: simulation.context.slot, observedAt: simulation.observedAt,
     unitsConsumed: simulation.value.unitsConsumed, logs: simulation.value.logs,
-    market, position, closed: position === null, walletFlows: [...flows.values()],
+    market, position, closed: position === null || (!holdsCollateral && BigInt(position.debtShares.toString()) === 0n),
+    walletFlows: [...flows.values()], parked,
+    parkedPayout: position ? BigInt(position.parkedPayout.toString()) : 0n,
     priceBasis: "symmetric-ema" as const, metrics,
-    marginTerms: position ? getStoredLeverageMargins(position) : null };
+    marginTerms: position && holdsCollateral ? getStoredLeverageMargins(position) : null };
 }

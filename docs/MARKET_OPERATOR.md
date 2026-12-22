@@ -81,9 +81,9 @@ retain their u64 atom domains.
 Accrual chooses one representable shared index before changing borrower debt,
 LP receivables, or operator/protocol fees. If an accounting domain would be
 exhausted, accrual advances only over the part of the elapsed time that fits and
-leaves the rest pending, so no interest is forgone (DUSK-016). Previously owed
+leaves the rest pending, so no interest is forgone. Previously owed
 debt and earned cash remain intact. Accrual resumes when the coupled ledgers
-have capacity (Nemesis N5-REV-04).
+have capacity.
 The rate controller continues evolving while interest growth is saturated.
 A debt-free side resets its index and fractional carry while retaining its APR.
 

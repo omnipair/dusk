@@ -112,7 +112,7 @@ fn ema_admitted_settlement_preserves_reference_and_resource_delta() {
                     let f = audit_fee(tbps);
                     no_accrual(&mut m, 2);
                     // Entry requires the collateral's EMA-curve sale to repay
-                    // the debt (Nemesis P152-01); every case admits this size.
+                    // the debt; every case admits this size.
                     let p = audit_open(&mut m, side, 6_000_000, 5000, f).unwrap();
                     let mark = PRICE_SCALE / 2;
                     no_accrual(&mut m, 3);
@@ -125,7 +125,7 @@ fn ema_admitted_settlement_preserves_reference_and_resource_delta() {
                         "non-insolvent: {amp} {hlp} {side:?} {tbps}"
                     );
                     let price = m.pessimistic_collateral_price_e18(side.opposite(), &m.current_risk().unwrap(), false);
-                    // Nemesis LEND-01: the depth EMA, never above the live depth.
+                    // The depth EMA, never above the live depth.
                     let depth = m.current_risk().unwrap().settlement_depth_nad();
                     let ema_depth = m.current_risk().unwrap().curve_depth_ema_nad;
                     let mut baseline_quote = None;

@@ -122,8 +122,10 @@ import { honorHeapFrameRequests, LiteSVMConnection } from "./utils/litesvm-conne
 import { Metadata } from "@metaplex-foundation/mpl-token-metadata";
 import {
   assertRequiredSwapComputeScenarios,
+  type DepthRefillComputeScenario,
   getCoverageReport,
   LITESVM_COMPUTE_UNIT_LIMIT,
+  recordDepthRefillComputeScenario,
   recordExternalTransferHookComputeUnits,
   recordPricedComputeScenario,
   recordSwapComputeScenario,
@@ -133,9 +135,9 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const { AnchorProvider, BN, Program, Wallet } = anchor;
-const DUSK_PROGRAM_ID = new PublicKey("DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj");
+const DUSK_PROGRAM_ID = new PublicKey("Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr");
 const LEVERAGE_DELEGATE_PROGRAM_ID = new PublicKey(
-  "DeLegABhDLREbDpwwcsbkHvDS5MwqKPAw1CJKoooUXFQ"
+  "DeLeg2Ls6rAdG8z3tgt8u8XKJh3La96zVFX2GFYaRsim"
 );
 const OPERATOR_ADAPTER_PROGRAM_ID = new PublicKey("AJZgAHa6yfsoLbJk3jzqj6dPcnei5Pb7heRMGWrZu1fQ");
 const REFERRAL_TRANSFER_HOOK_PROGRAM_ID = new PublicKey(
@@ -148,9 +150,12 @@ const leverageDelegateIdl = JSON.parse(
   fs.readFileSync(path.join(__dirname, "../target/idl/leverage_delegate.json"), "utf-8")
 );
 const accountCoder = new anchor.BorshAccountsCoder(idl);
-const REDUCE_ONLY_EMERGENCY_AUTHORITY = new PublicKey(
+// Guardians the futarchy authority fixture lists; LiteSVM accepts their
+// signatures unchecked.
+const FIRST_GUARDIAN = new PublicKey(
   "3YL87sTCrHMB6DYKorE9CCN4dL45kZPahoREcMLDY6QV"
 );
+const SECOND_GUARDIAN = Keypair.generate().publicKey;
 const BPF_LOADER_UPGRADEABLE_PROGRAM_ID = new PublicKey(
   "BPFLoaderUpgradeab1e11111111111111111111111"
 );
@@ -413,7 +418,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
   async function seedFutarchyAuthority(treasury = Keypair.generate().publicKey) {
     const [authority, bump] = deriveFutarchyAuthorityAddress();
     futarchyAuthority = authority;
-    // Each lane's treasury is its revenue wallet (DUSK-101): the fee lane pays
+    // Each lane's treasury is its revenue wallet: the fee lane pays
     // the futarchy treasury and the buyback lane pays the buybacks vault.
     const auctionConfig = (laneTreasury: PublicKey) => ({
       accepted_mint: NATIVE_MINT,
@@ -445,6 +450,10 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       buyback_auction: auctionConfig(payer.publicKey),
       global_reduce_only: false,
       bump,
+      guardians: { keys: [FIRST_GUARDIAN, ...Array(4).fill(PublicKey.default)] },
+      // Scenarios run with the outflow breaker at a 100% daily share so it
+      // binds only where a test sets the production 10% on purpose.
+      outflow_cap_bps: 10_000,
     });
     svm.setAccount(futarchyAuthority, {
       lamports: Number(svm.minimumBalanceForRentExemption(BigInt(data.length))),
@@ -771,7 +780,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       + b(side.reserves.base_hlp_backing_inventory) + b(side.reserves.quote_hlp_backing_inventory)
       + b(side.reserves.protected_recenter_reserve) + b(side.fees.referral_interest_liability)
       + b(side.fees.interest_protocol_fee_liability) + b(side.fees.interest_buyback_fee_liability)
-      + b(side.fees.ledger.protocol_pending);
+      + b(side.fees.ledger.protocol_pending) + b(side.reserves.parked_payout_liability);
   }
 
   function cpiEvent(transaction: Transaction | VersionedTransaction, name: string): any {
@@ -1328,11 +1337,70 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       .remainingAccounts(oracleAccounts)
       .transaction();
     await connection.sendTransaction(tx, [payer]);
+    standOutflowBalances(fixture.market);
 
     return {
       ...fixture,
       ...ownerAccounts,
     };
+  }
+
+  // The outflow breaker meters gross outflow against a floor that follows the
+  // vault balances over days, and sets a side's floor only from a balance that
+  // stood across a slot boundary. Scenarios test accounting within one slot or
+  // a few, so where they need it the harness lets the breaker stand on the
+  // balances the last metered instruction recorded, as days without outflow
+  // would: each floor is that balance and every meter has refilled. Market
+  // seeding does this, so exits in the opening slot meet a cap; a scenario
+  // that exits a whole pool calls it again first, as the breaker would spread
+  // that exit over days. The real rules are covered by the program's unit
+  // tests and the outflow scenario.
+  function standOutflowBalances(marketAddress: PublicKey) {
+    editOutflow(marketAddress, (outflow) => {
+      const slot = BigInt(outflow.last_slot.toString());
+      for (const side of outflow.sides) {
+        const [reserve, collateral, leverage] = side.observed.map((value: { toString(): string }) => BigInt(value.toString()));
+        const cash = reserve + leverage;
+        for (const [meter, balance] of [cash, cash + collateral].entries()) {
+          side.meters[meter].level_nad = new BN(0);
+          if (balance === 0n) continue;
+          side.meters[meter].floor_nad = new BN((balance * 1_000_000_000n).toString());
+          if (side.meters[meter].floor_init_slot.isZero()) {
+            side.meters[meter].floor_init_slot = new BN((slot + 1n).toString());
+          }
+        }
+      }
+    });
+  }
+
+  // Leaves `room` atoms of payout room on one side (0 base, 1 quote), as if
+  // the day's other outflows had used the rest of the half-cap lane claims
+  // and repaid leverage withdrawals share with borrows, on both meters.
+  function squeezeOutflowRoom(marketAddress: PublicKey, side: number, room: bigint) {
+    standOutflowBalances(marketAddress);
+    editOutflow(marketAddress, (outflow) => {
+      const share = BigInt(outflow.cap_bps.toString());
+      for (const meter of outflow.sides[side].meters) {
+        const lane = BigInt(meter.floor_nad.toString()) * share / 10_000n / 2n;
+        meter.level_nad = new BN((lane - room * 1_000_000_000n).toString());
+      }
+    });
+  }
+
+  function editOutflow(marketAddress: PublicKey, edit: (outflow: any) => void) {
+    const account = svm.getAccount(marketAddress);
+    expect(account).to.not.equal(null);
+    const market = accountCoder.decode("Market", Buffer.from(account!.data)) as any;
+    edit(market.outflow);
+    // Market exceeds Anchor's generic encoder buffer; use its generated layout.
+    const body = Buffer.alloc(account!.data.length - 8);
+    const length = (accountCoder as any).accountLayouts.get("Market").layout.encode(market, body);
+    const data = Buffer.concat([
+      (accountCoder as any).accountDiscriminator("Market"),
+      body.subarray(0, length),
+    ]);
+    expect(data.length).to.equal(account!.data.length);
+    svm.setAccount(marketAddress, { ...account!, data: new Uint8Array(data) });
   }
 
   function normalizedTestOracle(lambda = 2500) {
@@ -2007,7 +2075,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(error).to.include("OracleAccountMissing");
     expect((await sdk.account.juniorExitAccount.fetch(request.exit)).ticket).to.deep.equal(queued);
     // The report is still stale: conversion falls back to the committed marks,
-    // so an oracle outage cannot lapse the exit window (Nemesis R3-REV-02).
+    // so an oracle outage cannot lapse the exit window.
     svm.expireBlockhash();
     const capital = (await sdk.account.market.fetch(market)).tranches;
     const redemption = queued.receipts.mul(capital.juniorReserveShares).div(capital.juniorReceiptSupply);
@@ -2249,7 +2317,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(svm.getAccount(baseClassBaseYield)).to.equal(null);
   });
 
-  for (const [swapBps, interestBps] of [[null, null], [0, null], [125, 250]] as const) {
+  for (const [swapBps, interestBps] of [[null, null], [0, null], [125, 250], [4_999, null]] as const) {
     it(`initializes the Dusk futarchy authority with shares ${swapBps ?? "default"}/${interestBps ?? "default"}`, async function () {
       const { isolatedSvm, isolatedConnection, isolatedPayer, isolatedProgram } =
         await createIsolatedProgram();
@@ -2301,11 +2369,16 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       expect(authority.authority.toString()).to.equal(isolatedPayer.publicKey.toString());
       expect(authority.revenue_share.swap_bps).to.equal(swapBps ?? DEFAULT_PROTOCOL_REVENUE_SHARE_BPS);
       expect(authority.revenue_share.interest_bps).to.equal(interestBps ?? DEFAULT_PROTOCOL_REVENUE_SHARE_BPS);
-      // DUSK-101: each auction lane pays its v1 revenue wallet in full.
+      // Each auction lane pays its v1 revenue wallet in full.
       expect(authority.fee_auction.recipients.treasury.toString()).to.equal(futarchyTreasury.toString());
       expect(authority.buyback_auction.recipients.treasury.toString()).to.equal(buybacksVault.toString());
       expect(authority.fee_auction.recipients.treasury_bps).to.equal(10_000);
       expect(authority.buyback_auction.recipients.treasury_bps).to.equal(10_000);
+      // The verified deployer is the only guardian at init.
+      expect(authority.guardians.keys.map(String)).to.deep.equal([
+        isolatedPayer.publicKey.toString(),
+        ...Array(4).fill(PublicKey.default.toString()),
+      ]);
 
       const update = await isolatedProgram.methods
         .updateProtocolRevenue({
@@ -2328,8 +2401,76 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       ) as any;
       expect(updated.revenue_share.swap_bps).to.equal(1_500);
       expect(updated.revenue_share.interest_bps).to.equal(0);
+
+      // The protocol's swap share stays below half: 5,000 bps is refused.
+      const refusedUpdate = await isolatedProgram.methods
+        .updateProtocolRevenue({
+          swapBps: 5_000,
+          interestBps: null,
+          maxReferralInterestShareBps: null,
+          protocolAuctionSplit: null,
+        })
+        .accounts({
+          authoritySigner: isolatedPayer.publicKey,
+          futarchyAuthority: isolatedFutarchyAuthority,
+          eventAuthority: eventAuthority(),
+          program: DUSK_PROGRAM_ID,
+        })
+        .transaction();
+      let refusedError: unknown;
+      try { await isolatedConnection.sendTransaction(refusedUpdate, [isolatedPayer]); } catch (error) { refusedError = error; }
+      expect(String(refusedError)).to.include("InvalidSwapFeeBps");
+      const unchanged = accountCoder.decode(
+        "FutarchyAuthority",
+        Buffer.from(isolatedSvm.getAccount(isolatedFutarchyAuthority)!.data)
+      ) as any;
+      expect(unchanged.revenue_share.swap_bps).to.equal(1_500);
     });
   }
+
+  it("refuses to initialize the Dusk futarchy authority with a swap share of half or more", async function () {
+    const { isolatedSvm, isolatedConnection, isolatedPayer, isolatedProgram } =
+      await createIsolatedProgram();
+    const [isolatedFutarchyAuthority] = deriveFutarchyAuthorityAddress();
+    const [programData] = PublicKey.findProgramAddressSync(
+      [DUSK_PROGRAM_ID.toBuffer()],
+      BPF_LOADER_UPGRADEABLE_PROGRAM_ID
+    );
+    const programDataBytes = upgradeableProgramData(isolatedPayer.publicKey);
+    isolatedSvm.setAccount(programData, {
+      lamports: Number(isolatedSvm.minimumBalanceForRentExemption(BigInt(programDataBytes.length))),
+      data: new Uint8Array(programDataBytes),
+      owner: BPF_LOADER_UPGRADEABLE_PROGRAM_ID,
+      executable: false,
+      rentEpoch: 0,
+    });
+    for (const swapBps of [5_000, 10_000]) {
+      const tx = await isolatedProgram.methods
+        .initFutarchyAuthority({
+          authority: isolatedPayer.publicKey,
+          swapBps,
+          interestBps: null,
+          maxReferralInterestShareBps: 2_500,
+          futarchyTreasury: Keypair.generate().publicKey,
+          buybacksVault: Keypair.generate().publicKey,
+          teamTreasury: isolatedPayer.publicKey,
+          stakingVault: isolatedPayer.publicKey,
+          feeAuctionAcceptedMint: NATIVE_MINT,
+          buybackAuctionAcceptedMint: NATIVE_MINT,
+        })
+        .accounts({
+          deployer: isolatedPayer.publicKey,
+          futarchyAuthority: isolatedFutarchyAuthority,
+          programData,
+          systemProgram: SystemProgram.programId,
+        })
+        .transaction();
+      let initError: unknown;
+      try { await isolatedConnection.sendTransaction(tx, [isolatedPayer]); } catch (error) { initError = error; }
+      expect(String(initError)).to.include("InvalidSwapFeeBps");
+      expect(isolatedSvm.getAccount(isolatedFutarchyAuthority)).to.equal(null);
+    }
+  });
 
   for (const [baseDecimals, quoteDecimals, token2022, concentrated, groupedUi] of [
     [12, 6, false, false],
@@ -2404,6 +2545,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         program: DUSK_PROGRAM_ID,
       }).transaction();
       await connection.sendTransaction(exitHlp, [payer]);
+      // The whole pool leaves next; the breaker would spread that over days.
+      standOutflowBalances(fixture.market);
       const srlp = await getAccount(connection as any, fixture.ownerSrlpAccount, undefined, TOKEN_2022_PROGRAM_ID);
       const exitSrlp = await program.methods.removeLiquidity({
         srlpAmount: new BN(srlp.amount.toString()),
@@ -2759,7 +2902,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       svm.setAccount(f.baseReserveVault, { ...reserve, data: new Uint8Array(data) });
       // The simulated loss moved the pool price. A live write-off observes the
       // new price; here a small swap does. A residual is redeemed only once
-      // the price EMA has settled near spot (Nemesis N5-REV-01).
+      // the price EMA has settled near spot.
       if (dust > 0) await swapBaseForQuote(f, [...hlpSwapAccounts(f), ...(oracle?.metas ?? [])], 10_000, 1);
       svm.warpToSlot(svm.getClock().slot + (dust > 0 ? 3_000n : 101n));
       svm.expireBlockhash();
@@ -3469,6 +3612,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       })
       .transaction();
     await connection.sendTransaction(addLiquidityTx, [payer]);
+    standOutflowBalances(fixture.market);
 
     await updateInterestRevenue(10_000, 5_000);
     const referralPartner = await configureReferralPartner(payer.publicKey, 7_500);
@@ -3631,7 +3775,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       undefined,
       TOKEN_2022_PROGRAM_ID
     );
-    const claimTx = await program.methods
+    const claimTx = () => program.methods
       .claimReferralInterest()
       .accounts({
         market: fixture.market,
@@ -3647,8 +3791,21 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         program: DUSK_PROGRAM_ID,
       })
       .transaction();
-    await connection.sendTransaction(claimTx, [payer]);
+    // With breaker room for only half of it, the claim pays that half and
+    // the rest stays accrued until the room refills.
+    expect(claimable > 1n).to.equal(true);
+    const part = claimable / 2n;
+    squeezeOutflowRoom(fixture.market, 1, part);
+    await connection.sendTransaction(await claimTx(), [payer]);
     trackV2Instruction("claimReferralInterest", this.test?.title);
+    accrual = accountCoder.decode(
+      "ReferralAccrual",
+      Buffer.from(svm.getAccount(referralAccrual)!.data)
+    ) as any;
+    expect(BigInt(accrual.amount.toString())).to.equal(claimable - part);
+    standOutflowBalances(fixture.market);
+    svm.expireBlockhash();
+    await connection.sendTransaction(await claimTx(), [payer]);
 
     accrual = accountCoder.decode(
       "ReferralAccrual",
@@ -4241,9 +4398,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     // The order PDA owns the LP, so it cannot sign for itself. The user
     // remains the yield recipient and harvests on the PDA's behalf, which is
     // the whole reason the caller and the owner are separate accounts.
-    svm.warpToSlot(svm.getClock().slot + 1n); // hLP minted in a slot earns swap fees from the next slot (Nemesis R4-AMM-01).
+    svm.warpToSlot(svm.getClock().slot + 1n); // hLP minted in a slot earns swap fees from the next slot.
     await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
-    svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
+    svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot.
     const orderBeforeHarvest = Buffer.from(svm.getAccount(order)!.data);
     const ownerBalanceBeforeHarvest = (await getAccount(connection as any, fixture.ownerBaseAccount, undefined, assetProgram)).amount;
 
@@ -4307,7 +4464,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
 
     // Leave additional yield to exercise the delegate's harvest CPI on settle.
     await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 90_000, 1);
-    svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
+    svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot.
 
     const cancelHookAccounts = buildLpTransferHookAccountMetas({
       lpMint: fixture.baseHlpMint,
@@ -4351,7 +4508,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       )).amount
     ).to.equal(0n);
 
-    // Mints in the other order are refused, as at creation (Nemesis N120-IF-03).
+    // Mints in the other order are refused, as at creation.
     const swappedSettleTx = await leverageDelegateProgram.methods
       .settleHlpOrderYield({ orderId })
       .accounts({
@@ -4930,6 +5087,11 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       baseYieldAccount,quoteYieldAccount,tokenProgram:TOKEN_PROGRAM_ID,token2022Program:TOKEN_2022_PROGRAM_ID,
       eventAuthority:eventAuthority(),program:DUSK_PROGRAM_ID};
     const balance = await getAccount(connection as any, f.ownerSrlpAccount, undefined, TOKEN_2022_PROGRAM_ID);
+    // The last senior exit takes the whole pool, swapped balances included;
+    // the breaker would spread it over days.
+    standOutflowBalances(f.market);
+    svm.warpToSlot(svm.getClock().slot + 1n);
+    svm.expireBlockhash();
     await connection.sendTransaction(await program.methods.removeLiquidity({srlpAmount:new BN(balance.amount.toString()),
       minBaseAmountOut:new BN(0),minQuoteAmountOut:new BN(0)}).accounts(liquidityAccounts).transaction(),[payer]);
     const empty = accountCoder.decode("Market",Buffer.from(svm.getAccount(f.market)!.data)) as any;
@@ -5025,7 +5187,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     config.amm.fadeWidthBps = 400;
     const f = await addBalancedLiquidity(253, config);
     // A real trade lifts spot above the centre. The controller follows the
-    // price EMA only as far as spot (DUSK-003).
+    // price EMA only as far as spot.
     await swapQuoteForBase(f, [], 10_000, 1);
     const spot = BigInt((decodePreviewMarketReturnData(await simulateReturnData(
       await program.methods.previewMarket().accounts({ market: f.market }).transaction())) as any).base.spotPriceE18.toString());
@@ -6834,6 +6996,135 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     }
   });
 
+  // A base hLP vault's paid funding leaves base inventory unpriced. With every
+  // fee collected in base, each later spot and leverage trade funds a depth
+  // refill step from that remainder: measure each trade, on a native and an
+  // oracle-guided market, and check its step moved the remainder.
+  it("measures depth refill steps on spot and leverage trades over an unpriced remainder", async function () {
+    this.timeout(120_000);
+    for (const kind of ["concentrated_hlp", "oracle_hlp"] as const) {
+      const config = marketConfig();
+      config.amm.peakAmplificationNad = new BN("4000000000");
+      config.amm.coreHalfWidthBps = 100;
+      config.amm.fadeWidthBps = 400;
+      // Every fee is paid in base, the token the funding leaves idle.
+      config.amm.swapFeeCollectMode = 1;
+      const oracle = kind === "oracle_hlp" ? normalizedTestOracle(2_500) : undefined;
+      // The test oracle reports 3 quote per base; the native market seeds 2.
+      const fixture = await addBalancedLiquidity(kind === "oracle_hlp" ? 911 : 910, config, {
+        baseDeposit: 150_000_000,
+        quoteDeposit: oracle ? 450_000_000 : 300_000_000,
+        minSrlp: 1,
+        baseMint: 1_000_000_000,
+        quoteMint: 2_000_000_000,
+      }, 6, TOKEN_PROGRAM_ID, undefined, oracle ? async (seeded) => oracle.publish(seeded) : undefined, oracle?.policy ?? null);
+      const oracleMetas = oracle?.metas ?? [];
+      await openBaseHedge(fixture, 10_000_000, undefined, oracleMetas);
+      trackV2Instruction("depositSingleSided", this.test?.title);
+      const remaining = [...hlpSwapAccounts(fixture), ...oracleMetas];
+      // A 10% funding premium on the vault's quote debt, as for the active
+      // concentrated hLP swaps. Everything below runs in this slot, so the
+      // report published at creation stays fresh and is never replayed.
+      const accrued = svm.getAccount(fixture.market)!;
+      const accruedMarket = accountCoder.decode("Market", Buffer.from(accrued.data)) as any;
+      accruedMarket.debt.base_borrow_index_nad = new BN("1100000000");
+      accruedMarket.debt.quote_borrow_index_nad = new BN("1100000000");
+      const accruedBody = Buffer.alloc(accrued.data.length - 8);
+      const accruedLength = (accountCoder as any).accountLayouts.get("Market").layout.encode(accruedMarket, accruedBody);
+      svm.setAccount(fixture.market, { ...accrued, data: new Uint8Array(Buffer.concat([
+        (accountCoder as any).accountDiscriminator("Market"), accruedBody.subarray(0, accruedLength),
+      ])) });
+      const baseRemainder = () => BigInt(
+        (accountCoder.decode("Market", Buffer.from(svm.getAccount(fixture.market)!.data)) as any)
+          .amm.hlp_funding_base_pricing_offset_nad.toString()
+      );
+      // Oracle-guided instructions run with the oracle compute budget, as the
+      // SDK sends them.
+      const prepared = (tx: Transaction) => {
+        if (oracle) tx.instructions.unshift(...oracleComputeBudgetInstructions(oracle.policy));
+        return tx;
+      };
+      const swap = (assetIn: "base" | "quote", amount: number) => program.methods
+        .swap({ exactAssetIn: new BN(amount), minAssetOut: new BN(1) })
+        .accounts({
+          market: fixture.market,
+          futarchyAuthority,
+          trader: payer.publicKey,
+          assetInMint: assetIn === "base" ? fixture.baseMint : fixture.quoteMint,
+          assetOutMint: assetIn === "base" ? fixture.quoteMint : fixture.baseMint,
+          reserveInVault: assetIn === "base" ? fixture.baseReserveVault : fixture.quoteReserveVault,
+          reserveOutVault: assetIn === "base" ? fixture.quoteReserveVault : fixture.baseReserveVault,
+          traderAssetInAccount: assetIn === "base" ? fixture.ownerBaseAccount : fixture.ownerQuoteAccount,
+          traderAssetOutAccount: assetIn === "base" ? fixture.ownerQuoteAccount : fixture.ownerBaseAccount,
+          tokenProgram: TOKEN_PROGRAM_ID,
+          token2022Program: TOKEN_2022_PROGRAM_ID,
+          eventAuthority: eventAuthority(),
+          program: DUSK_PROGRAM_ID,
+        })
+        .remainingAccounts(remaining)
+        .transaction();
+      const measure = async (scenario: DepthRefillComputeScenario, tx: Transaction, instruction: string) => {
+        const before = baseRemainder();
+        const measurement = await connection.sendTransactionMeasured(prepared(tx), [payer]);
+        const after = baseRemainder();
+        // The step moves the remainder toward zero and never past it.
+        expect(after > before && after <= 0n, `${scenario}: base remainder ${before} -> ${after}`).to.equal(true);
+        recordDepthRefillComputeScenario(scenario, measurement);
+        trackV2Instruction(instruction, this.test?.title);
+        console.log(`    ${scenario}: ${measurement.computeUnits.toLocaleString()} CU`);
+      };
+
+      // This trade pays the funding, which leaves base unpriced.
+      await connection.sendTransaction(prepared(await swap("quote", 2_000_000)), [payer]);
+      expect(baseRemainder() < 0n, "the paid funding leaves a base remainder").to.equal(true);
+      await measure(`refill_spot_${kind}`, await swap("base", 1_000_000), "swap");
+
+      // Quote debt, base collateral: open, add to, reduce, then close the
+      // position in two halves.
+      const debtAsset = 1;
+      const positionId = Keypair.generate().publicKey;
+      const leveragePosition = deriveLeveragePositionAddress(fixture.market, payer.publicKey, positionId)[0];
+      const common = {
+        market: fixture.market, futarchyAuthority, leveragePosition,
+        debtMint: fixture.quoteMint, collateralMint: fixture.baseMint,
+        debtReserveVault: fixture.quoteReserveVault, collateralReserveVault: fixture.baseReserveVault,
+        leverageCollateralVault: deriveLeverageCollateralVaultAddress(fixture.market, fixture.baseMint)[0],
+        referralPartner: null, referralAccrual: null,
+        tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
+        eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+      };
+      await measure(`refill_open_leverage_${kind}`, await program.methods.openLeverage({
+        positionId, debtAsset, marginAmount: new BN(1_000_000), multiplierBps: new BN(20_000),
+        minCollateralOut: new BN(1), referrer: null, positionOwner: null, limitPriceE18: new BN(0),
+      }).accounts({ ...common, owner: payer.publicKey, payer: payer.publicKey, ownerDebtAccount: fixture.ownerQuoteAccount })
+        .remainingAccounts(remaining).transaction(), "openLeverage");
+      await measure(`refill_increase_leverage_${kind}`, await program.methods.increaseLeverage({
+        debtAsset, debtAmount: new BN(500_000), marginAmount: new BN(500_000), minCollateralOut: new BN(1),
+      }).accounts({ ...common, owner: payer.publicKey, positionOwner: payer.publicKey, ownerDebtAccount: fixture.ownerQuoteAccount })
+        .remainingAccounts(remaining).transaction(), "increaseLeverage");
+      const position = () => accountCoder.decode("LeveragePosition", Buffer.from(svm.getAccount(leveragePosition)!.data)) as any;
+      // A fifth of the collateral repays part of the debt.
+      await measure(`refill_decrease_leverage_${kind}`, await program.methods.decreaseLeverage({
+        debtAsset, collateralAmount: position().collateral_amount.divn(5), minRepayOut: new BN(1),
+        maxSurplusOut: new BN("18446744073709551615"), minSurplusCredit: new BN(0),
+      }).accounts({ ...common, positionOwner: payer.publicKey, owner: payer.publicKey, ownerDebtAccount: fixture.ownerQuoteAccount })
+        .remainingAccounts(remaining).transaction(), "decreaseLeverage");
+      expect(position().debt_shares.isZero(), "the decrease leaves debt to close").to.equal(false);
+      const closeAccounts = {
+        ...common, positionOwner: payer.publicKey, authority: payer.publicKey, ownerDebtAccount: fixture.ownerQuoteAccount,
+        delegateFeeRecipient: null, delegateExecutorAccount: null, leverageDelegation: null, delegatedProgram: null,
+      };
+      for (const [closeBps, scenario] of [
+        [5_000, `refill_partial_close_${kind}`],
+        [10_000, `refill_full_close_${kind}`],
+      ] as const) {
+        await measure(scenario, await program.methods.closeLeverage({ debtAsset, closeBps, minAmountOut: new BN(1) })
+          .accounts(closeAccounts).remainingAccounts(remaining).transaction(), "closeLeverage");
+      }
+      expect(svm.getAccount(leveragePosition)).to.equal(null);
+    }
+  });
+
   it("updates Dusk futarchy revenue, recipients, and authority", async function () {
     await initializeFinalMarket(52);
     const futarchyTreasury = Keypair.generate().publicKey;
@@ -6842,7 +7133,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
 
     const updateRevenueTx = await program.methods
       .updateProtocolRevenue({
-        swapBps: 10_000,
+        swapBps: 4_999,
         interestBps: 250,
         maxReferralInterestShareBps: null,
         protocolAuctionSplit: null,
@@ -6874,7 +7165,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       .transaction();
     await connection.sendTransaction(updateRecipientsTx, [payer]);
     trackV2Instruction("updateRevenueRecipients", this.test?.title);
-    // DUSK-101: both rerouted lanes report their new treasury.
+    // Both rerouted lanes report their new treasury.
     const reroutes = cpiEvents(updateRecipientsTx)
       .filter((event) => event.name === "protocolAuctionRecipientsUpdated")
       .map((event) => [event.data.lane, event.data.treasury.toString()]);
@@ -6902,7 +7193,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       "FutarchyAuthority",
       Buffer.from(authorityAccount!.data)
     ) as any;
-    expect(authority.revenue_share.swap_bps).to.equal(10_000);
+    expect(authority.revenue_share.swap_bps).to.equal(4_999);
     expect(authority.revenue_share.interest_bps).to.equal(250);
     expect(authority.recipients.futarchy_treasury.toString()).to.equal(
       futarchyTreasury.toString()
@@ -6945,11 +7236,11 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         reduceOnly: true,
       })
       .accounts({
-        authoritySigner: REDUCE_ONLY_EMERGENCY_AUTHORITY,
+        authoritySigner: FIRST_GUARDIAN,
         futarchyAuthority,
       })
       .transaction();
-    await sendTransactionWithUncheckedSigners(globalTx, [payer], [REDUCE_ONLY_EMERGENCY_AUTHORITY]);
+    await sendTransactionWithUncheckedSigners(globalTx, [payer], [FIRST_GUARDIAN]);
     trackV2Instruction("setGlobalReduceOnly", this.test?.title);
 
     let authorityAccount = svm.getAccount(futarchyAuthority);
@@ -6965,15 +7256,18 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const marketTx = await program.methods
       .setMarketReduceOnly({
         reduceOnly: true,
+        withdrawalsPaused: null,
+        clearOperatorCap: false,
       })
       .accounts({
         market: fixture.market,
-        authoritySigner: REDUCE_ONLY_EMERGENCY_AUTHORITY,
+        futarchyAuthority,
+        authoritySigner: FIRST_GUARDIAN,
         eventAuthority: eventAuthority(),
         program: DUSK_PROGRAM_ID,
       })
       .transaction();
-    await sendTransactionWithUncheckedSigners(marketTx, [payer], [REDUCE_ONLY_EMERGENCY_AUTHORITY]);
+    await sendTransactionWithUncheckedSigners(marketTx, [payer], [FIRST_GUARDIAN]);
     trackV2Instruction("setMarketReduceOnly", this.test?.title);
 
     const marketAccount = svm.getAccount(fixture.market);
@@ -6989,6 +7283,131 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(authority.global_reduce_only).to.equal(false);
     await preview();
     await swapBaseForQuote(fixture, [], 1_002, 1);
+  });
+
+  it("caps daily outflow, pauses withdrawals by guardian, and lets the operator cut its cap", async function () {
+    const fixture = await addBalancedLiquidity(951);
+    const configure = async (outflowCapBps: number) => {
+      const tx = await program.methods
+        .configureOutflowBreaker({ guardians: [FIRST_GUARDIAN, SECOND_GUARDIAN], outflowCapBps })
+        .accounts({ authoritySigner: payer.publicKey, futarchyAuthority })
+        .transaction();
+      await connection.sendTransaction(tx, [payer]);
+    };
+    await configure(1_000);
+    trackV2Instruction("configureOutflowBreaker", this.test?.title);
+    const removeTx = async (srlpAmount: bigint) => program.methods.removeLiquidity({
+      srlpAmount: new BN(srlpAmount.toString()),
+      minBaseAmountOut: new BN(0),
+      minQuoteAmountOut: new BN(0),
+    }).accounts({
+      market: fixture.market,
+      owner: payer.publicKey,
+      baseMint: fixture.baseMint,
+      quoteMint: fixture.quoteMint,
+      srlpMint: fixture.srlpMint,
+      baseReserveVault: fixture.baseReserveVault,
+      quoteReserveVault: fixture.quoteReserveVault,
+      ownerBaseAccount: fixture.ownerBaseAccount,
+      ownerQuoteAccount: fixture.ownerQuoteAccount,
+      ownerSrlpAccount: fixture.ownerSrlpAccount,
+      baseYieldAccount: deriveYieldAccountAddress(fixture.market, payer.publicKey, fixture.srlpMint, fixture.baseMint, "srlp")[0],
+      quoteYieldAccount: deriveYieldAccountAddress(fixture.market, payer.publicKey, fixture.srlpMint, fixture.quoteMint, "srlp")[0],
+      tokenProgram: TOKEN_PROGRAM_ID,
+      token2022Program: TOKEN_2022_PROGRAM_ID,
+      eventAuthority: eventAuthority(),
+      program: DUSK_PROGRAM_ID,
+    }).transaction();
+    const failureOf = async (send: () => Promise<unknown>) => {
+      let failure: unknown;
+      try { await send(); } catch (error) { failure = error; }
+      return String(failure);
+    };
+    const room = async () => {
+      const decoded = program.coder.types.decode("previewOutflow", await simulateReturnData(
+        await program.methods.previewOutflow().accounts({ market: fixture.market, futarchyAuthority }).transaction())) as any;
+      return {
+        paused: decoded.withdrawals_paused ?? decoded.withdrawalsPaused,
+        base: BigInt((decoded.base_cash ?? decoded.baseCash).toString()),
+        quote: BigInt((decoded.quote_cash ?? decoded.quoteCash).toString()),
+      };
+    };
+
+    // Two days later the floor stands on the deposit: the LP can take about
+    // 10% of each side per day, not its whole position.
+    svm.warpToSlot(svm.getClock().slot + 864_000n);
+    svm.expireBlockhash();
+    const srlp = (await getAccount(connection as any, fixture.ownerSrlpAccount, undefined, TOKEN_2022_PROGRAM_ID)).amount;
+    expect(await failureOf(async () => connection.sendTransaction(await removeTx(srlp), [payer]))).to.include("OutflowLimitExceeded");
+    // The preview applies the new 10% share before any instruction accrues it.
+    const before = await room();
+    trackV2Instruction("previewOutflow", this.test?.title);
+    const baseReserve = (await getAccount(connection as any, fixture.baseReserveVault)).amount;
+    expect(before.paused).to.equal(false);
+    expect(before.base > baseReserve / 20n, `room ${before.base} of ${baseReserve}`).to.equal(true);
+    expect(before.base < baseReserve / 5n, `room ${before.base} of ${baseReserve}`).to.equal(true);
+    await connection.sendTransaction(await removeTx(srlp / 20n), [payer]);
+    trackV2Instruction("removeLiquidity", this.test?.title);
+
+    // Any listed guardian pauses; none can unpause; the futarchy authority can.
+    const guard = async (signer: PublicKey, withdrawalsPaused: boolean, clearOperatorCap = false) => program.methods
+      .setMarketReduceOnly({ reduceOnly: null, withdrawalsPaused, clearOperatorCap })
+      .accounts({ market: fixture.market, futarchyAuthority, authoritySigner: signer, eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID })
+      .transaction();
+    await sendTransactionWithUncheckedSigners(await guard(SECOND_GUARDIAN, true), [payer], [SECOND_GUARDIAN]);
+    expect((await room()).paused).to.equal(true);
+    svm.expireBlockhash();
+    expect(await failureOf(async () => connection.sendTransaction(await removeTx(srlp / 100n), [payer]))).to.include("WithdrawalsPaused");
+    await swapBaseForQuote(fixture, [], 1_003, 1);
+    await sendTransactionWithUncheckedSigners(await guard(FIRST_GUARDIAN, false), [payer], [FIRST_GUARDIAN]);
+    expect((await room()).paused).to.equal(true);
+    await connection.sendTransaction(await guard(payer.publicKey, false), [payer]);
+    expect((await room()).paused).to.equal(false);
+
+    // The futarchy authority replaces the whole list: 1 to 5 distinct keys,
+    // none the default key. A replaced guardian loses its power at once.
+    const listTx = (guardians: PublicKey[]) => program.methods
+      .configureOutflowBreaker({ guardians, outflowCapBps: 1_000 })
+      .accounts({ authoritySigner: payer.publicKey, futarchyAuthority })
+      .transaction();
+    for (const invalid of [
+      [],
+      [SECOND_GUARDIAN, SECOND_GUARDIAN],
+      [SECOND_GUARDIAN, PublicKey.default],
+      Array.from({ length: 6 }, () => Keypair.generate().publicKey),
+    ]) {
+      svm.expireBlockhash();
+      expect(await failureOf(async () => connection.sendTransaction(await listTx(invalid), [payer]))).to.include("InvalidGuardianList");
+    }
+    svm.expireBlockhash();
+    await connection.sendTransaction(await listTx([SECOND_GUARDIAN]), [payer]);
+    svm.expireBlockhash();
+    expect(await failureOf(async () => sendTransactionWithUncheckedSigners(await guard(FIRST_GUARDIAN, true), [payer], [FIRST_GUARDIAN])))
+      .to.include("InvalidGuardian").and.not.include("InvalidGuardianList");
+    expect((await room()).paused).to.equal(false);
+
+    // The operator cuts its base cap at once (never below 5% of the floor)
+    // and may not raise it that way; the futarchy authority clears it.
+    const uncut = (await room()).base;
+    const lower = async (baseAmount: number | null) => program.methods
+      .lowerOutflowCap({ baseAmount: baseAmount === null ? null : new BN(baseAmount), quoteAmount: null })
+      .accounts({ operator: payer.publicKey, market: fixture.market, eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID })
+      .transaction();
+    await connection.sendTransaction(await lower(1), [payer]);
+    trackV2Instruction("lowerOutflowCap", this.test?.title);
+    const cut = (await room()).base;
+    expect(cut < uncut, `cut ${cut} uncut ${uncut}`).to.equal(true);
+    svm.expireBlockhash();
+    expect(await failureOf(async () => connection.sendTransaction(await lower(2), [payer]))).to.include("InvalidParameterUpdate");
+    // A guardian may not clear the operator cap; only the futarchy authority.
+    svm.expireBlockhash();
+    expect(await failureOf(async () => sendTransactionWithUncheckedSigners(await guard(SECOND_GUARDIAN, true, true), [payer], [SECOND_GUARDIAN])))
+      .to.include("InvalidGuardian");
+    expect((await room()).base).to.equal(cut);
+    expect((await room()).paused).to.equal(false);
+    await connection.sendTransaction(await guard(payer.publicKey, false, true), [payer]);
+    expect((await room()).base).to.equal(uncut);
+    await resetFutarchyDefaults();
   });
 
   it("settles protocol swap and interest revenue from source-specific custody", async function () {
@@ -7067,7 +7486,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
 
     const updateRevenueTx = await program.methods
       .updateProtocolRevenue({
-        swapBps: 10_000,
+        swapBps: 4_999,
         interestBps: 0,
         maxReferralInterestShareBps: null,
         protocolAuctionSplit: null,
@@ -7088,7 +7507,10 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     auctionClock.unixTimestamp += 86_400n;
     svm.setClock(auctionClock);
     svm.expireBlockhash();
-    await swapBaseForQuote(fixture);
+    // At the protocol's 49.99% share, a 2,400 sale's 7-8 atom base fee
+    // leaves exactly the 3 atoms of protocol revenue the auction sells.
+    await swapBaseForQuote(fixture, [], 2_400, 1);
+    expect(readMarket().base_side.fees.swap_protocol_fee_liability.toNumber()).to.equal(3);
     expect(readMarket().base_side.fees.fee_swap_auction).to.deep.equal(configured);
     const sdkQuote = quoteProtocolAuction({
       auction: {
@@ -7120,7 +7542,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         bidderReceiveAccount: fixture.ownerBaseAccount,
         treasuryPaymentAccount: treasuryAccounts.quoteAccount,
         // The staking vault is unpaid here, so any account of the accepted
-        // mint takes its zero share (Nemesis R2-REV-04).
+        // mint takes its zero share.
         stakingVaultPaymentAccount: treasuryAccounts.quoteAccount,
         tokenProgram: TOKEN_PROGRAM_ID,
         token2022Program: TOKEN_2022_PROGRAM_ID,
@@ -7149,7 +7571,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(Buffer.from(svm.getAccount(fixture.market)!.data)).to.deep.equal(failureSnapshot);
     expect((await getAccount(connection as any, treasuryAccounts.quoteAccount)).amount).to.equal(0n);
     // A paid recipient cannot bid, even with one account in both roles, where
-    // the transfer would move nothing (DUSK-104).
+    // the transfer would move nothing.
     const setFeeTreasury = (owner: PublicKey) => program.methods.updateProtocolAuctionRecipients({
       lane: { fee: {} }, treasury: owner, stakingVault: null, treasuryBps: null, stakingVaultBps: null,
     }).accounts({
@@ -7174,7 +7596,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     try { await connection.sendTransaction(selfPaid, [payer]); } catch (error) { selfPaidError = error; }
     expect(String(selfPaidError)).to.include("InvalidRecipient");
     expect(Buffer.from(svm.getAccount(fixture.market)!.data)).to.deep.equal(failureSnapshot);
-    // DUSK-101: the futarchy treasury is the fee lane's treasury, so setting
+    // The futarchy treasury is the fee lane's treasury, so setting
     // it through the revenue-recipient path reroutes settlement too.
     const restoreTreasury = await program.methods.updateRevenueRecipients({
       futarchyTreasury: treasury, buybacksVault: null, teamTreasury: null,
@@ -7199,7 +7621,15 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(marketAccount).to.not.equal(null);
     const decoded = accountCoder.decode("Market", Buffer.from(marketAccount!.data)) as any;
     expect(decoded.base_side.fees.swap_protocol_fee_liability.toNumber()).to.equal(0);
-    expect(decoded.base_side.fees.swap_fee_custody_balance.toNumber()).to.equal(0);
+    // Below a 50% protocol share the LPs keep part of every base fee. Selling
+    // the protocol's 3 atoms leaves custody backing exactly the swap-fee
+    // liabilities still owed: the LPs' claimable share.
+    const remainingSwapFeeLiability =
+      BigInt(decoded.base_side.fees.swap_fee_liability.toString()) +
+      BigInt(decoded.base_side.fees.unallocated_swap_fee_liability.toString()) +
+      BigInt(decoded.base_side.fees.swap_buyback_fee_liability.toString());
+    expect(remainingSwapFeeLiability > 0n).to.equal(true);
+    expect(BigInt(decoded.base_side.fees.swap_fee_custody_balance.toString())).to.equal(remainingSwapFeeLiability);
     const baseReserveVault = await getAccount(connection as any, fixture.baseReserveVault);
     expect(baseReserveVault.amount).to.equal(
       BigInt(decoded.base_side.reserves.cash_reserve.toString()) +
@@ -7896,9 +8326,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     });
     const oldHedge = await openBaseHedge(fixture, 10_000_000);
     await initializeLpTransferHook(fixture, fixture.baseHlpMint);
-    svm.warpToSlot(svm.getClock().slot + 1n); // hLP minted in a slot earns swap fees from the next slot (Nemesis R4-AMM-01).
+    svm.warpToSlot(svm.getClock().slot + 1n); // hLP minted in a slot earns swap fees from the next slot.
     await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 1_000_000, 1);
-    svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
+    svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot.
 
     const originalAccount = svm.getAccount(fixture.market)!;
     const terminal = accountCoder.decode("Market", Buffer.from(originalAccount.data)) as any;
@@ -8381,9 +8811,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       const yieldAccount = deriveYieldAccountAddress(
         fixture.market, payer.publicKey, lpMint, fixture.baseMint, tokenKind
       )[0];
-      svm.warpToSlot(svm.getClock().slot + 1n); // hLP minted in a slot earns swap fees from the next slot (Nemesis R4-AMM-01).
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP minted in a slot earns swap fees from the next slot.
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
-      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot.
 
       const buildClaim = async (recipientAssetAccount: PublicKey, caller: Keypair) => {
         // Repeated claims must exercise current permissions, not replay rejection.
@@ -8606,7 +9036,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       expect(quoteYield.harvest_authority).to.equal(null);
 
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
-      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot.
       for (const destination of [callerAssetAccount, fixture.ownerBaseAccount, noncanonicalRecipientAccount]) {
         await assertRejected(await buildClaim(destination, harvestCaller), harvestCaller, "InvalidRecipient");
       }
@@ -8633,7 +9063,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       await connection.sendTransaction(await buildAuthorityUpdate(replacementCaller.publicKey), [payer]);
       await assertRejected(await buildClaim(keeperAssetAccount, harvestCaller), harvestCaller, "InvalidSigner");
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
-      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot.
       await connection.sendTransaction(await buildClaim(keeperAssetAccount, replacementCaller), [replacementCaller]);
       await connection.sendTransaction(
         await program.methods.setYieldRecipient({
@@ -8645,7 +9075,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       await assertRejected(await buildClaim(keeperAssetAccount, replacementCaller), replacementCaller, "InvalidRecipient");
       await assertRejected(await buildClaim(fixture.ownerBaseAccount, keeper), keeper, "InvalidSigner");
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
-      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot.
       const ownerBefore = (await getAccount(connection as any, fixture.ownerBaseAccount, undefined, assetTokenProgram)).amount;
       await connection.sendTransaction(await buildClaim(fixture.ownerBaseAccount, replacementCaller), [replacementCaller]);
       expect((await getAccount(connection as any, fixture.ownerBaseAccount, undefined, assetTokenProgram)).amount > ownerBefore).to.equal(true);
@@ -8658,7 +9088,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       expect(revoked.recipient.equals(payer.publicKey)).to.equal(true);
       await assertRejected(await buildClaim(fixture.ownerBaseAccount, replacementCaller), replacementCaller, "InvalidSigner");
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
-      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot.
       await connection.sendTransaction(await buildClaim(fixture.ownerBaseAccount, payer), [payer]);
       await connection.sendTransaction(
         await program.methods.setYieldRecipient({
@@ -8668,12 +9098,12 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         [payer]
       );
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
-      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot.
       const afterRevocation = (await getAccount(connection as any, keeperAssetAccount, undefined, assetTokenProgram)).amount;
       await connection.sendTransaction(await buildClaim(keeperAssetAccount, payer), [payer]);
       expect((await getAccount(connection as any, keeperAssetAccount, undefined, assetTokenProgram)).amount > afterRevocation).to.equal(true);
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
-      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot.
       await connection.sendTransaction(await buildClaim(keeperAssetAccount, keeper), [keeper]);
     });
   }
@@ -10078,20 +10508,31 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(wiped.base_side.fees.ledger.deficit.isZero()).to.equal(true);
 
     // Harvest (price-free prelude): credited interest is paid from the
-    // remaining quote cash.
-    svm.expireBlockhash();
-    const quoteBefore = (await getAccount(connection as any, f.ownerQuoteAccount)).amount;
-    await connection.sendTransaction(await program.methods.harvest({ tokenKind: { srlp: {} } }).accounts({
+    // remaining quote cash. The claim is far above the day's room, so it pays
+    // the room and keeps the rest claimable: 1,000 atoms first, then the rest
+    // once the room has refilled.
+    const quoteYieldAccount = deriveYieldAccountAddress(f.market, payer.publicKey, f.srlpMint, f.quoteMint, "srlp")[0];
+    const harvestQuote = () => program.methods.harvest({ tokenKind: { srlp: {} } }).accounts({
       market: f.market, owner: payer.publicKey, caller: payer.publicKey, assetMint: f.quoteMint, lpMint: f.srlpMint,
       ownerLpAccount: f.ownerSrlpAccount, reserveVault: f.quoteReserveVault, recipientAssetAccount: f.ownerQuoteAccount,
-      yieldAccount: deriveYieldAccountAddress(f.market, payer.publicKey, f.srlpMint, f.quoteMint, "srlp")[0],
+      yieldAccount: quoteYieldAccount,
       tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID, eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
-    }).transaction(), [payer]);
-    expect((await getAccount(connection as any, f.ownerQuoteAccount)).amount > quoteBefore).to.equal(true);
+    }).transaction();
+    squeezeOutflowRoom(f.market, 1, 1_000n);
+    svm.expireBlockhash();
+    const quoteBefore = (await getAccount(connection as any, f.ownerQuoteAccount)).amount;
+    await connection.sendTransaction(await harvestQuote(), [payer]);
+    expect((await getAccount(connection as any, f.ownerQuoteAccount)).amount - quoteBefore).to.equal(1_000n);
+    const unpaid = accountCoder.decode("YieldAccount", Buffer.from(svm.getAccount(quoteYieldAccount)!.data)) as any;
+    expect(BigInt(unpaid.accrued_interest_amount.toString()) > 0n).to.equal(true);
+    standOutflowBalances(f.market);
+    svm.expireBlockhash();
+    await connection.sendTransaction(await harvestQuote(), [payer]);
+    expect((await getAccount(connection as any, f.ownerQuoteAccount)).amount - quoteBefore > 1_000n).to.equal(true);
 
     // srLP exits (liquidity-change prelude and finalizer) pay the healthy
     // asset's principal and zero of the wiped asset's. An exit is cash-gated,
-    // not health-gated (DUSK-006): the first one runs while B's quote debt
+    // not health-gated: the first one runs while B's quote debt
     // still reads zero health under the 110% floor.
     const removeLiquidity = async (srlpAmount: number) => {
       const baseBefore = (await getAccount(connection as any, f.ownerBaseAccount)).amount;
@@ -11258,6 +11699,123 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(svm.getAccount(leveragePosition)).to.equal(null);
   });
 
+  // A close realizes its PnL and pays what fits in the payout lane now; the
+  // rest is parked in the position until the owner withdraws it.
+  async function closeQuoteDebtLeverage(fixture: any, leveragePosition: PublicKey, leverageCollateralVault: PublicKey, minAmountOut = 0n) {
+    const tx = await program.methods.closeLeverage({ closeBps: 10_000, debtAsset: 1, minAmountOut: new BN(minAmountOut.toString()) })
+      .accounts({
+        market: fixture.market, futarchyAuthority, positionOwner: payer.publicKey,
+        leveragePosition, debtMint: fixture.quoteMint, collateralMint: fixture.baseMint,
+        debtReserveVault: fixture.quoteReserveVault, collateralReserveVault: fixture.baseReserveVault,
+        leverageCollateralVault,
+        ownerDebtAccount: fixture.ownerQuoteAccount,
+        delegateFeeRecipient: null, delegateExecutorAccount: null,
+        referralPartner: null, referralAccrual: null,
+        leverageDelegation: null, delegatedProgram: null, authority: payer.publicKey,
+        tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
+        eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+      }).transaction();
+    await connection.sendTransaction(tx, [payer]);
+    return tx;
+  }
+
+  function withdrawParkedTx(fixture: any, leveragePosition: PublicKey, minDebtOut = 0n) {
+    return program.methods.withdrawParkedPayout({ minDebtOut: new BN(minDebtOut.toString()) }).accounts({
+      market: fixture.market, owner: payer.publicKey, leveragePosition,
+      debtMint: fixture.quoteMint, debtReserveVault: fixture.quoteReserveVault,
+      ownerDebtAccount: fixture.ownerQuoteAccount,
+      tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
+      eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+    }).transaction();
+  }
+
+  function decodedPosition(address: PublicKey) {
+    return accountCoder.decode("LeveragePosition", Buffer.from(svm.getAccount(address)!.data)) as any;
+  }
+
+  function decodedMarket(address: PublicKey) {
+    return accountCoder.decode("Market", Buffer.from(svm.getAccount(address)!.data)) as any;
+  }
+
+  it("parks what the payout lane cannot pay on a close and withdraws it later", async function () {
+    const fixture = await addBalancedLiquidity(233, marketConfig());
+    const { leveragePosition, leverageCollateralVault } = await openQuoteDebtLeverage(fixture);
+    // 100 quote atoms of payout room left, below the close's residual: the
+    // close pays that and parks the rest.
+    squeezeOutflowRoom(fixture.market, 1, 100n);
+    const before = (await getAccount(connection as any, fixture.ownerQuoteAccount)).amount;
+    const closeTx = await closeQuoteDebtLeverage(fixture, leveragePosition, leverageCollateralVault);
+    trackV2Instruction("closeLeverage", this.test?.title);
+    const closed = cpiEvent(closeTx, "leveragePositionClosed");
+    expect((await getAccount(connection as any, fixture.ownerQuoteAccount)).amount - before).to.equal(100n);
+    expect(closed.residual.toString()).to.equal("100");
+    const parked = BigInt(closed.parked.toString());
+    expect(parked > 0n).to.equal(true);
+    // The account stays open holding only the parked payout, which the
+    // market books outside cash.
+    const held = decodedPosition(leveragePosition);
+    expect(BigInt(held.parked_payout.toString())).to.equal(parked);
+    expect(held.collateral_amount.toString()).to.equal("0");
+    expect(held.debt_shares.toString()).to.equal("0");
+    expect(BigInt(decodedMarket(fixture.market).quote_side.reserves.parked_payout_liability.toString())).to.equal(parked);
+    // The repaid-collateral withdrawal cannot close it while a payout is parked.
+    let repaidRefused: unknown;
+    try {
+      await connection.sendTransaction(await program.methods.withdrawRepaidLeverage({ minCollateralOut: new BN(0) }).accounts({
+        market: fixture.market, owner: payer.publicKey, leveragePosition, collateralMint: fixture.baseMint,
+        collateralVault: leverageCollateralVault, ownerCollateralAccount: fixture.ownerBaseAccount,
+        tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
+        eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+      }).transaction(), [payer]);
+    } catch (error) { repaidRefused = error; }
+    expect(String(repaidRefused)).to.include("InsufficientAmount");
+    expect(svm.getAccount(leveragePosition)).to.not.equal(null);
+
+    // Part of it fits first; the rest stays parked.
+    squeezeOutflowRoom(fixture.market, 1, 400n);
+    svm.expireBlockhash();
+    const partial = await withdrawParkedTx(fixture, leveragePosition);
+    await connection.sendTransactionMeasured(partial, [payer]);
+    trackV2Instruction("withdrawParkedPayout", this.test?.title);
+    const first = cpiEvent(partial, "parkedPayoutWithdrawn");
+    const received = BigInt(first.received.toString());
+    expect(received).to.equal(400n);
+    expect(BigInt(first.remaining.toString())).to.equal(parked - received);
+    expect(first.closed).to.equal(false);
+
+    // With the lane empty again, the withdrawal pays the rest, empties the
+    // position and closes it.
+    editOutflow(fixture.market, (outflow) => {
+      for (const meter of outflow.sides[1].meters) meter.level_nad = new BN(0);
+    });
+    svm.expireBlockhash();
+    const last = await withdrawParkedTx(fixture, leveragePosition, parked - received);
+    await connection.sendTransaction(last, [payer]);
+    const second = cpiEvent(last, "parkedPayoutWithdrawn");
+    expect(BigInt(second.received.toString())).to.equal(parked - received);
+    expect(second.closed).to.equal(true);
+    expect(svm.getAccount(leveragePosition)).to.equal(null);
+    expect(decodedMarket(fixture.market).quote_side.reserves.parked_payout_liability.toString()).to.equal("0");
+  });
+
+  it("parks a whole close while withdrawals are paused", async function () {
+    const fixture = await addBalancedLiquidity(234, marketConfig());
+    const { leveragePosition, leverageCollateralVault } = await openQuoteDebtLeverage(fixture);
+    editOutflow(fixture.market, (outflow) => { outflow.withdrawals_paused = true; });
+    const before = (await getAccount(connection as any, fixture.ownerQuoteAccount)).amount;
+    const closeTx = await closeQuoteDebtLeverage(fixture, leveragePosition, leverageCollateralVault);
+    const closed = cpiEvent(closeTx, "leveragePositionClosed");
+    // The close completes: nothing leaves, everything is parked.
+    expect((await getAccount(connection as any, fixture.ownerQuoteAccount)).amount).to.equal(before);
+    expect(closed.residual.toString()).to.equal("0");
+    expect(BigInt(decodedPosition(leveragePosition).parked_payout.toString())).to.equal(BigInt(closed.parked.toString()));
+    // The parked payout waits for the pause to end.
+    svm.expireBlockhash();
+    let failure: unknown;
+    try { await connection.sendTransaction(await withdrawParkedTx(fixture, leveragePosition), [payer]); } catch (error) { failure = error; }
+    expect(String(failure)).to.include("WithdrawalsPaused");
+  });
+
   it("opens leverage with mutable transfer-fee collateral and uses the updated fee on close", async function () {
     const baseMint = await createTransferFeeMint(payer.publicKey, 6, 300, 1_000_000n);
     const quoteMint = await createMint(
@@ -11828,6 +12386,115 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       if (mode === "shared-treasury") await resetFutarchyDefaults();
     });
   }
+
+  it("parks the surplus of a decrease that repays all debt when the payout lane is short", async function () {
+    const fixture = await addBalancedLiquidity(240, marketConfig());
+    const { leveragePosition, leverageCollateralVault } = await openQuoteDebtLeverage(fixture);
+    const collateral = BigInt(decodedPosition(leveragePosition).collateral_amount.toString());
+    squeezeOutflowRoom(fixture.market, 1, 50n);
+    const before = (await getAccount(connection as any, fixture.ownerQuoteAccount)).amount;
+    const reduceTx = await program.methods.decreaseLeverage({
+      debtAsset: 1, collateralAmount: new BN((collateral * 4n / 5n).toString()), minRepayOut: new BN(1),
+      maxSurplusOut: new BN("18446744073709551615"), minSurplusCredit: new BN(0),
+    }).accounts({
+      market: fixture.market, futarchyAuthority, leveragePosition, debtMint: fixture.quoteMint, collateralMint: fixture.baseMint,
+      debtReserveVault: fixture.quoteReserveVault, collateralReserveVault: fixture.baseReserveVault,
+      leverageCollateralVault, referralPartner: null, referralAccrual: null,
+      tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
+      eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+      positionOwner: payer.publicKey, owner: payer.publicKey, ownerDebtAccount: fixture.ownerQuoteAccount,
+    }).transaction();
+    await connection.sendTransaction(reduceTx, [payer]);
+    trackV2Instruction("decreaseLeverage", this.test?.title);
+    const reduced = cpiEvent(reduceTx, "leveragePositionUpdated");
+    expect(reduced.debtShares.toString()).to.equal("0");
+    // The lane takes 50 of the surplus now; the rest is parked in the position.
+    expect((await getAccount(connection as any, fixture.ownerQuoteAccount)).amount - before).to.equal(50n);
+    expect(reduced.ownerCredit.toString()).to.equal("50");
+    const parked = BigInt(reduced.parked.toString());
+    expect(parked > 0n).to.equal(true);
+    expect(BigInt(decodedPosition(leveragePosition).parked_payout.toString())).to.equal(parked);
+  });
+
+  it("closes transfer-fee collateral while the collateral side's lane is full", async function () {
+    const baseMint = await createTransferFeeMint(payer.publicKey, 6, 300, 1_000_000n, false, null);
+    const quoteMint = await createMint(
+      connection as any, payer, payer.publicKey, null, 6, undefined, undefined, TOKEN_2022_PROGRAM_ID
+    );
+    const fixture = await addBalancedLiquidity(241, marketConfig(), undefined, 6, TOKEN_2022_PROGRAM_ID,
+      { base: baseMint, quote: quoteMint });
+    const { leveragePosition, leverageCollateralVault } = await openQuoteDebtLeverage(fixture);
+    // The fee withheld on the leverage-to-reserve move is not an outflow: the
+    // close completes with no room left on the collateral side.
+    squeezeOutflowRoom(fixture.market, 0, 0n);
+    await closeQuoteDebtLeverage(fixture, leveragePosition, leverageCollateralVault);
+    expect(svm.getAccount(leveragePosition)).to.equal(null);
+  });
+
+  it("completes a delegated close with no payout room by parking the whole residual", async function () {
+    const fixture = await addBalancedLiquidity(239, marketConfig());
+    const { leveragePosition, leverageCollateralVault } = await openQuoteDebtLeverage(fixture, 5_000, [], 20_000, 1, false);
+    const leverageDelegation = deriveLeverageDelegationAddress(leveragePosition)[0];
+    await connection.sendTransaction(await program.methods
+      .createLeverageDelegation({ debtAsset: 1, delegatedProgram: LEVERAGE_DELEGATE_PROGRAM_ID, approvedActions: LEVERAGE_DELEGATE_CLOSE })
+      .accounts({ market: fixture.market, leveragePosition, leverageDelegation, owner: payer.publicKey,
+        systemProgram: SystemProgram.programId, eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID })
+      .transaction(), [payer]);
+    const orderId = new BN(1);
+    const order = deriveLeverageOrderAddress(leveragePosition, payer.publicKey, orderId)[0];
+    const executor = Keypair.generate();
+    await connection.requestAirdrop(executor.publicKey, LAMPORTS_PER_SOL);
+    const executorTokenAccount = await createAccount(connection as any, payer, fixture.quoteMint, executor.publicKey,
+      Keypair.generate(), undefined, TOKEN_PROGRAM_ID);
+    const feeRecipient = await orderFeeRecipient(fixture.quoteMint, TOKEN_PROGRAM_ID);
+    const ema = (accountCoder.decode("Market", Buffer.from(svm.getAccount(fixture.market)!.data)) as any).risk.base_price_ema_e18;
+    const orderAccounts = { market: fixture.market, leveragePosition, order, owner: payer.publicKey };
+    await connection.sendTransaction(await leverageDelegateProgram.methods
+      .createLeverageOrder({ orderId, kind: ORDER_KIND_TAKE_PROFIT, triggerPriceE18: ema, closeBps: 10_000, minOwnerPayout: new BN(1) })
+      .accounts({ ...orderAccounts, systemProgram: SystemProgram.programId }).transaction(), [payer]);
+    const beforeIx = await leverageDelegateProgram.methods.beforeTakeProfit({ orderId }).accounts({
+      order, market: fixture.market, leveragePosition, leverageDelegation,
+      ownerTokenAccount: fixture.ownerQuoteAccount, feeRecipient, executorTokenAccount, futarchyAuthority,
+      collateralMint: fixture.baseMint, tokenMint: fixture.quoteMint, executor: executor.publicKey,
+    }).instruction();
+    const afterIx = await leverageDelegateProgram.methods.afterCloseOrder({ orderId }).accounts({
+      futarchyAuthority, feeRecipient, order, owner: payer.publicKey, leveragePosition, leverageDelegation,
+      executorTokenAccount, ownerTokenAccount: fixture.ownerQuoteAccount, tokenMint: fixture.quoteMint,
+      executor: executor.publicKey,
+    }).instruction();
+    const closeTx = await program.methods.delegatedCloseLeverage({
+      debtAsset: 1, minAmountOut: new BN(0), closeBps: 10_000,
+      delegated: { beforeIxData: Buffer.from(beforeIx.data), afterIxData: Buffer.from(afterIx.data), beforeAccountsLen: beforeIx.keys.length },
+    }).accounts({
+      market: fixture.market, futarchyAuthority, positionOwner: payer.publicKey, leveragePosition,
+      debtMint: fixture.quoteMint, collateralMint: fixture.baseMint,
+      debtReserveVault: fixture.quoteReserveVault, collateralReserveVault: fixture.baseReserveVault,
+      leverageCollateralVault, ownerDebtAccount: fixture.ownerQuoteAccount,
+      delegateFeeRecipient: feeRecipient, delegateExecutorAccount: executorTokenAccount,
+      referralPartner: null, referralAccrual: null, leverageDelegation,
+      delegatedProgram: LEVERAGE_DELEGATE_PROGRAM_ID, authority: executor.publicKey,
+      tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
+      eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+    }).remainingAccounts([...beforeIx.keys, ...afterIx.keys]).transaction();
+    closeTx.feePayer = executor.publicKey;
+    // No payout room on the debt side: fees and the owner share are parked.
+    squeezeOutflowRoom(fixture.market, 1, 0n);
+    const ownerBefore = (await getAccount(connection as any, fixture.ownerQuoteAccount)).amount;
+    const executorBefore = (await getAccount(connection as any, executorTokenAccount)).amount;
+    const feeBefore = (await getAccount(connection as any, feeRecipient)).amount;
+    await connection.sendTransaction(closeTx, [executor]);
+    trackV2Instruction("delegatedCloseLeverage", this.test?.title);
+    const closed = cpiEvent(closeTx, "leveragePositionClosed");
+    expect((await getAccount(connection as any, fixture.ownerQuoteAccount)).amount).to.equal(ownerBefore);
+    expect((await getAccount(connection as any, executorTokenAccount)).amount).to.equal(executorBefore);
+    expect((await getAccount(connection as any, feeRecipient)).amount).to.equal(feeBefore);
+    expect(closed.residual.toString()).to.equal("0");
+    const parked = BigInt(closed.parked.toString());
+    expect(parked > 0n).to.equal(true);
+    // The unpaid fees are the owner's: the position keeps the whole residual.
+    expect(BigInt(decodedPosition(leveragePosition).parked_payout.toString())).to.equal(parked);
+    expect(svm.getAccount(order)).to.equal(null);
+  });
 
   for (const tokenProgram of [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID]) {
     it(`charges entry-order fees on top of margin and bounty (${tokenProgram.toBase58()})`, async function () {
@@ -12439,7 +13106,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(cpiEvents(tx).filter(event => event.name === "swapExecuted")).to.have.length(1);
   });
 
-  it("pays a liquidated owner through any debt-token account the owner holds (N5-LEV-01)", async function () {
+  it("pays a liquidated owner through any debt-token account the owner holds", async function () {
     const f = await addBalancedLiquidity(251);
     const { leveragePosition, leverageCollateralVault } = await openQuoteDebtLeverage(f);
     await swapBaseForQuote(f, [], 80_000, 1);
@@ -12548,7 +13215,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     await swapBaseForQuote(f, hlpSwapAccounts(f), 100_000_000, 1);
     const afterSpotMove = await sdk.previewEmergency(request);
     expect(afterSpotMove.referencePriceE18.eq(beforeSpotMove.referencePriceE18)).to.equal(true);
-    // Nemesis LEND-01: the reference depth is the depth EMA capped at the live
+    // The reference depth is the depth EMA capped at the live
     // depth, so a spot swap moves it only as far as it moves the live depth,
     // never past the EMA. A swap keeps its fee in the pool, which raises the
     // live depth; rebuilding the curve can round it down by about one part in
@@ -13335,12 +14002,19 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const sameSlot = await operator.market(f.market);
     expect(sameSlot.debt.quoteBorrowIndexNad.eq(after.debt.quoteBorrowIndexNad)).to.equal(true);
     expect(marketInterestLedger(sameSlot, "quote").publicRecognized).to.equal(ledger.publicRecognized);
-    // The claim pays what reserve cash allows; any rest stays claimable.
+    // The operator claims what reserve cash and the outflow breaker's payout
+    // lane allow (the repay raised cash faster than the floor follows); any
+    // rest stays claimable.
     const claimable = marketInterestLedger(sameSlot, "quote").operatorClaimable;
     const cash = BigInt(sameSlot.quoteSide.reserves.cashReserve.toString());
-    const claim = await operator.claim({market:f.market,assetMint:f.quoteMint,payer:payer.publicKey});
+    const outflow = program.coder.types.decode("previewOutflow", await simulateReturnData(
+      await program.methods.previewOutflow().accounts({market:f.market,futarchyAuthority}).transaction())) as any;
+    // Claims share the half-cap lane with borrows: the side's borrow room.
+    const room = [outflow.quote_borrow ?? outflow.quoteBorrow]
+      .map((value: { toString(): string }) => BigInt(value.toString()));
+    const paid = [claimable, cash, ...room].reduce((least, value) => (value < least ? value : least));
+    const claim = await operator.claim({market:f.market,assetMint:f.quoteMint,payer:payer.publicKey,maxDebit:paid});
     svm.expireBlockhash(); await connection.sendTransaction(claim.transaction,[payer]);
-    const paid = claimable < cash ? claimable : cash;
     expect(marketInterestLedger(await operator.market(f.market), "quote").operatorClaimable).to.equal(claimable - paid);
     console.info(`saturated mixed-debt repayment: ${measured.computeUnits.toLocaleString()} CU`);
   });
@@ -13497,14 +14171,30 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(cpiEvent(tx, "leveragePositionUpdated").owner.equals(payer.publicKey)).to.equal(true);
     expect(cpiEvent(tx, "leveragePositionUpdated").metadata.signer.equals(donor.publicKey)).to.equal(true);
     const baseBefore = (await getAccount(connection as any, f.ownerBaseAccount)).amount;
-    await connection.sendTransaction(await program.methods.withdrawRepaidLeverage({ minCollateralOut: before.collateral_amount }).accounts({
+    const withdrawTx = (minCollateralOut: bigint) => program.methods.withdrawRepaidLeverage({ minCollateralOut: new BN(minCollateralOut.toString()) }).accounts({
       market: f.market, owner: payer.publicKey, leveragePosition, collateralMint: f.baseMint, collateralVault: leverageCollateralVault,
       ownerCollateralAccount: f.ownerBaseAccount, tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
       eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
-    }).transaction(), [payer]);
+    }).transaction();
+    const collateral = BigInt(before.collateral_amount.toString());
+    // With 7 atoms of breaker room left on the collateral side, the
+    // withdrawal pays 7 and the rest stays in the open position.
+    squeezeOutflowRoom(f.market, 0, 7n);
+    const partial = await withdrawTx(7n);
+    await connection.sendTransaction(partial, [payer]);
     trackV2Instruction("withdrawRepaidLeverage", this.test?.title);
+    const held = accountCoder.decode("LeveragePosition", Buffer.from(svm.getAccount(leveragePosition)!.data)) as any;
+    expect(BigInt(held.collateral_amount.toString())).to.equal(collateral - 7n);
+    expect(BigInt(cpiEvent(partial, "repaidLeveragePartlyWithdrawn").collateralRemaining.toString())).to.equal(collateral - 7n);
+    expect((await getAccount(connection as any, f.ownerBaseAccount)).amount - baseBefore).to.equal(7n);
+    // Once the room has refilled, the next withdrawal empties and closes it.
+    standOutflowBalances(f.market);
+    svm.expireBlockhash();
+    const full = await withdrawTx(collateral - 7n);
+    await connection.sendTransaction(full, [payer]);
+    expect(cpiEvent(full, "debtFreePositionClosed").baseReceived.toString()).to.equal((collateral - 7n).toString());
     expect(svm.getAccount(leveragePosition)).to.equal(null);
-    expect((await getAccount(connection as any, f.ownerBaseAccount)).amount - baseBefore).to.equal(BigInt(before.collateral_amount.toString()));
+    expect((await getAccount(connection as any, f.ownerBaseAccount)).amount - baseBefore).to.equal(collateral);
   });
 
   for (const { kind, concentrated, accrue } of [

@@ -78,6 +78,11 @@ const retiredBorrowControllerPatterns = [
   /\baccrued_index_nad\b/,
 ];
 
+const silentAccrualAllowedInstructionFiles = new Set([
+  "programs/dusk/src/instructions/accounting.rs",
+  "programs/dusk/src/instructions/preview.rs",
+]);
+
 function isCurrentBorrowControllerSurface(normalized) {
   return (
     normalized.startsWith("programs/dusk/src/") ||
@@ -126,6 +131,18 @@ for (const file of trackedFiles) {
         break;
       }
     }
+  }
+
+  // An instruction's first accrual must emit `BorrowInterestAccrued`; a later
+  // accrual in the same slot returns early and never reports the interval.
+  // Only the emitting helper and simulation-only previews may accrue silently.
+  if (
+    normalized.startsWith("programs/dusk/src/instructions/") &&
+    normalized.endsWith(".rs") &&
+    !silentAccrualAllowedInstructionFiles.has(normalized) &&
+    /\baccrue_interest_to_slot\s*\(/.test(text)
+  ) {
+    failures.push(`${file}: accrues interest without the BorrowInterestAccrued event; use accounting::accrue_market_interest_data`);
   }
 
   if (isCurrentBorrowControllerSurface(normalized)) {

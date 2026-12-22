@@ -127,7 +127,7 @@ fn hlp_entry_then_exit_returns_at_most_the_deposit() {
     assert!(gains.is_empty(), "{gains:#?}");
 }
 
-/// DUSK-006: an hLP exit is cash-gated, not health-gated. With a quote
+/// An hLP exit is cash-gated, not health-gated. With a quote
 /// borrower in the market, a base hLP holder exits.
 #[test]
 fn hlp_exit_is_not_gated_on_market_health() {

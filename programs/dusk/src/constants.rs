@@ -1,4 +1,4 @@
-use anchor_lang::{prelude::*, solana_program::pubkey};
+use anchor_lang::prelude::*;
 
 // GLOBAL CONSTANTS
 /// NAD: Nine-decimal fixed point unit (1e9 scaling), similar to WAD (1e18) by Maker.
@@ -29,14 +29,14 @@ const _: () = assert!(MIN_LAUNCH_PRICE_E18 * MAX_LAUNCH_PRICE_E18 == PRICE_SCALE
 /// Largest distance, in bps of the bootstrap price, between that price and
 /// the price a first deposit seeds. The quote must also pay the base's cost
 /// at the bootstrap price to the atom; for a dust deposit one atom is a large
-/// share of that cost, and this bound refuses it (Nemesis P154-AMM-04).
+/// share of that cost, and this bound refuses it.
 pub const FIRST_DEPOSIT_PRICE_TOLERANCE_BPS: u16 = 10;
 /// Largest distance, in bps of the oracle price, between that price and the
 /// price a guided market's first deposit seeds. The preview sizes the deposit
 /// at the oracle price with its quote rounded up to a whole atom; on a dust
-/// deposit that atom can be many times its cost, and this bound refuses it
-/// (Nemesis R154-AMM-02). Only that rounding moves the seeded price, so any
-/// deposit costing at least 100 quote atoms passes.
+/// deposit that atom can be many times its cost, and this bound refuses it.
+/// Only that rounding moves the seeded price, so any deposit costing at least
+/// 100 quote atoms passes.
 pub const GUIDED_FIRST_DEPOSIT_PRICE_TOLERANCE_BPS: u16 = 100;
 /// Fewest decimals a market counts token amounts in. A market's amount scale
 /// is the largest of this, its base decimals and its quote decimals. Three
@@ -50,8 +50,8 @@ const _: () = assert!(MIN_AMOUNT_DECIMALS >= NAD_DECIMALS);
 /// Most decimals a market's amount scale may exceed its lower-precision mint
 /// by. `u64::MAX * 10^19` fits a u128, so every token amount of either mint
 /// is exact at that scale. Wider gaps leave only a narrow band of usable
-/// deposit sizes, and from 29 no first deposit can seed the market
-/// (DUSK-102). Each mint's own decimals are not capped.
+/// deposit sizes, and from 29 no first deposit can seed the market. Each
+/// mint's own decimals are not capped.
 pub const MAX_AMOUNT_SCALE_GAP: u8 = 19;
 const _: () = assert!(MIN_AMOUNT_DECIMALS <= MAX_AMOUNT_SCALE_GAP);
 const _: () = assert!((u64::MAX as u128)
@@ -69,6 +69,14 @@ pub const BPS_DENOMINATOR: u16 = 10_000;
 #[constant]
 pub const DEFAULT_PROTOCOL_REVENUE_SHARE_BPS: u16 = 2_000;
 const _: () = assert!(DEFAULT_PROTOCOL_REVENUE_SHARE_BPS <= BPS_DENOMINATOR);
+/// Highest protocol share of a swap's base fee governance can set: below
+/// half. A depth refill step gives away at most half of the base fee that
+/// funds it, and never more than the LPs' share of it, so with the protocol
+/// taking under half, the LPs keep more of every fee than its step can cost
+/// them. Every writer of `RevenueShare::swap_bps` enforces it.
+pub const MAX_PROTOCOL_SWAP_SHARE_BPS: u16 = 4_999;
+const _: () = assert!(DEFAULT_PROTOCOL_REVENUE_SHARE_BPS <= MAX_PROTOCOL_SWAP_SHARE_BPS);
+const _: () = assert!(2 * MAX_PROTOCOL_SWAP_SHARE_BPS < BPS_DENOMINATOR);
 #[constant]
 pub const MAX_COLLATERAL_FACTOR_BPS: u16 = 8_500;
 #[constant]
@@ -148,7 +156,7 @@ pub const DEFAULT_EMA_HALF_LIFE_MS: u64 = 10 * 60 * 1_000;
 /// may use: it climbs back with the longer of the depth EMA's half-life and this,
 /// so liquidity held for a few minutes cannot buy back borrowing capacity. Six
 /// hours, so depth held around an opening for an hour or less underwrites little
-/// of it (Nemesis P153 NM-004).
+/// of it.
 pub const ADMISSION_DEPTH_MIN_RECOVERY_HALF_LIFE_MS: u64 = 6 * 60 * 60 * 1_000;
 /// Stop-rate orders observe a protocol-defined funding signal rather than an
 /// instantaneous utilization spike. This is deliberately fixed, not governed,
@@ -215,10 +223,12 @@ pub const LEVERAGE_MAX_MULTIPLIER_BPS: u64 = 200_000; // 20x circuit breaker
 /// loss burns. Every stored price, the price EMAs and the oracle observation
 /// included, is a `u128` with eighteen decimals (`PRICE_SCALE`).
 #[constant]
-pub const MARKET_LAYOUT_VERSION: u8 = 24;
+pub const MARKET_LAYOUT_VERSION: u8 = 25;
 
-/// Emergency signer authorized to toggle reduce-only mode.
-pub const REDUCE_ONLY_EMERGENCY_AUTHORITY: Pubkey = pubkey!("3YL87sTCrHMB6DYKorE9CCN4dL45kZPahoREcMLDY6QV");
+/// Guardian slots in `FutarchyAuthority`: up to this many keys may each
+/// switch reduce-only and withdrawal pauses on.
+#[constant]
+pub const MAX_GUARDIANS: u8 = 5;
 
 /// Maximum junior notice; operator changes wait this plus one protocol day.
 #[constant]

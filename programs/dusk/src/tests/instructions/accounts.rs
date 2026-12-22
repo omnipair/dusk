@@ -234,7 +234,7 @@ fn freezable_asset_mints_are_supported_under_both_token_programs() {
     }
 }
 
-/// NM-205 / GDL-02: wallets read a receipt's own Token-2022 metadata first.
+/// Wallets read a receipt's own Token-2022 metadata first.
 /// Its pointer and update authorities must be unset or the market, and the
 /// pointer may name only the mint itself. The official mint carries only the
 /// transfer hook.
@@ -479,7 +479,7 @@ fn readme_asset_extension_table_matches_the_enforced_policy() {
 }
 
 /// Yield operations refuse a token-program Multisig owner instead of
-/// accepting its address's own signature as M-of-N authority (DUSK-015).
+/// accepting its address's own signature as M-of-N authority.
 #[test]
 fn yield_owners_must_be_single_key() {
     let key = Pubkey::new_unique();
@@ -496,4 +496,17 @@ fn yield_owners_must_be_single_key() {
         let owner = AccountInfo::new(&key, false, false, &mut lamports, &mut data, &program, false, 0);
         assert_eq!(require_single_key_yield_owner(&owner).is_ok(), ok, "{program} {len}");
     }
+}
+
+#[test]
+fn custody_counts_parked_payouts() {
+    // Parked close payouts stay in the reserve vault outside cash.
+    let mut side = crate::state::MarketSide::default();
+    side.reserves.cash_reserve = 1_000;
+    side.reserves.parked_payout_liability = 400;
+    require_reserve_custody(1_400, &side).unwrap();
+    assert_eq!(
+        require_reserve_custody(1_399, &side).unwrap_err(),
+        error!(ErrorCode::UnbackedFeeLiability)
+    );
 }
