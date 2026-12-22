@@ -11,6 +11,10 @@
 
 use anchor_lang::prelude::*;
 use anchor_spl::{token::Token, token_2022::Token2022};
+use spl_token_2022::{
+    extension::{transfer_fee::TransferFeeAmount, BaseStateWithExtensions, StateWithExtensions},
+    state::Account as Token2022Account,
+};
 
 use crate::{
     constants::{BPS_DENOMINATOR, MS_PER_DAY, NAD, NATURAL_LOG_OF_TWO_NAD},
@@ -123,11 +127,20 @@ impl AnchorDeserialize for OutflowState {
     }
 }
 
+/// Size of a token account without extensions; a longer Token-2022 account
+/// may carry a withheld transfer fee.
+const SPL_TOKEN_ACCOUNT_LEN: usize = 165;
+
 /// Balances of the six canonical custody vaults, `[side][reserve, collateral,
 /// leverage]`; `None` when the vault is not among the instruction's accounts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CustodyBalances {
+    /// Spendable balance: what custody and the floors count.
     pub amounts: [[Option<u64>; 3]; 2],
+    /// Token-2022 transfer fee withheld in the vault. Only an instruction's
+    /// change counts it, so a move between two canonical vaults that pays a
+    /// transfer fee nets to zero instead of metering the fee as an outflow.
+    pub withheld: [[u64; 3]; 2],
 }
 
 /// Canonical custody vaults found in one instruction, read before its handler
@@ -204,6 +217,12 @@ impl<'info> CustodySnapshot<'info> {
                 // a vault belongs to the mint's withdraw authority, who can
                 // sweep it at any time, so it is never counted as custody.
                 balances.amounts[side][vault] = Some(u64::from_le_bytes(amount));
+                if *info.owner == Token2022::id() && data.len() > SPL_TOKEN_ACCOUNT_LEN {
+                    let account = StateWithExtensions::<Token2022Account>::unpack(&data)?;
+                    if let Ok(fee) = account.get_extension::<TransferFeeAmount>() {
+                        balances.withheld[side][vault] = u64::from(fee.withheld_amount);
+                    }
+                }
             }
         }
         Ok(balances)
@@ -359,7 +378,9 @@ impl Market {
         for side in 0..2 {
             for vault in 0..3 {
                 if let (Some(b), Some(a)) = (before.amounts[side][vault], after.amounts[side][vault]) {
-                    let delta = i128::from(a) - i128::from(b);
+                    let delta = i128::from(a) + i128::from(after.withheld[side][vault])
+                        - i128::from(b)
+                        - i128::from(before.withheld[side][vault]);
                     deltas[OUTFLOW_CUSTODY_METER][side] += delta;
                     if vault != OUTFLOW_COLLATERAL_VAULT {
                         deltas[OUTFLOW_CASH_METER][side] += delta;

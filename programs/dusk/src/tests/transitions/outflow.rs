@@ -421,6 +421,32 @@ fn a_transfer_fee_withheld_in_a_vault_is_not_custody() {
     // The mint's withdraw authority can sweep the 7 withheld atoms at any
     // time, so only the spendable 1,000 count.
     assert_eq!(snapshot.before.amounts[0][0], Some(1_000));
+    // The withheld fee is read for an instruction's change only.
+    assert_eq!(snapshot.before.withheld[0][0], 7);
+}
+
+#[test]
+fn a_transfer_fee_paid_between_canonical_vaults_is_not_an_outflow() {
+    let mut f = Fixture::new(POOL);
+    // Payouts use the whole base lane.
+    f.apply(out(BASE, R, 50_000), OutflowKind::Payout).unwrap();
+    // A leverage move of 10,000 from the reserve to the leverage vault pays a
+    // 1% transfer fee, withheld in the destination: custody keeps every atom.
+    let moved = |f: &Fixture| {
+        let before = balances(f.vaults);
+        let mut after = before;
+        after.amounts[BASE][R] = Some(f.vaults[BASE][R] - 10_000);
+        after.amounts[BASE][L] = Some(f.vaults[BASE][L] + 9_900);
+        after.withheld[BASE][L] = 100;
+        (before, after)
+    };
+    let (before, after) = moved(&f);
+    f.market.commit_outflows(&before, &after, OutflowKind::Payout, f.slot).unwrap();
+    assert_eq!(f.level_atoms(BASE, OUTFLOW_CASH_METER), 50_000);
+    assert_eq!(f.level_atoms(BASE, OUTFLOW_CUSTODY_METER), 50_000);
+    // It removes nothing, so the pause lets it through as well.
+    f.market.outflow.withdrawals_paused = true;
+    f.market.commit_outflows(&before, &after, OutflowKind::Payout, f.slot).unwrap();
 }
 
 #[test]
