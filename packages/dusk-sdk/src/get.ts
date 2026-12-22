@@ -310,9 +310,10 @@ export class DuskGet {
     return decodePreviewMarketReturnData(await this.simulateReturnData(instruction, options));
   }
 
-  /** Each side's outflow breaker room now, per meter and for borrows, under
-   * the futarchy authority's current share. `outflowPayoutRoom` reads what a
-   * harvest, referral claim or repaid leverage withdrawal can pay from it. */
+  /** Each side's outflow breaker room now, per meter and for the half-cap
+   * lane borrows and payouts share, under the futarchy authority's current
+   * share. `outflowPayoutRoom` reads what a harvest, referral claim or repaid
+   * leverage withdrawal can pay from it. */
   async previewOutflow(params: PreviewOutflowParams): Promise<OutflowPreview> {
     const instruction = await this.previewInstruction("previewOutflow", [], { accounts: normalizeAccountKeys({
       market: params.market,

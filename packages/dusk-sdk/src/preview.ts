@@ -134,18 +134,14 @@ export function decodePreviewOutflowReturnData(returnData: PreviewReturnData): O
 }
 
 /** Room a payout of `asset` its holder cannot size (a harvest, a referral
- * claim, a repaid leverage withdrawal) has now: the smaller of the side's
- * cash and custody room. Such a payout pays at most this and leaves the rest
+ * claim, a repaid leverage withdrawal) has now. Payouts share the borrow
+ * lane, half of each meter's cap, so this is the side's borrow room: the
+ * smaller of its two meters. Such a payout pays at most this and leaves the rest
  * owed; with no room it reverts `OutflowLimitExceeded`. `preview_outflow`
  * applies the futarchy authority's current share, which a market adopts at
  * its next interest accrual. */
 export function outflowPayoutRoom(preview: OutflowPreview, asset: "base" | "quote"): bigint {
-  const [cash, custody] = asset === "base"
-    ? [preview.baseCash, preview.baseCustody]
-    : [preview.quoteCash, preview.quoteCustody];
-  const cashRoom = BigInt(cash.toString());
-  const custodyRoom = BigInt(custody.toString());
-  return cashRoom < custodyRoom ? cashRoom : custodyRoom;
+  return BigInt((asset === "base" ? preview.baseBorrow : preview.quoteBorrow).toString());
 }
 
 export function decodePreviewBorrowCapacityReturnData(

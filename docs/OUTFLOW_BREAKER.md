@@ -77,8 +77,8 @@ Each meter keeps one level of used room in billionths of an atom.
   `preview_outflow` returns each side's room under the futarchy authority's
   current share, which the next metered instruction applies. Instructions
   that only add assets never revert on the cap.
-- A payout its holder cannot size pays at most the room it has now and
-  leaves the rest owed for a later call, so a claim larger than one day's cap
+- A payout its holder cannot size pays at most the room it has now under
+  the payout lane (below) and leaves the rest owed for a later call, so a claim larger than one day's cap
   leaves over several days instead of never (owner decision, 2026-12-19,
   Nemesis H-01): `harvest` pays swap fees, then interest; a referral claim
   leaves the rest accrued; `withdraw_repaid_leverage` keeps the rest in the
@@ -94,7 +94,8 @@ Each meter keeps one level of used room in billionths of an atom.
 | Kind | Instructions | Counted | Limit |
 |---|---|---|---|
 | Borrow | `borrow` | raw outflow | half the cap, so exits always keep the other half |
-| Outflow | LP exits and deposits, collateral, leverage, repays, revenue claims | raw outflow | cap |
+| Payout | `harvest`, `claim_referral_interest`, `claim_operator_revenue`, `settle_protocol_auction`, `withdraw_repaid_leverage` | raw outflow | half the cap, shared with borrows: no deposit refunds a payout, so a stream of claims or a near-1x leverage loop through `withdraw_repaid_leverage` leaves LP exits and collateral withdrawals the other half |
+| Outflow | LP exits and deposits, collateral, leverage opens, closes and margin, repays | raw outflow | cap |
 | Liquidation | flash liquidation (both halves), emergency liquidation | nothing | none; runs during the pause |
 | hLP rescue | hLP flash (both halves), `close_insolvent_hlp` | nothing | none; stopped by the pause |
 

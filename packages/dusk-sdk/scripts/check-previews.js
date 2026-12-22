@@ -302,9 +302,10 @@ test("outflow preview binds the futarchy authority and gives the payout room per
   rpcValue.returnData = { programId: programId.toBase58(), data: [encoded.toString("base64"), "base64"] };
   const preview = await new DuskGet(program).previewOutflow({ market: payer, feePayer: payer });
   assert.equal(preview.baseDailyCap.toString(), "1000");
-  // A payout must fit both meters: the smaller room of its side.
-  assert.equal(outflowPayoutRoom(preview, "base"), 700n);
-  assert.equal(outflowPayoutRoom(preview, "quote"), 300n);
+  // A payout shares the half-cap lane with borrows: its side's borrow room,
+  // not the larger room LP exits and collateral withdrawals have.
+  assert.equal(outflowPayoutRoom(preview, "base"), 450n);
+  assert.equal(outflowPayoutRoom(preview, "quote"), 150n);
   const tx = VersionedTransaction.deserialize(Buffer.from(calls[0].params[0], "base64"));
   const ix = tx.message.compiledInstructions.at(-1);
   assert.deepEqual(Array.from(ix.accountKeyIndexes, (i) => tx.message.staticAccountKeys[i].toBase58()), [

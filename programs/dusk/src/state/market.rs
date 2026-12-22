@@ -1068,9 +1068,10 @@ impl anchor_lang::Space for Box<MarketSide> {
 /// futarchy authority may change the protocol-wide share; each market mirrors
 /// it in `OutflowState::cap_bps`.
 pub const DEFAULT_OUTFLOW_CAP_BPS: u16 = 1_000;
-/// Borrows may fill at most this share of a meter's cap, so exits always keep
-/// at least the rest of each day's capacity.
-pub const OUTFLOW_BORROW_SHARE_BPS: u16 = BPS_DENOMINATOR / 2;
+/// Borrows and payouts that no deposit refunds (claims, repaid leverage
+/// withdrawals) may fill at most this share of a meter's cap, so LP exits and
+/// collateral withdrawals always keep at least the rest of each day's capacity.
+pub const OUTFLOW_LANE_SHARE_BPS: u16 = BPS_DENOMINATOR / 2;
 /// However low the operator sets its absolute cap, each meter keeps at least
 /// this share of its floor per 24 hours (unless the protocol share is lower),
 /// so an operator can slow exits but never freeze them.
@@ -1142,8 +1143,13 @@ pub enum OutflowKind {
     /// Not metered: moves no custody, or is a swap, which the breaker
     /// excludes (checked by a test of the entry-point list).
     None,
-    /// May fill a meter to `OUTFLOW_BORROW_SHARE_BPS` of its cap.
+    /// May fill a meter to `OUTFLOW_LANE_SHARE_BPS` of its cap.
     Borrow,
+    /// A payout no deposit refunds: a claim (harvest, referral, operator
+    /// revenue, protocol auction) or a repaid leverage withdrawal. May fill a
+    /// meter to `OUTFLOW_LANE_SHARE_BPS` of its cap, so a stream of payouts can
+    /// never take the room LP exits and collateral withdrawals need.
+    Payout,
     /// May fill a meter to its cap.
     Outflow,
     /// Borrower or leverage liquidation, either half of a flash liquidation

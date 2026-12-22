@@ -1368,15 +1368,16 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     });
   }
 
-  // Leaves `room` atoms of breaker room on one side (0 base, 1 quote), as if
-  // the day's other outflows had used the rest of both its meters' caps.
+  // Leaves `room` atoms of payout room on one side (0 base, 1 quote), as if
+  // the day's other outflows had used the rest of the half-cap lane claims
+  // and repaid leverage withdrawals share with borrows, on both meters.
   function squeezeOutflowRoom(marketAddress: PublicKey, side: number, room: bigint) {
     standOutflowBalances(marketAddress);
     editOutflow(marketAddress, (outflow) => {
       const share = BigInt(outflow.cap_bps.toString());
       for (const meter of outflow.sides[side].meters) {
-        const cap = BigInt(meter.floor_nad.toString()) * share / 10_000n;
-        meter.level_nad = new BN((cap - room * 1_000_000_000n).toString());
+        const lane = BigInt(meter.floor_nad.toString()) * share / 10_000n / 2n;
+        meter.level_nad = new BN((lane - room * 1_000_000_000n).toString());
       }
     });
   }

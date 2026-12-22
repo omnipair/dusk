@@ -258,7 +258,7 @@ pub mod dusk {
         ledger_checked!(
             ctx,
             market,
-            OutflowKind::Outflow,
+            OutflowKind::Payout,
             ClaimReferralInterest::handle_claim(ctx)
         )
     }
@@ -273,7 +273,7 @@ pub mod dusk {
         ledger_checked!(
             ctx,
             market,
-            OutflowKind::Outflow,
+            OutflowKind::Payout,
             SettleProtocolAuction::handle_settle(ctx, args)
         )
     }
@@ -330,7 +330,7 @@ pub mod dusk {
         ledger_checked!(
             ctx,
             market,
-            OutflowKind::Outflow,
+            OutflowKind::Payout,
             ClaimOperatorRevenue::handle(ctx, args)
         )
     }
@@ -408,7 +408,7 @@ pub mod dusk {
             .market
             .bind_optional_repayment_oracle(ctx.remaining_accounts, &Clock::get()?);
         ctx.accounts.update_and_validate(&args)?;
-        ledger_checked!(ctx, market, OutflowKind::Outflow, Harvest::handle_harvest(ctx, args))
+        ledger_checked!(ctx, market, OutflowKind::Payout, Harvest::handle_harvest(ctx, args))
     }
 
     #[access_control(ctx.accounts.validate(&args))]
@@ -675,7 +675,7 @@ pub mod dusk {
         outflow_metered!(
             ctx,
             market,
-            OutflowKind::Outflow,
+            OutflowKind::Payout,
             WithdrawRepaidLeverage::handle(ctx, args)
         )
     }
