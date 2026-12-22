@@ -1000,15 +1000,14 @@ fn depth_refill_survives_write_offs_and_lp_flows_mid_refill() {
 
 /// Toggle proof: with the program's step switched off every regression that
 /// needs it fails. The two absence tests (no trade, no fee) pass either way:
-/// they assert that no step is taken.
+/// they assert that no step is taken; so do the oracle-ceiling tests, which
+/// assert that a step never moves the ceiling (proven by re-adding a raise).
 #[test]
 fn depth_refill_toggle_proofs() {
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
-    let tests: [(&str, fn()); 18] = [
-        ("oracle risk depth", an_oracle_market_regains_risk_depth_with_the_refill),
-        ("ceiling follows the refill", the_risk_ceiling_follows_only_the_refill_on_oracle_paths),
-        ("oracle leverage capacity", oracle_leverage_capacity_follows_the_refilled_ceiling),
+    let tests: [(&str, fn()); 16] = [
+        ("oracle executable depth", an_oracle_market_refills_executable_depth_not_risk_depth),
         ("half the swap fee", depth_refill_is_half_the_swap_base_fee),
         ("slice bound", a_step_never_adds_more_than_its_slice),
         ("random sequences", random_trade_sequences_never_beat_the_deployed_total),
@@ -1036,22 +1035,14 @@ fn depth_refill_toggle_proofs() {
 }
 
 // ---------------------------------------------------------------------------
-// Oracle markets: the recognized risk depth follows the refill.
+// Oracle markets: the refill restores executable depth, not risk depth.
 // ---------------------------------------------------------------------------
 
-/// Guided at 0.999, 300 bps, a production-valid (shortest) depth EMA
-/// half-life, after a 100k quote-debt write-off: the market, its native
-/// depth before the loss and right after it. Without dynamic
-/// fees nothing but the refill adds liquidity, which isolates the ceiling;
-/// with them, surcharges that overflow into principal add some too.
-fn guided_after_loss(dynamic_fees: bool) -> (Market, u128, u128) {
-    let mut m = pool(Pool::Guided(9_990));
-    m.config.swap_fee_bps = 300;
-    m.config.curve_depth_ema_half_life_ms = crate::constants::MIN_HALF_LIFE_MS;
-    if !dynamic_fees {
-        m.config.amm.divergence_fee_coefficient_nad = 0;
-        m.config.amm.volatility_fee_coefficient_nad = 0;
-    }
+/// Guided at 0.999, 300 bps, no dynamic fees, a production-valid (shortest)
+/// depth EMA half-life, after a 100k quote-debt write-off: the market, its
+/// native depth before the loss and right after it.
+fn guided_after_loss() -> (Market, u128, u128) {
+    let mut m = guided_pool();
     let native0 = depth(&m);
     let mut position = seeded_position(&mut m, MarketAsset::Quote, 100_000, 95_000);
     m.refresh_risk_at_slot(SLOT).unwrap();
@@ -1060,10 +1051,20 @@ fn guided_after_loss(dynamic_fees: bool) -> (Market, u128, u128) {
     (m, native0, native_loss)
 }
 
-/// Balanced two-way flow (a base and a quote seller of 50k each slot) until
-/// the remainder is gone or 5,000 slots pass. Returns the last slot.
-fn balanced_flow(m: &mut Market) -> u64 {
-    let mut slot = SLOT;
+fn guided_pool() -> Market {
+    let mut m = pool(Pool::Guided(9_990));
+    m.config.swap_fee_bps = 300;
+    m.config.curve_depth_ema_half_life_ms = crate::constants::MIN_HALF_LIFE_MS;
+    m.config.amm.divergence_fee_coefficient_nad = 0;
+    m.config.amm.volatility_fee_coefficient_nad = 0;
+    m
+}
+
+/// Balanced two-way flow (a base and a quote seller of 50k each slot) from
+/// the slot after `from` until the remainder is gone or 5,000 slots pass.
+/// Returns the last slot.
+fn balanced_flow(m: &mut Market, from: u64) -> u64 {
+    let mut slot = from;
     for _ in 0..5_000 {
         slot += 1;
         swap_at(m, MarketAsset::Base, 50_000, slot).unwrap();
@@ -1075,151 +1076,154 @@ fn balanced_flow(m: &mut Market) -> u64 {
     slot
 }
 
-/// After a write-off on an oracle-guided market, trading refills the
-/// remainder and the recognized risk depth comes back with it: native depth
-/// goes from 0.899 to about 0.991 of the start, and the ceiling rises by the
-/// tail the steps returned (about 0.087), which leaves the depth risk reads
-/// take within one percent of native. The rest of native's growth is
-/// oracle-priced trading, which the refill does not cause and the ceiling
-/// does not count (without the refill, native still grows to 0.907 and the
-/// ceiling stays at the post-loss tail). Here, with no push held while steps
-/// land, the ceiling stays below the tail before the loss, and no read
-/// passes the live depth.
-#[test]
-fn an_oracle_market_regains_risk_depth_with_the_refill() {
-    let (m, native0, native_loss) = guided_after_loss(false);
-    let tail0 = native0;
-    let recognized_loss = m.recognized_oracle_depth(native_loss).unwrap();
-    let mut on = m.clone();
-    balanced_flow(&mut on);
-    assert!(remainder_value(&on) <= 2, "remainder {} left", remainder_value(&on));
-    let mut off = m.clone();
-    refill_off(true, || balanced_flow(&mut off));
-    assert_eq!(off.recognized_oracle_depth(depth(&off)).unwrap(), recognized_loss, "risk depth moved without the refill");
-    let (native_on, native_off) = (depth(&on), depth(&off));
-    let recognized_on = on.recognized_oracle_depth(native_on).unwrap();
-    assert!(native_on - native_loss > (native0 - native_loss) / 2, "native depth {native_loss} -> {native_on} of {native0}");
-    assert!(recognized_on <= native_on && recognized_on * 100 >= native_on * 99, "risk depth {recognized_on} vs native {native_on}");
-    let gain = on.oracle.recognized_tail_liquidity - off.oracle.recognized_tail_liquidity;
-    let refilled = native_on - native_off;
-    assert!(gain * 100 >= refilled * 95 && gain * 100 <= refilled * 105, "ceiling gain {gain} vs the refill's depth {refilled}");
-    assert!(on.oracle.recognized_tail_liquidity <= tail0, "ceiling {} above the tail before the loss {tail0}", on.oracle.recognized_tail_liquidity);
+/// The oracle's recognized-depth ceiling and the supply it is held at.
+fn ceiling(m: &Market) -> (u128, u64) {
+    (m.oracle.recognized_tail_liquidity, m.oracle.recognized_ordinary_supply)
 }
 
-/// Pushes on an oracle market in both directions and every fee-collect
-/// mode, each funding a step at its pushed point and then unwound to the
-/// oracle price, compared with the same pushes and the refill off. The
-/// unwinds alone leave the ceiling above the live tail (oracle-priced round
-/// trips lower native liquidity; up to 5.6% here with the refill off), and
-/// reads then take the live tail. The refill never widens that gap by more
-/// than one step's tail (measured: it narrows it), no read passes the live
-/// depth, and after a full refill the ceiling is still below the tail
-/// before the loss. Both hold for these single pushes, each unwound; a push
-/// held while steps land is not covered.
+/// After a write-off on an oracle-guided market, trading refills the
+/// remainder and executable depth comes back (native depth from 0.899 to
+/// about 0.991 of the start), but recognized risk depth does not: the
+/// ceiling stays where the loss left it, exactly as with the refill off, so
+/// the depth risk reads take is the same with the refill on and off.
 #[test]
-fn the_risk_ceiling_follows_only_the_refill_on_oracle_paths() {
+fn an_oracle_market_refills_executable_depth_not_risk_depth() {
+    let (m, native0, native_loss) = guided_after_loss();
+    let mut on = m.clone();
+    balanced_flow(&mut on, SLOT);
+    assert!(remainder_value(&on) <= 2, "remainder {} left", remainder_value(&on));
+    let mut off = m.clone();
+    refill_off(true, || balanced_flow(&mut off, SLOT));
+    let (native_on, native_off) = (depth(&on), depth(&off));
+    assert!(native_on - native_loss > (native0 - native_loss) / 2, "native depth {native_loss} -> {native_on} of {native0}");
+    assert!(native_on > native_off, "native depth {native_on} vs {native_off} without the refill");
+    assert_eq!(ceiling(&on), ceiling(&m), "the refill moved the ceiling");
+    assert_eq!(ceiling(&off), ceiling(&m), "flow moved the ceiling");
+    let (recognized_on, recognized_off) = (on.recognized_oracle_depth(native_on).unwrap(), off.recognized_oracle_depth(native_off).unwrap());
+    assert_eq!(recognized_on, recognized_off, "risk depth with the refill {recognized_on} vs without {recognized_off}");
+    assert!(recognized_on <= native_on);
+}
+
+/// Refill steps never move the ceiling, wherever they land. In every
+/// fee-collect mode: pushes both ways, each funding a step at its pushed
+/// point and then unwound to the oracle price; then a 30% push held while
+/// balanced flow lands every step at the displaced point (where a unit of
+/// base adds the most native tail), unwound at the end. After every trade
+/// the ceiling is the post-loss ceiling with the refill on and off, and no
+/// read passes the live depth.
+#[test]
+fn refill_steps_never_move_the_oracle_ceiling() {
     for mode in [SWAP_FEE_COLLECT_INPUT_ASSET, SWAP_FEE_COLLECT_BASE_ONLY, SWAP_FEE_COLLECT_QUOTE_ONLY] {
         let run = |off: bool| {
             refill_off(off, || {
-                let (mut m, tail0, _) = guided_after_loss(false);
+                let (mut m, _, _) = guided_after_loss();
                 m.config.amm.swap_fee_collect_mode = mode;
+                let after_loss = ceiling(&m);
+                let remainder = remainder_value(&m);
+                let check = |m: &Market| {
+                    assert_eq!(ceiling(m), after_loss, "mode {mode}, refill off {off}: the ceiling moved");
+                    assert!(m.recognized_oracle_depth(depth(m)).unwrap() <= depth(m));
+                };
                 let mut slot = SLOT;
-                let mut rows = Vec::new();
                 for push in [10_u64, 100, 300, 1_000] {
                     for asset_in in [MarketAsset::Base, MarketAsset::Quote] {
                         slot += 1;
-                        let before = m.oracle.recognized_tail_liquidity;
                         let reserve = u64::try_from(if asset_in == MarketAsset::Base { priced(&m).0 } else { priced(&m).1 }).unwrap();
-                        let ran = swap_at(&mut m, asset_in, reserve * push / 100, slot).is_some();
-                        let step = m.oracle.recognized_tail_liquidity as i128 - before as i128;
-                        assert!(m.recognized_oracle_depth(depth(&m)).unwrap() <= depth(&m));
-                        if ran {
+                        if swap_at(&mut m, asset_in, reserve * push / 100, slot).is_some() {
+                            check(&m);
                             arbitrage(&mut m, slot);
                         }
-                        assert!(m.recognized_oracle_depth(depth(&m)).unwrap() <= depth(&m));
-                        rows.push((step, m.oracle.recognized_tail_liquidity as i128 - m.amm.concentrated_curve_cache.tail_liquidity as i128));
+                        check(&m);
                     }
                 }
-                let mut later = slot;
+                slot += 1;
+                let held = u64::try_from(priced(&m).0 * 30 / 100).unwrap();
+                let bought = swap_at(&mut m, MarketAsset::Quote, held, slot).unwrap();
+                check(&m);
                 for _ in 0..5_000 {
-                    later += 1;
-                    let _ = swap_at(&mut m, MarketAsset::Base, 50_000, later);
-                    let _ = swap_at(&mut m, MarketAsset::Quote, 50_000, later);
+                    slot += 1;
+                    let _ = swap_at(&mut m, MarketAsset::Base, 50_000, slot);
+                    let _ = swap_at(&mut m, MarketAsset::Quote, 50_000, slot);
+                    check(&m);
                     if remainder_value(&m) <= 2 {
                         break;
                     }
                 }
-                (rows, m.oracle.recognized_tail_liquidity, tail0)
+                swap_at(&mut m, MarketAsset::Base, bought, slot + 1).unwrap();
+                check(&m);
+                (remainder, remainder_value(&m))
             })
         };
-        let ((on, ceiling_on, tail0), (off, _, _)) = (run(false), run(true));
-        let largest_step = on.iter().map(|row| row.0).max().unwrap();
+        let ((remainder, left), _) = (run(false), run(true));
+        // The base remainder refills unless no base fee is paid.
         if mode != SWAP_FEE_COLLECT_QUOTE_ONLY {
-            assert!(largest_step > 0, "mode {mode}: the pushes funded no step");
+            assert!(left <= 2, "mode {mode}: remainder {remainder} -> {left}");
         }
-        for (i, (row_on, row_off)) in on.iter().zip(off.iter()).enumerate() {
-            assert!(row_on.1 - row_off.1 <= largest_step, "mode {mode} push {i}: the refill widened the gap to the live tail by {}", row_on.1 - row_off.1);
-        }
-        assert!(ceiling_on <= tail0, "mode {mode}: ceiling {ceiling_on} above the tail before the loss {tail0}");
     }
 }
 
-/// Leverage capacity on an oracle market follows the restored ceiling: the
-/// curve depth the risk snapshot holds, which borrowing and leverage
-/// admission read, returns with the refill and stays at the post-loss level
-/// without it; the depth EMA, which follows the loss down, is still
-/// climbing behind it right after the flow (above the run without the
-/// refill) and then settles on it; and the leverage reference depth rises
-/// with it.
+/// A compounding market whose live tail grew above the ceiling before the
+/// loss: that gap absorbs the loss, so the ceiling stays where it was. The
+/// refill then returns the remainder and leaves the ceiling there too, with
+/// the refill on and off, so it never ends above its level before the loss.
 #[test]
-fn oracle_leverage_capacity_follows_the_refilled_ceiling() {
-    let (m, _, native_loss) = guided_after_loss(false);
+fn a_compounding_market_keeps_its_ceiling_through_the_refill() {
+    let mut m = guided_pool();
+    m.config.amm.compounding_fee_bps = BPS_DENOMINATOR;
+    for _ in 0..200 {
+        swap_at(&mut m, MarketAsset::Base, 50_000, SLOT).unwrap();
+        swap_at(&mut m, MarketAsset::Quote, 50_000, SLOT).unwrap();
+    }
+    let before_loss = ceiling(&m);
+    assert!(m.amm.concentrated_curve_cache.tail_liquidity > before_loss.0 * 11 / 10, "compounding grew the tail to {} over the ceiling {}", m.amm.concentrated_curve_cache.tail_liquidity, before_loss.0);
+    let mut position = seeded_position(&mut m, MarketAsset::Quote, 100_000, 95_000);
+    m.refresh_risk_at_slot(SLOT).unwrap();
+    emergency(&mut m, &mut position, MarketAsset::Quote).unwrap();
+    assert_eq!(ceiling(&m), before_loss, "the loss the gap absorbed lowered the ceiling");
+    let mut on = m.clone();
+    balanced_flow(&mut on, SLOT);
+    assert!(remainder_value(&on) <= 2, "remainder {} left", remainder_value(&on));
+    let mut off = m.clone();
+    refill_off(true, || balanced_flow(&mut off, SLOT));
+    assert_eq!(ceiling(&on), before_loss, "the refill moved the ceiling");
+    assert_eq!(ceiling(&off), before_loss);
+}
+
+/// Borrow and leverage capacity on an oracle market does not come back with
+/// the refill. The curve depth the risk snapshot holds, which borrowing and
+/// leverage admission read, is the same with the refill on and off; so is
+/// the depth EMA, which follows the loss down and settles on it. A deposit
+/// raises both, in either run (by its own shares: the two runs' different
+/// trade histories mint slightly different amounts).
+#[test]
+fn oracle_capacity_recovers_only_through_deposits() {
+    let (m, _, _) = guided_after_loss();
     let run = |off: bool| {
         refill_off(off, || {
             let mut t = m.clone();
             t.config.ema_half_life_ms = crate::constants::MIN_HALF_LIFE_MS;
             let ema_start = t.risk.curve_depth_ema_nad;
-            let slot = balanced_flow(&mut t);
-            t.refresh_risk_at_slot(slot).unwrap();
-            let ema_after_flow = t.risk.curve_depth_ema_nad;
-            // Let the depth EMA settle on the new depth.
+            let slot = balanced_flow(&mut t, SLOT);
+            // Let the depth EMA settle.
             let later = slot + 1_000_000;
             touch(&mut t, later);
             t.refresh_risk_at_slot(later).unwrap();
             next_slot_principal(&mut t);
-            let ema = (ema_start, ema_after_flow, t.risk.curve_depth_ema_nad);
-            (t.risk.observed_curve_depth_nad, t.leverage_reference_depth(MarketAsset::Base).unwrap(), depth(&t), ema)
+            let settled = (t.risk.observed_curve_depth_nad, ema_start, t.risk.curve_depth_ema_nad);
+            t.add_liquidity(200_000, 200_000).unwrap();
+            t.finalize_amm_transition_and_observe_risk(later).unwrap();
+            let deposited = later + 1_000_000;
+            touch(&mut t, deposited);
+            t.refresh_risk_at_slot(deposited).unwrap();
+            (settled, (t.risk.observed_curve_depth_nad, t.risk.curve_depth_ema_nad))
         })
     };
-    let ((observed_on, reference_on, native_on, ema_on), (observed_off, reference_off, _, ema_off)) = (run(false), run(true));
+    let ((on, on_deposit), (off, off_deposit)) = (run(false), run(true));
     let close = |a: u128, b: u128| a.abs_diff(b) * 10_000 <= b;
-    assert!(ema_on.0 > observed_on && ema_on.1 < observed_on && ema_on.1 > ema_off.1, "depth EMA {ema_on:?} (without the refill {ema_off:?}) vs observed {observed_on}");
-    assert!(close(ema_on.2, observed_on) && close(ema_off.2, observed_off), "depth EMA settled at {} / {} vs observed {observed_on} / {observed_off}", ema_on.2, ema_off.2);
-    assert!(ema_on.2 > ema_off.2, "depth EMA with the refill {} vs without {}", ema_on.2, ema_off.2);
-    assert!(observed_on <= native_on && observed_on * 100 >= native_on * 99, "observed depth {observed_on} vs native {native_on}");
-    assert!(observed_off * 10_000 <= native_loss * 10_001, "observed depth without the refill {observed_off} vs post-loss {native_loss}");
-    assert!(reference_on > reference_off, "leverage reference {reference_on} vs {reference_off}");
-}
-
-/// With dynamic fees, surcharges that overflow into principal add liquidity
-/// the ceiling does not recognize (as with fee compounding, a separate gap):
-/// what the refill returns is recognized, the rest is not (ignored; run with
-/// --ignored --nocapture).
-#[test]
-#[ignore]
-fn depth_refill_measure_oracle_ceiling_with_dynamic_fees() {
-    let (m, native0, native_loss) = guided_after_loss(true);
-    let mut on = m.clone();
-    balanced_flow(&mut on);
-    let mut off = m.clone();
-    refill_off(true, || balanced_flow(&mut off));
-    println!(
-        "native: start {native0}, after loss {native_loss}, after flow with refill {}, without {}; recognized after flow with refill {}, without {}",
-        depth(&on),
-        depth(&off),
-        on.recognized_oracle_depth(depth(&on)).unwrap(),
-        off.recognized_oracle_depth(depth(&off)).unwrap()
-    );
+    assert_eq!(on.0, off.0, "observed depth with the refill {} vs without {}", on.0, off.0);
+    assert!(on.1 > on.0 && close(on.2, on.0) && close(off.2, off.0), "depth EMA {on:?} / {off:?}");
+    assert!(on_deposit.0 > on.0 && on_deposit.1 > on.2, "a deposit {on_deposit:?} vs {on:?}");
+    assert!(off_deposit.0 > off.0 && off_deposit.1 > off.2, "a deposit without the refill {off_deposit:?} vs {off:?}");
 }
 
 // ---------------------------------------------------------------------------
@@ -1557,11 +1561,7 @@ fn check_row(row: &Row) -> Outcome {
     } else {
         assert_eq!(on.amm.concentrated_curve_cache, off.amm.concentrated_curve_cache, "{label}: curve without a step");
     }
-    if row.lambda_bps > 0 && off.oracle.recognized_ordinary_supply > 0 {
-        let (tail_on, tail_off) = (on.amm.concentrated_curve_cache.tail_liquidity, off.amm.concentrated_curve_cache.tail_liquidity);
-        let ceiling = if moved > 0 { off.oracle.recognized_tail_liquidity + tail_on.saturating_sub(tail_off) } else { off.oracle.recognized_tail_liquidity };
-        assert_eq!(on.oracle.recognized_tail_liquidity, ceiling, "{label}: risk ceiling");
-    }
+    assert_eq!(ceiling(&on), ceiling(&off), "{label}: a step moved the risk ceiling");
     on.assert_market_invariants().unwrap_or_else(|e| panic!("{label}: invariants {e:?}"));
     let extra = best_trade_back(&on, slot, price) - best_trade_back(&off, slot, price);
     let slice = (moved as u128) * match fee_asset {
