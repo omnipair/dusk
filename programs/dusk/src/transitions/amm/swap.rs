@@ -78,18 +78,6 @@ pub(crate) struct LendingSwapSettlement<'a> {
     pub caller_bounty: u64,
 }
 
-impl LendingSwapSettlement<'_> {
-    fn apply(self, market: &mut Market, swap_output: u64) -> Result<InternalLiquidationReceipt> {
-        market.settle_internal_liquidation(
-            self.position,
-            self.debt_asset,
-            swap_output,
-            self.collateral_consumed,
-            self.caller_bounty,
-        )
-    }
-}
-
 impl PreparedSwap {
     pub(crate) fn bind_liquidation(&mut self, market: &Market, policy: SwapCashPolicy) -> Result<()> {
         require!(
@@ -399,7 +387,15 @@ impl PreparedSwap {
             .then(|| market.pricing_point_before_loss())
             .transpose()?;
         let liquidation = lending
-            .map(|settlement| settlement.apply(market, quote.amount_out))
+            .map(|settlement| {
+                market.settle_internal_liquidation(
+                    settlement.position,
+                    settlement.debt_asset,
+                    quote.amount_out,
+                    settlement.collateral_consumed,
+                    settlement.caller_bounty,
+                )
+            })
             .transpose()?;
         let final_spot = if let Some(receipt) = liquidation {
             if receipt.liquidation.socialized_loss > 0 {

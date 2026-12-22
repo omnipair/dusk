@@ -516,7 +516,6 @@ const acceptedOneUseHelpers = new Map([
       // returned integrated quote and error on the swap frame overflows it.
       "prepare_current_hlp_quote_with_distress_freeze",
       "prepare_book_curve_mark",
-      "finalize_amm_trade_after_inventory_checkpoint",
       "advance_one_concentrated_controller_target",
       "apply_concentrated_curve_parameter_update",
       // Oracle/tranche integration exceeds the SBF 4 KiB frame when the
