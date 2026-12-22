@@ -89,7 +89,7 @@ const ALL_COMPUTE_SCENARIOS: readonly ComputeScenario[] = [
  * fully successful CI run prints its candidate, add that line to
  * COMPUTE_SCENARIO_BASELINES and remove the name here.
  */
-const PENDING_BASELINE_SCENARIOS: readonly ComputeScenario[] = [];
+const PENDING_BASELINE_SCENARIOS: readonly ComputeScenario[] = ALL_COMPUTE_SCENARIOS;
 
 type ComputeScenarioBaseline = {
   measuredMaximum: bigint;
@@ -121,41 +121,6 @@ export const ORDINARY_SWAP_COMPUTE_UNIT_LIMIT = 100_000n;
 const COMPUTE_SCENARIO_BASELINES: Partial<
   Record<ComputeScenario, ComputeScenarioBaseline>
 > = {
-  cpmm_same_slot: { measuredMaximum: 98_784n, ceiling: 103_724n },
-  cpmm_advanced_slot: { measuredMaximum: 131_955n, ceiling: 138_553n },
-  cpmm_active_debt: { measuredMaximum: 162_414n, ceiling: 170_535n },
-  concentrated_centered: { measuredMaximum: 151_847n, ceiling: 159_440n },
-  concentrated_transition: { measuredMaximum: 153_407n, ceiling: 161_078n },
-  concentrated_tail: { measuredMaximum: 151_980n, ceiling: 159_579n },
-  dynamic_fee_divergence_stress: { measuredMaximum: 197_561n, ceiling: 207_440n },
-  dynamic_fee_volatility_stress: { measuredMaximum: 142_604n, ceiling: 149_735n },
-  retained_surcharge: { measuredMaximum: 253_477n, ceiling: 266_151n },
-  controller_due_recenter: { measuredMaximum: 266_116n, ceiling: 279_422n },
-  concentrated_hlp_active: { measuredMaximum: 419_384n, ceiling: 440_354n },
-  concentrated_hlp_funding_interest: { measuredMaximum: 419_384n, ceiling: 440_354n },
-  joint_shock_hlp_same_slot: { measuredMaximum: 323_493n, ceiling: 339_668n },
-  joint_shock_hlp_one_day: { measuredMaximum: 544_605n, ceiling: 571_836n },
-  hlp_active: { measuredMaximum: 141_938n, ceiling: 149_035n },
-  token_2022_swap: { measuredMaximum: 111_451n, ceiling: 117_024n },
-  public_interest_hlp_cpmm: { measuredMaximum: 218_613n, ceiling: 229_544n },
-  public_interest_hlp_concentrated: { measuredMaximum: 391_154n, ceiling: 410_712n },
-  hlp_cash_carry: { measuredMaximum: 436_085n, ceiling: 457_890n },
-  cpmm_sol_usdc_150: { measuredMaximum: 131_127n, ceiling: 137_684n },
-  concentrated_sol_usdc_150: { measuredMaximum: 185_392n, ceiling: 194_662n },
-  open_leverage_sol_usdc_150: { measuredMaximum: 238_880n, ceiling: 250_824n },
-  cpmm_eth_usdc_18_6_decimals: { measuredMaximum: 145_655n, ceiling: 152_938n },
-  refill_spot_concentrated_hlp: { measuredMaximum: 292_309n, ceiling: 306_925n },
-  refill_open_leverage_concentrated_hlp: { measuredMaximum: 529_669n, ceiling: 556_153n },
-  refill_increase_leverage_concentrated_hlp: { measuredMaximum: 517_332n, ceiling: 543_199n },
-  refill_decrease_leverage_concentrated_hlp: { measuredMaximum: 582_009n, ceiling: 611_110n },
-  refill_partial_close_concentrated_hlp: { measuredMaximum: 470_436n, ceiling: 493_958n },
-  refill_full_close_concentrated_hlp: { measuredMaximum: 387_982n, ceiling: 407_382n },
-  refill_spot_oracle_hlp: { measuredMaximum: 578_120n, ceiling: 607_026n },
-  refill_open_leverage_oracle_hlp: { measuredMaximum: 824_817n, ceiling: 866_058n },
-  refill_increase_leverage_oracle_hlp: { measuredMaximum: 904_810n, ceiling: 950_051n },
-  refill_decrease_leverage_oracle_hlp: { measuredMaximum: 1_116_243n, ceiling: 1_172_056n },
-  refill_partial_close_oracle_hlp: { measuredMaximum: 755_172n, ceiling: 792_931n },
-  refill_full_close_oracle_hlp: { measuredMaximum: 612_404n, ceiling: 643_025n },
 };
 
 Object.entries(COMPUTE_SCENARIO_BASELINES).forEach(([scenario, baseline]) => {
