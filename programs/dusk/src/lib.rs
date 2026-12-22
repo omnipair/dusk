@@ -68,7 +68,7 @@ security_txt! {
     policy: "https://omnipair.fi/security"
 }
 
-declare_id!("DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj");
+declare_id!("Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr");
 
 /// Runs a handler that mutates the interest ledger, then checks the ledger
 /// against the debt it measures (`Market::assert_interest_ledgers`), so a

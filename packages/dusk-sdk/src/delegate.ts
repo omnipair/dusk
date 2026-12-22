@@ -85,7 +85,7 @@ export function orderProtocolFeeAccounts(treasury: PublicKey, mint: PublicKey,
 }
 
 export const LEVERAGE_DELEGATE_PROGRAM_ID = address(
-  "DeLegABhDLREbDpwwcsbkHvDS5MwqKPAw1CJKoooUXFQ"
+  "DeLeg2Ls6rAdG8z3tgt8u8XKJh3La96zVFX2GFYaRsim"
 );
 
 export type LeverageDelegateProgram = Program<LeverageDelegate>;

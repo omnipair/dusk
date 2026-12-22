@@ -160,7 +160,8 @@ zero. The FutarchyAuthority signer can subsequently change swap share or interes
 The swap share stays below half: at most 4,999 bps (`MAX_PROTOCOL_SWAP_SHARE_BPS`
 in the program). Initialization and `updateProtocolRevenue` refuse 5,000 or more
 with `InvalidSwapFeeBps`. The depth refill needs it: a swap's step gives away at
-most half its base fee and never more than the LPs' share, so with the protocol
+most half its base fee and never more than the LPs' share less its compounded
+part, so with the protocol
 under half the LPs keep more of every fee than its step can cost them. The
 interest markup has no such cap. Before upgrading a deployment whose authority
 holds 5,000 bps or more, lower it with `updateProtocolRevenue`: the program now

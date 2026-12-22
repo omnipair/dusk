@@ -5,7 +5,7 @@
  * IDL can be found at `target/idl/dusk.json`.
  */
 export type Dusk = {
-  "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj",
+  "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr",
   "metadata": {
     "name": "dusk",
     "version": "2.0.0",

@@ -1,5 +1,5 @@
 {
-  "address": "DeLegABhDLREbDpwwcsbkHvDS5MwqKPAw1CJKoooUXFQ",
+  "address": "DeLeg2Ls6rAdG8z3tgt8u8XKJh3La96zVFX2GFYaRsim",
   "metadata": {
     "name": "leverage_delegate",
     "version": "2.0.0",
@@ -903,7 +903,7 @@
         },
         {
           "name": "dusk_program",
-          "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
         },
         {
           "name": "token_2022_program",
@@ -1267,7 +1267,7 @@
         },
         {
           "name": "dusk_program",
-          "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
         },
         {
           "name": "token_2022_program",
@@ -1477,7 +1477,7 @@
         },
         {
           "name": "dusk_program",
-          "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
         },
         {
           "name": "protocol_fee",
@@ -1698,7 +1698,7 @@
         },
         {
           "name": "dusk_program",
-          "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
         },
         {
           "name": "protocol_fee",
@@ -1953,7 +1953,7 @@
         },
         {
           "name": "dusk_program",
-          "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
         },
         {
           "name": "protocol_fee",
@@ -2341,7 +2341,7 @@
         },
         {
           "name": "dusk_program",
-          "address": "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
         },
         {
           "name": "token_program",

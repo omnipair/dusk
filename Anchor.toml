@@ -12,8 +12,8 @@ dusk = "9gEvWS1Vqxmd9qr9w5KpEN2PGcn9DN1rE5NptD1ZcqXH"
 leverage_delegate = "5yeZJw1bNer5jq4GVNa7ifsgnM7ivxXQLCK6ro8EJ3Ue"
 
 [programs.mainnet]
-dusk = "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
-leverage_delegate = "DeLegABhDLREbDpwwcsbkHvDS5MwqKPAw1CJKoooUXFQ"
+dusk = "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
+leverage_delegate = "DeLeg2Ls6rAdG8z3tgt8u8XKJh3La96zVFX2GFYaRsim"
 
 [registry]
 url = "https://api.apr.dev"

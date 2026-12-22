@@ -522,7 +522,7 @@ is the same as before; the user has not decided on it separately.
 
 The owner chose to return the idle remainder by trading. Every settled swap
 that is not a liquidation sale moves `min(remainder, base fee / 2, LP share of
-the base fee)` of its fee token's remainder into the priced point: a spot swap
+the base fee less its compounded part)` of its fee token's remainder into the priced point: a spot swap
 before the trade is recorded, a leverage trade last, after its position checks.
 Built with the nemesis-builder method. An independent breaker broke round 1 (a
 step per slot: a push held three slots paid), the fee-funded round 2 was broken
@@ -574,6 +574,17 @@ follow-up round, 2026-12-22; DR3 rows were found while fixing.
 | NM-05 | Info | A leverage trade's late step is recorded as a second same-slot trade, so volatility adds `min(trade, cap) + min(step, cap)` where a spot swap adds `min(trade + step, cap)`. | Accepted: a slightly higher surcharge for the next trader, conservative. |
 | NM-Q1 | Info | The oracle capacity fixture left `curve_depth_ema_half_life_ms` at 0, so the depth EMA never moved. No production impact (60 s to 12 h enforced). | Fixed: `guided_after_loss` uses the shortest valid half-life; `oracle_capacity_recovers_only_through_deposits` asserts the EMA follows the loss down, settles on observed depth with the refill on and off, and rises with a deposit (fails at half-life 0). |
 | NM-Q2 | Info | `refill_depth_after_trade` could be inlined into the four leverage transitions' frames. | Fixed: `#[inline(never)]`. Leverage CU with a remainder is measured on the compute branch. |
+
+## Nemesis release gate on `9bc1911a` (#163 with #166), 2026-12-22
+
+nemesis-auditor on the release head, read-only, PoCs in a scratch export;
+converged after pass 4. Verdict FAIL on one High; the infos are process notes
+for the release (compute baselines pending, an unaudited concurrent worktree,
+the refill suite's stack on Windows).
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| H-1 | High | Compounded fees funded refill steps, so a held push paid on markets compounding more than about half the LP fee. A step at a pushed point costs the LPs nearly its full size, but the cap counted the whole LP share of the base fee, and a compounded fee lands in the curve at the pushed endpoint, where the unwinding pusher takes part of it back. It pays when compounding × (1 − protocol share) > 1/2. On the SDK default after a 600k write-off, a 50x push with 10 round trips in one transaction made +459,766 at 75% compounding (−493,307 with the refill off), +938,466 at 100%. | Fixed with A, the cap (owner, 2026-12-22): a step draws only on the LP fee kept as claimable fees, `min(½ × configured-rate base fee, LP fee − ceil(LP fee × compounding_fee_bps))`, so the pusher's best case is at most −protocol share × fee. Regressions: `a_held_push_with_round_trips_never_pays` (11 regime configurations, compounding 0/50/60/75/100%, protocol shares 0/20/49.99%; 73 attacks pay with the old cap, none with the fix), `lowering_compounding_restarts_a_stuck_refill`, and the capped step in `compounding_and_the_step_never_double_count` and the regime matrix (100% compounding: no step). Consequence, documented as a market-configuration rule: a market compounding 100% of the LP fee does not refill until its compounding is lowered; lending markets compound under 100%. |
 
 ## Validation
 

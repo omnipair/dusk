@@ -9,7 +9,7 @@ import { PublicKey, Transaction, VersionedTransaction } from "@solana/web3.js";
 type InstructionId = string;
 
 const DUSK_PROGRAM_ID = new PublicKey(
-  "DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj"
+  "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
 );
 
 export const REQUIRED_SWAP_COMPUTE_SCENARIOS = [

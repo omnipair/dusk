@@ -7,9 +7,9 @@ never deploys a program, uploads an IDL, changes an authority, or publishes npm.
 
 | Role | Address |
 | --- | --- |
-| Dusk | `DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj` |
-| Leverage delegate | `DeLegABhDLREbDpwwcsbkHvDS5MwqKPAw1CJKoooUXFQ` |
-| Initial upgrade authority, IDL authority, fee payer | `EdYBBhu2PU84eNt6r8zPWkaxrxbXVAzVvAz3tR3XveRq` |
+| Dusk | `Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr` |
+| Leverage delegate | `DeLeg2Ls6rAdG8z3tgt8u8XKJh3La96zVFX2GFYaRsim` |
+| Initial upgrade authority, IDL authority, fee payer | `CXuYCbo2g8W2X4bcwmq687u2euqGAzVAQXMdg9YS3Zw3` |
 | Later program upgrade authority | `4JpPs9Mi11qoj6GthQPiTjUc4gXq8BAoSs3AD6NVjQUZ` |
 
 The successor SDK candidate is the stable version in
@@ -132,8 +132,8 @@ local signing step **while the deployer still has upgrade authority**:
 ```bash
 node scripts/release/local.mjs attest target/mainnet-release
 node scripts/release/local.mjs attest target/mainnet-release --execute
-solana-verify remote get-status --program-id DuskWhswJYrzABDn8GqQD191X9RobRi5jhgGntXEdnKj
-solana-verify remote get-status --program-id DeLegABhDLREbDpwwcsbkHvDS5MwqKPAw1CJKoooUXFQ
+solana-verify remote get-status --program-id Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr
+solana-verify remote get-status --program-id DeLeg2Ls6rAdG8z3tgt8u8XKJh3La96zVFX2GFYaRsim
 ```
 
 Attestation first verifies the deployed bytes, then signs the build metadata
