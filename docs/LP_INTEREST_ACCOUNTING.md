@@ -288,7 +288,8 @@ interest case peaks at 881,839 CU. An ordinary concentrated swap falls from
 266,593 to 188,344 CU after reusing prepared curve boundaries. The plain
 same-slot swap is 97,627 CU, below the unchanged 100,000-CU architectural
 limit. The 1,355,000-CU transaction guard is also unchanged. Per-scenario
-ceilings are the successful finished-binary measurements plus exactly 5%.
+ceilings were then the successful finished-binary measurements plus exactly 5%
+(10% since 2026-12-23; see `programs/dusk/COMPUTE_BENCHMARKS.md`).
 These fixture measurements do not establish that every composition fits;
 external hLP flash execution needs its own transaction budget tests.
 
