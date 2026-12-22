@@ -649,7 +649,9 @@ impl Market {
     /// inventory. Its move is then recorded as a trade from the leverage
     /// trade's recorded end, as a second trade in the same slot would be: the
     /// AMM EMA input, volatility, the risk snapshot and the directional caps
-    /// all match the curve the step left.
+    /// all match the curve the step left. Kept out of the leverage
+    /// transitions' frames.
+    #[inline(never)]
     pub(crate) fn refill_depth_after_trade(
         &mut self,
         funding: Option<DepthRefillFunding>,

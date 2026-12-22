@@ -162,7 +162,9 @@ in the program). Initialization and `updateProtocolRevenue` refuse 5,000 or more
 with `InvalidSwapFeeBps`. The depth refill needs it: a swap's step gives away at
 most half its base fee and never more than the LPs' share, so with the protocol
 under half the LPs keep more of every fee than its step can cost them. The
-interest markup has no such cap.
+interest markup has no such cap. Before upgrading a deployment whose authority
+holds 5,000 bps or more, lower it with `updateProtocolRevenue`: the program now
+checks the stored share, and the protocol auctions refuse until it is lowered.
 The bootstrap script uses the program defaults when `DUSK_PROTOCOL_SWAP_BPS` and
 `DUSK_PROTOCOL_INTEREST_BPS` are unset. Regenerate clients for this instruction change.
 Changing the Rust default affects new authorities and liquidation allocations;
