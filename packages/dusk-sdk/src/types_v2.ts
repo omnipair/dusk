@@ -8897,7 +8897,7 @@ export type Dusk = {
         {
           "name": "authoritySigner",
           "docs": [
-            "The guardian (may only switch it on) or the futarchy authority."
+            "A guardian (may only switch it on) or the futarchy authority."
           ],
           "signer": true
         },
@@ -9139,7 +9139,7 @@ export type Dusk = {
         {
           "name": "authoritySigner",
           "docs": [
-            "The guardian (may only switch guards on) or the futarchy authority."
+            "A guardian (may only switch guards on) or the futarchy authority."
           ],
           "signer": true
         },
@@ -13516,12 +13516,17 @@ export type Dusk = {
     {
       "code": 6154,
       "name": "invalidGuardian",
-      "msg": "Only the guardian or the futarchy authority may change this guard"
+      "msg": "Only a guardian or the futarchy authority may change this guard"
     },
     {
       "code": 6155,
       "name": "invalidOutflowCap",
       "msg": "Outflow cap share must be between 1 and 10,000 basis points"
+    },
+    {
+      "code": 6156,
+      "name": "invalidGuardianList",
+      "msg": "Guardians must be 1 to 5 distinct keys, none the default key"
     }
   ],
   "types": [
@@ -15173,8 +15178,13 @@ export type Dusk = {
         "kind": "struct",
         "fields": [
           {
-            "name": "guardian",
-            "type": "pubkey"
+            "name": "guardians",
+            "docs": [
+              "The whole guardian list: 1 to `MAX_GUARDIANS` distinct keys."
+            ],
+            "type": {
+              "vec": "pubkey"
+            }
           },
           {
             "name": "outflowCapBps",
@@ -16400,12 +16410,18 @@ export type Dusk = {
             "type": "u8"
           },
           {
-            "name": "guardian",
+            "name": "guardians",
             "docs": [
-              "Emergency key: may switch reduce-only and withdrawal pauses on, never",
-              "off. The futarchy authority rotates it and switches guards off."
+              "Emergency keys: each may switch reduce-only and withdrawal pauses on,",
+              "never off. Members first, unused slots the default key. The futarchy",
+              "authority sets the whole list and switches guards off."
             ],
-            "type": "pubkey"
+            "type": {
+              "array": [
+                "pubkey",
+                5
+              ]
+            }
           },
           {
             "name": "outflowCapBps",
@@ -24563,6 +24579,15 @@ export type Dusk = {
       "name": "maxCollateralFactorBps",
       "type": "u16",
       "value": "8500"
+    },
+    {
+      "name": "maxGuardians",
+      "docs": [
+        "Guardian slots in `FutarchyAuthority`: up to this many keys may each",
+        "switch reduce-only and withdrawal pauses on."
+      ],
+      "type": "u8",
+      "value": "5"
     },
     {
       "name": "maxJuniorIncomeShareBps",

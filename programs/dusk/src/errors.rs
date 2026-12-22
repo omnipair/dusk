@@ -439,8 +439,10 @@ pub enum ErrorCode {
     OutflowLimitExceeded,
     #[msg("Withdrawals are paused for this market")]
     WithdrawalsPaused,
-    #[msg("Only the guardian or the futarchy authority may change this guard")]
+    #[msg("Only a guardian or the futarchy authority may change this guard")]
     InvalidGuardian,
     #[msg("Outflow cap share must be between 1 and 10,000 basis points")]
     InvalidOutflowCap,
+    #[msg("Guardians must be 1 to 5 distinct keys, none the default key")]
+    InvalidGuardianList,
 }

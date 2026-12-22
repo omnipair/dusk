@@ -487,6 +487,7 @@ fn the_guardian_switches_guards_on_only() {
     assert!(!guarded_flag(true, Some(false), true));
     assert!(guarded_flag(true, None, true));
     assert!(!guarded_flag(false, None, false));
+    let deployer = Pubkey::new_unique();
     let mut authority = FutarchyAuthority::initialize(
         Pubkey::new_unique(),
         None,
@@ -499,16 +500,72 @@ fn the_guardian_switches_guards_on_only() {
         Pubkey::new_unique(),
         Pubkey::new_unique(),
         255,
+        deployer,
     )
     .unwrap();
-    let guardian = Pubkey::new_unique();
-    authority.guardian = guardian;
+    // The deployer is the only guardian at init.
+    assert_eq!(authority.guardians[0], deployer);
+    assert!(authority.guardians[1..].iter().all(|key| *key == Pubkey::default()));
+    assert_eq!(guard_role(deployer, &authority), Some(false));
+    // Every listed guardian may switch guards on; a replaced one may not.
+    let listed = [Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::new_unique()];
+    authority.guardians = FutarchyAuthority::guardian_slots(&listed).unwrap();
+    authority.validate().unwrap();
     assert_eq!(guard_role(authority.authority, &authority), Some(true));
-    assert_eq!(guard_role(guardian, &authority), Some(false));
+    for guardian in listed {
+        assert_eq!(guard_role(guardian, &authority), Some(false));
+    }
+    assert_eq!(guard_role(deployer, &authority), None);
     assert_eq!(guard_role(Pubkey::new_unique(), &authority), None);
+    // An unused slot never makes the default key a guardian.
+    assert_eq!(guard_role(Pubkey::default(), &authority), None);
     assert_eq!(authority.outflow_cap_bps, DEFAULT_OUTFLOW_CAP_BPS);
     authority.outflow_cap_bps = 0;
     assert_eq!(authority.validate().unwrap_err(), error!(ErrorCode::InvalidOutflowCap));
+}
+
+#[test]
+fn guardian_lists_are_one_to_five_distinct_keys() {
+    let keys: Vec<Pubkey> = (0..6).map(|_| Pubkey::new_unique()).collect();
+    let invalid = |list: &[Pubkey]| {
+        assert_eq!(
+            FutarchyAuthority::guardian_slots(list).unwrap_err(),
+            error!(ErrorCode::InvalidGuardianList)
+        )
+    };
+    invalid(&[]);
+    invalid(&keys);
+    invalid(&[keys[0], keys[1], keys[0]]);
+    invalid(&[keys[0], Pubkey::default()]);
+    invalid(&[Pubkey::default()]);
+    let five = FutarchyAuthority::guardian_slots(&keys[..5]).unwrap();
+    assert_eq!(five.as_slice(), &keys[..5]);
+    let one = FutarchyAuthority::guardian_slots(&keys[..1]).unwrap();
+    assert_eq!(one[0], keys[0]);
+    assert!(one[1..].iter().all(|key| *key == Pubkey::default()));
+
+    // validate() rejects a stored list with a gap, a duplicate or no member.
+    let mut authority = FutarchyAuthority::initialize(
+        Pubkey::new_unique(),
+        None,
+        None,
+        0,
+        Pubkey::new_unique(),
+        Pubkey::new_unique(),
+        Pubkey::new_unique(),
+        Pubkey::new_unique(),
+        Pubkey::new_unique(),
+        Pubkey::new_unique(),
+        255,
+        keys[0],
+    )
+    .unwrap();
+    authority.guardians = [keys[0], Pubkey::default(), keys[1], Pubkey::default(), Pubkey::default()];
+    assert_eq!(authority.validate().unwrap_err(), error!(ErrorCode::InvalidGuardianList));
+    authority.guardians = [keys[0], keys[0], Pubkey::default(), Pubkey::default(), Pubkey::default()];
+    assert_eq!(authority.validate().unwrap_err(), error!(ErrorCode::InvalidGuardianList));
+    authority.guardians = [Pubkey::default(); 5];
+    assert_eq!(authority.validate().unwrap_err(), error!(ErrorCode::InvalidGuardianList));
 }
 
 #[test]

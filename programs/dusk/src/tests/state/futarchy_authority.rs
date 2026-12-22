@@ -15,6 +15,7 @@ use super::*;
                 Pubkey::new_unique(),
                 Pubkey::new_unique(),
                 1,
+                Pubkey::new_unique(),
             )
         };
         for (swap, interest, expected_swap, expected_interest) in [
@@ -83,6 +84,7 @@ use super::*;
             fee_accepted_mint,
             buyback_accepted_mint,
             42,
+            Pubkey::new_unique(),
         )
         .unwrap();
 
@@ -134,7 +136,7 @@ fn lane_treasuries_follow_their_revenue_wallets() {
     let key = Pubkey::new_unique;
     let (treasury, buybacks_vault) = (key(), key());
     let mut futarchy =
-        FutarchyAuthority::initialize(key(), None, None, 0, treasury, buybacks_vault, key(), key(), key(), key(), 1)
+        FutarchyAuthority::initialize(key(), None, None, 0, treasury, buybacks_vault, key(), key(), key(), key(), 1, Pubkey::new_unique())
             .unwrap();
     let lanes = |futarchy: &FutarchyAuthority| {
         [
@@ -194,6 +196,7 @@ fn revenue_recipients_reject_the_default_key() {
             key(),
             key(),
             1,
+            Pubkey::new_unique(),
         )
     };
     for (treasury, buybacks_vault, team_treasury) in [
@@ -235,7 +238,7 @@ fn the_protocol_swap_share_stays_below_half() {
     }
     let key = Pubkey::new_unique;
     let mut authority =
-        FutarchyAuthority::initialize(key(), Some(4_999), None, 0, key(), key(), key(), key(), key(), key(), 1).unwrap();
+        FutarchyAuthority::initialize(key(), Some(4_999), None, 0, key(), key(), key(), key(), key(), key(), 1, Pubkey::new_unique()).unwrap();
     authority.validate().unwrap();
     authority.revenue_share.swap_bps = 5_000;
     assert_eq!(authority.validate().unwrap_err(), error!(ErrorCode::InvalidSwapFeeBps));

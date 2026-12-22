@@ -100,6 +100,7 @@ fn ordinary_liquidity_can_seed_before_start_but_reduce_only_still_blocks_it() {
         Pubkey::new_unique(),
         Pubkey::new_unique(),
         1,
+        Pubkey::new_unique(),
     )
     .unwrap();
 

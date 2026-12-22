@@ -1,4 +1,4 @@
-use anchor_lang::{prelude::*, solana_program::pubkey};
+use anchor_lang::prelude::*;
 
 // GLOBAL CONSTANTS
 /// NAD: Nine-decimal fixed point unit (1e9 scaling), similar to WAD (1e18) by Maker.
@@ -225,8 +225,10 @@ pub const LEVERAGE_MAX_MULTIPLIER_BPS: u64 = 200_000; // 20x circuit breaker
 #[constant]
 pub const MARKET_LAYOUT_VERSION: u8 = 25;
 
-/// Emergency signer authorized to toggle reduce-only mode.
-pub const REDUCE_ONLY_EMERGENCY_AUTHORITY: Pubkey = pubkey!("3YL87sTCrHMB6DYKorE9CCN4dL45kZPahoREcMLDY6QV");
+/// Guardian slots in `FutarchyAuthority`: up to this many keys may each
+/// switch reduce-only and withdrawal pauses on.
+#[constant]
+pub const MAX_GUARDIANS: u8 = 5;
 
 /// Maximum junior notice; operator changes wait this plus one protocol day.
 #[constant]

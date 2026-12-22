@@ -150,9 +150,12 @@ const leverageDelegateIdl = JSON.parse(
   fs.readFileSync(path.join(__dirname, "../target/idl/leverage_delegate.json"), "utf-8")
 );
 const accountCoder = new anchor.BorshAccountsCoder(idl);
-const REDUCE_ONLY_EMERGENCY_AUTHORITY = new PublicKey(
+// Guardians the futarchy authority fixture lists; LiteSVM accepts their
+// signatures unchecked.
+const FIRST_GUARDIAN = new PublicKey(
   "3YL87sTCrHMB6DYKorE9CCN4dL45kZPahoREcMLDY6QV"
 );
+const SECOND_GUARDIAN = Keypair.generate().publicKey;
 const BPF_LOADER_UPGRADEABLE_PROGRAM_ID = new PublicKey(
   "BPFLoaderUpgradeab1e11111111111111111111111"
 );
@@ -447,7 +450,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       buyback_auction: auctionConfig(payer.publicKey),
       global_reduce_only: false,
       bump,
-      guardian: REDUCE_ONLY_EMERGENCY_AUTHORITY,
+      guardians: [FIRST_GUARDIAN, ...Array(4).fill(PublicKey.default)],
       // Scenarios run with the outflow breaker at a 100% daily share so it
       // binds only where a test sets the production 10% on purpose.
       outflow_cap_bps: 10_000,
@@ -2371,6 +2374,11 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       expect(authority.buyback_auction.recipients.treasury.toString()).to.equal(buybacksVault.toString());
       expect(authority.fee_auction.recipients.treasury_bps).to.equal(10_000);
       expect(authority.buyback_auction.recipients.treasury_bps).to.equal(10_000);
+      // The verified deployer is the only guardian at init.
+      expect(authority.guardians.map(String)).to.deep.equal([
+        isolatedPayer.publicKey.toString(),
+        ...Array(4).fill(PublicKey.default.toString()),
+      ]);
 
       const update = await isolatedProgram.methods
         .updateProtocolRevenue({
@@ -7228,11 +7236,11 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         reduceOnly: true,
       })
       .accounts({
-        authoritySigner: REDUCE_ONLY_EMERGENCY_AUTHORITY,
+        authoritySigner: FIRST_GUARDIAN,
         futarchyAuthority,
       })
       .transaction();
-    await sendTransactionWithUncheckedSigners(globalTx, [payer], [REDUCE_ONLY_EMERGENCY_AUTHORITY]);
+    await sendTransactionWithUncheckedSigners(globalTx, [payer], [FIRST_GUARDIAN]);
     trackV2Instruction("setGlobalReduceOnly", this.test?.title);
 
     let authorityAccount = svm.getAccount(futarchyAuthority);
@@ -7254,12 +7262,12 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       .accounts({
         market: fixture.market,
         futarchyAuthority,
-        authoritySigner: REDUCE_ONLY_EMERGENCY_AUTHORITY,
+        authoritySigner: FIRST_GUARDIAN,
         eventAuthority: eventAuthority(),
         program: DUSK_PROGRAM_ID,
       })
       .transaction();
-    await sendTransactionWithUncheckedSigners(marketTx, [payer], [REDUCE_ONLY_EMERGENCY_AUTHORITY]);
+    await sendTransactionWithUncheckedSigners(marketTx, [payer], [FIRST_GUARDIAN]);
     trackV2Instruction("setMarketReduceOnly", this.test?.title);
 
     const marketAccount = svm.getAccount(fixture.market);
@@ -7281,7 +7289,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const fixture = await addBalancedLiquidity(951);
     const configure = async (outflowCapBps: number) => {
       const tx = await program.methods
-        .configureOutflowBreaker({ guardian: REDUCE_ONLY_EMERGENCY_AUTHORITY, outflowCapBps })
+        .configureOutflowBreaker({ guardians: [FIRST_GUARDIAN, SECOND_GUARDIAN], outflowCapBps })
         .accounts({ authoritySigner: payer.publicKey, futarchyAuthority })
         .transaction();
       await connection.sendTransaction(tx, [payer]);
@@ -7341,19 +7349,41 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     await connection.sendTransaction(await removeTx(srlp / 20n), [payer]);
     trackV2Instruction("removeLiquidity", this.test?.title);
 
-    // The guardian pauses; it cannot unpause; the futarchy authority can.
+    // Any listed guardian pauses; none can unpause; the futarchy authority can.
     const guard = async (signer: PublicKey, withdrawalsPaused: boolean, clearOperatorCap = false) => program.methods
       .setMarketReduceOnly({ reduceOnly: null, withdrawalsPaused, clearOperatorCap })
       .accounts({ market: fixture.market, futarchyAuthority, authoritySigner: signer, eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID })
       .transaction();
-    await sendTransactionWithUncheckedSigners(await guard(REDUCE_ONLY_EMERGENCY_AUTHORITY, true), [payer], [REDUCE_ONLY_EMERGENCY_AUTHORITY]);
+    await sendTransactionWithUncheckedSigners(await guard(SECOND_GUARDIAN, true), [payer], [SECOND_GUARDIAN]);
     expect((await room()).paused).to.equal(true);
     svm.expireBlockhash();
     expect(await failureOf(async () => connection.sendTransaction(await removeTx(srlp / 100n), [payer]))).to.include("WithdrawalsPaused");
     await swapBaseForQuote(fixture, [], 1_003, 1);
-    await sendTransactionWithUncheckedSigners(await guard(REDUCE_ONLY_EMERGENCY_AUTHORITY, false), [payer], [REDUCE_ONLY_EMERGENCY_AUTHORITY]);
+    await sendTransactionWithUncheckedSigners(await guard(FIRST_GUARDIAN, false), [payer], [FIRST_GUARDIAN]);
     expect((await room()).paused).to.equal(true);
     await connection.sendTransaction(await guard(payer.publicKey, false), [payer]);
+    expect((await room()).paused).to.equal(false);
+
+    // The futarchy authority replaces the whole list: 1 to 5 distinct keys,
+    // none the default key. A replaced guardian loses its power at once.
+    const listTx = (guardians: PublicKey[]) => program.methods
+      .configureOutflowBreaker({ guardians, outflowCapBps: 1_000 })
+      .accounts({ authoritySigner: payer.publicKey, futarchyAuthority })
+      .transaction();
+    for (const invalid of [
+      [],
+      [SECOND_GUARDIAN, SECOND_GUARDIAN],
+      [SECOND_GUARDIAN, PublicKey.default],
+      Array.from({ length: 6 }, () => Keypair.generate().publicKey),
+    ]) {
+      svm.expireBlockhash();
+      expect(await failureOf(async () => connection.sendTransaction(await listTx(invalid), [payer]))).to.include("InvalidGuardianList");
+    }
+    svm.expireBlockhash();
+    await connection.sendTransaction(await listTx([SECOND_GUARDIAN]), [payer]);
+    svm.expireBlockhash();
+    expect(await failureOf(async () => sendTransactionWithUncheckedSigners(await guard(FIRST_GUARDIAN, true), [payer], [FIRST_GUARDIAN])))
+      .to.include("InvalidGuardian").and.not.include("InvalidGuardianList");
     expect((await room()).paused).to.equal(false);
 
     // The operator cuts its base cap at once (never below 5% of the floor)

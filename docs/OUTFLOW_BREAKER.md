@@ -3,7 +3,8 @@
 Dusk assumes every guard can fail: pricing, write-offs, accounting, LTV checks,
 payout math. The outflow breaker does not try to find the failure. It bounds
 its physical result: how much of a market's custody can leave per day. A
-guardian key can pause withdrawals and switch on reduce-only at once.
+guardian (up to five keys) can pause withdrawals and switch on reduce-only at
+once.
 
 The breaker is the last line of defense, so it stays minimal and reads no
 input a user can move to loosen it (owner rule, 2026-12-19). It reads no
@@ -139,9 +140,13 @@ unit replay).
 
 ## Guardian, pause and reduce-only
 
-- `guardian` is stored in `FutarchyAuthority` (initially the emergency key) and
-  rotated by the futarchy authority with `configure_outflow_breaker`.
-- The guardian may only switch guards on: `set_market_reduce_only` (per-market
+- `FutarchyAuthority::guardians` lists up to five keys (`MAX_GUARDIANS`),
+  members first and unused slots the default key. At init the verified
+  deployer is the only guardian. The futarchy authority replaces the whole
+  list with `configure_outflow_breaker`: 1 to 5 distinct keys, none the
+  default key. An empty list is refused, so a fast pause always exists; a
+  compromised guardian is removed by sending a list without it.
+- Each guardian may only switch guards on: `set_market_reduce_only` (per-market
   reduce-only and withdrawal pause) and `set_global_reduce_only`. The futarchy
   authority switches them either way. A stolen guardian key can freeze, never
   unfreeze, and cannot move funds.

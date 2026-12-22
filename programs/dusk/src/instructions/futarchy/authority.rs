@@ -102,6 +102,9 @@ impl<'info> InitFutarchyAuthority<'info> {
             args.fee_auction_accepted_mint,
             args.buyback_auction_accepted_mint,
             ctx.bumps.futarchy_authority,
+            // The verified deployer is the first guardian; the futarchy
+            // authority replaces the list with configure_outflow_breaker.
+            deployer.key(),
         )?;
         futarchy_authority.set_inner(authority);
 
@@ -161,7 +164,7 @@ pub struct SetGlobalReduceOnlyArgs {
 
 #[derive(Accounts)]
 pub struct SetGlobalReduceOnly<'info> {
-    /// The guardian (may only switch it on) or the futarchy authority.
+    /// A guardian (may only switch it on) or the futarchy authority.
     pub authority_signer: Signer<'info>,
 
     #[account(
@@ -193,11 +196,12 @@ impl<'info> SetGlobalReduceOnly<'info> {
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
 pub struct ConfigureOutflowBreakerArgs {
-    pub guardian: Pubkey,
+    /// The whole guardian list: 1 to `MAX_GUARDIANS` distinct keys.
+    pub guardians: Vec<Pubkey>,
     pub outflow_cap_bps: u16,
 }
 
-/// The futarchy authority rotates the guardian and sets the protocol share of
+/// The futarchy authority replaces the guardian list and sets the protocol share of
 /// a market's floor that may leave per day. Markets mirror the share at their
 /// next interest accrual.
 #[derive(Accounts)]
@@ -216,12 +220,12 @@ pub struct ConfigureOutflowBreaker<'info> {
 impl ConfigureOutflowBreaker<'_> {
     pub fn handle(ctx: Context<Self>, args: ConfigureOutflowBreakerArgs) -> Result<()> {
         let futarchy_authority = &mut ctx.accounts.futarchy_authority;
-        futarchy_authority.guardian = args.guardian;
+        futarchy_authority.guardians = FutarchyAuthority::guardian_slots(&args.guardians)?;
         futarchy_authority.outflow_cap_bps = args.outflow_cap_bps;
         futarchy_authority.validate()?;
         msg!(
-            "Outflow breaker: guardian {}, daily share {} bps",
-            args.guardian,
+            "Outflow breaker: {} guardians, daily share {} bps",
+            args.guardians.len(),
             args.outflow_cap_bps
         );
         Ok(())

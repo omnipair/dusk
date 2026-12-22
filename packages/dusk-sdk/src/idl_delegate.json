@@ -4072,12 +4072,18 @@
             "type": "u8"
           },
           {
-            "name": "guardian",
+            "name": "guardians",
             "docs": [
-              "Emergency key: may switch reduce-only and withdrawal pauses on, never",
-              "off. The futarchy authority rotates it and switches guards off."
+              "Emergency keys: each may switch reduce-only and withdrawal pauses on,",
+              "never off. Members first, unused slots the default key. The futarchy",
+              "authority sets the whole list and switches guards off."
             ],
-            "type": "pubkey"
+            "type": {
+              "array": [
+                "pubkey",
+                5
+              ]
+            }
           },
           {
             "name": "outflow_cap_bps",

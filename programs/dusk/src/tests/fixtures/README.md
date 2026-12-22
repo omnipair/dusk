@@ -86,15 +86,15 @@ cache's four square-root bounds, renamed `*_sqrt_price_e18`, move from
 cache is a CPMM with zero bounds, so their bytes do not change.
 
 Layout 25 appends the outflow circuit breaker state to `Market` (299
-bytes) and the guardian key and outflow cap share to `FutarchyAuthority` (34
-bytes). The breaker starts empty in every Market fixture: no floor, no level,
+bytes) and the guardian list (five keys) and outflow cap share to
+`FutarchyAuthority` (162 bytes). The breaker starts empty in every Market fixture: no floor, no level,
 no operator cap, no stored leverage vault keys, unpaused. The only other
 changed byte is the layout version (24 to 25), so each `*-layout25.bin` is
 its `*-layout24` predecessor with byte 429 set to 25 and 299 zero bytes
 appended; the SDK batch fixture's Market account is re-encoded the same way.
-`vob-authority-layout25.bin` is `vob-authority-layout18.bin` with the
-emergency key as guardian and a 1,000 bps cap share appended, the values
-`FutarchyAuthority::initialize` sets. The Market fixtures were renamed from
+`vob-authority-layout25.bin` is `vob-authority-layout18.bin` with a
+one-member guardian list (the smoke suite's first guardian, four default
+slots) and a 1,000 bps cap share appended. The Market fixtures were renamed from
 `*-layout24` to `*-layout25`; the layout-18 authority remains as provenance.
 
 Historical reserve, debt, price and observation inputs otherwise remain

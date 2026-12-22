@@ -195,9 +195,10 @@ pub struct FutarchyAuthority {
     pub buyback_auction: ProtocolAuctionConfig,
     pub global_reduce_only: bool,
     pub bump: u8,
-    /// Emergency key: may switch reduce-only and withdrawal pauses on, never
-    /// off. The futarchy authority rotates it and switches guards off.
-    pub guardian: Pubkey,
+    /// Emergency keys: each may switch reduce-only and withdrawal pauses on,
+    /// never off. Members first, unused slots the default key. The futarchy
+    /// authority sets the whole list and switches guards off.
+    pub guardians: [Pubkey; MAX_GUARDIANS as usize],
     /// Share of a meter's floor that may leave a market per 24 hours.
     pub outflow_cap_bps: u16,
 }
@@ -213,7 +214,7 @@ impl FutarchyAuthority {
         self.validate_referral_interest_share_cap()?;
         require!(self.protocol_auction_split.is_valid(), ErrorCode::InvalidDistribution);
         self.recipients.validate()?;
-        require_keys_neq!(self.guardian, Pubkey::default(), ErrorCode::InvalidGuardian);
+        Self::require_guardian_list(&self.guardians)?;
         require!(
             (1..=BPS_DENOMINATOR).contains(&self.outflow_cap_bps),
             ErrorCode::InvalidOutflowCap
@@ -244,6 +245,39 @@ impl FutarchyAuthority {
         Ok(())
     }
 
+    /// Packs 1 to `MAX_GUARDIANS` distinct, non-default keys into the slots.
+    pub fn guardian_slots(guardians: &[Pubkey]) -> Result<[Pubkey; MAX_GUARDIANS as usize]> {
+        require!(
+            (1..=MAX_GUARDIANS as usize).contains(&guardians.len()),
+            ErrorCode::InvalidGuardianList
+        );
+        // The default key marks an unused slot, so it is never a member.
+        require!(!guardians.contains(&Pubkey::default()), ErrorCode::InvalidGuardianList);
+        let mut slots = [Pubkey::default(); MAX_GUARDIANS as usize];
+        slots[..guardians.len()].copy_from_slice(guardians);
+        Self::require_guardian_list(&slots)?;
+        Ok(slots)
+    }
+
+    /// At least one member, members distinct and first, the rest default.
+    fn require_guardian_list(slots: &[Pubkey; MAX_GUARDIANS as usize]) -> Result<()> {
+        let members = slots.iter().take_while(|key| **key != Pubkey::default()).count();
+        require!(members > 0, ErrorCode::InvalidGuardianList);
+        require!(
+            slots[members..].iter().all(|key| *key == Pubkey::default()),
+            ErrorCode::InvalidGuardianList
+        );
+        for (index, key) in slots[..members].iter().enumerate() {
+            require!(!slots[..index].contains(key), ErrorCode::InvalidGuardianList);
+        }
+        Ok(())
+    }
+
+    /// Whether `signer` is one of the listed guardians.
+    pub fn is_guardian(&self, signer: Pubkey) -> bool {
+        signer != Pubkey::default() && self.guardians.contains(&signer)
+    }
+
     pub fn is_reduce_only(&self, market_reduce_only: bool) -> bool {
         self.global_reduce_only || market_reduce_only
     }
@@ -261,6 +295,7 @@ impl FutarchyAuthority {
         fee_auction_accepted_mint: Pubkey,
         buyback_auction_accepted_mint: Pubkey,
         bump: u8,
+        first_guardian: Pubkey,
     ) -> Result<Self> {
         let swap_bps = swap_bps.unwrap_or(DEFAULT_PROTOCOL_REVENUE_SHARE_BPS);
         let interest_bps = interest_bps.unwrap_or(DEFAULT_PROTOCOL_REVENUE_SHARE_BPS);
@@ -298,7 +333,7 @@ impl FutarchyAuthority {
             )?,
             global_reduce_only: false,
             bump,
-            guardian: crate::constants::REDUCE_ONLY_EMERGENCY_AUTHORITY,
+            guardians: Self::guardian_slots(&[first_guardian])?,
             outflow_cap_bps: crate::state::DEFAULT_OUTFLOW_CAP_BPS,
         })
     }

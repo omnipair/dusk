@@ -41,11 +41,11 @@ pub struct SetMarketReduceOnly<'info> {
     )]
     pub futarchy_authority: Box<Account<'info, FutarchyAuthority>>,
 
-    /// The guardian (may only switch guards on) or the futarchy authority.
+    /// A guardian (may only switch guards on) or the futarchy authority.
     pub authority_signer: Signer<'info>,
 }
 
-/// Flags after a guard update: the futarchy authority sets them; the guardian
+/// Flags after a guard update: the futarchy authority sets them; a guardian
 /// may only switch each one on, so a stolen guardian key can freeze, never
 /// unfreeze.
 pub(crate) fn guarded_flag(current: bool, requested: Option<bool>, is_authority: bool) -> bool {
@@ -56,11 +56,12 @@ pub(crate) fn guarded_flag(current: bool, requested: Option<bool>, is_authority:
     }
 }
 
-/// `Some(true)` for the futarchy authority, `Some(false)` for the guardian.
+/// `Some(true)` for the futarchy authority, `Some(false)` for a listed
+/// guardian.
 pub(crate) fn guard_role(signer: Pubkey, futarchy_authority: &FutarchyAuthority) -> Option<bool> {
     if signer == futarchy_authority.authority {
         Some(true)
-    } else if signer == futarchy_authority.guardian {
+    } else if futarchy_authority.is_guardian(signer) {
         Some(false)
     } else {
         None
