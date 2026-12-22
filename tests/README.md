@@ -49,6 +49,17 @@ The smoke coverage report is maintained in
 appears in at least one LiteSVM flow. It is a checklist, not statement, branch,
 invariant, or full behavioral coverage.
 
+## Compute scenarios
+
+The same file holds the named compute scenarios and their checked-in
+baselines. Each scenario must cost the same on every run of one binary. The
+program re-derives some addresses with a bump search, at 1,500 CU per attempt,
+so every key such an address depends on in a measured instruction comes from
+`fixedKeypair` in `v2-final-smoke.test.ts`: the suite payer and, for the
+leverage scenarios, their markets' asset mints and oracle policy keys and the
+position IDs. A new scenario whose instruction runs a bump search fixes its
+keys the same way; other fixtures keep random keys.
+
 ## Layout
 
 ```text

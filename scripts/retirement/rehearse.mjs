@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import anchor from '@coral-xyz/anchor';
 import { PublicKey, SystemProgram, TransactionInstruction, TransactionMessage, VersionedTransaction, ComputeBudgetProgram } from '@solana/web3.js';
 import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, createInitializeAccount3Instruction, createApproveInstruction, createRevokeInstruction, createTransferCheckedInstruction, createBurnCheckedInstruction } from '@solana/spl-token';
-import { LiteSVM, FeatureSet, ComputeBudget, Clock, Rent, FailedTransactionMetadata } from 'litesvm';
+import { LiteSVM, FeatureSet, ComputeBudget, Clock, Rent, FailedTransactionMetadata } from '../../tests/utils/litesvm/index.js';
 import { seal, digest, checkedWallets } from './evidence.mjs';
 import { ownerEvidenceTree } from './merkle.mjs';
 
@@ -99,7 +99,7 @@ function runtime() {
     }
   }
   features.activate(key('Eoh7e1sDqtyPtuiWAhBNSJinvtJWTTDgeUMRi3RF8zWS').toBytes(), 0n);
-  assert.equal(count, 219); assert.equal(features.getActiveFeaturesCount(), 220);
+  assert.equal(count, 258); assert.equal(features.getActiveFeaturesCount(), 259);
   const budget = new ComputeBudget(); budget.computeUnitLimit = 1_400_000n; budget.heapSize = 256 * 1024;
   svm.withFeatureSet(features).withComputeBudget(budget).withBuiltins().withDefaultPrograms().withPrecompiles()
     .withSigverify(false).withBlockhashCheck(false).withTransactionHistory(0n);

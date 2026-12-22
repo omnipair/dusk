@@ -12,16 +12,24 @@ import { assertEncryptedMount, preflight } from './local.mjs';
 import { assertRetirementComplete, upgradePreflight, SUCCESSOR_UPGRADE_ORDER, assertSuccessorActivationOrder } from './upgrade.mjs';
 import anchor from '@coral-xyz/anchor';
 
+// A 64-byte ELF header that declares SBPF v3 (e_flags 3 at offset 48), then the given bytes.
+function sbpfV3Elf(...parts) {
+  const header = Buffer.alloc(64);
+  header.set([127, 69, 76, 70]);
+  header.writeUInt32LE(3, 48);
+  return Buffer.concat([header, ...parts]);
+}
+
 function fixture(t) {
   const directory = mkdtempSync(resolve(tmpdir(), 'dusk-mainnet-release-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const sourceCommit = 'a'.repeat(40), version = '2.27.0';
   const manifest = { schema: 1, sourceCommit, version, cluster: CONFIG.cluster, genesisHash: CONFIG.genesisHash,
     repository: CONFIG.repository, builderImage: CONFIG.builderImage, verifierVersion: CONFIG.verifierVersion,
-    arch: 'v0', cargoArgs: cargoArgs(sourceCommit, version), programs: {} };
+    arch: 'v3', cargoArgs: cargoArgs(sourceCommit, version), programs: {} };
   const accounts = new Map();
   for (const [name, id] of Object.entries(CONFIG.programs)) {
-    const binary = Buffer.concat([Buffer.from([127, 69, 76, 70]), new PublicKey(id).toBuffer(), Buffer.from(name)]);
+    const binary = sbpfV3Elf(new PublicKey(id).toBuffer(), Buffer.from(name));
     const idl = Buffer.from(JSON.stringify({ address: id, instructions: [] }));
     const types = Buffer.from(`export type ${name} = {};`);
     const row = { id };
@@ -83,6 +91,13 @@ test('release manifest rejects modified bytecode, another commit and path substi
   assert.throws(() => f.bundle());
   f.manifest.programs.dusk.binary.file = '../dusk.so'; f.save();
   assert.throws(() => f.bundle(), /Unexpected release path/);
+});
+test('release manifest rejects a binary that is not SBPF v3', t => {
+  const f = fixture(t), v0 = sbpfV3Elf(new PublicKey(CONFIG.programs.dusk).toBuffer(), Buffer.from('dusk'));
+  v0.writeUInt32LE(0, 48);
+  writeFileSync(resolve(f.directory, 'dusk.so'), v0);
+  Object.assign(f.manifest.programs.dusk.binary, { size: v0.length, sha256: createHash('sha256').update(v0).digest('hex') }); f.save();
+  assert.throws(() => f.bundle(), /must be SBPF v3/);
 });
 test('verification accepts exact deployed bytes plus allocation zeros and both IDLs', async t => {
   const f = fixture(t), result = await verifyOnChain(f.connection, f.bundle(), true);
@@ -200,7 +215,7 @@ test('retirement guard rejects a foreign state owner even when the serialized fl
 });
 test('first successor upgrade requires the reviewed retirement code and rejects an extra legacy claim',async t=>{
   const f=await retiredFixture(t),program=new PublicKey(CONFIG.programs.dusk);
-  const temporary=Buffer.concat([Buffer.from([127,69,76,70]),program.toBuffer(),Buffer.from('temporary-fixture')]);
+  const temporary=sbpfV3Elf(program.toBuffer(),Buffer.from('temporary-fixture'));
   writeFileSync(resolve(f.previous.directory,'dusk.so'),temporary);
   const pd=PublicKey.findProgramAddressSync([program.toBuffer()],LOADER)[0],existing=f.accounts.get(pd.toBase58());
   const bytes=Buffer.alloc(45+temporary.length+100);existing.data.copy(bytes,0,0,45);temporary.copy(bytes,45);existing.data=bytes;

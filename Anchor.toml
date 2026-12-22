@@ -26,5 +26,5 @@ wallet = "deployer-keypair.json"
 members = ["programs/dusk", "programs/leverage_delegate", "programs/faucet"]
 
 [scripts]
-build-devnet = "node scripts/prepare_build.js && anchor build -p dusk -- --arch v0"
+build-devnet = "yarn v2:build-devnet"
 build-mainnet = "node scripts/release/build.mjs"

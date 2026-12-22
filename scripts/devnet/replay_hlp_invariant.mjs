@@ -7,10 +7,10 @@
  * sends one swap — then sweeps accrual, because elapsed slots since the market
  * was last touched is what varies between attempts on chain.
  *
- * **Requires litesvm 1.x.** The version pinned for the smoke suite (0.8.0)
- * refuses the deployed artifact: it is SBFv3 (`e_machine` 247, `e_flags` 3)
- * and 0.8.0 does not accept that target. Upgrading the whole project is a
- * separate question, so this runs from its own install:
+ * **Requires litesvm 1.x**, which loads the deployed SBPF v3 artifact
+ * (`e_machine` 247, `e_flags` 3). The smoke suite runs LiteSVM 1.6.5's
+ * native runtime through a vendored web3.js wrapper; this script uses the
+ * @solana/kit API, so it runs from its own install:
  *
  *   mkdir -p /tmp/replay && cd /tmp/replay
  *   npm init -y && npm install litesvm@1 @solana/kit

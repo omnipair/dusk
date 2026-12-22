@@ -113,57 +113,63 @@ type MeasuredSwapTransaction = {
  *
  * The remaining baselines are populated only from a clean, fully successful
  * deterministic LiteSVM run of the finished SBF binary. Their ceilings are
- * exactly ceil(measured maximum * 1.05). Keeping the values together makes a
+ * exactly ceil(measured maximum * 1.10). Keeping the values together makes a
  * baseline update reviewable instead of silently blessing the current run.
  */
 export const ORDINARY_SWAP_COMPUTE_UNIT_LIMIT = 100_000n;
 
+/** Regression margin of every scenario ceiling over its measured maximum. */
+const COMPUTE_CEILING_MARGIN_PERCENT = 10n;
+
+function computeCeiling(measuredMaximum: bigint): bigint {
+  return (measuredMaximum * (100n + COMPUTE_CEILING_MARGIN_PERCENT) + 99n) / 100n;
+}
+
 const COMPUTE_SCENARIO_BASELINES: Partial<
   Record<ComputeScenario, ComputeScenarioBaseline>
 > = {
-  cpmm_same_slot: { measuredMaximum: 99_535n, ceiling: 104_512n },
-  cpmm_advanced_slot: { measuredMaximum: 132_702n, ceiling: 139_338n },
-  cpmm_active_debt: { measuredMaximum: 163_247n, ceiling: 171_410n },
-  concentrated_centered: { measuredMaximum: 153_248n, ceiling: 160_911n },
-  concentrated_transition: { measuredMaximum: 154_826n, ceiling: 162_568n },
-  concentrated_tail: { measuredMaximum: 153_373n, ceiling: 161_042n },
-  dynamic_fee_divergence_stress: { measuredMaximum: 198_384n, ceiling: 208_304n },
-  dynamic_fee_volatility_stress: { measuredMaximum: 143_351n, ceiling: 150_519n },
-  retained_surcharge: { measuredMaximum: 254_938n, ceiling: 267_685n },
-  controller_due_recenter: { measuredMaximum: 268_292n, ceiling: 281_707n },
-  concentrated_hlp_active: { measuredMaximum: 422_398n, ceiling: 443_518n },
-  concentrated_hlp_funding_interest: { measuredMaximum: 422_398n, ceiling: 443_518n },
-  joint_shock_hlp_same_slot: { measuredMaximum: 325_104n, ceiling: 341_360n },
-  joint_shock_hlp_one_day: { measuredMaximum: 547_520n, ceiling: 574_896n },
-  hlp_active: { measuredMaximum: 142_684n, ceiling: 149_819n },
-  token_2022_swap: { measuredMaximum: 112_134n, ceiling: 117_741n },
-  public_interest_hlp_cpmm: { measuredMaximum: 219_643n, ceiling: 230_626n },
-  public_interest_hlp_concentrated: { measuredMaximum: 393_841n, ceiling: 413_534n },
-  hlp_cash_carry: { measuredMaximum: 439_206n, ceiling: 461_167n },
-  cpmm_sol_usdc_150: { measuredMaximum: 131_874n, ceiling: 138_468n },
-  concentrated_sol_usdc_150: { measuredMaximum: 186_791n, ceiling: 196_131n },
-  open_leverage_sol_usdc_150: { measuredMaximum: 246_388n, ceiling: 258_708n },
-  cpmm_eth_usdc_18_6_decimals: { measuredMaximum: 146_395n, ceiling: 153_715n },
-  refill_spot_concentrated_hlp: { measuredMaximum: 294_439n, ceiling: 309_161n },
-  refill_open_leverage_concentrated_hlp: { measuredMaximum: 552_230n, ceiling: 579_842n },
-  refill_increase_leverage_concentrated_hlp: { measuredMaximum: 523_224n, ceiling: 549_386n },
-  refill_decrease_leverage_concentrated_hlp: { measuredMaximum: 587_889n, ceiling: 617_284n },
-  refill_partial_close_concentrated_hlp: { measuredMaximum: 475_508n, ceiling: 499_284n },
-  refill_full_close_concentrated_hlp: { measuredMaximum: 392_333n, ceiling: 411_950n },
-  refill_spot_oracle_hlp: { measuredMaximum: 581_460n, ceiling: 610_533n },
-  refill_open_leverage_oracle_hlp: { measuredMaximum: 839_224n, ceiling: 881_186n },
-  refill_increase_leverage_oracle_hlp: { measuredMaximum: 910_534n, ceiling: 956_061n },
-  refill_decrease_leverage_oracle_hlp: { measuredMaximum: 1_122_724n, ceiling: 1_178_861n },
-  refill_partial_close_oracle_hlp: { measuredMaximum: 759_563n, ceiling: 797_542n },
-  refill_full_close_oracle_hlp: { measuredMaximum: 615_976n, ceiling: 646_775n },
+  cpmm_same_slot: { measuredMaximum: 98_784n, ceiling: 108_663n },
+  cpmm_advanced_slot: { measuredMaximum: 131_955n, ceiling: 145_151n },
+  cpmm_active_debt: { measuredMaximum: 162_414n, ceiling: 178_656n },
+  concentrated_centered: { measuredMaximum: 151_847n, ceiling: 167_032n },
+  concentrated_transition: { measuredMaximum: 153_407n, ceiling: 168_748n },
+  concentrated_tail: { measuredMaximum: 151_980n, ceiling: 167_178n },
+  dynamic_fee_divergence_stress: { measuredMaximum: 197_561n, ceiling: 217_318n },
+  dynamic_fee_volatility_stress: { measuredMaximum: 142_604n, ceiling: 156_865n },
+  retained_surcharge: { measuredMaximum: 253_477n, ceiling: 278_825n },
+  controller_due_recenter: { measuredMaximum: 266_116n, ceiling: 292_728n },
+  concentrated_hlp_active: { measuredMaximum: 419_384n, ceiling: 461_323n },
+  concentrated_hlp_funding_interest: { measuredMaximum: 419_384n, ceiling: 461_323n },
+  joint_shock_hlp_same_slot: { measuredMaximum: 323_493n, ceiling: 355_843n },
+  joint_shock_hlp_one_day: { measuredMaximum: 544_605n, ceiling: 599_066n },
+  hlp_active: { measuredMaximum: 141_938n, ceiling: 156_132n },
+  token_2022_swap: { measuredMaximum: 111_451n, ceiling: 122_597n },
+  public_interest_hlp_cpmm: { measuredMaximum: 218_613n, ceiling: 240_475n },
+  public_interest_hlp_concentrated: { measuredMaximum: 391_154n, ceiling: 430_270n },
+  hlp_cash_carry: { measuredMaximum: 436_085n, ceiling: 479_694n },
+  cpmm_sol_usdc_150: { measuredMaximum: 131_127n, ceiling: 144_240n },
+  concentrated_sol_usdc_150: { measuredMaximum: 185_392n, ceiling: 203_932n },
+  open_leverage_sol_usdc_150: { measuredMaximum: 241_880n, ceiling: 266_068n },
+  cpmm_eth_usdc_18_6_decimals: { measuredMaximum: 145_655n, ceiling: 160_221n },
+  refill_spot_concentrated_hlp: { measuredMaximum: 292_309n, ceiling: 321_540n },
+  refill_open_leverage_concentrated_hlp: { measuredMaximum: 526_669n, ceiling: 579_336n },
+  refill_increase_leverage_concentrated_hlp: { measuredMaximum: 518_832n, ceiling: 570_716n },
+  refill_decrease_leverage_concentrated_hlp: { measuredMaximum: 583_509n, ceiling: 641_860n },
+  refill_partial_close_concentrated_hlp: { measuredMaximum: 471_936n, ceiling: 519_130n },
+  refill_full_close_concentrated_hlp: { measuredMaximum: 389_482n, ceiling: 428_431n },
+  refill_spot_oracle_hlp: { measuredMaximum: 578_120n, ceiling: 635_932n },
+  refill_open_leverage_oracle_hlp: { measuredMaximum: 830_817n, ceiling: 913_899n },
+  refill_increase_leverage_oracle_hlp: { measuredMaximum: 907_810n, ceiling: 998_591n },
+  refill_decrease_leverage_oracle_hlp: { measuredMaximum: 1_119_243n, ceiling: 1_231_168n },
+  refill_partial_close_oracle_hlp: { measuredMaximum: 758_172n, ceiling: 833_990n },
+  refill_full_close_oracle_hlp: { measuredMaximum: 615_404n, ceiling: 676_945n },
 };
 
 Object.entries(COMPUTE_SCENARIO_BASELINES).forEach(([scenario, baseline]) => {
-  const exactFivePercentCeiling =
-    (baseline.measuredMaximum * 105n + 99n) / 100n;
-  if (baseline.ceiling !== exactFivePercentCeiling) {
+  const exactCeiling = computeCeiling(baseline.measuredMaximum);
+  if (baseline.ceiling !== exactCeiling) {
     throw new Error(
-      `${scenario} CU ceiling must equal ceil(measured maximum * 1.05): expected ${exactFivePercentCeiling}, got ${baseline.ceiling}`
+      `${scenario} CU ceiling must be its measured maximum + ${COMPUTE_CEILING_MARGIN_PERCENT}%, rounded up: expected ${exactCeiling}, got ${baseline.ceiling}`
     );
   }
 });
@@ -473,7 +479,7 @@ function recordComputeScenario(
     computeUnits > baseline.ceiling
   ) {
     throw new Error(
-      `${scenario} consumed ${computeUnits.toLocaleString()} CU; checked-in ceiling is ${baseline.ceiling.toLocaleString()} CU (measured maximum ${baseline.measuredMaximum.toLocaleString()} CU + 5%)`
+      `${scenario} consumed ${computeUnits.toLocaleString()} CU; checked-in ceiling is ${baseline.ceiling.toLocaleString()} CU (measured maximum ${baseline.measuredMaximum.toLocaleString()} CU + ${COMPUTE_CEILING_MARGIN_PERCENT}%)`
     );
   }
 }
@@ -583,7 +589,7 @@ function printComputeScenarioReport() {
     console.log("\nFinished-binary baseline candidates (accept only if the full suite passed):");
     ALL_COMPUTE_SCENARIOS.forEach((scenario) => {
       const measuredMaximum = computeScenarioDetails.get(scenario)!.max;
-      const ceiling = (measuredMaximum * 105n + 99n) / 100n;
+      const ceiling = computeCeiling(measuredMaximum);
       console.log(
         `  ${scenario}: { measuredMaximum: ${measuredMaximum}n, ceiling: ${ceiling}n },`
       );

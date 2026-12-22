@@ -34,7 +34,18 @@ fn hlp_debt_step_atoms(borrow_index_nad: u128) -> u128 {
 
 /// The residual a coarse borrow index cannot remove: one debt step beyond
 /// the first atom, valued in the target asset. Zero below twice the initial
-/// index, where the ordinary dust allowance already covers it.
+/// index, where the ordinary dust allowance (0.00001 target tokens) is meant
+/// to cover it.
+///
+/// Known limit, not yet fixed: that holds only while one borrowed atom is
+/// worth at most the dust allowance. Where one borrowed atom is worth more
+/// (an expensive base against a cheap quote, such as 8-decimal BTC near
+/// 100,000 USDC), a re-certified debt can leave a residual of an atom or two
+/// that no tolerance covers. The vault then reads as granularity-limited, and
+/// hLP entries into the other vault revert with `HlpSettlementUnavailable`
+/// for a window of slots. No value moves; exits and swaps are unaffected.
+/// Fix before such a market opens hLP deposits, by allowing at least one
+/// borrowed atom here at every index.
 fn hlp_debt_step_residual_nad(market: &Market, target_asset: MarketAsset, prices: HlpCurvePrices) -> Result<u128> {
     let borrowed = target_asset.opposite();
     let step = hlp_debt_step_atoms(market.debt.borrow_index(borrowed));

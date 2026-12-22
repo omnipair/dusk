@@ -68,7 +68,7 @@ import {
   VersionedTransaction,
 } from "@solana/web3.js";
 import { expect } from "chai";
-import { ComputeBudget, FailedTransactionMetadata, FeatureSet, LiteSVM } from "litesvm";
+import { ComputeBudget, FailedTransactionMetadata, FeatureSet, LiteSVM } from "./utils/litesvm/index.js";
 import {
   DEFAULT_PROTOCOL_REVENUE_SHARE_BPS,
   MARKET_LAYOUT_VERSION,
@@ -199,13 +199,13 @@ function createLiteSvm(computeBudget: ComputeBudget): LiteSVM {
   }
   featureSet.activate(STRICT_RUNTIME_FEATURE, 0n);
   if (
-    defaultFeatureCount !== 219 ||
-    featureSet.getActiveFeaturesCount() !== 220 ||
+    defaultFeatureCount !== 258 ||
+    featureSet.getActiveFeaturesCount() !== 259 ||
     !featureSet.isActive(STRICT_RUNTIME_FEATURE) ||
     featureSet.activatedSlot(STRICT_RUNTIME_FEATURE) !== 0n
   ) {
     throw new Error(
-      "LiteSVM stricter ABI/runtime constraints must be active for deterministic tests"
+      `LiteSVM stricter ABI/runtime constraints must be active for deterministic tests (default features ${defaultFeatureCount}, active ${featureSet.getActiveFeaturesCount()})`
     );
   }
   return honorHeapFrameRequests(svm
@@ -214,6 +214,19 @@ function createLiteSvm(computeBudget: ComputeBudget): LiteSVM {
     .withBuiltins()
     .withDefaultPrograms()
     .withPrecompiles(), computeBudget);
+}
+
+/**
+ * A keypair fixed by its label. The program re-derives the leverage position
+ * and the leverage collateral vault with a bump search, at 1,500 CU per
+ * attempt, so a leverage compute scenario measured over random keys changes
+ * cost from run to run. Every key those addresses depend on comes from here:
+ * the payer, which creates each market and owns each position, and in those
+ * scenarios the market's asset mints, its oracle policy keys and the position
+ * ID. Other fixtures keep random keys.
+ */
+function fixedKeypair(label: string): Keypair {
+  return Keypair.fromSeed(createHash("sha256").update(`dusk-litesvm:${label}`).digest());
 }
 
 function deriveLeverageCollateralVaultAddress(
@@ -368,7 +381,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     svm.addProgramFromFile(OPERATOR_ADAPTER_PROGRAM_ID, path.join(__dirname, "../target/deploy/operator_adapter.so"));
     connection = new LiteSVMConnection(svm);
 
-    payer = Keypair.generate();
+    payer = fixedKeypair("payer");
     // Cover accumulated rent and creation fees for the suite's market fixtures.
     await connection.requestAirdrop(payer.publicKey, 100 * LAMPORTS_PER_SOL);
     const provider = new AnchorProvider(connection as any, new Wallet(payer) as any, {});
@@ -1255,6 +1268,15 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     return ata;
   }
 
+  // Legacy-SPL asset mints at fixed addresses, for a market whose leverage
+  // instructions a compute scenario measures (see `fixedKeypair`).
+  async function fixedAssetMints(label: string, decimals: { base: number; quote: number }) {
+    const mint = (side: "base" | "quote") => createMint(
+      connection as any, payer, payer.publicKey, null, decimals[side], fixedKeypair(`${label}:${side}_mint`)
+    );
+    return { base: await mint("base"), quote: await mint("quote") };
+  }
+
   async function addBalancedLiquidity(
     paramsSeed: number,
     config = marketConfig(),
@@ -1403,8 +1425,10 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     svm.setAccount(marketAddress, { ...account!, data: new Uint8Array(data) });
   }
 
-  function normalizedTestOracle(lambda = 2500) {
-    const key=Keypair.generate().publicKey, owner=Keypair.generate().publicKey;
+  // `fixedLabel` fixes the policy keys, which the market address depends on.
+  function normalizedTestOracle(lambda = 2500, fixedLabel?: string) {
+    const policyKey = (role: string) => (fixedLabel ? fixedKeypair(`${fixedLabel}:${role}`) : Keypair.generate()).publicKey;
+    const key=policyKey("oracle_account"), owner=policyKey("oracle_provider");
     const policy={format:1,provider:owner,baseAccount:key,quoteAccount:PublicKey.default,
       baseFeedId:Array(32).fill(7),quoteFeedId:Array(32).fill(0),lambdaBps:lambda,
       adjustmentCapNad:new BN(2_000_000_000),maxAgeSeconds:60,maxAgeSlots:new BN(100),
@@ -1717,8 +1741,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     debtAsset = 1,
     oracleBudget = false,
     referral?: { partner: PublicKey; accrual: PublicKey },
+    positionId = Keypair.generate().publicKey,
   ) {
-    const positionId = Keypair.generate().publicKey;
     const leveragePosition = deriveLeveragePositionAddress(fixture.market, payer.publicKey, positionId)[0];
     const leverageCollateralVault = deriveLeverageCollateralVaultAddress(
       fixture.market,
@@ -5573,7 +5597,12 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       baseMint: 2_000_000_000_000n,
       quoteMint: 300_000_000_000n,
     };
-    const cpmm = await addBalancedLiquidity(900, marketConfig(), solUsdc, { base: 9, quote: 6 });
+    // The leverage opening below is measured on this market, so its mints
+    // and position ID are fixed.
+    const cpmm = await addBalancedLiquidity(
+      900, marketConfig(), solUsdc, { base: 9, quote: 6 }, TOKEN_PROGRAM_ID,
+      await fixedAssetMints("open_leverage_sol_usdc_150", { base: 9, quote: 6 })
+    );
     svm.warpToSlot(svm.getClock().slot + 1n);
     const cpmmSwap = await swapBaseForQuote(cpmm, [], 1_000_000_000n, 1);
     recordPricedComputeScenario("cpmm_sol_usdc_150", cpmmSwap);
@@ -5592,7 +5621,10 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
 
     // 100 USDC of margin at 2x buys SOL on quote debt.
     svm.warpToSlot(svm.getClock().slot + 1n);
-    const { measurement: opening } = await openQuoteDebtLeverage(cpmm, 100_000_000);
+    const { measurement: opening } = await openQuoteDebtLeverage(
+      cpmm, 100_000_000, [], 20_000, 1, false, undefined,
+      fixedKeypair("open_leverage_sol_usdc_150:position_id").publicKey
+    );
     recordPricedComputeScenario("open_leverage_sol_usdc_150", opening);
     trackV2Instruction("openLeverage", this.test?.title);
     expect(opening.computeUnits < LITESVM_COMPUTE_UNIT_LIMIT).to.equal(true);
@@ -7009,7 +7041,10 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       config.amm.fadeWidthBps = 400;
       // Every fee is paid in base, the token the funding leaves idle.
       config.amm.swapFeeCollectMode = 1;
-      const oracle = kind === "oracle_hlp" ? normalizedTestOracle(2_500) : undefined;
+      // Leverage is measured on this market, so every key its address and the
+      // position's depend on is fixed.
+      const fixedLabel = `depth_refill_${kind}`;
+      const oracle = kind === "oracle_hlp" ? normalizedTestOracle(2_500, fixedLabel) : undefined;
       // The test oracle reports 3 quote per base; the native market seeds 2.
       const fixture = await addBalancedLiquidity(kind === "oracle_hlp" ? 911 : 910, config, {
         baseDeposit: 150_000_000,
@@ -7017,7 +7052,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         minSrlp: 1,
         baseMint: 1_000_000_000,
         quoteMint: 2_000_000_000,
-      }, 6, TOKEN_PROGRAM_ID, undefined, oracle ? async (seeded) => oracle.publish(seeded) : undefined, oracle?.policy ?? null);
+      }, 6, TOKEN_PROGRAM_ID, await fixedAssetMints(fixedLabel, { base: 6, quote: 6 }),
+      oracle ? async (seeded) => oracle.publish(seeded) : undefined, oracle?.policy ?? null);
       const oracleMetas = oracle?.metas ?? [];
       await openBaseHedge(fixture, 10_000_000, undefined, oracleMetas);
       trackV2Instruction("depositSingleSided", this.test?.title);
@@ -7082,7 +7118,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       // Quote debt, base collateral: open, add to, reduce, then close the
       // position in two halves.
       const debtAsset = 1;
-      const positionId = Keypair.generate().publicKey;
+      const positionId = fixedKeypair(`${fixedLabel}:position_id`).publicKey;
       const leveragePosition = deriveLeveragePositionAddress(fixture.market, payer.publicKey, positionId)[0];
       const common = {
         market: fixture.market, futarchyAuthority, leveragePosition,
@@ -13494,7 +13530,11 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     let rejected: unknown;
     try { await connection.sendTransaction(new Transaction().add(...prefix.filter(ix => !heapFrame(ix)), padded), [payer]); }
     catch (error) { rejected = error; }
-    expect(String(rejected)).to.include("Access violation in heap section");
+    // Without the frame the entrypoint runs out of heap. The runtime words the
+    // fault by version, so assert the fault, not one wording.
+    const failure = String(rejected);
+    expect(rejected, "the instruction must fail without its heap frame").to.not.equal(undefined);
+    expect(failure, failure).to.match(/Access violation|memory allocation failed|out of memory/);
     expect(Buffer.from(svm.getAccount(leveragePosition)!.data).equals(before)).to.equal(true);
     svm.expireBlockhash();
     const transaction = new Transaction().add(...prefix, padded);

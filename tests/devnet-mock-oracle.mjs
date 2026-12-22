@@ -1,6 +1,6 @@
 /** Independent signed SBF regressions for the devnet fixture, not a protocol change. */
 import assert from 'node:assert/strict';import{readFileSync}from'node:fs';
-import{LiteSVM,FailedTransactionMetadata}from'litesvm';
+import{LiteSVM,FailedTransactionMetadata}from'./utils/litesvm/index.js';
 import{Keypair,PublicKey,SystemProgram,Transaction,TransactionInstruction}from'@solana/web3.js';
 const svm=new LiteSVM(),program=Keypair.generate().publicKey,alice=Keypair.generate(),bob=Keypair.generate();
 svm.addProgram(program,new Uint8Array(readFileSync('target/deploy/devnet_oracle.so')));

@@ -33,12 +33,13 @@ yarn v2:bootstrap-market
 yarn v2:smoke-devnet
 ```
 
-The devnet helper builds the standard program interface as SBPF v0, matching
-the existing deployment and the binaries covered by the complete LiteSVM suite.
+The devnet helper builds the standard program interface as SBPF v3, matching
+the mainnet release and the binaries covered by the complete LiteSVM suite.
+Clusters with SIMD-0500 active accept new deployments only as SBPF v3.
 It preserves the emergency authority pinned by the SDK and the live program.
 Cluster feature state can change, so re-check the target cluster before a
 deployment instead of treating this note as a permanent network guarantee.
-Use `yarn v2:build-devnet` so the artifact is built with `--arch v0`.
+Use `yarn v2:build-devnet` so the artifact is built with `--arch v3`.
 Pass `--features devnet-short-notice` to match the active devnet notice windows. Before
 changing binary formats, update the test runtime and validate the resulting
 deployment binaries through the complete release suite.
