@@ -25,9 +25,11 @@ Each side of a market (base, quote) holds assets in three Market-owned vaults:
 the reserve vault, the lending collateral vault and the leverage collateral
 vault. The wrapper reads these six canonical balances before every
 custody-moving instruction runs and again after it returns, and books the
-difference. Only the spendable balance counts: a Token-2022 transfer fee
-withheld in a vault belongs to the mint's withdraw authority, who can sweep it
-at any time. Nothing else counts: a token account an attacker creates with the
+difference. Custody and the floors count only the spendable balance: a
+Token-2022 transfer fee withheld in a vault belongs to the mint's withdraw
+authority, who can sweep it at any time. The change also counts what the
+vaults withhold, so a fee-bearing move between two canonical vaults nets to
+zero (residual 10). Nothing else counts: a token account an attacker creates with the
 Market PDA as owner is ignored, and moves between one side's vaults within one
 instruction net to zero. The breaker never asks what an instruction meant to
 do.
@@ -132,7 +134,7 @@ they leave. Nothing is booked and nothing is refused.
 A deposit adds no room because deposit room is the lever an unmetered exit
 opens: a self-liquidation takes collateral out unmetered, and depositing the
 same collateral again would buy fresh room for the price of the liquidation
-fee (independent breaker finding F1: 182,500 of room on a 107,500 cap in the
+fee (an independent review measured 182,500 of room on a 107,500 cap in the
 unit replay).
 
 ## Guardian, pause and reduce-only
@@ -161,7 +163,9 @@ unit replay).
 ## Guarantee
 
 Per side and meter, over a window of length T: metered raw outflow ≤
-`cap × (1 + T / 24 h)`, whatever flowed in meanwhile. Value that leaves through
+`cap × (1 + T / 24 h)`, whatever flowed in meanwhile. Within one instruction
+a fee-bearing deposit counts at its gross amount, so spendable custody can fall
+by that deposit's transfer fee beyond the bound (residual 10). Value that leaves through
 swaps, liquidations or hLP rescues is outside this bound. Any 24 h span can see
 up to about twice the cap (burst plus refill), as with every token bucket.
 
@@ -204,8 +208,8 @@ rescues is not bounded (residuals 1 and 2).
    their booking, so the upgrade that fixes the bug must also correct the
    affected positions' `parked_payout` and the side's
    `parked_payout_liability` together. Parked tokens stay in the reserve
-   vault until withdrawn, so they keep the debt side's cash floor, and
-   with it that side's cap, up by their amount meanwhile, as other
+   vault until withdrawn, so they keep the debt side's cash floor up by
+   their amount, and that side's cap by its share of it, as other
    liabilities held in the vault do.
 4. Big exits drain geometrically: an LP owning 50% of a side needs about 7 days
    at 10% if nobody else moves; 90% needs about 22 days.
@@ -217,7 +221,8 @@ rescues is not bounded (residuals 1 and 2).
    meanwhile; nothing in the breaker stops it, and an operator can use it to
    hold exits through its own cap notice. Accepted by the
    owner (2026-12-19) over deposit room, which an unmetered exit turns into a
-   lever (F1). A deposit made by mistake also leaves only at the cap.
+   lever: a self-liquidation and re-deposit buys room. A deposit made by
+   mistake also leaves only at the cap.
 6. The share is mirrored at accrual: an instruction that does not accrue reads
    the previous share until the market's next accrual. The accrual that
    changes it first closes the elapsed refill under the old share.
