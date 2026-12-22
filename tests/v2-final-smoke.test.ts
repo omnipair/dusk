@@ -68,7 +68,7 @@ import {
   VersionedTransaction,
 } from "@solana/web3.js";
 import { expect } from "chai";
-import { ComputeBudget, FailedTransactionMetadata, FeatureSet, LiteSVM } from "./utils/litesvm-web3";
+import { ComputeBudget, FailedTransactionMetadata, FeatureSet, LiteSVM } from "./utils/litesvm/index.js";
 import {
   DEFAULT_PROTOCOL_REVENUE_SHARE_BPS,
   MARKET_LAYOUT_VERSION,

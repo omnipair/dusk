@@ -1,5 +1,5 @@
 import { PublicKey, Connection, Commitment, TransactionConfirmationStrategy, RpcResponseAndContext, SignatureResult, Transaction, Message, VersionedTransaction, Signer, SendOptions, ComputeBudgetProgram } from "@solana/web3.js";
-import { ComputeBudget, LiteSVM } from "./litesvm-web3";
+import { ComputeBudget, LiteSVM } from "./litesvm/index.js";
 import { recordTransactionComputeUnits } from "./instruction-coverage.js";
 
 const REQUEST_HEAP_FRAME = 1;

@@ -1,11 +1,11 @@
 // The @solana/web3.js wrapper of LiteSVM 0.8.0 (MIT, https://github.com/LiteSVM/litesvm),
 // vendored unchanged except that it loads the native bindings of LiteSVM 1.6.5
-// (./litesvm-native). LiteSVM 1.x moved its wrapper to @solana/kit types; its native
+// (./native.js). LiteSVM 1.x moved its wrapper to @solana/kit types; its native
 // bindings kept the 0.8 interface, and only 1.x loads SBPF v3 programs, the
 // only version mainnet deploys. setSlotHashes passes plain { slot, hash }
 // objects, the input 1.x expects.
-import { Account, Clock, ComputeBudget, EpochRewards, EpochSchedule, FailedTransactionMetadata, FeatureSet, SimulatedTransactionInfo as SimulatedTransactionInfoInner, Rent, SlotHash, SlotHistory, StakeHistory, TransactionMetadata } from "./litesvm-native";
-export { Account, Clock, ComputeBudget, EpochRewards, EpochSchedule, FailedTransactionMetadata, FeatureSet, InnerInstruction, Rent, SlotHash, SlotHistory, SlotHistoryCheck, StakeHistory, StakeHistoryEntry, TransactionMetadata, TransactionReturnData, } from "./litesvm-native";
+import { Account, Clock, ComputeBudget, EpochRewards, EpochSchedule, FailedTransactionMetadata, FeatureSet, SimulatedTransactionInfo as SimulatedTransactionInfoInner, Rent, SlotHash, SlotHistory, StakeHistory, TransactionMetadata } from "./native.js";
+export { Account, Clock, ComputeBudget, EpochRewards, EpochSchedule, FailedTransactionMetadata, FeatureSet, InnerInstruction, Rent, SlotHash, SlotHistory, SlotHistoryCheck, StakeHistory, StakeHistoryEntry, TransactionMetadata, TransactionReturnData, } from "./native.js";
 import { AccountInfo, PublicKey, Transaction, VersionedTransaction } from "@solana/web3.js";
 export type AccountInfoBytes = AccountInfo<Uint8Array>;
 export declare class SimulatedTransactionInfo {

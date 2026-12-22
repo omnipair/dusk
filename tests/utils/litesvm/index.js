@@ -1,14 +1,14 @@
 // The @solana/web3.js wrapper of LiteSVM 0.8.0 (MIT, https://github.com/LiteSVM/litesvm),
 // vendored unchanged except that it loads the native bindings of LiteSVM 1.6.5
-// (./litesvm-native). LiteSVM 1.x moved its wrapper to @solana/kit types; its native
+// (./native.js). LiteSVM 1.x moved its wrapper to @solana/kit types; its native
 // bindings kept the 0.8 interface, and only 1.x loads SBPF v3 programs, the
 // only version mainnet deploys. setSlotHashes passes plain { slot, hash }
 // objects, the input 1.x expects.
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.LiteSVM = exports.SimulatedTransactionInfo = exports.TransactionReturnData = exports.TransactionMetadata = exports.StakeHistoryEntry = exports.StakeHistory = exports.SlotHistory = exports.SlotHash = exports.Rent = exports.InnerInstruction = exports.FeatureSet = exports.FailedTransactionMetadata = exports.EpochSchedule = exports.EpochRewards = exports.ComputeBudget = exports.Clock = exports.Account = void 0;
-const internal_1 = require("./litesvm-native");
-var internal_2 = require("./litesvm-native");
+const internal_1 = require("./native.js");
+var internal_2 = require("./native.js");
 Object.defineProperty(exports, "Account", { enumerable: true, get: function () { return internal_2.Account; } });
 Object.defineProperty(exports, "Clock", { enumerable: true, get: function () { return internal_2.Clock; } });
 Object.defineProperty(exports, "ComputeBudget", { enumerable: true, get: function () { return internal_2.ComputeBudget; } });

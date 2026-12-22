@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ComputeBudgetProgram, TransactionMessage, VersionedTransaction } from '@solana/web3.js';
 import { createAssociatedTokenAccountIdempotentInstruction, TOKEN_PROGRAM_ID } from '@solana/spl-token';
-import { LiteSVM, FeatureSet, ComputeBudget, Clock, Rent, FailedTransactionMetadata } from '../../tests/utils/litesvm-web3.js';
+import { LiteSVM, FeatureSet, ComputeBudget, Clock, Rent, FailedTransactionMetadata } from '../../tests/utils/litesvm/index.js';
 import anchor from '@coral-xyz/anchor';
 import { readRetirementBundle } from './bundle.mjs';
 import { ownerEvidenceTree } from './merkle.mjs';
