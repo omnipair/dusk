@@ -18,7 +18,7 @@ prepareBuild(ROOT);
 for (const name of Object.keys(CONFIG.programs)) run('anchor', ['build', '-p', name, '--', '--features', 'production']);
 run('npm', ['run', 'check-idl-current', '--prefix', 'packages/dusk-sdk']);
 for (const name of Object.keys(CONFIG.programs)) {
-  run('solana-verify', ['build', '--base-image', CONFIG.builderImage, '--arch', 'v0', '--library-name', name, '--', ...cargoArgs(commit, version)]);
+  run('solana-verify', ['build', '--base-image', CONFIG.builderImage, '--arch', 'v3', '--library-name', name, '--', ...cargoArgs(commit, version)]);
 }
 createBundle(resolve(ROOT, 'target/mainnet-release'));
 console.log(`Mainnet release bundle: target/mainnet-release (${commit}). No network writes or publication.`);

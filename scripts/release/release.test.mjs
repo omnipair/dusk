@@ -18,7 +18,7 @@ function fixture(t) {
   const sourceCommit = 'a'.repeat(40), version = '2.27.0';
   const manifest = { schema: 1, sourceCommit, version, cluster: CONFIG.cluster, genesisHash: CONFIG.genesisHash,
     repository: CONFIG.repository, builderImage: CONFIG.builderImage, verifierVersion: CONFIG.verifierVersion,
-    arch: 'v0', cargoArgs: cargoArgs(sourceCommit, version), programs: {} };
+    arch: 'v3', cargoArgs: cargoArgs(sourceCommit, version), programs: {} };
   const accounts = new Map();
   for (const [name, id] of Object.entries(CONFIG.programs)) {
     const binary = Buffer.concat([Buffer.from([127, 69, 76, 70]), new PublicKey(id).toBuffer(), Buffer.from(name)]);

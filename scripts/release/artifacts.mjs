@@ -66,7 +66,7 @@ export function createBundle(output, binaryDirectory = resolve(ROOT, 'target/dep
   }
   const manifest = { schema: 1, sourceCommit, version, cluster: CONFIG.cluster, genesisHash: CONFIG.genesisHash,
     repository: CONFIG.repository, builderImage: CONFIG.builderImage, verifierVersion: CONFIG.verifierVersion,
-    arch: 'v0', cargoArgs: cargoArgs(sourceCommit, version), programs };
+    arch: 'v3', cargoArgs: cargoArgs(sourceCommit, version), programs };
   writeFileSync(resolve(output, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
   return readBundle(output);
 }
@@ -76,7 +76,7 @@ export function readBundle(directory, expectedCommit) {
   assert.match(manifest.sourceCommit, /^[a-f0-9]{40}$/);
   if (expectedCommit) assert.equal(manifest.sourceCommit, expectedCommit, 'Release commit differs');
   for (const key of ['cluster', 'genesisHash', 'repository', 'builderImage', 'verifierVersion']) assert.equal(manifest[key], CONFIG[key], key);
-  assert.equal(manifest.arch, 'v0');
+  assert.equal(manifest.arch, 'v3');
   assert.deepEqual(manifest.cargoArgs, cargoArgs(manifest.sourceCommit, manifest.version));
   assert.deepEqual(Object.keys(manifest.programs).sort(), Object.keys(CONFIG.programs).sort());
   for (const [name, id] of Object.entries(CONFIG.programs)) {
