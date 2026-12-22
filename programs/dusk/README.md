@@ -421,7 +421,7 @@ swap-fee share alone and does not rise with liquidation fees, while the
 protocol's revenue does.
 
 **Accepted: junior trusts governance over its fee share.** The
-futarchy authority can raise the protocol's swap share, up to 100%, and change
+futarchy authority can raise the protocol's swap share, up to 49.99% of the base fee, and change
 the protocol-auction split in one transaction, effective at once. Junior holders
 are locked by the ten-day exit notice, so a cut to their swap-fee share lands
 while they cannot leave. No notice period applies to these changes; junior
