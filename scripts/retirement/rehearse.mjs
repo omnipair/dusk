@@ -99,7 +99,7 @@ function runtime() {
     }
   }
   features.activate(key('Eoh7e1sDqtyPtuiWAhBNSJinvtJWTTDgeUMRi3RF8zWS').toBytes(), 0n);
-  assert.equal(count, 219); assert.equal(features.getActiveFeaturesCount(), 220);
+  assert.equal(count, 258); assert.equal(features.getActiveFeaturesCount(), 259);
   const budget = new ComputeBudget(); budget.computeUnitLimit = 1_400_000n; budget.heapSize = 256 * 1024;
   svm.withFeatureSet(features).withComputeBudget(budget).withBuiltins().withDefaultPrograms().withPrecompiles()
     .withSigverify(false).withBlockhashCheck(false).withTransactionHistory(0n);

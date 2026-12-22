@@ -24,7 +24,7 @@ export async function rehearseFrozen(capture, bundle, model, quote, proof, manif
       features.activate(feature, Buffer.from(account.data).readBigUInt64LE(1)); count++;
     }
   }
-  assert.equal(count, 219); features.activate(key('Eoh7e1sDqtyPtuiWAhBNSJinvtJWTTDgeUMRi3RF8zWS').toBytes(), 0n);
+  assert.equal(count, 258); features.activate(key('Eoh7e1sDqtyPtuiWAhBNSJinvtJWTTDgeUMRi3RF8zWS').toBytes(), 0n);
   const budget = new ComputeBudget(); budget.computeUnitLimit = 1_400_000n; budget.heapSize = 256 * 1024;
   svm.withFeatureSet(features).withComputeBudget(budget).withBuiltins().withDefaultPrograms().withPrecompiles()
     .withSigverify(false).withBlockhashCheck(false).withTransactionHistory(0n);
