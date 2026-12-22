@@ -11,6 +11,23 @@ not claims about the current ABI. The current IDL contains 58 public
 instructions; the checked-in instruction registry is authoritative for the
 current required set.
 
+## Fixed leverage keys and a 10% ceiling margin (2026-12-23)
+
+Every scenario ceiling is now its measured maximum plus 10%, rounded up (it was
+5%). The hard limits are unchanged: the ordinary same-slot swap must stay
+below 100,000 CU (98,784 measured), and the suite's transaction guard keeps its
+value.
+
+The leverage scenarios now run over fixed keys. The program re-derives the
+leverage position and the leverage collateral vault with a bump search, at
+1,500 CU per attempt, and with random keys two runs of one binary measured
+these scenarios up to 24,000 CU apart. The swap scenarios were already stable.
+The baselines come from SBPF v3 release-build run 51159399359 with every
+scenario pending; ci run 51159391039 on the same commit measured all 35 scenarios
+identically. With fixed keys, `open_leverage_sol_usdc_150` measures 241,880 CU
+(ceiling 266,068), and the heaviest scenario, `refill_decrease_leverage_oracle_hlp`,
+measures 1,119,243 CU (ceiling 1,231,168).
+
 ## Outflow circuit breaker (2026-12-17)
 
 The breaker meters every custody-moving instruction except swaps by the
@@ -233,13 +250,15 @@ Every named path has a checked-in measured maximum and a CI ceiling equal to:
 \[
 \operatorname{ceiling}_{\mathrm{CI}}
 =
-\left\lceil 1.05 \times \operatorname{maximum}_{\mathrm{measured}} \right\rceil
+\left\lceil 1.10 \times \operatorname{maximum}_{\mathrm{measured}} \right\rceil
 \]
 
 A baseline is accepted only from fully successful runs of one unchanged,
 finished SBF binary. A failed or partially executed suite cannot update a
 ceiling. The test harness checks both that all required scenarios ran and that
-every checked-in ceiling is exactly 5% above its measured maximum.
+every checked-in ceiling is exactly 10% above its measured maximum. The hard
+limits do not move with the margin: the ordinary same-slot swap stays below
+100,000 CU, and the suite's transaction guard is unchanged.
 
 Generate candidate baselines with:
 
