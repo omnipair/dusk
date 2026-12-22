@@ -13530,14 +13530,15 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const sameSlot = await operator.market(f.market);
     expect(sameSlot.debt.quoteBorrowIndexNad.eq(after.debt.quoteBorrowIndexNad)).to.equal(true);
     expect(marketInterestLedger(sameSlot, "quote").publicRecognized).to.equal(ledger.publicRecognized);
-    // The operator claims what reserve cash and the outflow breaker's room
-    // allow (the repay raised cash faster than the floor follows); any rest
-    // stays claimable.
+    // The operator claims what reserve cash and the outflow breaker's payout
+    // lane allow (the repay raised cash faster than the floor follows); any
+    // rest stays claimable.
     const claimable = marketInterestLedger(sameSlot, "quote").operatorClaimable;
     const cash = BigInt(sameSlot.quoteSide.reserves.cashReserve.toString());
     const outflow = program.coder.types.decode("previewOutflow", await simulateReturnData(
       await program.methods.previewOutflow().accounts({market:f.market,futarchyAuthority}).transaction())) as any;
-    const room = [outflow.quote_cash ?? outflow.quoteCash, outflow.quote_custody ?? outflow.quoteCustody]
+    // Claims share the half-cap lane with borrows: the side's borrow room.
+    const room = [outflow.quote_borrow ?? outflow.quoteBorrow]
       .map((value: { toString(): string }) => BigInt(value.toString()));
     const paid = [claimable, cash, ...room].reduce((least, value) => (value < least ? value : least));
     const claim = await operator.claim({market:f.market,assetMint:f.quoteMint,payer:payer.publicKey,maxDebit:paid});
