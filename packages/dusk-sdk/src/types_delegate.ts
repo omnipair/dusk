@@ -4085,10 +4085,9 @@ export type LeverageDelegate = {
               "authority sets the whole list and switches guards off."
             ],
             "type": {
-              "array": [
-                "pubkey",
-                5
-              ]
+              "defined": {
+                "name": "guardians"
+              }
             }
           },
           {
@@ -4097,6 +4096,26 @@ export type LeverageDelegate = {
               "Share of a meter's floor that may leave a market per 24 hours."
             ],
             "type": "u16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "guardians",
+      "docs": [
+        "Guardian slots, members first and unused slots the default key."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "keys",
+            "type": {
+              "array": [
+                "pubkey",
+                5
+              ]
+            }
           }
         ]
       }

@@ -450,7 +450,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       buyback_auction: auctionConfig(payer.publicKey),
       global_reduce_only: false,
       bump,
-      guardians: [FIRST_GUARDIAN, ...Array(4).fill(PublicKey.default)],
+      guardians: { keys: [FIRST_GUARDIAN, ...Array(4).fill(PublicKey.default)] },
       // Scenarios run with the outflow breaker at a 100% daily share so it
       // binds only where a test sets the production 10% on purpose.
       outflow_cap_bps: 10_000,
@@ -2375,7 +2375,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       expect(authority.fee_auction.recipients.treasury_bps).to.equal(10_000);
       expect(authority.buyback_auction.recipients.treasury_bps).to.equal(10_000);
       // The verified deployer is the only guardian at init.
-      expect(authority.guardians.map(String)).to.deep.equal([
+      expect(authority.guardians.keys.map(String)).to.deep.equal([
         isolatedPayer.publicKey.toString(),
         ...Array(4).fill(PublicKey.default.toString()),
       ]);
@@ -7399,6 +7399,12 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(cut < uncut, `cut ${cut} uncut ${uncut}`).to.equal(true);
     svm.expireBlockhash();
     expect(await failureOf(async () => connection.sendTransaction(await lower(2), [payer]))).to.include("InvalidParameterUpdate");
+    // A guardian may not clear the operator cap; only the futarchy authority.
+    svm.expireBlockhash();
+    expect(await failureOf(async () => sendTransactionWithUncheckedSigners(await guard(SECOND_GUARDIAN, true, true), [payer], [SECOND_GUARDIAN])))
+      .to.include("InvalidGuardian");
+    expect((await room()).base).to.equal(cut);
+    expect((await room()).paused).to.equal(false);
     await connection.sendTransaction(await guard(payer.publicKey, false, true), [payer]);
     expect((await room()).base).to.equal(uncut);
     await resetFutarchyDefaults();

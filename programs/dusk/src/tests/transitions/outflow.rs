@@ -504,8 +504,8 @@ fn the_guardian_switches_guards_on_only() {
     )
     .unwrap();
     // The deployer is the only guardian at init.
-    assert_eq!(authority.guardians[0], deployer);
-    assert!(authority.guardians[1..].iter().all(|key| *key == Pubkey::default()));
+    assert_eq!(authority.guardians.keys[0], deployer);
+    assert!(authority.guardians.keys[1..].iter().all(|key| *key == Pubkey::default()));
     assert_eq!(guard_role(deployer, &authority), Some(false));
     // Every listed guardian may switch guards on; a replaced one may not.
     let listed = [Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::new_unique()];
@@ -539,10 +539,14 @@ fn guardian_lists_are_one_to_five_distinct_keys() {
     invalid(&[keys[0], Pubkey::default()]);
     invalid(&[Pubkey::default()]);
     let five = FutarchyAuthority::guardian_slots(&keys[..5]).unwrap();
-    assert_eq!(five.as_slice(), &keys[..5]);
+    assert_eq!(five.keys.as_slice(), &keys[..5]);
     let one = FutarchyAuthority::guardian_slots(&keys[..1]).unwrap();
-    assert_eq!(one[0], keys[0]);
-    assert!(one[1..].iter().all(|key| *key == Pubkey::default()));
+    assert_eq!(one.keys[0], keys[0]);
+    assert!(one.keys[1..].iter().all(|key| *key == Pubkey::default()));
+    // The one-pass codec writes the derived layout: the keys back to back.
+    let bytes = five.try_to_vec().unwrap();
+    assert_eq!(bytes, keys[..5].iter().flat_map(|key| key.to_bytes()).collect::<Vec<u8>>());
+    assert_eq!(crate::state::Guardians::try_from_slice(&bytes).unwrap(), five);
 
     // validate() rejects a stored list with a gap, a duplicate or no member.
     let mut authority = FutarchyAuthority::initialize(
@@ -560,11 +564,11 @@ fn guardian_lists_are_one_to_five_distinct_keys() {
         keys[0],
     )
     .unwrap();
-    authority.guardians = [keys[0], Pubkey::default(), keys[1], Pubkey::default(), Pubkey::default()];
+    authority.guardians.keys = [keys[0], Pubkey::default(), keys[1], Pubkey::default(), Pubkey::default()];
     assert_eq!(authority.validate().unwrap_err(), error!(ErrorCode::InvalidGuardianList));
-    authority.guardians = [keys[0], keys[0], Pubkey::default(), Pubkey::default(), Pubkey::default()];
+    authority.guardians.keys = [keys[0], keys[0], Pubkey::default(), Pubkey::default(), Pubkey::default()];
     assert_eq!(authority.validate().unwrap_err(), error!(ErrorCode::InvalidGuardianList));
-    authority.guardians = [Pubkey::default(); 5];
+    authority.guardians.keys = [Pubkey::default(); 5];
     assert_eq!(authority.validate().unwrap_err(), error!(ErrorCode::InvalidGuardianList));
 }
 

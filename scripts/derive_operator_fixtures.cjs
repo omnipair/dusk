@@ -113,7 +113,7 @@ const oldAuthority=oldCoder.decode('FutarchyAuthority',original('programs/dusk/s
 const adaptedAuthority=adapt(oldAuthority,{defined:{name:'FutarchyAuthority'}});
 // Outflow breaker fields: one listed guardian (the smoke suite's first
 // guardian; unused slots are the default key) and a 10% daily cap share.
-adaptedAuthority.guardians=[new PublicKey('3YL87sTCrHMB6DYKorE9CCN4dL45kZPahoREcMLDY6QV'),...Array(4).fill(PublicKey.default)];
+adaptedAuthority.guardians={keys:[new PublicKey('3YL87sTCrHMB6DYKorE9CCN4dL45kZPahoREcMLDY6QV'),...Array(4).fill(PublicKey.default)]};
 adaptedAuthority.outflow_cap_bps=1_000;
 const authority=encodeAccount('FutarchyAuthority',adaptedAuthority);
 // The FutarchyAuthority layout last changed at Market layout 25 (guardian list

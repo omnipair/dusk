@@ -39,6 +39,7 @@ type DuskAccountTypes = [
   TypeNamed<"feeProfile">,
   TypeNamed<"fees">,
   TypeNamed<"futarchyAuthority">,
+  TypeNamed<"guardians">,
   TypeNamed<"hlpCohort">,
   TypeNamed<"hlpVault">,
   TypeNamed<"riskRateConfig">,

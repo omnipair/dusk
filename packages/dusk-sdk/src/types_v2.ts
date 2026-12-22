@@ -4903,35 +4903,35 @@ export type Dusk = {
                   191,
                   215,
                   212,
-                  33,
-                  74,
-                  68,
-                  126,
-                  168,
                   251,
-                  64,
-                  60,
-                  251,
-                  142,
-                  177,
-                  167,
-                  146,
-                  144,
-                  83,
-                  163,
-                  155,
+                  99,
+                  56,
+                  173,
+                  153,
+                  111,
+                  148,
+                  21,
+                  75,
+                  3,
+                  218,
+                  23,
+                  103,
+                  79,
+                  180,
+                  128,
+                  81,
+                  2,
+                  39,
                   161,
-                  57,
-                  93,
-                  175,
-                  240,
-                  188,
-                  80,
-                  198,
-                  110,
-                  6,
-                  64,
-                  2
+                  28,
+                  97,
+                  171,
+                  128,
+                  186,
+                  27,
+                  5,
+                  63,
+                  183
                 ]
               }
             ],
@@ -16417,10 +16417,9 @@ export type Dusk = {
               "authority sets the whole list and switches guards off."
             ],
             "type": {
-              "array": [
-                "pubkey",
-                5
-              ]
+              "defined": {
+                "name": "guardians"
+              }
             }
           },
           {
@@ -16429,6 +16428,26 @@ export type Dusk = {
               "Share of a meter's floor that may leave a market per 24 hours."
             ],
             "type": "u16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "guardians",
+      "docs": [
+        "Guardian slots, members first and unused slots the default key."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "keys",
+            "type": {
+              "array": [
+                "pubkey",
+                5
+              ]
+            }
           }
         ]
       }

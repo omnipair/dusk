@@ -198,9 +198,44 @@ pub struct FutarchyAuthority {
     /// Emergency keys: each may switch reduce-only and withdrawal pauses on,
     /// never off. Members first, unused slots the default key. The futarchy
     /// authority sets the whole list and switches guards off.
-    pub guardians: [Pubkey; MAX_GUARDIANS as usize],
+    pub guardians: Guardians,
     /// Share of a meter's floor that may leave a market per 24 hours.
     pub outflow_cap_bps: u16,
+}
+
+/// Guardian slots, members first and unused slots the default key.
+#[derive(Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
+#[cfg_attr(feature = "idl-build", derive(AnchorSerialize, AnchorDeserialize))]
+pub struct Guardians {
+    pub keys: [Pubkey; MAX_GUARDIANS as usize],
+}
+
+// One 160-byte read and write: the derived codec reads the keys one at a time,
+// about 150 CU each, on every instruction that loads the futarchy authority,
+// every swap included. The bytes are the derived layout the IDL publishes.
+#[cfg(not(feature = "idl-build"))]
+impl AnchorSerialize for Guardians {
+    fn serialize<W: std::io::Write>(&self, writer: &mut W) -> std::io::Result<()> {
+        let mut bytes = [0u8; Self::INIT_SPACE];
+        for (index, key) in self.keys.iter().enumerate() {
+            bytes[index * 32..(index + 1) * 32].copy_from_slice(key.as_ref());
+        }
+        writer.write_all(&bytes)
+    }
+}
+
+#[cfg(not(feature = "idl-build"))]
+impl AnchorDeserialize for Guardians {
+    fn deserialize_reader<R: std::io::Read>(reader: &mut R) -> std::io::Result<Self> {
+        let mut bytes = [0u8; Self::INIT_SPACE];
+        reader.read_exact(&mut bytes)?;
+        let mut guardians = Self::default();
+        for (index, key) in guardians.keys.iter_mut().enumerate() {
+            let slot: [u8; 32] = bytes[index * 32..(index + 1) * 32].try_into().expect("32-byte key");
+            *key = Pubkey::new_from_array(slot);
+        }
+        Ok(guardians)
+    }
 }
 
 impl FutarchyAuthority {
@@ -246,21 +281,22 @@ impl FutarchyAuthority {
     }
 
     /// Packs 1 to `MAX_GUARDIANS` distinct, non-default keys into the slots.
-    pub fn guardian_slots(guardians: &[Pubkey]) -> Result<[Pubkey; MAX_GUARDIANS as usize]> {
+    pub fn guardian_slots(guardians: &[Pubkey]) -> Result<Guardians> {
         require!(
             (1..=MAX_GUARDIANS as usize).contains(&guardians.len()),
             ErrorCode::InvalidGuardianList
         );
         // The default key marks an unused slot, so it is never a member.
         require!(!guardians.contains(&Pubkey::default()), ErrorCode::InvalidGuardianList);
-        let mut slots = [Pubkey::default(); MAX_GUARDIANS as usize];
-        slots[..guardians.len()].copy_from_slice(guardians);
+        let mut slots = Guardians::default();
+        slots.keys[..guardians.len()].copy_from_slice(guardians);
         Self::require_guardian_list(&slots)?;
         Ok(slots)
     }
 
     /// At least one member, members distinct and first, the rest default.
-    fn require_guardian_list(slots: &[Pubkey; MAX_GUARDIANS as usize]) -> Result<()> {
+    fn require_guardian_list(slots: &Guardians) -> Result<()> {
+        let slots = &slots.keys;
         let members = slots.iter().take_while(|key| **key != Pubkey::default()).count();
         require!(members > 0, ErrorCode::InvalidGuardianList);
         require!(
@@ -275,7 +311,7 @@ impl FutarchyAuthority {
 
     /// Whether `signer` is one of the listed guardians.
     pub fn is_guardian(&self, signer: Pubkey) -> bool {
-        signer != Pubkey::default() && self.guardians.contains(&signer)
+        signer != Pubkey::default() && self.guardians.keys.contains(&signer)
     }
 
     pub fn is_reduce_only(&self, market_reduce_only: bool) -> bool {
