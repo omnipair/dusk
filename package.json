@@ -7,7 +7,7 @@
     "test": "cargo test -p dusk && cargo test -p leverage_delegate && yarn test-litesvm",
     "postinstall": "node scripts/patch_anchor_idl_types.js",
     "typecheck": "tsc --noEmit",
-    "build:litesvm": "node scripts/prepare_build.js && anchor build -p dusk -- --arch v3 && anchor build -p leverage_delegate -- --arch v3 && yarn build:litesvm:fixtures",
+    "build:litesvm": "node scripts/prepare_build.js && anchor idl build -p dusk -o target/idl/dusk.json -t target/types/dusk.ts && anchor build -p dusk --no-idl -- --arch v3 && anchor idl build -p leverage_delegate -o target/idl/leverage_delegate.json -t target/types/leverage_delegate.ts && anchor build -p leverage_delegate --no-idl -- --arch v3 && yarn build:litesvm:fixtures",
     "test:lp-metadata": "node --experimental-strip-types --test scripts/lp-metadata/api.test.ts",
     "test-litesvm": "yarn build:litesvm && yarn test-litesvm:no-build",
     "test-litesvm:no-build": "mocha --require ts-node/register --extensions ts tests/v2-final-smoke.test.ts",
