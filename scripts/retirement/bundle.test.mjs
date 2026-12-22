@@ -5,17 +5,17 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { PublicKey } from '@solana/web3.js';
 import { CONFIG, ROOT, sha256 } from '../release/artifacts.mjs';
-import { readRetirementBundle, retirementCargoArgs, checkRetirementIdl } from './bundle.mjs';
+import { readRetirementBundle, retirementCargoArgs, checkRetirementIdl, RETIRED_PROGRAM } from './bundle.mjs';
 
 function fixture(work) {
   const directory = mkdtempSync(resolve(tmpdir(), 'retirement-bundle-test-'));
   const sourceCommit = 'a'.repeat(40), files = {};
   // Format-only synthetic ELF; never executed and never deployment evidence.
-  const values = { 'dusk.so': Buffer.concat([Buffer.from([127, 69, 76, 70]), new PublicKey(CONFIG.programs.dusk).toBuffer(), Buffer.from(sourceCommit)]),
+  const values = { 'dusk.so': Buffer.concat([Buffer.from([127, 69, 76, 70]), new PublicKey(RETIRED_PROGRAM).toBuffer(), Buffer.from(sourceCommit)]),
     'dusk.json': readFileSync(resolve(ROOT, 'scripts/retirement/idl.json')), 'dusk.ts': Buffer.from('// synthetic type fixture\n'),
     'scope.json': readFileSync(resolve(ROOT, 'scripts/retirement/scope.json')) };
   for (const [file, bytes] of Object.entries(values)) { writeFileSync(resolve(directory, file), bytes); files[file] = { size: bytes.length, sha256: sha256(bytes) }; }
-  const manifest = { schema: 'dusk-retirement-bundle.v1', sourceCommit, program: CONFIG.programs.dusk,
+  const manifest = { schema: 'dusk-retirement-bundle.v1', sourceCommit, program: RETIRED_PROGRAM,
     cluster: CONFIG.cluster, genesisHash: CONFIG.genesisHash, repository: CONFIG.repository, builderImage: CONFIG.builderImage,
     verifierVersion: CONFIG.verifierVersion, arch: 'v0', cargoArgs: retirementCargoArgs(sourceCommit), files,
     sdkPublication: false, executionAuthorized: false, nativeRehearsalRequired: true };
@@ -25,7 +25,7 @@ function fixture(work) {
 }
 
 test('retirement bundle is a separate single-program ABI and can never authorize SDK publication', () => fixture(({ directory, manifest, save }) => {
-  assert.equal(readRetirementBundle(directory).manifest.program, CONFIG.programs.dusk);
+  assert.equal(readRetirementBundle(directory).manifest.program, RETIRED_PROGRAM);
   manifest.sdkPublication = true; save(); assert.throws(() => readRetirementBundle(directory));
   manifest.sdkPublication = false; manifest.executionAuthorized = true; save(); assert.throws(() => readRetirementBundle(directory));
 }));
