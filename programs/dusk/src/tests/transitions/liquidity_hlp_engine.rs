@@ -108,8 +108,15 @@ proptest! {
         let other = target.opposite();
         let other_before = hlp_share_nav_nad_with_prices(&before, other, prices).unwrap();
         let other_after = hlp_share_nav_nad_with_prices(&market, other, prices).unwrap();
-        let rounding_bound = market.normalize_amount(3, market.side(other).asset_decimals).unwrap();
-        prop_assert!(other_after.saturating_add(rounding_bound) >= other_before);
+        // The entry re-settles the other vault too. Settlement reconciles each
+        // reserve within three of its own mint's atoms, and the other vault's
+        // debt in whole atoms of the mint it borrows. With mixed decimals one
+        // borrowed atom can be worth a thousand of the vault's own atoms, so
+        // the rounding is three atoms of whichever mint's atom is worth more.
+        let rounding_bound = asset_value_in_target_nad_with_prices(&market, prices, MarketAsset::Base, 3, other).unwrap()
+            .max(asset_value_in_target_nad_with_prices(&market, prices, MarketAsset::Quote, 3, other).unwrap());
+        prop_assert!(other_after.saturating_add(rounding_bound) >= other_before,
+            "entry diluted the other vault beyond settlement rounding: before={}, after={}, bound={}", other_before, other_after, rounding_bound);
         market.assert_hlp_entry_available(target).unwrap();
         market.assert_market_invariants().unwrap();
         let returned = market.quote_hlp_withdrawal(target, receipt.hlp_amount).unwrap();
