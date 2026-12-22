@@ -51,10 +51,36 @@ export const PRICED_COMPUTE_SCENARIOS = {
 } as const;
 
 export type PricedComputeScenario = keyof typeof PRICED_COMPUTE_SCENARIOS;
-type ComputeScenario = SwapComputeScenario | PricedComputeScenario;
+
+/**
+ * Trades that take a depth refill step, each measuring the one top-level
+ * Dusk instruction named here. Both markets are 4x concentrated with a base
+ * hLP vault whose paid funding left base inventory unpriced, and collect
+ * every fee in base, so each trade's fee funds a step; the tests assert the
+ * step moved the remainder. `concentrated_hlp` is a native market,
+ * `oracle_hlp` an oracle-guided one.
+ */
+export const DEPTH_REFILL_COMPUTE_SCENARIOS = {
+  refill_spot_concentrated_hlp: "swap",
+  refill_open_leverage_concentrated_hlp: "openLeverage",
+  refill_increase_leverage_concentrated_hlp: "increaseLeverage",
+  refill_decrease_leverage_concentrated_hlp: "decreaseLeverage",
+  refill_partial_close_concentrated_hlp: "closeLeverage",
+  refill_full_close_concentrated_hlp: "closeLeverage",
+  refill_spot_oracle_hlp: "swap",
+  refill_open_leverage_oracle_hlp: "openLeverage",
+  refill_increase_leverage_oracle_hlp: "increaseLeverage",
+  refill_decrease_leverage_oracle_hlp: "decreaseLeverage",
+  refill_partial_close_oracle_hlp: "closeLeverage",
+  refill_full_close_oracle_hlp: "closeLeverage",
+} as const;
+
+export type DepthRefillComputeScenario = keyof typeof DEPTH_REFILL_COMPUTE_SCENARIOS;
+type ComputeScenario = SwapComputeScenario | PricedComputeScenario | DepthRefillComputeScenario;
 const ALL_COMPUTE_SCENARIOS: readonly ComputeScenario[] = [
   ...REQUIRED_SWAP_COMPUTE_SCENARIOS,
   ...(Object.keys(PRICED_COMPUTE_SCENARIOS) as PricedComputeScenario[]),
+  ...(Object.keys(DEPTH_REFILL_COMPUTE_SCENARIOS) as DepthRefillComputeScenario[]),
 ];
 
 /**
@@ -62,8 +88,18 @@ const ALL_COMPUTE_SCENARIOS: readonly ComputeScenario[] = [
  * missing baseline for these does not fail a complete-baseline run. Once a
  * fully successful CI run prints its candidate, add that line to
  * COMPUTE_SCENARIO_BASELINES and remove the name here.
+ *
+ * The four hLP funding scenarios now take a depth refill step, so their
+ * previous baselines no longer describe the binary; they are re-measured
+ * here with the new depth refill scenarios.
  */
-const PENDING_BASELINE_SCENARIOS: readonly ComputeScenario[] = [];
+const PENDING_BASELINE_SCENARIOS: readonly ComputeScenario[] = [
+  "concentrated_hlp_active",
+  "concentrated_hlp_funding_interest",
+  "joint_shock_hlp_one_day",
+  "hlp_cash_carry",
+  ...(Object.keys(DEPTH_REFILL_COMPUTE_SCENARIOS) as DepthRefillComputeScenario[]),
+];
 
 type ComputeScenarioBaseline = {
   measuredMaximum: bigint;
@@ -105,15 +141,11 @@ const COMPUTE_SCENARIO_BASELINES: Partial<
   dynamic_fee_volatility_stress: { measuredMaximum: 134_847n, ceiling: 141_590n },
   retained_surcharge: { measuredMaximum: 249_510n, ceiling: 261_986n },
   controller_due_recenter: { measuredMaximum: 257_557n, ceiling: 270_435n },
-  concentrated_hlp_active: { measuredMaximum: 382_572n, ceiling: 401_701n },
-  concentrated_hlp_funding_interest: { measuredMaximum: 382_572n, ceiling: 401_701n },
   joint_shock_hlp_same_slot: { measuredMaximum: 406_554n, ceiling: 426_882n },
-  joint_shock_hlp_one_day: { measuredMaximum: 499_651n, ceiling: 524_634n },
   hlp_active: { measuredMaximum: 137_900n, ceiling: 144_795n },
   token_2022_swap: { measuredMaximum: 107_139n, ceiling: 112_496n },
   public_interest_hlp_cpmm: { measuredMaximum: 214_887n, ceiling: 225_632n },
   public_interest_hlp_concentrated: { measuredMaximum: 383_603n, ceiling: 402_784n },
-  hlp_cash_carry: { measuredMaximum: 398_456n, ceiling: 418_379n },
   cpmm_sol_usdc_150: { measuredMaximum: 125_951n, ceiling: 132_249n },
   concentrated_sol_usdc_150: { measuredMaximum: 181_267n, ceiling: 190_331n },
   open_leverage_sol_usdc_150: { measuredMaximum: 234_421n, ceiling: 246_143n },
@@ -381,6 +413,15 @@ export function recordPricedComputeScenario(
   measurement: MeasuredSwapTransaction
 ) {
   recordComputeScenario(scenario, PRICED_COMPUTE_SCENARIOS[scenario], measurement);
+}
+
+/** Attribute one successful transaction that took a depth refill step. Its
+ * ceiling is enforced like the swap scenarios' once a baseline exists. */
+export function recordDepthRefillComputeScenario(
+  scenario: DepthRefillComputeScenario,
+  measurement: MeasuredSwapTransaction
+) {
+  recordComputeScenario(scenario, DEPTH_REFILL_COMPUTE_SCENARIOS[scenario], measurement);
 }
 
 function recordComputeScenario(
