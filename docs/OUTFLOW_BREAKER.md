@@ -7,10 +7,11 @@ guardian key can pause withdrawals and switch on reduce-only at once.
 
 The breaker is the last line of defense, so it stays minimal and reads no
 input a user can move to loosen it (owner rule, 2026-12-19). It reads no
-price, and a deposit never adds room. Its one user-moved input is the vault
-balances behind its floors: a floor follows a fall within hours but a rise
-only over days, so moving balances tightens the cap quickly and loosens it
-slowly. A V1 lesson: risk features that read user-movable state were used to
+price, and a deposit never adds room. Its user-moved inputs are the vault
+balances behind its floors, where a floor follows a fall within hours but a
+rise only over days, so moving balances tightens the cap quickly and loosens
+it slowly; and the transfer fee a vault withholds, which counts only within
+one instruction's change (residual 10). A V1 lesson: risk features that read user-movable state were used to
 exploit it.
 
 Code: `OutflowState` and its constants in `state/market.rs`, `transitions/outflow.rs`
@@ -79,8 +80,7 @@ Each meter keeps one level of used room in billionths of an atom.
   that only add assets never revert on the cap.
 - A payout its holder cannot size pays at most the room it has now under
   the payout lane (below) and leaves the rest owed for a later call, so a claim larger than one day's cap
-  leaves over several days instead of never (owner decision, 2026-12-19,
-  Nemesis H-01): `harvest` pays swap fees, then interest; a referral claim
+  leaves over several days instead of never (owner decision, 2026-12-19): `harvest` pays swap fees, then interest; a referral claim
   leaves the rest accrued; `withdraw_repaid_leverage` keeps the rest in the
   open position (`RepaidLeveragePartlyWithdrawn`) and closes it once a
   withdrawal empties it. It reverts `OutflowLimitExceeded` only when no room
@@ -197,8 +197,16 @@ rescues is not bounded (residuals 1 and 2).
 2. Liquidations and hLP rescues are not metered: a bug in either path drains
    without any cap. The pause stops hLP rescues; nothing stops liquidations.
    A self-liquidation also takes its own collateral out unmetered.
-3. While paused or at the cap, a position can only repay or add margin; a close
-   that pays out waits and the position may be liquidated meanwhile.
+3. A close or decrease never waits: while paused or with no room in the
+   payout lane it completes and parks its payout, which the owner withdraws
+   as the lane refills. Parked balances are fixed owed amounts. If a close
+   or settlement bug inflates them, the pause stops their withdrawal but not
+   their booking, so the upgrade that fixes the bug must also correct the
+   affected positions' `parked_payout` and the side's
+   `parked_payout_liability` together. Parked tokens stay in the reserve
+   vault until withdrawn, so they keep the debt side's cash floor, and
+   with it that side's cap, up by their amount meanwhile, as other
+   liabilities held in the vault do.
 4. Big exits drain geometrically: an LP owning 50% of a side needs about 7 days
    at 10% if nobody else moves; 90% needs about 22 days.
 5. Anyone can keep a meter full by depositing and withdrawing their own
@@ -207,14 +215,18 @@ rescues is not bounded (residuals 1 and 2).
    meter), and small cycles as it refills keep it full for as long as they
    are repeated, for transaction fees. Every other exit on that side waits
    meanwhile; nothing in the breaker stops it, and an operator can use it to
-   hold exits through its own cap notice (Nemesis G-01). Accepted by the
+   hold exits through its own cap notice. Accepted by the
    owner (2026-12-19) over deposit room, which an unmetered exit turns into a
    lever (F1). A deposit made by mistake also leaves only at the cap.
 6. The share is mirrored at accrual: an instruction that does not accrue reads
    the previous share until the market's next accrual. The accrual that
    changes it first closes the elapsed refill under the old share.
-7. A repay frees no borrow room: borrow-repay loops fill the borrow half of a
-   meter for a day.
+7. A repay frees no borrow room: a borrow-repay loop fills the half of a
+   meter that borrows share with payouts, for transaction fees and until it
+   refills. Meanwhile every close and decrease on that side parks its whole
+   payout, and every harvest, referral claim, operator claim, auction
+   settlement, repaid-leverage withdrawal and parked withdrawal there waits.
+   LP exits and collateral withdrawals keep the other half.
 8. Until a side's floor is set (a new market's first slot, or after the side
    emptied), every metered outflow on it reverts, taking back a deposit made
    in that slot included.
@@ -223,8 +235,10 @@ rescues is not bounded (residuals 1 and 2).
    reserve (with 1,000,000 in reserve and 100,000 of collateral, all of the
    collateral). Splitting it out made collateral exits wait more in the v1
    replay (51 vs 29 hits).
-10. For a Token-2022 transfer-fee asset, the fee charged when an instruction
-    moves it between two market vaults (a leverage decrease or close) counts
-    as an outflow, as it really leaves custody. Under the pause, or with the
-    meter exactly at its cap, such a move can revert; the position can repay
-    with outside funds instead.
+10. For a Token-2022 transfer-fee asset, an instruction's change counts the
+    fee its vaults withhold, so a move between two market vaults (a leverage
+    open, decrease or close) nets to zero. The same rule counts a fee-bearing
+    deposit at its gross amount, so within one instruction that also pays
+    out, spendable custody can fall by the room plus that deposit's transfer
+    fee. The extra is the fee, which goes to the mint's withdraw authority,
+    not to the caller.

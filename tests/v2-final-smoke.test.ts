@@ -12141,6 +12141,50 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     });
   }
 
+  it("parks the surplus of a decrease that repays all debt when the payout lane is short", async function () {
+    const fixture = await addBalancedLiquidity(240, marketConfig());
+    const { leveragePosition, leverageCollateralVault } = await openQuoteDebtLeverage(fixture);
+    const collateral = BigInt(decodedPosition(leveragePosition).collateral_amount.toString());
+    squeezeOutflowRoom(fixture.market, 1, 50n);
+    const before = (await getAccount(connection as any, fixture.ownerQuoteAccount)).amount;
+    const reduceTx = await program.methods.decreaseLeverage({
+      debtAsset: 1, collateralAmount: new BN((collateral * 4n / 5n).toString()), minRepayOut: new BN(1),
+      maxSurplusOut: new BN("18446744073709551615"), minSurplusCredit: new BN(0),
+    }).accounts({
+      market: fixture.market, futarchyAuthority, leveragePosition, debtMint: fixture.quoteMint, collateralMint: fixture.baseMint,
+      debtReserveVault: fixture.quoteReserveVault, collateralReserveVault: fixture.baseReserveVault,
+      leverageCollateralVault, referralPartner: null, referralAccrual: null,
+      tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
+      eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+      positionOwner: payer.publicKey, owner: payer.publicKey, ownerDebtAccount: fixture.ownerQuoteAccount,
+    }).transaction();
+    await connection.sendTransaction(reduceTx, [payer]);
+    trackV2Instruction("decreaseLeverage", this.test?.title);
+    const reduced = cpiEvent(reduceTx, "leveragePositionUpdated");
+    expect(reduced.debtShares.toString()).to.equal("0");
+    // The lane takes 50 of the surplus now; the rest is parked in the position.
+    expect((await getAccount(connection as any, fixture.ownerQuoteAccount)).amount - before).to.equal(50n);
+    expect(reduced.ownerCredit.toString()).to.equal("50");
+    const parked = BigInt(reduced.parked.toString());
+    expect(parked > 0n).to.equal(true);
+    expect(BigInt(decodedPosition(leveragePosition).parked_payout.toString())).to.equal(parked);
+  });
+
+  it("closes transfer-fee collateral while the collateral side's lane is full", async function () {
+    const baseMint = await createTransferFeeMint(payer.publicKey, 6, 300, 1_000_000n, false, null);
+    const quoteMint = await createMint(
+      connection as any, payer, payer.publicKey, null, 6, undefined, undefined, TOKEN_2022_PROGRAM_ID
+    );
+    const fixture = await addBalancedLiquidity(241, marketConfig(), undefined, 6, TOKEN_2022_PROGRAM_ID,
+      { base: baseMint, quote: quoteMint });
+    const { leveragePosition, leverageCollateralVault } = await openQuoteDebtLeverage(fixture);
+    // The fee withheld on the leverage-to-reserve move is not an outflow: the
+    // close completes with no room left on the collateral side.
+    squeezeOutflowRoom(fixture.market, 0, 0n);
+    await closeQuoteDebtLeverage(fixture, leveragePosition, leverageCollateralVault);
+    expect(svm.getAccount(leveragePosition)).to.equal(null);
+  });
+
   it("completes a delegated close with no payout room by parking the whole residual", async function () {
     const fixture = await addBalancedLiquidity(239, marketConfig());
     const { leveragePosition, leverageCollateralVault } = await openQuoteDebtLeverage(fixture, 5_000, [], 20_000, 1, false);
