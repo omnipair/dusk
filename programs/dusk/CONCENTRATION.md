@@ -53,7 +53,7 @@ shape builds at every price a market can reach. A coordinate floored at 1e9
 was only 1,000 at the 1e-12 launch floor: narrow bands rounded onto each
 other, and the live curve, the controller's candidate curve and emergency
 settlement's EMA reference curve could not be built, which locked swaps and
-srLP exits (Nemesis P154-AMM-01, P154-LEND-04).
+srLP exits.
 
 Above a real price of about 340, `price_e18 * 1e18` exceeds a `u128`; the
 root is then `isqrt(price_e18) * 1e9` plus a correction found with one native
@@ -132,7 +132,7 @@ independent timelocked governance family. A governance update invalidates any
 deferred center target so the next real operation evaluates the new policy
 against current reserves. No manager/operator or maintenance crank is used.
 
-The controller makes one move decision per slot (Nemesis AMM-02). The slot's
+The controller makes one move decision per slot. The slot's
 first operation decides before its own swap moves the price and records the
 slot whether or not it moves. Later operations in that slot may still value
 the retention target, but cannot commit or defer a move. Otherwise a trader
@@ -141,8 +141,7 @@ on the bucket, and trade back against the deeper curve. A wanted move waits for
 the next slot, so such a push carries a slot of price exposure; dynamic fees
 already cut the same-slot profit sharply. `last_adjustment_slot` holds that
 decision slot. A later operation in a decided slot also leaves an older pending
-target alone, even one the push made unreachable; the next slot drops it
-(Nemesis R2-AMM-05).
+target alone, even one the push made unreachable; the next slot drops it.
 
 A leader holding consecutive slots carries no price exposure between them, so
 the slot of exposure does not bind it: it can push in one slot, let the next
@@ -150,7 +149,7 @@ slot's first operation deploy the bucket, and trade back. Dynamic fees are what
 make this unprofitable: with the divergence or volatility coefficient at or
 above 1x, every tested push loses; with a 30 bps base fee alone, a 150k push
 against a 10k bucket made about 1.2k. A bucket only fills while dynamic fees
-are on, so a market without them has no bucket to take (Nemesis R2-AMM-03).
+are on, so a market without them has no bucket to take.
 
 The current swap never moves the center used to price itself. Retained
 surcharge is credited after the endpoint into a custody-backed, non-quoteable
@@ -171,29 +170,29 @@ When a surcharge is credited, the side admits only what fits between the current
 bucket and live reserve. The excess enters cash as ordinary LP principal. That
 credit lands after the operation priced its hLP transition, so a swap rebuilds
 its transition and curve from the settled reserves, and an hLP deposit credits
-its bucket premium before reading its end state (Nemesis AMM-03). A later
+its bucket premium before reading its end state. A later
 reserve decrease can leave a previously funded bucket above the new reserve.
 Further retention waits until capacity returns. When the last user withdraws and srLP supply
 returns to the minimum liquidity, the reset moves both buckets back into cash
 beside the minimum-liquidity reserves before the curve is cleared. No live LP
 owns them then, and the bucket is usually one-sided, so the first swap after
-the reset can take most of it (about 99% in the audit's example). Accepted
-(Nemesis R2-AMM-01): no holder loses anything, and the exiting LP has already
+the reset can take most of it (about 99% in the audit's example). Accepted:
+no holder loses anything, and the exiting LP has already
 forfeited its claim. Entrants pay for the bucket as reserve principal held pro
 rata by srLP share, and a bucket released when the operator removes its
 controller, or by a ramp to CPMM, goes to cash on the same terms rather than
 through the swap-fee lanes. That release is one-sided, so it moves the price
 and arbitrage takes a small part of the bucket: about 0.1% of it at 1% of
 reserves, 1.1% at 5% and 4.4% at 20%; on a ramp to CPMM the swap that triggers
-the step takes it. Accepted (Nemesis R2-AMM-02).
+the step takes it. Accepted.
 A bucket the hLP split cannot place cannot fund a move: when ordinary srLP
 is too thin to carry the hLP vaults' pro-rata share of the bucket, the
 re-split fails, and the controller then values the move without the bucket
-(deferred, unfunded) instead of reverting every operation that runs it
-(Nemesis R3-AMM-01). The controller would commit a cache built with the
+(deferred, unfunded) instead of reverting every operation that runs it.
+The controller would commit a cache built with the
 bucket without deploying it only if a deployed candidate lowered depth while
 spendable protected profit covered it; that profit is always zero, so the
-path is unreachable today (Nemesis R3-AMM-03, accepted).
+path is unreachable today (accepted).
 
 ## hLP hedge
 

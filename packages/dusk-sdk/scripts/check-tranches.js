@@ -66,10 +66,9 @@ test("the junior rollover builder archives exactly what the program archives", a
   const tranches = new DuskTranches(program);
   const refused = "Current junior capital exceeds the archive threshold";
   // [backing, receipts, srLP supply, padding, archivable] from
-  // `TrancheCapital::archivable` (Nemesis N120-IF-01): the 0.1% rule at any
+  // `TrancheCapital::archivable`: the 0.1% rule at any
   // backing, the u64 receipt-price rule, a generation that meets neither, and
-  // a seed-padded opening, whose rule counts from its opening price
-  // (N120R2-HLP-01).
+  // a seed-padded opening, whose rule counts from its opening price.
   for (const [backing, receipts, supply, padding, archivable] of [
     [1_000n, 1_000_000_000n, 1_000_000_000_000_000n, 0, true],
     [5_000_000n, 10_000_000_000_000n, 1_000_000_000_000_000n, 0, true],

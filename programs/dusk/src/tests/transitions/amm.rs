@@ -651,7 +651,7 @@ fn concentrated_center_move_reconstructs_unchanged_reserves_in_closed_form() {
     assert!(market.current_concentrated_spot_price_e18().unwrap().unwrap() > 0);
 }
 
-/// NM-003: with spot at the center, a displaced EMA must not move the center,
+/// With spot at the center, a displaced EMA must not move the center,
 /// whatever could fund it. Such a move raises depth per share, so admission
 /// alone would accept it, and it only reprices unchanged inventory.
 #[test]
@@ -695,7 +695,7 @@ fn controller_does_not_move_the_center_away_from_inventory() {
     }
 }
 
-/// NM-003, set-up variant: a move deferred while spot was above the center is
+/// A move deferred while spot was above the center is
 /// dropped once spot returns, so a bucket funded afterwards cannot carry the
 /// center away from the inventory.
 #[test]
@@ -727,7 +727,7 @@ fn deferred_recenter_is_dropped_when_spot_no_longer_supports_it() {
     assert_eq!(market.quote_side.reserves.protected_recenter_reserve, 100_000 * NAD);
 }
 
-/// NM-003: the protected bucket pays for impairment only. A move toward spot
+/// The protected bucket pays for impairment only. A move toward spot
 /// small enough to leave depth per share unchanged at the ordinary inventory
 /// commits there and leaves the bucket locked.
 #[test]
@@ -759,7 +759,7 @@ fn recenter_without_impairment_leaves_the_bucket_locked() {
     market.assert_market_invariants().unwrap();
 }
 
-/// Nemesis AMM-02: one controller decision per slot. The slot's first
+/// One controller decision per slot. The slot's first
 /// operation finds no move while spot sits at the center. A push toward the
 /// lagging EMA later in the same slot must not let a second operation
 /// recenter on the bucket and hand the pusher a deeper curve to trade back
@@ -796,7 +796,7 @@ fn a_same_slot_push_cannot_buy_a_recenter_from_the_bucket() {
     market.assert_market_invariants().unwrap();
 }
 
-/// Nemesis R2-AMM-05: once a slot has decided, a later operation in it no
+/// Once a slot has decided, a later operation in it no
 /// longer clears an older pending target that a same-slot push made
 /// unreachable. Clearing it decided "no move" against the pushed spot and
 /// switched retention off; the next slot drops it instead.
@@ -1271,7 +1271,7 @@ fn bounded_oracle_fee_compounding_and_frozen_cohorts_preserve_cycles() {
     }
 }
 
-/// Nemesis N120R2-AMM-01: an OP round trip dips the native tail only while it
+/// An OP round trip dips the native tail only while it
 /// lasts. The ceiling keeps the funded tail, so the round trip leaves it
 /// unchanged; only a loss checkpoint lowers it to the live tail.
 #[test]
@@ -1447,7 +1447,7 @@ fn released_recenter_bucket_is_principal_like_its_entry_price() {
 fn ema_liquidation_preparation_runs_the_recenter_controller() {
     let mut market = market_with_liquidity(controller_config(NAD / 100));
     market.ensure_amm_initialized(10).unwrap();
-    // The controller follows the EMA only toward executable spot (DUSK-003).
+    // The controller follows the EMA only toward executable spot.
     lift_spot_above_center(&mut market, 10);
     market.amm.price_ema_e18 = 2 * PRICE_SCALE;
     market.amm.protected_floor_per_share_nad = 0;
@@ -1471,7 +1471,7 @@ fn ema_liquidation_preparation_runs_the_recenter_controller() {
     assert_eq!(market.amm.concentrated_curve_cache, ordinary.amm.concentrated_curve_cache);
 }
 
-/// Audit F2: a frozen hLP vault is left out of the per-swap re-hedge, so its
+/// A frozen hLP vault is left out of the per-swap re-hedge, so its
 /// value follows the price. An hLP stop order cannot use that: it executes
 /// through `withdraw_single_sided`, which refuses a frozen vault before and
 /// after a swap in either direction.
@@ -1532,7 +1532,7 @@ fn a_frozen_hlp_vault_cannot_be_exited_by_a_stop_order() {
     }
 }
 
-/// Nemesis R3-AMM-01. Ordinary LPs exit an hLP-dominated pool while a
+/// Ordinary LPs exit an hLP-dominated pool while a
 /// retained recenter bucket waits for a pending move. Re-splitting hLP
 /// ownership with the bucket added needs more ordinary inventory than is
 /// left, so the bucket cannot fund the move: the controller declines it and
@@ -1612,7 +1612,7 @@ fn an_unplaceable_recenter_bucket_never_freezes_the_market() {
     assert!(market.base_hlp_vault.srlp_shares * 1_000 > market.base_side.shares.srlp_supply * 998);
 
     // Within days. Months of unpaid hLP funding on so thin an ordinary
-    // inventory is a separate limit (Nemesis R3-AMM-02).
+    // inventory is a separate limit.
     for later in [1_u64, 1_000, 100_000, 1_000_000] {
         let s = slot + later;
         assert!(!market.clone().advance_one_amm_controller_target(s).unwrap());
@@ -1622,5 +1622,58 @@ fn an_unplaceable_recenter_bucket_never_freezes_the_market() {
         remove(&mut market.clone(), keep / 2, s).unwrap();
         add(&mut market.clone(), 100_000 * NAD, s).unwrap();
         hlp_deposit(&mut market.clone(), MarketAsset::Quote, 10_000 * NAD, s).unwrap();
+    }
+}
+
+/// A relaunched oracle market starts at its own live
+/// tail. The reset clears the old LPs' ceiling, and a pool of only the locked
+/// minimum records none, so dust round trips before the relaunch cannot carry
+/// a lagged ceiling into it. Before the fix the relaunch kept 97.45% (no dust
+/// trades) and 24.1% (400 compounding dust round trips) of native depth.
+#[test]
+fn relaunched_oracle_market_starts_at_its_live_tail() {
+    for pump_dust in [false, true] {
+        let mut market = market_with_liquidity(AmmConfig::default());
+        market.config.swap_fee_bps = 100;
+        market.config.amm.compounding_fee_bps = 10_000;
+        market.prepare_amm_for_swap(1).unwrap();
+        bind_test_oracle(&mut market, 5_000, PRICE_SCALE);
+        // Ordinary fee compounding: the documented, accepted lag.
+        for _ in 0..10 {
+            let out = oracle_test_trade(&mut market, MarketAsset::Base, 300_000 * NAD).unwrap();
+            oracle_test_trade(&mut market, MarketAsset::Quote, out).unwrap();
+        }
+        let tail = market.amm.concentrated_curve_cache.tail_liquidity;
+        assert!(market.oracle.recognized_tail_liquidity < tail, "the old market carries a lag");
+        // Every LP leaves: the reset path.
+        let supply = market.base_side.shares.srlp_supply;
+        market.remove_liquidity(supply - MIN_LIQUIDITY).unwrap();
+        market.finalize_amm_transition_and_observe_risk(3).unwrap();
+        assert!(!market.amm.initialized);
+        assert_eq!(market.oracle.recognized_ordinary_supply, 0);
+        assert_eq!(market.oracle.recognized_tail_liquidity, 0);
+        if pump_dust {
+            // A swap re-initializes the AMM on the dust; compounding swaps
+            // then grow the dust tail without new shares.
+            let dust_quote = market.curve_reserve(MarketAsset::Quote).unwrap();
+            for _ in 0..400 {
+                let out = oracle_test_trade(&mut market, MarketAsset::Quote, dust_quote).unwrap();
+                oracle_test_trade(&mut market, MarketAsset::Base, out).unwrap();
+            }
+            assert_eq!(market.oracle.recognized_ordinary_supply, 0, "dust records no ceiling");
+        }
+        let base_dust = market.curve_reserve(MarketAsset::Base).unwrap();
+        let quote_dust = market.curve_reserve(MarketAsset::Quote).unwrap();
+        market
+            .add_liquidity(base_dust * 1_000_000_000, quote_dust * 1_000_000_000)
+            .unwrap();
+        market.finalize_amm_transition_and_observe_risk(4).unwrap();
+        let cache = market.amm.concentrated_curve_cache;
+        let native = cache.tail_liquidity + cache.concentrated_liquidity;
+        assert_eq!(
+            market.recognized_oracle_depth(native).unwrap(),
+            native,
+            "pump_dust={pump_dust}: the relaunch did not start at its live tail"
+        );
     }
 }

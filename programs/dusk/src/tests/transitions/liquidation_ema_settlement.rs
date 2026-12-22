@@ -105,10 +105,10 @@ fn settlement_output(m: &Market, amount: u64, slot: u64) -> u64 {
         .quote_ema_liquidation(m, &mut None, &mut Default::default()).unwrap().amount_out
 }
 
-/// Nemesis LEND-01, replacing the 2026-10-16 rule that an LP exit leaves the
-/// settlement reference unchanged. Eligibility still ignores the withdrawal,
-/// since health is linear in the symmetric EMA price. The settlement depth
-/// loses the withdrawn depth at once, while the depth EMA still remembers it.
+/// Settlement prices at the lower of the depth EMA and the live depth.
+/// Eligibility ignores an LP withdrawal, since health is linear in the
+/// symmetric EMA price. The settlement depth loses the withdrawn depth at
+/// once, while the depth EMA still remembers it.
 #[test]
 fn lp_withdrawal_keeps_eligibility_and_shrinks_the_settlement_reference_at_once() {
     for amp in [1, 4, 10] {
@@ -136,11 +136,11 @@ fn lp_withdrawal_keeps_eligibility_and_shrinks_the_settlement_reference_at_once(
     }
 }
 
-/// Nemesis LEND-01, the audit's trigger: liquidity added, held four minutes
-/// and withdrawn just before settlement made the pool look 1.94x deeper and
-/// paid the settled position about 12.6% more on a sale of 30% of the pool.
-/// The depth EMA still remembers that liquidity, but settlement prices at the
-/// depth that is really there, as if the liquidity had never come.
+/// Liquidity added, held four minutes and withdrawn just before settlement
+/// would make the pool look 1.94x deeper and pay the settled position about
+/// 12.6% more on a sale of 30% of the pool. The depth EMA still remembers
+/// that liquidity, but settlement prices at the depth that is really there,
+/// as if the liquidity had never come.
 #[test]
 fn liquidity_held_and_withdrawn_before_settlement_does_not_deepen_it() {
     let hold = 4 * 60 * 1_000 / crate::constants::TARGET_MS_PER_SLOT;
@@ -165,7 +165,7 @@ fn liquidity_held_and_withdrawn_before_settlement_does_not_deepen_it() {
     } }
 }
 
-/// Nemesis LEND-01: depth that arrives counts only as the depth EMA follows
+/// Depth that arrives counts only as the depth EMA follows
 /// it, so a deposit in the settlement's own slot leaves the price unchanged.
 #[test]
 fn a_deposit_in_the_settlement_slot_does_not_deepen_it() {

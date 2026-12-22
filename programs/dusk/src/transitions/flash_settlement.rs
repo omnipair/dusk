@@ -170,8 +170,12 @@ impl Market {
     ) -> Result<(LiquidationLossAllocation, u64)> {
         let current = self.liquidation_debt_allocation(&position.as_ref(), asset, allocation.shares)?;
         require!(current == allocation, ErrorCode::InvalidLiquidationSession);
+        // A settle may bind a report its begin did not observe; the start
+        // mark caps the directional EMAs even though a pool loss keeps the
+        // priced point.
+        let start_mark_e18 = self.operation_start_mark_e18()?;
         let before_curve = self.curve_reserves_nad()?;
-        let inventory_before = self.ordinary_inventory_point_nad()?;
+        let pricing_point = self.pricing_point_before_loss()?;
         let collateral_before = position.as_ref().collateral(asset);
         require!(
             collateral_debit > 0 && collateral_debit <= collateral_before,
@@ -242,10 +246,11 @@ impl Market {
                     .saturating_add(gaps_after[index].saturating_sub(gaps_before[index]))
                     .min(gaps_after[index]);
             }
-            self.finalize_amm_socialized_loss_and_observe_risk(slot, inventory_before)?;
+            self.finalize_amm_socialized_loss_and_observe_risk(slot, pricing_point)?;
         } else {
             self.finalize_debt_repayment(slot, before_curve)?;
         }
+        self.cap_risk_at_operation_start(start_mark_e18)?;
         self.reconcile_liquidation_position(position, asset, allocation.remaining_debt)?;
         Ok((loss, protocol_paid))
     }
@@ -307,7 +312,7 @@ impl Market {
                 // Repaid public principal frees the daily borrow capacity
                 // exactly as an ordinary repayment does; every liquidation
                 // route reduces position debt here. Written-off principal
-                // never returned, so it frees none (Nemesis N120-LEND-01).
+                // never returned, so it frees none.
                 self.side_mut(asset)
                     .daily_borrow_bucket
                     .record_repayment(principal_repaid);

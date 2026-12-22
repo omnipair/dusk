@@ -2359,7 +2359,7 @@ function anchorMarketConfig(config: MarketLaunchConfig): DuskDefinedInput<"marke
     throw new Error("concentrated markets require an enabled center controller");
   }
   // The hollow junior rollover's spot/EMA band: zero would refuse every
-  // rollover on a market that trades (Nemesis N120R2-IF-01).
+  // rollover on a market that trades.
   if (!Number.isInteger(config.settlementDivergenceBps)
       || config.settlementDivergenceBps < 1 || config.settlementDivergenceBps > 10_000) {
     throw new Error("settlementDivergenceBps must be 1 to 10,000");

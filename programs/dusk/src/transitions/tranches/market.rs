@@ -63,10 +63,9 @@ impl Market {
                 // Both vaults use the same report. A wiped curve uses its last risk marks.
                 // Without a usable report (an outage, a wide confidence
                 // band) judge at the committed marks, as the recorded
-                // restriction does, so an outage cannot lapse an exit window
-                // (Nemesis R3-REV-02). A failed bind writes nothing. A missing
-                // or unauthenticated account is the caller's to correct, so it
-                // still reverts.
+                // restriction does, so an outage cannot lapse an exit window. A
+                // failed bind writes nothing. A missing or unauthenticated
+                // account is the caller's to correct, so it still reverts.
                 if let Some(accounts) = oracle_accounts.take() {
                     if !self.curve_wiped() {
                         if let Err(error) = self.bind_current_oracle(accounts) {
@@ -118,7 +117,7 @@ impl Market {
     /// redeemed only when a queued junior exit could convert too (no pending
     /// hLP loss), and only while spot is within `settlement_divergence_bps` of
     /// the symmetric EMA: the payout takes the pool's current reserve mix, and
-    /// anyone may call this (Nemesis N5-REV-01).
+    /// anyone may call this.
     pub fn settle_junior_archive_residual(&mut self, observation: Option<(u64, &[AccountInfo])>) -> Result<u64> {
         require!(
             self.tranches.archivable(self.base_side.shares.srlp_supply)?,
@@ -216,8 +215,8 @@ impl Market {
         // symmetric risk EMA, which also prices eligibility and the emergency
         // junior cap, then the center EMA, then the launch price. The center
         // EMA follows the operator's controller half-life (up to 12 hours),
-        // so valuing a loss at it during a sharp move let senior carry part of
-        // a loss junior could cover (Nemesis R3-REV-01).
+        // so valuing a loss at it during a sharp move would let senior carry
+        // part of a loss junior could cover.
         let mark = if self.risk.base_price_ema_e18 > 0 {
             self.risk.base_price_ema_e18
         } else if self.amm.price_ema_e18 > 0 {

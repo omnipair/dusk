@@ -80,7 +80,7 @@ export class DuskTranches {
     // The program's `TrancheCapital::archivable`: a hollow generation, backing
     // per receipt at most 0.1% of its opening value, or a receipt price,
     // measured against the opening, at which the whole pool would pass the
-    // u64 receipt supply (N5-REV-01, N120R2-HLP-01).
+    // u64 receipt supply.
     const hollow = () => backing * 1_000_000n <= receipts * openingBacking
       || receipts * BigInt(state.baseSide.shares.srlpSupply.toString()) * openingBacking
         > 0xffff_ffff_ffff_ffffn * backing * 1_000n;

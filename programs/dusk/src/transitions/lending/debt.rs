@@ -165,7 +165,7 @@ impl Debt {
 
     /// Add principal borrowed within the slot to the slot's starting
     /// principal, so the leverage reference takes only repayments off cash
-    /// and an in-slot borrow cannot cancel one (Nemesis R3-LEV-02).
+    /// and an in-slot borrow cannot cancel one.
     pub(crate) fn note_slot_borrow(&mut self, asset: MarketAsset, amount: u64) {
         let slot_principal = match asset {
             MarketAsset::Base => &mut self.slot_base_principal,

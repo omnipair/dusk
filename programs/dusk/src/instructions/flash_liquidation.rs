@@ -254,7 +254,7 @@ impl FlashLiquidationAccounts<'_> {
         // Any debt-token account the owner holds may receive the owner's
         // surplus. Requiring the canonical one let an owner block its own
         // liquidation by reassigning it (legacy SPL Token allows that) or by
-        // requiring memos on it (Nemesis N5-LEV-01, N5-LEV-02).
+        // requiring memos on it.
         let (partner, share) = self.referral(asset)?;
         crate::instructions::referral::accounting::validate_referral_binding(
             None,

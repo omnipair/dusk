@@ -67,6 +67,10 @@ mod position_actions {
     include!("leverage_position_actions.rs");
 }
 
+mod losses_keep_price {
+    include!("losses_keep_price.rs");
+}
+
 use crate::transitions::amm::SwapRequest;
 use crate::transitions::liquidity::prepare_concentrated_hlp_transition_at_current_state;
 use crate::transitions::HlpYieldEligibility;
@@ -205,7 +209,7 @@ fn leverage_entry_price_is_side_aware_and_conservatively_rounded() {
     // An 18-decimal base and a 6-decimal quote: 1,000 quote tokens for 0.3
     // base tokens is 3,333.33... quote per base. Scaling PRICE_SCALE by the
     // 12-decimal gap took the bit-by-bit quotient here; normalized amounts
-    // give the same rational in one division (Nemesis P154-LEND-03).
+    // give the same rational in one division.
     market.base_side.asset_decimals = 18;
     market.quote_side.asset_decimals = 6;
     let (quote, base) = (1_000_000_000, 300_000_000_000_000_000);
@@ -221,15 +225,15 @@ fn seeded_position(
     debt_amount: u64,
     collateral_amount: u64,
 ) -> LeveragePosition {
+    let debt_before = market.debt.isolated_debt(debt_asset).unwrap();
     let debt_shares = market.debt.add_isolated_debt(debt_asset, debt_amount).unwrap();
-    match debt_asset {
-        MarketAsset::Base => {
-            market.base_side.reserves.cash_reserve -= debt_amount;
-        }
-        MarketAsset::Quote => {
-            market.quote_side.reserves.cash_reserve -= debt_amount;
-        }
-    }
+    let debt_added = market.debt.isolated_debt(debt_asset).unwrap() - debt_before;
+    // The live reserve counts the indexed debt, not the cash lent: book the
+    // share rounding as the Borrow kernel does, or a fixture seeded at an
+    // accrued index starts off the virtual-reserve invariant.
+    let side = market.side_mut(debt_asset);
+    side.reserves.cash_reserve -= debt_amount;
+    side.reserves.live_reserve = side.reserves.live_reserve + debt_added - u128::from(debt_amount);
     let mut position = empty_position();
     position.initialize(
         Pubkey::new_unique(),
@@ -284,6 +288,7 @@ fn prepared_leverage_swap(
             .unwrap();
     Box::new(crate::transitions::amm::PreparedSwap {
         inventory_settlement: None,
+        funds_depth_refill: true,
         concentrated_transition: Some(Box::new(concentrated_transition)),
         post_fee_curve_cache,
         quoted_slot: swap.quoted_slot,
@@ -1703,7 +1708,7 @@ fn fixed_transfer_fee_is_charged_again_for_leverage_health() {
     );
 }
 
-/// DUSK-115: a partial close pays its residual out, so the handler values what
+/// A partial close pays its residual out, so the handler values what
 /// stays open with the announced fee as well. The same close that passes under
 /// the effective fee alone is refused once a 90% fee is announced; a full
 /// close stays available.
@@ -2160,7 +2165,7 @@ fn concentrated_increase_leverage_checkpoints_active_hlp_exposure() {
     assert_final_leverage_risk_observation(&market, 1, revision_before);
 }
 
-/// Opening basis must describe the collateral still held (DUSK-008): every
+/// Opening basis must describe the collateral still held: every
 /// debit releases its share once, and an increase adds its commitment.
 #[test]
 fn resizing_keeps_margin_and_notional_on_the_collateral_held() {
@@ -2188,8 +2193,8 @@ fn resizing_keeps_margin_and_notional_on_the_collateral_held() {
         ProtocolAuctionSplit::default(), 1, 0, LeverageCollateralFee::default()).unwrap();
     assert_eq!((position.margin_amount, position.open_notional), (90_000, 270_000 + 100 * scale));
 
-    // A partial liquidation debits collateral through the same writer: the
-    // audit's 1,000 -> 100 collateral example keeps 10% of the basis.
+    // A partial liquidation debits collateral through the same writer: a
+    // 1,000 -> 100 collateral debit keeps 10% of the basis.
     let mut small = seeded_position(&mut market, MarketAsset::Base, 10, 1_000);
     small.margin_amount = 100_000;
     small.open_notional = 200_000;
@@ -2451,7 +2456,7 @@ fn leverage_operation_advances_the_controller_before_freezing_its_quote() {
     market.amm.price_ema_e18 = 2 * PRICE_SCALE;
     market.amm.protected_floor_per_share_nad = 0;
 
-    // The buy's slot already made its one controller decision (AMM-02), so
+    // The buy's slot already made its one controller decision, so
     // the next operation, one slot later, moves the center.
     market.prepare_amm_for_swap(3).unwrap();
     assert!(market.advance_one_amm_controller_target(3).unwrap());
@@ -2932,7 +2937,7 @@ fn reborrowing_a_repaid_position_drops_its_old_referral() {
 }
 
 /// A $1M-per-side pool at price 1 that is the collateral's only market:
-/// 30 bps fee, one-minute EMAs, plain constant product (Nemesis P152-01).
+/// 30 bps fee, one-minute EMAs, plain constant product.
 fn sole_market_pool() -> Market {
     let side = 1_000_000 * 1_000_000;
     let mut market = test_market(side, side);
@@ -3001,9 +3006,9 @@ fn sole_market_time(slot: u64) -> i64 {
 
 #[test]
 fn an_opening_must_be_repayable_by_selling_its_collateral_at_the_ema_price() {
-    // The audit's worst case: 1.44x on a notional of 150% of a side passed the
+    // A worst case: 1.44x on a notional of 150% of a side passed the
     // flat-EMA and live-curve checks, but selling its collateral at the EMA
-    // price, with impact, repaid about 81% of its debt (Nemesis P152-01).
+    // price, with impact, repaid about 81% of its debt.
     let mut market = sole_market_pool();
     assert_eq!(
         open_sole_market_long(&mut market, 1_038_350, 14_446, 2).map(drop).unwrap_err(),
@@ -3028,11 +3033,11 @@ fn an_opening_must_be_repayable_by_selling_its_collateral_at_the_ema_price() {
 
 #[test]
 fn split_positions_sell_after_the_sides_other_leverage_collateral() {
-    // Two halves of the audit's worst position, each opened at the most
+    // Two halves of the 1.44x worst case, each opened at the most
     // leverage the program admits. Each half's collateral sells at the EMA
     // price after the side's other leverage collateral, so the pair stays
     // repayable as one position would. Judged one by one, the halves carried
-    // the whole position's shortfall (Nemesis P152-03).
+    // the whole position's shortfall.
     let mut market = sole_market_pool();
     let (mut debt, mut collateral) = (0, 0);
     for _ in 0..2 {
@@ -3064,7 +3069,7 @@ fn split_positions_sell_after_the_sides_other_leverage_collateral() {
 fn dust_other_collateral_that_sells_for_nothing_does_not_block_entries() {
     // One atom of the side's other leverage collateral sells for zero atoms on
     // the EMA reference curve. It is worth nothing, so an honest opening goes
-    // ahead instead of failing on that sale (Nemesis P153 NM-005).
+    // ahead instead of failing on that sale.
     let mut market = sole_market_pool();
     market.debt.leverage_base_collateral += 1;
     let dust_sale = SwapRequest {
@@ -3083,8 +3088,7 @@ fn dust_other_collateral_that_sells_for_nothing_does_not_block_entries() {
 #[test]
 fn a_debt_free_position_adds_wallet_funds_without_an_ema_sale() {
     // A repaid position's collateral is not in the side's exposure, and it has
-    // nothing to repay, so a wallet-only add at 1x skips the EMA-curve sale
-    // (Nemesis P153 NM-001).
+    // nothing to repay, so a wallet-only add at 1x skips the EMA-curve sale.
     let mut market = sole_market_pool();
     let mut position = open_sole_market_long(&mut market, 10_000, 20_000, 2).unwrap();
     let owed = position.debt_amount(&market.debt).unwrap();
@@ -3114,7 +3118,7 @@ fn depth_the_admission_ema_has_not_admitted_cannot_underwrite_entry() {
     // one-minute EMA) but not yet in the admission depth (at least six hours).
     // Opening on it, then selling a bag back and withdrawing the liquidity,
     // left a shortfall of 137,542 when the sale was priced at the settlement
-    // depth (Nemesis P153 NM-002).
+    // depth.
     let mut market = sole_market_pool();
     let deposited = 2;
     market.accrue_interest_to_slot(deposited).unwrap();

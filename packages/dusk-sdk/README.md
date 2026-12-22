@@ -157,6 +157,12 @@ repaid, subject to available surplus, and all of it is protocol revenue
 `initFutarchyAuthority` now accepts nullable `swapBps` and `interestBps`. Pass
 `null` for the program default, or a number for an explicit override, including
 zero. The FutarchyAuthority signer can subsequently change swap share or interest markup and the auction split.
+The swap share stays below half: at most 4,999 bps (`MAX_PROTOCOL_SWAP_SHARE_BPS`
+in the program). Initialization and `updateProtocolRevenue` refuse 5,000 or more
+with `InvalidSwapFeeBps`. The depth refill needs it: a swap's step gives away at
+most half its base fee and never more than the LPs' share, so with the protocol
+under half the LPs keep more of every fee than its step can cost them. The
+interest markup has no such cap.
 The bootstrap script uses the program defaults when `DUSK_PROTOCOL_SWAP_BPS` and
 `DUSK_PROTOCOL_INTEREST_BPS` are unset. Regenerate clients for this instruction change.
 Changing the Rust default affects new authorities and liquidation allocations;
@@ -256,7 +262,7 @@ account list through `settleRemainingAccounts`.
 (default `true`).
 
 Emergency internal settlement uses **symmetric EMA price and the depth EMA capped
-at the live depth** (since 3.1.2, Nemesis LEND-01), with the market's
+at the live depth** (since 3.1.2), with the market's
 concentration. Depth that leaves lowers the settlement at once; depth that
 arrives counts only as the EMA follows it. Both preview and settlement report
 `referencePriceE18` (debt per collateral at `PRICE_SCALE`) and `referenceDepthNad` (normalized
@@ -275,7 +281,7 @@ depth only caps the depth EMA.
 Use a fresh preview and simulate the complete transaction. The returned reference
 is not a lock; the builder's minimum-output/reward arguments still apply.
 
-Since 3.1.4 (Nemesis R2-LEV-01) emergency settlement is the write-off path for
+Since 3.1.4 emergency settlement is the write-off path for
 bad debt: it opens only when the position is insolvent at the EMA price
 (collateral value at most the debt) and settles the whole position; a partial
 (`full: false`) is rejected with `InvalidArgument`, a solvent position with
@@ -328,9 +334,9 @@ authorize a full ordinary flash fill, or the reverse.
 `previewBorrowPosition` reports `maxRepayAmount` per debt side: the repayment
 of the flash liquidation the position allows now. It is the full close's
 repayment when a full close is allowed, otherwise the close-factor partial's,
-and zero when the position cannot be liquidated. Since 3.1.1 (program fix for
-Nemesis CF-05); before, it reported the legacy lending rule, which the program
-no longer executes.
+and zero when the position cannot be liquidated. Since 3.1.1 (a program fix);
+before, it reported the legacy lending rule, which the program no longer
+executes.
 
 Builders return unsigned instructions and owner-owned payout accounts. Prefix
 instructions belong in the builder request: inserting instructions afterwards

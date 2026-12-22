@@ -49,7 +49,7 @@ fn per_slot_ema(start: u128, observed: u128, alpha: u64, slots: u64) -> ((u128, 
 
 #[test]
 fn price_ema_keeps_its_half_life_at_one_unit_per_step_and_below() {
-    // Nemesis P154-AMM-02: refreshed every slot at the longest half-life, a
+    // Refreshed every slot at the longest half-life, a
     // 1e-12 price (1e6 units) held 2% away moves about 0.13 units a slot.
     // A forced one-unit step moved it 16 times faster than configured; the
     // remainder keeps it on the exact EMA, about 11.3 bps in an hour.
@@ -68,7 +68,7 @@ fn price_ema_keeps_its_half_life_at_one_unit_per_step_and_below() {
 
 #[test]
 fn price_ema_reaches_a_steady_observation() {
-    // DUSK-001: however small its steps, an EMA refreshed every slot reaches
+    // However small its steps, an EMA refreshed every slot reaches
     // an observation it starts a few units from, at either end of the u128
     // range, and then stays there; the value field is the nearest unit.
     use crate::constants::{MAX_HALF_LIFE_MS, TARGET_MS_PER_SLOT};

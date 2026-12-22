@@ -23,9 +23,9 @@ and liquidation health. No initial-margin check becomes a liquidation trigger.
 
 Increasing risk rechecks the resulting whole position. The reference can tighten
 to current conservative depth on that action; it cannot improve merely because
-temporary depth was added (re-audit H-1) or because cash was raised earlier in
+temporary depth was added or because cash was raised earlier in
 the same slot: principal repaid within the slot comes off the cash, and in-slot
-borrowing cannot cancel it (Nemesis R3-LEV-02). Repaid cash counts from the next slot, so holding
+borrowing cannot cancel it. Repaid cash counts from the next slot, so holding
 a repayment across the slot boundary is the only way to raise the reference
 with it; cash leaving within a slot lowers it at once. Previously retained equity cannot be refunded by a
 falling market potential. Pure debt repayments do not reprice terms or require
@@ -48,7 +48,7 @@ Conservative side depth is the smaller of collateral cash and debt cash
 converted at the symmetric reference. Each side's cash first loses the curve
 reserves the admission depth has not admitted yet: the reserves times
 `(current depth − pessimistic depth) / current depth`. An LP addition therefore
-adds nothing until the admission depth admits it (re-audit H-1). Scaling cash
+adds nothing until the admission depth admits it. Scaling cash
 by the depth ratio instead would count the addition in full against existing
 debt, because cash excludes outstanding loans. Curve amplification and
 receivables cannot count as physical cash. Zero usable depth rejects new risk.
@@ -83,7 +83,7 @@ reference equity, including directional EMA protection and the existing
 scheduled token fee admission policy. Exit equity at the admitted depth sells the
 collateral on the live curve scaled down by `pessimistic depth / current depth`,
 so liquidity added within the admission depth's recovery window cannot vouch
-for a position it can leave before the position closes (re-audit H-1). The
+for a position it can leave before the position closes. The
 scaled sale is the live quote of `x / k` scaled back by `k`, which is exact for
 a curve whose liquidity terms are all scaled by `k`. Decreases and partial
 closes check the position they leave the same way. Receipts and events report

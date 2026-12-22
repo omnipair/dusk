@@ -89,7 +89,7 @@ impl<'info> SettleHlpOrderYield<'info> {
             LeverageDelegateError::OwnerSignatureRequired
         );
         // The skip-harvest rule reads each side's cash by mint, so the mints
-        // must be in market order, as `create` requires (Nemesis N120-IF-03).
+        // must be in market order, as `create` requires.
         require_keys_eq!(
             ctx.accounts.base_mint.key(),
             ctx.accounts.market.base_side.asset_mint,

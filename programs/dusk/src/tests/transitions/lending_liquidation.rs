@@ -312,6 +312,102 @@ fn euler_style_incentive_grows_with_health_shortfall() {
     assert_eq!(liquidation_max_incentive_bps(9_000, 11_000), 500);
 }
 
+/// Liquidates `repay_bps` of a cash-backed position's debt at a reference
+/// price and checks the burn charges exactly the aggregate debt delta, which
+/// stays in reserve cash without moving the live reserve.
+fn check_rounded_debt_burn_liquidation(
+    liquidate_base: bool,
+    debt_cash: u64,
+    collateral_cash: u64,
+    borrow_bps: u64,
+    interest_bps: u128,
+    repay_bps: u128,
+) -> std::result::Result<(), TestCaseError> {
+    let debt_asset = if liquidate_base {
+        MarketAsset::Base
+    } else {
+        MarketAsset::Quote
+    };
+    let borrow_amount = debt_cash
+        .checked_mul(borrow_bps)
+        .unwrap()
+        .checked_div(BPS_DENOMINATOR as u64)
+        .unwrap()
+        .max(1);
+    let (mut market, mut borrow_position) = market_with_cash_backed_debt(
+        debt_asset,
+        debt_cash,
+        collateral_cash,
+        borrow_amount,
+        interest_bps,
+    );
+    let debt_before = position_debt_after(&market, &borrow_position, debt_asset);
+    let bps_cap = debt_before
+        .checked_mul(repay_bps)
+        .unwrap()
+        .checked_div(BPS_DENOMINATOR as u128)
+        .unwrap()
+        .max(1)
+        .min(debt_before);
+    let bps_cap = u64::try_from(bps_cap).unwrap();
+    // A repayment burns whole shares and charges their aggregate debt delta.
+    // Above a 1.0 index one share can take two atoms off that aggregate, so a
+    // cap that rounds to one atom fits no share: the quote refuses it rather
+    // than charge more than the cap. The smallest repayment is one share.
+    let (aggregate_shares, borrow_index_nad) = match debt_asset {
+        MarketAsset::Base => (market.debt.fixed_base_shares, market.debt.base_borrow_index_nad),
+        MarketAsset::Quote => (market.debt.fixed_quote_shares, market.debt.quote_borrow_index_nad),
+    };
+    let one_share_cost = Debt::aggregate_debt_reduction_for_shares(aggregate_shares, 1, borrow_index_nad).unwrap();
+    if bps_cap < one_share_cost {
+        prop_assert_eq!(
+            market
+                .fixed_repayment_for_max(&borrow_position, debt_asset, bps_cap)
+                .unwrap_err(),
+            error!(ErrorCode::DebtShareDivisionOverflow)
+        );
+    }
+    let max_repay_credit = bps_cap.max(one_share_cost);
+    let repay_credit = market
+        .fixed_repayment_for_max(&borrow_position, debt_asset, max_repay_credit)
+        .unwrap()
+        .cash_repaid;
+    let aggregate_debt_before = match debt_asset {
+        MarketAsset::Base => market.debt.fixed_base_debt().unwrap(),
+        MarketAsset::Quote => market.debt.fixed_quote_debt().unwrap(),
+    };
+    let (live_before, cash_before) = reserve_pair(&market, debt_asset);
+    let pricing = LiquidationPricing::ReferencePrice {
+        debt_per_collateral_price_e18: PRICE_SCALE,
+    };
+
+    let receipt = Liquidation::new_with_pricing(debt_asset, repay_credit, 0, liquidation_terms_for_debt(debt_before), pricing)
+    .apply(&mut market, &mut borrow_position)
+    .unwrap();
+
+    let debt_after = position_debt_after(&market, &borrow_position, debt_asset);
+    let debt_reduction = debt_before.checked_sub(debt_after).unwrap();
+    let debt_reduction = u64::try_from(debt_reduction).unwrap();
+    let aggregate_debt_after = match debt_asset {
+        MarketAsset::Base => market.debt.fixed_base_debt().unwrap(),
+        MarketAsset::Quote => market.debt.fixed_quote_debt().unwrap(),
+    };
+    let aggregate_debt_reduction = u64::try_from(aggregate_debt_before - aggregate_debt_after).unwrap();
+    let (live_after, cash_after) = reserve_pair(&market, debt_asset);
+
+    // Paid interest stays in reserve cash; with no protocol markup the
+    // live reserve is unchanged.
+    prop_assert!(receipt.interest_paid <= repay_credit);
+    prop_assert_eq!(receipt.socialized_loss, 0);
+    prop_assert_eq!(live_after, live_before);
+    prop_assert_eq!(cash_after, cash_before + repay_credit);
+    prop_assert!(repay_credit <= max_repay_credit);
+    prop_assert!(debt_reduction.abs_diff(repay_credit) <= 1);
+    prop_assert_eq!(aggregate_debt_reduction, repay_credit);
+    market.assert_market_invariants().unwrap();
+    Ok(())
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
 
@@ -324,71 +420,38 @@ proptest! {
         interest_bps in 1u128..=2_000,
         repay_bps in 1u128..=5_000,
     ) {
-        let debt_asset = if liquidate_base {
-            MarketAsset::Base
-        } else {
-            MarketAsset::Quote
-        };
-        let borrow_amount = debt_cash
-            .checked_mul(borrow_bps)
-            .unwrap()
-            .checked_div(BPS_DENOMINATOR as u64)
-            .unwrap()
-            .max(1);
-        let (mut market, mut borrow_position) = market_with_cash_backed_debt(
-            debt_asset,
+        check_rounded_debt_burn_liquidation(
+            liquidate_base,
             debt_cash,
             collateral_cash,
-            borrow_amount,
+            borrow_bps,
             interest_bps,
-        );
-        let debt_before = position_debt_after(&market, &borrow_position, debt_asset);
-        let repay_credit = debt_before
-            .checked_mul(repay_bps)
-            .unwrap()
-            .checked_div(BPS_DENOMINATOR as u128)
-            .unwrap()
-            .max(1)
-            .min(debt_before);
-        let max_repay_credit = u64::try_from(repay_credit).unwrap();
-        let repay_credit = market
-            .fixed_repayment_for_max(&borrow_position, debt_asset, max_repay_credit)
-            .unwrap()
-            .cash_repaid;
-        let aggregate_debt_before = match debt_asset {
-            MarketAsset::Base => market.debt.fixed_base_debt().unwrap(),
-            MarketAsset::Quote => market.debt.fixed_quote_debt().unwrap(),
-        };
-        let (live_before, cash_before) = reserve_pair(&market, debt_asset);
-        let pricing = LiquidationPricing::ReferencePrice {
-            debt_per_collateral_price_e18: PRICE_SCALE,
-        };
-
-        let receipt = Liquidation::new_with_pricing(debt_asset, repay_credit, 0, liquidation_terms_for_debt(debt_before), pricing)
-        .apply(&mut market, &mut borrow_position)
-        .unwrap();
-
-        let debt_after = position_debt_after(&market, &borrow_position, debt_asset);
-        let debt_reduction = debt_before.checked_sub(debt_after).unwrap();
-        let debt_reduction = u64::try_from(debt_reduction).unwrap();
-        let aggregate_debt_after = match debt_asset {
-            MarketAsset::Base => market.debt.fixed_base_debt().unwrap(),
-            MarketAsset::Quote => market.debt.fixed_quote_debt().unwrap(),
-        };
-        let aggregate_debt_reduction = u64::try_from(aggregate_debt_before - aggregate_debt_after).unwrap();
-        let (live_after, cash_after) = reserve_pair(&market, debt_asset);
-
-        // Paid interest stays in reserve cash; with no protocol markup the
-        // live reserve is unchanged.
-        prop_assert!(receipt.interest_paid <= repay_credit);
-        prop_assert_eq!(receipt.socialized_loss, 0);
-        prop_assert_eq!(live_after, live_before);
-        prop_assert_eq!(cash_after, cash_before + repay_credit);
-        prop_assert!(repay_credit <= max_repay_credit);
-        prop_assert!(debt_reduction.abs_diff(repay_credit) <= 1);
-        prop_assert_eq!(aggregate_debt_reduction, repay_credit);
-        market.assert_market_invariants().unwrap();
+            repay_bps,
+        )?;
     }
+}
+
+/// Proptest shrank CI seed `cc df3198ab…` (an unshrunk base-debt case) to this
+/// input: 1 bps of a 7,173-atom quote debt at a 1.1229 index rounds to a
+/// 1-atom cap, while one share takes 2 atoms off the aggregate debt. The cap
+/// is refused; one share at 2 atoms liquidates.
+#[test]
+fn a_cap_below_one_shares_aggregate_cost_is_refused_and_one_share_liquidates() {
+    let (market, borrow_position) =
+        market_with_cash_backed_debt(MarketAsset::Quote, 1_182_963, 1_000_000, 6_388, 1_229);
+    assert_eq!(position_debt_after(&market, &borrow_position, MarketAsset::Quote), 7_173);
+    assert_eq!(
+        market
+            .fixed_repayment_for_max(&borrow_position, MarketAsset::Quote, 1)
+            .unwrap_err(),
+        error!(ErrorCode::DebtShareDivisionOverflow)
+    );
+    let one_share = market
+        .fixed_repayment_for_max(&borrow_position, MarketAsset::Quote, 2)
+        .unwrap();
+    assert_eq!((one_share.shares_to_burn, one_share.cash_repaid), (1, 2));
+
+    check_rounded_debt_burn_liquidation(false, 1_182_963, 1_000_000, 54, 1_229, 1).unwrap();
 }
 
 #[test]

@@ -234,7 +234,7 @@ fn freezable_asset_mints_are_supported_under_both_token_programs() {
     }
 }
 
-/// NM-205 / GDL-02: wallets read a receipt's own Token-2022 metadata first.
+/// Wallets read a receipt's own Token-2022 metadata first.
 /// Its pointer and update authorities must be unset or the market, and the
 /// pointer may name only the mint itself. The official mint carries only the
 /// transfer hook.
@@ -479,7 +479,7 @@ fn readme_asset_extension_table_matches_the_enforced_policy() {
 }
 
 /// Yield operations refuse a token-program Multisig owner instead of
-/// accepting its address's own signature as M-of-N authority (DUSK-015).
+/// accepting its address's own signature as M-of-N authority.
 #[test]
 fn yield_owners_must_be_single_key() {
     let key = Pubkey::new_unique();

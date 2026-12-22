@@ -127,6 +127,7 @@ impl SwapRequest {
             fee_eligible_srlp_supply: eligibility.srlp_supply,
             interest_eligibility: eligibility,
             cash_policy: SwapCashPolicy::LiquidationQuote,
+            funds_depth_refill: false,
             post_fee_curve_cache: None,
             // Real funding cash floors only; apply reconstructs after settlement.
             concentrated_transition: Some(Box::new(prepare_concentrated_hlp_transition_at_current_state(market)?)),

@@ -328,6 +328,42 @@ fn funding_payment_on_partial_and_full_hlp_exit_keeps_pricing_principal() {
     }
 }
 
+/// An exit that pays funding keeps the priced point, which can scale it down
+/// after the curve was last fitted (0.004% here after 30 days; 0.53% for half
+/// of a 10% vault after 180 days at 20%). Risk observes the refit curve: right
+/// after the exit the observed depth equals a fresh fit of the final state,
+/// not the depth before the payment.
+#[test]
+fn a_funded_hlp_exit_observes_the_refit_depth() {
+    let mut stale_rows = 0;
+    for above in [false, true] {
+        for target in [MarketAsset::Base, MarketAsset::Quote] {
+            let mut market = funding_tail_market(3, above);
+            let slot = 2 + 30 * crate::constants::MS_PER_DAY / crate::constants::TARGET_MS_PER_SLOT;
+            market.update_at_slot(slot).unwrap();
+            let depth_before = market.risk.observed_curve_depth_nad;
+            let supply = if target == MarketAsset::Base {
+                market.base_hlp_vault.hlp_supply
+            } else {
+                market.quote_hlp_vault.hlp_supply
+            };
+            let receipt = market.withdraw_single_sided(target, supply / 2).unwrap();
+            assert!(receipt.interest_paid > 0);
+            let mut fresh = market.clone();
+            fresh.checkpoint_amm_neutral_inventory_raw(slot, None).unwrap();
+            fresh.refresh_risk_at_slot(slot).unwrap();
+            let row = format!("above={above} {target:?}");
+            assert_eq!(market.risk.observed_curve_depth_nad, fresh.risk.observed_curve_depth_nad, "{row}");
+            if fresh.risk.observed_curve_depth_nad != depth_before {
+                stale_rows += 1;
+            }
+        }
+    }
+    // The payment moves the fitted depth in these rows, so a stale fit
+    // would differ from the fresh one.
+    assert!(stale_rows >= 2, "too few rows where the payment moves the depth: {stale_rows}");
+}
+
 #[test]
 fn paid_funding_separation_survives_lp_round_trips_and_both_vault_closures() {
     use crate::transitions::liquidity::prepare_concentrated_hlp_transition_from_end;
@@ -949,8 +985,8 @@ fn zero_loss_checkpoint_never_moves_spot_through_the_funding_remainder() {
         let priced = market.ordinary_curve_point_nad().unwrap();
         largest = largest.max((inventory.base_reserve - priced.base_reserve) as f64 / inventory.base_reserve as f64);
         let before = market.current_concentrated_spot_price_e18().unwrap().unwrap();
-        let inventory = market.ordinary_inventory_point_nad().unwrap();
-        market.finalize_amm_socialized_loss_and_observe_risk(slot, inventory).unwrap();
+        let point = market.pricing_point_before_loss().unwrap();
+        market.finalize_amm_socialized_loss_and_observe_risk(slot, point).unwrap();
         let after = market.current_concentrated_spot_price_e18().unwrap().unwrap();
         assert!(after.abs_diff(before) <= before / 1_000_000_000 + 2 * u128::from(NAD), "push={push}: {before} -> {after}");
     }
@@ -959,11 +995,12 @@ fn zero_loss_checkpoint_never_moves_spot_through_the_funding_remainder() {
 }
 
 
-/// A loss on the axis that carries the unpriced funding remainder shrinks the
-/// remainder with the inventory, so spot moves about as it would with no
-/// remainder instead of by the loss's share of the priced coordinate.
+/// A loss on the axis that carries the unpriced remainder never moves spot.
+/// The remainder takes the loss first; the priced point shrinks along its
+/// price ray only once the inventory no longer covers it (losses never move
+/// the price, Omnipair v1).
 #[test]
-fn loss_shrinks_the_unpriced_funding_remainder_pro_rata() {
+fn a_loss_on_the_remainder_axis_keeps_the_price() {
     let slots_per_day = crate::constants::MS_PER_DAY / crate::constants::TARGET_MS_PER_SLOT;
     let mut market = funding_market_with_shape(1, true, curve_parameters(Shape::TailFloor));
     let mut slot = 2;
@@ -976,21 +1013,31 @@ fn loss_shrinks_the_unpriced_funding_remainder_pro_rata() {
     let priced = market.ordinary_curve_point_nad().unwrap();
     assert!((inventory.base_reserve - priced.base_reserve) * 2 > inventory.base_reserve);
     let base_atom_nad = market.normalize_amount(1, market.base_side.asset_decimals).unwrap();
-    for pct_of_priced in [10_u128, 50, 90, 99] {
-        let loss = u64::try_from(priced.base_reserve * pct_of_priced / 100 / base_atom_nad).unwrap();
+    let remainder = inventory.base_reserve - priced.base_reserve;
+    let spot = market.current_concentrated_spot_price_e18().unwrap().unwrap();
+    for loss_nad in [
+        priced.base_reserve / 10,
+        priced.base_reserve * 99 / 100,
+        remainder + priced.base_reserve / 10,
+        remainder + priced.base_reserve / 2,
+    ] {
+        let loss = u64::try_from(loss_nad / base_atom_nad).unwrap();
         let mut with_loss = market.clone();
-        let before = with_loss.ordinary_inventory_point_nad().unwrap();
+        let point = with_loss.pricing_point_before_loss().unwrap();
         with_loss.base_side.debit_reserve(loss, true).unwrap();
-        let after = with_loss.ordinary_inventory_point_nad().unwrap();
-        with_loss.finalize_amm_socialized_loss_and_observe_risk(slot, before).unwrap();
-        // The remainder's share of base inventory is unchanged by the loss.
-        let remainder = |m: &Market| {
-            let priced = m.ordinary_curve_point_nad().unwrap();
-            let inventory = m.ordinary_inventory_point_nad().unwrap();
-            (inventory.base_reserve - priced.base_reserve) as f64 / inventory.base_reserve as f64
-        };
-        assert!((remainder(&with_loss) - remainder(&market)).abs() < 1e-6, "{pct_of_priced}%");
-        assert!(after.base_reserve < before.base_reserve);
+        with_loss.finalize_amm_socialized_loss_and_observe_risk(slot, point).unwrap();
+        let after = with_loss.current_concentrated_spot_price_e18().unwrap().unwrap();
+        assert!(after.abs_diff(spot) <= spot / 1_000_000_000 + 2 * u128::from(NAD), "loss {loss_nad}: {spot} -> {after}");
+        let kept = with_loss.ordinary_curve_point_nad().unwrap();
+        let inventory_after = with_loss.ordinary_inventory_point_nad().unwrap();
+        if loss_nad <= remainder {
+            // The remainder takes the whole loss: the priced point is unchanged.
+            assert_eq!(kept, priced, "loss {loss_nad}");
+        } else {
+            // The point shrinks to the base inventory left, along its ray.
+            assert_eq!(kept.base_reserve, inventory_after.base_reserve, "loss {loss_nad}");
+            assert!(kept.quote_reserve < priced.quote_reserve, "loss {loss_nad}");
+        }
     }
 }
 

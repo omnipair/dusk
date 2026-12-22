@@ -1,0 +1,1809 @@
+// Depth refill. A write-off keeps the price and leaves the inventory its
+// kept point cannot hold unpriced. A settled spot swap returns that remainder
+// to the priced point from its fee: at most half its base fee, never more
+// than the LPs' share of it, from the remainder of the asset the fee was paid
+// in, at the swap's endpoint. A leverage trade takes its step at the end of
+// its instruction, after the position's checks; liquidations fund nothing.
+// `#[ignore]`d `depth_refill_measure_*` tests print the design tables (run
+// them with `--ignored --nocapture`).
+use super::*;
+use crate::constants::{BPS_DENOMINATOR, MAX_PROTOCOL_SWAP_SHARE_BPS};
+use crate::state::{SWAP_FEE_COLLECT_BASE_ONLY, SWAP_FEE_COLLECT_INPUT_ASSET, SWAP_FEE_COLLECT_QUOTE_ONLY};
+use crate::transitions::leverage::PreparedLeverageSwap;
+
+thread_local! {
+    /// While set, swaps these tests prepare fund no depth refill step
+    /// (`PreparedSwap::funds_depth_refill`): the same trade with the refill off.
+    static REFILL_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` with the program's refill switched off (`off`) or as it is,
+/// restoring the switch after. It never switches the refill on inside a
+/// caller that switched it off, so the toggle proof reaches every run.
+fn refill_off<T>(off: bool, f: impl FnOnce() -> T) -> T {
+    let before = REFILL_OFF.with(|o| o.get());
+    REFILL_OFF.with(|o| o.set(off || before));
+    let result = f();
+    REFILL_OFF.with(|o| o.set(before));
+    result
+}
+
+/// A leverage trade's swap, funding its step unless the refill is off.
+fn prepare_leverage(m: &mut Market, asset_in: MarketAsset, amount: u64, slot: u64, policy: SwapCashPolicy) -> PreparedLeverageSwap {
+    let mut prepared = prepare_leverage_swap_with_policy(m, asset_in, amount, slot, policy);
+    prepared.funds_depth_refill = !REFILL_OFF.with(|o| o.get());
+    prepared
+}
+
+/// Spot swap at `slot` with a protocol share; the state changes only when
+/// the swap settles. Returns the output and the fee breakdown.
+fn swap_with(m: &mut Market, asset_in: MarketAsset, amount: u64, slot: u64, protocol_bps: u16) -> Option<(u64, SwapFeeBreakdown)> {
+    let mut trial = m.clone();
+    let mut prepared = SwapRequest {
+        current_slot: slot,
+        current_unix_timestamp: 0,
+        asset_in,
+        reserve_credit: amount,
+        protocol_fee_bps: protocol_bps,
+    }
+    .prepare(&mut trial)
+    .ok()?;
+    prepared.funds_depth_refill = !REFILL_OFF.with(|o| o.get());
+    let (out, fee) = (prepared.quote.amount_out, prepared.quote.fee);
+    prepared.finalize_state(&mut trial, slot, protocol_bps, ProtocolAuctionSplit::default()).ok()?;
+    *m = trial;
+    Some((out, fee))
+}
+
+fn swap_at(m: &mut Market, asset_in: MarketAsset, amount: u64, slot: u64) -> Option<u64> {
+    swap_with(m, asset_in, amount, slot, 0).map(|(out, _)| out)
+}
+
+/// The slot's first operation, without a trade.
+fn touch(m: &mut Market, slot: u64) {
+    m.prepare_amm_for_swap(slot).unwrap();
+    m.advance_one_amm_controller_target(slot).unwrap();
+}
+
+fn offsets(m: &Market) -> (i128, i128) {
+    (m.amm.hlp_funding_base_pricing_offset_nad, m.amm.hlp_funding_quote_pricing_offset_nad)
+}
+
+/// Unpriced remainder on both sides, in raw atoms (both worth 1.0).
+fn remainder_value(m: &Market) -> u128 {
+    remainder_atoms(m, MarketAsset::Base) + remainder_atoms(m, MarketAsset::Quote)
+}
+
+fn depth(m: &Market) -> u128 {
+    m.amm.concentrated_curve_cache.tail_liquidity + m.amm.concentrated_curve_cache.concentrated_liquidity
+}
+
+fn atom(m: &Market, asset: MarketAsset) -> i128 {
+    m.normalize_amount(1, m.side(asset).asset_decimals).unwrap() as i128
+}
+
+/// The best one-trade profit against an outside price of 1.0, taken in the
+/// direction the curve is off. Returns the profit.
+fn arbitrage(m: &mut Market, slot: u64) -> i128 {
+    let spot = spot_e18(m);
+    let deviation = spot.abs_diff(PRICE_SCALE) as f64 / PRICE_SCALE as f64;
+    // Inside the base fee no trade at 1.0 pays.
+    if deviation * 10_000.0 <= f64::from(m.config.swap_fee_bps) {
+        return 0;
+    }
+    let asset_in = if spot < PRICE_SCALE { MarketAsset::Quote } else { MarketAsset::Base };
+    let cap = m.side(asset_in.opposite()).reserves.cash_reserve;
+    let input_reserve = match asset_in {
+        MarketAsset::Base => priced(m).0,
+        MarketAsset::Quote => priced(m).1,
+    } as f64;
+    let profit = |a: u64| -> i128 {
+        let mut t = m.clone();
+        swap_at(&mut t, asset_in, a, slot).map_or(i128::MIN, |out| i128::from(out) - i128::from(a))
+    };
+    // A CPMM's best input is about half the deviation of the input reserve;
+    // deeper curves take more.
+    let mut hi = ((input_reserve * deviation / 2.0) as u64).clamp(1, cap);
+    while hi < cap && profit(hi.saturating_mul(2).min(cap)) > profit(hi) {
+        hi = hi.saturating_mul(2).min(cap);
+    }
+    let (mut lo, mut hi) = (hi / 4, hi.saturating_mul(2).min(cap));
+    while hi - lo > 2.max(lo / 4_000) {
+        let a = lo + (hi - lo) / 3;
+        let b = hi - (hi - lo) / 3;
+        if profit(a) < profit(b) {
+            lo = a;
+        } else {
+            hi = b;
+        }
+    }
+    let best = (lo..=hi).step_by(((hi - lo) / 8).max(1) as usize).max_by_key(|a| profit(*a)).unwrap();
+    if profit(best) <= 0 {
+        return 0;
+    }
+    swap_at(m, asset_in, best, slot).map_or(0, |out| i128::from(out) - i128::from(best))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Regime {
+    /// CPMM, no swap fee: nothing funds a step.
+    Cpmm0,
+    /// CPMM, 1 bps: the slowest refill a fee allows.
+    Cpmm1,
+    /// CPMM, 30 bps plus dynamic surcharges.
+    CpmmFees,
+    /// The SDK default: CPMM, 30 bps, dynamic fees off.
+    Sdk,
+    /// 4x, 100 bps core, 400 bps fade, 30 bps plus dynamic surcharges.
+    FourX,
+    /// 500x, 10 bps core, 40 bps fade, 30 bps.
+    X500,
+    /// CpmmFees, oracle-guided at 0.999.
+    Guided,
+    /// 30 bps CPMM with hLP vaults of 100k on each side.
+    Hlp1,
+    /// 30 bps 4x with hLP vaults of 100k on each side.
+    Hlp4,
+}
+
+fn regime_pool(r: Regime) -> Market {
+    match r {
+        Regime::Cpmm0 => pool(Pool::CpmmFree),
+        Regime::Cpmm1 => {
+            let mut m = pool(Pool::SdkDefault);
+            m.config.swap_fee_bps = 1;
+            m
+        }
+        Regime::CpmmFees => pool(Pool::CpmmFees),
+        Regime::Sdk => pool(Pool::SdkDefault),
+        Regime::FourX => pool(Pool::FourXFees),
+        Regime::Guided => pool(Pool::Guided(9_990)),
+        Regime::Hlp1 => hlp_pool(1, 100_000, 100_000),
+        Regime::Hlp4 => hlp_pool(4, 100_000, 100_000),
+        Regime::X500 => {
+            let mut m = test_market(1_000_000, 1_000_000);
+            m.config.swap_fee_bps = 30;
+            m.config.amm = AmmConfig {
+                peak_amplification_nad: 500 * NAD,
+                core_half_width_bps: 10,
+                fade_width_bps: 40,
+                center_ema_half_life_ms: MIN_HALF_LIFE_MS,
+                volatility_half_life_ms: MIN_HALF_LIFE_MS,
+                volatility_shock_cap_nad: NAD / 10,
+                volatility_cap_nad: NAD,
+                ..AmmConfig::default()
+            };
+            *m.amm = AmmState::default();
+            m.risk = Risk::default();
+            m.prepare_amm_for_swap(0).unwrap();
+            m.refresh_risk().unwrap();
+            m
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scenario {
+    /// Honest 600k quote-debt write-off: about 1.18M base idle, curve x0.40.
+    OneSide,
+    /// Two honest opposite 300k write-offs: both sides idle.
+    BothSides,
+}
+
+/// The pool right after the loss (slot `SLOT`), and its depth before it.
+fn after_loss(r: Regime, s: Scenario) -> Option<(Market, u128)> {
+    let mut m = regime_pool(r);
+    let depth0 = depth(&m);
+    match s {
+        Scenario::OneSide => {
+            let mut position = seeded_position(&mut m, MarketAsset::Quote, 600_000, 580_000);
+            m.refresh_risk_at_slot(SLOT).unwrap();
+            emergency(&mut m, &mut position, MarketAsset::Quote).ok()?;
+        }
+        Scenario::BothSides => {
+            let mut position = seeded_position(&mut m, MarketAsset::Quote, 300_000, 290_000);
+            m.refresh_risk_at_slot(SLOT).unwrap();
+            emergency(&mut m, &mut position, MarketAsset::Quote).ok()?;
+            next_slot_principal(&mut m);
+            let debt = (m.base_side.reserves.cash_reserve / 3).min(300_000);
+            let mut position = seeded_position(&mut m, MarketAsset::Base, debt, debt * 96 / 100);
+            m.refresh_risk_at_slot(SLOT).unwrap();
+            emergency(&mut m, &mut position, MarketAsset::Base).ok()?;
+        }
+    }
+    Some((m, depth0))
+}
+
+/// One slot of two-way flow: a seller of `sell` base, then the best trade
+/// back to 1.0. Returns the arbitrage profit.
+fn flow_slot(m: &mut Market, sell: u64, slot: u64) -> i128 {
+    swap_at(m, MarketAsset::Base, sell, slot);
+    arbitrage(m, slot)
+}
+
+/// The pool mid-refill: after the loss, 20 slots of flow and arbitrage.
+fn mid(r: Regime, s: Scenario, mode: u8) -> Option<(Market, u64)> {
+    let (mut m, _) = after_loss(r, s)?;
+    m.config.amm.swap_fee_collect_mode = mode;
+    for k in 1..=20 {
+        flow_slot(&mut m, 2_000, SLOT + k);
+    }
+    Some((m, SLOT + 20))
+}
+
+/// `emergency` at a given slot.
+fn emergency_at(m: &mut Market, position: &mut LeveragePosition, debt_asset: MarketAsset, slot: u64) -> Result<u64> {
+    let collateral = position.collateral_amount;
+    let mut prepared = m.prepare_emergency_liquidation(
+        &LiquidationPositionRef::Leverage(position),
+        debt_asset,
+        collateral,
+        true,
+        fee(),
+        fee(),
+        fee(),
+        120,
+        slot,
+        0,
+    )?;
+    let reward = prepared.quote.reward_credit;
+    m.apply_emergency_liquidation(
+        &mut LiquidationPositionMut::Leverage(position),
+        debt_asset,
+        &mut prepared,
+        slot,
+        0,
+        ProtocolAuctionSplit::default(),
+    )?;
+    Ok(reward)
+}
+
+/// A pool after a loss on a market with a higher base fee, so regression
+/// refills finish in a few hundred trades: a 100k write-off (about 196k base
+/// idle).
+fn small_loss_pool(fee_bps: u16) -> Market {
+    let mut m = pool(Pool::SdkDefault);
+    m.config.swap_fee_bps = fee_bps;
+    let mut position = seeded_position(&mut m, MarketAsset::Quote, 100_000, 95_000);
+    m.refresh_risk_at_slot(SLOT).unwrap();
+    emergency(&mut m, &mut position, MarketAsset::Quote).unwrap();
+    m
+}
+
+// ---------------------------------------------------------------------------
+// The step and what funds it.
+// ---------------------------------------------------------------------------
+
+/// A base-in swap moves exactly half its base fee from the base remainder
+/// into the priced point; a quote-in swap (fee in quote, no quote
+/// remainder), a non-trade operation and a quiet million slots move none.
+#[test]
+fn depth_refill_is_half_the_swap_base_fee() {
+    let (m, _) = after_loss(Regime::Sdk, Scenario::OneSide).unwrap();
+    let a = atom(&m, MarketAsset::Base);
+    let mut t = m.clone();
+    let (b0, _) = offsets(&t);
+    let (_, fee) = swap_with(&mut t, MarketAsset::Base, 10_000, SLOT + 1, 0).unwrap();
+    assert!(fee.base_fee_debit > 0);
+    let expected = i128::from(fee.base_fee_debit) * a / 2;
+    // The swap also refits the remainder to its endpoint, under an atom.
+    assert!((offsets(&t).0 - b0 - expected).abs() < a, "moved {} vs half the fee {expected}", offsets(&t).0 - b0);
+    let (b1, q1) = offsets(&t);
+    swap_with(&mut t, MarketAsset::Quote, 10_000, SLOT + 1, 0).unwrap();
+    // It may clear a sub-atom quote remainder an earlier refit left.
+    assert!((offsets(&t).0 - b1).abs() < a && (offsets(&t).1 - q1).abs() < a, "a quote-in swap took a base step: {:?} -> {:?}", (b1, q1), offsets(&t));
+    let before = offsets(&t);
+    touch(&mut t, SLOT + 1_000_000);
+    t.refresh_risk_at_slot(SLOT + 1_000_000).unwrap();
+    assert_eq!(offsets(&t), before, "time or a non-trade operation took a step");
+}
+
+/// Dynamic surcharges fund nothing: on the surcharge CPMM a base sale of the
+/// whole priced base pays a surcharge many times its base fee, and the step
+/// is still half the base fee, so it moves spot by less than one base fee.
+#[test]
+fn dynamic_surcharges_fund_no_step() {
+    let (m, slot) = mid(Regime::CpmmFees, Scenario::OneSide, SWAP_FEE_COLLECT_INPUT_ASSET).unwrap();
+    let a = atom(&m, MarketAsset::Base);
+    let amount = u64::try_from(priced(&m).0).unwrap();
+    let mut off = m.clone();
+    let (_, fee) = refill_off(true, || swap_with(&mut off, MarketAsset::Base, amount, slot, 0)).unwrap();
+    assert!(fee.distributed_surcharge_debit > 10 * fee.base_fee_debit, "surcharge {} vs base fee {}", fee.distributed_surcharge_debit, fee.base_fee_debit);
+    let mut on = m.clone();
+    swap_with(&mut on, MarketAsset::Base, amount, slot, 0).unwrap();
+    let moved = offsets(&on).0 - offsets(&off).0;
+    let half = i128::from(fee.base_fee_debit) * a / 2;
+    assert!((moved - half).abs() < a, "moved {moved} vs half the base fee {half}");
+    let nudge_bps = spot_e18(&off).abs_diff(spot_e18(&on)) as f64 / spot_e18(&off) as f64 * 10_000.0;
+    assert!(nudge_bps < f64::from(m.config.swap_fee_bps), "the step moved spot {nudge_bps:.1} bps");
+}
+
+/// The step never costs LPs more than the fee they keep. A sale of three
+/// times the priced base mid-refill, then the best trade back at 1.0: what
+/// the step hands the back-runner stays within the LPs' share of the sale's
+/// base fee at every protocol share, and a protocol that keeps the whole fee
+/// funds no step.
+#[test]
+fn a_step_never_costs_lps_more_than_their_fee() {
+    let (m, slot) = mid(Regime::Sdk, Scenario::OneSide, SWAP_FEE_COLLECT_INPUT_ASSET).unwrap();
+    let a = atom(&m, MarketAsset::Base) as u128;
+    let amount = u64::try_from(priced(&m).0 * 3).unwrap();
+    for protocol_bps in [0_u16, 2_000, 5_000, 8_000, 10_000] {
+        let run = |off: bool| {
+            refill_off(off, || {
+                let mut t = m.clone();
+                let (out, fee) = swap_with(&mut t, MarketAsset::Base, amount, slot, protocol_bps).unwrap();
+                assert_eq!(MarketAsset::try_from_code(fee.fee_asset).unwrap(), MarketAsset::Base);
+                let deployed = m.amm.hlp_funding_base_pricing_offset_nad.unsigned_abs().saturating_sub(t.amm.hlp_funding_base_pricing_offset_nad.unsigned_abs());
+                let arb = arbitrage(&mut t, slot);
+                (out, fee.base_fee_debit, deployed, arb)
+            })
+        };
+        let ((out_on, base_fee, deployed_on, arb_on), (out_off, _, deployed_off, arb_off)) = (run(false), run(true));
+        assert_eq!(out_on, out_off, "the step changed the swap's own output");
+        let lp_fee = u128::from(base_fee) - u128::from(base_fee) * u128::from(protocol_bps) / u128::from(BPS_DENOMINATOR);
+        let stepped = deployed_on.saturating_sub(deployed_off);
+        assert!(stepped <= lp_fee.min(u128::from(base_fee) / 2) * a + a, "protocol {protocol_bps}: step {stepped} above the LP fee {lp_fee}");
+        let cost = arb_on - arb_off;
+        assert!(cost <= lp_fee as i128 + 4, "protocol {protocol_bps}: the step cost LPs {cost}, more than their fee {lp_fee}");
+        if protocol_bps == 0 {
+            assert!(stepped + a > u128::from(base_fee) / 2 * a, "protocol 0: step {stepped} below half the fee {base_fee}");
+        }
+        if protocol_bps == BPS_DENOMINATOR {
+            assert!(stepped < a, "a protocol taking the whole fee funded a step of {stepped}");
+        }
+    }
+}
+
+/// What a step adds to the next trader's best trade at the outside price
+/// never exceeds the slice it deployed: one swap by anyone, then the best
+/// trade back at 1.0, with the step and without, on every curve, both
+/// scenarios, every fee-collect mode, both directions, 0.1% to 1,000% of the
+/// pushed side's priced reserve.
+#[test]
+fn a_step_never_adds_more_than_its_slice() {
+    let mut stepped = 0;
+    for r in [Regime::Sdk, Regime::CpmmFees, Regime::FourX, Regime::X500, Regime::Guided, Regime::Hlp1, Regime::Hlp4] {
+        for s in [Scenario::OneSide, Scenario::BothSides] {
+            for mode in [SWAP_FEE_COLLECT_INPUT_ASSET, SWAP_FEE_COLLECT_BASE_ONLY, SWAP_FEE_COLLECT_QUOTE_ONLY] {
+                let Some((m, slot)) = mid(r, s, mode) else { continue };
+                let (pb, pq) = priced(&m);
+                for asset_in in [MarketAsset::Base, MarketAsset::Quote] {
+                    let reserve = u64::try_from(if asset_in == MarketAsset::Base { pb } else { pq }).unwrap();
+                    for per_mille in [1_u64, 30, 300, 1_000, 3_000, 10_000] {
+                        let amount = reserve.saturating_mul(per_mille) / 1_000;
+                        let run = |off: bool| {
+                            refill_off(off, || {
+                                let mut t = m.clone();
+                                let out = swap_at(&mut t, asset_in, amount, slot)?;
+                                let left = remainder_value(&t);
+                                let arb = arbitrage(&mut t.clone(), slot);
+                                Some((out, left, arb))
+                            })
+                        };
+                        let (Some((out_on, left_on, arb_on)), Some((out_off, left_off, arb_off))) = (run(false), run(true)) else { continue };
+                        assert_eq!(out_on, out_off, "the step changed the swap's own output");
+                        let slice = left_off.saturating_sub(left_on) as i128;
+                        stepped += u32::from(slice > 0);
+                        // The arbitrage search is a ternary search to a few
+                        // atoms; allow 4 atoms of search noise.
+                        assert!(arb_on - arb_off <= slice + 4, "{r:?} {s:?} mode {mode} {asset_in:?} {per_mille}‰: slice {slice}, extra {}", arb_on - arb_off);
+                    }
+                }
+            }
+        }
+    }
+    assert!(stepped > 100, "only {stepped} cases took a step");
+}
+
+/// Random sequences of up to 12 trades by one trader, both directions, any
+/// size, ending with the best trade back at 1.0: P&L with the refill less
+/// without never exceeds what the refill deployed over the sequence.
+#[test]
+fn random_trade_sequences_never_beat_the_deployed_total() {
+    let mut total_deployed = 0;
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for r in [Regime::Sdk, Regime::CpmmFees, Regime::FourX, Regime::X500, Regime::Guided, Regime::Hlp1] {
+        for s in [Scenario::OneSide, Scenario::BothSides] {
+            let Some((m, slot)) = mid(r, s, SWAP_FEE_COLLECT_INPUT_ASSET) else { continue };
+            let (pb, pq) = priced(&m);
+            for _ in 0..12 {
+                let n = 2 + next() % 11;
+                let plan: Vec<(MarketAsset, u64, u64)> = (0..n)
+                    .map(|i| {
+                        let asset_in = if next() % 2 == 0 { MarketAsset::Base } else { MarketAsset::Quote };
+                        let reserve = if asset_in == MarketAsset::Base { pb } else { pq } as u64;
+                        let amount = reserve / 1_000 * (1 + next() % 2_000);
+                        (asset_in, amount.max(1), slot + i / 3)
+                    })
+                    .collect();
+                let run = |off: bool| {
+                    refill_off(off, || {
+                        let mut t = m.clone();
+                        let start = remainder_value(&t);
+                        let mut pnl = 0_i128;
+                        let mut last = slot;
+                        for &(asset_in, amount, at) in &plan {
+                            if let Some(out) = swap_at(&mut t, asset_in, amount, at) {
+                                pnl += i128::from(out) - i128::from(amount);
+                            }
+                            last = at;
+                        }
+                        pnl += arbitrage(&mut t, last);
+                        (pnl, start.saturating_sub(remainder_value(&t)) as i128)
+                    })
+                };
+                let ((on, deployed), (off, refit)) = (run(false), run(true));
+                // Swaps refit the remainder by under an atom either way; the
+                // steps are the difference.
+                total_deployed += deployed - refit;
+                assert!((on - off) - deployed <= 4 + n as i128, "{r:?} {s:?}: P&L on {on} off {off} deployed {deployed} plan {plan:?}");
+            }
+        }
+    }
+    assert!(total_deployed > 1_000, "the sequences deployed only {total_deployed}");
+}
+
+/// A push held for any number of slots (1 to 512), with or without wash
+/// volume sold into the pushed point each slot, never beats the honest
+/// arbitrage of the same slots, on every curve.
+#[test]
+fn a_push_held_any_number_of_slots_never_pays() {
+    let paid = held_pushes_paying(&[1, 2, 3, 4, 8, 32, 128, 512], false);
+    assert!(paid.is_empty(), "{}", paid.join("\n"));
+    let paid = held_pushes_paying(&[1, 3, 16, 64], true);
+    assert!(paid.is_empty(), "{}", paid.join("\n"));
+}
+
+/// The pusher's P&L at 1.0: push `amount` of `asset_in` in `slot`, hold for
+/// `k` slots in which only the pusher acts (selling `wash` more of the push
+/// asset each slot when nonzero), then take the best trade back at 1.0.
+fn hold(m: &Market, asset_in: MarketAsset, amount: u64, wash: u64, slot: u64, k: u64, refill: bool) -> Option<i128> {
+    refill_off(!refill, || {
+        let mut t = m.clone();
+        let mut pnl = i128::from(swap_at(&mut t, asset_in, amount, slot)?) - i128::from(amount);
+        for j in 1..=k {
+            touch(&mut t, slot + j);
+            if wash > 0 && j < k {
+                pnl += i128::from(swap_at(&mut t, asset_in, wash, slot + j)?) - i128::from(wash);
+            }
+        }
+        pnl += arbitrage(&mut t, slot + k);
+        Some(pnl)
+    })
+}
+
+/// Best push P&L over directions and sizes for a hold of `k` slots, and the
+/// same round trip with the refill off.
+fn best_hold(m: &Market, slot: u64, k: u64, wash: bool) -> Option<(i128, i128, MarketAsset, u64)> {
+    let (pb, pq) = priced(m);
+    let mut best: Option<(i128, i128, MarketAsset, u64)> = None;
+    for asset_in in [MarketAsset::Quote, MarketAsset::Base] {
+        let reserve = u64::try_from(if asset_in == MarketAsset::Base { pb } else { pq }).unwrap();
+        for share in [10_u64, 100, 1_000, 10_000] {
+            let amount = reserve.saturating_mul(share) / 100;
+            let w = if wash { amount / 10 } else { 0 };
+            let Some(on) = hold(m, asset_in, amount, w, slot, k, true) else { continue };
+            let Some(off) = hold(m, asset_in, amount, w, slot, k, false) else { continue };
+            if best.is_none_or(|b| on > b.0) {
+                best = Some((on, off, asset_in, share));
+            }
+        }
+    }
+    best
+}
+
+/// Honest arbitrage over `k` slots, no push.
+fn honest_over(m: &Market, k: u64, slot: u64) -> i128 {
+    let mut t = m.clone();
+    (1..=k)
+        .map(|j| {
+            touch(&mut t, slot + j);
+            arbitrage(&mut t, slot + j)
+        })
+        .sum()
+}
+
+fn held_pushes_paying(ks: &[u64], wash: bool) -> Vec<String> {
+    let mut paid = Vec::new();
+    let mut stepped = false;
+    for r in [Regime::Sdk, Regime::Cpmm1, Regime::CpmmFees, Regime::FourX, Regime::X500, Regime::Hlp1] {
+        let (m, slot) = mid(r, Scenario::OneSide, SWAP_FEE_COLLECT_INPUT_ASSET).unwrap();
+        for &k in ks {
+            let (on, off, asset_in, share) = best_hold(&m, slot, k, wash).unwrap_or_else(|| panic!("{r:?} k={k}: no push ran"));
+            stepped |= on != off;
+            let honest = honest_over(&m, k, slot);
+            if on > honest + 4 {
+                paid.push(format!("{r:?} k={k} wash={wash}: {asset_in:?} {share}%: P&L {on} (refill off {off}, honest {honest})"));
+            }
+        }
+    }
+    assert!(stepped, "no held push met a step");
+    paid
+}
+
+// ---------------------------------------------------------------------------
+// Where the step lands, and what does not fund it.
+// ---------------------------------------------------------------------------
+
+/// The step lands before the swap is recorded: after a stepping base sale
+/// the recorded trade end (the AMM EMA's input), the risk snapshot's spot
+/// and the curve's spot are the same price, and the step's move is charged
+/// as volatility.
+#[test]
+fn a_stepping_swap_records_the_curve_the_step_left() {
+    for r in [Regime::Sdk, Regime::FourX] {
+        let (m, slot) = mid(r, Scenario::OneSide, SWAP_FEE_COLLECT_INPUT_ASSET).unwrap();
+        let amount = u64::try_from(priced(&m).0).unwrap();
+        let mut t = m.clone();
+        swap_at(&mut t, MarketAsset::Base, amount, slot).unwrap();
+        let mut off = m.clone();
+        refill_off(true, || swap_at(&mut off, MarketAsset::Base, amount, slot)).unwrap();
+        assert!(spot_e18(&t) < spot_e18(&off), "{r:?}: the base step did not lower spot");
+        assert_eq!(t.amm.last_trade_price_e18, spot_e18(&t), "{r:?}: recorded end");
+        assert_eq!(t.risk.cached_spot_base_price_e18, spot_e18(&t), "{r:?}: risk spot");
+        assert!(t.amm.volatility_accumulator_nad >= off.amm.volatility_accumulator_nad, "{r:?}: volatility");
+    }
+}
+
+/// A leverage trade's outcome with the refill on and off: the market after
+/// it, the number its own check or receipt reports, and its base fee.
+struct LeverageRun {
+    market: Market,
+    reported: u64,
+    base_fee: u64,
+}
+
+/// Leverage trades fund their step at the end of their instruction, after
+/// the position's checks. Mid-refill after a quote-debt write-off (base
+/// idle), every leverage trade that pays its fee in base reports exactly what
+/// it reports with the refill off, the largest debt a decrease's maintenance
+/// check accepts is the same either way, and each then deploys half its base
+/// fee from the base remainder, recorded as a trade from its own end: a
+/// base-debt open, a margin-only increase, a quote-debt decrease at the
+/// maintenance edge, a partial close and a full close.
+#[test]
+fn leverage_trades_step_after_their_checks() {
+    let (m, slot) = mid(Regime::Sdk, Scenario::OneSide, SWAP_FEE_COLLECT_INPUT_ASSET).unwrap();
+    let a = atom(&m, MarketAsset::Base);
+    let check = |label: &str, on: LeverageRun, off: LeverageRun| {
+        assert_eq!(on.reported, off.reported, "{label}: the step reached the position's checks or receipt");
+        let moved = on.market.amm.hlp_funding_base_pricing_offset_nad - off.market.amm.hlp_funding_base_pricing_offset_nad;
+        let half = i128::from(on.base_fee) * a / 2;
+        assert!(on.base_fee > 0 && (moved - half).abs() < a, "{label}: step {moved} vs half the base fee {half}");
+        assert_eq!(on.market.amm.last_trade_price_e18, spot_e18(&on.market), "{label}: recorded end");
+        assert_eq!(on.market.risk.cached_spot_base_price_e18, spot_e18(&on.market), "{label}: risk spot");
+        on.market.assert_market_invariants().unwrap();
+    };
+    // Open: base debt, quote collateral.
+    let open = |off: bool| {
+        refill_off(off, || {
+            let mut t = m.clone();
+            let mut position = empty_position();
+            let margin = 40_000_u64;
+            let prepared = prepare_leverage(&mut t, MarketAsset::Base, 2 * margin, slot, SwapCashPolicy::Borrow { asset: MarketAsset::Base, amount: margin });
+            let quote = prepared.leverage_quote();
+            let receipt = t
+                .open_leverage(&mut position, Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::default(), 0, MarketAsset::Base, margin, 20_000, quote.amount_out, prepared, full_fee_credit(&quote), 0, slot, 255, 0, ProtocolAuctionSplit::default(), LeverageCollateralFee::default())
+                .unwrap();
+            LeverageRun { market: t, reported: receipt.closeout_value, base_fee: quote.fee_breakdown.base_fee_debit }
+        })
+    };
+    check("open", open(false), open(true));
+    // Margin-only increase: the spot cash policy, still a leverage trade.
+    let increase = |off: bool| {
+        refill_off(off, || {
+            let mut t = m.clone();
+            let mut position = seeded_position(&mut t, MarketAsset::Base, 20_000, 60_000);
+            next_slot_principal(&mut t);
+            t.refresh_risk_at_slot(slot).unwrap();
+            let prepared = prepare_leverage(&mut t, MarketAsset::Base, 10_000, slot, SwapCashPolicy::Spot);
+            let quote = prepared.leverage_quote();
+            let receipt = t
+                .increase_leverage(&mut position, 0, 10_000, quote.amount_out, prepared, full_fee_credit(&quote), 0, ProtocolAuctionSplit::default(), slot, 0, LeverageCollateralFee::default())
+                .unwrap();
+            LeverageRun { market: t, reported: receipt.closeout_value, base_fee: quote.fee_breakdown.base_fee_debit }
+        })
+    };
+    check("margin-only increase", increase(false), increase(true));
+    // Decrease: quote debt, base collateral. The largest debt the
+    // maintenance check accepts with the refill off is accepted with it on.
+    let collateral = 200_000_u64;
+    let debit = 40_000_u64;
+    let decrease = |debt: u64, off: bool| -> std::result::Result<LeverageRun, String> {
+        refill_off(off, || {
+            let mut t = m.clone();
+            let mut position = seeded_position(&mut t, MarketAsset::Quote, debt, collateral);
+            next_slot_principal(&mut t);
+            t.refresh_risk_at_slot(slot).unwrap();
+            let mut prepared = prepare_leverage(
+                &mut t,
+                MarketAsset::Base,
+                debit,
+                slot,
+                SwapCashPolicy::Decrease { debt_asset: MarketAsset::Quote, debt_shares: position.debt_shares, debt_principal: position.debt_principal },
+            );
+            let quote = prepared.leverage_quote();
+            let receipt = t
+                .decrease_leverage(&mut position, debit, 0, u64::MAX, &mut prepared, full_fee_credit(&quote), 0, ProtocolAuctionSplit::default(), slot, 0, LeverageCollateralFee::default())
+                .map_err(|e| format!("{e:?}"))?;
+            Ok(LeverageRun { market: t, reported: receipt.closeout_value, base_fee: quote.fee_breakdown.base_fee_debit })
+        })
+    };
+    let edge = |off: bool| {
+        let (mut lo, mut hi) = (10_000_u64, collateral);
+        assert!(decrease(lo, off).is_ok());
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            if decrease(mid, off).is_ok() {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    };
+    let edge_off = edge(true);
+    assert_eq!(edge(false), edge_off, "the step moved the maintenance edge");
+    check("decrease at the maintenance edge", decrease(edge_off, false).unwrap(), decrease(edge_off, true).unwrap());
+    // Partial and full close: quote debt, base collateral sold for quote.
+    let close = |close_bps: u16, off: bool| {
+        refill_off(off, || {
+            let mut t = m.clone();
+            let mut position = seeded_position(&mut t, MarketAsset::Quote, 50_000, 120_000);
+            next_slot_principal(&mut t);
+            t.refresh_risk_at_slot(slot).unwrap();
+            let slice = t.leverage_close_slice(&position, close_bps).unwrap();
+            let prepared = prepare_leverage(
+                &mut t,
+                MarketAsset::Base,
+                slice.collateral_amount,
+                slot,
+                SwapCashPolicy::Close {
+                    debt_asset: MarketAsset::Quote,
+                    debt_shares: position.debt_shares,
+                    debt_principal: position.debt_principal,
+                    shares_to_burn: slice.debt_shares,
+                },
+            );
+            let quote = prepared.leverage_quote();
+            let receipt = if close_bps == BPS_DENOMINATOR {
+                t.close_leverage(&mut position, 0, prepared, full_fee_credit(&quote), 0, ProtocolAuctionSplit::default(), slot, LeverageCollateralFee::default())
+            } else {
+                t.partial_close_leverage(&mut position, close_bps, 0, prepared, full_fee_credit(&quote), 0, ProtocolAuctionSplit::default(), slot, 0, LeverageCollateralFee::default())
+            }
+            .unwrap();
+            LeverageRun { market: t, reported: receipt.residual.max(receipt.remaining_closeout_value), base_fee: quote.fee_breakdown.base_fee_debit }
+        })
+    };
+    check("partial close", close(5_000, false), close(5_000, true));
+    check("full close", close(BPS_DENOMINATOR, false), close(BPS_DENOMINATOR, true));
+}
+
+/// Fee compounding turns the LPs' part of each fee into curve principal on
+/// the same swaps that fund steps. At compounding of 0, 50% and 100%, with a
+/// remainder on both sides, both trade directions and both fee-collect modes
+/// that pay in base, and a leverage trade: the step is half the base fee
+/// whatever compounding does; inventory is the same with the step and
+/// without (the step only prices it), and the priced point differs from
+/// the refill-off one by exactly the step on the fee asset's axis, with the
+/// curve fitted at that point; what the next trader gains stays within the
+/// step's slice; and LPs keep more of the fee than the step costs them.
+#[test]
+fn compounding_and_the_step_never_double_count() {
+    for compounding in [0_u16, 5_000, 10_000] {
+        for mode in [SWAP_FEE_COLLECT_INPUT_ASSET, SWAP_FEE_COLLECT_BASE_ONLY] {
+            let (mut m, slot) = mid(Regime::Sdk, Scenario::BothSides, mode).unwrap();
+            m.config.amm.compounding_fee_bps = compounding;
+            let (pb, pq) = priced(&m);
+            for (asset_in, amount) in [(MarketAsset::Base, pb / 2), (MarketAsset::Quote, pq / 2)] {
+                let label = format!("compounding {compounding} mode {mode} {asset_in:?}");
+                let amount = u64::try_from(amount).unwrap();
+                let run = |off: bool| {
+                    refill_off(off, || {
+                        let mut t = m.clone();
+                        let (out, fee) = swap_with(&mut t, asset_in, amount, slot, 2_000).unwrap();
+                        (t, out, fee)
+                    })
+                };
+                let ((on, out_on, fee), (off, out_off, _)) = (run(false), run(true));
+                assert_eq!(out_on, out_off, "{label}: the step changed the swap's own output");
+                let fee_asset = MarketAsset::try_from_code(fee.fee_asset).unwrap();
+                let a = atom(&m, fee_asset);
+                reconcile(&label, &on, &off, fee_asset, i128::from(fee.base_fee_debit) * a / 2, a);
+                let slice = remainder_value(&off).saturating_sub(remainder_value(&on)) as i128;
+                let cost = arbitrage(&mut on.clone(), slot) - arbitrage(&mut off.clone(), slot);
+                assert!(cost <= slice + 4, "{label}: next trader gained {cost} over the slice {slice}");
+                let lp_fee = i128::from(fee.base_fee_debit) - i128::from(fee.base_fee_debit) * 2_000 / 10_000;
+                assert!(cost <= lp_fee + 4, "{label}: the step cost LPs {cost}, more than their fee {lp_fee}");
+            }
+            // A leverage open paying its fee in base.
+            let open = |off: bool| {
+                refill_off(off, || {
+                    let mut t = m.clone();
+                    let mut position = empty_position();
+                    let margin = 40_000_u64;
+                    let prepared = prepare_leverage(&mut t, MarketAsset::Base, 2 * margin, slot, SwapCashPolicy::Borrow { asset: MarketAsset::Base, amount: margin });
+                    let quote = prepared.leverage_quote();
+                    t.open_leverage(&mut position, Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::default(), 0, MarketAsset::Base, margin, 20_000, quote.amount_out, prepared, full_fee_credit(&quote), 0, slot, 255, 0, ProtocolAuctionSplit::default(), LeverageCollateralFee::default())
+                        .unwrap();
+                    (t, quote.fee_breakdown)
+                })
+            };
+            let ((on, fee), (off, _)) = (open(false), open(true));
+            let fee_asset = MarketAsset::try_from_code(fee.fee_asset).unwrap();
+            let a = atom(&m, fee_asset);
+            reconcile(&format!("compounding {compounding} mode {mode} open"), &on, &off, fee_asset, i128::from(fee.base_fee_debit) * a / 2, a);
+        }
+    }
+}
+
+/// The step moved exactly `expected` (within an atom) of `fee_asset` from
+/// its remainder into the priced point and nothing else: inventory equal,
+/// the priced point larger by the step on that axis only, the other axis'
+/// remainder untouched, and the stored curve the one fitted at the point.
+fn reconcile(label: &str, on: &Market, off: &Market, fee_asset: MarketAsset, expected: i128, a: i128) {
+    let (inv_on, inv_off) = (on.ordinary_inventory_point_nad().unwrap(), off.ordinary_inventory_point_nad().unwrap());
+    assert_eq!(inv_on, inv_off, "{label}: the step changed inventory");
+    let (p_on, p_off) = (on.ordinary_curve_point_nad().unwrap(), off.ordinary_curve_point_nad().unwrap());
+    let (axis_on, axis_off, other_on, other_off, rem_on, rem_off) = match fee_asset {
+        MarketAsset::Base => (p_on.base_reserve, p_off.base_reserve, p_on.quote_reserve, p_off.quote_reserve, on.amm.hlp_funding_quote_pricing_offset_nad, off.amm.hlp_funding_quote_pricing_offset_nad),
+        MarketAsset::Quote => (p_on.quote_reserve, p_off.quote_reserve, p_on.base_reserve, p_off.base_reserve, on.amm.hlp_funding_base_pricing_offset_nad, off.amm.hlp_funding_base_pricing_offset_nad),
+    };
+    let moved = axis_on as i128 - axis_off as i128;
+    assert!(expected > 0 && (moved - expected).abs() < a, "{label}: priced point grew {moved} vs the step {expected}");
+    assert_eq!(other_on, other_off, "{label}: the other axis moved");
+    assert_eq!(rem_on, rem_off, "{label}: the other remainder moved");
+    let fitted = crate::transitions::amm::prepare_concentrated_cache_at_point(
+        p_on.base_reserve,
+        p_on.quote_reserve,
+        on.current_curve_center_price_e18().unwrap(),
+        on.config.amm.concentrated_curve_parameters().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(on.amm.concentrated_curve_cache, fitted, "{label}: the curve is not the one fitted at the priced point");
+    on.assert_market_invariants().unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// The refill completes, and only with trading.
+// ---------------------------------------------------------------------------
+
+/// With trading the whole remainder returns: 196k base on a 100 bps pool,
+/// base sellers and arbitrage back to 1.0 each slot. The refill's own cost to
+/// LPs (arbitrage with it less without it, same flow) is a small share of
+/// what was idle.
+#[test]
+fn depth_refill_returns_the_remainder_with_trading() {
+    let m = small_loss_pool(100);
+    let idle = remainder_value(&m);
+    assert!(idle > 150_000, "remainder {idle}");
+    let (on, taken_on, slots) = refill_off(false, || {
+        let mut t = m.clone();
+        let mut taken = 0_i128;
+        let mut slots = 0;
+        for k in 1..=2_000_u64 {
+            taken += flow_slot(&mut t, 200_000, SLOT + k);
+            slots = k;
+            if remainder_value(&t) <= 2 {
+                break;
+            }
+        }
+        (t, taken, slots)
+    });
+    // Swaps refit the remainder to their endpoints under an atom, so up to
+    // an atom per side can be left.
+    assert!(remainder_value(&on) <= 2, "remainder {} left after {slots} slots", remainder_value(&on));
+    let taken_off = refill_off(true, || {
+        let mut t = m.clone();
+        (1..=slots).map(|k| flow_slot(&mut t, 200_000, SLOT + k)).sum::<i128>()
+    });
+    let cost = taken_on - taken_off;
+    assert!(cost * 100 < idle as i128, "refill cost {cost} of {idle}");
+    on.assert_market_invariants().unwrap();
+}
+
+/// Without trades the refill takes no step, so spot, the risk EMA and the
+/// liquidation value of collateral do not move, however many slots anyone
+/// makes active.
+#[test]
+fn the_refill_moves_nothing_without_trading() {
+    let (m, _) = after_loss(Regime::Sdk, Scenario::OneSide).unwrap();
+    let mut t = m.clone();
+    t.config.ema_half_life_ms = crate::constants::MIN_HALF_LIFE_MS;
+    t.refresh_risk_at_slot(SLOT).unwrap();
+    let (o0, s0) = (offsets(&t), spot_e18(&t));
+    let v0 = t.linear_liquidation_collateral_value_nad(MarketAsset::Base, 1_000_000, &t.risk).unwrap();
+    for k in 1..=1_500 {
+        touch(&mut t, SLOT + k);
+        t.refresh_risk_at_slot(SLOT + k).unwrap();
+    }
+    assert_eq!(offsets(&t), o0);
+    assert_eq!(spot_e18(&t), s0);
+    assert_eq!(t.linear_liquidation_collateral_value_nad(MarketAsset::Base, 1_000_000, &t.risk).unwrap(), v0);
+}
+
+/// Binding a moving oracle report before every operation (which observes the
+/// slot) does not stop the refill: it is funded by swaps, not by slots.
+#[test]
+fn a_moving_oracle_report_does_not_stop_the_refill() {
+    let (m, mut feed, mut report) = oracle_market_after_loss();
+    let mut t = m.clone();
+    let start = remainder_value(&t);
+    let mut steps = 0;
+    for k in 0..200_u64 {
+        let slot = SLOT + 2 + k;
+        let price = if k % 2 == 0 { NAD + NAD / 1_000_000 } else { NAD };
+        bind_report(&mut t, &mut feed, &mut report, price, slot);
+        let before = offsets(&t);
+        swap_at(&mut t, MarketAsset::Base, 2_000, slot).unwrap();
+        steps += u64::from(offsets(&t).0 > before.0 + atom(&t, MarketAsset::Base));
+        arbitrage(&mut t, slot);
+    }
+    assert_eq!(steps, 200, "steps {steps} of 200");
+    assert!(remainder_value(&t) < start);
+}
+
+/// A market with no swap fee keeps its remainder idle: no fee, no step.
+#[test]
+fn a_market_without_a_swap_fee_keeps_its_remainder() {
+    let (mut m, _) = after_loss(Regime::Cpmm0, Scenario::OneSide).unwrap();
+    let start = offsets(&m);
+    for k in 1..=20 {
+        flow_slot(&mut m, 10_000, SLOT + k);
+    }
+    assert!((offsets(&m).0 - start.0).abs() < 20 * atom(&m, MarketAsset::Base), "{start:?} -> {:?}", offsets(&m));
+}
+
+/// A frozen vault's carve-out is not inventory the refill may price: with
+/// trading the point ends exactly at the frozen-adjusted inventory.
+#[test]
+fn depth_refill_never_prices_a_frozen_carve_out() {
+    let mut m = hlp_pool(1, 100_000, 100_000);
+    m.config.swap_fee_bps = 300;
+    let mut position = seeded_position(&mut m, MarketAsset::Quote, 100_000, 95_000);
+    m.refresh_risk_at_slot(SLOT).unwrap();
+    emergency(&mut m, &mut position, MarketAsset::Quote).unwrap();
+    let basis = m.hlp_curve_basis_from_reserves_nad(m.curve_reserves_nad().unwrap()).unwrap();
+    m.freeze_hlp_vault_from_basis(MarketAsset::Base, &basis).unwrap();
+    for k in 1..=2_000 {
+        if swap_at(&mut m, MarketAsset::Base, 100_000, SLOT + k).is_none() {
+            break;
+        }
+        let (point, inventory) = (m.ordinary_curve_point_nad().unwrap(), m.ordinary_inventory_point_nad().unwrap());
+        assert!(point.base_reserve <= inventory.base_reserve && point.quote_reserve <= inventory.quote_reserve);
+        arbitrage(&mut m, SLOT + k);
+        if remainder_atoms(&m, MarketAsset::Base) == 0 {
+            break;
+        }
+    }
+    assert_eq!(remainder_atoms(&m, MarketAsset::Base), 0);
+}
+
+/// With hLP vaults on either side the refill completes with trading, the
+/// invariants hold after every trade, and swaps and LP and vault exits run
+/// after it.
+#[test]
+fn depth_refill_with_hlp_vaults() {
+    for amplification in [1_u64, 4] {
+        for (base_hlp, quote_hlp) in [(100_000_u64, 100_000_u64), (0, 300_000), (300_000, 0)] {
+            let label = format!("amp {amplification} hlp ({base_hlp},{quote_hlp})");
+            let mut m = hlp_pool(amplification, base_hlp, quote_hlp);
+            m.config.swap_fee_bps = 300;
+            let mut position = seeded_position(&mut m, MarketAsset::Quote, 100_000, 95_000);
+            m.refresh_risk_at_slot(SLOT).unwrap();
+            emergency(&mut m, &mut position, MarketAsset::Quote).unwrap();
+            assert!(remainder_value(&m) > 0, "{label}");
+            let mut slot = SLOT;
+            for _ in 0..2_000 {
+                slot += 1;
+                flow_slot(&mut m, 100_000, slot);
+                m.assert_market_invariants().unwrap_or_else(|e| panic!("{label} slot {slot}: {e:?}"));
+                if remainder_value(&m) <= 2 {
+                    break;
+                }
+            }
+            assert!(remainder_value(&m) <= 2, "{label}: remainder {} left", remainder_value(&m));
+            for asset_in in [MarketAsset::Base, MarketAsset::Quote] {
+                let mut t = m.clone();
+                assert!(swap_at(&mut t, asset_in, 10_000, slot + 1).is_some(), "{label}: {asset_in:?} in");
+            }
+            let ordinary = m.base_side.shares.srlp_supply - crate::constants::MIN_LIQUIDITY - m.base_hlp_vault.srlp_shares - m.quote_hlp_vault.srlp_shares;
+            let mut t = m.clone();
+            t.remove_liquidity(ordinary / 2).unwrap_or_else(|e| panic!("{label}: LP exit {e:?}"));
+            t.finalize_amm_transition_and_observe_risk(slot).unwrap();
+            for (target, supply) in [(MarketAsset::Base, m.base_hlp_vault.hlp_supply), (MarketAsset::Quote, m.quote_hlp_vault.hlp_supply)] {
+                if supply > 0 {
+                    let mut t = m.clone();
+                    t.withdraw_single_sided(target, supply / 2).unwrap_or_else(|e| panic!("{label}: {target:?} hLP exit {e:?}"));
+                    t.finalize_amm_transition_and_observe_risk(slot).unwrap();
+                }
+            }
+        }
+    }
+}
+
+/// New write-offs mid-refill and LP flows need no refill state: a second
+/// write-off combines with what is left, a deposit and an exit scale the
+/// remainder with the priced point, and trading then finishes the refill.
+#[test]
+fn depth_refill_survives_write_offs_and_lp_flows_mid_refill() {
+    let mut m = small_loss_pool(300);
+    let idle0 = remainder_value(&m);
+    let mut slot = SLOT;
+    for _ in 0..20 {
+        slot += 1;
+        flow_slot(&mut m, 50_000, slot);
+    }
+    assert!(remainder_value(&m) < idle0 && remainder_value(&m) > 0);
+    next_slot_principal(&mut m);
+    let mut position = seeded_position(&mut m, MarketAsset::Base, 50_000, 48_000);
+    m.refresh_risk_at_slot(slot).unwrap();
+    let s0 = spot_e18(&m);
+    emergency_at(&mut m, &mut position, MarketAsset::Base, slot).unwrap();
+    assert!(same_spot(s0, spot_e18(&m)), "the write-off moved spot");
+    assert!(remainder_atoms(&m, MarketAsset::Quote) > 40_000, "quote remainder {}", remainder_atoms(&m, MarketAsset::Quote));
+    let ratio = |m: &Market| remainder_atoms(m, MarketAsset::Quote) as f64 / priced(m).1 as f64;
+    let r0 = ratio(&m);
+    m.add_liquidity(200_000, 200_000).unwrap();
+    m.finalize_amm_transition_and_observe_risk(slot).unwrap();
+    assert!((ratio(&m) - r0).abs() < 1e-5, "deposit: {r0} -> {}", ratio(&m));
+    let shares = (m.base_side.shares.srlp_supply - crate::constants::MIN_LIQUIDITY) / 4;
+    m.remove_liquidity(shares).unwrap();
+    m.finalize_amm_transition_and_observe_risk(slot).unwrap();
+    assert!((ratio(&m) - r0).abs() < 1e-5, "exit: {r0} -> {}", ratio(&m));
+    // Both remainders refill from flow both ways.
+    for _ in 0..5_000 {
+        slot += 1;
+        swap_at(&mut m, MarketAsset::Base, 100_000, slot);
+        swap_at(&mut m, MarketAsset::Quote, 100_000, slot);
+        arbitrage(&mut m, slot);
+        if remainder_value(&m) <= 2 {
+            break;
+        }
+    }
+    assert!(remainder_value(&m) <= 2, "remainder {}", remainder_value(&m));
+    m.assert_market_invariants().unwrap();
+}
+
+/// Toggle proof: with the program's step switched off every regression that
+/// needs it fails. The two absence tests (no trade, no fee) pass either way:
+/// they assert that no step is taken.
+#[test]
+fn depth_refill_toggle_proofs() {
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let tests: [(&str, fn()); 17] = [
+        ("oracle risk depth", an_oracle_market_regains_risk_depth_with_the_refill),
+        ("ceiling follows the refill", the_risk_ceiling_follows_only_the_refill_on_oracle_paths),
+        ("oracle leverage capacity", oracle_leverage_capacity_follows_the_refilled_ceiling),
+        ("half the swap fee", depth_refill_is_half_the_swap_base_fee),
+        ("slice bound", a_step_never_adds_more_than_its_slice),
+        ("random sequences", random_trade_sequences_never_beat_the_deployed_total),
+        ("held pushes", a_push_held_any_number_of_slots_never_pays),
+        ("LP fee cover", a_step_never_costs_lps_more_than_their_fee),
+        ("surcharges fund nothing", dynamic_surcharges_fund_no_step),
+        ("records the stepped curve", a_stepping_swap_records_the_curve_the_step_left),
+        ("leverage steps after its checks", leverage_trades_step_after_their_checks),
+        ("compounding reconciles", compounding_and_the_step_never_double_count),
+        ("returns the remainder", depth_refill_returns_the_remainder_with_trading),
+        ("moving oracle report", a_moving_oracle_report_does_not_stop_the_refill),
+        ("frozen carve-out", depth_refill_never_prices_a_frozen_carve_out),
+        ("hLP vaults", depth_refill_with_hlp_vaults),
+        ("write-offs and flows", depth_refill_survives_write_offs_and_lp_flows_mid_refill),
+    ];
+    let mut passed_off = Vec::new();
+    for (name, test) in tests {
+        if refill_off(true, || std::panic::catch_unwind(test)).is_ok() {
+            passed_off.push(name);
+        }
+    }
+    std::panic::set_hook(hook);
+    assert!(passed_off.is_empty(), "passed with the refill off: {passed_off:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Oracle markets: the recognized risk depth follows the refill.
+// ---------------------------------------------------------------------------
+
+/// Guided at 0.999, 300 bps, after a 100k quote-debt write-off: the market,
+/// its native depth before the loss and right after it. Without dynamic
+/// fees nothing but the refill adds liquidity, which isolates the ceiling;
+/// with them, surcharges that overflow into principal add some too.
+fn guided_after_loss(dynamic_fees: bool) -> (Market, u128, u128) {
+    let mut m = pool(Pool::Guided(9_990));
+    m.config.swap_fee_bps = 300;
+    if !dynamic_fees {
+        m.config.amm.divergence_fee_coefficient_nad = 0;
+        m.config.amm.volatility_fee_coefficient_nad = 0;
+    }
+    let native0 = depth(&m);
+    let mut position = seeded_position(&mut m, MarketAsset::Quote, 100_000, 95_000);
+    m.refresh_risk_at_slot(SLOT).unwrap();
+    emergency(&mut m, &mut position, MarketAsset::Quote).unwrap();
+    let native_loss = depth(&m);
+    (m, native0, native_loss)
+}
+
+/// Balanced two-way flow (a base and a quote seller of 50k each slot) until
+/// the remainder is gone or 5,000 slots pass. Returns the last slot.
+fn balanced_flow(m: &mut Market) -> u64 {
+    let mut slot = SLOT;
+    for _ in 0..5_000 {
+        slot += 1;
+        swap_at(m, MarketAsset::Base, 50_000, slot).unwrap();
+        swap_at(m, MarketAsset::Quote, 50_000, slot).unwrap();
+        if remainder_value(m) <= 2 {
+            break;
+        }
+    }
+    slot
+}
+
+/// After a write-off on an oracle-guided market, trading refills the
+/// remainder and the recognized risk depth comes back with it: native depth
+/// goes from 0.899 to about 0.991 of the start, and the ceiling rises by the
+/// tail the steps returned (about 0.087), which leaves the depth risk reads
+/// take within one percent of native. The rest of native's growth is
+/// oracle-priced trading, which the refill does not cause and the ceiling
+/// does not count (without the refill, native still grows to 0.907 and the
+/// ceiling stays at the post-loss tail). The ceiling never passes the tail
+/// before the loss, and no read passes the live depth.
+#[test]
+fn an_oracle_market_regains_risk_depth_with_the_refill() {
+    let (m, native0, native_loss) = guided_after_loss(false);
+    let tail0 = native0;
+    let recognized_loss = m.recognized_oracle_depth(native_loss).unwrap();
+    let mut on = m.clone();
+    balanced_flow(&mut on);
+    assert!(remainder_value(&on) <= 2, "remainder {} left", remainder_value(&on));
+    let mut off = m.clone();
+    refill_off(true, || balanced_flow(&mut off));
+    assert_eq!(off.recognized_oracle_depth(depth(&off)).unwrap(), recognized_loss, "risk depth moved without the refill");
+    let (native_on, native_off) = (depth(&on), depth(&off));
+    let recognized_on = on.recognized_oracle_depth(native_on).unwrap();
+    assert!(native_on - native_loss > (native0 - native_loss) / 2, "native depth {native_loss} -> {native_on} of {native0}");
+    assert!(recognized_on <= native_on && recognized_on * 100 >= native_on * 99, "risk depth {recognized_on} vs native {native_on}");
+    let gain = on.oracle.recognized_tail_liquidity - off.oracle.recognized_tail_liquidity;
+    let refilled = native_on - native_off;
+    assert!(gain * 100 >= refilled * 95 && gain * 100 <= refilled * 105, "ceiling gain {gain} vs the refill's depth {refilled}");
+    assert!(on.oracle.recognized_tail_liquidity <= tail0, "ceiling {} above the tail before the loss {tail0}", on.oracle.recognized_tail_liquidity);
+}
+
+/// Pushes on an oracle market in both directions and every fee-collect
+/// mode, each funding a step at its pushed point and then unwound to the
+/// oracle price, compared with the same pushes and the refill off. The
+/// unwinds alone leave the ceiling above the live tail (oracle-priced round
+/// trips lower native liquidity; up to 5.6% here with the refill off), and
+/// reads then take the live tail. The refill never widens that gap by more
+/// than one step's tail (measured: it narrows it), no read passes the live
+/// depth, and after a full refill the ceiling is still below the tail
+/// before the loss.
+#[test]
+fn the_risk_ceiling_follows_only_the_refill_on_oracle_paths() {
+    for mode in [SWAP_FEE_COLLECT_INPUT_ASSET, SWAP_FEE_COLLECT_BASE_ONLY, SWAP_FEE_COLLECT_QUOTE_ONLY] {
+        let run = |off: bool| {
+            refill_off(off, || {
+                let (mut m, tail0, _) = guided_after_loss(false);
+                m.config.amm.swap_fee_collect_mode = mode;
+                let mut slot = SLOT;
+                let mut rows = Vec::new();
+                for push in [10_u64, 100, 300, 1_000] {
+                    for asset_in in [MarketAsset::Base, MarketAsset::Quote] {
+                        slot += 1;
+                        let before = m.oracle.recognized_tail_liquidity;
+                        let reserve = u64::try_from(if asset_in == MarketAsset::Base { priced(&m).0 } else { priced(&m).1 }).unwrap();
+                        let ran = swap_at(&mut m, asset_in, reserve * push / 100, slot).is_some();
+                        let step = m.oracle.recognized_tail_liquidity as i128 - before as i128;
+                        assert!(m.recognized_oracle_depth(depth(&m)).unwrap() <= depth(&m));
+                        if ran {
+                            arbitrage(&mut m, slot);
+                        }
+                        assert!(m.recognized_oracle_depth(depth(&m)).unwrap() <= depth(&m));
+                        rows.push((step, m.oracle.recognized_tail_liquidity as i128 - m.amm.concentrated_curve_cache.tail_liquidity as i128));
+                    }
+                }
+                let mut later = slot;
+                for _ in 0..5_000 {
+                    later += 1;
+                    let _ = swap_at(&mut m, MarketAsset::Base, 50_000, later);
+                    let _ = swap_at(&mut m, MarketAsset::Quote, 50_000, later);
+                    if remainder_value(&m) <= 2 {
+                        break;
+                    }
+                }
+                (rows, m.oracle.recognized_tail_liquidity, tail0)
+            })
+        };
+        let ((on, ceiling_on, tail0), (off, _, _)) = (run(false), run(true));
+        let largest_step = on.iter().map(|row| row.0).max().unwrap();
+        if mode != SWAP_FEE_COLLECT_QUOTE_ONLY {
+            assert!(largest_step > 0, "mode {mode}: the pushes funded no step");
+        }
+        for (i, (row_on, row_off)) in on.iter().zip(off.iter()).enumerate() {
+            assert!(row_on.1 - row_off.1 <= largest_step, "mode {mode} push {i}: the refill widened the gap to the live tail by {}", row_on.1 - row_off.1);
+        }
+        assert!(ceiling_on <= tail0, "mode {mode}: ceiling {ceiling_on} above the tail before the loss {tail0}");
+    }
+}
+
+/// Leverage capacity on an oracle market follows the restored ceiling: the
+/// curve depth the risk snapshot holds, which borrowing and leverage
+/// admission read, returns with the refill and stays at the post-loss level
+/// without it, and the leverage reference depth rises with it.
+#[test]
+fn oracle_leverage_capacity_follows_the_refilled_ceiling() {
+    let (m, _, native_loss) = guided_after_loss(false);
+    let run = |off: bool| {
+        refill_off(off, || {
+            let mut t = m.clone();
+            t.config.ema_half_life_ms = crate::constants::MIN_HALF_LIFE_MS;
+            let slot = balanced_flow(&mut t);
+            // Let the depth EMA settle on the new depth.
+            let later = slot + 1_000_000;
+            touch(&mut t, later);
+            t.refresh_risk_at_slot(later).unwrap();
+            next_slot_principal(&mut t);
+            (t.risk.observed_curve_depth_nad, t.leverage_reference_depth(MarketAsset::Base).unwrap(), depth(&t))
+        })
+    };
+    let ((observed_on, reference_on, native_on), (observed_off, reference_off, _)) = (run(false), run(true));
+    assert!(observed_on <= native_on && observed_on * 100 >= native_on * 99, "observed depth {observed_on} vs native {native_on}");
+    assert!(observed_off * 10_000 <= native_loss * 10_001, "observed depth without the refill {observed_off} vs post-loss {native_loss}");
+    assert!(reference_on > reference_off, "leverage reference {reference_on} vs {reference_off}");
+}
+
+/// With dynamic fees, surcharges that overflow into principal add liquidity
+/// the ceiling does not recognize (as with fee compounding, a separate gap):
+/// what the refill returns is recognized, the rest is not (ignored; run with
+/// --ignored --nocapture).
+#[test]
+#[ignore]
+fn depth_refill_measure_oracle_ceiling_with_dynamic_fees() {
+    let (m, native0, native_loss) = guided_after_loss(true);
+    let mut on = m.clone();
+    balanced_flow(&mut on);
+    let mut off = m.clone();
+    refill_off(true, || balanced_flow(&mut off));
+    println!(
+        "native: start {native0}, after loss {native_loss}, after flow with refill {}, without {}; recognized after flow with refill {}, without {}",
+        depth(&on),
+        depth(&off),
+        on.recognized_oracle_depth(depth(&on)).unwrap(),
+        off.recognized_oracle_depth(depth(&off)).unwrap()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Regime matrix: one table of markets and trades, each row labelled.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Curve {
+    Cpmm,
+    FourX,
+    X500,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Vaults {
+    Off,
+    On,
+    /// Vaults on, the base vault frozen after the loss.
+    Frozen,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Trade {
+    /// A spot swap selling the remainder's token.
+    SpotIn,
+    /// A spot swap selling the other token.
+    SpotOut,
+    Open,
+    /// Margin-only increase (spot cash policy, still a leverage trade).
+    Increase,
+    Decrease,
+    PartialClose,
+    FullClose,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Row {
+    curve: Curve,
+    dynamic_fees: bool,
+    lambda_bps: u16,
+    mode: u8,
+    compounding_bps: u16,
+    protocol_bps: u16,
+    vaults: Vaults,
+    /// The token left idle by the write-off.
+    remainder: MarketAsset,
+    decimals: (u8, u8),
+    /// Tokens on each side.
+    tokens: u64,
+    trade: Trade,
+}
+
+impl Row {
+    fn label(&self) -> String {
+        format!(
+            "{:?} dyn {} λ {} mode {} compounding {} protocol {} vaults {:?} remainder {:?} decimals {}/{} tokens {} {:?}",
+            self.curve,
+            self.dynamic_fees,
+            self.lambda_bps,
+            self.mode,
+            self.compounding_bps,
+            self.protocol_bps,
+            self.vaults,
+            self.remainder,
+            self.decimals.0,
+            self.decimals.1,
+            self.tokens,
+            self.trade
+        )
+    }
+}
+
+/// The market a row describes, right after an honest write-off of 30% of the
+/// debt side, which leaves `row.remainder` idle.
+fn matrix_market(row: &Row) -> Option<Market> {
+    let (bd, qd) = row.decimals;
+    let mut m = test_market(row.tokens * 10_u64.pow(u32::from(bd)), row.tokens * 10_u64.pow(u32::from(qd)));
+    m.base_side.asset_decimals = bd;
+    m.quote_side.asset_decimals = qd;
+    m.config.swap_fee_bps = 30;
+    let amplification = match row.curve {
+        Curve::Cpmm => 1,
+        Curve::FourX => 4,
+        Curve::X500 => 500,
+    };
+    if row.dynamic_fees {
+        m.config.divergence_fee_share_cap_bps = 2_000;
+        m.config.volatility_fee_share_cap_bps = 2_000;
+    }
+    m.config.amm = AmmConfig {
+        peak_amplification_nad: amplification * NAD,
+        core_half_width_bps: if amplification >= 100 { 10 } else if amplification > 1 { 100 } else { 0 },
+        fade_width_bps: if amplification >= 100 { 40 } else if amplification > 1 { 400 } else { 0 },
+        center_ema_half_life_ms: MIN_HALF_LIFE_MS,
+        volatility_half_life_ms: MIN_HALF_LIFE_MS,
+        volatility_shock_cap_nad: NAD / 10,
+        volatility_cap_nad: NAD,
+        divergence_fee_coefficient_nad: if row.dynamic_fees { 10 * NAD } else { 0 },
+        volatility_fee_coefficient_nad: if row.dynamic_fees { NAD / 10 } else { 0 },
+        swap_fee_collect_mode: row.mode,
+        compounding_fee_bps: row.compounding_bps,
+        ..AmmConfig::default()
+    };
+    *m.amm = AmmState::default();
+    m.risk = Risk::default();
+    m.prepare_amm_for_swap(0).unwrap();
+    m.refresh_risk().unwrap();
+    m.synchronize_tranche_income();
+    if row.lambda_bps > 0 {
+        let price = spot_e18(&m);
+        m.oracle.policy = OraclePolicy { lambda_bps: row.lambda_bps, adjustment_cap_nad: 2 * NAD, ..OraclePolicy::default() };
+        m.oracle.runtime = RuntimePricing::bind(m.oracle.policy, OracleObservation { price_e18: price, ..OracleObservation::default() });
+        m.checkpoint_oracle_risk_depth(false).unwrap();
+        m.refresh_risk().unwrap();
+    }
+    if row.vaults != Vaults::Off {
+        m.config.target_hlp_leverage_bps = 20_000;
+        m.config.settlement_divergence_bps = 10_000;
+        for asset in [MarketAsset::Base, MarketAsset::Quote] {
+            let amount = m.curve_reserve(asset).unwrap() / 10;
+            m.deposit_single_sided(asset, amount, 1).ok()?;
+            m.finalize_amm_transition_and_observe_risk(0).ok()?;
+        }
+    }
+    let debt_asset = row.remainder.opposite();
+    let debt = m.curve_reserve(debt_asset).unwrap() * 3 / 10;
+    let collateral = worth(&m, debt_asset, debt, row.remainder, 96);
+    let mut position = seeded_position(&mut m, debt_asset, debt, collateral);
+    m.refresh_risk_at_slot(SLOT).unwrap();
+    emergency(&mut m, &mut position, debt_asset).ok()?;
+    next_slot_principal(&mut m);
+    if row.vaults == Vaults::Frozen {
+        let basis = m.hlp_curve_basis_from_reserves_nad(m.curve_reserves_nad().unwrap()).unwrap();
+        m.freeze_hlp_vault_from_basis(MarketAsset::Base, &basis).ok()?;
+    }
+    m.refresh_risk_at_slot(SLOT + 1).unwrap();
+    Some(m)
+}
+
+/// Atoms of `to` worth `percent`% of `amount` atoms of `from` at the market's
+/// spot.
+fn worth(m: &Market, from: MarketAsset, amount: u64, to: MarketAsset, percent: u128) -> u64 {
+    let quote_nad = nad_value(m, from, u128::from(amount), spot_e18(m)) * percent / 100;
+    let atom = m.normalize_amount(1, m.side(to).asset_decimals).unwrap();
+    let to_nad = match to {
+        MarketAsset::Quote => quote_nad,
+        MarketAsset::Base => quote_nad * PRICE_SCALE / spot_e18(m),
+    };
+    u64::try_from(to_nad / atom).unwrap()
+}
+
+/// Value in quote nad of `atoms` of `asset` at a base price of `price_e18`
+/// (quote nad per base nad).
+fn nad_value(m: &Market, asset: MarketAsset, atoms: u128, price_e18: u128) -> u128 {
+    let amount = m.normalize_amount(atoms, m.side(asset).asset_decimals).unwrap();
+    match asset {
+        MarketAsset::Quote => amount,
+        MarketAsset::Base => amount * price_e18 / PRICE_SCALE,
+    }
+}
+
+/// The best one-trade profit, in quote nad, against an outside price of
+/// `price_e18`, taken in the direction the curve is off. Leaves `m` as it is.
+fn best_trade_back(m: &Market, slot: u64, price_e18: u128) -> i128 {
+    let spot = spot_e18(m);
+    if spot == price_e18 {
+        return 0;
+    }
+    let asset_in = if spot < price_e18 { MarketAsset::Quote } else { MarketAsset::Base };
+    let cap = m.side(asset_in.opposite()).reserves.cash_reserve.max(1);
+    let profit = |a: u64| -> i128 {
+        let mut t = m.clone();
+        refill_off(false, || swap_with(&mut t, asset_in, a, slot, 0)).map_or(i128::MIN, |(out, _)| {
+            nad_value(m, asset_in.opposite(), u128::from(out), price_e18) as i128 - nad_value(m, asset_in, u128::from(a), price_e18) as i128
+        })
+    };
+    let deviation = spot.abs_diff(price_e18) as f64 / price_e18 as f64;
+    let input_reserve = match asset_in {
+        MarketAsset::Base => priced(m).0,
+        MarketAsset::Quote => priced(m).1,
+    } as f64;
+    let mut hi = ((input_reserve * deviation / 2.0) as u64).clamp(1, cap);
+    while hi < cap && profit(hi.saturating_mul(2).min(cap)) > profit(hi) {
+        hi = hi.saturating_mul(2).min(cap);
+    }
+    let (mut lo, mut hi) = (hi / 4, hi.saturating_mul(2).min(cap));
+    while hi - lo > 2.max(lo / 4_000) {
+        let a = lo + (hi - lo) / 3;
+        let b = hi - (hi - lo) / 3;
+        if profit(a) < profit(b) {
+            lo = a;
+        } else {
+            hi = b;
+        }
+    }
+    (lo..=hi).step_by(((hi - lo) / 8).max(1) as usize).map(profit).max().unwrap().max(0)
+}
+
+/// One row's trade on `m`: the market after it, what the trade itself
+/// reports (output or the position's checked number) and its fee.
+fn matrix_trade(m: &Market, row: &Row, slot: u64, off: bool) -> std::result::Result<(Market, u64, SwapFeeBreakdown), String> {
+    refill_off(off, || {
+        let mut t = m.clone();
+        let pay = row.remainder;
+        let reserve = |t: &Market, asset: MarketAsset| u64::try_from(t.curve_reserve(asset).unwrap()).unwrap();
+        let fail = |e: anchor_lang::error::Error| format!("{e:?}");
+        match row.trade {
+            Trade::SpotIn | Trade::SpotOut => {
+                let asset_in = if row.trade == Trade::SpotIn { pay } else { pay.opposite() };
+                let (pb, pq) = priced(&t);
+                let amount = (u64::try_from(if asset_in == MarketAsset::Base { pb } else { pq }).unwrap() / 5).max(1);
+                let (out, fee) = swap_with(&mut t, asset_in, amount, slot, row.protocol_bps).ok_or("swap refused")?;
+                Ok((t, out, fee))
+            }
+            Trade::Open => {
+                let margin = (reserve(&t, pay) / 100).max(1);
+                let mut position = empty_position();
+                let prepared = prepare_leverage_with(&mut t, pay, 2 * margin, slot, SwapCashPolicy::Borrow { asset: pay, amount: margin }, row.protocol_bps);
+                let quote = prepared.leverage_quote();
+                let receipt = t
+                    .open_leverage(&mut position, Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::default(), 0, pay, margin, 20_000, quote.amount_out, prepared, full_fee_credit(&quote), 0, slot, 255, row.protocol_bps, ProtocolAuctionSplit::default(), LeverageCollateralFee::default())
+                    .map_err(fail)?;
+                Ok((t, receipt.closeout_value, quote.fee_breakdown))
+            }
+            Trade::Increase => {
+                let debt = (reserve(&t, pay) / 100).max(1);
+                let collateral = worth(&t, pay, debt, pay.opposite(), 300);
+                let mut position = seeded_position(&mut t, pay, debt, collateral);
+                next_slot_principal(&mut t);
+                t.refresh_risk_at_slot(slot).unwrap();
+                let margin = (debt / 2).max(1);
+                let prepared = prepare_leverage_with(&mut t, pay, margin, slot, SwapCashPolicy::Spot, row.protocol_bps);
+                let quote = prepared.leverage_quote();
+                let receipt = t
+                    .increase_leverage(&mut position, 0, margin, quote.amount_out, prepared, full_fee_credit(&quote), row.protocol_bps, ProtocolAuctionSplit::default(), slot, 0, LeverageCollateralFee::default())
+                    .map_err(fail)?;
+                Ok((t, receipt.closeout_value, quote.fee_breakdown))
+            }
+            Trade::Decrease | Trade::PartialClose | Trade::FullClose => {
+                let debt_asset = pay.opposite();
+                let debt = (reserve(&t, debt_asset) / 100).max(1);
+                let collateral = worth(&t, debt_asset, debt, pay, 300).max(5);
+                let mut position = seeded_position(&mut t, debt_asset, debt, collateral);
+                next_slot_principal(&mut t);
+                t.refresh_risk_at_slot(slot).unwrap();
+                if row.trade == Trade::Decrease {
+                    let debit = (collateral / 5).max(1);
+                    let mut prepared = prepare_leverage_with(&mut t, pay, debit, slot, SwapCashPolicy::Decrease { debt_asset, debt_shares: position.debt_shares, debt_principal: position.debt_principal }, row.protocol_bps);
+                    let quote = prepared.leverage_quote();
+                    let receipt = t
+                        .decrease_leverage(&mut position, debit, 0, u64::MAX, &mut prepared, full_fee_credit(&quote), row.protocol_bps, ProtocolAuctionSplit::default(), slot, 0, LeverageCollateralFee::default())
+                        .map_err(fail)?;
+                    return Ok((t, receipt.closeout_value, quote.fee_breakdown));
+                }
+                let close_bps = if row.trade == Trade::PartialClose { 5_000 } else { BPS_DENOMINATOR };
+                let slice = t.leverage_close_slice(&position, close_bps).map_err(fail)?;
+                let prepared = prepare_leverage_with(&mut t, pay, slice.collateral_amount, slot, SwapCashPolicy::Close { debt_asset, debt_shares: position.debt_shares, debt_principal: position.debt_principal, shares_to_burn: slice.debt_shares }, row.protocol_bps);
+                let quote = prepared.leverage_quote();
+                let receipt = if close_bps == BPS_DENOMINATOR {
+                    t.close_leverage(&mut position, 0, prepared, full_fee_credit(&quote), row.protocol_bps, ProtocolAuctionSplit::default(), slot, LeverageCollateralFee::default())
+                } else {
+                    t.partial_close_leverage(&mut position, close_bps, 0, prepared, full_fee_credit(&quote), row.protocol_bps, ProtocolAuctionSplit::default(), slot, 0, LeverageCollateralFee::default())
+                }
+                .map_err(fail)?;
+                Ok((t, receipt.residual.max(receipt.remaining_closeout_value), quote.fee_breakdown))
+            }
+        }
+    })
+}
+
+/// A leverage trade's swap at a protocol share, funding its step unless the
+/// refill is off.
+fn prepare_leverage_with(m: &mut Market, asset_in: MarketAsset, amount: u64, slot: u64, policy: SwapCashPolicy, protocol_bps: u16) -> PreparedLeverageSwap {
+    let mut prepared = SwapRequest { current_slot: slot, current_unix_timestamp: 0, asset_in, reserve_credit: amount, protocol_fee_bps: protocol_bps }
+        .prepare_with_cash_policy(m, policy)
+        .unwrap();
+    prepared.funds_depth_refill = !REFILL_OFF.with(|o| o.get());
+    prepared
+}
+
+/// What one row showed.
+enum Outcome {
+    /// The step it took (nad of the fee token) and what the next trader
+    /// gained from it (quote nad).
+    Ran { moved: i128, extra: i128 },
+    /// The trade is refused with the refill off and on alike (the row's
+    /// pool cannot carry it); the reason.
+    Refused(String),
+}
+
+/// Run one row and check it: the trade reports the same with the refill on
+/// and off; the step is exactly min(remainder, half the base fee, the LPs'
+/// share) of the fee token's remainder, or nothing when the fee is paid in
+/// the other token; inventory, the other remainder and the priced point
+/// reconcile to the atom and the curve is the one fitted at the point; the
+/// next trader gains no more than the step's slice, and no more than the
+/// fee the LPs kept.
+fn check_row(row: &Row) -> Outcome {
+    let label = row.label();
+    let Some(m) = matrix_market(row) else { return Outcome::Refused("loss setup refused".into()) };
+    let slot = SLOT + 1;
+    let price = spot_e18(&m);
+    let (on, off) = (matrix_trade(&m, row, slot, false), matrix_trade(&m, row, slot, true));
+    let ((on, reported_on, fee), (off, reported_off, _)) = match (on, off) {
+        (Ok(on), Ok(off)) => (on, off),
+        (Err(a), Err(b)) if a == b => return Outcome::Refused(a),
+        (on, off) => panic!("{label}: the refill changed whether the trade runs: on {:?}, off {:?}", on.err(), off.err()),
+    };
+    assert_eq!(reported_on, reported_off, "{label}: the step reached the trade's own result");
+    let fee_asset = MarketAsset::try_from_code(fee.fee_asset).unwrap();
+    let offset = |m: &Market, asset: MarketAsset| match asset {
+        MarketAsset::Base => m.amm.hlp_funding_base_pricing_offset_nad,
+        MarketAsset::Quote => m.amm.hlp_funding_quote_pricing_offset_nad,
+    };
+    let decimals = m.side(fee_asset).asset_decimals;
+    let lp_fee = fee.base_fee_debit - fee.base_fee_debit * u64::from(row.protocol_bps) / 10_000;
+    let funded = (m.normalize_amount(u128::from(fee.base_fee_debit), decimals).unwrap() / 2).min(m.normalize_amount(u128::from(lp_fee), decimals).unwrap());
+    let expected = i128::try_from(offset(&off, fee_asset).unsigned_abs().min(funded)).unwrap();
+    let moved = offset(&on, fee_asset) - offset(&off, fee_asset);
+    assert_eq!(moved, expected, "{label}: step");
+    if fee_asset != row.remainder {
+        assert_eq!(offset(&on, row.remainder), offset(&off, row.remainder), "{label}: an unfunded remainder moved");
+    }
+    assert_eq!(offset(&on, fee_asset.opposite()), offset(&off, fee_asset.opposite()), "{label}: the other remainder moved");
+    assert_eq!(on.ordinary_inventory_point_nad().unwrap(), off.ordinary_inventory_point_nad().unwrap(), "{label}: inventory");
+    let (p_on, p_off) = (on.ordinary_curve_point_nad().unwrap(), off.ordinary_curve_point_nad().unwrap());
+    let grew = match fee_asset {
+        MarketAsset::Base => (p_on.base_reserve as i128 - p_off.base_reserve as i128, p_on.quote_reserve as i128 - p_off.quote_reserve as i128),
+        MarketAsset::Quote => (p_on.quote_reserve as i128 - p_off.quote_reserve as i128, p_on.base_reserve as i128 - p_off.base_reserve as i128),
+    };
+    assert_eq!(grew, (moved, 0), "{label}: priced point");
+    if moved > 0 {
+        let fitted = crate::transitions::amm::prepare_concentrated_cache_at_point(p_on.base_reserve, p_on.quote_reserve, on.current_curve_center_price_e18().unwrap(), on.config.amm.concentrated_curve_parameters().unwrap()).unwrap();
+        assert_eq!(on.amm.concentrated_curve_cache, fitted, "{label}: curve");
+    } else {
+        assert_eq!(on.amm.concentrated_curve_cache, off.amm.concentrated_curve_cache, "{label}: curve without a step");
+    }
+    if row.lambda_bps > 0 && off.oracle.recognized_ordinary_supply > 0 {
+        let (tail_on, tail_off) = (on.amm.concentrated_curve_cache.tail_liquidity, off.amm.concentrated_curve_cache.tail_liquidity);
+        let ceiling = if moved > 0 { off.oracle.recognized_tail_liquidity + tail_on.saturating_sub(tail_off) } else { off.oracle.recognized_tail_liquidity };
+        assert_eq!(on.oracle.recognized_tail_liquidity, ceiling, "{label}: risk ceiling");
+    }
+    on.assert_market_invariants().unwrap_or_else(|e| panic!("{label}: invariants {e:?}"));
+    let extra = best_trade_back(&on, slot, price) - best_trade_back(&off, slot, price);
+    let slice = (moved as u128) * match fee_asset {
+        MarketAsset::Quote => 1,
+        MarketAsset::Base => price,
+    } / match fee_asset {
+        MarketAsset::Quote => 1,
+        MarketAsset::Base => PRICE_SCALE,
+    };
+    // The best-trade search stops within a few atoms of either token.
+    let noise = 8 * (nad_value(&m, MarketAsset::Base, 1, price) + nad_value(&m, MarketAsset::Quote, 1, price)) as i128;
+    if moved == 0 {
+        assert_eq!(extra, 0, "{label}: no step, yet the next trade changed");
+    }
+    assert!(extra <= slice as i128 + noise, "{label}: next trader gained {extra} over the slice {slice}");
+    let lp_fee_value = nad_value(&m, fee_asset, u128::from(lp_fee), price) as i128;
+    assert!(extra <= lp_fee_value + noise, "{label}: the step cost LPs {extra}, more than their fee {lp_fee_value}");
+    Outcome::Ran { moved, extra }
+}
+
+/// The matrix: every trade on both remainder sides and every fee-collect
+/// mode on the SDK default, then each other regime varied one at a time
+/// across every trade and both remainder sides.
+fn matrix_rows() -> Vec<Row> {
+    let base = Row {
+        curve: Curve::Cpmm,
+        dynamic_fees: false,
+        lambda_bps: 0,
+        mode: SWAP_FEE_COLLECT_INPUT_ASSET,
+        compounding_bps: 0,
+        protocol_bps: 2_000,
+        vaults: Vaults::Off,
+        remainder: MarketAsset::Base,
+        decimals: (6, 6),
+        tokens: 1_000_000,
+        trade: Trade::SpotIn,
+    };
+    let trades = [Trade::SpotIn, Trade::SpotOut, Trade::Open, Trade::Increase, Trade::Decrease, Trade::PartialClose, Trade::FullClose];
+    let mut variants: Vec<Row> = [SWAP_FEE_COLLECT_INPUT_ASSET, SWAP_FEE_COLLECT_BASE_ONLY, SWAP_FEE_COLLECT_QUOTE_ONLY]
+        .map(|mode| Row { mode, ..base })
+        .to_vec();
+    variants.extend([
+        Row { curve: Curve::FourX, ..base },
+        Row { curve: Curve::X500, ..base },
+        Row { dynamic_fees: true, ..base },
+        Row { curve: Curve::FourX, dynamic_fees: true, ..base },
+        Row { lambda_bps: 9_990, dynamic_fees: true, ..base },
+        Row { lambda_bps: 9_990, curve: Curve::FourX, ..base },
+        Row { compounding_bps: 5_000, ..base },
+        Row { compounding_bps: 10_000, ..base },
+        Row { compounding_bps: 10_000, mode: SWAP_FEE_COLLECT_BASE_ONLY, ..base },
+        Row { protocol_bps: 0, ..base },
+        Row { protocol_bps: MAX_PROTOCOL_SWAP_SHARE_BPS, ..base },
+        Row { vaults: Vaults::On, ..base },
+        Row { vaults: Vaults::Frozen, ..base },
+        Row { vaults: Vaults::On, curve: Curve::FourX, ..base },
+        Row { decimals: (6, 9), ..base },
+        Row { decimals: (9, 6), ..base },
+        Row { tokens: 100, ..base },
+        Row { tokens: 1_000_000_000, ..base },
+    ]);
+    let mut rows = Vec::new();
+    for variant in variants {
+        for remainder in [MarketAsset::Base, MarketAsset::Quote] {
+            for trade in trades {
+                rows.push(Row { remainder, trade, ..variant });
+            }
+        }
+    }
+    rows
+}
+
+/// Every row of the regime matrix holds the step size, the reconciliation,
+/// the slice bound and the LP-fee cover. Steps are taken across the matrix,
+/// in every trade kind; a row a pool cannot carry is refused alike with the
+/// refill on and off, and few are.
+#[test]
+fn depth_refill_regime_matrix() {
+    let rows = matrix_rows();
+    let mut ran = 0;
+    let mut refused = Vec::new();
+    let mut stepped = std::collections::BTreeMap::<String, u32>::new();
+    for row in &rows {
+        match check_row(row) {
+            Outcome::Ran { moved, .. } => {
+                ran += 1;
+                if moved > 0 {
+                    *stepped.entry(format!("{:?}", row.trade)).or_default() += 1;
+                }
+            }
+            Outcome::Refused(reason) => refused.push(format!("{}: {reason}", row.label())),
+        }
+    }
+    assert!(refused.len() * 10 <= rows.len(), "{} of {} rows refused:\n{}", refused.len(), rows.len(), refused.join("\n"));
+    for trade in ["SpotIn", "SpotOut", "Open", "Increase", "Decrease", "PartialClose", "FullClose"] {
+        assert!(stepped.get(trade).copied().unwrap_or(0) > 0, "no {trade} row took a step: {stepped:?}");
+    }
+    println!("{ran} of {} rows ran; steps by trade {stepped:?}; refused {}", rows.len(), refused.len());
+}
+
+/// The matrix, one line per row (ignored; run with --ignored --nocapture).
+#[test]
+#[ignore]
+fn depth_refill_measure_regime_matrix() {
+    println!("row | step (nad of the fee token) | next trader's extra (quote nad)");
+    for row in matrix_rows() {
+        match check_row(&row) {
+            Outcome::Ran { moved, extra } => println!("{} | {moved} | {extra}", row.label()),
+            Outcome::Refused(reason) => println!("{} | refused: {reason}", row.label()),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Oracle fixture: bind a report the way every instruction does before
+// `update`.
+// ---------------------------------------------------------------------------
+
+struct OracleFeed {
+    key: Pubkey,
+    provider: Pubkey,
+    lamports: u64,
+    data: Vec<u8>,
+}
+
+fn oracle_market_after_loss() -> (Market, OracleFeed, crate::state::NormalizedOracleV1) {
+    let (mut m, _) = after_loss(Regime::Guided, Scenario::OneSide).unwrap();
+    m.base_side.asset_mint = Pubkey::new_unique();
+    m.quote_side.asset_mint = Pubkey::new_unique();
+    let provider = Pubkey::new_unique();
+    let key = Pubkey::new_unique();
+    m.oracle.policy = OraclePolicy {
+        format: crate::state::NORMALIZED_ORACLE_V1,
+        provider,
+        base_account: key,
+        base_feed_id: [7; 32],
+        lambda_bps: 9_990,
+        adjustment_cap_nad: 2 * NAD,
+        max_age_seconds: 1_000_000,
+        max_age_slots: 1_000_000,
+        max_confidence_bps: 100,
+        ..OraclePolicy::default()
+    };
+    let report = crate::state::NormalizedOracleV1 {
+        magic: crate::state::NORMALIZED_ORACLE_MAGIC,
+        feed_id: [7; 32],
+        base_mint: m.base_side.asset_mint,
+        quote_mint: m.quote_side.asset_mint,
+        price_nad: NAD,
+        confidence_nad: 0,
+        publish_time: 0,
+        publish_slot: 0,
+        sequence: 0,
+        status: 1,
+    };
+    let mut feed = OracleFeed { key, provider, lamports: 1, data: Vec::new() };
+    let mut r = report;
+    bind_report(&mut m, &mut feed, &mut r, NAD, SLOT + 1);
+    (m, feed, r)
+}
+
+fn bind_report(m: &mut Market, feed: &mut OracleFeed, report: &mut crate::state::NormalizedOracleV1, price_nad: u64, slot: u64) {
+    report.price_nad = price_nad;
+    report.sequence += 1;
+    report.publish_slot = slot;
+    report.publish_time = slot as i64;
+    feed.data = report.try_to_vec().unwrap();
+    let account = AccountInfo::new(&feed.key, false, false, &mut feed.lamports, &mut feed.data, &feed.provider, false, 0);
+    m.bind_oracle(&[account], &Clock { slot, unix_timestamp: slot as i64, ..Clock::default() }).unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// Measurements (ignored; run with --ignored --nocapture).
+// ---------------------------------------------------------------------------
+
+/// The refill's rate and cost: over 300 slots of flow (a seller of 20k base,
+/// then arbitrage at 1.0), base deployed per unit of base sold, the refill's
+/// cost to LPs per unit deployed (arbitrage with the refill less without,
+/// same flow), and days to refill the 600k and 100k write-offs' remainders
+/// at a daily spot turnover of 1x, 10x and 50x the pool's value (half of it
+/// base sold).
+#[test]
+#[ignore]
+fn depth_refill_measure_rate() {
+    println!("regime | base sold | deployed | deployed / sold | LP cost / deployed | days 600k (1x / 10x / 50x) | days 100k (1x / 10x / 50x)");
+    for r in [Regime::Sdk, Regime::CpmmFees, Regime::FourX, Regime::X500, Regime::Hlp1, Regime::Guided] {
+        let Some((m, _)) = after_loss(r, Scenario::OneSide) else { continue };
+        let sell = 20_000_u64;
+        let run = |off: bool| {
+            refill_off(off, || {
+                let mut t = m.clone();
+                let taken: i128 = (1..=300).map(|k| flow_slot(&mut t, sell, SLOT + k)).sum();
+                (t, taken)
+            })
+        };
+        let ((on, taken_on), (_, taken_off)) = (run(false), run(true));
+        let sold = 300 * u128::from(sell);
+        let deployed = remainder_value(&m) - remainder_value(&on);
+        let rate = deployed as f64 / sold as f64;
+        let pool_value = (m.curve_reserve(MarketAsset::Base).unwrap() + m.curve_reserve(MarketAsset::Quote).unwrap()) as f64;
+        let days = |idle: f64, turnover: f64| idle / (rate * turnover * pool_value / 2.0);
+        println!(
+            "{r:?} | {sold} | {deployed} | {rate:.5} | {:.4} | {:.0} / {:.0} / {:.1} | {:.0} / {:.1} / {:.1}",
+            (taken_on - taken_off) as f64 / deployed.max(1) as f64,
+            days(1_183_670.0, 1.0),
+            days(1_183_670.0, 10.0),
+            days(1_183_670.0, 50.0),
+            days(195_867.0, 1.0),
+            days(195_867.0, 10.0),
+            days(195_867.0, 50.0),
+        );
+    }
+}
+
+/// Pushes in the remainder's asset (base): what the steps add to the pusher
+/// (P&L with the refill less without) against the bound, half the base fees
+/// the push and its wash paid.
+#[test]
+#[ignore]
+fn depth_refill_measure_hold_lever() {
+    println!("regime | k | push % of priced base | wash per slot | P&L on | P&L off | lever (on - off) | base fees paid | bound (half the fees)");
+    for r in [Regime::Sdk, Regime::CpmmFees, Regime::X500, Regime::Guided] {
+        let (m, slot) = mid(r, Scenario::OneSide, SWAP_FEE_COLLECT_INPUT_ASSET).unwrap();
+        let base = u64::try_from(priced(&m).0).unwrap();
+        let fee_bps = u64::from(m.config.swap_fee_bps);
+        let mut worst = (i128::MIN, String::new());
+        for k in [1_u64, 3, 64, 512] {
+            for pct in [10_u64, 100, 1_000, 10_000] {
+                for wash in [false, true] {
+                    if wash && k > 64 {
+                        continue;
+                    }
+                    let amount = base.saturating_mul(pct) / 100;
+                    let w = if wash { amount / 10 } else { 0 };
+                    let (Some(on), Some(off)) = (hold(&m, MarketAsset::Base, amount, w, slot, k, true), hold(&m, MarketAsset::Base, amount, w, slot, k, false)) else {
+                        continue;
+                    };
+                    let fees = (amount + w * k.saturating_sub(1)) * fee_bps / 10_000;
+                    let bound = fees / 2;
+                    println!("{r:?} | {k} | {pct} | {w} | {on} | {off} | {} | {fees} | {bound}", on - off);
+                    let excess = on - off - i128::from(bound);
+                    if excess > worst.0 {
+                        worst = (excess, format!("k {k} push {pct}% wash {w}"));
+                    }
+                }
+            }
+        }
+        println!("{r:?} | worst lever - bound | {} at {}", worst.0, worst.1);
+    }
+}
+
+/// The lending drift: the lowest liquidation value of 1M base collateral
+/// (60 s risk EMA) over 1,500 slots of flow with arbitrage, relative to right
+/// after the loss, with the refill and without.
+#[test]
+#[ignore]
+fn depth_refill_measure_drift_with_flow() {
+    println!("regime | flow per slot (base sold) | refill on | refill off | remainder left");
+    for r in [Regime::Sdk, Regime::CpmmFees, Regime::FourX] {
+        for sell in [0_u64, 2_000, 20_000] {
+            let Some((m, _)) = after_loss(r, Scenario::OneSide) else { continue };
+            let run = |off: bool| {
+                refill_off(off, || {
+                    let mut t = m.clone();
+                    t.config.ema_half_life_ms = crate::constants::MIN_HALF_LIFE_MS;
+                    t.config.directional_ema_half_life_ms = crate::constants::MIN_HALF_LIFE_MS;
+                    t.refresh_risk_at_slot(SLOT).unwrap();
+                    let value = |t: &Market| t.linear_liquidation_collateral_value_nad(MarketAsset::Base, 1_000_000, &t.risk).unwrap() as f64;
+                    let v0 = value(&t);
+                    let mut low = v0;
+                    for k in 1..=1_500 {
+                        touch(&mut t, SLOT + k);
+                        if sell > 0 {
+                            swap_at(&mut t, MarketAsset::Base, sell, SLOT + k);
+                        }
+                        arbitrage(&mut t, SLOT + k);
+                        t.refresh_risk_at_slot(SLOT + k).unwrap();
+                        low = low.min(value(&t));
+                    }
+                    (low / v0, remainder_value(&t))
+                })
+            };
+            let ((on, left), (off, _)) = (run(false), run(true));
+            println!("{r:?} | {sell} | {on:.4} | {off:.4} | {left}");
+        }
+    }
+}

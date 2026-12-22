@@ -804,7 +804,7 @@ fn concentration_ramp_steps_keep_zero_fee_round_trips_bounded() {
     assert_eq!(tally.gains, 0, "{}", tally.worst);
 }
 
-/// DUSK-102: the widest decimal gap market creation accepts still seeds and
+/// The widest decimal gap market creation accepts still seeds and
 /// trades both ways. With one whole quote token worth $1M, $100 a side is
 /// 1,000 base tokens against 10^15 quote atoms.
 #[test]

@@ -14,7 +14,7 @@ impl Market {
 
     /// Market creation rejects a mint pair whose decimals are too far apart
     /// for the amount scale to hold every token amount of the less precise
-    /// mint (DUSK-102). Equal-precision mints pass at any decimals.
+    /// mint. Equal-precision mints pass at any decimals.
     pub fn validate_amount_scale(base_decimals: u8, quote_decimals: u8) -> Result<()> {
         let gap = Self::amount_scale(base_decimals, quote_decimals) - base_decimals.min(quote_decimals);
         require_gte!(MAX_AMOUNT_SCALE_GAP, gap, ErrorCode::UnsupportedAssetDecimals);

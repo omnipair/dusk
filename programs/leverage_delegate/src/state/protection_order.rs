@@ -40,8 +40,7 @@ impl ProtectionOrder {
     /// repayment CPI can debit less than requested, and an unspent allowance
     /// must not count as spending the per-execution cap. `payment_slack` is
     /// how far below the cap a whole-allowance debit can land: Dusk burns
-    /// whole debt shares, so repaying the cap can debit up to one share less
-    /// (Nemesis R4-LEV-04).
+    /// whole debt shares, so repaying the cap can debit up to one share less.
     pub fn accepts_health(
         &self,
         before: u64,

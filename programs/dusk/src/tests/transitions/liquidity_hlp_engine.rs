@@ -821,7 +821,7 @@ fn hlp_exit_imbalance_is_capped_by_the_bounded_market_price() {
     }
 }
 
-/// NM-204: a first hLP deposit must borrow at least one atom of the opposite
+/// A first hLP deposit must borrow at least one atom of the opposite
 /// asset. A vault can still own srLP with no debt once a partial exit takes
 /// its last debt atom. Its holders' exit, its quote and the orphan close after
 /// a complete direct burn must all clear that vault, after which the side
@@ -892,14 +892,14 @@ fn zero_debt_hlp_vault_exits_and_orphan_closes() {
 }
 
 
-/// Audit F2: an hLP stop order fires on `hlp_principal_nav_per_token_nad`,
+/// An hLP stop order fires on `hlp_principal_nav_per_token_nad`,
 /// which converts the vault's borrowed claim net of its funding debt at the
 /// current curve price. Every active-hLP swap re-hedges both vaults around its
 /// endpoint, so that net stays near zero and a same-slot price push of up to
 /// about 9x moves the stop NAV by less than a basis point. Accrued funding
 /// opens a small shortfall that is converted at the price; it does not change
 /// the result. If a change ever leaves an active vault exposed to a swap, this
-/// test fails and the finding returns.
+/// test fails.
 #[test]
 fn a_same_slot_swap_cannot_push_the_hlp_stop_nav() {
     use crate::state::{AmmConfig, AmmState};
@@ -977,8 +977,7 @@ fn a_same_slot_swap_cannot_push_the_hlp_stop_nav() {
     }
 }
 
-/// Audit AMM-01: the audit's market, where a one-atom first hLP deposit is
-/// accepted.
+/// A market where a one-atom first hLP deposit is accepted.
 fn amm01_market() -> Market {
     use crate::constants::{DEFAULT_BORROW_APR_NAD, MARKET_LAYOUT_VERSION};
     use crate::state::{AmmConfig, Debt, MarketConfig, MarketSide, ReserveShares, Reserves};
@@ -1021,7 +1020,7 @@ fn amm01_market() -> Market {
     market
 }
 
-/// Audit AMM-01: a one-atom first deposit, then funding and swaps, round the
+/// A one-atom first deposit, then funding and swaps, round the
 /// base cohort down to nothing while its receipt stays outstanding.
 fn amm01_dust_cohort() -> (Market, u64) {
     use crate::transitions::amm::SwapRequest;
@@ -1050,18 +1049,17 @@ fn amm01_dust_cohort() -> (Market, u64) {
     panic!("the one-atom cohort never rounded down to nothing");
 }
 
-/// Audit AMM-01: before the fix, every deposit into the rounded cohort
-/// priced against a NAV of zero and reverted, and DUSK-074 keeps a stranger
-/// from rotating it, so one atom blocked the side for good. The next deposit
-/// now restarts the vault as a first deposit and the dust receipt keeps a
-/// claim of about one atom.
+/// Priced against a NAV of zero, every deposit into the rounded cohort would
+/// revert, and only an explicit settlement rotates a cohort, so one atom
+/// would block the side for good. The next deposit restarts the vault as a
+/// first deposit and the dust receipt keeps a claim of about one atom.
 #[test]
 fn a_rounded_dust_hlp_cohort_restarts_on_the_next_deposit() {
     let (dust, slot) = amm01_dust_cohort();
     let vault = dust.base_hlp_vault;
     assert_eq!(vault.hlp_supply, 1);
     assert!(!vault.terminal_settled && !dust.hlp_frozen(MarketAsset::Base));
-    // DUSK-074 still holds: no one can rotate the cohort away.
+    // The rotation rule still holds: no one can rotate the cohort away.
     assert!(dust
         .clone()
         .retire_hlp_cohort(MarketAsset::Base, 1, Pubkey::new_unique())
@@ -1105,9 +1103,8 @@ fn a_rounded_dust_hlp_cohort_restarts_on_the_next_deposit() {
     market.assert_market_invariants().unwrap();
 }
 
-/// Audit AMM-01: only rounded dust that is small next to the deposit
-/// restarts a vault. A terminally settled cohort keeps the rotation path
-/// DUSK-074 reserves for it.
+/// Only rounded dust that is small next to the deposit restarts a vault. A
+/// terminally settled cohort keeps the rotation path reserved for it.
 #[test]
 fn only_rounded_dust_small_next_to_the_deposit_restarts_a_vault() {
     let (dust, _) = amm01_dust_cohort();
@@ -1121,7 +1118,7 @@ fn only_rounded_dust_small_next_to_the_deposit_restarts_a_vault() {
     assert!(settled.deposit_single_sided(MarketAsset::Base, 10_000 * NAD, 1).is_err());
 }
 
-/// Audit AMM-01: a vault that holds nothing does not keep the market from
+/// A vault that holds nothing does not keep the market from
 /// resetting at `MIN_LIQUIDITY`, so the last LP can exit in full. The swap
 /// account layout still counts its receipts.
 #[test]

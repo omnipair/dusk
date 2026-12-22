@@ -34,7 +34,7 @@ fn a_market_at_1_94e_minus_9_values_collateral_on_both_sides_at_its_price() {
     assert_eq!(spot, 1_941_463_405);
     let risk = market.current_risk().unwrap();
     assert_eq!(risk.base_price_ema_e18, spot);
-    // The quote price comes from the same reserves (Nemesis P154-LEND-02).
+    // The quote price comes from the same reserves.
     // The reciprocal of the floored base price reads it about 5e-10 high.
     assert_eq!(risk.quote_price_ema_e18, Price::from_reserves(base, quote, Rounding::Down).unwrap());
     assert_eq!(risk.quote_price_ema_e18, 515_075_379_187_587_607_792_643_767);
@@ -106,7 +106,7 @@ fn narrowest_curve_parameters() -> ConcentratedCurveParameters {
 }
 
 /// Every curve shape in the repository builds, and trades both ways, at
-/// centers from 1e-15 to 1e12 quote per base (P154-AMM-01). On a sqrt
+/// centers from 1e-15 to 1e12 quote per base. On a sqrt
 /// coordinate floored at 1e9 the bands rounded onto each other: Stable
 /// failed at 1e-12, TailFloor below about 7e-14, Moderate below about
 /// 8e-16, and the 1 bp / 1 bp shape across [1e-12, 1e-10].
@@ -162,7 +162,7 @@ fn every_curve_shape_builds_and_trades_from_1e_minus_15_to_1e12() {
     }
 }
 
-/// P154-AMM-01: a market of the narrowest shape seeded near 1e-10 used to
+/// A market of the narrowest shape seeded near 1e-10 used to
 /// lock after one large sale. The controller builds its candidate curve
 /// before checking that a move is funded, and with the sqrt coordinate
 /// floored at 1e9 that curve failed below about 1e-10, so every later swap
@@ -196,7 +196,7 @@ fn a_narrow_market_near_1e_minus_10_keeps_trading_and_exiting_after_a_large_sale
     }
 }
 
-/// Nemesis P154-AMM-02: a forced one-unit EMA step was a fixed velocity of
+/// A forced one-unit EMA step was a fixed velocity of
 /// one 1e-18 unit per refresh, a millionth of a 1e-12 price. Spot pushed
 /// about 2% and refreshed every slot for an hour moved the 12-hour risk EMA
 /// about 180 bps instead of 11.3. With a sub-unit remainder each EMA keeps
@@ -239,7 +239,7 @@ fn risk_emas_keep_their_half_life_at_the_launch_range_edges() {
     }
 }
 
-/// Nemesis P154-LEND-02: risk read the quote price as the reciprocal of the
+/// Risk read the quote price as the reciprocal of the
 /// floored base price, which reads it high by up to one part in the base
 /// price's units: about 0.6% at 1.5e-16. Risk and the side snapshots now
 /// read both prices from the same curve reserves.

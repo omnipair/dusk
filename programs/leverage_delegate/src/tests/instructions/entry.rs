@@ -106,7 +106,7 @@ fn an_entry_order_living_only_inside_the_launch_window_is_refused() {
 /// Creation requires the fee on `margin * multiplier`; execution charges the
 /// fee on the opened notional (credited margin plus debt from the forwarded
 /// margin), which can never exceed it, so a funded order stays executable
-/// under an unchanged transfer-fee schedule (DUSK-009).
+/// under an unchanged transfer-fee schedule.
 #[test]
 fn creation_fee_deposit_covers_every_executable_notional() {
     for margin in [1_u64, 7, 999, 1_000, 123_456, 10_000_000_000] {

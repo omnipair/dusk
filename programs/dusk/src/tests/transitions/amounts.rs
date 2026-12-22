@@ -126,7 +126,7 @@ proptest! {
     }
 }
 
-/// DUSK-102: creation bounds the gap between the amount scale and the less
+/// Creation bounds the gap between the amount scale and the less
 /// precise mint, not either mint's decimals. Every accepted pair holds each
 /// mint's full u64 range; a rejected pair overflows on its largest amounts,
 /// and the reported 0/39-decimal pair cannot hold a single atom.

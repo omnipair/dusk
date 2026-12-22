@@ -72,8 +72,7 @@ impl HlpVault {
     /// The vault holds no position: no srLP, funding debt, live reserve,
     /// residual exposure or open flash debit. Receipts can still be
     /// outstanding: swaps round a dust cohort down to nothing without
-    /// burning them (audit AMM-01), and its cached NAV keeps the value it
-    /// had before.
+    /// burning them, and its cached NAV keeps the value it had before.
     pub(crate) fn holds_nothing(&self) -> bool {
         self.srlp_shares == 0
             && self.debt_shares == 0
@@ -155,7 +154,7 @@ impl HlpVault {
     /// Fees the vault earns in a slot reach holders at its first checkpoint
     /// in a later slot, over the receipts held then. Every receipt mint or
     /// burn checkpoints first, so receipts minted and burned within one slot
-    /// share none of the fees earned in it (Nemesis R4-AMM-01).
+    /// share none of the fees earned in it.
     pub fn checkpoint_yield_from_srlp_shares(
         &mut self,
         swap_fee_growth_indexes_q64: [u128; 2],
@@ -207,7 +206,7 @@ impl HlpVault {
 
     /// Vault srLP that earns swap fees in `slot`: only as much as backs the
     /// lowest receipt supply its checkpoints saw in the slot. The rest of
-    /// its share goes to ordinary srLP (Nemesis R4-AMM-01).
+    /// its share goes to ordinary srLP.
     pub(crate) fn fee_srlp_shares(&self, slot: u64) -> Result<u64> {
         if slot != self.fee_slot || self.hlp_supply <= self.fee_slot_supply {
             return Ok(self.srlp_shares);
@@ -340,7 +339,7 @@ impl Market {
         require!(vault.terminal_settled, ErrorCode::HlpSettlementUnavailable);
         require!(vault.flash_collateral_debit == 0, ErrorCode::LiquidationSessionActive);
         // Swap fees still waiting for a later slot go to this cohort's
-        // holders before it retires (Nemesis R4-AMM-01).
+        // holders before it retires.
         credit_hlp_growth(
             vault.hlp_supply,
             &mut vault.unallocated_base_swap_fee_amount,

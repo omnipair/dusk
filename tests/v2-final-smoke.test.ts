@@ -413,7 +413,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
   async function seedFutarchyAuthority(treasury = Keypair.generate().publicKey) {
     const [authority, bump] = deriveFutarchyAuthorityAddress();
     futarchyAuthority = authority;
-    // Each lane's treasury is its revenue wallet (DUSK-101): the fee lane pays
+    // Each lane's treasury is its revenue wallet: the fee lane pays
     // the futarchy treasury and the buyback lane pays the buybacks vault.
     const auctionConfig = (laneTreasury: PublicKey) => ({
       accepted_mint: NATIVE_MINT,
@@ -2070,7 +2070,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(error).to.include("OracleAccountMissing");
     expect((await sdk.account.juniorExitAccount.fetch(request.exit)).ticket).to.deep.equal(queued);
     // The report is still stale: conversion falls back to the committed marks,
-    // so an oracle outage cannot lapse the exit window (Nemesis R3-REV-02).
+    // so an oracle outage cannot lapse the exit window.
     svm.expireBlockhash();
     const capital = (await sdk.account.market.fetch(market)).tranches;
     const redemption = queued.receipts.mul(capital.juniorReserveShares).div(capital.juniorReceiptSupply);
@@ -2312,7 +2312,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(svm.getAccount(baseClassBaseYield)).to.equal(null);
   });
 
-  for (const [swapBps, interestBps] of [[null, null], [0, null], [125, 250]] as const) {
+  for (const [swapBps, interestBps] of [[null, null], [0, null], [125, 250], [4_999, null]] as const) {
     it(`initializes the Dusk futarchy authority with shares ${swapBps ?? "default"}/${interestBps ?? "default"}`, async function () {
       const { isolatedSvm, isolatedConnection, isolatedPayer, isolatedProgram } =
         await createIsolatedProgram();
@@ -2364,7 +2364,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       expect(authority.authority.toString()).to.equal(isolatedPayer.publicKey.toString());
       expect(authority.revenue_share.swap_bps).to.equal(swapBps ?? DEFAULT_PROTOCOL_REVENUE_SHARE_BPS);
       expect(authority.revenue_share.interest_bps).to.equal(interestBps ?? DEFAULT_PROTOCOL_REVENUE_SHARE_BPS);
-      // DUSK-101: each auction lane pays its v1 revenue wallet in full.
+      // Each auction lane pays its v1 revenue wallet in full.
       expect(authority.fee_auction.recipients.treasury.toString()).to.equal(futarchyTreasury.toString());
       expect(authority.buyback_auction.recipients.treasury.toString()).to.equal(buybacksVault.toString());
       expect(authority.fee_auction.recipients.treasury_bps).to.equal(10_000);
@@ -2391,8 +2391,76 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       ) as any;
       expect(updated.revenue_share.swap_bps).to.equal(1_500);
       expect(updated.revenue_share.interest_bps).to.equal(0);
+
+      // The protocol's swap share stays below half: 5,000 bps is refused.
+      const refusedUpdate = await isolatedProgram.methods
+        .updateProtocolRevenue({
+          swapBps: 5_000,
+          interestBps: null,
+          maxReferralInterestShareBps: null,
+          protocolAuctionSplit: null,
+        })
+        .accounts({
+          authoritySigner: isolatedPayer.publicKey,
+          futarchyAuthority: isolatedFutarchyAuthority,
+          eventAuthority: eventAuthority(),
+          program: DUSK_PROGRAM_ID,
+        })
+        .transaction();
+      let refusedError: unknown;
+      try { await isolatedConnection.sendTransaction(refusedUpdate, [isolatedPayer]); } catch (error) { refusedError = error; }
+      expect(String(refusedError)).to.include("InvalidSwapFeeBps");
+      const unchanged = accountCoder.decode(
+        "FutarchyAuthority",
+        Buffer.from(isolatedSvm.getAccount(isolatedFutarchyAuthority)!.data)
+      ) as any;
+      expect(unchanged.revenue_share.swap_bps).to.equal(1_500);
     });
   }
+
+  it("refuses to initialize the Dusk futarchy authority with a swap share of half or more", async function () {
+    const { isolatedSvm, isolatedConnection, isolatedPayer, isolatedProgram } =
+      await createIsolatedProgram();
+    const [isolatedFutarchyAuthority] = deriveFutarchyAuthorityAddress();
+    const [programData] = PublicKey.findProgramAddressSync(
+      [DUSK_PROGRAM_ID.toBuffer()],
+      BPF_LOADER_UPGRADEABLE_PROGRAM_ID
+    );
+    const programDataBytes = upgradeableProgramData(isolatedPayer.publicKey);
+    isolatedSvm.setAccount(programData, {
+      lamports: Number(isolatedSvm.minimumBalanceForRentExemption(BigInt(programDataBytes.length))),
+      data: new Uint8Array(programDataBytes),
+      owner: BPF_LOADER_UPGRADEABLE_PROGRAM_ID,
+      executable: false,
+      rentEpoch: 0,
+    });
+    for (const swapBps of [5_000, 10_000]) {
+      const tx = await isolatedProgram.methods
+        .initFutarchyAuthority({
+          authority: isolatedPayer.publicKey,
+          swapBps,
+          interestBps: null,
+          maxReferralInterestShareBps: 2_500,
+          futarchyTreasury: Keypair.generate().publicKey,
+          buybacksVault: Keypair.generate().publicKey,
+          teamTreasury: isolatedPayer.publicKey,
+          stakingVault: isolatedPayer.publicKey,
+          feeAuctionAcceptedMint: NATIVE_MINT,
+          buybackAuctionAcceptedMint: NATIVE_MINT,
+        })
+        .accounts({
+          deployer: isolatedPayer.publicKey,
+          futarchyAuthority: isolatedFutarchyAuthority,
+          programData,
+          systemProgram: SystemProgram.programId,
+        })
+        .transaction();
+      let initError: unknown;
+      try { await isolatedConnection.sendTransaction(tx, [isolatedPayer]); } catch (error) { initError = error; }
+      expect(String(initError)).to.include("InvalidSwapFeeBps");
+      expect(isolatedSvm.getAccount(isolatedFutarchyAuthority)).to.equal(null);
+    }
+  });
 
   for (const [baseDecimals, quoteDecimals, token2022, concentrated, groupedUi] of [
     [12, 6, false, false],
@@ -2824,7 +2892,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       svm.setAccount(f.baseReserveVault, { ...reserve, data: new Uint8Array(data) });
       // The simulated loss moved the pool price. A live write-off observes the
       // new price; here a small swap does. A residual is redeemed only once
-      // the price EMA has settled near spot (Nemesis N5-REV-01).
+      // the price EMA has settled near spot.
       if (dust > 0) await swapBaseForQuote(f, [...hlpSwapAccounts(f), ...(oracle?.metas ?? [])], 10_000, 1);
       svm.warpToSlot(svm.getClock().slot + (dust > 0 ? 3_000n : 101n));
       svm.expireBlockhash();
@@ -4320,9 +4388,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     // The order PDA owns the LP, so it cannot sign for itself. The user
     // remains the yield recipient and harvests on the PDA's behalf, which is
     // the whole reason the caller and the owner are separate accounts.
-    svm.warpToSlot(svm.getClock().slot + 1n); // hLP minted in a slot earns swap fees from the next slot (Nemesis R4-AMM-01).
+    svm.warpToSlot(svm.getClock().slot + 1n); // hLP minted in a slot earns swap fees from the next slot.
     await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
-    svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
+    svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot.
     const orderBeforeHarvest = Buffer.from(svm.getAccount(order)!.data);
     const ownerBalanceBeforeHarvest = (await getAccount(connection as any, fixture.ownerBaseAccount, undefined, assetProgram)).amount;
 
@@ -4386,7 +4454,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
 
     // Leave additional yield to exercise the delegate's harvest CPI on settle.
     await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 90_000, 1);
-    svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
+    svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot.
 
     const cancelHookAccounts = buildLpTransferHookAccountMetas({
       lpMint: fixture.baseHlpMint,
@@ -4430,7 +4498,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       )).amount
     ).to.equal(0n);
 
-    // Mints in the other order are refused, as at creation (Nemesis N120-IF-03).
+    // Mints in the other order are refused, as at creation.
     const swappedSettleTx = await leverageDelegateProgram.methods
       .settleHlpOrderYield({ orderId })
       .accounts({
@@ -5109,7 +5177,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     config.amm.fadeWidthBps = 400;
     const f = await addBalancedLiquidity(253, config);
     // A real trade lifts spot above the centre. The controller follows the
-    // price EMA only as far as spot (DUSK-003).
+    // price EMA only as far as spot.
     await swapQuoteForBase(f, [], 10_000, 1);
     const spot = BigInt((decodePreviewMarketReturnData(await simulateReturnData(
       await program.methods.previewMarket().accounts({ market: f.market }).transaction())) as any).base.spotPriceE18.toString());
@@ -6926,7 +6994,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
 
     const updateRevenueTx = await program.methods
       .updateProtocolRevenue({
-        swapBps: 10_000,
+        swapBps: 4_999,
         interestBps: 250,
         maxReferralInterestShareBps: null,
         protocolAuctionSplit: null,
@@ -6958,7 +7026,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       .transaction();
     await connection.sendTransaction(updateRecipientsTx, [payer]);
     trackV2Instruction("updateRevenueRecipients", this.test?.title);
-    // DUSK-101: both rerouted lanes report their new treasury.
+    // Both rerouted lanes report their new treasury.
     const reroutes = cpiEvents(updateRecipientsTx)
       .filter((event) => event.name === "protocolAuctionRecipientsUpdated")
       .map((event) => [event.data.lane, event.data.treasury.toString()]);
@@ -6986,7 +7054,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       "FutarchyAuthority",
       Buffer.from(authorityAccount!.data)
     ) as any;
-    expect(authority.revenue_share.swap_bps).to.equal(10_000);
+    expect(authority.revenue_share.swap_bps).to.equal(4_999);
     expect(authority.revenue_share.interest_bps).to.equal(250);
     expect(authority.recipients.futarchy_treasury.toString()).to.equal(
       futarchyTreasury.toString()
@@ -7251,7 +7319,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
 
     const updateRevenueTx = await program.methods
       .updateProtocolRevenue({
-        swapBps: 10_000,
+        swapBps: 4_999,
         interestBps: 0,
         maxReferralInterestShareBps: null,
         protocolAuctionSplit: null,
@@ -7272,7 +7340,10 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     auctionClock.unixTimestamp += 86_400n;
     svm.setClock(auctionClock);
     svm.expireBlockhash();
-    await swapBaseForQuote(fixture);
+    // At the protocol's 49.99% share, a 2,400 sale's 7-8 atom base fee
+    // leaves exactly the 3 atoms of protocol revenue the auction sells.
+    await swapBaseForQuote(fixture, [], 2_400, 1);
+    expect(readMarket().base_side.fees.swap_protocol_fee_liability.toNumber()).to.equal(3);
     expect(readMarket().base_side.fees.fee_swap_auction).to.deep.equal(configured);
     const sdkQuote = quoteProtocolAuction({
       auction: {
@@ -7304,7 +7375,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         bidderReceiveAccount: fixture.ownerBaseAccount,
         treasuryPaymentAccount: treasuryAccounts.quoteAccount,
         // The staking vault is unpaid here, so any account of the accepted
-        // mint takes its zero share (Nemesis R2-REV-04).
+        // mint takes its zero share.
         stakingVaultPaymentAccount: treasuryAccounts.quoteAccount,
         tokenProgram: TOKEN_PROGRAM_ID,
         token2022Program: TOKEN_2022_PROGRAM_ID,
@@ -7333,7 +7404,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(Buffer.from(svm.getAccount(fixture.market)!.data)).to.deep.equal(failureSnapshot);
     expect((await getAccount(connection as any, treasuryAccounts.quoteAccount)).amount).to.equal(0n);
     // A paid recipient cannot bid, even with one account in both roles, where
-    // the transfer would move nothing (DUSK-104).
+    // the transfer would move nothing.
     const setFeeTreasury = (owner: PublicKey) => program.methods.updateProtocolAuctionRecipients({
       lane: { fee: {} }, treasury: owner, stakingVault: null, treasuryBps: null, stakingVaultBps: null,
     }).accounts({
@@ -7358,7 +7429,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     try { await connection.sendTransaction(selfPaid, [payer]); } catch (error) { selfPaidError = error; }
     expect(String(selfPaidError)).to.include("InvalidRecipient");
     expect(Buffer.from(svm.getAccount(fixture.market)!.data)).to.deep.equal(failureSnapshot);
-    // DUSK-101: the futarchy treasury is the fee lane's treasury, so setting
+    // The futarchy treasury is the fee lane's treasury, so setting
     // it through the revenue-recipient path reroutes settlement too.
     const restoreTreasury = await program.methods.updateRevenueRecipients({
       futarchyTreasury: treasury, buybacksVault: null, teamTreasury: null,
@@ -8080,9 +8151,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     });
     const oldHedge = await openBaseHedge(fixture, 10_000_000);
     await initializeLpTransferHook(fixture, fixture.baseHlpMint);
-    svm.warpToSlot(svm.getClock().slot + 1n); // hLP minted in a slot earns swap fees from the next slot (Nemesis R4-AMM-01).
+    svm.warpToSlot(svm.getClock().slot + 1n); // hLP minted in a slot earns swap fees from the next slot.
     await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 1_000_000, 1);
-    svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
+    svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot.
 
     const originalAccount = svm.getAccount(fixture.market)!;
     const terminal = accountCoder.decode("Market", Buffer.from(originalAccount.data)) as any;
@@ -8565,9 +8636,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       const yieldAccount = deriveYieldAccountAddress(
         fixture.market, payer.publicKey, lpMint, fixture.baseMint, tokenKind
       )[0];
-      svm.warpToSlot(svm.getClock().slot + 1n); // hLP minted in a slot earns swap fees from the next slot (Nemesis R4-AMM-01).
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP minted in a slot earns swap fees from the next slot.
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
-      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot.
 
       const buildClaim = async (recipientAssetAccount: PublicKey, caller: Keypair) => {
         // Repeated claims must exercise current permissions, not replay rejection.
@@ -8790,7 +8861,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       expect(quoteYield.harvest_authority).to.equal(null);
 
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
-      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot.
       for (const destination of [callerAssetAccount, fixture.ownerBaseAccount, noncanonicalRecipientAccount]) {
         await assertRejected(await buildClaim(destination, harvestCaller), harvestCaller, "InvalidRecipient");
       }
@@ -8817,7 +8888,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       await connection.sendTransaction(await buildAuthorityUpdate(replacementCaller.publicKey), [payer]);
       await assertRejected(await buildClaim(keeperAssetAccount, harvestCaller), harvestCaller, "InvalidSigner");
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
-      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot.
       await connection.sendTransaction(await buildClaim(keeperAssetAccount, replacementCaller), [replacementCaller]);
       await connection.sendTransaction(
         await program.methods.setYieldRecipient({
@@ -8829,7 +8900,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       await assertRejected(await buildClaim(keeperAssetAccount, replacementCaller), replacementCaller, "InvalidRecipient");
       await assertRejected(await buildClaim(fixture.ownerBaseAccount, keeper), keeper, "InvalidSigner");
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
-      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot.
       const ownerBefore = (await getAccount(connection as any, fixture.ownerBaseAccount, undefined, assetTokenProgram)).amount;
       await connection.sendTransaction(await buildClaim(fixture.ownerBaseAccount, replacementCaller), [replacementCaller]);
       expect((await getAccount(connection as any, fixture.ownerBaseAccount, undefined, assetTokenProgram)).amount > ownerBefore).to.equal(true);
@@ -8842,7 +8913,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       expect(revoked.recipient.equals(payer.publicKey)).to.equal(true);
       await assertRejected(await buildClaim(fixture.ownerBaseAccount, replacementCaller), replacementCaller, "InvalidSigner");
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
-      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot.
       await connection.sendTransaction(await buildClaim(fixture.ownerBaseAccount, payer), [payer]);
       await connection.sendTransaction(
         await program.methods.setYieldRecipient({
@@ -8852,12 +8923,12 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         [payer]
       );
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
-      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot.
       const afterRevocation = (await getAccount(connection as any, keeperAssetAccount, undefined, assetTokenProgram)).amount;
       await connection.sendTransaction(await buildClaim(keeperAssetAccount, payer), [payer]);
       expect((await getAccount(connection as any, keeperAssetAccount, undefined, assetTokenProgram)).amount > afterRevocation).to.equal(true);
       await swapBaseForQuote(fixture, hlpSwapAccounts(fixture), 100_000, 1);
-      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot (Nemesis R4-AMM-01).
+      svm.warpToSlot(svm.getClock().slot + 1n); // hLP swap fees reach holders in the next slot.
       await connection.sendTransaction(await buildClaim(keeperAssetAccount, keeper), [keeper]);
     });
   }
@@ -10286,7 +10357,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
 
     // srLP exits (liquidity-change prelude and finalizer) pay the healthy
     // asset's principal and zero of the wiped asset's. An exit is cash-gated,
-    // not health-gated (DUSK-006): the first one runs while B's quote debt
+    // not health-gated: the first one runs while B's quote debt
     // still reads zero health under the 110% floor.
     const removeLiquidity = async (srlpAmount: number) => {
       const baseBefore = (await getAccount(connection as any, f.ownerBaseAccount)).amount;
@@ -12860,7 +12931,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(cpiEvents(tx).filter(event => event.name === "swapExecuted")).to.have.length(1);
   });
 
-  it("pays a liquidated owner through any debt-token account the owner holds (N5-LEV-01)", async function () {
+  it("pays a liquidated owner through any debt-token account the owner holds", async function () {
     const f = await addBalancedLiquidity(251);
     const { leveragePosition, leverageCollateralVault } = await openQuoteDebtLeverage(f);
     await swapBaseForQuote(f, [], 80_000, 1);
@@ -12969,7 +13040,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     await swapBaseForQuote(f, hlpSwapAccounts(f), 100_000_000, 1);
     const afterSpotMove = await sdk.previewEmergency(request);
     expect(afterSpotMove.referencePriceE18.eq(beforeSpotMove.referencePriceE18)).to.equal(true);
-    // Nemesis LEND-01: the reference depth is the depth EMA capped at the live
+    // The reference depth is the depth EMA capped at the live
     // depth, so a spot swap moves it only as far as it moves the live depth,
     // never past the EMA. A swap keeps its fee in the pool, which raises the
     // live depth; rebuilding the curve can round it down by about one part in

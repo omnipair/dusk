@@ -76,7 +76,7 @@ impl Market {
         )?;
         // A rolled-over generation's first entry brings more than
         // `JUNIOR_MIN_PERMANENT_RECEIPTS` shares, as `enter` requires, so it
-        // opens unpadded at one receipt per share (Nemesis N120R2-HLP-01).
+        // opens unpadded at one receipt per share.
         if self.tranches.junior_receipt_supply == 0 && self.tranches.generation > 0 {
             require_gt!(
                 receipt.srlp_amount,

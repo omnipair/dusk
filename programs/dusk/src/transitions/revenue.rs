@@ -60,7 +60,7 @@ pub(crate) fn quote_protocol_auction_settlement(
 
     require_gte!(BPS_DENOMINATOR, staking_vault_bps, ErrorCode::InvalidDistribution);
     // The staking share's fraction carries to the next settlement, so
-    // splitting a purchase never moves staking proceeds to treasury (DUSK-110).
+    // splitting a purchase never moves staking proceeds to treasury.
     let staking_vault_amount =
         carry_bps_share(payment_amount, staking_vault_bps, &mut next_state.staking_remainder_bps);
     let treasury_amount = payment_amount
