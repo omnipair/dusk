@@ -645,26 +645,17 @@ impl Market {
         // the protected floor moves with it (neutral): it funds no recenter.
         // The fitted geometry is remembered, so later curve reads in the same
         // instruction do not rebuild it.
-        let tail_before = self.amm.concentrated_curve_cache.tail_liquidity;
         self.amm.hlp_funding_base_pricing_offset_nad = base;
         self.amm.hlp_funding_quote_pricing_offset_nad = quote;
         self.amm.concentrated_curve_cache = cache;
         self.oracle.runtime.remember_geometry(cache, geometry);
         self.amm.checkpoint_neutral_liquidity(curve_depth_per_share_nad);
+        // On an oracle market the step is a neutral checkpoint for the
+        // recognized-depth ceiling: it restores executable depth, not
+        // recognized risk depth. The tail a step adds depends on where the
+        // native point sits, which an oracle-priced trade moves at no cost,
+        // so it cannot bound a raise by what the loss took.
         self.checkpoint_oracle_risk_depth(false)?;
-        // An oracle market's recognized risk depth rises by exactly the tail
-        // the step returned, at the same supply: the loss lowered it for this
-        // inventory, and only a step gives it back. That added tail stays in
-        // the curve's liquidity whatever the price does next, while the live
-        // tail itself moves along the oracle path, so the ceiling is not cut
-        // to a pushed tail; every read takes the lesser of the ceiling and
-        // the live tail (`recognized_oracle_depth`). Nothing else raises it.
-        if self.oracle.policy.lambda_bps > 0 && self.oracle.recognized_ordinary_supply > 0 {
-            self.oracle.recognized_tail_liquidity = self
-                .oracle
-                .recognized_tail_liquidity
-                .saturating_add(cache.tail_liquidity.saturating_sub(tail_before));
-        }
         self.defer_amm_retention_target_for(parameters)?;
         self.advance_curve_revision()?;
         // `current_concentrated_spot_prices_e18` at the state just written:
