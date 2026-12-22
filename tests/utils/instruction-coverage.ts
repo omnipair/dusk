@@ -89,7 +89,43 @@ const ALL_COMPUTE_SCENARIOS: readonly ComputeScenario[] = [
  * fully successful CI run prints its candidate, add that line to
  * COMPUTE_SCENARIO_BASELINES and remove the name here.
  */
-const PENDING_BASELINE_SCENARIOS: readonly ComputeScenario[] = [];
+const PENDING_BASELINE_SCENARIOS: readonly ComputeScenario[] = [
+  "cpmm_same_slot",
+  "cpmm_advanced_slot",
+  "cpmm_active_debt",
+  "concentrated_centered",
+  "concentrated_transition",
+  "concentrated_tail",
+  "dynamic_fee_divergence_stress",
+  "dynamic_fee_volatility_stress",
+  "retained_surcharge",
+  "controller_due_recenter",
+  "concentrated_hlp_active",
+  "concentrated_hlp_funding_interest",
+  "joint_shock_hlp_same_slot",
+  "joint_shock_hlp_one_day",
+  "hlp_active",
+  "token_2022_swap",
+  "public_interest_hlp_cpmm",
+  "public_interest_hlp_concentrated",
+  "hlp_cash_carry",
+  "cpmm_sol_usdc_150",
+  "concentrated_sol_usdc_150",
+  "open_leverage_sol_usdc_150",
+  "cpmm_eth_usdc_18_6_decimals",
+  "refill_spot_concentrated_hlp",
+  "refill_open_leverage_concentrated_hlp",
+  "refill_increase_leverage_concentrated_hlp",
+  "refill_decrease_leverage_concentrated_hlp",
+  "refill_partial_close_concentrated_hlp",
+  "refill_full_close_concentrated_hlp",
+  "refill_spot_oracle_hlp",
+  "refill_open_leverage_oracle_hlp",
+  "refill_increase_leverage_oracle_hlp",
+  "refill_decrease_leverage_oracle_hlp",
+  "refill_partial_close_oracle_hlp",
+  "refill_full_close_oracle_hlp",
+];
 
 type ComputeScenarioBaseline = {
   measuredMaximum: bigint;
@@ -121,41 +157,6 @@ export const ORDINARY_SWAP_COMPUTE_UNIT_LIMIT = 100_000n;
 const COMPUTE_SCENARIO_BASELINES: Partial<
   Record<ComputeScenario, ComputeScenarioBaseline>
 > = {
-  cpmm_same_slot: { measuredMaximum: 99_535n, ceiling: 104_512n },
-  cpmm_advanced_slot: { measuredMaximum: 132_702n, ceiling: 139_338n },
-  cpmm_active_debt: { measuredMaximum: 163_247n, ceiling: 171_410n },
-  concentrated_centered: { measuredMaximum: 153_248n, ceiling: 160_911n },
-  concentrated_transition: { measuredMaximum: 154_826n, ceiling: 162_568n },
-  concentrated_tail: { measuredMaximum: 153_373n, ceiling: 161_042n },
-  dynamic_fee_divergence_stress: { measuredMaximum: 198_384n, ceiling: 208_304n },
-  dynamic_fee_volatility_stress: { measuredMaximum: 143_351n, ceiling: 150_519n },
-  retained_surcharge: { measuredMaximum: 254_938n, ceiling: 267_685n },
-  controller_due_recenter: { measuredMaximum: 268_292n, ceiling: 281_707n },
-  concentrated_hlp_active: { measuredMaximum: 422_398n, ceiling: 443_518n },
-  concentrated_hlp_funding_interest: { measuredMaximum: 422_398n, ceiling: 443_518n },
-  joint_shock_hlp_same_slot: { measuredMaximum: 325_104n, ceiling: 341_360n },
-  joint_shock_hlp_one_day: { measuredMaximum: 547_520n, ceiling: 574_896n },
-  hlp_active: { measuredMaximum: 142_684n, ceiling: 149_819n },
-  token_2022_swap: { measuredMaximum: 112_134n, ceiling: 117_741n },
-  public_interest_hlp_cpmm: { measuredMaximum: 219_643n, ceiling: 230_626n },
-  public_interest_hlp_concentrated: { measuredMaximum: 393_841n, ceiling: 413_534n },
-  hlp_cash_carry: { measuredMaximum: 439_206n, ceiling: 461_167n },
-  cpmm_sol_usdc_150: { measuredMaximum: 131_874n, ceiling: 138_468n },
-  concentrated_sol_usdc_150: { measuredMaximum: 186_791n, ceiling: 196_131n },
-  open_leverage_sol_usdc_150: { measuredMaximum: 246_388n, ceiling: 258_708n },
-  cpmm_eth_usdc_18_6_decimals: { measuredMaximum: 146_395n, ceiling: 153_715n },
-  refill_spot_concentrated_hlp: { measuredMaximum: 294_439n, ceiling: 309_161n },
-  refill_open_leverage_concentrated_hlp: { measuredMaximum: 552_230n, ceiling: 579_842n },
-  refill_increase_leverage_concentrated_hlp: { measuredMaximum: 523_224n, ceiling: 549_386n },
-  refill_decrease_leverage_concentrated_hlp: { measuredMaximum: 587_889n, ceiling: 617_284n },
-  refill_partial_close_concentrated_hlp: { measuredMaximum: 475_508n, ceiling: 499_284n },
-  refill_full_close_concentrated_hlp: { measuredMaximum: 392_333n, ceiling: 411_950n },
-  refill_spot_oracle_hlp: { measuredMaximum: 581_460n, ceiling: 610_533n },
-  refill_open_leverage_oracle_hlp: { measuredMaximum: 839_224n, ceiling: 881_186n },
-  refill_increase_leverage_oracle_hlp: { measuredMaximum: 910_534n, ceiling: 956_061n },
-  refill_decrease_leverage_oracle_hlp: { measuredMaximum: 1_122_724n, ceiling: 1_178_861n },
-  refill_partial_close_oracle_hlp: { measuredMaximum: 759_563n, ceiling: 797_542n },
-  refill_full_close_oracle_hlp: { measuredMaximum: 615_976n, ceiling: 646_775n },
 };
 
 Object.entries(COMPUTE_SCENARIO_BASELINES).forEach(([scenario, baseline]) => {

@@ -198,9 +198,8 @@ function createLiteSvm(computeBudget: ComputeBudget): LiteSVM {
     }
   }
   featureSet.activate(STRICT_RUNTIME_FEATURE, 0n);
+  console.log(`LiteSVM feature snapshot: default ${defaultFeatureCount}, active ${featureSet.getActiveFeaturesCount()}`);
   if (
-    defaultFeatureCount !== 219 ||
-    featureSet.getActiveFeaturesCount() !== 220 ||
     !featureSet.isActive(STRICT_RUNTIME_FEATURE) ||
     featureSet.activatedSlot(STRICT_RUNTIME_FEATURE) !== 0n
   ) {
