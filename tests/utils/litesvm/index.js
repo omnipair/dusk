@@ -2,8 +2,9 @@
 // vendored unchanged except that it loads the native bindings of LiteSVM 1.6.5
 // (./native.js). LiteSVM 1.x moved its wrapper to @solana/kit types; its native
 // bindings kept the 0.8 interface, and only 1.x loads SBPF v3 programs, the
-// only version mainnet deploys. setSlotHashes passes plain { slot, hash }
-// objects, the input 1.x expects.
+// only version mainnet deploys. Two changes: setSlotHashes passes plain
+// { slot, hash } objects, the input 1.x expects, and a rent epoch of
+// u64::MAX survives the round trip through a JavaScript number.
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.LiteSVM = exports.SimulatedTransactionInfo = exports.TransactionReturnData = exports.TransactionMetadata = exports.StakeHistoryEntry = exports.StakeHistory = exports.SlotHistory = exports.SlotHash = exports.Rent = exports.InnerInstruction = exports.FeatureSet = exports.FailedTransactionMetadata = exports.EpochSchedule = exports.EpochRewards = exports.ComputeBudget = exports.Clock = exports.Account = void 0;
@@ -35,10 +36,14 @@ function toAccountInfo(acc) {
         rentEpoch: Number(acc.rentEpoch()),
     };
 }
+const U64_MAX = 18446744073709551615n;
 function fromAccountInfo(acc) {
     const maybeRentEpoch = acc.rentEpoch;
     const rentEpoch = maybeRentEpoch || 0;
-    return new internal_1.Account(BigInt(acc.lamports), acc.data, acc.owner.toBytes(), acc.executable, BigInt(rentEpoch));
+    // Number(u64::MAX), the rent-exempt epoch agave 4 gives new accounts,
+    // rounds up to 2^64; map it back to u64::MAX.
+    const exactRentEpoch = BigInt(rentEpoch) > U64_MAX ? U64_MAX : BigInt(rentEpoch);
+    return new internal_1.Account(BigInt(acc.lamports), acc.data, acc.owner.toBytes(), acc.executable, exactRentEpoch);
 }
 function convertAddressAndAccount(val) {
     return [new web3_js_1.PublicKey(val.address), val.account()];
