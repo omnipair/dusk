@@ -130,6 +130,7 @@ jobs:
         with:
           path: |
             target/sbf-solana-solana
+            target/sbpfv3-solana-solana
             target/release
             tests/fixtures/devnet_oracle/target
           key: sbf-build-${{ runner.os }}-${{ runner.arch }}-${{ env.SOLANA_VERSION }}-${{ hashFiles('**/Cargo.lock') }}

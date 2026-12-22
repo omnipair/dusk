@@ -29,8 +29,12 @@ tags, or publish a GitHub release. Versions and interface changes are reviewed
 in the PR before the build. The workflow:
 
 1. Builds all test fixtures and both Anchor interfaces, checking the committed SDK.
-2. Builds both programs with `production`, architecture `v0`, and the immutable
-   Solana Foundation 4.1.0 builder image recorded in `config.json`.
+2. Builds both programs with `production`, architecture `v3`, and the immutable
+   Solana Foundation 4.1.0 builder image recorded in `config.json`. Mainnet
+   accepts new deployments only as SBPF v3 (SIMD-0500, feature
+   `B8JJXCy5amZyWG9r7EnUYLwzXSXTxG7GZ1qZ1qggo83g`, active since epoch 1111);
+   the loader rejects a v0, v1 or v2 binary at the deploy instruction. Programs
+   already deployed as v0 keep running.
 3. Records the source commit, SDK version, build arguments and SHA-256 of both
    binaries, IDLs and TypeScript interfaces in `manifest.json`.
 4. Runs the complete LiteSVM suite with the compute baseline against those exact

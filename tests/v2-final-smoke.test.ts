@@ -68,7 +68,7 @@ import {
   VersionedTransaction,
 } from "@solana/web3.js";
 import { expect } from "chai";
-import { ComputeBudget, FailedTransactionMetadata, FeatureSet, LiteSVM } from "litesvm";
+import { ComputeBudget, FailedTransactionMetadata, FeatureSet, LiteSVM } from "./utils/litesvm/index.js";
 import {
   DEFAULT_PROTOCOL_REVENUE_SHARE_BPS,
   MARKET_LAYOUT_VERSION,
@@ -199,13 +199,13 @@ function createLiteSvm(computeBudget: ComputeBudget): LiteSVM {
   }
   featureSet.activate(STRICT_RUNTIME_FEATURE, 0n);
   if (
-    defaultFeatureCount !== 219 ||
-    featureSet.getActiveFeaturesCount() !== 220 ||
+    defaultFeatureCount !== 258 ||
+    featureSet.getActiveFeaturesCount() !== 259 ||
     !featureSet.isActive(STRICT_RUNTIME_FEATURE) ||
     featureSet.activatedSlot(STRICT_RUNTIME_FEATURE) !== 0n
   ) {
     throw new Error(
-      "LiteSVM stricter ABI/runtime constraints must be active for deterministic tests"
+      `LiteSVM stricter ABI/runtime constraints must be active for deterministic tests (default features ${defaultFeatureCount}, active ${featureSet.getActiveFeaturesCount()})`
     );
   }
   return honorHeapFrameRequests(svm
@@ -13494,7 +13494,11 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     let rejected: unknown;
     try { await connection.sendTransaction(new Transaction().add(...prefix.filter(ix => !heapFrame(ix)), padded), [payer]); }
     catch (error) { rejected = error; }
-    expect(String(rejected)).to.include("Access violation in heap section");
+    // Without the frame the entrypoint runs out of heap. The runtime words the
+    // fault by version, so assert the fault, not one wording.
+    const failure = String(rejected);
+    expect(rejected, "the instruction must fail without its heap frame").to.not.equal(undefined);
+    expect(failure, failure).to.match(/Access violation|memory allocation failed|out of memory/);
     expect(Buffer.from(svm.getAccount(leveragePosition)!.data).equals(before)).to.equal(true);
     svm.expireBlockhash();
     const transaction = new Transaction().add(...prefix, padded);

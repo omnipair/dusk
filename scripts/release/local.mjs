@@ -137,7 +137,7 @@ async function main() {
     assert.equal(execFileSync('solana-verify', ['--version'], { encoding: 'utf8' }).trim(), `solana-verify ${CONFIG.verifierVersion}`);
     for (const [name, row] of Object.entries(bundle.manifest.programs)) {
       run('solana-verify', ['verify-from-repo', '--remote', '--skip-prompt', '--program-id', row.id,
-        '--commit-hash', bundle.manifest.sourceCommit, '--base-image', CONFIG.builderImage, '--arch', 'v0',
+        '--commit-hash', bundle.manifest.sourceCommit, '--base-image', CONFIG.builderImage, '--arch', 'v3',
         '--library-name', name, '--keypair', files.deployer, '--url', rpc, CONFIG.repository, '--', ...bundle.manifest.cargoArgs]);
     }
     console.log('Remote verification requested for both programs. Check both solana-verify remote get-status results before public launch.');
