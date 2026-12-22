@@ -527,6 +527,155 @@ impl Market {
         Ok(())
     }
 
+    /// Depth refill. A write-off, close or rescue keeps the price, so the
+    /// inventory its kept point can no longer hold stays an unpriced
+    /// remainder (`hlp_funding_*_pricing_offset_nad`): LP-owned and paid on
+    /// exit, but no depth. A settled spot swap returns part of it to the
+    /// priced point, at the swap's endpoint, from the remainder of the asset
+    /// its fee was paid in: at most half the swap's base fee, and never more
+    /// than the LPs' share of that fee. It reads no price and no clock.
+    ///
+    /// A step hands everyone else at most its own size in value, and the
+    /// trade that funded it already paid twice that in fees, so no sequence
+    /// of trades, held for any number of slots, earns more from the steps
+    /// than half the fees it paid, and LPs never give away more than the fee
+    /// they keep. A market that does not trade does not refill; a market with
+    /// no swap fee, or whose LPs keep none of it, keeps its remainder idle.
+    /// Dynamic surcharges fund nothing: they are largest exactly when a trade
+    /// moved furthest, so they would deploy the largest steps at the most
+    /// pushed prices.
+    ///
+    /// This is the one rule that grows the priced point toward the
+    /// inventory, and it never passes it. A step the curve cannot be fitted
+    /// at is skipped; only a broken invariant fails the swap. Returns whether
+    /// a step was committed.
+    #[inline(never)]
+    pub(crate) fn refill_depth_from_fee(
+        &mut self,
+        fee_asset: MarketAsset,
+        base_fee: u64,
+        protocol_fee_bps: u16,
+    ) -> Result<bool> {
+        let (base_offset, quote_offset) = (
+            self.amm.hlp_funding_base_pricing_offset_nad,
+            self.amm.hlp_funding_quote_pricing_offset_nad,
+        );
+        let offset = match fee_asset {
+            MarketAsset::Base => base_offset,
+            MarketAsset::Quote => quote_offset,
+        };
+        if offset == 0
+            || base_fee == 0
+            || !self.amm.initialized
+            || self.curve_wiped()
+            || self.base_side.shares.srlp_supply <= MIN_LIQUIDITY
+        {
+            return Ok(false);
+        }
+        // Fit the step before anything is written.
+        let fitted = (|| {
+            let lp_fee = base_fee
+                .checked_sub(fee_bps_floor(base_fee, protocol_fee_bps)?)
+                .ok_or(ErrorCode::FeeMathOverflow)?;
+            let decimals = self.side(fee_asset).asset_decimals;
+            let funded = (self.normalize_amount(u128::from(base_fee), decimals)? / 2)
+                .min(self.normalize_amount(u128::from(lp_fee), decimals)?);
+            let moved = i128::try_from(offset.unsigned_abs().min(funded)).map_err(|_| ErrorCode::MarketMathOverflow)?;
+            if moved == 0 {
+                return Ok(None);
+            }
+            // The offset moves toward zero and never past it, so the priced
+            // point never passes the inventory.
+            let next = offset.checked_add(moved).ok_or(ErrorCode::MarketMathOverflow)?;
+            require!(next <= 0, ErrorCode::BrokenInvariant);
+            let (base, quote) = match fee_asset {
+                MarketAsset::Base => (next, quote_offset),
+                MarketAsset::Quote => (base_offset, next),
+            };
+            let point = self.ordinary_inventory_point_nad()?.shifted(base, quote)?;
+            let (cache, geometry) = prepare_concentrated_cache_and_geometry_at_point(
+                &mut None,
+                point.base_reserve,
+                point.quote_reserve,
+                self.current_curve_center_price_e18()?,
+                self.config.amm.concentrated_curve_parameters()?,
+            )?;
+            let curve_depth_per_share_nad = self.curve_depth_per_share_nad(
+                cache
+                    .tail_liquidity
+                    .checked_add(cache.concentrated_liquidity)
+                    .ok_or(ErrorCode::InvariantOverflow)?,
+            )?;
+            Ok(Some((base, quote, cache, geometry, curve_depth_per_share_nad)))
+        })();
+        let (base, quote, cache, geometry, curve_depth_per_share_nad) = match fitted {
+            Ok(Some(step)) => step,
+            Ok(None) => return Ok(false),
+            Err(error) if error == anchor_lang::error::Error::from(ErrorCode::BrokenInvariant) => return Err(error),
+            Err(_) => return Ok(false),
+        };
+        // The depth a step returns is LP inventory the pool already held, so
+        // the protected floor moves with it (neutral): it funds no recenter.
+        // The fitted geometry is remembered, so later curve reads in the same
+        // instruction do not rebuild it.
+        let tail_before = self.amm.concentrated_curve_cache.tail_liquidity;
+        self.amm.hlp_funding_base_pricing_offset_nad = base;
+        self.amm.hlp_funding_quote_pricing_offset_nad = quote;
+        self.amm.concentrated_curve_cache = cache;
+        self.oracle.runtime.remember_geometry(cache, geometry);
+        self.amm.checkpoint_neutral_liquidity(curve_depth_per_share_nad);
+        self.checkpoint_oracle_risk_depth(false)?;
+        // An oracle market's recognized risk depth rises by exactly the tail
+        // the step returned, at the same supply: the loss lowered it for this
+        // inventory, and only a step gives it back. That added tail stays in
+        // the curve's liquidity whatever the price does next, while the live
+        // tail itself moves along the oracle path, so the ceiling is not cut
+        // to a pushed tail; every read takes the lesser of the ceiling and
+        // the live tail (`recognized_oracle_depth`). Nothing else raises it.
+        if self.oracle.policy.lambda_bps > 0 && self.oracle.recognized_ordinary_supply > 0 {
+            self.oracle.recognized_tail_liquidity = self
+                .oracle
+                .recognized_tail_liquidity
+                .saturating_add(cache.tail_liquidity.saturating_sub(tail_before));
+        }
+        self.defer_amm_retention_target()?;
+        self.advance_curve_revision()?;
+        Ok(true)
+    }
+
+    /// The depth refill step a leverage trade's fee funds, taken at the end
+    /// of its instruction, after the position's health checks and receipt,
+    /// so they never see it. The step is fitted afresh on the final
+    /// inventory. Its move is then recorded as a trade from the leverage
+    /// trade's recorded end, as a second trade in the same slot would be: the
+    /// AMM EMA input, volatility, the risk snapshot and the directional caps
+    /// all match the curve the step left.
+    pub(crate) fn refill_depth_after_trade(
+        &mut self,
+        funding: Option<DepthRefillFunding>,
+        current_slot: u64,
+    ) -> Result<()> {
+        let Some(funding) = funding else {
+            return Ok(());
+        };
+        let start_price_e18 = self.amm.last_trade_price_e18;
+        if !self.refill_depth_from_fee(funding.fee_asset, funding.base_fee, funding.protocol_fee_bps)? {
+            return Ok(());
+        }
+        let end = self
+            .current_concentrated_spot_prices_e18()?
+            .ok_or(ErrorCode::BrokenInvariant)?;
+        self.finalize_amm_trade_after_inventory_checkpoint(start_price_e18, end.base_e18, current_slot)?;
+        let depth = self
+            .amm
+            .concentrated_curve_cache
+            .tail_liquidity
+            .checked_add(self.amm.concentrated_curve_cache.concentrated_liquidity)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        self.observe_risk_from_concentrated_curve(end, depth, current_slot)?;
+        self.risk.cap_at_trade_start(start_price_e18, end.base_e18)
+    }
+
     /// Advances slot-derived signals before a swap-like operation. The caller
     /// invokes `advance_one_amm_controller_target` before hLP pre-positioning;
     /// hLP residual safety therefore covers the complete controller-plus-trade
@@ -3506,6 +3655,16 @@ pub(crate) use swap::LendingSwapSettlement;
 /// remainder at the current point and move the price as Omnipair v1 did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PricingPoint(ConcentratedCurvePoint);
+
+/// The fee a leverage trade paid, carried to the depth refill step its
+/// instruction takes after the position's own checks
+/// (`Market::refill_depth_after_trade`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DepthRefillFunding {
+    pub fee_asset: MarketAsset,
+    pub base_fee: u64,
+    pub protocol_fee_bps: u16,
+}
 
 #[cfg(test)]
 include!("../../tests/support/amm.rs");

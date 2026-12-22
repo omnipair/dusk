@@ -157,6 +157,12 @@ repaid, subject to available surplus, and all of it is protocol revenue
 `initFutarchyAuthority` now accepts nullable `swapBps` and `interestBps`. Pass
 `null` for the program default, or a number for an explicit override, including
 zero. The FutarchyAuthority signer can subsequently change swap share or interest markup and the auction split.
+The swap share stays below half: at most 4,999 bps (`MAX_PROTOCOL_SWAP_SHARE_BPS`
+in the program). Initialization and `updateProtocolRevenue` refuse 5,000 or more
+with `InvalidSwapFeeBps`. The depth refill needs it: a swap's step gives away at
+most half its base fee and never more than the LPs' share, so with the protocol
+under half the LPs keep more of every fee than its step can cost them. The
+interest markup has no such cap.
 The bootstrap script uses the program defaults when `DUSK_PROTOCOL_SWAP_BPS` and
 `DUSK_PROTOCOL_INTEREST_BPS` are unset. Regenerate clients for this instruction change.
 Changing the Rust default affects new authorities and liquidation allocations;

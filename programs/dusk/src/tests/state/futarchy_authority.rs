@@ -22,16 +22,15 @@ use super::*;
             (Some(0), None, 0, 2_000),
             (None, Some(0), 2_000, 0),
             (Some(125), Some(250), 125, 250),
-            (Some(BPS_DENOMINATOR), Some(BPS_DENOMINATOR), BPS_DENOMINATOR, BPS_DENOMINATOR),
+            (Some(MAX_PROTOCOL_SWAP_SHARE_BPS), Some(BPS_DENOMINATOR), MAX_PROTOCOL_SWAP_SHARE_BPS, BPS_DENOMINATOR),
         ] {
             let authority = initialize(swap, interest).unwrap();
             assert_eq!(authority.revenue_share.swap_bps, expected_swap);
             assert_eq!(authority.revenue_share.interest_bps, expected_interest);
         }
-        assert_eq!(
-            initialize(Some(BPS_DENOMINATOR + 1), None).unwrap_err(),
-            error!(ErrorCode::InvalidSwapFeeBps)
-        );
+        for swap_bps in [MAX_PROTOCOL_SWAP_SHARE_BPS + 1, 5_000, 7_500, BPS_DENOMINATOR, BPS_DENOMINATOR + 1] {
+            assert_eq!(initialize(Some(swap_bps), None).unwrap_err(), error!(ErrorCode::InvalidSwapFeeBps));
+        }
         assert_eq!(
             initialize(None, Some(BPS_DENOMINATOR + 1)).unwrap_err(),
             error!(ErrorCode::InvalidInterestFeeBps)
@@ -219,4 +218,25 @@ fn revenue_recipients_reject_the_default_key() {
     auction.validate().unwrap();
     auction.recipients.treasury = Pubkey::default();
     assert_eq!(auction.validate().unwrap_err(), error!(ErrorCode::InvalidRecipient));
+}
+
+/// The protocol's share of a swap's base fee stays below half: 4,999 bps is
+/// accepted and 5,000 or more refused by the shared check every writer uses
+/// (initialization, the governance setter, and `validate` on stored state),
+/// and the default passes it.
+#[test]
+fn the_protocol_swap_share_stays_below_half() {
+    assert_eq!(MAX_PROTOCOL_SWAP_SHARE_BPS, 4_999);
+    RevenueShare::require_swap_share(DEFAULT_PROTOCOL_REVENUE_SHARE_BPS).unwrap();
+    RevenueShare::require_swap_share(0).unwrap();
+    RevenueShare::require_swap_share(4_999).unwrap();
+    for swap_bps in [5_000, 5_001, 9_999, BPS_DENOMINATOR, u16::MAX] {
+        assert_eq!(RevenueShare::require_swap_share(swap_bps).unwrap_err(), error!(ErrorCode::InvalidSwapFeeBps));
+    }
+    let key = Pubkey::new_unique;
+    let mut authority =
+        FutarchyAuthority::initialize(key(), Some(4_999), None, 0, key(), key(), key(), key(), key(), key(), 1).unwrap();
+    authority.validate().unwrap();
+    authority.revenue_share.swap_bps = 5_000;
+    assert_eq!(authority.validate().unwrap_err(), error!(ErrorCode::InvalidSwapFeeBps));
 }

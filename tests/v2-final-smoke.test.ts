@@ -2249,7 +2249,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(svm.getAccount(baseClassBaseYield)).to.equal(null);
   });
 
-  for (const [swapBps, interestBps] of [[null, null], [0, null], [125, 250]] as const) {
+  for (const [swapBps, interestBps] of [[null, null], [0, null], [125, 250], [4_999, null]] as const) {
     it(`initializes the Dusk futarchy authority with shares ${swapBps ?? "default"}/${interestBps ?? "default"}`, async function () {
       const { isolatedSvm, isolatedConnection, isolatedPayer, isolatedProgram } =
         await createIsolatedProgram();
@@ -2328,8 +2328,76 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       ) as any;
       expect(updated.revenue_share.swap_bps).to.equal(1_500);
       expect(updated.revenue_share.interest_bps).to.equal(0);
+
+      // The protocol's swap share stays below half: 5,000 bps is refused.
+      const refusedUpdate = await isolatedProgram.methods
+        .updateProtocolRevenue({
+          swapBps: 5_000,
+          interestBps: null,
+          maxReferralInterestShareBps: null,
+          protocolAuctionSplit: null,
+        })
+        .accounts({
+          authoritySigner: isolatedPayer.publicKey,
+          futarchyAuthority: isolatedFutarchyAuthority,
+          eventAuthority: eventAuthority(),
+          program: DUSK_PROGRAM_ID,
+        })
+        .transaction();
+      let refusedError: unknown;
+      try { await isolatedConnection.sendTransaction(refusedUpdate, [isolatedPayer]); } catch (error) { refusedError = error; }
+      expect(String(refusedError)).to.include("InvalidSwapFeeBps");
+      const unchanged = accountCoder.decode(
+        "FutarchyAuthority",
+        Buffer.from(isolatedSvm.getAccount(isolatedFutarchyAuthority)!.data)
+      ) as any;
+      expect(unchanged.revenue_share.swap_bps).to.equal(1_500);
     });
   }
+
+  it("refuses to initialize the Dusk futarchy authority with a swap share of half or more", async function () {
+    const { isolatedSvm, isolatedConnection, isolatedPayer, isolatedProgram } =
+      await createIsolatedProgram();
+    const [isolatedFutarchyAuthority] = deriveFutarchyAuthorityAddress();
+    const [programData] = PublicKey.findProgramAddressSync(
+      [DUSK_PROGRAM_ID.toBuffer()],
+      BPF_LOADER_UPGRADEABLE_PROGRAM_ID
+    );
+    const programDataBytes = upgradeableProgramData(isolatedPayer.publicKey);
+    isolatedSvm.setAccount(programData, {
+      lamports: Number(isolatedSvm.minimumBalanceForRentExemption(BigInt(programDataBytes.length))),
+      data: new Uint8Array(programDataBytes),
+      owner: BPF_LOADER_UPGRADEABLE_PROGRAM_ID,
+      executable: false,
+      rentEpoch: 0,
+    });
+    for (const swapBps of [5_000, 10_000]) {
+      const tx = await isolatedProgram.methods
+        .initFutarchyAuthority({
+          authority: isolatedPayer.publicKey,
+          swapBps,
+          interestBps: null,
+          maxReferralInterestShareBps: 2_500,
+          futarchyTreasury: Keypair.generate().publicKey,
+          buybacksVault: Keypair.generate().publicKey,
+          teamTreasury: isolatedPayer.publicKey,
+          stakingVault: isolatedPayer.publicKey,
+          feeAuctionAcceptedMint: NATIVE_MINT,
+          buybackAuctionAcceptedMint: NATIVE_MINT,
+        })
+        .accounts({
+          deployer: isolatedPayer.publicKey,
+          futarchyAuthority: isolatedFutarchyAuthority,
+          programData,
+          systemProgram: SystemProgram.programId,
+        })
+        .transaction();
+      let initError: unknown;
+      try { await isolatedConnection.sendTransaction(tx, [isolatedPayer]); } catch (error) { initError = error; }
+      expect(String(initError)).to.include("InvalidSwapFeeBps");
+      expect(isolatedSvm.getAccount(isolatedFutarchyAuthority)).to.equal(null);
+    }
+  });
 
   for (const [baseDecimals, quoteDecimals, token2022, concentrated, groupedUi] of [
     [12, 6, false, false],
@@ -6842,7 +6910,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
 
     const updateRevenueTx = await program.methods
       .updateProtocolRevenue({
-        swapBps: 10_000,
+        swapBps: 4_999,
         interestBps: 250,
         maxReferralInterestShareBps: null,
         protocolAuctionSplit: null,
@@ -6902,7 +6970,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       "FutarchyAuthority",
       Buffer.from(authorityAccount!.data)
     ) as any;
-    expect(authority.revenue_share.swap_bps).to.equal(10_000);
+    expect(authority.revenue_share.swap_bps).to.equal(4_999);
     expect(authority.revenue_share.interest_bps).to.equal(250);
     expect(authority.recipients.futarchy_treasury.toString()).to.equal(
       futarchyTreasury.toString()
@@ -7067,7 +7135,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
 
     const updateRevenueTx = await program.methods
       .updateProtocolRevenue({
-        swapBps: 10_000,
+        swapBps: 4_999,
         interestBps: 0,
         maxReferralInterestShareBps: null,
         protocolAuctionSplit: null,
@@ -7088,7 +7156,10 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     auctionClock.unixTimestamp += 86_400n;
     svm.setClock(auctionClock);
     svm.expireBlockhash();
-    await swapBaseForQuote(fixture);
+    // At the protocol's 49.99% share, a 2,400 sale's 7-8 atom base fee
+    // leaves exactly the 3 atoms of protocol revenue the auction sells.
+    await swapBaseForQuote(fixture, [], 2_400, 1);
+    expect(readMarket().base_side.fees.swap_protocol_fee_liability.toNumber()).to.equal(3);
     expect(readMarket().base_side.fees.fee_swap_auction).to.deep.equal(configured);
     const sdkQuote = quoteProtocolAuction({
       auction: {

@@ -262,8 +262,9 @@ pricing point at the close: spot jumped about 17% wherever the keeper left the
 curve, and a push inside the flash close, reversed after, took up to 14% of the
 vault. The offsets
 `hlp_funding_*_pricing_offset_nad` therefore hold any unpriced remainder, from
-funding payments and from kept losses alike; they keep their names so the
-account layout does not change.
+funding payments and from kept losses alike, until depth refill steps funded by
+swap fees return it to the priced point; they keep their names so the account
+layout does not change.
 
 ## Validation and compute cost
 

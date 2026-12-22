@@ -4,7 +4,7 @@ use crate::{
     constants::{BPS_DENOMINATOR, FUTARCHY_AUTHORITY_SEED_PREFIX, MAX_REFERRAL_INTEREST_SHARE_BPS},
     errors::ErrorCode,
     events::{ProtocolAuctionRecipientsUpdated, ProtocolAuctionSplitUpdated, ReferralInterestShareCapUpdated},
-    state::{FutarchyAuthority, ProtocolAuctionLane, ProtocolAuctionSplit},
+    state::{FutarchyAuthority, ProtocolAuctionLane, ProtocolAuctionSplit, RevenueShare},
 };
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
@@ -41,7 +41,7 @@ impl<'info> UpdateProtocolRevenue<'info> {
         } = ctx.accounts;
 
         if let Some(swap_bps) = args.swap_bps {
-            require_gte!(BPS_DENOMINATOR, swap_bps, ErrorCode::InvalidSwapFeeBps);
+            RevenueShare::require_swap_share(swap_bps)?;
             futarchy_authority.revenue_share.swap_bps = swap_bps;
         }
         if let Some(interest_bps) = args.interest_bps {

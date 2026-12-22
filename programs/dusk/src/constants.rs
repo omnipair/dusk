@@ -69,6 +69,14 @@ pub const BPS_DENOMINATOR: u16 = 10_000;
 #[constant]
 pub const DEFAULT_PROTOCOL_REVENUE_SHARE_BPS: u16 = 2_000;
 const _: () = assert!(DEFAULT_PROTOCOL_REVENUE_SHARE_BPS <= BPS_DENOMINATOR);
+/// Highest protocol share of a swap's base fee governance can set: below
+/// half. A depth refill step gives away at most half of the base fee that
+/// funds it, and never more than the LPs' share of it, so with the protocol
+/// taking under half, the LPs keep more of every fee than its step can cost
+/// them. Every writer of `RevenueShare::swap_bps` enforces it.
+pub const MAX_PROTOCOL_SWAP_SHARE_BPS: u16 = 4_999;
+const _: () = assert!(DEFAULT_PROTOCOL_REVENUE_SHARE_BPS <= MAX_PROTOCOL_SWAP_SHARE_BPS);
+const _: () = assert!(2 * MAX_PROTOCOL_SWAP_SHARE_BPS < BPS_DENOMINATOR);
 #[constant]
 pub const MAX_COLLATERAL_FACTOR_BPS: u16 = 8_500;
 #[constant]

@@ -10,6 +10,15 @@ pub struct RevenueShare {
     pub interest_bps: u16,
 }
 
+impl RevenueShare {
+    /// The protocol takes less than half of a swap's base fee
+    /// (`MAX_PROTOCOL_SWAP_SHARE_BPS`). Every writer of `swap_bps` checks it.
+    pub fn require_swap_share(swap_bps: u16) -> Result<()> {
+        require_gte!(MAX_PROTOCOL_SWAP_SHARE_BPS, swap_bps, ErrorCode::InvalidSwapFeeBps);
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, AnchorSerialize, AnchorDeserialize, InitSpace)]
 pub enum ProtocolAuctionLane {
     #[default]
@@ -195,6 +204,7 @@ impl FutarchyAuthority {
 
     pub fn validate(&self) -> Result<()> {
         require_eq!(self.version, Self::CURRENT_VERSION, ErrorCode::InvalidVersion);
+        RevenueShare::require_swap_share(self.revenue_share.swap_bps)?;
         self.validate_referral_interest_share_cap()?;
         require!(self.protocol_auction_split.is_valid(), ErrorCode::InvalidDistribution);
         self.recipients.validate()?;
@@ -244,7 +254,7 @@ impl FutarchyAuthority {
     ) -> Result<Self> {
         let swap_bps = swap_bps.unwrap_or(DEFAULT_PROTOCOL_REVENUE_SHARE_BPS);
         let interest_bps = interest_bps.unwrap_or(DEFAULT_PROTOCOL_REVENUE_SHARE_BPS);
-        require_gte!(BPS_DENOMINATOR, swap_bps, ErrorCode::InvalidSwapFeeBps);
+        RevenueShare::require_swap_share(swap_bps)?;
         require_gte!(BPS_DENOMINATOR, interest_bps, ErrorCode::InvalidInterestFeeBps);
         require_gte!(
             MAX_REFERRAL_INTEREST_SHARE_BPS,

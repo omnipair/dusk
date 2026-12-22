@@ -1259,7 +1259,7 @@ impl Market {
         let equity = closeout_value
             .checked_sub(debt_amount)
             .ok_or(ErrorCode::LeverageInitialMarginTooLow)?;
-        Ok(LeverageOpenReceipt {
+        let receipt = LeverageOpenReceipt {
             borrowed_amount,
             debt_amount,
             debt_shares,
@@ -1271,7 +1271,9 @@ impl Market {
             fees,
             base_hlp_rebalance,
             quote_hlp_rebalance,
-        })
+        };
+        self.refill_depth_after_trade(finalized.depth_refill, opened_slot)?;
+        Ok(receipt)
     }
 
     pub fn increase_leverage(
@@ -1369,7 +1371,7 @@ impl Market {
             collateral_fee,
             protocol_fee_bps,
         )?;
-        Ok(LeverageUpdateReceipt {
+        let receipt = LeverageUpdateReceipt {
             borrowed_amount,
             debt_delta: i128::from(borrowed_amount),
             collateral_delta: i128::from(collateral_credit),
@@ -1383,7 +1385,9 @@ impl Market {
             fees,
             base_hlp_rebalance,
             quote_hlp_rebalance,
-        })
+        };
+        self.refill_depth_after_trade(finalized.depth_refill, current_slot)?;
+        Ok(receipt)
     }
 
     pub fn decrease_leverage(
@@ -1500,7 +1504,7 @@ impl Market {
                 maintenance_bps,
             )?;
         }
-        Ok(LeverageUpdateReceipt {
+        let receipt = LeverageUpdateReceipt {
             borrowed_amount: 0,
             debt_delta: -i128::from(clearance.debt_reduced),
             collateral_delta: -i128::from(collateral_debit),
@@ -1514,7 +1518,9 @@ impl Market {
             fees,
             base_hlp_rebalance,
             quote_hlp_rebalance,
-        })
+        };
+        self.refill_depth_after_trade(finalized.depth_refill, current_slot)?;
+        Ok(receipt)
     }
 
     pub fn close_leverage(
@@ -1702,7 +1708,7 @@ impl Market {
                 require_eq!(position.collateral_amount, 0, ErrorCode::BrokenInvariant);
                 (0, 0)
             };
-        Ok(Box::new(LeverageCloseReceipt {
+        let receipt = Box::new(LeverageCloseReceipt {
             debt_repaid: clearance.cash_repaid,
             debt_reduced: clearance.debt_reduced,
             interest_paid: clearance.interest_paid,
@@ -1718,7 +1724,9 @@ impl Market {
             remaining_debt_shares: position.debt_shares,
             remaining_collateral_amount: position.collateral_amount,
             remaining_closeout_value,
-        }))
+        });
+        self.refill_depth_after_trade(finalized.depth_refill, current_slot)?;
+        Ok(receipt)
     }
 
     pub fn add_leverage_margin(

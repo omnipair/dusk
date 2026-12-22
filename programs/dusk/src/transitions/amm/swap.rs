@@ -1,4 +1,4 @@
-use super::SpotPrices;
+use super::{DepthRefillFunding, SpotPrices};
 use crate::transitions::lending::InternalLiquidationReceipt;
 use crate::transitions::liquidity::{
     consume_hlp_tracking_unrealized_interest, prepare_concentrated_hlp_transition_at_current_state,
@@ -49,6 +49,10 @@ pub struct PreparedSwap {
     pub fee_eligible_srlp_supply: u64,
     pub interest_eligibility: HlpYieldEligibility,
     pub(crate) cash_policy: SwapCashPolicy,
+    /// Whether this swap's base fee funds a depth refill step: spot and
+    /// leverage trades do, liquidations do not. A spot swap takes the step in
+    /// `finalize_state`; a leverage trade's instruction takes it last.
+    pub(crate) funds_depth_refill: bool,
     pub(crate) post_fee_curve_cache: Option<Box<ConcentratedCurveCache>>,
     pub(crate) concentrated_transition: Option<Box<ConcentratedHlpTransition>>,
 }
@@ -60,6 +64,10 @@ pub(crate) struct FinalizedSwapState {
     pub fees: FeesReceipt,
     pub lifecycle: LeverageLifecycleTransition,
     pub liquidation: Option<InternalLiquidationReceipt>,
+    /// The fee a leverage trade's depth refill step draws on, taken by its
+    /// instruction after the position's checks; none for a spot swap (its
+    /// step is already taken) and for liquidations (they fund none).
+    pub depth_refill: Option<DepthRefillFunding>,
 }
 
 /// Fixed-debt settlement composed with the AMM leg of a floor liquidation.
@@ -126,7 +134,7 @@ impl PreparedSwap {
             &self.leverage_quote(),
             self.quote.fee.claimable_fee_debit,
         )?;
-        self.apply(
+        self.apply_with_depth_refill(
             market,
             SwapCashPolicy::Spot,
             credit,
@@ -134,6 +142,7 @@ impl PreparedSwap {
             protocol_fee_bps,
             protocol_auction_split,
             None,
+            true,
         )
     }
 
@@ -141,7 +150,9 @@ impl PreparedSwap {
     /// lifecycle; callers cannot independently commit fees, hLP, or observations.
     /// Consuming the prepared hLP plan prevents a second application. Account
     /// validation, custody CPIs, and position-specific health checks stay outside.
-    #[inline(never)]
+    /// A leverage trade returns the funding of its depth refill step
+    /// (`FinalizedSwapState::depth_refill`) for its instruction to take last.
+    #[inline(always)]
     pub(crate) fn apply(
         &mut self,
         market: &mut Market,
@@ -152,7 +163,38 @@ impl PreparedSwap {
         protocol_auction_split: ProtocolAuctionSplit,
         lending: Option<LendingSwapSettlement<'_>>,
     ) -> Result<FinalizedSwapState> {
+        self.apply_with_depth_refill(
+            market,
+            cash_policy,
+            fee_credit,
+            current_slot,
+            protocol_fee_bps,
+            protocol_auction_split,
+            lending,
+            false,
+        )
+    }
+
+    /// `apply`, and for a spot swap (`finalize_state`, `inline_depth_refill`)
+    /// the depth refill step its base fee funds, taken before the trade is
+    /// recorded.
+    #[inline(never)]
+    fn apply_with_depth_refill(
+        &mut self,
+        market: &mut Market,
+        cash_policy: SwapCashPolicy,
+        fee_credit: LeverageSwapFeeCredit,
+        current_slot: u64,
+        protocol_fee_bps: u16,
+        protocol_auction_split: ProtocolAuctionSplit,
+        lending: Option<LendingSwapSettlement<'_>>,
+        inline_depth_refill: bool,
+    ) -> Result<FinalizedSwapState> {
         require!(self.cash_policy == cash_policy, ErrorCode::BrokenInvariant);
+        require!(
+            !inline_depth_refill || (cash_policy == SwapCashPolicy::Spot && lending.is_none()),
+            ErrorCode::BrokenInvariant
+        );
         let quote = self.quote;
         let swap = self.leverage_quote();
         market.validate_leverage_swap_quote(swap, quote.asset_in, current_slot)?;
@@ -339,6 +381,17 @@ impl PreparedSwap {
         if socialized_loss && inventory.is_none() && !market.curve_wiped() {
             market.checkpoint_oracle_risk_depth(true)?;
         }
+        // A spot swap takes its depth refill step here, before the trade is
+        // recorded, so the trade end, the AMM EMA, volatility and the risk
+        // snapshot all see the curve the step left. A leverage open,
+        // increase, decrease or close checks the position against the curve
+        // after this transition, so its step waits for the end of its
+        // instruction (`depth_refill` below). Liquidations fund no step:
+        // their compute is the tightest, and skipping a step only slows the
+        // refill.
+        let refilled = inline_depth_refill
+            && self.funds_depth_refill
+            && market.refill_depth_from_fee(fee_asset, quote.fee.base_fee_debit, protocol_fee_bps)?;
         // Fixed-debt clearance can still change reserves after the AMM/hLP leg.
         // Observe the complete operation once, including that final change.
         let before_liquidation = lending
@@ -362,7 +415,7 @@ impl PreparedSwap {
                     .current_concentrated_spot_prices_e18()?
                     .ok_or(ErrorCode::BrokenInvariant)?
             }
-        } else if reserves_moved || inventory.is_some() || rebuild_for_funding {
+        } else if reserves_moved || inventory.is_some() || rebuild_for_funding || refilled {
             market
                 .current_concentrated_spot_prices_e18()?
                 .ok_or(ErrorCode::BrokenInvariant)?
@@ -398,12 +451,20 @@ impl PreparedSwap {
             market.risk_revision = market.curve_revision;
         }
         market.assert_market_invariants()?;
+        // A leverage trade's step waits for the end of its instruction, after
+        // the position's own checks (`Market::refill_depth_after_trade`).
+        let depth_refill = (!inline_depth_refill && self.funds_depth_refill).then_some(DepthRefillFunding {
+            fee_asset,
+            base_fee: quote.fee.base_fee_debit,
+            protocol_fee_bps,
+        });
         Ok(FinalizedSwapState {
             base_rebalance,
             quote_rebalance,
             fees,
             lifecycle,
             liquidation,
+            depth_refill,
         })
     }
 }
@@ -551,6 +612,13 @@ impl SwapRequest {
                 .ok_or(ErrorCode::SupplyUnderflow)?,
             interest_eligibility,
             cash_policy,
+            funds_depth_refill: matches!(
+                cash_policy,
+                SwapCashPolicy::Spot
+                    | SwapCashPolicy::Borrow { .. }
+                    | SwapCashPolicy::Decrease { .. }
+                    | SwapCashPolicy::Close { .. }
+            ),
             post_fee_curve_cache,
             concentrated_transition: Some(Box::new(transition)),
         }))
