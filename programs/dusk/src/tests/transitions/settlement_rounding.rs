@@ -20,6 +20,11 @@ struct Shape {
     compounding_bps: u16,
     amplification: u64,
     junior_bps: u16,
+    /// How many times the reserves behind each srLP share have grown.
+    grown: u64,
+    /// The share of each reserve sold into the market after it was set up, so
+    /// that spot runs ahead of the price EMA.
+    pushed: Option<(MarketAsset, u64)>,
 }
 
 /// An eight-decimal $100,000 base against a six-decimal dollar.
@@ -32,6 +37,8 @@ const BTC: Shape = Shape {
     compounding_bps: 2_500,
     amplification: 1,
     junior_bps: 5_000,
+    grown: 1,
+    pushed: None,
 };
 
 fn build(shape: &Shape) -> Market {
@@ -41,9 +48,13 @@ fn build(shape: &Shape) -> Market {
     market.debt.quote_borrow_index_nad = shape.index;
     market.add_liquidity(shape.pool[0], shape.pool[1]).unwrap();
     market.finalize_amm_transition_and_observe_risk(1).unwrap();
+    for (asset, pool) in [(Base, shape.pool[0]), (Quote, shape.pool[1])] {
+        market.side_mut(asset).credit_reserve(pool * (shape.grown - 1), true).unwrap();
+    }
+    market.checkpoint_amm_neutral_inventory_raw(1, None).unwrap();
     for (target, pool, part) in [(Base, shape.pool[0], shape.vaults[0]), (Quote, shape.pool[1], shape.vaults[1])] {
         if part > 0 {
-            market.deposit_single_sided(target, pool / part, 1).unwrap();
+            market.deposit_single_sided(target, pool * shape.grown / part, 1).unwrap();
             market.finalize_amm_transition_and_observe_risk(1).unwrap();
         }
     }
@@ -60,7 +71,11 @@ fn build(shape: &Shape) -> Market {
         market.config.amm.fade_width_bps = 475;
     }
     market.checkpoint_amm_neutral_inventory_raw(1, None).unwrap();
-    ready(&market)
+    let market = ready(&market);
+    match shape.pushed {
+        Some((asset, part)) => swap(&market, asset, market.curve_reserve(asset).unwrap() / part).unwrap().0,
+        None => market,
+    }
 }
 
 /// The steps every instruction takes before it trades or enters.
@@ -149,6 +164,26 @@ fn close(market: &Market, position: &mut LeveragePosition, close_bps: u16) -> Re
     };
     market.assert_market_invariants()?;
     Ok((market, receipt.residual))
+}
+
+/// Partial flash rescues of a vault, by anyone, for as long as it has a gap and
+/// at most `times`. Returns the caller's cash, base first.
+fn rescue(market: &Market, target: MarketAsset, times: u64) -> Option<(Market, [i64; 2])> {
+    let mut market = ready(market);
+    let fee = LeverageCollateralFee::default();
+    let mut cash = [0, 0];
+    for _ in 0..times {
+        let mut next = market.clone();
+        let Ok((quote, settlement)) = next.price_hlp_flash_recovery(target, fee, fee) else { break };
+        assert!(!quote.full);
+        next.begin_hlp_flash_recovery(quote).ok()?;
+        next.settle_hlp_flash_recovery(quote, settlement, SLOT).ok()?;
+        next.assert_market_invariants().unwrap();
+        cash[usize::from(target == Quote)] += quote.collateral_credit as i64;
+        cash[usize::from(target == Base)] -= quote.payment as i64;
+        market = next;
+    }
+    (cash != [0, 0]).then_some((market, cash))
 }
 
 /// Who owns what, at one fixed price and without flooring to atoms.
@@ -266,10 +301,37 @@ impl Mark {
     }
 }
 
-/// Everything a caller can do that rebuilds the vaults and hands its tokens
-/// back: enter and leave, trade there and back, open and close in one part or
-/// several. Returns the market and the caller's cash, in the asset it used.
-fn round_trip(market: &Market, kind: u64, asset: MarketAsset, amount: u64, part: u64) -> Option<(Market, i64)> {
+const ROUND_TRIPS: usize = 8;
+
+/// Everything a caller can do again and again and end holding only tokens:
+/// enter and leave, trade there and back, open and close in one part or
+/// several, rescue a vault, trade around a rescue, add and remove srLP.
+/// Returns the market and the caller's cash, base first.
+fn round_trip(market: &Market, kind: u64, asset: MarketAsset, amount: u64, part: u64) -> Option<(Market, [i64; 2])> {
+    let own = |cash: i64| if asset == Base { [cash, 0] } else { [0, cash] };
+    match kind {
+        5 => return rescue(market, asset, 1 + part % 3),
+        6 => {
+            let (market, out) = swap(market, asset, amount)?;
+            let (market, [base, quote]) = rescue(&market, [Base, Quote][(part % 2) as usize], 1)?;
+            let (market, back) = swap(&market, asset.opposite(), out)?;
+            let [own_base, own_quote] = own(back as i64 - amount as i64);
+            return Some((market, [base + own_base, quote + own_quote]));
+        }
+        7 => {
+            let mut market = ready(market);
+            let other = u128::from(amount) * u128::from(market.curve_reserve(asset.opposite()).unwrap());
+            let other = u64::try_from(other.div_ceil(u128::from(market.curve_reserve(asset).unwrap()))).ok()?;
+            let [base, quote] = if asset == Base { [amount, other] } else { [other, amount] };
+            let added = market.add_liquidity(base, quote).ok()?;
+            let removed = market.remove_liquidity(added.srlp_amount).ok()?;
+            market.finalize_amm_transition_and_observe_risk(SLOT).ok()?;
+            market.assert_market_invariants().unwrap();
+            let net = |out: u64, paid: u64| out as i64 - paid as i64;
+            return Some((market, [net(removed.base_amount_out, added.base_reserve_credit), net(removed.quote_amount_out, added.quote_reserve_credit)]));
+        }
+        _ => {}
+    }
     let (market, back) = match kind {
         0 => {
             let (market, hlp) = enter(market, asset, amount)?;
@@ -292,11 +354,12 @@ fn round_trip(market: &Market, kind: u64, asset: MarketAsset, amount: u64, part:
             (market, back + paid)
         }
     };
-    Some((market, back as i64 - amount as i64))
+    Some((market, own(back as i64 - amount as i64)))
 }
 
-/// Each rebuild moves up to about an atom of the coarser token between the
-/// vaults, senior and junior. A caller that owns the classes it lands on and
+/// Each rebuild moves up to a debt step and an srLP share between the vaults,
+/// senior and junior. A share is worth thousands of atoms once enough fees
+/// compounded behind it, which whoever launches a market can arrange. A caller that owns the classes it lands on and
 /// tries many sizes would collect it again and again: with the payments off,
 /// every market below pays such a caller. With them, no single round trip
 /// leaves any group of owners ahead, so no number of them does.
@@ -322,8 +385,21 @@ fn no_round_trip_earns_the_settlement_rounding() {
         Shape { vaults: [4, 4], junior_bps: 9_000, ..BTC },
         Shape { vaults: [2, 2], junior_bps: 1_000, amplification: 10, ..BTC },
         Shape { decimals: [2, 2], pool: [100_137_123, 100_137_077], vaults: [4, 4], junior_bps: 9_000, compounding_bps: 0, ..BTC },
+        // An srLP share worth 40, 3,000 and 250,000 atoms of each token.
+        Shape { decimals: [6, 6], pool: [1_001_371_033, 1_001_370_077], vaults: [23, 5], grown: 40, ..BTC },
+        Shape { decimals: [6, 6], pool: [10_013_713, 10_013_707], vaults: [4, 0], grown: 3_000, fee_bps: 1, compounding_bps: 10_000, ..BTC },
+        Shape { decimals: [6, 6], pool: [100_137, 100_139], vaults: [10, 40], grown: 250_000, fee_bps: 1, compounding_bps: 10_000, amplification: 10, ..BTC },
+        // Market units no finer than the atoms.
+        Shape { decimals: [12, 12], pool: [1_001_371_033, 1_001_370_077], fee_bps: 0, compounding_bps: 0, vaults: [4, 5], ..BTC },
+        Shape { decimals: [12, 9], pool: [1_001_371_000_033, 1_001_370_077], vaults: [23, 23], ..BTC },
+        Shape { decimals: [9, 12], pool: [17_115_769_600_567, 8_242_311], index: 41_000_000_007, vaults: [0, 5], amplification: 10, fee_bps: 1, ..BTC },
+        // Spot far from the price EMA, either way.
+        Shape { pushed: Some((Quote, 2)), vaults: [4, 4], ..BTC },
+        Shape { pushed: Some((Base, 2)), vaults: [4, 4], ..BTC },
+        Shape { decimals: [2, 2], pool: [100_137_123, 100_137_077], pushed: Some((Quote, 3)), vaults: [5, 5], fee_bps: 1, ..BTC },
+        Shape { decimals: [2, 2], pool: [100_137_123, 100_137_077], pushed: Some((Base, 3)), vaults: [5, 5], fee_bps: 1, ..BTC },
     ];
-    let mut ran = [0_u32; 5];
+    let mut ran = [0_u32; ROUND_TRIPS];
     for (index, shape) in shapes.iter().enumerate() {
         let mut market = build(shape);
         let mark = Mark(current_hlp_curve_prices(&market).unwrap().base_in_quote_e18() as f64 / 1e18);
@@ -333,15 +409,16 @@ fn no_round_trip_earns_the_settlement_rounding() {
         let pool = mark.pair(&market, market.curve_reserve(Base).unwrap() as f64, market.curve_reserve(Quote).unwrap() as f64);
         let precision = 8.0 * f64::EPSILON * pool;
         assert!(precision < 0.01 * coarse);
-        for _ in 0..240 {
-            let kind = next(5);
+        for _ in 0..300 {
+            // Most rescues are refused: a vault needs a gap.
+            let kind = [0, 1, 2, 3, 4, 5, 5, 6, 6, 7][next(10) as usize];
             let asset = [Base, Quote][next(2) as usize];
             let unit = (coarse / mark.value(&market, asset, 1.0)).max(1.0) as u64;
             let bound = [16, 200, 5_000][next(3) as usize] * unit;
             let amount = 1 + next(bound.min(market.curve_reserve(asset).unwrap() / 4));
             let Some((after, cash)) = round_trip(&market, kind, asset, amount, next(6_000)) else { continue };
             ran[kind as usize] += 1;
-            let gain = mark.best_group_gain(&market, &after, mark.value(&market, asset, cash as f64));
+            let gain = mark.best_group_gain(&market, &after, mark.pair(&market, cash[0] as f64, cash[1] as f64));
             assert!(gain <= precision, "market {index}: kind {kind} of {amount} {asset:?} earned {} atoms", gain / coarse);
             market = after;
         }
@@ -354,15 +431,21 @@ fn no_round_trip_earns_the_settlement_rounding() {
 /// small vault's value would lose them up to an atom at each entry.
 #[test]
 fn an_entry_never_costs_the_holders_it_joins() {
-    for (vaults, index, junior_bps, amplification) in
+    for (decimals, grown, vaults, index, junior_bps, amplification) in
         [([1_000, 1_000], 3_300_000_000, 9_000, 10), ([200, 200], 1_002_000_000, 5_000, 1), ([23, 23], 1_037_000_000, 5_000, 10), ([4, 4], 1_037_000_000, 1_000, 1)]
+        .into_iter()
+        // The same with mints whose atoms are the market's own unit, and with
+        // srLP shares worth many atoms.
+        .flat_map(|shape| [([8, 6], 1, shape), ([12, 12], 1, shape), ([12, 9], 1, shape), ([6, 6], 5_000, shape)])
+        .map(|(decimals, grown, shape)| (decimals, grown, shape.0, shape.1, shape.2, shape.3))
     {
-        let market = ready(&build(&Shape { vaults, index, junior_bps, amplification, ..BTC }));
+        let pool = if grown == 1 { BTC.pool } else { [100_137_123, 100_137_077] };
+        let market = ready(&build(&Shape { decimals, pool, grown, vaults, index, junior_bps, amplification, ..BTC }));
         let mark = Mark(current_hlp_curve_prices(&market).unwrap().base_in_quote_e18() as f64 / 1e18);
         for (target, owner) in [(Base, Owner::BaseVault), (Quote, Owner::QuoteVault)] {
             let supply = |market: &Market| if target == Base { market.base_hlp_vault.hlp_supply } else { market.quote_hlp_vault.hlp_supply } as f64;
             let before = mark.holdings(&market, owner);
-            let mut amount = if target == Base { 20.0 } else { 20_000.0 };
+            let mut amount = 8.0 * market.entry_rounding(target, current_hlp_curve_prices(&market).unwrap()).unwrap().ordinary as f64;
             while amount < market.curve_reserve(target).unwrap() as f64 / 20.0 {
                 let (after, _) = enter(&market, target, amount as u64).unwrap();
                 let kept = mark.holdings(&after, owner) * supply(&market) / supply(&after);
@@ -373,15 +456,66 @@ fn an_entry_never_costs_the_holders_it_joins() {
     }
 }
 
+/// A rescue is priced before its route runs. If the other vault's last holder
+/// leaves on the way, its part goes to senior and no fee is left without an
+/// owner.
+#[test]
+fn a_rescue_pays_senior_for_a_vault_its_route_emptied() {
+    let shape = Shape { decimals: [2, 2], pool: [100_137_123, 100_137_077], vaults: [5, 40], ..BTC };
+    let fee = LeverageCollateralFee::default();
+    let mut market = build(&shape);
+    // Trade until rounding leaves the base vault a gap.
+    let (quote, settlement) = (1..200)
+        .find_map(|amount| {
+            market = swap(&market, [Base, Quote][amount as usize % 2], 100 * amount)?.0;
+            market.price_hlp_flash_recovery(Base, fee, fee).ok()
+        })
+        .unwrap();
+    assert!(settlement.rounding.quote_vault > 0);
+    market.begin_hlp_flash_recovery(quote).unwrap();
+    let supply = market.quote_hlp_vault.hlp_supply;
+    market.withdraw_single_sided(Quote, supply).unwrap();
+    assert_eq!(market.quote_hlp_vault.hlp_supply, 0);
+    let left_behind = market.quote_hlp_vault.unallocated_quote_swap_fee_amount;
+    let before = fees(&market, Owner::Senior, Quote);
+    market.settle_hlp_flash_recovery(quote, settlement, SLOT).unwrap();
+    assert_eq!(market.quote_hlp_vault.unallocated_quote_swap_fee_amount, left_behind);
+    let owed = settlement.rounding.ordinary + settlement.rounding.quote_vault;
+    assert!(fees(&market, Owner::Senior, Quote) - before >= owed as f64 - 1e-3);
+    market.assert_market_invariants().unwrap();
+}
+
+/// The parts of a unit an entry is priced in must not make the largest amounts
+/// a market can hold overflow.
+#[test]
+fn an_entry_fits_the_largest_amounts_of_far_apart_mints() {
+    for (decimals, pool, doublings) in
+        [([0, 19], [1 << 38, 1 << 62], 9), ([19, 0], [1 << 62, 1 << 38], 0), ([0, 12], [1 << 58, 1 << 62], 0), ([19, 19], [1 << 62, 1 << 62], 0)]
+    {
+        let mut market = build(&Shape { decimals, pool, vaults: [0, 0], ..BTC });
+        for _ in 0..doublings {
+            let reserve = market.curve_reserve(Base).unwrap();
+            market = swap(&market, Base, reserve).unwrap().0;
+        }
+        for target in [Base, Quote, Base, Quote] {
+            let amount = market.curve_reserve(target).unwrap() / 40;
+            market = enter(&market, target, amount).unwrap().0;
+        }
+    }
+}
+
 /// The payment and the trade's own fee together give every class one debt step
-/// of each mint, whatever junior takes of the fee. Sizes run from dust to far
+/// and one srLP share of each mint, whatever junior takes of the fee. Sizes run from dust to far
 /// above the point where the fee covers everyone alone.
 #[test]
 fn every_trade_gives_each_class_a_whole_step() {
-    for (junior_bps, vaults, fee_bps, compounding_bps) in
+    for (junior_bps, vaults, fee_bps, compounding_bps, grown) in
         [(1_000, [4, 4], 25, 0), (5_000, [23, 200], 25, 2_500), (9_000, [4, 4], 25, 0), (9_000, [3, 40], 100, 2_500), (5_000, [8, 0], 5, 0)]
+        .into_iter()
+        .flat_map(|shape| [(1, shape), (50, shape)])
+        .map(|(grown, shape)| (shape.0, shape.1, shape.2, shape.3, grown))
     {
-        let market = ready(&build(&Shape { junior_bps, vaults, fee_bps, compounding_bps, ..BTC }));
+        let market = ready(&build(&Shape { junior_bps, vaults, fee_bps, compounding_bps, grown, ..BTC }));
         let prices = current_hlp_curve_prices(&market).unwrap();
         let mut covered = [0, 0];
         for asset in [Base, Quote] {
@@ -425,9 +559,12 @@ fn only_dust_trades_pay_settlement_rounding_and_each_class_receives_it() {
     let mut prepared = prepare(&mut market, Quote, amount, SwapCashPolicy::Spot).unwrap();
     let quote = prepared.quote;
     let paid = quote.settlement_rounding;
-    // An atom of the base is a thousand quote atoms, and one more of the quote.
-    assert!(paid.ordinary > 0 && paid.ordinary <= 1_001 && paid.base_vault <= 1_001 && paid.quote_vault <= 1_001, "{paid:?}");
-    assert!(paid.junior > 0 && paid.junior <= 1_001, "{paid:?}");
+    // An atom of the base is a thousand quote atoms. A class is owed one, an
+    // atom of the quote, and an srLP share, which claims 32 of each.
+    let whole = start.settlement_rounding_atoms(Quote, current_hlp_curve_prices(&start).unwrap()).unwrap();
+    assert_eq!(whole, 1_065);
+    assert!(paid.ordinary > 0 && paid.ordinary <= whole && paid.base_vault <= whole && paid.quote_vault <= whole, "{paid:?}");
+    assert!(paid.junior > 0 && paid.junior <= whole, "{paid:?}");
     assert!(paid.base_vault > paid.ordinary && paid.quote_vault > paid.base_vault, "{paid:?}");
     assert_eq!(quote.fee.reserve_credit + paid.total(), amount);
     prepared.finalize_state(&mut market, SLOT, PROTOCOL_BPS, Default::default()).unwrap();

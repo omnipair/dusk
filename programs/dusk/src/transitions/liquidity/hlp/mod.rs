@@ -12,7 +12,7 @@ pub(crate) mod solver;
 pub use engine::*;
 pub(crate) use integrated::*;
 pub(crate) use recovery::*;
-pub use rounding::SettlementRounding;
+pub use rounding::{HlpFlashSettlement, SettlementRounding};
 pub(crate) use solver::*;
 
 use super::*;

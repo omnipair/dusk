@@ -1707,7 +1707,7 @@ impl Market {
                 entry.0 = 0;
             }
         }
-        let nav_before = hlp_exact_nav_nad(market, target_asset, pre_prices)?;
+        let nav_before = hlp_exact_nav(market, target_asset, pre_prices)?;
         checkpoint_hlp_yield_from_srlp(market, MarketAsset::Base)?;
         checkpoint_hlp_yield_from_srlp(market, MarketAsset::Quote)?;
         // The vault's new srLP is minted against curve reserves, which exclude
@@ -1782,7 +1782,7 @@ impl Market {
                 MarketAsset::Quote => market.quote_hlp_vault.mint_hlp(deposit_amount)?,
             }
         }
-        let nav_after = hlp_exact_nav_nad(market, target_asset, pre_prices)?;
+        let nav_after = hlp_exact_nav(market, target_asset, pre_prices)?;
         let hlp_amount = if supply_before == 0 || restart {
             // The first cohort must borrow. One whose borrowed claim rounds
             // below a debt atom owns srLP without a hedge, and a dust cohort
@@ -1797,10 +1797,12 @@ impl Market {
             require!(nav_after > 0, ErrorCode::AmountZero);
             deposit_amount
         } else {
+            let precision = hlp_exact_nav_precision(market)?;
+            let precise = |value_nad: u128| value_nad.checked_mul(precision);
             let delta = nav_after
                 .checked_sub(nav_before)
                 .ok_or(ErrorCode::MarketMathOverflow)?
-                .min(value);
+                .min(precise(value).ok_or(ErrorCode::MarketMathOverflow)?);
             require!(delta > 0, ErrorCode::AmountZero);
             require!(nav_before > 0, ErrorCode::MarketMathOverflow);
             // Price the new shares against the post-entry NAV net of the
@@ -1838,8 +1840,8 @@ impl Market {
                 .ok_or(ErrorCode::MarketMathOverflow)?;
                 mul_div_ceil_u128(waiting, supply_before as u128, vault.hlp_supply as u128)?
             };
-            let holder_value = (nav_after - delta)
-                .checked_add(waiting_nad)
+            let holder_value = precise(waiting_nad)
+                .and_then(|waiting| waiting.checked_add(nav_after - delta))
                 .ok_or(ErrorCode::MarketMathOverflow)?;
             let amount = u64::try_from(mul_div_u128(delta, supply_before as u128, holder_value)?)
                 .map_err(|_| ErrorCode::MarketMathOverflow)?;
@@ -2374,6 +2376,15 @@ impl HlpCurvePrices {
     pub(super) const fn base_in_quote_e18(self) -> u128 {
         self.base_in_quote_e18
     }
+
+    /// The value of `amount` of one asset in the other's unit, or itself.
+    pub(super) fn convert(self, amount: u128, from: MarketAsset, to: MarketAsset, rounding: Rounding) -> Result<u128> {
+        match (from, to) {
+            (MarketAsset::Base, MarketAsset::Quote) => Price::value_at(amount, self.base_in_quote_e18, rounding),
+            (MarketAsset::Quote, MarketAsset::Base) => Price::amount_for(amount, self.base_in_quote_e18, rounding),
+            _ => Ok(amount),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2743,38 +2754,53 @@ pub(super) fn hlp_share_nav_nad_with_prices(
         .ok_or_else(|| ErrorCode::Undercollateralized.into())
 }
 
-/// `hlp_share_nav_nad_with_prices` before its claims are rounded to whole
-/// atoms. An entry prices its receipts with it. Read in whole atoms, the value
-/// the holders already have misses up to an atom of each mint, and an entrant
-/// would take that fraction: up to an atom an entry, again after any change of
-/// the reserves.
-fn hlp_exact_nav_nad(market: &Market, target_asset: MarketAsset, prices: HlpCurvePrices) -> Result<u128> {
+/// Parts of one market unit an entry reads the vault's value in. The atoms of a
+/// mint with twelve or more decimals are the market's unit, so whole units
+/// would round like whole atoms. Where the mints' decimals are further apart
+/// than that, the largest amounts leave no room for parts, and a unit is worth
+/// nothing.
+fn hlp_exact_nav_precision(market: &Market) -> Result<u128> {
+    let coarser = market.base_side.asset_decimals.min(market.quote_side.asset_decimals);
+    let fits = market.amount_decimals()? - coarser <= MIN_AMOUNT_DECIMALS;
+    Ok(if fits { 1 << 20 } else { 1 })
+}
+
+/// `hlp_share_nav_nad_with_prices` in parts of a unit
+/// (`hlp_exact_nav_precision`), before its claims are rounded to whole atoms.
+/// An entry prices its receipts with it. Read in whole atoms, the value the
+/// holders already have misses up to an atom of each mint, and an entrant would
+/// take that fraction: up to an atom an entry, again after any change of the
+/// reserves.
+fn hlp_exact_nav(market: &Market, target_asset: MarketAsset, prices: HlpCurvePrices) -> Result<u128> {
     let vault = match target_asset {
         MarketAsset::Base => &market.base_hlp_vault,
         MarketAsset::Quote => &market.quote_hlp_vault,
     };
+    let precision = hlp_exact_nav_precision(market)?;
+    let precise = |value_nad: u128| -> Result<u128> {
+        value_nad
+            .checked_mul(precision)
+            .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
+    };
     if vault.hlp_supply == 0 || vault.srlp_shares == 0 {
-        return hlp_share_nav_nad_with_prices(market, target_asset, prices);
+        return precise(hlp_share_nav_nad_with_prices(market, target_asset, prices)?);
     }
     let claim = |asset: MarketAsset| -> Result<u128> {
         let side = market.side(asset);
         let reserve = market.normalize_amount(u128::from(market.curve_reserve(asset)?), side.asset_decimals)?;
         let claim = mul_div_u128(
-            reserve,
+            precise(reserve)?,
             u128::from(vault.srlp_shares),
             u128::from(side.shares.srlp_supply),
         )?;
-        match (asset, target_asset) {
-            (MarketAsset::Base, MarketAsset::Quote) => {
-                Price::value_at(claim, prices.base_in_quote_e18(), Rounding::Down)
-            }
-            (MarketAsset::Quote, MarketAsset::Base) => {
-                Price::amount_for(claim, prices.base_in_quote_e18(), Rounding::Down)
-            }
-            _ => Ok(claim),
-        }
+        prices.convert(claim, asset, target_asset, Rounding::Down)
     };
-    let debt = current_hlp_inventory_values_nad_with_prices(market, target_asset, prices)?.debt_value_nad;
+    let borrowed = target_asset.opposite();
+    let debt = market.normalize_amount(
+        Debt::shares_to_debt(vault.debt_shares, market.debt.borrow_index(borrowed))?,
+        market.side(borrowed).asset_decimals,
+    )?;
+    let debt = prices.convert(precise(debt)?, borrowed, target_asset, Rounding::Up)?;
     claim(MarketAsset::Base)?
         .checked_add(claim(MarketAsset::Quote)?)
         .and_then(|assets| assets.checked_sub(debt))
@@ -2858,13 +2884,7 @@ pub(super) fn asset_value_in_target_nad_with_prices(
         return Ok(0);
     }
     let amount_nad = market.normalize_amount(amount as u128, market.side(asset).asset_decimals)?;
-    if asset == target_asset {
-        return Ok(amount_nad);
-    }
-    match asset {
-        MarketAsset::Base => Price::value_at(amount_nad, prices.base_in_quote_e18(), Rounding::Down),
-        MarketAsset::Quote => Price::amount_for(amount_nad, prices.base_in_quote_e18(), Rounding::Down),
-    }
+    prices.convert(amount_nad, asset, target_asset, Rounding::Down)
 }
 
 fn current_hlp_inventory_values_nad_with_prices(

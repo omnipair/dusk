@@ -24,6 +24,8 @@ type DuskAccountTypes = [
   TypeNamed<"runtimePricing">,
   TypeNamed<"hlpFlashQuote">,
   TypeNamed<"hlpFlashSession">,
+  TypeNamed<"hlpFlashSettlement">,
+  TypeNamed<"settlementRounding">,
   TypeNamed<"liquidationSession">,
   TypeNamed<"liquidationHealth">,
   TypeNamed<"liquidationRates">,

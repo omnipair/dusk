@@ -212,11 +212,11 @@ fn solvent_vault_can_get_funded_rescue_before_critical_gap() {
         let mut fully_backed = market_for_flash(4, target, 0);
         let basis = fully_backed.hlp_curve_basis_from_reserves_nad(fully_backed.curve_reserves_nad().unwrap()).unwrap();
         fully_backed.freeze_hlp_vault_from_basis(target, &basis).unwrap();
-        let quote = fully_backed.quote_hlp_flash_recovery(target, fee, fee).unwrap();
+        let (quote, terms) = fully_backed.price_hlp_flash_recovery(target, fee, fee).unwrap();
         assert!(!quote.full);
         assert!(quote.payment > 0 && quote.collateral_debit > 0);
         fully_backed.begin_hlp_flash_recovery(quote).unwrap();
-        fully_backed.settle_hlp_flash_recovery(quote, 2).unwrap();
+        fully_backed.settle_hlp_flash_recovery(quote, terms, 2).unwrap();
         assert_eq!(fully_backed.amm.frozen_hlp_mask, 0);
         fully_backed.assert_market_invariants().unwrap();
     }
@@ -229,7 +229,7 @@ fn flash_recovery_preserves_other_holders_and_restores_hedge() {
             for funding_bps in [50, 100, 500, 1250, 2500, 7500] {
                 let mut m = market_for_flash(amp, target, funding_bps);
                 let fee = LeverageCollateralFee::default();
-                let q = m.quote_hlp_flash_recovery(target, fee, fee).unwrap();
+                let (q, terms) = m.price_hlp_flash_recovery(target, fee, fee).unwrap();
                 let before = m.clone();
                 let cash = m.side(target).reserves.cash_reserve;
                 m.begin_hlp_flash_recovery(q).unwrap();
@@ -248,7 +248,7 @@ fn flash_recovery_preserves_other_holders_and_restores_hedge() {
                     engine::asset_value_in_target_nad_with_prices(m, prices, asset, srlp_principal_amount(m, asset, ordinary), MarketAsset::Quote).unwrap()
                 }).sum::<u128>();
                 let ordinary_before = ordinary_value(&m);
-                m.settle_hlp_flash_recovery(q, 1).unwrap_or_else(|e| panic!("amp={amp} target={target:?} funding={funding_bps}: {e}"));
+                m.settle_hlp_flash_recovery(q, terms, 1).unwrap_or_else(|e| panic!("amp={amp} target={target:?} funding={funding_bps}: {e}"));
                 assert!(engine::hlp_share_nav_nad_with_prices(&m, other, prices).unwrap().abs_diff(other_nav) < fixture_atoms_nad(&m, 100));
                 assert!(engine::hlp_share_nav_nad_with_prices(&m, target, prices).unwrap().abs_diff(expected) < fixture_atoms_nad(&m, 100));
                 assert!(ordinary_value(&m).abs_diff(ordinary_before) < fixture_atoms_nad(&m, 100));
@@ -375,7 +375,7 @@ fn solvent_recovery_of_frozen_vault_must_repay_debt_and_unfreeze() {
         ProtocolAuctionSplit::default(), None).unwrap();
     let_the_emas_follow_spot(&mut market, 100_000);
     let fee = LeverageCollateralFee::default();
-    let quote = market.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee)
+    let (quote, terms) = market.price_hlp_flash_recovery(MarketAsset::Base, fee, fee)
         .unwrap_or_else(|e| panic!("amp={amp}: {e}"));
     assert!(!quote.full);
     let prices = current_hlp_curve_prices(&market).unwrap();
@@ -390,7 +390,7 @@ fn solvent_recovery_of_frozen_vault_must_repay_debt_and_unfreeze() {
     let debt_before = Debt::shares_to_debt(market.base_hlp_vault.debt_shares,
         market.debt.quote_borrow_index_nad).unwrap();
     market.begin_hlp_flash_recovery(quote).unwrap();
-    market.settle_hlp_flash_recovery(quote, 100_000).unwrap();
+    market.settle_hlp_flash_recovery(quote, terms, 100_000).unwrap();
     assert!(ordinary_value(&market).abs_diff(ordinary_before) < fixture_atoms_nad(&market, 100));
     let healthy_nav_after = engine::hlp_share_nav_nad_with_prices(&market, MarketAsset::Quote, prices).unwrap();
     assert!(healthy_nav_after.abs_diff(healthy_nav_before) < fixture_atoms_nad(&market, 100));
@@ -413,8 +413,8 @@ fn flash_receivables_compose_with_same_market_swaps_and_independent_recovery() {
         let mut m = market_for_flash(amp, MarketAsset::Base, 2500);
         m.debt.base_borrow_index_nad = u128::from(NAD) * 5 / 4;
         let fee = LeverageCollateralFee::default();
-        let a = m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap();
-        let b = m.quote_hlp_flash_recovery(MarketAsset::Quote, fee, fee).unwrap();
+        let (a, terms_a) = m.price_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap();
+        let (b, terms_b) = m.price_hlp_flash_recovery(MarketAsset::Quote, fee, fee).unwrap();
         m.begin_hlp_flash_recovery(a).unwrap();
         m.begin_hlp_flash_recovery(b).unwrap();
         let mut swap = SwapRequest { current_slot: 1, current_unix_timestamp: 0,
@@ -425,9 +425,9 @@ fn flash_receivables_compose_with_same_market_swaps_and_independent_recovery() {
         let credit = LeverageSwapFeeCredit::from_total_actual_credit(&quote, swap.quote.fee.claimable_fee_debit).unwrap();
         swap.apply(&mut m, SwapCashPolicy::Spot, credit, 1, 0, ProtocolAuctionSplit::default(), None).unwrap();
         let cash_after_swap = m.base_side.reserves.cash_reserve;
-        m.settle_hlp_flash_recovery(a, 1).unwrap();
+        m.settle_hlp_flash_recovery(a, terms_a, 1).unwrap();
         assert_eq!(m.quote_hlp_vault.flash_collateral_debit, b.collateral_debit);
-        m.settle_hlp_flash_recovery(b, 1).unwrap();
+        m.settle_hlp_flash_recovery(b, terms_b, 1).unwrap();
         assert!(m.base_side.reserves.cash_reserve >= cash_after_swap);
         assert_eq!(m.base_side.reserves.flash_receivable, 0);
         assert_eq!(m.quote_side.reserves.flash_receivable, 0);
@@ -496,10 +496,10 @@ fn spot_swap_carries_hlp_interest_when_cash_only_covers_trader_output() {
             // the original cash shortage persists.
             let mut rescued = market.clone();
             let fee = LeverageCollateralFee::default();
-            let rescue = rescued.quote_hlp_flash_recovery(target, fee, fee).unwrap();
+            let (rescue, terms) = rescued.price_hlp_flash_recovery(target, fee, fee).unwrap();
             assert!(!rescue.full);
             rescued.begin_hlp_flash_recovery(rescue).unwrap();
-            rescued.settle_hlp_flash_recovery(rescue, 2).unwrap();
+            rescued.settle_hlp_flash_recovery(rescue, terms, 2).unwrap();
             let rescued_vault = if target == MarketAsset::Base { rescued.base_hlp_vault } else { rescued.quote_hlp_vault };
             let rescued_debt = Debt::shares_to_debt(rescued_vault.debt_shares, rescued.debt.borrow_index(borrowed)).unwrap();
             assert_eq!(rescued_debt, u128::from(rescued_vault.debt_principal));
@@ -843,12 +843,12 @@ fn recovery_releases_interest_held_while_frozen() {
     trade.apply(&mut market, SwapCashPolicy::Spot, credit, 2, 0, ProtocolAuctionSplit::default(), None).unwrap();
     let_the_emas_follow_spot(&mut market, 100_000);
     let fee = LeverageCollateralFee::default();
-    let quote = market.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap();
+    let (quote, terms) = market.price_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap();
     assert!(!quote.full);
     let credited = market.base_side.fees.ledger.credited;
     let supply = market.base_hlp_vault.hlp_supply;
     market.begin_hlp_flash_recovery(quote).unwrap();
-    market.settle_hlp_flash_recovery(quote, 100_000).unwrap();
+    market.settle_hlp_flash_recovery(quote, terms, 100_000).unwrap();
     assert_eq!(market.amm.frozen_hlp_mask & 1, 0);
     assert_eq!(market.base_hlp_vault.held_interest(MarketAsset::Base), (0, 0));
     assert_eq!(market.base_side.fees.ledger.credited, credited);
@@ -1065,9 +1065,9 @@ fn rescue_ordinary_gain_nad(market: &Market) -> Option<i128> {
         signed(engine::hlp_share_nav_nad_with_prices(m, MarketAsset::Base, prices).ok()?).ok()
     };
     let before = nav(&m)?;
-    let quote = m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).ok().filter(|q| !q.full)?;
+    let (quote, terms) = m.price_hlp_flash_recovery(MarketAsset::Base, fee, fee).ok().filter(|(q, _)| !q.full)?;
     m.begin_hlp_flash_recovery(quote).unwrap();
-    m.settle_hlp_flash_recovery(quote, 1).ok()?;
+    m.settle_hlp_flash_recovery(quote, terms, 1).ok()?;
     let after = nav(&m)?;
     let released = signed(m.normalize_amount(u128::from(quote.collateral_credit), 6).unwrap()).unwrap();
     let paid = signed(
@@ -1090,12 +1090,12 @@ fn rescue_outcome(start: &Market, push: Option<(MarketAsset, u64)>, between: boo
     if let (Some((input, amount)), false) = (push, between) {
         pushed = Some((input, amount, try_rescue_trade(&mut m, input, amount, 1)?));
     }
-    let quote = m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).ok().filter(|q| !q.full)?;
+    let (quote, terms) = m.price_hlp_flash_recovery(MarketAsset::Base, fee, fee).ok().filter(|(q, _)| !q.full)?;
     m.begin_hlp_flash_recovery(quote).unwrap();
     if let (Some((input, amount)), true) = (push, between) {
         pushed = Some((input, amount, try_rescue_trade(&mut m, input, amount, 1)?));
     }
-    m.settle_hlp_flash_recovery(quote, 1).ok()?;
+    m.settle_hlp_flash_recovery(quote, terms, 1).ok()?;
     let equity = signed(
         engine::hlp_share_nav_nad_with_prices(&m, MarketAsset::Base, current_hlp_curve_prices(&m).unwrap()).unwrap(),
     )
@@ -1481,9 +1481,9 @@ fn frozen_rescue_settle_keeps_the_spot() {
     for (amplification, lambda) in RESCUE_SHAPES {
         let (mut m, _) = rescuable_frozen(amplification, lambda, &[9_950, 5_000, 2_000]).unwrap();
         let before = base_spot(&m);
-        let quote = m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap();
+        let (quote, terms) = m.price_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap();
         m.begin_hlp_flash_recovery(quote).unwrap();
-        m.settle_hlp_flash_recovery(quote, 1).unwrap();
+        m.settle_hlp_flash_recovery(quote, terms, 1).unwrap();
         assert_eq!(m.amm.frozen_hlp_mask, 0);
         let after = base_spot(&m);
         assert!(
@@ -1504,7 +1504,7 @@ fn frozen_rescue_settle_ignores_a_push_after_begin() {
     let fee = LeverageCollateralFee::default();
     let equity_after = |start: &Market, push: Option<(MarketAsset, u64)>, freeze: bool| -> Option<u128> {
         let mut m = start.clone();
-        let quote = m.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap();
+        let (quote, terms) = m.price_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap();
         assert!(!quote.full);
         m.begin_hlp_flash_recovery(quote).unwrap();
         if let Some((input, amount)) = push {
@@ -1514,7 +1514,7 @@ fn frozen_rescue_settle_ignores_a_push_after_begin() {
             let basis = m.hlp_curve_basis_from_reserves_nad(m.curve_reserves_nad().unwrap()).unwrap();
             m.freeze_hlp_vault_from_basis(MarketAsset::Base, &basis).unwrap();
         }
-        if let Err(error) = m.settle_hlp_flash_recovery(quote, 1) {
+        if let Err(error) = m.settle_hlp_flash_recovery(quote, terms, 1) {
             assert_eq!(error, anchor_lang::prelude::error!(ErrorCode::HlpSettlementUnavailable));
             return None;
         }
@@ -1593,14 +1593,14 @@ fn frozen_rescue_settles_after_the_keeper_sells_collateral_through_dusk() {
     let fee = LeverageCollateralFee::default();
     for (amplification, funding) in [(1_u64, 5_000_u128), (4, 2_000), (10, 2_000)] {
         let start = frozen_solvent_market_at(amplification, 200_000_000_000, funding);
-        let quote = start.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap();
+        let (quote, terms) = start.price_hlp_flash_recovery(MarketAsset::Base, fee, fee).unwrap();
         assert!(!quote.full);
         let mut m = start.clone();
         let before = m.current_concentrated_spot_price_e18().unwrap().unwrap();
         m.begin_hlp_flash_recovery(quote).unwrap();
         frozen_rescue_trade(&mut m, MarketAsset::Base, quote.collateral_credit, 1);
         assert!(m.current_concentrated_spot_price_e18().unwrap().unwrap() < before);
-        m.settle_hlp_flash_recovery(quote, 1).unwrap();
+        m.settle_hlp_flash_recovery(quote, terms, 1).unwrap();
         assert_eq!(m.amm.frozen_hlp_mask, 0);
     }
 }
@@ -1922,11 +1922,11 @@ fn unfrozen_partial_rescue_gains_nothing_from_a_push() {
                 assert_eq!(start.amm.frozen_hlp_mask, 0);
                 let mut a = start.clone();
                 let out = frozen_rescue_trade(&mut a, input, push, 1);
-                let Some(quote) = a.quote_hlp_flash_recovery(MarketAsset::Base, fee, fee).ok().filter(|q| !q.full) else {
+                let Some((quote, terms)) = a.price_hlp_flash_recovery(MarketAsset::Base, fee, fee).ok().filter(|(q, _)| !q.full) else {
                     continue;
                 };
                 a.begin_hlp_flash_recovery(quote).unwrap();
-                a.settle_hlp_flash_recovery(quote, 1).unwrap();
+                a.settle_hlp_flash_recovery(quote, terms, 1).unwrap();
                 let back = frozen_rescue_trade(&mut a, input.opposite(), out, 1);
                 let mut c = start.clone();
                 let out_c = frozen_rescue_trade(&mut c, input, push, 1);
@@ -2333,9 +2333,9 @@ fn rescue_transfer_nad(market: &Market, target: MarketAsset) -> Option<i128> {
     let prices = current_hlp_curve_prices(&m).unwrap();
     let nav = |m: &Market| -> Option<i128> { signed(engine::hlp_share_nav_nad_with_prices(m, target, prices).ok()?).ok() };
     let before = nav(&m)?;
-    let quote = m.quote_hlp_flash_recovery(target, fee, fee).ok().filter(|q| !q.full)?;
+    let (quote, terms) = m.price_hlp_flash_recovery(target, fee, fee).ok().filter(|(q, _)| !q.full)?;
     m.begin_hlp_flash_recovery(quote).unwrap();
-    m.settle_hlp_flash_recovery(quote, slot).ok()?;
+    m.settle_hlp_flash_recovery(quote, terms, slot).ok()?;
     let after = nav(&m)?;
     let released = signed(m.normalize_amount(u128::from(quote.collateral_credit), 6).unwrap()).unwrap();
     let paid = signed(
@@ -2400,9 +2400,9 @@ fn a_push_before_the_report_does_not_pay_for_a_rescue() {
                         m.advance_amm_clock(slot).unwrap();
                         let nav = |x: &Market| signed(engine::hlp_share_nav_nad_with_prices(x, target, prices).unwrap()).unwrap();
                         let before = nav(&honest);
-                        let quote = m.quote_hlp_flash_recovery(target, fee, fee).unwrap();
+                        let (quote, terms) = m.price_hlp_flash_recovery(target, fee, fee).unwrap();
                         m.begin_hlp_flash_recovery(quote).unwrap();
-                        if m.settle_hlp_flash_recovery(quote, slot).is_err() {
+                        if m.settle_hlp_flash_recovery(quote, terms, slot).is_err() {
                             continue;
                         }
                         let Some(back) = try_rescue_trade(&mut m, input.opposite(), out, slot) else {

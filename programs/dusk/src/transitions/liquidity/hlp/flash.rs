@@ -15,12 +15,15 @@ pub struct HlpFlashQuote {
     /// Spendable atoms required in the session's payment vault; includes the
     /// transfer fee from that vault to the market reserve.
     pub payment: u64,
+    /// What reaches the reserve: the vault's repayment and, for a partial
+    /// rescue, the settlement rounding it pays the classes of LP.
     pub reserve_credit: u64,
     pub discount_bps: u16,
     pub full: bool,
     /// A partial rescue's vault equity in target-token atoms, judged at the
     /// quote on the vault's EMA-point claims with its short at the symmetric
-    /// EMA. Settle resumes the vault with it, so nothing that runs between
+    /// EMA. Settle resumes the vault with it, less the released collateral and
+    /// plus the repayment (`HlpFlashSettlement`), so nothing that runs between
     /// begin and settle changes what the vault keeps.
     /// Zero for a full terminal session.
     pub reference_equity: u64,
@@ -36,12 +39,12 @@ impl Market {
         Ok(())
     }
 
-    pub(crate) fn quote_hlp_flash_recovery(
+    pub(crate) fn price_hlp_flash_recovery(
         &self,
         target: MarketAsset,
         collateral_fee: LeverageCollateralFee,
         payment_fee: LeverageCollateralFee,
-    ) -> Result<HlpFlashQuote> {
+    ) -> Result<(HlpFlashQuote, HlpFlashSettlement)> {
         self.require_hlp_flash_idle(target)?;
         let vault = match target {
             MarketAsset::Base => self.base_hlp_vault,
@@ -132,7 +135,7 @@ impl Market {
                 .ok_or(ErrorCode::MarketMathOverflow)?;
             let credit = self.denormalize_amount_ceil(discounted, self.side(borrowed).asset_decimals)?;
             require!(credit > 0, ErrorCode::AmountZero);
-            return Ok(HlpFlashQuote {
+            let quote = HlpFlashQuote {
                 target_asset: target.code(),
                 collateral_debit: target_claim,
                 collateral_credit: received,
@@ -142,7 +145,9 @@ impl Market {
                 discount_bps: discount,
                 full: true,
                 reference_equity: 0,
-            });
+            };
+            // It closes the vault, so no one can repeat it.
+            return Ok((quote, HlpFlashSettlement::default()));
         }
         // A partial rescue resumes the hedge, so it is judged on claims no
         // push moves: a frozen vault's EMA-point claims, an unfrozen vault's
@@ -175,10 +180,7 @@ impl Market {
         let nav = signed(target_nad)?
             .checked_add(if short < 0 { -short_value } else { short_value })
             .ok_or(ErrorCode::MarketMathOverflow)?;
-        let reference_equity = self.denormalize_amount_floor(
-            u128::try_from(nav).map_err(|_| ErrorCode::Undercollateralized)?,
-            self.side(target).asset_decimals,
-        )?;
+        let reference_equity_nad = u128::try_from(nav).map_err(|_| ErrorCode::Undercollateralized)?;
         let interest = debt.saturating_sub(vault.debt_principal);
         // Paying the funding takes only its protocol share from cash. A
         // previously frozen vault can regain full backing as its opposite
@@ -194,7 +196,6 @@ impl Market {
             )
             .max(u64::from(self.hlp_frozen(target)));
         let normalized_credit = self.normalize_amount(u128::from(credit), self.side(borrowed).asset_decimals)?;
-        let payment_value = signed(Price::amount_for(normalized_credit, reference, Rounding::Down)?)?;
         // Released collateral is priced at the higher of the reference and the
         // target's live spot: a push up only raises the caller's price.
         let spot = self
@@ -204,6 +205,28 @@ impl Market {
             MarketAsset::Base => spot.base_e18,
             MarketAsset::Quote => spot.quote_e18,
         });
+        // What a repayment adds to the equity. It clears the shortfall at the
+        // price the shortfall was counted at. Anything beyond it buys back
+        // collateral at the price collateral is released at: at a lagging
+        // reference it would be worth more than it paid, out of the srLP
+        // outside the vault.
+        let shortfall = if short < 0 { short.unsigned_abs() } else { 0 };
+        let payment_value = |credit_nad: u128| -> Result<i128> {
+            let covered = credit_nad.min(shortfall);
+            signed(Price::amount_for(covered, reference, Rounding::Down)?)?
+                .checked_add(signed(Price::amount_for(
+                    credit_nad - covered,
+                    collateral_price,
+                    Rounding::Down,
+                )?)?)
+                .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
+        };
+        let resumed_equity = |credit_nad: u128, gross: u64| -> Result<i128> {
+            let removed = self.normalize_amount(u128::from(gross), self.side(target).asset_decimals)?;
+            nav.checked_add(payment_value(credit_nad)?)
+                .and_then(|equity| equity.checked_sub(signed(removed).ok()?))
+                .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
+        };
         // The collateral worth the credit at that price does not depend on
         // the discount: the search below converts it once.
         let fair = Price::amount_for(normalized_credit, collateral_price, Rounding::Up)?;
@@ -221,9 +244,7 @@ impl Market {
         // full-value NAV after both collateral transfer fees and the discount.
         let affordable = |bps| -> Result<bool> {
             let (gross, _) = collateral_at(bps)?;
-            let removed = self.normalize_amount(u128::from(gross), self.side(target).asset_decimals)?;
-            Ok(gross <= target_claim
-                && signed(removed)? < nav.checked_add(payment_value).ok_or(ErrorCode::MarketMathOverflow)?)
+            Ok(gross <= target_claim && resumed_equity(normalized_credit, gross)? > 0)
         };
         require!(affordable(0)?, ErrorCode::HlpSettlementUnavailable);
         let mut low = 0_u16;
@@ -253,7 +274,18 @@ impl Market {
             collateral_debit,
             ErrorCode::InsufficientLiquidity
         );
-        Ok(HlpFlashQuote {
+        let equity_nad = u128::try_from(resumed_equity(
+            self.normalize_amount(u128::from(credit), self.side(borrowed).asset_decimals)?,
+            collateral_debit,
+        )?)
+        .map_err(|_| ErrorCode::Undercollateralized)?;
+        // The rescue rebuilds both vaults, and a gap that rounding left is
+        // enough to open one, so the payer covers the rounding like any trade.
+        let rounding = self.rescue_rounding(target, collateral_price)?;
+        let credit = credit
+            .checked_add(rounding.total())
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        let quote = HlpFlashQuote {
             target_asset: target.code(),
             collateral_debit,
             collateral_credit,
@@ -262,8 +294,9 @@ impl Market {
             reserve_credit: credit,
             discount_bps: low,
             full: false,
-            reference_equity,
-        })
+            reference_equity: self.denormalize_amount_floor(reference_equity_nad, self.side(target).asset_decimals)?,
+        };
+        Ok((quote, HlpFlashSettlement { rounding, equity_nad }))
     }
 
     /// The (target, borrowed) claims, in nad, a flash rescue judges and
@@ -276,11 +309,19 @@ impl Market {
     #[inline(never)]
     fn hlp_flash_claims_nad(&self, target: MarketAsset, risk: &Risk) -> Result<(u128, u128)> {
         let borrowed = target.opposite();
+        let shares = u128::from(match target {
+            MarketAsset::Base => self.base_hlp_vault.srlp_shares,
+            MarketAsset::Quote => self.quote_hlp_vault.srlp_shares,
+        });
+        let pro_rata = |asset: MarketAsset, reserve: u128| {
+            mul_div_u128(reserve, shares, u128::from(self.side(asset).shares.srlp_supply))
+        };
         if !self.hlp_frozen(target) || self.curve_wiped() || !self.amm.initialized {
+            // In market units, not whole atoms: the vault resumes with these.
             let claim = |asset: MarketAsset| -> Result<u128> {
-                self.normalize_amount(
-                    u128::from(engine::hlp_full_underlying_amount(self, target, asset)?),
-                    self.side(asset).asset_decimals,
+                pro_rata(
+                    asset,
+                    self.normalize_amount(u128::from(self.curve_reserve(asset)?), self.side(asset).asset_decimals)?,
                 )
             };
             return Ok((claim(target)?, claim(borrowed)?));
@@ -297,17 +338,13 @@ impl Market {
                 )?,
         };
         let reserves = self.curve_reserves_nad()?;
-        let shares = u128::from(match target {
-            MarketAsset::Base => self.base_hlp_vault.srlp_shares,
-            MarketAsset::Quote => self.quote_hlp_vault.srlp_shares,
-        });
         let claim = |asset: MarketAsset, reserve: u128, star: u128, priced: u128| -> Result<u128> {
             let shifted = reserve
                 .checked_add(star)
                 .and_then(|v| v.checked_sub(priced))
                 .filter(|v| *v > 0)
                 .ok_or(ErrorCode::InsufficientLiquidity)?;
-            mul_div_u128(shifted, shares, u128::from(self.side(asset).shares.srlp_supply))
+            pro_rata(asset, shifted)
         };
         let base = claim(
             MarketAsset::Base,
@@ -427,9 +464,14 @@ impl Market {
     pub(crate) fn settle_hlp_flash_recovery(
         &mut self,
         quote: HlpFlashQuote,
+        settlement: HlpFlashSettlement,
         slot: u64,
     ) -> Result<(HlpRebalanceReceipt, HlpRebalanceReceipt)> {
         require!(!quote.full, ErrorCode::InvalidLiquidationSession);
+        let repayment = quote
+            .reserve_credit
+            .checked_sub(settlement.rounding.total())
+            .ok_or(ErrorCode::InvalidLiquidationSession)?;
         let target = MarketAsset::try_from_code(quote.target_asset)?;
         let borrowed = target.opposite();
         let vault = match target {
@@ -445,12 +487,6 @@ impl Market {
         self.checkpoint_hlp_yield_from_srlp(MarketAsset::Quote)?;
         // Keep the priced point the unfreeze would move.
         let pre = self.ordinary_curve_point_nad()?;
-        let risk = self.current_risk_at_slot(slot)?;
-        let reference = match target {
-            MarketAsset::Base => risk.base_price_ema_e18,
-            MarketAsset::Quote => risk.quote_price_ema_e18,
-        };
-        require!(reference > 0, ErrorCode::InvalidSettlementPrice);
         // A frozen vault may have recovered positive full value while its
         // hedge was paused. This funded settlement is the point where it
         // resumes: reconstruct its indexed debt and equity before applying
@@ -464,55 +500,32 @@ impl Market {
         // The vault resumes with the equity the quote judged, not its equity
         // at the live mark: a swap between begin and settle, which may also
         // re-hedge the other vault at a pushed price, moves nothing it keeps.
-        // The ordinary book takes the difference, so book plus equity is
-        // conserved exactly.
-        let equity =
-            signed(self.normalize_amount(u128::from(quote.reference_equity), self.side(target).asset_decimals)?)?;
-        let (vault_equity, book_offset) = match target {
-            MarketAsset::Base => (&mut end.base_hlp_equity, &mut end.ordinary_base_book_offset),
-            MarketAsset::Quote => (&mut end.quote_hlp_equity, &mut end.ordinary_quote_book_offset),
-        };
-        let excess = signed(*vault_equity)?
-            .checked_sub(equity)
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-        *vault_equity = u128::try_from(equity).map_err(|_| ErrorCode::Undercollateralized)?;
-        *book_offset = book_offset.checked_add(excess).ok_or(ErrorCode::MarketMathOverflow)?;
-        let payment = self.normalize_amount(u128::from(quote.reserve_credit), self.side(borrowed).asset_decimals)?;
-        let payment_value = Price::amount_for(payment, reference, Rounding::Down)?;
+        // The ordinary book takes the difference and the repayment, so book
+        // plus equity plus the released collateral is conserved exactly.
+        require!(settlement.equity_nad > 0, ErrorCode::Undercollateralized);
         let removed = self.normalize_amount(u128::from(quote.collateral_debit), self.side(target).asset_decimals)?;
-        let signed_payment = i128::try_from(payment).map_err(|_| ErrorCode::MarketMathOverflow)?;
-        let signed_value = i128::try_from(payment_value).map_err(|_| ErrorCode::MarketMathOverflow)?;
-        if target == MarketAsset::Base {
-            end.base_hlp_equity = end
-                .base_hlp_equity
-                .checked_add(payment_value)
-                .and_then(|v| v.checked_sub(removed))
-                .ok_or(ErrorCode::Undercollateralized)?;
-            require!(end.base_hlp_equity > 0, ErrorCode::Undercollateralized);
-            end.ordinary_base_book_offset = end
-                .ordinary_base_book_offset
-                .checked_sub(signed_value)
-                .ok_or(ErrorCode::MarketMathOverflow)?;
-            end.ordinary_quote_book_offset = end
-                .ordinary_quote_book_offset
-                .checked_add(signed_payment)
-                .ok_or(ErrorCode::MarketMathOverflow)?;
-        } else {
-            end.quote_hlp_equity = end
-                .quote_hlp_equity
-                .checked_add(payment_value)
-                .and_then(|v| v.checked_sub(removed))
-                .ok_or(ErrorCode::Undercollateralized)?;
-            require!(end.quote_hlp_equity > 0, ErrorCode::Undercollateralized);
-            end.ordinary_quote_book_offset = end
-                .ordinary_quote_book_offset
-                .checked_sub(signed_value)
-                .ok_or(ErrorCode::MarketMathOverflow)?;
-            end.ordinary_base_book_offset = end
-                .ordinary_base_book_offset
-                .checked_add(signed_payment)
-                .ok_or(ErrorCode::MarketMathOverflow)?;
-        }
+        let payment = self.normalize_amount(u128::from(repayment), self.side(borrowed).asset_decimals)?;
+        let (vault_equity, target_book, borrowed_book) = match target {
+            MarketAsset::Base => (
+                &mut end.base_hlp_equity,
+                &mut end.ordinary_base_book_offset,
+                &mut end.ordinary_quote_book_offset,
+            ),
+            MarketAsset::Quote => (
+                &mut end.quote_hlp_equity,
+                &mut end.ordinary_quote_book_offset,
+                &mut end.ordinary_base_book_offset,
+            ),
+        };
+        let kept = signed(*vault_equity)?
+            .checked_sub(signed(settlement.equity_nad)?)
+            .and_then(|kept| kept.checked_sub(signed(removed).ok()?))
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        *vault_equity = settlement.equity_nad;
+        *target_book = target_book.checked_add(kept).ok_or(ErrorCode::MarketMathOverflow)?;
+        *borrowed_book = borrowed_book
+            .checked_add(signed(payment)?)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
         let reserve = &mut self.side_mut(target).reserves;
         reserve.flash_receivable = reserve
             .flash_receivable
@@ -522,7 +535,9 @@ impl Market {
             .live_reserve
             .checked_sub(u128::from(quote.collateral_debit))
             .ok_or(ErrorCode::ReserveUnderflow)?;
-        self.side_mut(borrowed).credit_reserve(quote.reserve_credit, true)?;
+        self.side_mut(borrowed).credit_reserve(repayment, true)?;
+        // Both vaults checkpointed their srLP yield above.
+        self.pay_settlement_rounding(borrowed, settlement.rounding, slot)?;
         let vault = match target {
             MarketAsset::Base => &mut self.base_hlp_vault,
             MarketAsset::Quote => &mut self.quote_hlp_vault,

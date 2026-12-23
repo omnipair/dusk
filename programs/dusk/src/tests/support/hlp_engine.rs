@@ -180,6 +180,15 @@ impl HlpTerminalWaterfallPlan {
 }
 
 impl Market {
+    pub(crate) fn quote_hlp_flash_recovery(
+        &self,
+        target: MarketAsset,
+        collateral_fee: crate::transitions::LeverageCollateralFee,
+        payment_fee: crate::transitions::LeverageCollateralFee,
+    ) -> Result<HlpFlashQuote> {
+        self.price_hlp_flash_recovery(target, collateral_fee, payment_fee).map(|(quote, _)| quote)
+    }
+
     /// Deposits `backing` and the settlement rounding an entry pays on top, so
     /// a fixture's vault is backed by exactly `backing`.
     pub(crate) fn deposit_hlp_backing(&mut self, target_asset: MarketAsset, backing: u64) -> Result<SingleSidedLiquidityReceipt> {

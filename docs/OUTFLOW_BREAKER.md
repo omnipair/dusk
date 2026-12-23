@@ -9,9 +9,9 @@ once.
 The breaker is the last line of defense, so it stays minimal and reads no
 input a user can move to loosen it (owner rule, 2026-12-19). It reads no
 price, and a deposit never adds room. Its user-moved inputs are the vault
-balances behind its floors, where a floor follows a fall within hours but a
-rise only over days, so moving balances tightens the cap quickly and loosens
-it slowly; and the transfer fee a vault withholds, which counts only within
+balances behind its floors, where a floor follows a fall within hours but
+closes only half of a rise in a day, so moving balances tightens the cap quickly
+and loosens it slowly; and the transfer fee a vault withholds, which counts only within
 one instruction's change (residual 10). A V1 lesson: risk features that read user-movable state were used to
 exploit it.
 
@@ -264,7 +264,7 @@ rescues is not bounded (residuals 1 and 2).
     after a deposit of the pool's own size and 950,505 after one of ten times
     it (232,643 and 576,003 with the earlier 2.4-day rise). An advance refills
     the whole gap before it at the cap of that moment, so fewer, well-timed
-    withdrawals take more: 282,321 and 1,052,360 in the best sequences found.
+    withdrawals take more: 282,321 and 1,057,455 in the best sequences found.
     The guarantee above still bounds both. The depositor's own tokens leave
     through the same meter, so raising the cap this way locks more capital
     than it lets out.

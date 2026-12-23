@@ -21,7 +21,7 @@ fn captured_hlp_entries_settle_funding_and_preserve_existing_claims() {
                     MarketAsset::Base => before.base_hlp_vault.hlp_supply,
                     MarketAsset::Quote => before.quote_hlp_vault.hlp_supply,
                 };
-                let old_nav = hlp_exact_nav_nad(&before, target, prices).unwrap();
+                let old_nav = hlp_exact_nav(&before, target, prices).unwrap();
                 let ordinary_supply = before.base_side.shares.srlp_supply
                     - before.base_hlp_vault.srlp_shares - before.quote_hlp_vault.srlp_shares;
                 let receipt = market.deposit_single_sided(target, amount, 1).unwrap();
@@ -30,7 +30,7 @@ fn captured_hlp_entries_settle_funding_and_preserve_existing_claims() {
                 assert_eq!(ordinary_supply, market.base_side.shares.srlp_supply
                     - market.base_hlp_vault.srlp_shares - market.quote_hlp_vault.srlp_shares);
                 if supply > 0 {
-                    let nav = hlp_exact_nav_nad(&market, target, prices).unwrap();
+                    let nav = hlp_exact_nav(&market, target, prices).unwrap();
                     assert!(ratio_lte_full_width(old_nav, supply as u128, nav, receipt.hlp_supply as u128).unwrap(),
                         "existing hLP share value must not be diluted: target={target:?}, amount={amount}");
                 }
@@ -99,11 +99,11 @@ proptest! {
         market.accrue_interest_to_slot(elapsed).unwrap();
         let before = market.clone();
         let prices = current_hlp_curve_prices(&before).unwrap();
-        let old_nav = hlp_exact_nav_nad(&before, target, prices).unwrap();
+        let old_nav = hlp_exact_nav(&before, target, prices).unwrap();
         let old_supply = if target_base { before.base_hlp_vault.hlp_supply } else { before.quote_hlp_vault.hlp_supply };
         let deposit = amount * 10_u64.pow(market.side(target).asset_decimals.into());
         let receipt = market.deposit_single_sided(target, deposit, 1).unwrap();
-        let nav = hlp_exact_nav_nad(&market, target, prices).unwrap();
+        let nav = hlp_exact_nav(&market, target, prices).unwrap();
         prop_assert!(ratio_lte_full_width(old_nav, old_supply as u128, nav, receipt.hlp_supply as u128).unwrap());
         let other = target.opposite();
         let other_before = hlp_share_nav_nad_with_prices(&before, other, prices).unwrap();
@@ -855,23 +855,23 @@ fn zero_debt_hlp_vault_exits_and_orphan_closes() {
     };
     // One srLP share claims about 0.03 atoms of the borrowed asset, so the
     // first cohort needs about one borrowed atom of target, 1,012 atoms, after
-    // the 1,001 that pay senior and as many that pay junior for settlement
-    // rounding.
+    // the 1,065 that pay senior and as many that pay junior for settlement
+    // rounding: an atom of each mint and a share's 63 or so.
     for (base, quote, target) in [
         (1_000_000_000, 1_000_000, MarketAsset::Base),
         (1_000_000, 1_000_000_000, MarketAsset::Quote),
     ] {
-        for amount in [1, 40, 63, 100, 1_001, 2_002, 2_003, 3_013] {
+        for amount in [1, 40, 63, 100, 1_065, 2_130, 2_131, 3_141] {
             let error = fresh(base, quote).deposit_single_sided(target, amount, 1).unwrap_err();
             assert_eq!(error, error!(ErrorCode::HlpFirstDepositTooSmall), "{target:?} {amount}");
         }
         let mut smallest = fresh(base, quote);
-        smallest.deposit_single_sided(target, 3_014, 1).unwrap();
+        smallest.deposit_single_sided(target, 3_142, 1).unwrap();
         assert_eq!(vault(&smallest, target).debt_shares, 1);
 
         // One debt atom: three quarters of the cohort exit and repay it.
         let mut market = fresh(base, quote);
-        market.deposit_single_sided(target, 4_002, 1).unwrap();
+        market.deposit_single_sided(target, 4_130, 1).unwrap();
         market.prepare_amm_for_swap(1).unwrap();
         assert_eq!(vault(&market, target).debt_shares, 1);
         let supply = vault(&market, target).hlp_supply;
@@ -1035,9 +1035,9 @@ fn amm01_market() -> Market {
     market
 }
 
-/// The smallest first deposit: one atom of backing after the two that pay for
-/// settlement rounding.
-const DUST_COHORT: u64 = 3;
+/// The smallest first deposit: one atom of backing after the five that pay for
+/// settlement rounding, an atom and an srLP share of each mint and a remainder.
+const DUST_COHORT: u64 = 6;
 
 /// The smallest first deposit, then funding and swaps, round the
 /// base cohort down to nothing while its receipts stay outstanding.

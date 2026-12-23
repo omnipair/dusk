@@ -12,7 +12,7 @@ use crate::{
     },
     state::*,
     token::{create_token_account, transfer_checked_with_remaining_accounts},
-    transitions::liquidity::HlpFlashQuote,
+    transitions::liquidity::{HlpFlashQuote, HlpFlashSettlement},
 };
 use anchor_lang::{
     prelude::*,
@@ -36,6 +36,7 @@ pub struct HlpFlashSession {
     pub market: Pubkey,
     pub buyer: Pubkey,
     pub quote: HlpFlashQuote,
+    pub settlement: HlpFlashSettlement,
     pub max_socialized_loss: u64,
     pub payment_balance_before: u64,
     pub hlp_supply: u64,
@@ -197,7 +198,7 @@ impl<'info> BeginHlpFlash<'info> {
         let live_hlp_supply = a.target_hlp_mint.supply;
         require!(live_hlp_supply > 0, ErrorCode::InsufficientLiquidity);
         crate::instructions::reconcile_live_hlp_supply(&mut a.market, target, live_hlp_supply, false)?;
-        let quote = a.market.quote_hlp_flash_recovery(
+        let (quote, settlement) = a.market.price_hlp_flash_recovery(
             target,
             leverage_collateral_fee(&a.target_mint, clock.epoch)?,
             leverage_collateral_fee(&a.borrowed_mint, clock.epoch)?,
@@ -256,6 +257,7 @@ impl<'info> BeginHlpFlash<'info> {
             market: a.market.key(),
             buyer: a.buyer.key(),
             quote,
+            settlement,
             max_socialized_loss: args.max_socialized_loss,
             payment_balance_before: token_account_info_amount(&ctx.accounts.repayment_vault.to_account_info())?,
             hlp_supply,
@@ -369,7 +371,7 @@ impl<'info> SettleHlpFlash<'info> {
             a.market
                 .settle_terminal_hlp_flash(q, session.max_socialized_loss, clock.slot)?
         } else {
-            let (base, quote) = a.market.settle_hlp_flash_recovery(q, clock.slot)?;
+            let (base, quote) = a.market.settle_hlp_flash_recovery(q, session.settlement, clock.slot)?;
             crate::transitions::liquidity::HlpFlashTerminalSettlement {
                 base,
                 quote,

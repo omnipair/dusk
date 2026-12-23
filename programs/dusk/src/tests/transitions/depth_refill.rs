@@ -617,8 +617,9 @@ fn a_push_held_any_number_of_slots_never_pays() {
 
 /// The pusher's P&L at 1.0: push `amount` of `asset_in` in `slot`, hold for
 /// `k` slots in which only the pusher acts (selling `wash` more of the push
-/// asset each slot when nonzero), then take the best trade back at 1.0.
-fn hold(m: &Market, asset_in: MarketAsset, amount: u64, wash: u64, slot: u64, k: u64, refill: bool) -> Option<i128> {
+/// asset each slot when nonzero), then take the best trade back at 1.0. Also
+/// the pricing offsets it leaves, which only a refill step moves on its own.
+fn hold(m: &Market, asset_in: MarketAsset, amount: u64, wash: u64, slot: u64, k: u64, refill: bool) -> Option<(i128, (i128, i128))> {
     refill_off(!refill, || {
         let mut t = m.clone();
         let mut pnl = i128::from(swap_at(&mut t, asset_in, amount, slot)?) - i128::from(amount);
@@ -629,28 +630,30 @@ fn hold(m: &Market, asset_in: MarketAsset, amount: u64, wash: u64, slot: u64, k:
             }
         }
         pnl += arbitrage(&mut t, slot + k);
-        Some(pnl)
+        Some((pnl, offsets(&t)))
     })
 }
 
-/// Best push P&L over directions and sizes for a hold of `k` slots, and the
-/// same round trip with the refill off.
-fn best_hold(m: &Market, slot: u64, k: u64, wash: bool) -> Option<(i128, i128, MarketAsset, u64)> {
+/// Best push P&L over directions and sizes for a hold of `k` slots, the same
+/// round trip with the refill off, and whether any push met a refill step.
+fn best_hold(m: &Market, slot: u64, k: u64, wash: bool) -> Option<(i128, i128, MarketAsset, u64, bool)> {
     let (pb, pq) = priced(m);
     let mut best: Option<(i128, i128, MarketAsset, u64)> = None;
+    let mut stepped = false;
     for asset_in in [MarketAsset::Quote, MarketAsset::Base] {
         let reserve = u64::try_from(if asset_in == MarketAsset::Base { pb } else { pq }).unwrap();
         for share in [10_u64, 100, 1_000, 10_000] {
             let amount = reserve.saturating_mul(share) / 100;
             let w = if wash { amount / 10 } else { 0 };
-            let Some(on) = hold(m, asset_in, amount, w, slot, k, true) else { continue };
-            let Some(off) = hold(m, asset_in, amount, w, slot, k, false) else { continue };
+            let Some((on, on_offsets)) = hold(m, asset_in, amount, w, slot, k, true) else { continue };
+            let Some((off, off_offsets)) = hold(m, asset_in, amount, w, slot, k, false) else { continue };
+            stepped |= on_offsets != off_offsets;
             if best.is_none_or(|b| on > b.0) {
                 best = Some((on, off, asset_in, share));
             }
         }
     }
-    best
+    best.map(|(on, off, asset_in, share)| (on, off, asset_in, share, stepped))
 }
 
 /// Honest arbitrage over `k` slots, no push.
@@ -670,8 +673,8 @@ fn held_pushes_paying(ks: &[u64], wash: bool) -> Vec<String> {
     for r in [Regime::Sdk, Regime::Cpmm1, Regime::CpmmFees, Regime::FourX, Regime::X500, Regime::Hlp1] {
         let (m, slot) = mid(r, Scenario::OneSide, SWAP_FEE_COLLECT_INPUT_ASSET).unwrap();
         for &k in ks {
-            let (on, off, asset_in, share) = best_hold(&m, slot, k, wash).unwrap_or_else(|| panic!("{r:?} k={k}: no push ran"));
-            stepped |= on != off;
+            let (on, off, asset_in, share, met) = best_hold(&m, slot, k, wash).unwrap_or_else(|| panic!("{r:?} k={k}: no push ran"));
+            stepped |= met;
             let honest = honest_over(&m, k, slot);
             if on > honest + 4 {
                 paid.push(format!("{r:?} k={k} wash={wash}: {asset_in:?} {share}%: P&L {on} (refill off {off}, honest {honest})"));
@@ -1939,7 +1942,7 @@ fn depth_refill_measure_hold_lever() {
                     }
                     let amount = base.saturating_mul(pct) / 100;
                     let w = if wash { amount / 10 } else { 0 };
-                    let (Some(on), Some(off)) = (hold(&m, MarketAsset::Base, amount, w, slot, k, true), hold(&m, MarketAsset::Base, amount, w, slot, k, false)) else {
+                    let (Some((on, _)), Some((off, _))) = (hold(&m, MarketAsset::Base, amount, w, slot, k, true), hold(&m, MarketAsset::Base, amount, w, slot, k, false)) else {
                         continue;
                     };
                     let fees = (amount + w * k.saturating_sub(1)) * fee_bps / 10_000;

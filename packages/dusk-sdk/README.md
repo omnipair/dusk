@@ -158,12 +158,13 @@ instruction index.
 
 The most one instruction used on the finished binary, over 1,400 random
 markets with up to 24 trades each: from a small pool to a trillion tokens a side,
-every dynamic fee on, up to nine days between trades, dust and large sizes:
+every dynamic fee on, up to nine days between trades, dust and large sizes, and a
+curve-ramp step due:
 
 | Action | CPMM | CPMM + hLP | Concentrated | Concentrated + hLP |
 | --- | --- | --- | --- | --- |
-| `swap` | 214k | 381k | 406k | 658k |
-| `liquidity` (add, remove) | 229k | 283k | 432k | 489k |
+| `swap` | 214k | 381k | 432k | 661k |
+| `liquidity` (add, remove) | 229k | 283k | 447k | 527k |
 | `lending` (collateral, borrow, repay) | 245k | 287k | 313k | 365k |
 | `leverage` (open, increase, decrease, close) | 352k | 565k | 585k | 855k |
 
@@ -1209,9 +1210,10 @@ has receipts. The exact boundary can be lower, so simulate the deposit for
 amounts below the quote.
 
 An hLP deposit first pays settlement rounding to senior LPs, to junior, and to
-the other vault when it is live: for each, one atom of each mint valued in the
-deposited asset (two or three atoms on a 6-decimal pair). A deposit no larger than that
-fails. Swaps and leverage trades on a market with hLP pay the same, but only when
+the other vault when it is live: for each, one atom of each mint and what one
+srLP share claims of it, valued in the deposited asset. On a 6-decimal pair that
+is four or five atoms each, and more once many fees have compounded behind each
+srLP share. A deposit no larger than that fails. Swaps and leverage trades on a market with hLP pay the same, but only when
 their own fee is too small to cover it, so an ordinary trade pays nothing.
 `previewSwap` runs the same transition: its `amountOut` is net of the payment,
 and `reserveCredit` minus `amountInForQuote` can exceed the fee fields by it.
@@ -1288,6 +1290,10 @@ it may offer no discount for a tiny gap. A frozen vault can also quote a funded
 rescue after its gap falls. Full flash closeout remains restricted to insolvency
 at the current-slot symmetric EMA; the caller's fixed payment determines actual
 flash recovery.
+
+A partial rescue also pays settlement rounding, to senior LPs, junior, the
+rescued vault and the other vault. `payment` and `reserveCredit` include it, so
+the payment for a one-atom gap is about twenty atoms on a 6-decimal pair.
 
 ```ts
 const quote = await dusk.hlpLiquidations.preview({ market, targetAsset: "base" });

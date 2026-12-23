@@ -10,16 +10,16 @@ use crate::{
 /// pays with, by the class of LP that receives it.
 ///
 /// Rebuilding the vaults rounds their srLP and their debt to whole atoms, so
-/// each rebuild moves a fraction of an atom, and at most about one debt step of
-/// each mint, between the holders of each vault and the srLP outside the
-/// vaults, either way. That srLP belongs to senior holders and to junior, so
-/// both carry it. Whoever owns the classes it lands on could make the market
+/// each rebuild moves a fraction of an atom, and at most one debt step and one
+/// srLP share's claim on each mint, between the holders of each vault and the
+/// srLP outside the vaults, either way. That srLP belongs to senior holders and
+/// to junior, so both carry it. Whoever owns the classes it lands on could make the market
 /// rebuild again and again and collect it from the others. So an operation
-/// anyone can repeat pays every class one debt step of each mint per rebuild,
-/// less what that class alone is sure to earn from the operation's own fee: no
-/// class ever loses, so no group of owners gains. For an ordinary trade that
-/// leaves nothing to pay.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// anyone can repeat pays every class that much per rebuild, less what that
+/// class alone is sure to earn from the operation's own fee: no class ever
+/// loses, so no group of owners gains. For an ordinary trade that leaves
+/// nothing to pay.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
 pub struct SettlementRounding {
     /// Senior srLP outside the vaults.
     pub ordinary: u64,
@@ -27,6 +27,23 @@ pub struct SettlementRounding {
     pub base_vault: u64,
     pub quote_vault: u64,
 }
+
+/// What a partial flash rescue settles besides its quote, fixed with it.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
+pub struct HlpFlashSettlement {
+    /// The part of `reserve_credit` that pays the classes of LP.
+    pub rounding: SettlementRounding,
+    /// The equity the vault resumes with, in market units: its
+    /// `reference_equity` before it is read in whole atoms, plus the repayment
+    /// and less the released collateral. In whole atoms the rest would go to
+    /// the srLP outside the vault, again with every rescue.
+    pub equity_nad: u128,
+}
+
+/// Market units one rebuild can lose of each mint while it values a vault: its
+/// claim, its short and what a rescue pays it each round down to one. A unit is
+/// a trillionth of a token, or an atom of the finer mint past twelve decimals.
+const VALUATION_UNITS: u128 = 3;
 
 impl SettlementRounding {
     const CLASSES: u64 = 4;
@@ -41,14 +58,28 @@ impl SettlementRounding {
 }
 
 impl Market {
-    /// One class's payment for one rebuild, in atoms of `asset` rounded up: one
-    /// debt step of each mint, which is one atom until a borrow index doubles.
+    /// One class's payment for one rebuild, in atoms of `asset` rounded up: for
+    /// each mint, one debt step, what one srLP share claims, and the units its
+    /// valuation loses. A rebuild rounds a vault's debt to a whole step, which
+    /// is one atom until a borrow index doubles, and its srLP to a whole share.
+    /// A share starts at about an atom and is worth more as fees compound,
+    /// without limit.
     fn settlement_rounding_atoms(&self, asset: MarketAsset, prices: HlpCurvePrices) -> Result<u64> {
         let mut value = 0_u128;
         for borrowed in [MarketAsset::Base, MarketAsset::Quote] {
             let step = u64::try_from(hlp_debt_step_atoms(self.debt.borrow_index(borrowed)))
                 .map_err(|_| ErrorCode::DebtMathOverflow)?;
-            value = asset_value_in_target_nad_with_prices(self, prices, borrowed, step, asset)?
+            let side = self.side(borrowed);
+            let share = self
+                .normalize_amount(u128::from(self.curve_reserve(borrowed)?), side.asset_decimals)?
+                .div_ceil(u128::from(side.shares.srlp_supply).max(1));
+            let moved = self
+                .normalize_amount(u128::from(step), side.asset_decimals)?
+                .checked_add(share)
+                .and_then(|moved| moved.checked_add(VALUATION_UNITS))
+                .ok_or(ErrorCode::MarketMathOverflow)?;
+            value = prices
+                .convert(moved, borrowed, asset, Rounding::Up)?
                 .checked_add(value)
                 .ok_or(ErrorCode::MarketMathOverflow)?;
         }
@@ -73,7 +104,7 @@ impl Market {
 
     /// What an hLP entry pays, in atoms of `target`. The holders it joins need
     /// nothing: the entrant's receipts are priced on their exact value
-    /// (`hlp_exact_nav_nad`), so no rounding falls on them.
+    /// (`hlp_exact_nav`), so no rounding falls on them.
     pub(crate) fn entry_rounding(&self, target: MarketAsset, prices: HlpCurvePrices) -> Result<SettlementRounding> {
         let owed = self.settlement_rounding_atoms(target, prices)?;
         let due = |carries: bool| if carries { owed } else { 0 };
@@ -81,6 +112,26 @@ impl Market {
         Ok(SettlementRounding {
             ordinary: owed,
             junior: due(self.side(target).fees.junior.reserve_shares > 0),
+            base_vault: vault(MarketAsset::Base),
+            quote_vault: vault(MarketAsset::Quote),
+        })
+    }
+
+    /// What a partial flash rescue of `target` pays, in atoms of the token it
+    /// repays. The rescued vault resumes its hedge, so its holders carry the
+    /// rounding whether or not it was frozen.
+    pub(crate) fn rescue_rounding(&self, target: MarketAsset, target_price_e18: u128) -> Result<SettlementRounding> {
+        let base_price_e18 = match target {
+            MarketAsset::Base => target_price_e18,
+            MarketAsset::Quote => mul_div_u128(PRICE_SCALE, PRICE_SCALE, target_price_e18)?,
+        };
+        let borrowed = target.opposite();
+        let owed = self.settlement_rounding_atoms(borrowed, hlp_curve_prices_from_base_price_e18(base_price_e18)?)?;
+        let due = |carries: bool| if carries { owed } else { 0 };
+        let vault = |asset: MarketAsset| due(asset == target || self.vault_carries_rounding(asset));
+        Ok(SettlementRounding {
+            ordinary: owed,
+            junior: due(self.side(borrowed).fees.junior.reserve_shares > 0),
             base_vault: vault(MarketAsset::Base),
             quote_vault: vault(MarketAsset::Quote),
         })
@@ -157,9 +208,22 @@ impl Market {
     pub(crate) fn pay_settlement_rounding(
         &mut self,
         asset: MarketAsset,
-        rounding: SettlementRounding,
+        mut rounding: SettlementRounding,
         slot: u64,
     ) -> Result<()> {
+        // A rescue is priced before its route runs. A vault whose last holder
+        // left since then has no one to pay, so its part goes to senior.
+        for (target, amount) in [
+            (MarketAsset::Base, &mut rounding.base_vault),
+            (MarketAsset::Quote, &mut rounding.quote_vault),
+        ] {
+            if self.hlp_vault(target).hlp_supply == 0 {
+                rounding.ordinary = rounding
+                    .ordinary
+                    .checked_add(std::mem::take(amount))
+                    .ok_or(ErrorCode::MarketMathOverflow)?;
+            }
+        }
         if rounding.ordinary > 0 {
             let ordinary_srlp = self
                 .yield_eligible_srlp_supply()?

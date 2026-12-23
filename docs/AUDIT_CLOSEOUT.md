@@ -636,7 +636,7 @@ found a way to take funds on the live market.
 | UT-03 | Low | Three SDK builders could run out of their own compute limit on very large pools, and several had less than the promised margin. | Fixed: the compute pass below, two higher limits, and a table measured over 1,400 random markets. |
 | UT-04 | Low (docs) | Better-timed withdrawals beat the breaker figures residual 11 called the most. The guarantee itself held. | Fixed. |
 | UT-05 | Low, accepted | A vault too small to earn an atom from a trade's fee collects up to one step from every trade. | Accepted: traders pay about $0.001 where an atom is worth that, and leaving such a vault out would let the others drain it. Documented in the README. |
-| UT-06 | Info | The new binaries can be larger than the program accounts, which an upgrade from a buffer does not extend. | For the release: compare sizes and extend first if needed. |
+| UT-06 | Info | The new binaries can be larger than the program accounts, which an upgrade from a buffer does not extend. | For the release: the production delegate is 952 bytes too large for its account (1,212,736 against 1,211,784), so extend it first. Dusk fits (3,931,904 of 3,945,744). |
 
 After the fixes a search scored every group of owners at once, over 486 market
 shapes, junior shares of 10%, 50% and 90%, and the live market's state: none of
@@ -649,6 +649,31 @@ than it took on an enormous pool, which no trade does; the documented round-trip
 excess of a rebuilt curve was too low, though still under the minimum fee; and an
 oracle market's price interval widens far beyond the launch limits
 ([OP-GAMM status](OP_GAMM_IMPLEMENTATION_STATUS.md)).
+
+### Third audits of the upgrade branch (2026-12-24)
+
+Two more blind `nemesis-auditor` runs on `afe7f5df`. The one on liquidations, the
+oracle, the delegate, the breaker, the SDK and the upgrade passed. The one on
+trades and vaults found one Medium. All but UV-04 are in the deployed program too.
+The live market was not exposed: one srLP share claimed 0.87 and 1.12 atoms there.
+
+| ID | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| UV-01 | Medium | Settlement rounding covered a debt step of each mint but not the whole srLP share a vault is rounded down to. Whoever launches a market can compound fees against its own liquidity until a share is worth thousands of atoms, wait for someone to join a vault, and take up to a share from it per round trip: a $4,730 vault lost $1,178 for $752. | Fixed: a class is owed a share's claim as well. `no_round_trip_earns_the_settlement_rounding` covers shares of 40 to 250,000 atoms and fails without it. |
+| UV-02 | Low, Medium where an atom is worth about a cent | A partial flash rescue opens on a one-atom gap, which rounding leaves by itself, rebuilds both vaults and paid no class. Fixing it showed two more leaks on the same path, both up to about an atom a rescue: the vault's equity was read in whole atoms twice, and what the caller paid beyond the gap was credited at the price EMA while collateral left at spot. | Fixed: a rescue pays every class, the vault keeps its exact equity from quote to settle, and the excess is credited at the release price. Each of the three has a market in the same test that fails without it. |
+| UV-03 | Low | An hLP entry's exact price was still whole atoms for mints as fine as the market's own unit. | Fixed: it is read in millionths of a unit. `an_entry_never_costs_the_holders_it_joins` covers 12-decimal mints and fails without it. |
+| UV-04 | Info | On pools of a few thousand atoms a sale can be valued where the executable sale refuses the curve it would leave. | Accepted and stated where the sale is valued. |
+| UV-05 | Info | Leverage opens on dust margins (a few hundred atoms on the live market) are now refused. | Intended: they cannot cover the rounding. |
+
+UT-01, UT-02 and UV-01 to UV-03 are one mechanism: whole shares and whole debt
+steps. The bound is now counted from every rounding a rebuild makes, and every
+path that rebuilds the vaults pays it. The alternative is to store each vault's
+leftover fraction, which removes the rounding but needs a larger market account.
+
+A search over grown shares, lagging prices, decimals from 0 to 12 and rescues ran
+1.3 million round trips on 6,193 random markets, each at five sizes of share. No
+class of LP ever lost anything, so no group of owners can gain. On `afe7f5df` the
+same search finds a winning group in up to 63% of the markets.
 
 ### Compute pass (2026-12-24)
 
@@ -663,8 +688,10 @@ instruction, an oracle-guided decrease with an hLP vault, went from 1.31M to
 Two comparisons found every result identical, refusals included: 3,002,700 random
 operations on 50,045 markets, and the 7,467 transactions of the LiteSVM suite
 replayed on both binaries with the same keys. The one intended difference is a
-liquidation sale valued at over a million times the reference reserve, which is
-worth all the curve holds instead of failing.
+liquidation sale so large that its end price has no representable value: it is
+worth all the curve holds instead of failing. That takes over a million times the
+reference reserve near a price of one, and at least 170 times at the most extreme
+prices a market can have.
 
 ## Validation
 

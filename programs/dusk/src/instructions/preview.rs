@@ -1726,11 +1726,13 @@ impl PreviewHlpFlash<'_> {
         );
         require!(a.target_hlp_mint.supply > 0, ErrorCode::InsufficientLiquidity);
         crate::instructions::reconcile_live_hlp_supply(&mut a.market, target, a.target_hlp_mint.supply, false)?;
-        a.market.quote_hlp_flash_recovery(
-            target,
-            leverage_collateral_fee(&a.target_mint, clock.epoch)?,
-            leverage_collateral_fee(&a.borrowed_mint, clock.epoch)?,
-        )
+        a.market
+            .price_hlp_flash_recovery(
+                target,
+                leverage_collateral_fee(&a.target_mint, clock.epoch)?,
+                leverage_collateral_fee(&a.borrowed_mint, clock.epoch)?,
+            )
+            .map(|(quote, _)| quote)
     }
 }
 #[cfg(test)]

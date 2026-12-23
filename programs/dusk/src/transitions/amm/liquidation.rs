@@ -83,8 +83,9 @@ impl SwapRequest {
 
     /// The output of `quote_ema_liquidation`, for checks that only value the
     /// sale. The reference market is discarded, so the curve the sale would
-    /// leave behind is not built. A sale so large that the quote's end has no
-    /// representable price is worth all the curve holds instead of failing.
+    /// leave behind is not built. A sale far past the reserve, whose end has no
+    /// representable price or cannot hold the configured shape, is worth what
+    /// the curve pays for it instead of failing.
     pub(crate) fn ema_liquidation_output(
         self,
         market: &Market,

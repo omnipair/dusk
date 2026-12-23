@@ -4230,17 +4230,18 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       TOKEN_2022_PROGRAM_ID
     );
     expect(ownerHlp.amount).to.equal(10_000n);
-    // Four of the 10,000 atoms pay for settlement rounding, two to senior and
-    // two to junior; the rest buys srLP.
-    expect(vaultSrlp.amount).to.equal(14_136n);
+    // Six of the 10,000 atoms pay for settlement rounding, three to senior and
+    // three to junior: an atom of each mint, worth 1.5, and what one srLP share
+    // claims of both, worth 1.41, rounded up. The rest buys srLP.
+    expect(vaultSrlp.amount).to.equal(14_133n);
 
     const account = svm.getAccount(fixture.market);
     expect(account).to.not.equal(null);
     const decoded = accountCoder.decode("Market", Buffer.from(account!.data)) as any;
-    expect(decoded.base_side.reserves.live_reserve.toNumber()).to.equal(109_996);
-    expect(decoded.quote_side.reserves.live_reserve.toNumber()).to.equal(219_991);
-    expect(decoded.base_hlp_vault.srlp_shares.toNumber()).to.equal(14_136);
-    expect(decoded.base_side.fees.swap_fee_custody_balance.toNumber()).to.equal(4);
+    expect(decoded.base_side.reserves.live_reserve.toNumber()).to.equal(109_994);
+    expect(decoded.quote_side.reserves.live_reserve.toNumber()).to.equal(219_987);
+    expect(decoded.base_hlp_vault.srlp_shares.toNumber()).to.equal(14_133);
+    expect(decoded.base_side.fees.swap_fee_custody_balance.toNumber()).to.equal(6);
     expect(decoded.base_hlp_vault.hlp_supply.toNumber()).to.equal(10_000);
     expect(decoded.base_hlp_vault.debt_shares.toNumber()).to.be.greaterThan(0);
   });
@@ -4778,15 +4779,17 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       undefined,
       TOKEN_2022_PROGRAM_ID
     );
-    expect(ownerHlp.amount).to.equal(11_000n);
-    // Each deposit pays four atoms for settlement rounding first.
-    expect(vaultSrlp.amount).to.equal(15_544n);
+    // Each deposit pays six atoms for settlement rounding first. The first
+    // cohort's 5,000 receipts hold 4,994, so the second deposit's 5,994 mint
+    // 6,001.
+    expect(ownerHlp.amount).to.equal(11_001n);
+    expect(vaultSrlp.amount).to.equal(15_538n);
 
     const account = svm.getAccount(fixture.market);
     expect(account).to.not.equal(null);
     const decoded = accountCoder.decode("Market", Buffer.from(account!.data)) as any;
-    expect(decoded.base_hlp_vault.srlp_shares.toNumber()).to.equal(15_544);
-    expect(decoded.base_hlp_vault.hlp_supply.toNumber()).to.equal(11_000);
+    expect(decoded.base_hlp_vault.srlp_shares.toNumber()).to.equal(15_538);
+    expect(decoded.base_hlp_vault.hlp_supply.toNumber()).to.equal(11_001);
   });
 
   it("reconciles a partial direct hLP burn before pricing the next deposit", async function () {
@@ -4814,8 +4817,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const decoded = accountCoder.decode("Market", Buffer.from(account!.data)) as any;
     expect(decoded.base_hlp_vault.hlp_supply.toString()).to.equal(liveAfterDeposit.amount.toString());
     expect(decoded.base_hlp_vault.forfeited_hlp_supply.toNumber()).to.equal(9_999);
-    // A deposit smaller than the original stake still receives its ordinary share count.
-    expect(Number(liveAfterDeposit.amount - liveAfterBurn.amount)).to.be.closeTo(6_000, 2);
+    // A deposit smaller than the original stake still receives its ordinary
+    // share count, less settlement rounding: 5,994 at 9,994 per 10,000 receipts.
+    expect(Number(liveAfterDeposit.amount - liveAfterBurn.amount)).to.be.closeTo(5_997, 1);
   });
 
   it("lets the final legitimate hLP atom exit after every other atom was burned directly", async function () {
@@ -4874,8 +4878,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(Number(ownerCredit)).to.be.within(0, 1);
     const booked = revenue(decoded) - revenue(before);
     expect(BigInt(cpiEvent(tx, "hlpClosed").forfeitedPrincipal.toString())).to.equal(booked);
-    // Four atoms of the deposit paid for settlement rounding.
-    expect(Number(booked)).to.be.closeTo(9_995, 1);
+    // Six atoms of the deposit paid for settlement rounding.
+    expect(Number(booked)).to.be.closeTo(9_993, 1);
     expect(decoded.base_hlp_vault.forfeited_hlp_supply.toNumber()).to.equal(0);
     expect(liveAfterExit.amount).to.equal(0n);
     expect(vaultSrlpAfterExit.amount).to.equal(0n);
@@ -4958,7 +4962,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const tx = await program.methods
       .withdrawSingleSided({
         hlpAmount: new BN(10_000),
-        minTargetAmountOut: new BN(9_994),
+        minTargetAmountOut: new BN(9_993),
       })
       .accounts({
         market: fixture.market,
@@ -4995,8 +4999,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     );
     expect(BigInt(closedEvent.srlpAmount.toString()) > 0n).to.equal(true);
     expect(BigInt(closedEvent.debtRepaid.toString()) > 0n).to.equal(true);
-    // Four atoms paid for settlement rounding on entry, one rounds on exit.
-    expect(ownerBaseAfterClose.amount).to.equal(ownerBaseBeforeOpen.amount - 5n);
+    // Six atoms paid for settlement rounding on entry, one rounds on exit.
+    expect(ownerBaseAfterClose.amount).to.equal(ownerBaseBeforeOpen.amount - 7n);
 
     const ownerHlp = await getAccount(
       connection as any,
@@ -5047,21 +5051,22 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       TOKEN_2022_PROGRAM_ID
     );
     expect(ownerHlp.amount).to.equal(20_000n);
-    // Six of the 20,000 atoms pay for settlement rounding: one quote atom and
-    // one base atom, worth two, to senior and as much to junior.
-    expect(vaultSrlp.amount).to.equal(14_137n);
+    // Twelve of the 20,000 atoms pay for settlement rounding: one quote atom,
+    // one base atom, worth two, and what one srLP share claims of both, worth
+    // 2.83, rounded up, to senior and as much to junior.
+    expect(vaultSrlp.amount).to.equal(14_133n);
 
     let account = svm.getAccount(fixture.market);
     expect(account).to.not.equal(null);
     let decoded = accountCoder.decode("Market", Buffer.from(account!.data)) as any;
-    expect(decoded.quote_hlp_vault.srlp_shares.toNumber()).to.equal(14_137);
+    expect(decoded.quote_hlp_vault.srlp_shares.toNumber()).to.equal(14_133);
     expect(decoded.quote_hlp_vault.hlp_supply.toNumber()).to.equal(20_000);
     expect(decoded.quote_hlp_vault.debt_shares.toNumber()).to.be.greaterThan(0);
 
     const tx = await program.methods
       .withdrawSingleSided({
         hlpAmount: new BN(20_000),
-        minTargetAmountOut: new BN(19_990),
+        minTargetAmountOut: new BN(19_980),
       })
       .accounts({
         market: fixture.market,
@@ -5088,14 +5093,14 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     trackV2Instruction("withdrawSingleSided", this.test?.title);
 
     const ownerQuoteAfterClose = await getAccount(connection as any, fixture.ownerQuoteAccount);
-    // 14,139 srLP claims 19,995 of the 19,997 that bought it.
-    expect(ownerQuoteAfterClose.amount).to.equal(ownerQuoteBeforeOpen.amount - 8n);
+    // 14,133 srLP claims 19,987 of the 19,988 that bought it.
+    expect(ownerQuoteAfterClose.amount).to.equal(ownerQuoteBeforeOpen.amount - 13n);
 
     account = svm.getAccount(fixture.market);
     expect(account).to.not.equal(null);
     decoded = accountCoder.decode("Market", Buffer.from(account!.data)) as any;
     expect(decoded.base_side.reserves.live_reserve.toNumber()).to.equal(100_000);
-    expect(decoded.quote_side.reserves.live_reserve.toNumber()).to.equal(200_002);
+    expect(decoded.quote_side.reserves.live_reserve.toNumber()).to.equal(200_001);
     expect(decoded.quote_hlp_vault.srlp_shares.toNumber()).to.equal(0);
     expect(decoded.quote_hlp_vault.hlp_supply.toNumber()).to.equal(0);
     expect(decoded.quote_hlp_vault.debt_shares.toNumber()).to.equal(0);
@@ -11231,8 +11236,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       await simulateReturnData(
         await program.methods
           // The opening pays settlement rounding for two rebuilds and a swap for
-          // one: two quote atoms to each of the three LP classes.
-          .previewSwap({ exactAssetIn: new BN(notional - 6) })
+          // one: twelve more quote atoms over the LP classes, beyond the fee.
+          .previewSwap({ exactAssetIn: new BN(notional - 12) })
           .accounts({
             market: fixture.market,
             futarchyAuthority,

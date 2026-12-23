@@ -16803,6 +16803,10 @@ export type Dusk = {
           },
           {
             "name": "reserveCredit",
+            "docs": [
+              "What reaches the reserve: the vault's repayment and, for a partial",
+              "rescue, the settlement rounding it pays the classes of LP."
+            ],
             "type": "u64"
           },
           {
@@ -16818,7 +16822,8 @@ export type Dusk = {
             "docs": [
               "A partial rescue's vault equity in target-token atoms, judged at the",
               "quote on the vault's EMA-point claims with its short at the symmetric",
-              "EMA. Settle resumes the vault with it, so nothing that runs between",
+              "EMA. Settle resumes the vault with it, less the released collateral and",
+              "plus the repayment (`HlpFlashSettlement`), so nothing that runs between",
               "begin and settle changes what the vault keeps.",
               "Zero for a full terminal session."
             ],
@@ -16845,6 +16850,14 @@ export type Dusk = {
             "type": {
               "defined": {
                 "name": "hlpFlashQuote"
+              }
+            }
+          },
+          {
+            "name": "settlement",
+            "type": {
+              "defined": {
+                "name": "hlpFlashSettlement"
               }
             }
           },
@@ -16941,6 +16954,38 @@ export type Dusk = {
           {
             "name": "surplusCredit",
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "hlpFlashSettlement",
+      "docs": [
+        "What a partial flash rescue settles besides its quote, fixed with it."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "rounding",
+            "docs": [
+              "The part of `reserve_credit` that pays the classes of LP."
+            ],
+            "type": {
+              "defined": {
+                "name": "settlementRounding"
+              }
+            }
+          },
+          {
+            "name": "equityNad",
+            "docs": [
+              "The equity the vault resumes with, in market units: its",
+              "`reference_equity` before it is read in whole atoms, plus the repayment",
+              "and less the released collateral. In whole atoms the rest would go to",
+              "the srLP outside the vault, again with every rescue."
+            ],
+            "type": "u128"
           }
         ]
       }
@@ -23117,6 +23162,48 @@ export type Dusk = {
           },
           {
             "name": "maxPaymentAmount",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "settlementRounding",
+      "docs": [
+        "What an operation pays for settlement rounding, in atoms of the asset it",
+        "pays with, by the class of LP that receives it.",
+        "",
+        "Rebuilding the vaults rounds their srLP and their debt to whole atoms, so",
+        "each rebuild moves a fraction of an atom, and at most one debt step and one",
+        "srLP share's claim on each mint, between the holders of each vault and the",
+        "srLP outside the vaults, either way. That srLP belongs to senior holders and",
+        "to junior, so both carry it. Whoever owns the classes it lands on could make the market",
+        "rebuild again and again and collect it from the others. So an operation",
+        "anyone can repeat pays every class that much per rebuild, less what that",
+        "class alone is sure to earn from the operation's own fee: no class ever",
+        "loses, so no group of owners gains. For an ordinary trade that leaves",
+        "nothing to pay."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "ordinary",
+            "docs": [
+              "Senior srLP outside the vaults."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "junior",
+            "type": "u64"
+          },
+          {
+            "name": "baseVault",
+            "type": "u64"
+          },
+          {
+            "name": "quoteVault",
             "type": "u64"
           }
         ]

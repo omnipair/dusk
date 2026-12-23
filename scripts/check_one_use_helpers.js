@@ -711,9 +711,9 @@ for (const [file, names] of [
   // States what a whole-atom settlement can leave; valued only when the
   // residual exceeds dust.
   ["programs/dusk/src/transitions/liquidity/hlp/engine.rs", ["hlp_settlement_rounding_nad"]],
-  // One rule in three parts, each tested on its own: what a trade pays, which
-  // trades pay, and the ledger entry that keeps a class's part backed.
-  ["programs/dusk/src/transitions/liquidity/hlp/rounding.rs", ["trade_rounding"]],
+  // One rule in parts, each tested on its own: what a trade and a flash rescue
+  // pay, which trades pay, and the ledger entry that keeps a class's part backed.
+  ["programs/dusk/src/transitions/liquidity/hlp/rounding.rs", ["trade_rounding", "rescue_rounding"]],
   ["programs/dusk/src/transitions/liquidity/mod.rs", ["settlements_paid"]],
   ["programs/dusk/src/transitions/revenue.rs", ["credit_senior_swap_fee"]],
   // Junior's ledger stays private to the module that owns its growth indexes.
