@@ -32,49 +32,44 @@ fn hlp_debt_step_atoms(borrow_index_nad: u128) -> u128 {
     (borrow_index_nad / NAD as u128).max(1)
 }
 
-/// The residual a coarse borrow index cannot remove: one debt step beyond
-/// the first atom, valued in the target asset. Zero below twice the initial
-/// index, where the ordinary dust allowance (0.00001 target tokens) is meant
-/// to cover it.
-///
-/// Known limit, not yet fixed: that holds only while one borrowed atom is
-/// worth at most the dust allowance. Where one borrowed atom is worth more
-/// (an expensive base against a cheap quote, such as 8-decimal BTC near
-/// 100,000 USDC), a re-certified debt can leave a residual of an atom or two
-/// that no tolerance covers. The vault then reads as granularity-limited, and
-/// hLP entries into the other vault revert with `HlpSettlementUnavailable`
-/// for a window of slots. No value moves; exits and swaps are unaffected.
-/// Fix before such a market opens hLP deposits, by allowing at least one
-/// borrowed atom here at every index.
-fn hlp_debt_step_residual_nad(market: &Market, target_asset: MarketAsset, prices: HlpCurvePrices) -> Result<u128> {
+/// The exposure a settlement in whole atoms can leave, in target NAD: one debt
+/// step, plus one atom of the coarser mint, by which the vault's floored srLP
+/// claim and its target equity round.
+fn hlp_settlement_rounding_nad(market: &Market, target_asset: MarketAsset, prices: HlpCurvePrices) -> Result<u128> {
     let borrowed = target_asset.opposite();
-    let step = hlp_debt_step_atoms(market.debt.borrow_index(borrowed));
-    if step <= 1 {
-        return Ok(0);
-    }
-    let step = u64::try_from(step).map_err(|_| ErrorCode::DebtMathOverflow)?;
-    asset_value_in_target_nad_with_prices(market, prices, borrowed, step, target_asset)
+    let step = u64::try_from(hlp_debt_step_atoms(market.debt.borrow_index(borrowed)))
+        .map_err(|_| ErrorCode::DebtMathOverflow)?;
+    let value = |asset, atoms| asset_value_in_target_nad_with_prices(market, prices, asset, atoms, target_asset);
+    // Inventory and debt are floored separately, so their difference can read
+    // one unit above the atoms between them.
+    value(borrowed, step)?
+        .checked_add(value(borrowed, 1)?.max(value(target_asset, 1)?))
+        .and_then(|rounding| rounding.checked_add(1))
+        .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
 }
 
+/// The vault's hedge residual, or zero when it is dust or no more than
+/// settlement rounding. Rounding is compared with the exposure itself:
+/// `ideal_delta` is the trade that would close it, about twice as large in a
+/// 2x vault.
 fn recognized_hlp_residual_exposure(
-    actual_residual_nad: i128,
-    nav_nad: u128,
-    amount_decimals: u8,
-    debt_step_residual_nad: u128,
-) -> i128 {
+    market: &Market,
+    target_asset: MarketAsset,
+    valuation: HlpValuation,
+) -> Result<i128> {
     // Keep the absolute dust allowance at 0.00001 tokens at every market scale.
     // Saturation is exact for this min: an unrepresentable absolute cap can
     // never be tighter than the representable relative NAV cap.
-    let absolute_cap =
-        HLP_REBALANCE_DUST_MAX_NAD.saturating_mul(10_u128.saturating_pow(u32::from(amount_decimals - NAD_DECIMALS)));
-    // A residual within one debt step is the index's granularity, not drift.
-    let tolerance_nad = absolute_cap
-        .min(nav_nad / HLP_REBALANCE_DUST_NAV_DENOMINATOR)
-        .max(debt_step_residual_nad);
-    if actual_residual_nad.unsigned_abs() <= tolerance_nad {
-        0
+    let absolute_cap = HLP_REBALANCE_DUST_MAX_NAD
+        .saturating_mul(10_u128.saturating_pow(u32::from(market.amount_decimals()? - NAD_DECIMALS)));
+    let dust = absolute_cap.min(valuation.nav_nad / HLP_REBALANCE_DUST_NAV_DENOMINATOR);
+    if valuation.ideal_delta.unsigned_abs() <= dust
+        || hlp_opposite_exposure_nad(valuation.values)?.unsigned_abs()
+            <= hlp_settlement_rounding_nad(market, target_asset, valuation.prices)?
+    {
+        Ok(0)
     } else {
-        actual_residual_nad
+        Ok(valuation.ideal_delta)
     }
 }
 
@@ -1600,6 +1595,7 @@ impl ConcentratedHlpTransition {
         market.amm.hlp_funding_base_pricing_offset_nad = self.final_base_pricing_offset_nad;
         market.amm.hlp_funding_quote_pricing_offset_nad = self.final_quote_pricing_offset_nad;
         market.quote_hlp_vault.srlp_shares = self.final_quote_srlp_shares;
+        market.checkpoint_curve_depth_per_share()?;
         market.base_hlp_vault.debt_shares = self.final_base_debt_shares;
         market.quote_hlp_vault.debt_shares = self.final_quote_debt_shares;
         if self.frozen_hlp_mask & 1 == 0 {
@@ -1857,42 +1853,27 @@ impl Market {
                 &market.quote_hlp_vault
             };
             let new_supply = vault.principal_supply()?;
-            if old_supply > 0 {
-                if pre_entry.disposition == HlpEntryDisposition::ControllerGranularityLimited {
-                    let pre_residual = pre_entry.residual_exposure.unsigned_abs();
-                    let post_residual = post_entry.residual_exposure.unsigned_abs();
-                    require!(
-                        post_entry.nav_nad >= pre_entry.nav_nad
-                            && post_residual <= pre_residual
-                            && (post_entry.residual_exposure == 0
-                                || post_entry.residual_exposure.is_negative()
-                                    == pre_entry.residual_exposure.is_negative())
-                            && ratio_lte_full_width(
-                                post_residual,
-                                post_entry.nav_nad,
-                                pre_residual,
-                                pre_entry.nav_nad,
-                            )?
-                            && ratio_lte_full_width(
-                                post_residual,
-                                new_supply as u128,
-                                pre_residual,
-                                old_supply as u128,
-                            )?
-                            && ratio_lte_full_width(
-                                pre_entry.nav_nad,
-                                old_supply as u128,
-                                post_entry.nav_nad,
-                                new_supply as u128,
-                            )?,
-                        ErrorCode::HlpSettlementUnavailable
-                    );
-                } else {
-                    require!(
-                        post_entry.disposition == HlpEntryDisposition::Settled,
-                        ErrorCode::HlpSettlementUnavailable
-                    );
-                }
+            // A settled vault moved by whole-atom rounding at most, wherever it
+            // started. One that settlement could not finish must already have
+            // been too coarse to rebalance, and may not end any worse.
+            if old_supply > 0 && post_entry.disposition != HlpEntryDisposition::Settled {
+                let pre_residual = pre_entry.residual_exposure.unsigned_abs();
+                let post_residual = post_entry.residual_exposure.unsigned_abs();
+                require!(
+                    pre_entry.disposition == HlpEntryDisposition::ControllerGranularityLimited
+                        && post_entry.nav_nad >= pre_entry.nav_nad
+                        && post_residual <= pre_residual
+                        && post_entry.residual_exposure.is_negative() == pre_entry.residual_exposure.is_negative()
+                        && ratio_lte_full_width(post_residual, post_entry.nav_nad, pre_residual, pre_entry.nav_nad)?
+                        && ratio_lte_full_width(post_residual, new_supply as u128, pre_residual, old_supply as u128)?
+                        && ratio_lte_full_width(
+                            pre_entry.nav_nad,
+                            old_supply as u128,
+                            post_entry.nav_nad,
+                            new_supply as u128,
+                        )?,
+                    ErrorCode::HlpSettlementUnavailable
+                );
             }
             let vault = if asset == MarketAsset::Base {
                 &mut market.base_hlp_vault
@@ -2471,12 +2452,7 @@ pub(crate) fn current_hlp_entry_state_with_prices(
     prices: HlpCurvePrices,
 ) -> Result<HlpEntryState> {
     let valuation = current_hlp_valuation_with_prices(market, target_asset, prices)?;
-    let residual_exposure = recognized_hlp_residual_exposure(
-        valuation.ideal_delta,
-        valuation.nav_nad,
-        market.amount_decimals()?,
-        hlp_debt_step_residual_nad(market, target_asset, prices)?,
-    );
+    let residual_exposure = recognized_hlp_residual_exposure(market, target_asset, valuation)?;
     let disposition = if residual_exposure == 0 {
         HlpEntryDisposition::Settled
     } else if !valuation.proportional_hedge_available || valuation.nav_nad == 0 {
@@ -2659,12 +2635,7 @@ pub(crate) fn checkpoint_one_hlp_with_prices(
 ) -> Result<i128> {
     let valuation = current_hlp_valuation_with_prices(market, target_asset, prices)?;
     let nav = valuation.nav_nad;
-    let ideal_delta = recognized_hlp_residual_exposure(
-        valuation.ideal_delta,
-        nav,
-        market.amount_decimals()?,
-        hlp_debt_step_residual_nad(market, target_asset, prices)?,
-    );
+    let ideal_delta = recognized_hlp_residual_exposure(market, target_asset, valuation)?;
     let vault = match target_asset {
         MarketAsset::Base => &mut market.base_hlp_vault,
         MarketAsset::Quote => &mut market.quote_hlp_vault,

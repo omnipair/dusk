@@ -263,6 +263,22 @@ impl Market {
         Ok(curve_depth_nad)
     }
 
+    /// Records the stored curve's depth per share at the current srLP supply. A
+    /// hedge that mints or burns srLP changes depth per share without changing
+    /// the curve, so it neither funds a recenter nor charges one.
+    pub(crate) fn checkpoint_curve_depth_per_share(&mut self) -> Result<()> {
+        if self.amm.initialized {
+            let cache = self.amm.concentrated_curve_cache;
+            let depth = cache
+                .tail_liquidity
+                .checked_add(cache.concentrated_liquidity)
+                .ok_or(ErrorCode::InvariantOverflow)?;
+            self.amm
+                .checkpoint_neutral_liquidity(self.curve_depth_per_share_nad(depth)?);
+        }
+        Ok(())
+    }
+
     /// Same accounting checkpoint without recomputing the forward protection
     /// target. Composite transitions use this between internal legs and
     /// refresh once after their final reserve state is known. A swap may pass

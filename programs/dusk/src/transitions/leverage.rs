@@ -1798,14 +1798,7 @@ impl Market {
             // Keep the exact published geometry instead of reconstructing a
             // rounded equivalent at the identical point. Depth/floor, retention,
             // quote invalidation and a fresh risk observation still advance.
-            let depth = self
-                .amm
-                .concentrated_curve_cache
-                .tail_liquidity
-                .checked_add(self.amm.concentrated_curve_cache.concentrated_liquidity)
-                .ok_or(ErrorCode::InvariantOverflow)?;
-            self.amm
-                .checkpoint_neutral_liquidity(self.curve_depth_per_share_nad(depth)?);
+            self.checkpoint_curve_depth_per_share()?;
             self.defer_amm_retention_target()?;
             self.advance_curve_revision()?;
             self.refresh_risk_at_slot(current_slot)?;

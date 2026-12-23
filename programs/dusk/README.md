@@ -329,7 +329,11 @@ hLP-owned srLP is ineligible for that source. Direct retained principal is
 preserved separately. If rounding,
 convergence, debt, or cash bounds prevent a safe worsening path, the operation
 fails with `HlpSettlementUnavailable`; strictly restoring residual flow remains
-admissible.
+admissible. Whole-atom rounding is not a residual: a vault whose exposure is
+within one debt step plus one atom of the coarser mint counts as settled, so an
+entry is never refused because an atom of either mint is worth more than the
+dust allowance. An entry that ends settled moves a vault's value by at most
+about three such atoms, whatever state the vault started in.
 
 Every funding increase keeps total indexed hLP funding debt in the borrowed
 asset within that asset's current cash. This prevents repeated deposits or
