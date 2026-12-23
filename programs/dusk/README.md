@@ -380,24 +380,31 @@ LP can exit in full. The swap account layout still counts its receipts.
 
 **Settlement rounding.** Rebuilding the vaults rounds their srLP and debt to
 whole atoms, so each rebuild moves a fraction of an atom, and at most about one
-debt step of each mint, between ordinary LPs and the holders of each vault.
-Whoever owns the side it lands on could trade back and forth, or enter and leave,
-and collect it. So whoever makes the vaults rebuild pays for it first
-(`SettlementRounding`): each class of LP gets one debt step of each mint, valued
-in the asset paid and rounded up, less what the class is sure to earn from the
-trade's own claimable fee. A step is one atom until a borrow index doubles.
+debt step of each mint, between the classes of LP: senior srLP outside the
+vaults, junior, and the holders of each vault. Whoever owns the classes it lands
+on could trade back and forth, or enter and leave, and collect it from the
+others. So whoever makes the vaults rebuild pays for it first
+(`SettlementRounding`): each class gets one debt step of each mint, valued in the
+asset paid and rounded up, less the part of the trade's own claimable fee that is
+sure to reach that class. Junior takes its share of a fee first, so senior and
+the vaults count only the rest. No class ever loses, so no group of owners gains.
+A step is one atom until a borrow index doubles.
 
 | Action | Pays |
 |---|---|
 | Swap, leverage decrease, partial close | one rebuild |
 | Leverage open, increase that borrows | two: the second is for the full close that follows |
-| hLP deposit | one, to ordinary LPs and the other vault |
+| hLP deposit | one, to senior, junior and the other vault |
 | Full leverage close, liquidation, hLP exit, srLP deposit or exit | nothing |
 
 - On an ordinary trade the fee covers it and nothing is paid. A payment remains on
   dust, on a trade whose fee compounds in full or is taken from the output, and
-  for a vault too small to earn an atom from the fee. It is at most a few atoms:
+  for a class too small to earn an atom from the fee. It is at most a few atoms:
   under a cent on an 8-decimal token at $100,000.
+- So a very small vault collects up to one step from every trade, whatever the
+  trade's size: about $0.001 where an atom is worth that, and $0.000002 on a pair
+  of 6-decimal dollar tokens. Traders pay it. This is accepted: a vault left out
+  for its size could be drained of the same atoms instead.
 - The trade is priced on what is left. `SwapExecuted.amount_in` is the whole
   input, so `amount_in - amount_in_after_fee` can exceed the reported fees by the
   payment. A trade no larger than the payment fails with
@@ -406,8 +413,10 @@ trade's own claimable fee. A step is one atom until a borrow index doubles.
   pays because it must never fail on its size, and no one can repeat it at will.
 - The payment is an LP fee outside the curve. It moves neither the price nor a
   hedge. A vault's part waits with its other swap fees of the slot.
+- The holders an hLP deposit joins are not paid: its receipts are priced on the
+  vault's exact value (`hlp_exact_nav_nad`), so it takes nothing from them.
 - It is large where one atom is worth a lot: a small trade of a 0-decimal $1
-  token pays up to six tokens. Such a market is not useful with hLP.
+  token pays up to eight tokens. Such a market is not useful with hLP.
 - The first hLP deposit must cover it too (`min_first_deposit` in
   `preview_hlp_deposit_capacity` includes it).
 

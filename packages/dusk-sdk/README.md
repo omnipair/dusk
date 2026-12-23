@@ -146,8 +146,8 @@ market reference but do not execute an hLP hedge by themselves.
 
 ## Compute budgets
 
-A transaction without a compute limit gets 200,000 units, less than most Dusk
-trades use. Every builder of a swap, liquidity, lending or leverage transaction
+A transaction without a compute limit gets 200,000 units for each of its
+instructions, less than many Dusk trades use. Every builder of a swap, liquidity, lending or leverage transaction
 (`swapTransaction`, `buildOpenLeverageTransaction`, `referredBorrow` and so on)
 therefore leads with a limit sized to the market. Leverage trades also request
 a 256 KiB heap, since an opening across a curve-ramp step comes close to the
@@ -156,20 +156,20 @@ default 32 KiB. A bare instruction cannot carry a budget: when you compose
 `computeBudgetInstructions(action, market)` once, before binding any
 instruction index.
 
-The most one instruction used on the finished binary, from a small pool to a
-trillion tokens a side, with a recenter due and every dynamic fee on. The hLP
-columns include paying settlement rounding, which only a dust trade does:
+The most one instruction used on the finished binary, over 1,400 random
+markets with up to 24 trades each: from a small pool to a trillion tokens a side,
+every dynamic fee on, up to nine days between trades, dust and large sizes:
 
 | Action | CPMM | CPMM + hLP | Concentrated | Concentrated + hLP |
 | --- | --- | --- | --- | --- |
-| `swap` | 148k | 322k | 511k | 765k |
-| `liquidity` (add, remove) | 172k | 263k | 464k | 595k |
-| `lending` (collateral, borrow, repay) | 209k | 268k | 318k | 398k |
-| `leverage` (open, increase, decrease, close) | 284k | 538k | 705k | 967k |
+| `swap` | 214k | 381k | 406k | 658k |
+| `liquidity` (add, remove) | 229k | 283k | 432k | 489k |
+| `lending` (collateral, borrow, repay) | 245k | 287k | 313k | 365k |
+| `leverage` (open, increase, decrease, close) | 352k | 565k | 585k | 855k |
 
 `COMPUTE_UNIT_LIMITS` adds at least 10% to these. Leverage takes the
 1,400,000 maximum, since apps often add orders to the same transaction. An
-ordinary swap costs far less than the maximum: about 99k on a CPMM and 130k on
+ordinary swap costs far less than the maximum: about 96k on a CPMM and 114k on
 a concentrated curve without hLP. Oracle-guided markets take
 the oracle budget (1,400,000 units and a 256 KiB heap) for every action. A
 token's transfer hook adds its own cost.
@@ -1208,9 +1208,9 @@ recenter-bucket premium and the settlement rounding. Both are zero once the side
 has receipts. The exact boundary can be lower, so simulate the deposit for
 amounts below the quote.
 
-An hLP deposit first pays settlement rounding to ordinary LPs, and to the other
-vault when it is live: for each, one atom of each mint valued in the deposited
-asset (two or three atoms on a 6-decimal pair). A deposit no larger than that
+An hLP deposit first pays settlement rounding to senior LPs, to junior, and to
+the other vault when it is live: for each, one atom of each mint valued in the
+deposited asset (two or three atoms on a 6-decimal pair). A deposit no larger than that
 fails. Swaps and leverage trades on a market with hLP pay the same, but only when
 their own fee is too small to cover it, so an ordinary trade pays nothing.
 `previewSwap` runs the same transition: its `amountOut` is net of the payment,

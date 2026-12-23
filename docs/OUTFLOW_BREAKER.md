@@ -260,8 +260,11 @@ rescues is not bounded (residuals 1 and 2).
     fee. The extra is the fee, which goes to the mint's withdraw authority,
     not to the caller.
 11. A deposit that stays raises the cap within the day. On a pool of 1,000,000
-    with a cap of 100,000, at most 264,974 leaves in the 24 hours after a
-    deposit of the pool's own size and 950,505 after one of ten times it
-    (232,643 and 576,003 with the earlier 2.4-day rise). The depositor's own
-    tokens leave through the same meter, so raising the cap this way locks more
-    capital than it lets out.
+    with a cap of 100,000, hourly withdrawals take 264,974 in the 24 hours
+    after a deposit of the pool's own size and 950,505 after one of ten times
+    it (232,643 and 576,003 with the earlier 2.4-day rise). An advance refills
+    the whole gap before it at the cap of that moment, so fewer, well-timed
+    withdrawals take more: 282,321 and 1,052,360 in the best sequences found.
+    The guarantee above still bounds both. The depositor's own tokens leave
+    through the same meter, so raising the cap this way locks more capital
+    than it lets out.

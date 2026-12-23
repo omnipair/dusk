@@ -51,6 +51,8 @@ The [machine-readable validation record](../analysis/op-gamm-implementation-2026
 
 These are finite tests, not a security proof or an independent audit. Arbitrary trade size, concentration, fee policy, callback composition and integer precision still have transaction/work limits: clients must simulate the complete route. Accepted but wrong prices can still cause LP losses. Operator shape changes require announced guarded ramps that preserve funded value and market health while permitting scheduled shape repricing; center movement remains separately controlled. Asset-specific λ/cap/freshness calibration remains a deployment decision.
 
+The certified price interval widens at extreme internal prices, because the ratio of the two reserves then keeps few of its 56 fractional bits. Its relative width is 7e-5 at the launch limits (10^-12 and 10^12), 7e-3 a hundred times beyond them and 7e-2 a thousand times beyond. The interval still contains the exact price, so nothing is mispriced, but the mark, its midpoint, becomes coarse and quotes that cannot certify their output are refused. A market launches inside the limits and its price has to move that far past one to reach this. Below 10^9 either way the width is under 10^-7.
+
 ## Separate work
 
 Horus aggregation and optional depth-sensitive **borrow-interest** pricing remain separate from this PR’s OP-GAMM integration. The depth design uses fast deterioration/slow recovery; absent depth data means the ordinary base APR. This implementation does not claim to produce aggregate external liquidity or price outage liquidation execution. No deployed accounts or production-market migrations are assumed.
