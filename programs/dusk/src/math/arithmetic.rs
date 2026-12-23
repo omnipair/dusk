@@ -105,7 +105,8 @@ pub(crate) fn rescale_amount(amount: u128, from: u8, to: u8, round_up: bool) -> 
             // numerator is needed to determine the correctly rounded result.
             return Ok(u128::from(round_up));
         };
-        Ok(amount / scale + u128::from(round_up && !amount.is_multiple_of(scale)))
+        let (whole, rest) = div_rem_native(amount, scale);
+        Ok(whole + u128::from(round_up && rest != 0))
     }
 }
 
@@ -117,24 +118,16 @@ pub(crate) fn observed_or_current(cached_observation: u128, current_observation:
     }
 }
 
-// Two base-2^32 quotient digits when the divisor and quotient fit u64.
-// This avoids software u128 division on SBF. Normalization bounds each
-// trial quotient error by two; wrapping below discards only cancelling
-// high limbs, and the resulting remainder is less than the divisor.
-pub(crate) fn div_rem_native(n: u128, d: u128) -> (u128, u128) {
-    if n <= u64::MAX as u128 && d <= u64::MAX as u128 {
-        let (n, d) = (n as u64, d as u64);
-        return ((n / d) as u128, (n % d) as u128);
-    }
-    let high = (n >> 64) as u64;
-    if d > u64::MAX as u128 || high as u128 >= d {
-        return (n / d, n % d);
-    }
-    let divisor = d as u64;
+/// `n / divisor` and its remainder when the quotient fits u64, that is when
+/// the high half of `n` is below the divisor: two base-2^32 quotient digits,
+/// so SBF needs no software u128 division. Normalization bounds each trial
+/// quotient error by two; wrapping below discards only cancelling high limbs,
+/// and the resulting remainder is less than the divisor.
+fn div_rem_u64(n: u128, divisor: u64) -> (u64, u64) {
     let shift = divisor.leading_zeros();
     let v = divisor << shift;
     let (v1, v0) = (v >> 32, v & 0xffff_ffff);
-    let low = n as u64;
+    let (high, low) = ((n >> 64) as u64, n as u64);
     let upper = if shift == 0 {
         high
     } else {
@@ -166,7 +159,49 @@ pub(crate) fn div_rem_native(n: u128, d: u128) -> (u128, u128) {
         .wrapping_add(u0)
         .wrapping_sub(q0.wrapping_mul(v))
         >> shift;
-    (((q1 << 32) | q0) as u128, remainder as u128)
+    ((q1 << 32) | q0, remainder)
+}
+
+/// One 64-bit digit of `(rest * 2^64 + next) / divisor` and its remainder,
+/// for a divisor with its top bit set and `rest < divisor`. The leading
+/// divisor limb estimates the digit at most two too high; comparing the second
+/// limb as well makes it exact. The remainder is below the divisor, so the
+/// wrapping steps discard only cancelling high bits.
+fn div_rem_digit(rest: u128, next: u64, divisor: u128) -> (u64, u128) {
+    let (d1, d0) = ((divisor >> 64) as u64, divisor as u64);
+    let (mut quotient, mut partial) = if (rest >> 64) as u64 >= d1 {
+        (u64::MAX, u128::from(rest as u64) + u128::from(d1))
+    } else {
+        let (quotient, partial) = div_rem_u64(rest, d1);
+        (quotient, u128::from(partial))
+    };
+    let mut product = widening_mul_u64(quotient, d0);
+    while partial <= u128::from(u64::MAX) && product > (partial << 64) | u128::from(next) {
+        quotient -= 1;
+        partial += u128::from(d1);
+        product -= u128::from(d0);
+    }
+    (quotient, ((partial << 64) | u128::from(next)).wrapping_sub(product))
+}
+
+/// `n / d` and `n % d` on native u64 operations. Its cost does not depend on
+/// the operands' size.
+pub(crate) fn div_rem_native(n: u128, d: u128) -> (u128, u128) {
+    let (high, low) = ((n >> 64) as u64, n as u64);
+    if d <= u128::from(u64::MAX) {
+        let divisor = d as u64;
+        if high == 0 {
+            return (u128::from(low / divisor), u128::from(low % divisor));
+        }
+        let (upper, rest) = (high / divisor, high % divisor);
+        let (lower, remainder) = div_rem_u64((u128::from(rest) << 64) | u128::from(low), divisor);
+        return ((u128::from(upper) << 64) | u128::from(lower), u128::from(remainder));
+    }
+    // The divisor is above 2^64, so the quotient is one digit. The scaled
+    // dividend's leading 128 bits stay below 2^127, under the divisor.
+    let shift = d.leading_zeros();
+    let (quotient, remainder) = div_rem_digit(n >> (64 - shift), low << shift, d << shift);
+    (u128::from(quotient), remainder >> shift)
 }
 
 /// Full product of two u64 values. SBF has no 64-bit high multiply, and a
@@ -187,69 +222,66 @@ pub(crate) fn widening_mul_u64(lhs: u64, rhs: u64) -> u128 {
     (u128::from(high) << 64) | u128::from(low)
 }
 
+/// Exact 256-bit product as `(high, low)` halves, which order like the product.
+fn full_product(lhs: u128, rhs: u128) -> (u128, u128) {
+    const LOW: u128 = u64::MAX as u128;
+    let (lhs_low, lhs_high) = (lhs as u64, (lhs >> 64) as u64);
+    let (rhs_low, rhs_high) = (rhs as u64, (rhs >> 64) as u64);
+    let low_low = widening_mul_u64(lhs_low, rhs_low);
+    let low_high = widening_mul_u64(lhs_low, rhs_high);
+    let high_low = widening_mul_u64(lhs_high, rhs_low);
+    let high_high = widening_mul_u64(lhs_high, rhs_high);
+    // Below 3 * 2^64. The high half is at most (2^128 - 1)^2 / 2^128.
+    let middle = (low_low >> 64) + (low_high & LOW) + (high_low & LOW);
+    let low = (low_low & LOW) | (middle << 64);
+    let high = high_high + (low_high >> 64) + (high_low >> 64) + (middle >> 64);
+    (high, low)
+}
+
+/// `(high * 2^128 + low) / divisor` and its remainder, for `high < divisor`:
+/// long division with two 64-bit quotient digits.
+fn div_rem_wide(high: u128, low: u128, divisor: u128) -> (u128, u128) {
+    let (low_high, low_low) = ((low >> 64) as u64, low as u64);
+    let join = |upper: u64, lower: u64| (u128::from(upper) << 64) | u128::from(lower);
+    if divisor <= u128::from(u64::MAX) {
+        let divisor = divisor as u64;
+        let (upper, rest) = div_rem_u64(join(high as u64, low_high), divisor);
+        let (lower, remainder) = div_rem_u64(join(rest, low_low), divisor);
+        return (join(upper, lower), u128::from(remainder));
+    }
+    let shift = divisor.leading_zeros();
+    let divisor = divisor << shift;
+    let high = if shift == 0 {
+        high
+    } else {
+        (high << shift) | (low >> (128 - shift))
+    };
+    let low = low << shift;
+    let (upper, rest) = div_rem_digit(high, (low >> 64) as u64, divisor);
+    let (lower, remainder) = div_rem_digit(rest, low as u64, divisor);
+    (join(upper, lower), remainder >> shift)
+}
+
 /// Exact `floor(value * numerator / denominator)` with a checked u128 result.
 pub(crate) fn mul_div_rem_u128(value: u128, numerator: u128, denominator: u128) -> Result<(u128, u128)> {
     require!(denominator > 0, ErrorCode::DenominatorOverflow);
     if value == 0 || numerator == 0 {
         return Ok((0, 0));
     }
-    // Two u64 factors cannot overflow, so the overflow-checked u128 product
-    // below, three multiply calls on SBF, is not needed.
     if value <= u128::from(u64::MAX) && numerator <= u128::from(u64::MAX) {
         return Ok(div_rem_native(
             widening_mul_u64(value as u64, numerator as u64),
             denominator,
         ));
     }
-    if let Some(product) = value.checked_mul(numerator) {
-        return Ok(div_rem_native(product, denominator));
+    // The quotient fits u128 exactly when the product's high half is below the
+    // denominator.
+    let (high, low) = full_product(value, numerator);
+    if high == 0 {
+        return Ok(div_rem_native(low, denominator));
     }
-
-    let whole = value / denominator;
-    let base_quotient = whole.checked_mul(numerator).ok_or(ErrorCode::MarketMathOverflow)?;
-    let addend = value % denominator;
-    // `addend < denominator`, so this product fits whenever
-    // `denominator * numerator` does: a large amount scaled by a price, a
-    // rate or a share ratio needs one native division, not the loop below.
-    if let Some(product) = addend.checked_mul(numerator) {
-        let (quotient, remainder) = div_rem_native(product, denominator);
-        let quotient = base_quotient
-            .checked_add(quotient)
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-        return Ok((quotient, remainder));
-    }
-    let mut quotient = 0_u128;
-    let mut remainder = 0_u128;
-
-    // Bits above the numerator's highest set bit only double zeros.
-    for bit in (0..128 - numerator.leading_zeros()).rev() {
-        let carry = if remainder >= denominator - remainder {
-            remainder -= denominator - remainder;
-            1_u128
-        } else {
-            remainder += remainder;
-            0_u128
-        };
-        quotient = quotient
-            .checked_mul(2)
-            .and_then(|result| result.checked_add(carry))
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-
-        if (numerator >> bit) & 1 == 1 {
-            let carry = if remainder >= denominator - addend {
-                remainder -= denominator - addend;
-                1_u128
-            } else {
-                remainder += addend;
-                0_u128
-            };
-            quotient = quotient.checked_add(carry).ok_or(ErrorCode::MarketMathOverflow)?;
-        }
-    }
-    let quotient = base_quotient
-        .checked_add(quotient)
-        .ok_or(ErrorCode::MarketMathOverflow)?;
-    Ok((quotient, remainder))
+    require!(high < denominator, ErrorCode::MarketMathOverflow);
+    Ok(div_rem_wide(high, low, denominator))
 }
 
 pub(crate) fn mul_div_u128(value: u128, numerator: u128, denominator: u128) -> Result<u128> {
@@ -264,6 +296,9 @@ pub(crate) fn mul_div_ceil_u128(value: u128, numerator: u128, denominator: u128)
 }
 
 /// Compare two unsigned ratios without overflowing their u128 cross-products.
+/// The cost is bounded for every operand: a concentrated curve makes about a
+/// hundred of these comparisons in one recentering swap, and the products pass
+/// 128 bits on ordinary deep markets.
 pub(crate) fn ratio_lte_full_width(
     left_numerator: u128,
     left_denominator: u128,
@@ -279,40 +314,7 @@ pub(crate) fn ratio_lte_full_width(
         return Ok(widening_mul_u64(left_numerator as u64, right_denominator as u64)
             <= widening_mul_u64(right_numerator as u64, left_denominator as u64));
     }
-    if let (Some(left), Some(right)) = (
-        left_numerator.checked_mul(right_denominator),
-        right_numerator.checked_mul(left_denominator),
-    ) {
-        return Ok(left <= right);
-    }
-
-    let (mut left_n, mut left_d) = (left_numerator, left_denominator);
-    let (mut right_n, mut right_d) = (right_numerator, right_denominator);
-    let mut reversed = false;
-    loop {
-        let left_whole = left_n / left_d;
-        let right_whole = right_n / right_d;
-        if left_whole != right_whole {
-            return Ok(if reversed {
-                left_whole > right_whole
-            } else {
-                left_whole < right_whole
-            });
-        }
-
-        let left_remainder = left_n % left_d;
-        let right_remainder = right_n % right_d;
-        match (left_remainder == 0, right_remainder == 0) {
-            (true, true) => return Ok(true),
-            (true, false) => return Ok(!reversed),
-            (false, true) => return Ok(reversed),
-            (false, false) => {
-                (left_n, left_d) = (left_d, left_remainder);
-                (right_n, right_d) = (right_d, right_remainder);
-                reversed = !reversed;
-            }
-        }
-    }
+    Ok(full_product(left_numerator, right_denominator) <= full_product(right_numerator, left_denominator))
 }
 
 /// Integer square root (floor), Newton's method on u128.
@@ -381,7 +383,7 @@ pub fn taylor_exp(x: i64, scale: u64, precision: u64) -> u64 {
         // Compute the next term (scaled) with overflow protection
         term = term
             .checked_mul(reduced_x as u128)
-            .and_then(|t| t.checked_div(i as u128 * scale as u128))
+            .map(|t| div_rem_native(t, i as u128 * scale as u128).0)
             .unwrap_or(0);
         // Add the term to the sum with overflow protection
         sum = sum.saturating_add(term);
@@ -393,13 +395,13 @@ pub fn taylor_exp(x: i64, scale: u64, precision: u64) -> u64 {
     for _i in 0..n {
         result = result
             .checked_mul(sum)
-            .and_then(|r| r.checked_div(scale as u128))
+            .map(|r| div_rem_native(r, scale as u128).0)
             .unwrap_or(u128::MAX);
     }
 
     // If x was negative, take reciprocal
     if is_negative {
-        result = (scale as u128 * scale as u128) / result;
+        result = div_rem_native(scale as u128 * scale as u128, result).0;
     }
 
     result as u64

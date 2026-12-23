@@ -3,7 +3,7 @@ use anchor_lang::prelude::*;
 use crate::{
     constants::{BPS_DENOMINATOR, NAD},
     errors::ErrorCode,
-    math::mul_div_u128,
+    math::{div_rem_native, mul_div_u128},
     state::RiskRateConfig,
     transitions::tranches::MINIMUM_BORROW_APR_NAD,
 };
@@ -135,7 +135,7 @@ pub fn accrue_risk_rate(
 // Compute 2^(fractional half-life), with an exponent in [0, ln(2)). Eighteen
 // terms have less than one e18 unit of analytic truncation error on this range.
 fn fractional_factor(elapsed_ms: u64, half_life_ms: u64) -> Result<u128> {
-    let x = LN_TWO * (elapsed_ms % half_life_ms) as u128 / half_life_ms as u128;
+    let x = mul_div_u128(LN_TWO, (elapsed_ms % half_life_ms) as u128, half_life_ms as u128)?;
     let mut term = RATE_SCALE;
     let mut sum = RATE_SCALE;
     for n in 1..=18 {
@@ -177,7 +177,7 @@ fn half_life_crossing_ms(high: u128, low: u128, half_life_ms: u64) -> Result<u64
     let mut ratio = mul_div_u128(high, RATE_SCALE, low << whole)?;
     let mut fraction = 0_u128;
     for bit in (0..32).rev() {
-        ratio = ratio * ratio / RATE_SCALE;
+        ratio = div_rem_native(ratio * ratio, RATE_SCALE).0;
         if ratio >= 2 * RATE_SCALE {
             ratio /= 2;
             fraction |= 1_u128 << bit;
