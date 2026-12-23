@@ -420,28 +420,11 @@ struct RecentGeometry {
 impl RecentGeometry {
     const CURVES: usize = 2;
 
-    fn read(&mut self, cache: &crate::state::ConcentratedCurveCache) -> Option<usize> {
+    /// The kept curve of `cache`, now the one read last.
+    fn find(&mut self, cache: &crate::state::ConcentratedCurveCache) -> Option<usize> {
         let found = self.curves.iter().position(|(key, _)| key == cache)?;
         self.latest = found;
         Some(found)
-    }
-
-    fn store(
-        &mut self,
-        cache: crate::state::ConcentratedCurveCache,
-        geometry: crate::transitions::amm::ConcentratedCurveGeometry,
-    ) {
-        if self.read(&cache).is_some() {
-            return;
-        }
-        if self.curves.len() < Self::CURVES {
-            self.curves.reserve_exact(Self::CURVES - self.curves.len());
-            self.latest = self.curves.len();
-            self.curves.push((cache, geometry));
-        } else {
-            self.latest = Self::CURVES - 1 - self.latest;
-            self.curves[self.latest] = (cache, geometry);
-        }
     }
 }
 struct RuntimeOracleContext {
@@ -495,7 +478,7 @@ impl RuntimePricing {
         };
         {
             let mut recent = memo.borrow_mut();
-            if let Some(found) = recent.read(&cache) {
+            if let Some(found) = recent.find(&cache) {
                 return Ok(recent.curves[found].1);
             }
         }
@@ -504,13 +487,29 @@ impl RuntimePricing {
         Ok(geometry)
     }
 
+    /// Keeps a curve in place of the one read longest ago.
     pub(crate) fn remember_geometry(
         &self,
         cache: crate::state::ConcentratedCurveCache,
         geometry: crate::transitions::amm::ConcentratedCurveGeometry,
     ) {
-        if let Some(memo) = self.geometry_memo() {
-            memo.borrow_mut().store(cache, geometry);
+        let Some(memo) = self.geometry_memo() else {
+            return;
+        };
+        let mut recent = memo.borrow_mut();
+        let recent = &mut *recent;
+        if recent.find(&cache).is_some() {
+            return;
+        }
+        if recent.curves.len() < RecentGeometry::CURVES {
+            recent
+                .curves
+                .reserve_exact(RecentGeometry::CURVES - recent.curves.len());
+            recent.latest = recent.curves.len();
+            recent.curves.push((cache, geometry));
+        } else {
+            recent.latest = RecentGeometry::CURVES - 1 - recent.latest;
+            recent.curves[recent.latest] = (cache, geometry);
         }
     }
 

@@ -165,7 +165,8 @@ impl BoundedOracleCurve {
         self.integrals.borrow_mut().clear();
         let mut max_h = I::integer(2)?;
         if !parameters.is_cpmm() {
-            let (tail, concentrated) = parameters.liquidity_shares_nad()?;
+            let concentrated = policy.concentrated_share_nad;
+            let tail = NAD as u128 - concentrated;
             let count = if parameters.fade_width_bps == 0 { 1 } else { 2 };
             let weight = I::ratio(concentrated, tail)?.divide_integer(count)?;
             for index in 0..count {

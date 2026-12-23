@@ -494,7 +494,7 @@ const acceptedOneUseHelpers = new Map([
     "programs/dusk/src/transitions/amm/curve.rs",
     // Oracle geometry construction has independent price/depth inputs, unlike
     // live-reserve reconstruction, and is exercised across concentration tiers.
-    new Set(["concentrated_total_liquidity_root", "prepare_concentrated_cache_and_geometry_at_depth",
+    new Set(["concentrated_total_liquidity_root", "fit_concentrated_curve_at_depth",
       // A nested branch's wide quadratic needs its own SBF frame: inlined into
       // the reconstruction loop it overflows the 4 KiB frame by 320 bytes.
       // The exact Newton square root behind the confirmed root estimate is an
@@ -582,7 +582,7 @@ const acceptedOneUseHelpers = new Map([
       "commit_leverage_lifecycle_state",
       "derive_leverage_lifecycle_plan_from_state",
       "apply_leverage_lifecycle_plan",
-      "post_swap_closeout_quote_with_quote",
+      "post_swap_closeout_value",
       // Repayment now has one handler after margin withdrawal was removed.
       // Keep its hLP/risk checkpoint boundary independently parity-tested.
       "prepare_leverage_margin_operation",
@@ -712,16 +712,22 @@ for (const [file, names] of [
   // residual exceeds dust.
   ["programs/dusk/src/transitions/liquidity/hlp/engine.rs", ["hlp_settlement_rounding_nad"]],
   // One rule in three parts, each tested on its own: what a trade pays, which
-  // trades pay, and the ledger entry that keeps a vault's part backed.
+  // trades pay, and the ledger entry that keeps a class's part backed.
   ["programs/dusk/src/transitions/liquidity/hlp/rounding.rs", ["trade_rounding"]],
   ["programs/dusk/src/transitions/liquidity/mod.rs", ["settlements_paid"]],
-  ["programs/dusk/src/transitions/revenue.rs", ["credit_vault_swap_fee"]],
+  ["programs/dusk/src/transitions/revenue.rs", ["credit_senior_swap_fee"]],
+  // Junior's ledger stays private to the module that owns its growth indexes.
+  ["programs/dusk/src/transitions/tranches/tranche_income.rs", ["sure_swap_fee_parts", "credit_swap_fee"]],
 ]) {
   acceptedOneUseHelpers.set(file, new Set([...(acceptedOneUseHelpers.get(file) ?? []), ...names]));
 }
 // The launch-resolution check re-reads the private feed sources, which only
 // the policy can parse; markets bind it before their first deposit.
 acceptedOneUseHelpers.get("programs/dusk/src/oracle.rs").add("require_launch_resolution");
+// A reference market keeps the checked curve policy, a private runtime field.
+acceptedOneUseHelpers.get("programs/dusk/src/oracle.rs").add("native_reference");
+// The full quote a value-only liquidation sale is tested against.
+acceptedOneUseHelpers.get("programs/dusk/src/transitions/amm/liquidation.rs").add("quote_ema_liquidation");
 // The quote finisher owns fees and final ownership certification in a separate
 // SBF frame; merging it with the solver exceeded the 4 KiB stack contract.
 acceptedOneUseHelpers.get("programs/dusk/src/transitions/amm/mod.rs").add("finish_concentrated_swap");

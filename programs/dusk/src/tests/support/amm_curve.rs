@@ -216,7 +216,20 @@ impl ConcentratedCurveCache {
     }
 }
 
+impl ConcentratedCurveGeometry {
+    pub(crate) fn point_at_price_e18(self, price_e18: u128, tail_liquidity: u128) -> Result<ConcentratedCurvePoint> {
+        self.validate()?;
+        self.point_at_price_e18_prevalidated(price_e18, tail_liquidity)
+    }
+}
+
 impl ConcentratedCurveParameters {
+    /// `(tail, concentrated)` shares of peak active liquidity.
+    pub(crate) fn liquidity_shares_nad(self) -> Result<(u128, u128)> {
+        let concentrated = self.policy(u64::MAX)?.concentrated_share_nad;
+        Ok((NAD as u128 - concentrated, concentrated))
+    }
+
     pub(crate) const fn cpmm() -> Self {
         Self {
             peak_amplification_nad: NAD,

@@ -337,7 +337,8 @@ pub(crate) struct ConcentratedCurvePolicy {
     pub(crate) parameters: ConcentratedCurveParameters,
     core_sqrt_width_nad: u128,
     outer_sqrt_width_nad: u128,
-    concentrated_share_nad: u128,
+    /// Share of peak active liquidity in the bands; the tail holds the rest.
+    pub(crate) concentrated_share_nad: u128,
 }
 
 impl ConcentratedCurvePolicy {
@@ -382,8 +383,29 @@ impl ConcentratedCurveParameters {
             ErrorCode::InvalidMarketConfig
         );
         let (core_sqrt_width_nad, outer_sqrt_width_nad) = self.sqrt_widths_nad()?;
-        let (tail_share, concentrated_share) =
-            self.liquidity_shares_at_widths_nad(core_sqrt_width_nad, outer_sqrt_width_nad)?;
+        // The concentrated share is derived so the configured peak amplification
+        // is exact at the centered reserve point; it is never an operator input.
+        let core_inverse = mul_div_u128(NAD as u128, NAD as u128, core_sqrt_width_nad)?;
+        let average_inverse = if self.fade_width_bps == 0 {
+            core_inverse
+        } else {
+            let outer_inverse = mul_div_u128(NAD as u128, NAD as u128, outer_sqrt_width_nad)?;
+            core_inverse
+                .checked_add(outer_inverse)
+                .ok_or(ErrorCode::InvariantOverflow)?
+                / 2
+        };
+        let inverse_amplification = mul_div_u128(NAD as u128, NAD as u128, self.peak_amplification_nad as u128)?;
+        let concentrated_share = mul_div_u128(
+            (NAD as u128)
+                .checked_sub(inverse_amplification)
+                .ok_or(ErrorCode::InvalidMarketConfig)?,
+            NAD as u128,
+            average_inverse,
+        )?;
+        // Amplification beyond what the widths can carry leaves no tail.
+        require!(concentrated_share < NAD as u128, ErrorCode::CurveTailShareBelowMinimum);
+        let tail_share = NAD as u128 - concentrated_share;
         // Every transition rebuilds the curve from rounded reserves. The
         // round-trip excess that rebuild can leave grows as the tail thins.
         require!(
@@ -416,41 +438,6 @@ impl ConcentratedCurveParameters {
                 .ok_or(ErrorCode::InvalidMarketConfig)?,
         )?;
         Ok((sqrt_ratio_nad(core)?, sqrt_ratio_nad(outer)?))
-    }
-
-    /// Returns `(tail, concentrated)` shares of peak active liquidity. The
-    /// concentrated share is derived so the configured peak amplification is
-    /// exact at the centered reserve point; it is never an operator input.
-    pub(crate) fn liquidity_shares_nad(self) -> Result<(u128, u128)> {
-        if self.is_cpmm() {
-            return Ok((NAD as u128, 0));
-        }
-        let (core_sqrt_width, outer_sqrt_width) = self.sqrt_widths_nad()?;
-        self.liquidity_shares_at_widths_nad(core_sqrt_width, outer_sqrt_width)
-    }
-
-    fn liquidity_shares_at_widths_nad(self, core_sqrt_width: u128, outer_sqrt_width: u128) -> Result<(u128, u128)> {
-        let core_inverse = mul_div_u128(NAD as u128, NAD as u128, core_sqrt_width)?;
-        let average_inverse = if self.fade_width_bps == 0 {
-            core_inverse
-        } else {
-            let outer_inverse = mul_div_u128(NAD as u128, NAD as u128, outer_sqrt_width)?;
-            core_inverse
-                .checked_add(outer_inverse)
-                .ok_or(ErrorCode::InvariantOverflow)?
-                / 2
-        };
-        let inverse_amplification = mul_div_u128(NAD as u128, NAD as u128, self.peak_amplification_nad as u128)?;
-        let concentrated_share = mul_div_u128(
-            (NAD as u128)
-                .checked_sub(inverse_amplification)
-                .ok_or(ErrorCode::InvalidMarketConfig)?,
-            NAD as u128,
-            average_inverse,
-        )?;
-        // Amplification beyond what the widths can carry leaves no tail.
-        require!(concentrated_share < NAD as u128, ErrorCode::CurveTailShareBelowMinimum);
-        Ok((NAD as u128 - concentrated_share, concentrated_share))
     }
 }
 
@@ -1807,14 +1794,8 @@ impl ConcentratedCurveGeometry {
 
     /// Closed-form reserve point at a requested marginal price. Lending and
     /// liquidation use this inverse to materialize a pessimistic executable
-    /// shape without an invariant root solve.
-    pub(crate) fn point_at_price_e18(self, price_e18: u128, tail_liquidity: u128) -> Result<ConcentratedCurvePoint> {
-        self.validate()?;
-        self.point_at_price_e18_prevalidated(price_e18, tail_liquidity)
-    }
-
-    /// `point_at_price_e18` for geometry a cache built, whose constructor
-    /// already performed the complete geometry validation.
+    /// shape without an invariant root solve. The caller's geometry comes from
+    /// a cache, whose constructor already validated it, or is the CPMM's.
     pub(crate) fn point_at_price_e18_prevalidated(
         self,
         price_e18: u128,

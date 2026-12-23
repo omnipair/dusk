@@ -415,7 +415,7 @@ pub(crate) fn checked_mul_div(lhs: u128, rhs: u128, divisor: u128) -> Option<u12
 pub(crate) fn div_floor_ceil_i64(value: i64, divisor: u64) -> (i128, i128) {
     let magnitude = value.unsigned_abs();
     let near = i128::from(magnitude / divisor);
-    let far = near + i128::from(magnitude % divisor != 0);
+    let far = i128::from(magnitude.div_ceil(divisor));
     if value < 0 {
         (-far, -near)
     } else {

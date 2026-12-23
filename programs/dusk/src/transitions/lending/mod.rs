@@ -520,7 +520,7 @@ impl Market {
             mul_div_u128(cache.tail_liquidity, target_total_liquidity, current_total_liquidity)?;
         require!(target_tail_liquidity > 0, ErrorCode::InsufficientLiquidity);
         let geometry = ConcentratedCurveGeometry::cpmm();
-        let point = geometry.point_at_price_e18(base_price_e18, target_tail_liquidity)?;
+        let point = geometry.point_at_price_e18_prevalidated(base_price_e18, target_tail_liquidity)?;
         Ok(Some((geometry, point, direction)))
     }
 
