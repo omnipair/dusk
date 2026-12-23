@@ -268,3 +268,60 @@ fn independent_bands_resolve_conflicting_risk_and_demand_signals() {
         );
     }
 }
+
+/// The crossing with every bit of the logarithm evaluated, whatever the
+/// interval.
+fn full_crossing_ms(high: u128, low: u128, half_life_ms: u64) -> u64 {
+    let mut whole = high.ilog2() - low.ilog2();
+    if (high >> whole) < low {
+        whole -= 1;
+    }
+    let mut ratio = mul_div_u128(high, RATE_SCALE, low << whole).unwrap();
+    let mut fraction = 0_u128;
+    for bit in (0..32).rev() {
+        ratio = ratio * ratio / RATE_SCALE;
+        if ratio >= 2 * RATE_SCALE {
+            ratio /= 2;
+            fraction |= 1_u128 << bit;
+        }
+    }
+    u64::try_from((((u128::from(whole) << 32) + fraction) * u128::from(half_life_ms)) >> 32).unwrap()
+}
+
+/// The search may stop early only when the bound is out of reach: a crossing
+/// inside the interval keeps its exact millisecond, and a later one stays later.
+fn assert_crossing(high: u128, low: u128, half_life_ms: u64, elapsed_ms: u64) {
+    let full = full_crossing_ms(high, low, half_life_ms);
+    let found = half_life_crossing_ms(high, low, half_life_ms, elapsed_ms).unwrap();
+    if full <= elapsed_ms {
+        assert_eq!(found, full, "high={high} low={low} half={half_life_ms} elapsed={elapsed_ms}");
+    } else {
+        assert!(found > elapsed_ms, "high={high} low={low} half={half_life_ms} elapsed={elapsed_ms}: {found} for {full}");
+    }
+}
+
+#[test]
+fn crossing_is_exact_on_both_sides_of_the_interval_that_reaches_it() {
+    let day = crate::constants::MS_PER_DAY;
+    let low = MINIMUM_BORROW_APR_NAD as u128 * RATE_TO_NAD;
+    for half_life in [day / 2, 14 * day, 30 * day] {
+        for high in [low, low + 1, low + low / 1_000_000, low * 3 / 2, 2 * low - 1, 2 * low, 2 * low + 1, 389 * low / 100, 1_000 * low] {
+            let full = full_crossing_ms(high, low, half_life);
+            for elapsed in [0, 1, 200, full.saturating_sub(1), full, full + 1, 100 * day] {
+                assert_crossing(high, low, half_life, elapsed);
+            }
+        }
+    }
+}
+
+proptest! {
+    #[test]
+    fn early_crossing_exit_never_changes_what_is_reached(
+        low in 1_u128..1 << 64,
+        times in 1_000_000_u128..100_000_000,
+        half_life in crate::constants::MS_PER_DAY / 2..=30 * crate::constants::MS_PER_DAY,
+        elapsed in 0_u64..400 * crate::constants::MS_PER_DAY,
+    ) {
+        assert_crossing((low * times / 1_000_000).max(low), low, half_life, elapsed);
+    }
+}

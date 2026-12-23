@@ -1,7 +1,7 @@
 use anchor_lang::prelude::*;
 
 use crate::{
-    constants::{NAD, TARGET_MS_PER_SLOT, YIELD_GROWTH_FRACTION_MASK_Q64, YIELD_GROWTH_SCALE_Q64},
+    constants::{NAD, TARGET_MS_PER_SLOT, YIELD_GROWTH_FRACTION_MASK_Q64},
     errors::ErrorCode,
 };
 
@@ -10,13 +10,11 @@ use crate::{
 pub(crate) fn distribute_growth_q64(amount: u64, supply: u64, prior_remainder_scaled: u64) -> Result<(u128, u64)> {
     require!(supply > 0, ErrorCode::SupplyUnderflow);
     // Maximum numerator is `(2^64 - 1) * 2^64 + (2^64 - 1)`, exactly
-    // `u128::MAX`. No wider production integer is required.
-    let scaled = (amount as u128)
-        .checked_mul(YIELD_GROWTH_SCALE_Q64)
-        .and_then(|value| value.checked_add(prior_remainder_scaled as u128))
-        .ok_or(ErrorCode::MarketMathOverflow)?;
-    let remainder = u64::try_from(scaled % supply as u128).map_err(|_| ErrorCode::MarketMathOverflow)?;
-    Ok((scaled / supply as u128, remainder))
+    // `u128::MAX`: the two halves of one u128. No wider integer is required.
+    let scaled = (u128::from(amount) << 64) | u128::from(prior_remainder_scaled);
+    let (growth, remainder) = div_rem_native(scaled, u128::from(supply));
+    let remainder = u64::try_from(remainder).map_err(|_| ErrorCode::MarketMathOverflow)?;
+    Ok((growth, remainder))
 }
 
 /// Holder accrual without narrowing the entitlement. Cumulative credited
@@ -87,15 +85,33 @@ const DECIMAL_SCALES: [u128; 39] = {
     scales
 };
 
+/// The largest amount whose product with the same power fits u64, where one
+/// native multiply is exact. Zero for a power that does not fit itself.
+const NATIVE_AMOUNTS: [u64; 39] = {
+    let mut amounts = [0; 39];
+    let mut i = 0;
+    while i < amounts.len() {
+        if DECIMAL_SCALES[i] <= u64::MAX as u128 {
+            amounts[i] = u64::MAX / DECIMAL_SCALES[i] as u64;
+        }
+        i += 1;
+    }
+    amounts
+};
+
 pub(crate) fn rescale_amount(amount: u128, from: u8, to: u8, round_up: bool) -> Result<u128> {
     if amount == 0 || from == to {
         return Ok(amount);
     }
     if to > from {
+        let power = usize::from(to - from);
         let scale = DECIMAL_SCALES
-            .get(usize::from(to - from))
+            .get(power)
             .copied()
             .ok_or(ErrorCode::MarketMathOverflow)?;
+        if amount <= u128::from(NATIVE_AMOUNTS[power]) {
+            return Ok(u128::from((amount as u64).wrapping_mul(scale as u64)));
+        }
         amount
             .checked_mul(scale)
             .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
@@ -122,8 +138,17 @@ pub(crate) fn observed_or_current(cached_observation: u128, current_observation:
 /// the high half of `n` is below the divisor: two base-2^32 quotient digits,
 /// so SBF needs no software u128 division. Normalization bounds each trial
 /// quotient error by two; wrapping below discards only cancelling high limbs,
-/// and the resulting remainder is less than the divisor.
+/// and the resulting remainder is less than the divisor. A divisor below 2^32,
+/// such as NAD or a bps scale, takes both digits from native divisions.
 fn div_rem_u64(n: u128, divisor: u64) -> (u64, u64) {
+    if divisor <= u64::from(u32::MAX) {
+        // Every partial remainder is below the divisor, so appending 32 bits
+        // to it fits u64.
+        let (high, low) = ((n >> 64) as u64, n as u64);
+        let upper = (high << 32) | (low >> 32);
+        let lower = ((upper % divisor) << 32) | (low & 0xffff_ffff);
+        return (((upper / divisor) << 32) | (lower / divisor), lower % divisor);
+    }
     let shift = divisor.leading_zeros();
     let v = divisor << shift;
     let (v1, v0) = (v >> 32, v & 0xffff_ffff);
@@ -363,6 +388,41 @@ pub fn slots_to_ms(start_slot: u64, end_slot: u64) -> Option<u64> {
     end_slot.checked_sub(start_slot)?.checked_mul(TARGET_MS_PER_SLOT)
 }
 
+/// `lhs * rhs`, or `None` past u128. Most operands fit u64, where the product
+/// is exact without a software u128 multiply and its overflow check.
+#[inline(always)]
+pub(crate) fn checked_product(lhs: u128, rhs: u128) -> Option<u128> {
+    let within = |limit: u128| lhs <= limit && rhs <= limit;
+    if within(u128::from(u32::MAX)) {
+        // Two 32-bit factors: the u64 product cannot wrap.
+        Some(u128::from((lhs as u64).wrapping_mul(rhs as u64)))
+    } else if within(u128::from(u64::MAX)) {
+        Some(widening_mul_u64(lhs as u64, rhs as u64))
+    } else {
+        lhs.checked_mul(rhs)
+    }
+}
+
+/// `floor(lhs * rhs / divisor)`, or `None` when the product passes u128, even
+/// if the quotient would fit.
+pub(crate) fn checked_mul_div(lhs: u128, rhs: u128, divisor: u128) -> Option<u128> {
+    checked_product(lhs, rhs).map(|product| div_rem_native(product, divisor).0)
+}
+
+/// The integers just below and just above `value / divisor` (equal when it is
+/// exact). SBF divides only unsigned words natively; a signed division calls a
+/// software routine.
+pub(crate) fn div_floor_ceil_i64(value: i64, divisor: u64) -> (i128, i128) {
+    let magnitude = value.unsigned_abs();
+    let near = i128::from(magnitude / divisor);
+    let far = near + i128::from(magnitude % divisor != 0);
+    if value < 0 {
+        (-far, -near)
+    } else {
+        (near, far)
+    }
+}
+
 pub fn taylor_exp(x: i64, scale: u64, precision: u64) -> u64 {
     // For negative x, we calculate exp(-x) and take reciprocal
     let is_negative = x < 0;
@@ -378,13 +438,12 @@ pub fn taylor_exp(x: i64, scale: u64, precision: u64) -> u64 {
     // Initialize sum with 1 (scaled by `scale`)
     let mut sum = scale as u128;
 
-    // Compute Taylor series terms
-    for i in 1..=precision {
+    // Compute Taylor series terms; the i-th divides by `i * scale`
+    let mut divisor = 0_u128;
+    for _ in 0..precision {
+        divisor += scale as u128;
         // Compute the next term (scaled) with overflow protection
-        term = term
-            .checked_mul(reduced_x as u128)
-            .map(|t| div_rem_native(t, i as u128 * scale as u128).0)
-            .unwrap_or(0);
+        term = checked_mul_div(term, reduced_x as u128, divisor).unwrap_or(0);
         // Add the term to the sum with overflow protection
         sum = sum.saturating_add(term);
     }
@@ -393,10 +452,7 @@ pub fn taylor_exp(x: i64, scale: u64, precision: u64) -> u64 {
     let mut result = scale as u128;
     // Raise the result to the power of n with overflow protection
     for _i in 0..n {
-        result = result
-            .checked_mul(sum)
-            .map(|r| div_rem_native(r, scale as u128).0)
-            .unwrap_or(u128::MAX);
+        result = checked_mul_div(result, sum, scale as u128).unwrap_or(u128::MAX);
     }
 
     // If x was negative, take reciprocal
@@ -439,7 +495,7 @@ pub fn ceil_div(a: u128, b: u128) -> Option<u128> {
     if b == 0 {
         return None;
     }
-    a.checked_add(b - 1)?.checked_div(b)
+    Some(div_rem_native(a.checked_add(b - 1)?, b).0)
 }
 
 #[cfg(test)]

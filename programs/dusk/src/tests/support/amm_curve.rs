@@ -2,6 +2,41 @@ use crate::{constants::MIN_LIQUIDITY, math::SqrtU128, state::MarketSide};
 
 use crate::math::arithmetic::normalize_to_nad;
 
+pub(crate) fn prepare_concentrated_cache_at_point(
+    base_reserve: u128,
+    quote_reserve: u128,
+    center_price_e18: u128,
+    parameters: ConcentratedCurveParameters,
+) -> Result<ConcentratedCurveCache> {
+    prepare_concentrated_cache_and_geometry_at_point(
+        &mut None,
+        base_reserve,
+        quote_reserve,
+        center_price_e18,
+        parameters,
+    )
+    .map(|(cache, _)| cache)
+}
+
+pub(crate) fn prepare_concentrated_cache_and_geometry_at_point(
+    solver: &mut Option<ConcentratedCurveSolver>,
+    base_reserve: u128,
+    quote_reserve: u128,
+    center_price_e18: u128,
+    parameters: ConcentratedCurveParameters,
+) -> Result<(ConcentratedCurveCache, ConcentratedCurveGeometry)> {
+    let policy = parameters.policy(u64::MAX)?;
+    fit_concentrated_curve(solver, base_reserve, quote_reserve, center_price_e18, policy)
+}
+
+pub(crate) fn prepare_concentrated_cache_and_geometry_at_depth(
+    center_price_e18: u128,
+    depth_nad: u128,
+    parameters: ConcentratedCurveParameters,
+) -> Result<(ConcentratedCurveCache, ConcentratedCurveGeometry)> {
+    fit_concentrated_curve_at_depth(center_price_e18, depth_nad, parameters.policy(u64::MAX)?)
+}
+
 /// Builds the initial concentrated geometry when the sticky center equals the
 /// current ordinary-reserve spot. This is the positive closed-form solution
 /// for total liquidity; no invariant root or finite-difference cell is used.

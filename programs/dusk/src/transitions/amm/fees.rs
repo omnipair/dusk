@@ -5,7 +5,7 @@ use crate::{
         BPS_DENOMINATOR, MAX_PARAMETER_FEE_BPS, NAD, NATURAL_LOG_OF_TWO_NAD, TARGET_MS_PER_SLOT, TAYLOR_TERMS,
     },
     errors::ErrorCode,
-    math::{div_rem_native, mul_div_ceil_u128, taylor_exp, widening_mul_u64},
+    math::{checked_mul_div, div_rem_native, mul_div_ceil_u128, taylor_exp, widening_mul_u64},
 };
 
 const Q64: u128 = 1_u128 << 64;
@@ -438,19 +438,21 @@ pub(crate) fn decay_volatility_nad(
     let elapsed_slots = current_slot
         .checked_sub(last_update_slot)
         .ok_or(ErrorCode::MarketMathOverflow)?;
+    if elapsed_slots == 0 {
+        return Ok(accumulator_nad);
+    }
     let elapsed_ms = elapsed_slots
         .checked_mul(TARGET_MS_PER_SLOT)
         .ok_or(ErrorCode::MarketMathOverflow)?;
-    let exponent = (elapsed_ms as u128)
-        .saturating_mul(NATURAL_LOG_OF_TWO_NAD as u128)
-        .checked_div(half_life_ms as u128)
-        .unwrap_or(u128::MAX)
-        .min(i64::MAX as u128) as i64;
+    let exponent = div_rem_native(
+        widening_mul_u64(elapsed_ms, NATURAL_LOG_OF_TWO_NAD),
+        half_life_ms as u128,
+    )
+    .0
+    .min(i64::MAX as u128) as i64;
     let alpha_nad = taylor_exp(-exponent, NAD, TAYLOR_TERMS) as u128;
-    let decayed = (accumulator_nad as u128)
-        .checked_mul(alpha_nad)
-        .and_then(|value| value.checked_div(NAD as u128))
-        .ok_or(ErrorCode::MarketMathOverflow)?;
+    let decayed =
+        checked_mul_div(accumulator_nad as u128, alpha_nad, NAD as u128).ok_or(ErrorCode::MarketMathOverflow)?;
     u64::try_from(decayed).map_err(|_| ErrorCode::MarketMathOverflow.into())
 }
 

@@ -98,7 +98,7 @@ impl Market {
 
     pub(crate) fn bind_current_oracle(&mut self, accounts: &[AccountInfo]) -> Result<()> {
         if self.oracle.policy.lambda_bps == 0 {
-            self.oracle.runtime = RuntimePricing::default();
+            self.oracle.runtime = RuntimePricing::native();
             return Ok(());
         }
         self.bind_oracle(accounts, &Clock::get()?)
@@ -110,7 +110,7 @@ impl Market {
     pub fn bind_oracle(&mut self, accounts: &[AccountInfo], clock: &Clock) -> Result<()> {
         let policy = self.oracle.policy;
         if policy.lambda_bps == 0 {
-            self.oracle.runtime = RuntimePricing::default();
+            self.oracle.runtime = RuntimePricing::native();
             return Ok(());
         }
         policy.validate()?;
@@ -131,11 +131,7 @@ impl Market {
         let runtime = RuntimePricing::bind(policy, observation);
         let mut amm = *self.amm;
         if revision != self.curve_revision && self.amm.initialized && !self.curve_wiped() {
-            let curve = runtime.curve(
-                self.config.amm.concentrated_curve_parameters()?,
-                self.current_curve_center_price_e18()?,
-                policy,
-            )?;
+            let curve = runtime.curve(self.curve_parameters()?, self.current_curve_center_price_e18()?, policy)?;
             let point = self.ordinary_curve_point_nad()?;
             let before = if previous.price_e18 > 0 {
                 curve.historical_mark_nad(point, previous.price_e18)?
@@ -169,7 +165,7 @@ impl Market {
         self.oracle
             .runtime
             .curve(
-                self.config.amm.concentrated_curve_parameters()?,
+                self.curve_parameters()?,
                 self.current_curve_center_price_e18()?,
                 self.oracle.policy,
             )

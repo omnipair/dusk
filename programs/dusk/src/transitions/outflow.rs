@@ -47,10 +47,13 @@ fn decay_nad(last: u64, slot: u64, half_life_ms: u64) -> u64 {
     if halvings >= 64 {
         return 0;
     }
-    let y = (dt % half_life_ms) * NATURAL_LOG_OF_TWO_NAD / half_life_ms;
+    // The assertion above bounds this product; below, `y` and `series` never
+    // exceed NAD, so theirs stays under 2^60. An overflow check would cost a
+    // software multiply per term.
+    let y = (dt % half_life_ms).wrapping_mul(NATURAL_LOG_OF_TWO_NAD) / half_life_ms;
     let mut series = NAD;
     for term in (1..=8u64).rev() {
-        series = NAD - y * series / (term * NAD);
+        series = NAD - y.wrapping_mul(series) / term.wrapping_mul(NAD);
     }
     series >> halvings
 }

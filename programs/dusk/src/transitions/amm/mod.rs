@@ -69,6 +69,48 @@ impl Market {
 }
 
 impl Market {
+    /// The configured curve parameters, checked, with what the check derives.
+    /// Stored settings are checked on every read; one invocation checks each
+    /// setting once.
+    pub(crate) fn curve_policy(&self) -> Result<ConcentratedCurvePolicy> {
+        self.oracle
+            .runtime
+            .curve_policy(self.config.amm.stored_curve_parameters()?)
+    }
+
+    pub(crate) fn curve_parameters(&self) -> Result<ConcentratedCurveParameters> {
+        Ok(self.curve_policy()?.parameters)
+    }
+
+    /// The configured curve through `point` at `center_price_e18`. Its
+    /// geometry is remembered: the curve just fitted is the next one read.
+    #[inline(never)]
+    pub(crate) fn fit_curve_with(
+        &self,
+        solver: &mut Option<ConcentratedCurveSolver>,
+        point: ConcentratedCurvePoint,
+        center_price_e18: u128,
+    ) -> Result<(ConcentratedCurveCache, ConcentratedCurveGeometry)> {
+        let (cache, geometry) = fit_concentrated_curve(
+            solver,
+            point.base_reserve,
+            point.quote_reserve,
+            center_price_e18,
+            self.curve_policy()?,
+        )?;
+        self.oracle.runtime.remember_geometry(cache, geometry);
+        Ok((cache, geometry))
+    }
+
+    pub(crate) fn fit_curve(
+        &self,
+        point: ConcentratedCurvePoint,
+        center_price_e18: u128,
+    ) -> Result<ConcentratedCurveCache> {
+        self.fit_curve_with(&mut None, point, center_price_e18)
+            .map(|(cache, _)| cache)
+    }
+
     /// Locks retained toxicity surcharge outside executable/srLP inventory.
     /// The physical reserve vault already received these atoms from the
     /// trader; this ledger is the exclusive ownership claim until a funded
@@ -158,7 +200,7 @@ impl Market {
         if !self.amm.initialized {
             return Ok(());
         }
-        self.defer_amm_retention_target_for(self.config.amm.concentrated_curve_parameters()?)
+        self.defer_amm_retention_target_for(self.curve_parameters()?)
     }
 
     /// `defer_amm_retention_target` on an initialized AMM whose validated
@@ -191,14 +233,7 @@ impl Market {
         require!(self.base_side.shares.srlp_supply > 0, ErrorCode::SupplyUnderflow);
 
         let center_price_e18 = self.current_curve_center_price_e18()?;
-        let parameters = self.config.amm.concentrated_curve_parameters()?;
-        let ordinary = self.ordinary_curve_point_nad()?;
-        let concentrated_curve_cache = prepare_concentrated_cache_at_point(
-            ordinary.base_reserve,
-            ordinary.quote_reserve,
-            center_price_e18,
-            parameters,
-        )?;
+        let concentrated_curve_cache = self.fit_curve(self.ordinary_curve_point_nad()?, center_price_e18)?;
         let curve_depth_nad = concentrated_curve_cache
             .tail_liquidity
             .checked_add(concentrated_curve_cache.concentrated_liquidity)
@@ -241,13 +276,7 @@ impl Market {
         if loss {
             self.bound_unpriced_funding_inventory()?;
         }
-        let ordinary = self.ordinary_curve_point_nad()?;
-        let cache = prepare_concentrated_cache_at_point(
-            ordinary.base_reserve,
-            ordinary.quote_reserve,
-            self.current_curve_center_price_e18()?,
-            self.config.amm.concentrated_curve_parameters()?,
-        )?;
+        let cache = self.fit_curve(self.ordinary_curve_point_nad()?, self.current_curve_center_price_e18()?)?;
         let curve_depth_nad = cache
             .tail_liquidity
             .checked_add(cache.concentrated_liquidity)
@@ -295,7 +324,7 @@ impl Market {
         }
         if let Some(cache) = prepared_cache {
             require!(
-                cache.parameters() == self.config.amm.concentrated_curve_parameters()?,
+                cache.parameters() == self.curve_parameters()?,
                 ErrorCode::BrokenInvariant
             );
             require_eq!(
@@ -621,16 +650,11 @@ impl Market {
             };
             let point = self.ordinary_inventory_point_nad()?.shifted(base, quote)?;
             let center_price_e18 = self.current_curve_center_price_e18()?;
-            let parameters = self.config.amm.concentrated_curve_parameters()?;
+            let parameters = self.curve_parameters()?;
             let mut built = None;
             let mut kept = self.oracle.runtime.solver_slot(false);
-            let (cache, geometry) = prepare_concentrated_cache_and_geometry_at_point(
-                kept.as_deref_mut().unwrap_or(&mut built),
-                point.base_reserve,
-                point.quote_reserve,
-                center_price_e18,
-                parameters,
-            )?;
+            let (cache, geometry) =
+                self.fit_curve_with(kept.as_deref_mut().unwrap_or(&mut built), point, center_price_e18)?;
             let curve_depth_per_share_nad = self.curve_depth_per_share_nad(
                 cache
                     .tail_liquidity
@@ -659,12 +683,9 @@ impl Market {
             };
         // The depth a step returns is LP inventory the pool already held, so
         // the protected floor moves with it (neutral): it funds no recenter.
-        // The fitted geometry is remembered, so later curve reads in the same
-        // instruction do not rebuild it.
         self.amm.hlp_funding_base_pricing_offset_nad = base;
         self.amm.hlp_funding_quote_pricing_offset_nad = quote;
         self.amm.concentrated_curve_cache = cache;
-        self.oracle.runtime.remember_geometry(cache, geometry);
         self.amm.checkpoint_neutral_liquidity(curve_depth_per_share_nad);
         // On an oracle market the step is a neutral checkpoint for the
         // recognized-depth ceiling: it restores executable depth, not
@@ -740,7 +761,7 @@ impl Market {
         if !self.amm.initialized {
             return Ok(false);
         }
-        let parameters = self.config.amm.concentrated_curve_parameters()?;
+        let parameters = self.curve_parameters()?;
         self.advance_one_concentrated_controller_target(current_slot, parameters)
     }
 
@@ -871,12 +892,7 @@ impl Market {
                 // Quotes evaluate the frozen-adjusted point; admit and cache
                 // the deployed inventory at that same point.
                 let point = self.frozen_adjusted_ordinary(&self.hlp_curve_basis_from_reserves_nad(reserves)?)?;
-                prepare_concentrated_cache_at_point(
-                    point.base_reserve,
-                    point.quote_reserve,
-                    candidate_center,
-                    parameters,
-                )
+                self.fit_curve(point, candidate_center)
             })()
             .ok()
         } else {
@@ -885,12 +901,7 @@ impl Market {
         let deploying_protected = bucket_cache.is_some();
         let mut candidate_cache = match bucket_cache {
             Some(cache) => cache,
-            None => prepare_concentrated_cache_at_point(
-                ordinary.base_reserve,
-                ordinary.quote_reserve,
-                candidate_center,
-                parameters,
-            )?,
+            None => self.fit_curve(ordinary, candidate_center)?,
         };
         let candidate_curve_depth = candidate_cache
             .tail_liquidity
@@ -907,12 +918,7 @@ impl Market {
             // The bucket pays for impairment only. A move that keeps depth
             // per share at the ordinary inventory commits there unfunded and
             // leaves the bucket locked for a move that needs it.
-            let ordinary_cache = prepare_concentrated_cache_at_point(
-                ordinary.base_reserve,
-                ordinary.quote_reserve,
-                candidate_center,
-                parameters,
-            )?;
+            let ordinary_cache = self.fit_curve(ordinary, candidate_center)?;
             let ordinary_curve_depth_per_share = self.curve_depth_per_share_nad(
                 ordinary_cache
                     .tail_liquidity
@@ -943,8 +949,8 @@ impl Market {
             // Validate the fallible commit domain before making the physical
             // bucket executable. On-chain rollback is still the outer atomic
             // boundary; these checks also keep native callers disciplined.
+            // Fitting the candidate already validated its geometry.
             self.config.amm.validate()?;
-            candidate_cache.geometry()?;
             require!(current_slot > self.amm.last_adjustment_slot, ErrorCode::InvalidArgument);
             if protected_funds_move {
                 let new_base_live = self
@@ -1043,7 +1049,6 @@ impl Market {
     /// Depth is a shape-dependent coordinate: rebase its protection floor at
     /// the same ratio, rounding toward less spendable profit.
     pub(crate) fn apply_concentrated_curve_parameter_update(&mut self, current_slot: u64) -> Result<()> {
-        let parameters = self.config.amm.concentrated_curve_parameters()?;
         let prior_cache = self.amm.concentrated_curve_cache;
         let prior_depth_nad = prior_cache
             .tail_liquidity
@@ -1054,13 +1059,7 @@ impl Market {
         } else {
             self.recognized_oracle_depth(prior_depth_nad)?
         };
-        let ordinary = self.ordinary_curve_point_nad()?;
-        let cache = prepare_concentrated_cache_at_point(
-            ordinary.base_reserve,
-            ordinary.quote_reserve,
-            self.amm.center_price_e18,
-            parameters,
-        )?;
+        let cache = self.fit_curve(self.ordinary_curve_point_nad()?, self.amm.center_price_e18)?;
         self.amm.concentrated_curve_cache = cache;
         let spot = self
             .current_concentrated_spot_prices_e18()?
@@ -1725,13 +1724,8 @@ impl Market {
             let geometry = if self.amm.initialized {
                 self.oracle.runtime.geometry(self.amm.concentrated_curve_cache)?
             } else {
-                prepare_concentrated_cache_at_point(
-                    ordinary.base_reserve,
-                    ordinary.quote_reserve,
-                    self.current_curve_center_price_e18()?,
-                    self.config.amm.concentrated_curve_parameters()?,
-                )?
-                .geometry()?
+                self.fit_curve_with(&mut None, ordinary, self.current_curve_center_price_e18()?)?
+                    .1
             };
             Some((geometry, self.execution_spot_at(&geometry, ordinary)?))
         } else {
@@ -1991,16 +1985,11 @@ impl Market {
     }
 
     pub(crate) fn current_concentrated_curve_geometry(&self) -> Result<Option<ConcentratedCurveGeometry>> {
-        let parameters = self.config.amm.concentrated_curve_parameters()?;
+        let parameters = self.curve_parameters()?;
         if !self.amm.initialized {
             let ordinary = self.ordinary_curve_point_nad()?;
-            let cache = prepare_concentrated_cache_at_point(
-                ordinary.base_reserve,
-                ordinary.quote_reserve,
-                self.current_curve_center_price_e18()?,
-                parameters,
-            )?;
-            return Ok(Some(cache.geometry()?));
+            let (_, geometry) = self.fit_curve_with(&mut None, ordinary, self.current_curve_center_price_e18()?)?;
+            return Ok(Some(geometry));
         }
         require!(
             self.amm.concentrated_curve_cache.parameters() == parameters,
@@ -2015,7 +2004,7 @@ impl Market {
         if let Some(curve) = self.bounded_curve()? {
             return curve.spot_price_e18(self.ordinary_curve_point_nad()?).map(Some);
         }
-        let parameters = self.config.amm.concentrated_curve_parameters()?;
+        let parameters = self.curve_parameters()?;
         if self.amm.initialized && parameters.is_cpmm() {
             let cache = &self.amm.concentrated_curve_cache;
             require!(
@@ -2039,7 +2028,7 @@ impl Market {
         if let Some(curve) = self.bounded_curve()? {
             return SpotPrices::from_base_mark(curve.spot_price_e18(self.ordinary_curve_point_nad()?)?).map(Some);
         }
-        let parameters = self.config.amm.concentrated_curve_parameters()?;
+        let parameters = self.curve_parameters()?;
         if self.amm.initialized && parameters.is_cpmm() {
             let cache = &self.amm.concentrated_curve_cache;
             require!(
@@ -2057,6 +2046,7 @@ impl Market {
         geometry.spot_prices_e18_prevalidated(ordinary).map(Some)
     }
 
+    #[cfg(any(test, feature = "benchmark"))]
     pub(crate) fn quote_concentrated_integrated_with_fee_from_state(
         &self,
         asset_in: MarketAsset,
@@ -2187,13 +2177,7 @@ impl Market {
         } else {
             match self.bounded_curve()? {
                 Some(curve) => curve.native_geometry_at(point)?,
-                None => prepare_concentrated_cache_and_geometry_at_point(
-                    solver,
-                    point.base_reserve,
-                    point.quote_reserve,
-                    self.current_curve_center_price_e18()?,
-                    self.config.amm.concentrated_curve_parameters()?,
-                )?,
+                None => self.fit_curve_with(solver, point, self.current_curve_center_price_e18()?)?,
             }
         };
         let center = cache.center_point_with_geometry(self.current_curve_center_price_e18()?, geometry)?;
@@ -2506,19 +2490,13 @@ impl Market {
         let (reserve_end_prices, post_fee_curve_cache) = if compounded_fee_debit == 0 || finalizes_ownership {
             (end_prices, None)
         } else {
-            let compounded_cache = prepare_concentrated_cache_at_point(
-                integrated.executable.end.ordinary_base,
-                integrated.executable.end.ordinary_quote,
-                self.current_curve_center_price_e18()?,
-                self.config.amm.concentrated_curve_parameters()?,
-            )?;
-            let reserve_end_prices = self.execution_spot_prices_at(
-                &compounded_cache.geometry()?,
-                ConcentratedCurvePoint {
-                    base_reserve: integrated.executable.end.ordinary_base,
-                    quote_reserve: integrated.executable.end.ordinary_quote,
-                },
-            )?;
+            let point = ConcentratedCurvePoint {
+                base_reserve: integrated.executable.end.ordinary_base,
+                quote_reserve: integrated.executable.end.ordinary_quote,
+            };
+            let (compounded_cache, compounded_geometry) =
+                self.fit_curve_with(solver, point, self.current_curve_center_price_e18()?)?;
+            let reserve_end_prices = self.execution_spot_prices_at(&compounded_geometry, point)?;
             (reserve_end_prices, Some(compounded_cache))
         };
         let post_success_volatility_nad = volatility_after_success_nad(
@@ -2648,17 +2626,10 @@ impl Market {
                 _ => super::liquidity::prepare_concentrated_hlp_transition(self, &state, quote, asset_in)?
                     .final_ordinary_point_nad(self)?,
             };
-            let (cache, geometry) = prepare_concentrated_cache_and_geometry_at_point(
-                solver,
-                point.base_reserve,
-                point.quote_reserve,
-                self.current_curve_center_price_e18()?,
-                self.config.amm.concentrated_curve_parameters()?,
-            )?;
+            let (cache, geometry) = self.fit_curve_with(solver, point, self.current_curve_center_price_e18()?)?;
             let reserve_end_prices = self.execution_spot_prices_at(&geometry, point)?;
             quote.reserve_end_price_e18 = reserve_end_prices.base_e18;
             quote.reserve_end_quote_price_e18 = reserve_end_prices.quote_e18;
-            self.oracle.runtime.remember_geometry(cache, geometry);
             // A remainder, or funding this trade pays, can fund a depth
             // refill step, which refits the curve at this center and policy.
             // Swapped in place: this frame never holds a second solver, and
@@ -2865,9 +2836,7 @@ struct CompoundedSwapFeeAllocation {
 fn fee_bps_floor(amount: u64, bps: u16) -> Result<u64> {
     require_gte!(BPS_DENOMINATOR, bps, ErrorCode::InvalidMarketConfig);
     u64::try_from(
-        (amount as u128)
-            .checked_mul(bps as u128)
-            .and_then(|value| value.checked_div(BPS_DENOMINATOR as u128))
+        checked_mul_div(u128::from(amount), u128::from(bps), u128::from(BPS_DENOMINATOR))
             .ok_or(ErrorCode::FeeMathOverflow)?,
     )
     .map_err(|_| ErrorCode::FeeMathOverflow.into())
@@ -3189,17 +3158,22 @@ impl AmmConfig {
     /// Typed view of the one production curve configuration. CPMM is the
     /// concentrated curve at one-times peak amplification with zero widths.
     pub fn concentrated_curve_parameters(&self) -> Result<ConcentratedCurveParameters> {
+        let parameters = self.stored_curve_parameters()?;
+        parameters.validate(MAX_AMM_AMPLIFICATION_NAD)?;
+        Ok(parameters)
+    }
+
+    /// The curve parameters as stored, not yet checked against the limits.
+    fn stored_curve_parameters(&self) -> Result<ConcentratedCurveParameters> {
         require!(
             self.reserved.iter().all(|byte| *byte == 0),
             ErrorCode::InvalidMarketConfig
         );
-        let parameters = ConcentratedCurveParameters {
+        Ok(ConcentratedCurveParameters {
             peak_amplification_nad: self.peak_amplification_nad,
             core_half_width_bps: self.core_half_width_bps,
             fade_width_bps: self.fade_width_bps,
-        };
-        parameters.validate(MAX_AMM_AMPLIFICATION_NAD)?;
-        Ok(parameters)
+        })
     }
 
     pub fn set_concentrated_curve_parameters(&mut self, parameters: ConcentratedCurveParameters) -> Result<()> {
@@ -3459,8 +3433,8 @@ impl AmmState {
         }
         let denominator = BPS_DENOMINATOR as u128;
         let cap_bps = PROTECTED_LIQUIDITY_CAP_BPS as u128;
-        let hard_cap_nad = (self.curve_depth_per_share_nad / denominator) * cap_bps
-            + ((self.curve_depth_per_share_nad % denominator) * cap_bps).div_ceil(denominator);
+        let (whole, rest) = div_rem_native(self.curve_depth_per_share_nad, denominator);
+        let hard_cap_nad = whole * cap_bps + (rest * cap_bps).div_ceil(denominator);
         if self.retention_required_nad > hard_cap_nad {
             self.retention_required_nad = hard_cap_nad;
             self.retention_target_saturated = true;
@@ -3469,6 +3443,7 @@ impl AmmState {
         self.retention_hard_cap_nad = hard_cap_nad;
     }
 
+    /// `new_cache` comes from a curve fit, which validated its geometry.
     pub(crate) fn commit_concentrated_recenter(
         &mut self,
         config: &AmmConfig,
@@ -3480,7 +3455,6 @@ impl AmmState {
     ) -> Result<()> {
         config.validate()?;
         require!(new_center_price_e18 > 0, ErrorCode::InvalidSettlementPrice);
-        new_cache.geometry()?;
         require!(
             self.recenter_is_funded(covered_actual_impairment_nad),
             ErrorCode::BrokenInvariant

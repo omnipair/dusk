@@ -22,7 +22,10 @@ mod wide {
 }
 use wide::U256;
 
-use crate::math::{arithmetic::widening_mul_u64, div_rem_native};
+use crate::math::{
+    arithmetic::{checked_product, div_floor_ceil_i64, widening_mul_u64},
+    div_rem_native,
+};
 
 fn sqrt_q56(value: i128, up: bool) -> Result<i128> {
     require!(value >= 0, ErrorCode::InvalidArgument);
@@ -73,7 +76,7 @@ fn narrow(magnitude: u128, negative: bool) -> Result<i128> {
 #[inline(always)]
 fn unsigned_ratio(a: u128, b: u128, d: u128, up: bool) -> Result<u128> {
     require!(d > 0, ErrorCode::DenominatorOverflow);
-    let Some(product) = a.checked_mul(b) else {
+    let Some(product) = checked_product(a, b) else {
         return unsigned_ratio_wide(a, b, d, up);
     };
     let (quotient, remainder) = if d == ONE as u128 {
@@ -235,11 +238,10 @@ impl Interval {
     pub fn divide_integer(self, n: i128) -> Result<Self> {
         require!(n > 0, ErrorCode::DenominatorOverflow);
         if self.lo >= i64::MIN as i128 && self.hi <= i64::MAX as i128 && n <= i64::MAX as i128 {
-            let n = n as i64;
-            let (lo, hi) = (self.lo as i64, self.hi as i64);
+            let n = n as u64;
             return Ok(Self {
-                lo: lo.div_euclid(n) as i128,
-                hi: (hi.div_euclid(n) + i64::from(hi.rem_euclid(n) != 0)) as i128,
+                lo: div_floor_ceil_i64(self.lo as i64, n).0,
+                hi: div_floor_ceil_i64(self.hi as i64, n).1,
             });
         }
         Ok(Self {

@@ -291,7 +291,7 @@ impl Market {
             None => self
                 .current_concentrated_curve_geometry()?
                 .ok_or(ErrorCode::BrokenInvariant)?
-                .point_at_price_e18(
+                .point_at_price_e18_prevalidated(
                     risk.base_price_ema_e18,
                     self.amm.concentrated_curve_cache.tail_liquidity,
                 )?,

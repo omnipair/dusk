@@ -509,6 +509,8 @@ fn fee_rounding_and_invalid_inputs_fail_checked() {
     assert_eq!(hard_total_fee_budget_floor(6), 3);
     assert_eq!(6 - hard_total_fee_budget_floor(6), 3);
     assert!(symmetric_ratio_distance_nad(0, 100).is_err());
+    // No time, no decay.
+    assert_eq!(decay_volatility_nad(NAD - 7, 5, 5, 1_000).unwrap(), NAD - 7);
     assert!(decay_volatility_nad(NAD, 2, 1, 1_000).is_err());
     assert!(decay_volatility_nad(NAD, 0, u64::MAX, 1_000).is_err());
 

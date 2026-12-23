@@ -520,7 +520,7 @@ impl SwapRequest {
         );
         let (interest_eligibility, fee_left_out_srlp) = market.swap_fee_eligibility(self.current_slot)?;
         // One trade reads the same few curves many times over.
-        if !market.config.amm.concentrated_curve_parameters()?.is_cpmm() {
+        if !market.curve_parameters()?.is_cpmm() {
             market.oracle.runtime.memoize_native_geometry();
         }
         if market.base_side.reserves.live_reserve > 0 && market.quote_side.reserves.live_reserve > 0 {
@@ -541,7 +541,7 @@ impl SwapRequest {
         // Apply at most one center target derived from an earlier observation
         // before freezing this swap's fee/curve state. The observation made by
         // this swap can only schedule a target for a later operation.
-        market.config.amm.concentrated_curve_parameters()?;
+        market.curve_parameters()?;
         market.advance_one_amm_controller_target(self.current_slot)?;
         let pre_state = market.dynamic_fee_pre_state(self.current_slot)?;
         let start_price_e18 = market

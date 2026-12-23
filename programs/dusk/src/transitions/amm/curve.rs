@@ -283,6 +283,7 @@ impl ConcentratedCurveCache {
         }
     }
 
+    /// `geometry` is this cache's own, so it is already validated.
     pub(crate) fn center_point_with_geometry(
         self,
         center_price_e18: u128,
@@ -294,7 +295,7 @@ impl ConcentratedCurveCache {
             self.concentrated_liquidity,
             ErrorCode::BrokenInvariant
         );
-        let center_point = geometry.point_at_price_e18(center_price_e18, self.tail_liquidity)?;
+        let center_point = geometry.point_at_price_e18_prevalidated(center_price_e18, self.tail_liquidity)?;
         require!(
             center_point.base_reserve > 0 && center_point.quote_reserve > 0,
             ErrorCode::BrokenInvariant
@@ -328,18 +329,47 @@ fn complete_concentrated_cache(
     Ok((cache, geometry))
 }
 
+/// Curve parameters that passed their checks, with the numbers those checks
+/// derive. Every reconstruction reads them and they follow from the parameters
+/// alone, so one invocation derives them once (`RuntimePricing::curve_policy`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ConcentratedCurvePolicy {
+    pub(crate) parameters: ConcentratedCurveParameters,
+    core_sqrt_width_nad: u128,
+    outer_sqrt_width_nad: u128,
+    concentrated_share_nad: u128,
+}
+
+impl ConcentratedCurvePolicy {
+    pub(crate) const CPMM: Self = Self {
+        parameters: ConcentratedCurveParameters {
+            peak_amplification_nad: NAD,
+            core_half_width_bps: 0,
+            fade_width_bps: 0,
+        },
+        core_sqrt_width_nad: NAD as u128,
+        outer_sqrt_width_nad: NAD as u128,
+        concentrated_share_nad: 0,
+    };
+}
+
 impl ConcentratedCurveParameters {
     pub(crate) const fn is_cpmm(self) -> bool {
         self.peak_amplification_nad == NAD
     }
 
     pub(crate) fn validate(self, max_amplification_nad: u64) -> Result<()> {
+        self.policy(max_amplification_nad).map(|_| ())
+    }
+
+    /// Checks the parameters and keeps what the checks derive.
+    pub(crate) fn policy(self, max_amplification_nad: u64) -> Result<ConcentratedCurvePolicy> {
         if self.is_cpmm() {
             require!(
                 self.core_half_width_bps == 0 && self.fade_width_bps == 0,
                 ErrorCode::InvalidMarketConfig
             );
-            return Ok(());
+            return Ok(ConcentratedCurvePolicy::CPMM);
         }
         require!(
             self.peak_amplification_nad > NAD
@@ -351,7 +381,9 @@ impl ConcentratedCurveParameters {
             u32::from(self.core_half_width_bps) + u32::from(self.fade_width_bps) <= u16::MAX as u32,
             ErrorCode::InvalidMarketConfig
         );
-        let (tail_share, concentrated_share) = self.liquidity_shares_nad()?;
+        let (core_sqrt_width_nad, outer_sqrt_width_nad) = self.sqrt_widths_nad()?;
+        let (tail_share, concentrated_share) =
+            self.liquidity_shares_at_widths_nad(core_sqrt_width_nad, outer_sqrt_width_nad)?;
         // Every transition rebuilds the curve from rounded reserves. The
         // round-trip excess that rebuild can leave grows as the tail thins.
         require!(
@@ -362,7 +394,12 @@ impl ConcentratedCurveParameters {
         if self.fade_width_bps > 0 {
             require!(concentrated_share >= 2, ErrorCode::InvalidMarketConfig);
         }
-        Ok(())
+        Ok(ConcentratedCurvePolicy {
+            parameters: self,
+            core_sqrt_width_nad,
+            outer_sqrt_width_nad,
+            concentrated_share_nad: concentrated_share,
+        })
     }
 
     fn width_ratio_nad(width_bps: u32) -> Result<u128> {
@@ -389,6 +426,10 @@ impl ConcentratedCurveParameters {
             return Ok((NAD as u128, 0));
         }
         let (core_sqrt_width, outer_sqrt_width) = self.sqrt_widths_nad()?;
+        self.liquidity_shares_at_widths_nad(core_sqrt_width, outer_sqrt_width)
+    }
+
+    fn liquidity_shares_at_widths_nad(self, core_sqrt_width: u128, outer_sqrt_width: u128) -> Result<(u128, u128)> {
         let core_inverse = mul_div_u128(NAD as u128, NAD as u128, core_sqrt_width)?;
         let average_inverse = if self.fade_width_bps == 0 {
             core_inverse
@@ -428,19 +469,17 @@ fn compare_price_to_reserves(price_e18: u128, base: u128, quote: u128) -> core::
 // Build the same tail/band geometry from independent oracle inputs. Unlike
 // reconstruction at a reserve point, this never reads the live inventory.
 // The validated geometry is returned rather than rebuilt by the caller.
-pub(crate) fn prepare_concentrated_cache_and_geometry_at_depth(
+pub(crate) fn fit_concentrated_curve_at_depth(
     center_price_e18: u128,
     depth_nad: u128,
-    parameters: ConcentratedCurveParameters,
+    policy: ConcentratedCurvePolicy,
 ) -> Result<(ConcentratedCurveCache, ConcentratedCurveGeometry)> {
-    parameters.validate(u64::MAX)?;
     require!(center_price_e18 > 0 && depth_nad > 0, ErrorCode::InvalidSettlementPrice);
     let sqrt_center = Price::sqrt(center_price_e18);
-    let (core_width, outer_width) = parameters.sqrt_widths_nad()?;
-    let (_, concentrated_share) = parameters.liquidity_shares_nad()?;
-    let concentrated = mul_div_u128(depth_nad, concentrated_share, u128::from(NAD))?;
+    let (core_width, outer_width) = (policy.core_sqrt_width_nad, policy.outer_sqrt_width_nad);
+    let concentrated = mul_div_u128(depth_nad, policy.concentrated_share_nad, u128::from(NAD))?;
     complete_concentrated_cache(
-        parameters,
+        policy.parameters,
         depth_nad - concentrated,
         concentrated,
         mul_div_u128(sqrt_center, u128::from(NAD), core_width)?,
@@ -455,43 +494,24 @@ pub(crate) fn prepare_concentrated_cache_and_geometry_at_depth(
 /// ratios select the expected branch first, so the normal path evaluates one
 /// quadratic positive root. Remaining branches are rounding-boundary
 /// fallbacks, not an invariant search.
-pub(crate) fn prepare_concentrated_cache_at_point(
-    base_reserve: u128,
-    quote_reserve: u128,
-    center_price_e18: u128,
-    parameters: ConcentratedCurveParameters,
-) -> Result<ConcentratedCurveCache> {
-    prepare_concentrated_cache_and_geometry_at_point(
-        &mut None,
-        base_reserve,
-        quote_reserve,
-        center_price_e18,
-        parameters,
-    )
-    .map(|(cache, _)| cache)
-}
-
-// Return the already validated geometry to quote callers. Reconstructing it
-// again would repeat all nested-boundary divisions and continuity checks.
-// `solver` keeps the point-independent work: a later call with the same
-// center and policy reuses it, with the results and errors of a call given
-// `None`. The caller's stack holds the solver, since Solana's bump allocator
-// would never reclaim a heap copy.
-pub(crate) fn prepare_concentrated_cache_and_geometry_at_point(
+///
+/// The validated geometry is returned with the cache: building it again would
+/// repeat all nested-boundary divisions and continuity checks. `solver` keeps
+/// the point-independent work: a later call with the same center and policy
+/// reuses it, with the results and errors of a call given `None`. The caller's
+/// stack holds the solver, since Solana's bump allocator would never reclaim a
+/// heap copy.
+pub(crate) fn fit_concentrated_curve(
     solver: &mut Option<ConcentratedCurveSolver>,
     base_reserve: u128,
     quote_reserve: u128,
     center_price_e18: u128,
-    parameters: ConcentratedCurveParameters,
+    policy: ConcentratedCurvePolicy,
 ) -> Result<(ConcentratedCurveCache, ConcentratedCurveGeometry)> {
-    // A kept solver was built for these inputs after this validation passed.
-    // Validation is deterministic, so repeating it cannot fail.
+    let parameters = policy.parameters;
     let reusable = solver
         .as_ref()
-        .is_some_and(|kept| kept.center_price_e18 == center_price_e18 && kept.parameters == parameters);
-    if !reusable {
-        parameters.validate(u64::MAX)?;
-    }
+        .is_some_and(|kept| kept.center_price_e18 == center_price_e18 && kept.policy == policy);
     require!(base_reserve > 0 && quote_reserve > 0, ErrorCode::InsufficientLiquidity);
 
     if parameters.is_cpmm() {
@@ -502,7 +522,7 @@ pub(crate) fn prepare_concentrated_cache_and_geometry_at_point(
 
     let solver = match solver {
         Some(kept) if reusable => &*kept,
-        slot => ConcentratedCurveSolver::build_in(slot, center_price_e18, parameters)?,
+        slot => ConcentratedCurveSolver::build_in(slot, center_price_e18, policy)?,
     };
     let point = ConcentratedCurvePoint {
         base_reserve,
@@ -593,7 +613,7 @@ pub(crate) fn prepare_concentrated_cache_and_geometry_at_point(
         let total_liquidity = if parameters.fade_width_bps == 0 {
             concentrated_total_liquidity_root(
                 point,
-                solver.concentrated_share,
+                policy.concentrated_share_nad,
                 solver.core_lower_sqrt_price_e18,
                 solver.core_upper_sqrt_price_e18,
                 branch,
@@ -604,7 +624,7 @@ pub(crate) fn prepare_concentrated_cache_and_geometry_at_point(
         if total_liquidity == 0 {
             continue;
         }
-        let concentrated_liquidity = mul_div_u128(total_liquidity, solver.concentrated_share, NAD as u128)?;
+        let concentrated_liquidity = mul_div_u128(total_liquidity, policy.concentrated_share_nad, NAD as u128)?;
         let tail_liquidity = total_liquidity
             .checked_sub(concentrated_liquidity)
             .ok_or(ErrorCode::BrokenInvariant)?;
@@ -638,7 +658,7 @@ pub(crate) fn prepare_concentrated_cache_and_geometry_at_point(
             if total_liquidity <= neighbour_total {
                 return Ok((cache, geometry));
             }
-            let neighbour_concentrated = mul_div_u128(neighbour_total, solver.concentrated_share, NAD as u128)?;
+            let neighbour_concentrated = mul_div_u128(neighbour_total, policy.concentrated_share_nad, NAD as u128)?;
             let neighbour_tail = neighbour_total
                 .checked_sub(neighbour_concentrated)
                 .ok_or(ErrorCode::BrokenInvariant)?;
@@ -664,12 +684,11 @@ pub(crate) fn prepare_concentrated_cache_and_geometry_at_point(
 /// constants define each branch's quadratic.
 pub(crate) struct ConcentratedCurveSolver {
     center_price_e18: u128,
-    parameters: ConcentratedCurveParameters,
+    policy: ConcentratedCurvePolicy,
     core_lower_sqrt_price_e18: u128,
     core_upper_sqrt_price_e18: u128,
     outer_lower_sqrt_price_e18: u128,
     outer_upper_sqrt_price_e18: u128,
-    concentrated_share: u128,
     shape: ConcentratedCurveGeometry,
 }
 
@@ -677,19 +696,16 @@ impl ConcentratedCurveSolver {
     // Builds the solver into the caller's slot from this SBF frame. A solver
     // returned by value into the reconstruction's frame overflows it.
     #[inline(never)]
-    fn build_in(
-        slot: &mut Option<Self>,
-        center_price_e18: u128,
-        parameters: ConcentratedCurveParameters,
-    ) -> Result<&Self> {
+    fn build_in(slot: &mut Option<Self>, center_price_e18: u128, policy: ConcentratedCurvePolicy) -> Result<&Self> {
+        let parameters = policy.parameters;
         let sqrt_center_e18 = Price::sqrt(center_price_e18);
-        let (core_sqrt_width, outer_sqrt_width) = parameters.sqrt_widths_nad()?;
+        let (core_sqrt_width, outer_sqrt_width) = (policy.core_sqrt_width_nad, policy.outer_sqrt_width_nad);
         let core_lower_sqrt_price_e18 = mul_div_u128(sqrt_center_e18, NAD as u128, core_sqrt_width)?;
         let core_upper_sqrt_price_e18 = mul_div_u128(sqrt_center_e18, core_sqrt_width, NAD as u128)?;
         let outer_lower_sqrt_price_e18 = mul_div_u128(sqrt_center_e18, NAD as u128, outer_sqrt_width)?;
         let outer_upper_sqrt_price_e18 = mul_div_u128(sqrt_center_e18, outer_sqrt_width, NAD as u128)?;
-        let (_, concentrated_share) = parameters.liquidity_shares_nad()?;
-        let shape_concentrated_liquidity = mul_div_u128(NESTED_SHAPE_SCALE, concentrated_share, NAD as u128)?;
+        let shape_concentrated_liquidity =
+            mul_div_u128(NESTED_SHAPE_SCALE, policy.concentrated_share_nad, NAD as u128)?;
         let shape_tail_liquidity = NESTED_SHAPE_SCALE
             .checked_sub(shape_concentrated_liquidity)
             .ok_or(ErrorCode::BrokenInvariant)?;
@@ -708,12 +724,11 @@ impl ConcentratedCurveSolver {
         .geometry()?;
         Ok(slot.insert(Self {
             center_price_e18,
-            parameters,
+            policy,
             core_lower_sqrt_price_e18,
             core_upper_sqrt_price_e18,
             outer_lower_sqrt_price_e18,
             outer_upper_sqrt_price_e18,
-            concentrated_share,
             shape,
         }))
     }
@@ -1795,6 +1810,16 @@ impl ConcentratedCurveGeometry {
     /// shape without an invariant root solve.
     pub(crate) fn point_at_price_e18(self, price_e18: u128, tail_liquidity: u128) -> Result<ConcentratedCurvePoint> {
         self.validate()?;
+        self.point_at_price_e18_prevalidated(price_e18, tail_liquidity)
+    }
+
+    /// `point_at_price_e18` for geometry a cache built, whose constructor
+    /// already performed the complete geometry validation.
+    pub(crate) fn point_at_price_e18_prevalidated(
+        self,
+        price_e18: u128,
+        tail_liquidity: u128,
+    ) -> Result<ConcentratedCurvePoint> {
         require!(price_e18 > 0 && tail_liquidity > 0, ErrorCode::InvalidSettlementPrice);
         let sqrt_price_e18 = Price::sqrt(price_e18);
         require!(sqrt_price_e18 > 0, ErrorCode::InvalidSettlementPrice);

@@ -114,7 +114,7 @@ pub fn accrue_risk_rate(
         u64::MAX
     } else {
         let (high, low) = if direction > 0 { (bound, start) } else { (start, bound) };
-        half_life_crossing_ms(high, low, config.half_life_ms)?
+        half_life_crossing_ms(high, low, config.half_life_ms, elapsed_ms)?
     };
     let exponential_ms = elapsed_ms.min(crossing_ms);
     let end = evolve(start, exponential_ms, config.half_life_ms, direction > 0)?;
@@ -168,22 +168,38 @@ fn evolve(start: u128, elapsed_ms: u64, half_life_ms: u64, rising: bool) -> Resu
 // [1, 2) value, so the product fits u128. Crossing is rounded down by less than
 // one millisecond at the maximum accepted half-life, apart from fixed-point
 // rounding. A bound may therefore engage at most one millisecond early.
-fn half_life_crossing_ms(high: u128, low: u128, half_life_ms: u64) -> Result<u64> {
+//
+// The caller only needs to know whether the bound was reached within
+// `elapsed_ms`, so a later crossing is reported as one millisecond after it.
+// Bits are only ever added: once they place the crossing past the interval the
+// rest cannot bring it back. Unless the rate is close to its bound, the first
+// few bits settle one accrual.
+fn half_life_crossing_ms(high: u128, low: u128, half_life_ms: u64, elapsed_ms: u64) -> Result<u64> {
     require!(low > 0 && high >= low, ErrorCode::InvalidArgument);
     let mut whole = high.ilog2() - low.ilog2();
     if (high >> whole) < low {
         whole -= 1;
     }
     let mut ratio = mul_div_u128(high, RATE_SCALE, low << whole)?;
-    let mut fraction = 0_u128;
+    let mut half_lives = (whole as u128) << 32;
+    // The fewest half-lives whose time, rounded down, is past the interval.
+    let (settled, rest) = div_rem_native((u128::from(elapsed_ms) + 1) << 32, u128::from(half_life_ms));
+    let settled = settled + u128::from(rest != 0);
     for bit in (0..32).rev() {
+        if half_lives >= settled {
+            return Ok(elapsed_ms.saturating_add(1));
+        }
+        // An exact power of two has no further bits.
+        if ratio == RATE_SCALE {
+            break;
+        }
         ratio = div_rem_native(ratio * ratio, RATE_SCALE).0;
         if ratio >= 2 * RATE_SCALE {
             ratio /= 2;
-            fraction |= 1_u128 << bit;
+            half_lives |= 1_u128 << bit;
         }
     }
-    let time = ((((whole as u128) << 32) + fraction) * half_life_ms as u128) >> 32;
+    let time = (half_lives * half_life_ms as u128) >> 32;
     u64::try_from(time).map_err(|_| ErrorCode::MarketMathOverflow.into())
 }
 

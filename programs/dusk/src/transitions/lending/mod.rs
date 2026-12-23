@@ -484,7 +484,7 @@ impl Market {
             require!(cache.concentrated_liquidity >= 2, ErrorCode::InsufficientLiquidity);
         }
         let geometry = cache.geometry()?;
-        let point = geometry.point_at_price_e18(base_price_e18, cache.tail_liquidity)?;
+        let point = geometry.point_at_price_e18_prevalidated(base_price_e18, cache.tail_liquidity)?;
         Ok(Some((geometry, point, direction)))
     }
 

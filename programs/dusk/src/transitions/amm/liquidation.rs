@@ -3,7 +3,10 @@ use crate::{
     errors::ErrorCode,
     state::*,
     transitions::{
-        amm::{ConcentratedCurveGeometry, PreparedSwap, SwapRequest},
+        amm::{
+            ConcentratedCurveGeometry, ConcentratedCurvePoint, ConcentratedIntegratedAmmQuote, PreparedSwap,
+            SwapRequest,
+        },
         flash_liquidation::LiquidationReads,
         lending::collateral_curve_base_price_e18,
         liquidity::{prepare_concentrated_hlp_transition_at_current_state, IntegratedCurveState, SwapCashPolicy},
@@ -37,15 +40,11 @@ impl Market {
         // and the lending curve's rounded-up reciprocal, so quote collateral
         // never executes above its health mark.
         let price = collateral_curve_base_price_e18(collateral_asset, collateral_price)?;
-        let curve = reads.ema_curve(
-            price,
-            risk.settlement_depth_nad(),
-            self.config.amm.concentrated_curve_parameters()?,
-        )?;
+        let curve = reads.ema_curve(price, risk.settlement_depth_nad(), self.curve_policy()?)?;
         let (cache, point, geometry) = (curve.cache, curve.center, curve.geometry);
         let reference = self.liquidation_scratch(scratch);
         reference.oracle.policy.lambda_bps = 0;
-        reference.oracle.runtime = RuntimePricing::default();
+        reference.oracle.runtime = self.oracle.runtime.native_reference();
         reference.amm.initialized = true;
         reference.amm.center_price_e18 = price;
         reference.amm.concentrated_curve_cache = cache;
@@ -76,7 +75,35 @@ impl SwapRequest {
         scratch: &mut Option<Box<Market>>,
         reads: &mut LiquidationReads,
     ) -> Result<AmmSwapQuote> {
-        let (reference, state, _) = market.ema_liquidation_curve(self.asset_in, self.current_slot, scratch, reads)?;
+        self.evaluate_ema_liquidation(market, scratch, reads, true)?
+            .1
+            .ok_or_else(|| ErrorCode::BrokenInvariant.into())
+            .map(|quote| quote.as_swap_quote(self.asset_in))
+    }
+
+    /// The output of `quote_ema_liquidation`, for checks that only value the
+    /// sale. The reference market is discarded, so the curve the sale would
+    /// leave behind is not built. A sale so large that the quote's end has no
+    /// representable price is worth all the curve holds instead of failing.
+    pub(crate) fn ema_liquidation_output(
+        self,
+        market: &Market,
+        scratch: &mut Option<Box<Market>>,
+        reads: &mut LiquidationReads,
+    ) -> Result<u64> {
+        Ok(self.evaluate_ema_liquidation(market, scratch, reads, false)?.0)
+    }
+
+    #[inline(never)]
+    fn evaluate_ema_liquidation(
+        self,
+        market: &Market,
+        scratch: &mut Option<Box<Market>>,
+        reads: &mut LiquidationReads,
+        materialize_transition: bool,
+    ) -> Result<(u64, Option<Box<ConcentratedIntegratedAmmQuote>>)> {
+        let (reference, state, geometry) =
+            market.ema_liquidation_curve(self.asset_in, self.current_slot, scratch, reads)?;
         let preliminary = reference.preliminary_swap_inputs_at_reference_price(
             self.asset_in,
             self.reserve_credit,
@@ -85,16 +112,20 @@ impl SwapRequest {
             reference.dynamic_fee_pre_state(self.current_slot)?,
             reference.amm.center_price_e18,
         )?;
-        reference
-            .quote_concentrated_integrated_with_fee_from_state(
-                self.asset_in,
-                self.reserve_credit,
-                preliminary,
-                state,
-                self.protocol_fee_bps,
-            )?
-            .ok_or_else(|| ErrorCode::BrokenInvariant.into())
-            .map(|quote| quote.as_swap_quote(self.asset_in))
+        let start = ConcentratedCurvePoint {
+            base_reserve: state.ordinary_base,
+            quote_reserve: state.ordinary_quote,
+        };
+        let start_price_e18 = reference.execution_spot_at(&geometry, start)?;
+        reference.evaluate_concentrated_swap_with_mark(
+            self.asset_in,
+            self.reserve_credit,
+            preliminary,
+            &state,
+            self.protocol_fee_bps,
+            materialize_transition,
+            Some((geometry, start_price_e18)),
+        )
     }
 
     // This is an inventory settlement. Its virtual hLP endpoint/cache must

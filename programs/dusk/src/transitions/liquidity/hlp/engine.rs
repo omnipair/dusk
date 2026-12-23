@@ -864,8 +864,7 @@ impl Market {
                 reserve_credit: target_claim,
                 protocol_fee_bps,
             }
-            .quote_ema_liquidation(self, &mut None, &mut Default::default())?
-            .amount_out
+            .ema_liquidation_output(self, &mut None, &mut Default::default())?
         };
         // Interest the frozen vault held for its creditors covers what the
         // sale leaves unrecovered; the rest goes to its holders.

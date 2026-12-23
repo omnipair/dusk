@@ -9,7 +9,7 @@ use crate::{
     errors::ErrorCode,
     math::{mul_div_u128, sqrt_ratio_nad},
     state::ConcentratedCurveParameters,
-    transitions::amm::ConcentratedCurvePoint,
+    transitions::amm::{ConcentratedCurvePoint, ConcentratedCurvePolicy},
 };
 use anchor_lang::prelude::*;
 
@@ -86,7 +86,7 @@ impl TaylorCell {
 #[derive(Clone, Debug)]
 pub(crate) struct BoundedOracleCurve {
     center: u128,
-    parameters: ConcentratedCurveParameters,
+    policy: ConcentratedCurvePolicy,
     book_geometry: std::cell::RefCell<
         Vec<(
             ConcentratedCurvePoint,
@@ -118,7 +118,7 @@ impl BoundedOracleCurve {
     ) -> Result<Self> {
         let mut curve = Self {
             center: 0,
-            parameters,
+            policy: ConcentratedCurvePolicy::CPMM,
             book_geometry: Default::default(),
             lambda: I::ZERO,
             log_reference: I::ZERO,
@@ -151,7 +151,7 @@ impl BoundedOracleCurve {
             center > 0 && reference > 0 && lambda_bps > 0 && lambda_bps < 10_000 && cap_nad > NAD,
             ErrorCode::InvalidMarketConfig
         );
-        parameters.validate(crate::state::MAX_AMM_AMPLIFICATION_NAD)?;
+        let policy = parameters.policy(crate::state::MAX_AMM_AMPLIFICATION_NAD)?;
         let lambda = I::ratio(u128::from(lambda_bps), 10_000)?;
         let log_reference = I::ratio(reference, center)?.ln()?;
         let log_cap = I::ratio(cap_nad as u128, NAD as u128)?.ln()?;
@@ -197,7 +197,7 @@ impl BoundedOracleCurve {
             log_reference.add(reach)?.divide_integer(2)?,
         ]);
         self.center = center;
-        self.parameters = parameters;
+        self.policy = policy;
         self.lambda = lambda;
         self.log_reference = log_reference;
         self.log_cap = log_cap;
@@ -217,12 +217,12 @@ impl BoundedOracleCurve {
         if let Some((_, cache, geometry)) = self.book_geometry.borrow().iter().find(|(key, _, _)| *key == point) {
             return Ok((*cache, *geometry));
         }
-        let value = crate::transitions::amm::curve::prepare_concentrated_cache_and_geometry_at_point(
+        let value = crate::transitions::amm::curve::fit_concentrated_curve(
             &mut None,
             point.base_reserve,
             point.quote_reserve,
             self.center,
-            self.parameters,
+            self.policy,
         )?;
         let mut memo = self.book_geometry.borrow_mut();
         if let Some(entry) = memo.first_mut() {

@@ -393,6 +393,8 @@ pub struct RuntimePricing {
     bound: Option<std::rc::Rc<RuntimeOracleContext>>,
     // An unbound runtime memoizes geometry only once its instruction asks.
     native_geometry: Option<GeometryMemo>,
+    // The last curve parameters checked, with what the check derived.
+    curve_policy: std::cell::Cell<Option<crate::transitions::amm::ConcentratedCurvePolicy>>,
     /// Set by a trade whose fee funds a depth refill step: its quote keeps
     /// the curve solver it built (`solver_slot`), so the step refits the
     /// curve without rebuilding it.
@@ -401,14 +403,47 @@ pub struct RuntimePricing {
 }
 // One heap block per invocation, made only when a quote keeps a solver.
 type SolverMemo = std::rc::Rc<std::cell::RefCell<Option<crate::transitions::amm::ConcentratedCurveSolver>>>;
-type GeometryMemo = std::rc::Rc<
-    std::cell::RefCell<
-        Option<(
-            crate::state::ConcentratedCurveCache,
-            crate::transitions::amm::ConcentratedCurveGeometry,
-        )>,
-    >,
->;
+type GeometryMemo = std::rc::Rc<std::cell::RefCell<RecentGeometry>>;
+
+/// The two curves read last. A trade reads the curve it starts on and the one
+/// it ends on in turns, so a single entry would be rebuilt at every switch.
+/// The pair shares one heap block, made on first use.
+#[derive(Default)]
+struct RecentGeometry {
+    curves: Vec<(
+        crate::state::ConcentratedCurveCache,
+        crate::transitions::amm::ConcentratedCurveGeometry,
+    )>,
+    latest: usize,
+}
+
+impl RecentGeometry {
+    const CURVES: usize = 2;
+
+    fn read(&mut self, cache: &crate::state::ConcentratedCurveCache) -> Option<usize> {
+        let found = self.curves.iter().position(|(key, _)| key == cache)?;
+        self.latest = found;
+        Some(found)
+    }
+
+    fn store(
+        &mut self,
+        cache: crate::state::ConcentratedCurveCache,
+        geometry: crate::transitions::amm::ConcentratedCurveGeometry,
+    ) {
+        if self.read(&cache).is_some() {
+            return;
+        }
+        if self.curves.len() < Self::CURVES {
+            self.curves.reserve_exact(Self::CURVES - self.curves.len());
+            self.latest = self.curves.len();
+            self.curves.push((cache, geometry));
+        } else {
+            self.latest = Self::CURVES - 1 - self.latest;
+            self.curves[self.latest] = (cache, geometry);
+        }
+    }
+}
 struct RuntimeOracleContext {
     observation: OracleObservation,
     policy: OraclePolicy,
@@ -458,8 +493,11 @@ impl RuntimePricing {
         let Some(memo) = self.geometry_memo() else {
             return cache.geometry();
         };
-        if let Some((_, geometry)) = memo.borrow().as_ref().filter(|(key, _)| *key == cache) {
-            return Ok(*geometry);
+        {
+            let mut recent = memo.borrow_mut();
+            if let Some(found) = recent.read(&cache) {
+                return Ok(recent.curves[found].1);
+            }
         }
         let geometry = cache.geometry()?;
         self.remember_geometry(cache, geometry);
@@ -472,7 +510,7 @@ impl RuntimePricing {
         geometry: crate::transitions::amm::ConcentratedCurveGeometry,
     ) {
         if let Some(memo) = self.geometry_memo() {
-            *memo.borrow_mut() = Some((cache, geometry));
+            memo.borrow_mut().store(cache, geometry);
         }
     }
 
@@ -490,6 +528,39 @@ impl RuntimePricing {
     pub(crate) fn memoize_native_geometry(&mut self) {
         if self.bound.is_none() && self.native_geometry.is_none() {
             self.native_geometry = Some(Default::default());
+        }
+    }
+
+    /// `parameters` checked against the protocol's limits, with the numbers the
+    /// check derives. The check reads nothing else, so an invocation repeats
+    /// it only when the parameters change.
+    pub(crate) fn curve_policy(
+        &self,
+        parameters: crate::transitions::amm::ConcentratedCurveParameters,
+    ) -> Result<crate::transitions::amm::ConcentratedCurvePolicy> {
+        if let Some(policy) = self.curve_policy.get().filter(|kept| kept.parameters == parameters) {
+            return Ok(policy);
+        }
+        let policy = parameters.policy(crate::state::MAX_AMM_AMPLIFICATION_NAD)?;
+        self.curve_policy.set(Some(policy));
+        Ok(policy)
+    }
+
+    /// The runtime of a market without an oracle. A price-sensitive instruction
+    /// reads the same few curves many times, so it remembers them, as a bound
+    /// runtime does.
+    pub(crate) fn native() -> Self {
+        let mut runtime = Self::default();
+        runtime.memoize_native_geometry();
+        runtime
+    }
+
+    /// The runtime of a reference market priced on its native curve alone: no
+    /// observation, and nothing remembered but the checked curve policy.
+    pub(crate) fn native_reference(&self) -> Self {
+        Self {
+            curve_policy: self.curve_policy.clone(),
+            ..Self::default()
         }
     }
 

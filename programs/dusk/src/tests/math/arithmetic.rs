@@ -143,3 +143,109 @@ fn ratio_comparisons_separate_neighbouring_wide_products() {
     assert!(ratio_lte_full_width(1, 0, 1, 1).is_err());
     assert!(ratio_lte_full_width(1, 1, 1, 0).is_err());
 }
+
+/// `e^x` with plain u128 arithmetic: the same terms, powers and roundings.
+fn reference_taylor_exp(x: i64, scale: u64, precision: u64) -> u64 {
+    let (scale, reduced) = (u128::from(scale), u128::from(x.unsigned_abs() / 10));
+    let (mut term, mut sum) = (scale, scale);
+    for i in 1..=u128::from(precision) {
+        term = term.checked_mul(reduced).map_or(0, |product| product / (i * scale));
+        sum = sum.saturating_add(term);
+    }
+    let mut result = scale;
+    for _ in 0..10 {
+        result = result.checked_mul(sum).map_or(u128::MAX, |product| product / scale);
+    }
+    if x < 0 {
+        result = scale * scale / result;
+    }
+    result as u64
+}
+
+/// Exponents on both sides of every switch from native to wide products, up to
+/// the largest a decay can ask for.
+#[test]
+fn taylor_exp_matches_plain_u128_arithmetic() {
+    use crate::constants::{NAD, TAYLOR_TERMS};
+    let mut exponents = vec![0, 1, 9, 10, i64::MAX - 1, i64::MAX];
+    for bit in 0..63 {
+        exponents.extend([(1_i64 << bit) - 1, 1 << bit, (1 << bit) + 1]);
+    }
+    exponents.extend((0..4_000).map(|step| step * 7_654_321));
+    for x in exponents {
+        for x in [x, -x] {
+            assert_eq!(taylor_exp(x, NAD, TAYLOR_TERMS), reference_taylor_exp(x, NAD, TAYLOR_TERMS), "x={x}");
+        }
+    }
+}
+
+/// Amounts around the largest one a native multiply can scale, for every pair
+/// of decimals, in both directions.
+#[test]
+fn rescaling_matches_checked_powers_at_every_scale() {
+    for from in 0..=40_u8 {
+        for to in 0..=40_u8 {
+            let power = 10_u128.checked_pow(u32::from(from.abs_diff(to)));
+            let native = power.map_or(0, |power| u128::from(u64::MAX) / power);
+            let widest = power.map_or(0, |power| u128::MAX / power);
+            for amount in [0, 1, 999, native.saturating_sub(1), native, native + 1, widest, widest.saturating_add(1), u128::MAX] {
+                for round_up in [false, true] {
+                    let expected = if amount == 0 || from == to {
+                        Some(amount)
+                    } else if to > from {
+                        power.and_then(|power| amount.checked_mul(power))
+                    } else {
+                        Some(power.map_or(u128::from(round_up), |power| amount / power + u128::from(round_up && amount % power != 0)))
+                    };
+                    assert_eq!(rescale_amount(amount, from, to, round_up).ok(), expected, "{amount} {from}->{to}");
+                }
+            }
+        }
+    }
+}
+
+proptest! {
+    // `None` only when the product passes u128, even if the quotient fits.
+    #[test]
+    fn checked_mul_div_matches_checked_products(lhs in wide(), rhs in wide(), divisor in wide().prop_map(|d| d.max(1))) {
+        prop_assert_eq!(checked_product(lhs, rhs), lhs.checked_mul(rhs));
+        prop_assert_eq!(checked_mul_div(lhs, rhs, divisor), lhs.checked_mul(rhs).map(|product| product / divisor));
+    }
+
+    #[test]
+    fn narrow_checked_mul_div_matches_checked_products(lhs in 0_u128..1 << 33, rhs in 0_u128..1 << 33, divisor in 1_u128..1 << 40) {
+        prop_assert_eq!(checked_mul_div(lhs, rhs, divisor), Some(lhs * rhs / divisor));
+    }
+
+    // Divisors below 2^32 take their quotient digits from native divisions.
+    #[test]
+    fn division_by_narrow_divisors_matches_u128(n in wide(), divisor in 1_u128..1 << 33) {
+        prop_assert_eq!(div_rem_native(n, divisor), (n / divisor, n % divisor));
+    }
+
+    #[test]
+    fn signed_quotients_bracket_the_exact_ratio(value in any::<i64>(), divisor in 1..=i64::MAX as u64) {
+        let (value, d) = (i128::from(value), i128::from(divisor));
+        let expected = (value.div_euclid(d), value.div_euclid(d) + i128::from(value.rem_euclid(d) != 0));
+        prop_assert_eq!(div_floor_ceil_i64(value as i64, divisor), expected);
+    }
+}
+
+#[test]
+fn narrow_divisors_and_signed_quotients_are_exact_at_the_edges() {
+    let edges = [0, 1, 2, u64::from(u32::MAX) - 1, u64::from(u32::MAX), 1 << 32, (1 << 32) + 1, u64::MAX - 1, u64::MAX];
+    for high in edges {
+        for low in edges {
+            for divisor in edges.into_iter().filter(|divisor| *divisor > 0) {
+                let (n, divisor) = ((u128::from(high) << 64) | u128::from(low), u128::from(divisor));
+                assert_eq!(div_rem_native(n, divisor), (n / divisor, n % divisor), "{n} / {divisor}");
+            }
+        }
+    }
+    for value in [i64::MIN, i64::MIN + 1, -1, 0, 1, i64::MAX] {
+        for divisor in [1, 2, 3, i64::MAX as u64] {
+            let (v, d) = (i128::from(value), i128::from(divisor));
+            assert_eq!(div_floor_ceil_i64(value, divisor), (v.div_euclid(d), -(-v).div_euclid(d)), "{value} / {divisor}");
+        }
+    }
+}

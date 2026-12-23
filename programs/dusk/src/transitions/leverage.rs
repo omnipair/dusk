@@ -147,11 +147,7 @@ pub(crate) fn require_leverage_entry_limit(
     Ok(())
 }
 
-use super::{
-    amm::{prepare_concentrated_cache_at_point, DynamicFeePreState},
-    liquidity::reconstruct_hlp_endpoint,
-    DebtClearance, DebtWriteoff, FeesReceipt,
-};
+use super::{amm::DynamicFeePreState, liquidity::reconstruct_hlp_endpoint, DebtClearance, DebtWriteoff, FeesReceipt};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LeverageSwapQuote {
@@ -946,14 +942,8 @@ impl Market {
         }
         self.keep_pricing_point_after_loss(before)?;
         self.bound_unpriced_funding_inventory()?;
-        let ordinary = self.ordinary_curve_point_nad()?;
-        let parameters = self.config.amm.concentrated_curve_parameters()?;
-        self.amm.concentrated_curve_cache = prepare_concentrated_cache_at_point(
-            ordinary.base_reserve,
-            ordinary.quote_reserve,
-            self.current_curve_center_price_e18()?,
-            parameters,
-        )?;
+        self.amm.concentrated_curve_cache =
+            self.fit_curve(self.ordinary_curve_point_nad()?, self.current_curve_center_price_e18()?)?;
         let curve_depth_nad = self
             .amm
             .concentrated_curve_cache
@@ -1450,16 +1440,14 @@ impl Market {
             0
         } else {
             let quote = |unwind_credit: u64| -> Result<u64> {
-                Ok(self
-                    .post_swap_closeout_quote_with_quote(
-                        collateral_asset,
-                        swap,
-                        collateral_asset,
-                        unwind_credit,
-                        current_slot,
-                        current_unix_timestamp,
-                    )?
-                    .amount_out)
+                self.post_swap_closeout_value(
+                    collateral_asset,
+                    swap,
+                    collateral_asset,
+                    unwind_credit,
+                    current_slot,
+                    current_unix_timestamp,
+                )
             };
             let unwind_credit = collateral_fee.unwind_credit(collateral_after)?;
             self.at_admitted_depth(unwind_credit, quote)?
@@ -2034,8 +2022,7 @@ impl Market {
                     reserve_credit: scaled_credit,
                     protocol_fee_bps,
                 }
-                .quote_ema_liquidation(self, &mut scratch, &mut reads)?
-                .amount_out;
+                .ema_liquidation_output(self, &mut scratch, &mut reads)?;
                 u64::try_from(mul_div_u128(u128::from(output), admitted_depth, settlement_depth)?)
                     .map_err(|_| ErrorCode::MarketMathOverflow.into())
             };
@@ -2088,7 +2075,9 @@ impl Market {
         Ok(())
     }
 
-    fn post_swap_closeout_quote_with_quote(
+    /// What selling the collateral returns once `swap` has settled. The sale is
+    /// only valued, so the curve it would leave behind is not built.
+    fn post_swap_closeout_value(
         &self,
         asset_in: MarketAsset,
         swap: LeverageSwapQuote,
@@ -2096,7 +2085,7 @@ impl Market {
         collateral_amount: u64,
         current_slot: u64,
         current_unix_timestamp: i64,
-    ) -> Result<AmmSwapQuote> {
+    ) -> Result<u64> {
         let mut state = self.integrated_curve_state_nad()?;
         let fee_asset = MarketAsset::try_from_code(swap.fee_breakdown.fee_asset)?;
         if fee_asset == asset_in {
@@ -2172,16 +2161,15 @@ impl Market {
             current_unix_timestamp,
             pre_state,
         )?;
-        let quote = self
-            .quote_concentrated_integrated_with_fee_from_state(
-                collateral_asset,
-                collateral_amount,
-                preliminary,
-                state,
-                swap.fee_breakdown.protocol_fee_bps,
-            )?
-            .ok_or(ErrorCode::BrokenInvariant)?;
-        Ok(quote.as_swap_quote(collateral_asset))
+        self.evaluate_concentrated_swap(
+            collateral_asset,
+            collateral_amount,
+            preliminary,
+            state,
+            swap.fee_breakdown.protocol_fee_bps,
+            false,
+        )
+        .map(|(amount_out, _)| amount_out)
     }
 }
 
