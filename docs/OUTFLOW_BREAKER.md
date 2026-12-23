@@ -62,8 +62,8 @@ rise from $18.4k to $33.4k).
   parameter change with the full operator notice. The futarchy authority may
   clear it.
 - **Floor:** a pessimistic balance of the meter's vaults. It follows a lower
-  balance with a 12 h half-life and a higher one with a 2.4-day half-life
-  (about 87% of a rise in 7 days). It is fed by the balance stored at the end
+  balance with a 12 h half-life and a higher one with a one-day half-life
+  (87.5% of a rise in 3 days; owner decision, 2026-12-23). It is fed by the balance stored at the end
   of the previous metered instruction, weighted by elapsed time, so nothing
   done inside one slot moves it. It is first set only from a balance that
   stood across a slot boundary, and for its first 24 h it falls at once to any
@@ -113,8 +113,8 @@ Each meter keeps one level of used room in billionths of an atom.
 
 | Kind | Instructions | Counted | Limit |
 |---|---|---|---|
-| Borrow | `borrow` | raw outflow | half the cap, so exits always keep the other half |
-| Payout | `harvest`, `claim_referral_interest`, `claim_operator_revenue`, `settle_protocol_auction`, `withdraw_repaid_leverage`, `withdraw_parked_payout`, leverage closes and `decrease_leverage` (which park what does not fit) | raw outflow | half the cap, shared with borrows: no deposit refunds a payout, so a stream of claims or a near-1x leverage loop through `withdraw_repaid_leverage` leaves LP exits and collateral withdrawals the other half |
+| Borrow | `borrow` | raw outflow | 75% of the cap (owner decision, 2026-12-23), so exits always keep the last quarter |
+| Payout | `harvest`, `claim_referral_interest`, `claim_operator_revenue`, `settle_protocol_auction`, `withdraw_repaid_leverage`, `withdraw_parked_payout`, leverage closes and `decrease_leverage` (which park what does not fit) | raw outflow | the same 75%, shared with borrows: no deposit refunds a payout, so a stream of claims or a near-1x leverage loop through `withdraw_repaid_leverage` leaves LP exits and collateral withdrawals the last quarter |
 | Outflow | LP exits and deposits, collateral, leverage opens and margin, repays | raw outflow | cap |
 | Liquidation | flash liquidation (both halves), emergency liquidation | nothing | none; runs during the pause |
 | hLP rescue | hLP flash (both halves), `close_insolvent_hlp` | nothing | none; stopped by the pause |
@@ -182,19 +182,24 @@ reverted, no retry modeled; dust pools and whole-pool wind-downs excluded):
 
 | Share | Pool-days with a revert | Reverted instructions | LP exits that hit: refill-only wait (median) |
 |---|---|---|---|
-| 5% | 2.6% | 809 | 46 h |
-| 10% | 1.9% | 539 | 23 h |
-| 20% | 1.4% | 368 | 11 h |
+| 5% | 2.2% | 688 | 46 h |
+| 10% | 1.6% | 439 | 24 h |
+| 20% | 1.1% | 283 | 9 h |
+| 25% | 0.9% | 220 | 8 h |
 
-At 10%, 41% of reverts are one outflow larger than the whole daily cap; the
-user takes what fits and returns. Gross metering reverts about half again as
-often as the netted meter it replaced (539 against 353 at 10%): mostly borrows
-(383 against 228; a repay no longer frees borrow room) and collateral
-withdrawals (53 against 27; a deposit no longer offsets its own withdrawal).
-LP exits barely change (103 against 98). Live Dusk markets never hit.
+With the floor's earlier 2.4-day rise and a 50% borrow and payout share, the
+same replay reverted 540 instructions at 10% and 299 at 25%. The change is
+mostly borrows (194 to 120 at 25%); LP exits did not get worse (88 to 85).
+
+Gross metering reverts more often than the netted meter it replaced (540
+against 353 at 10%, both with the earlier floor and share): mostly borrows,
+because a repay no longer frees borrow room, and collateral withdrawals,
+because a deposit no longer offsets its own withdrawal. LP exits barely
+change.
 
 The v1 exploit (26 pools, $165.6k of $186.3k cash drained in one bundle each)
-replays to at most $18.4k on day one through metered instructions. On
+replays to at most $18.4k on day one through metered instructions at a 10%
+share; the bound is proportional to the share, so about $46k at 25%. On
 stORE/USDC the bundle now reverts at the borrow: the flash-funded liquidity
 add buys no room. A bug that pays out through swaps, liquidations or hLP
 rescues is not bounded (residuals 1 and 2).
@@ -231,12 +236,12 @@ rescues is not bounded (residuals 1 and 2).
 6. The share is mirrored at accrual: an instruction that does not accrue reads
    the previous share until the market's next accrual. The accrual that
    changes it first closes the elapsed refill under the old share.
-7. A repay frees no borrow room: a borrow-repay loop fills the half of a
+7. A repay frees no borrow room: a borrow-repay loop fills the 75% of a
    meter that borrows share with payouts, for transaction fees and until it
    refills. Meanwhile every close and decrease on that side parks its whole
    payout, and every harvest, referral claim, operator claim, auction
    settlement, repaid-leverage withdrawal and parked withdrawal there waits.
-   LP exits and collateral withdrawals keep the other half.
+   LP exits and collateral withdrawals keep the last quarter.
 8. Until a side's floor is set (a new market's first slot, or after the side
    emptied), every metered outflow on it reverts, taking back a deposit made
    in that slot included.

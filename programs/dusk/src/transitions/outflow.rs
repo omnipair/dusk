@@ -30,7 +30,7 @@ use crate::{
 const NAD_U128: u128 = NAD as u128;
 
 // `decay_nad` multiplies a remainder below the half-life by ln 2 in u64,
-// which holds for every breaker half-life (the longest is 2.4 days).
+// which holds for every breaker half-life (the longest is one day).
 const _: () = assert!(OUTFLOW_FLOOR_RISE_HALF_LIFE_MS <= u64::MAX / NATURAL_LOG_OF_TWO_NAD);
 
 /// Retained fraction (NAD) of a value decaying with `half_life_ms` over the

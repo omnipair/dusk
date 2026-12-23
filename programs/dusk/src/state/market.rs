@@ -1075,15 +1075,16 @@ pub const DEFAULT_OUTFLOW_CAP_BPS: u16 = 1_000;
 /// Borrows and payouts that no deposit refunds (claims, repaid leverage
 /// withdrawals) may fill at most this share of a meter's cap, so LP exits and
 /// collateral withdrawals always keep at least the rest of each day's capacity.
-pub const OUTFLOW_LANE_SHARE_BPS: u16 = BPS_DENOMINATOR / 2;
+pub const OUTFLOW_LANE_SHARE_BPS: u16 = BPS_DENOMINATOR / 4 * 3;
 /// However low the operator sets its absolute cap, each meter keeps at least
 /// this share of its floor per 24 hours (unless the protocol share is lower),
 /// so an operator can slow exits but never freeze them.
 pub const OUTFLOW_OPERATOR_FLOOR_BPS: u16 = 500;
 /// The floor follows a lower balance with this half-life ...
 pub const OUTFLOW_FLOOR_FALL_HALF_LIFE_MS: u64 = 12 * 60 * 60 * 1_000;
-/// ... and a higher one with this half-life (about 87% of a rise in 7 days).
-pub const OUTFLOW_FLOOR_RISE_HALF_LIFE_MS: u64 = 12 * MS_PER_DAY / 5;
+/// ... and a higher one with this half-life (87.5% of a rise in 3 days), twice
+/// as slowly as it falls.
+pub const OUTFLOW_FLOOR_RISE_HALF_LIFE_MS: u64 = MS_PER_DAY;
 /// For this long after the floor is first set it falls instantly to any lower
 /// balance, so a seed held for one slot and then removed cannot leave a cap
 /// sized on it.

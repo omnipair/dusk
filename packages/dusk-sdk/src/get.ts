@@ -310,7 +310,7 @@ export class DuskGet {
     return decodePreviewMarketReturnData(await this.simulateReturnData(instruction, options));
   }
 
-  /** Each side's outflow breaker room now, per meter and for the half-cap
+  /** Each side's outflow breaker room now, per meter and for the 75%-of-cap
    * lane borrows and payouts share, under the futarchy authority's current
    * share. `outflowPayoutRoom` reads what a harvest, referral claim or repaid
    * leverage withdrawal can pay from it. */

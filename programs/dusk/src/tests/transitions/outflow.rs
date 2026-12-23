@@ -136,44 +136,44 @@ fn a_deposit_adds_no_room_even_for_its_own_withdrawal() {
 }
 
 #[test]
-fn borrows_may_fill_only_half_the_cap() {
+fn borrows_may_fill_only_three_quarters_of_the_cap() {
     let mut f = Fixture::new(POOL);
     assert_eq!(
-        f.apply(out(BASE, R, 50_001), OutflowKind::Borrow).unwrap_err(),
+        f.apply(out(BASE, R, 75_001), OutflowKind::Borrow).unwrap_err(),
         error!(ErrorCode::OutflowLimitExceeded)
     );
-    f.apply(out(BASE, R, 50_000), OutflowKind::Borrow).unwrap();
-    // Exits still have the other half.
-    f.apply(out(BASE, R, 50_000), OutflowKind::Outflow).unwrap();
+    f.apply(out(BASE, R, 75_000), OutflowKind::Borrow).unwrap();
+    // Exits still have the last quarter.
+    f.apply(out(BASE, R, 25_000), OutflowKind::Outflow).unwrap();
 }
 
 #[test]
-fn payouts_may_fill_only_half_the_cap() {
+fn payouts_may_fill_only_three_quarters_of_the_cap() {
     let mut f = Fixture::new(POOL);
-    // A claim or repaid leverage withdrawal pays at most half the cap...
-    assert_eq!(f.market.payout_room(MarketAsset::Base, f.slot).unwrap(), 50_000);
+    // A claim or repaid leverage withdrawal pays at most 75% of the cap...
+    assert_eq!(f.market.payout_room(MarketAsset::Base, f.slot).unwrap(), 75_000);
     assert_eq!(
-        f.apply(out(BASE, R, 50_001), OutflowKind::Payout).unwrap_err(),
+        f.apply(out(BASE, R, 75_001), OutflowKind::Payout).unwrap_err(),
         error!(ErrorCode::OutflowLimitExceeded)
     );
-    f.apply(out(BASE, R, 50_000), OutflowKind::Payout).unwrap();
+    f.apply(out(BASE, R, 75_000), OutflowKind::Payout).unwrap();
     assert_eq!(
         f.market.payout_room(MarketAsset::Base, f.slot).unwrap_err(),
         error!(ErrorCode::OutflowLimitExceeded)
     );
     // ...so a stream of payouts leaves LP exits and collateral withdrawals the
-    // other half.
-    f.apply(out(BASE, R, 50_000), OutflowKind::Outflow).unwrap();
+    // last quarter, whichever of the two filled the rest.
+    f.apply(out(BASE, R, 25_000), OutflowKind::Outflow).unwrap();
 }
 
 #[test]
 fn a_close_payout_room_is_the_payout_room_and_zero_while_paused() {
     let mut f = Fixture::new(POOL);
-    assert_eq!(f.market.close_payout_room(MarketAsset::Base, f.slot).unwrap(), 50_000);
-    f.apply(out(BASE, R, 50_000), OutflowKind::Payout).unwrap();
+    assert_eq!(f.market.close_payout_room(MarketAsset::Base, f.slot).unwrap(), 75_000);
+    f.apply(out(BASE, R, 75_000), OutflowKind::Payout).unwrap();
     // Nothing fits: a close parks everything instead of reverting.
     assert_eq!(f.market.close_payout_room(MarketAsset::Base, f.slot).unwrap(), 0);
-    assert_eq!(f.market.close_payout_room(MarketAsset::Quote, f.slot).unwrap(), 50_000);
+    assert_eq!(f.market.close_payout_room(MarketAsset::Quote, f.slot).unwrap(), 75_000);
     // A pause pays nothing out of a close either.
     f.market.outflow.withdrawals_paused = true;
     assert_eq!(f.market.close_payout_room(MarketAsset::Quote, f.slot).unwrap(), 0);
@@ -264,12 +264,12 @@ fn collateral_exits_use_custody_room_and_cash_outflows_need_both() {
 #[test]
 fn a_payout_room_is_the_smaller_meter_room_and_an_exact_payout_fits() {
     // Collateral three times the reserve: cash cap 100,000, custody cap
-    // 400,000, so a payout may fill 50,000 and 200,000 of them.
+    // 400,000, so a payout may fill 75,000 and 300,000 of them.
     let mut f = Fixture::new([[1_000_000, 3_000_000, 0], [1_000_000, 0, 0]]);
-    f.apply(out(BASE, C, 175_000), OutflowKind::Outflow).unwrap();
+    f.apply(out(BASE, C, 275_000), OutflowKind::Outflow).unwrap();
     // A reserve payout must fit both meters: custody has 25,000 left.
     assert_eq!(f.market.payout_room(MarketAsset::Base, f.slot).unwrap(), 25_000);
-    assert_eq!(f.market.payout_room(MarketAsset::Quote, f.slot).unwrap(), 50_000);
+    assert_eq!(f.market.payout_room(MarketAsset::Quote, f.slot).unwrap(), 75_000);
     f.apply(out(BASE, R, 25_000), OutflowKind::Payout).unwrap();
     assert_eq!(
         f.market.payout_room(MarketAsset::Base, f.slot).unwrap_err(),
@@ -344,14 +344,16 @@ fn during_warmup_the_floor_falls_at_once_then_on_a_half_life() {
 }
 
 #[test]
-fn a_rise_recovers_about_87_percent_in_seven_days() {
+fn a_rise_recovers_half_in_a_day_and_seven_eighths_in_three() {
     let mut f = Fixture::new(POOL);
     f.wait(25 * HOUR);
     f.apply(inn(BASE, R, 1_000_000), OutflowKind::Outflow).unwrap();
-    f.wait(7 * 24 * HOUR);
-    f.apply([[0; 3]; 2], OutflowKind::Outflow).unwrap();
-    let floor = f.market.outflow.sides[BASE].meters[0].floor_nad / NAD as u128;
-    assert!((1_860_000..=1_880_000).contains(&floor), "{floor}");
+    for (days, expected) in [(1, 1_500_000_u128), (2, 1_875_000)] {
+        f.wait(days * 24 * HOUR);
+        f.apply([[0; 3]; 2], OutflowKind::Outflow).unwrap();
+        let floor = f.market.outflow.sides[BASE].meters[0].floor_nad / NAD as u128;
+        assert!(floor.abs_diff(expected) <= 1, "{floor}");
+    }
 }
 
 #[test]
