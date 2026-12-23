@@ -157,14 +157,15 @@ default 32 KiB. A bare instruction cannot carry a budget: when you compose
 instruction index.
 
 The most one instruction used on the finished binary, from a small pool to a
-trillion tokens a side, with a recenter due and every dynamic fee on:
+trillion tokens a side, with a recenter due and every dynamic fee on. The hLP
+columns include paying settlement rounding, which only a dust trade does:
 
 | Action | CPMM | CPMM + hLP | Concentrated | Concentrated + hLP |
 | --- | --- | --- | --- | --- |
-| `swap` | 148k | 312k | 511k | 755k |
+| `swap` | 148k | 322k | 511k | 765k |
 | `liquidity` (add, remove) | 172k | 263k | 464k | 595k |
 | `lending` (collateral, borrow, repay) | 209k | 268k | 318k | 398k |
-| `leverage` (open, increase, decrease, close) | 284k | 523k | 705k | 952k |
+| `leverage` (open, increase, decrease, close) | 284k | 538k | 705k | 967k |
 
 `COMPUTE_UNIT_LIMITS` adds at least 10% to these. Leverage takes the
 1,400,000 maximum, since apps often add orders to the same transaction. An

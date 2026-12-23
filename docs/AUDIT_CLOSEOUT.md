@@ -624,7 +624,7 @@ lending limit and the referred builders carried none. The SDK now reads the limi
 from the instruction itself.
 
 An oracle-guided decrease with an hLP vault stays the heaviest instruction:
-1.10M units on a small pool and 1.30M on one of fifteen million base tokens.
+1.11M units on a small pool and 1.31M on one of fifteen million base tokens.
 
 ## Validation
 
