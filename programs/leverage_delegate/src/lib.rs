@@ -38,6 +38,12 @@ pub mod leverage_delegate {
         CancelLeverageOrder::handle_cancel(ctx)
     }
 
+    /// Closes an exit order whose position no longer exists, for anyone. Its
+    /// rent returns to its owner.
+    pub fn close_orphaned_leverage_order(ctx: Context<CloseOrphanedLeverageOrder>) -> Result<()> {
+        CloseOrphanedLeverageOrder::handle_close(ctx)
+    }
+
     pub fn before_take_profit(
         ctx: Context<BeforeLeverageOrder>,
         args: ExecuteOrderArgs,

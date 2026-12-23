@@ -26,4 +26,6 @@ pub enum LeverageDelegateError {
     ProtocolFeeEscrowInsufficient,
     #[msg("Yield in a transfer-fee asset is settled only with the order owner's signature")]
     OwnerSignatureRequired,
+    #[msg("The order's position is still open")]
+    PositionStillOpen,
 }

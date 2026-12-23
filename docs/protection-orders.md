@@ -52,6 +52,8 @@ A keeper can submit the close once the trigger is met. Dusk sells the selected s
 
 Standing orders created before this change require an owner-signed update to choose an EMA threshold and payout minimum. The owner can also cancel them to reclaim rent.
 
+Closing a position leaves its other orders behind: a stop-loss that fills leaves the take-profit beside it. Such an order can never execute. Once the position account is closed anyone may call `close_orphaned_leverage_order`, which returns the order's rent to its owner; keepers do this for the owner. An order on an open position, or on one that only holds a parked payout, is the owner's to cancel.
+
 ## Leverage entry orders
 
 `deposit_amount` funds the margin and the executor's net bounty. The order records the measured deposit credit and the margin left after the bounty's gross debit at creation. Execution recomputes that debit at the current epoch: a Token-2022 fee increase comes out of the margin, never the executor's net bounty, and a decrease leaves the margin at its recorded amount. Dusk then moves the margin into its reserve, a second transfer with its own fee. The margin Dusk records for the opened position must reach `min_margin_amount`; otherwise execution fails and the owner can still cancel.
