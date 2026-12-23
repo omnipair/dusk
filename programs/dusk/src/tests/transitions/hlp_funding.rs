@@ -206,7 +206,10 @@ fn both_hlp_vaults_settle_idle_funding_once_without_losing_nav_or_hedges() {
                 // The vault's claim is its srLP share of LP principal.
                 let claim = market.curve_reserve(opposite).unwrap() as u128 * vault.srlp_shares as u128 / supply;
                 let debt = Debt::shares_to_debt(vault.debt_shares, index).unwrap();
-                assert!(claim.abs_diff(debt) <= 1, "claim={claim} debt={debt}");
+                // The hedge is whole srLP: it misses the debt by less than one
+                // share's claim, and the claim and the debt each floor an atom.
+                let share = u128::from(market.curve_reserve(opposite).unwrap()) / supply;
+                assert!(claim.abs_diff(debt) <= 1 + share, "claim={claim} debt={debt} share={share}");
             }
             market.assert_market_invariants().unwrap();
             assert!(

@@ -1701,7 +1701,7 @@ impl Market {
                 entry.0 = 0;
             }
         }
-        let nav_before = hlp_share_nav_nad_with_prices(market, target_asset, pre_prices)?;
+        let nav_before = hlp_exact_nav_nad(market, target_asset, pre_prices)?;
         checkpoint_hlp_yield_from_srlp(market, MarketAsset::Base)?;
         checkpoint_hlp_yield_from_srlp(market, MarketAsset::Quote)?;
         // The vault's new srLP is minted against curve reserves, which exclude
@@ -1776,7 +1776,7 @@ impl Market {
                 MarketAsset::Quote => market.quote_hlp_vault.mint_hlp(deposit_amount)?,
             }
         }
-        let nav_after = hlp_share_nav_nad_with_prices(market, target_asset, pre_prices)?;
+        let nav_after = hlp_exact_nav_nad(market, target_asset, pre_prices)?;
         let hlp_amount = if supply_before == 0 || restart {
             // The first cohort must borrow. One whose borrowed claim rounds
             // below a debt atom owns srLP without a hedge, and a dust cohort
@@ -2733,6 +2733,44 @@ pub(super) fn hlp_share_nav_nad_with_prices(
     let debt = current_hlp_inventory_values_nad_with_prices(market, target_asset, prices)?.debt_value_nad;
     base_value
         .checked_add(quote_value)
+        .and_then(|assets| assets.checked_sub(debt))
+        .ok_or_else(|| ErrorCode::Undercollateralized.into())
+}
+
+/// `hlp_share_nav_nad_with_prices` before its claims are rounded to whole
+/// atoms. An entry prices its receipts with it. Read in whole atoms, the value
+/// the holders already have misses up to an atom of each mint, and an entrant
+/// would take that fraction: up to an atom an entry, again after any change of
+/// the reserves.
+fn hlp_exact_nav_nad(market: &Market, target_asset: MarketAsset, prices: HlpCurvePrices) -> Result<u128> {
+    let vault = match target_asset {
+        MarketAsset::Base => &market.base_hlp_vault,
+        MarketAsset::Quote => &market.quote_hlp_vault,
+    };
+    if vault.hlp_supply == 0 || vault.srlp_shares == 0 {
+        return hlp_share_nav_nad_with_prices(market, target_asset, prices);
+    }
+    let claim = |asset: MarketAsset| -> Result<u128> {
+        let side = market.side(asset);
+        let reserve = market.normalize_amount(u128::from(market.curve_reserve(asset)?), side.asset_decimals)?;
+        let claim = mul_div_u128(
+            reserve,
+            u128::from(vault.srlp_shares),
+            u128::from(side.shares.srlp_supply),
+        )?;
+        match (asset, target_asset) {
+            (MarketAsset::Base, MarketAsset::Quote) => {
+                Price::value_at(claim, prices.base_in_quote_e18(), Rounding::Down)
+            }
+            (MarketAsset::Quote, MarketAsset::Base) => {
+                Price::amount_for(claim, prices.base_in_quote_e18(), Rounding::Down)
+            }
+            _ => Ok(claim),
+        }
+    };
+    let debt = current_hlp_inventory_values_nad_with_prices(market, target_asset, prices)?.debt_value_nad;
+    claim(MarketAsset::Base)?
+        .checked_add(claim(MarketAsset::Quote)?)
         .and_then(|assets| assets.checked_sub(debt))
         .ok_or_else(|| ErrorCode::Undercollateralized.into())
 }

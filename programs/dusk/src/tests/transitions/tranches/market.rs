@@ -368,9 +368,9 @@ fn native_compounding_allocates_half_to_each_tranche_including_empty_seed() {
                     let expected = if asset == MarketAsset::Base { Price::value_at(fee_nad, mark, Rounding::Down).unwrap() } else { fee_nad };
                     if junior_bps == 0 {
                         assert_eq!(compounded.tranches.junior_reserve_shares, 0);
-                        // The seed also takes half of what the trade paid ordinary LPs.
-                        let paid = compound.quote.settlement_rounding.ordinary;
-                        assert_eq!(compounded.side(asset).fees.junior.seed_swap_amount, fee / 2 + paid / 2);
+                        // What the trade paid for rounding goes to senior alone.
+                        assert_eq!(compound.quote.settlement_rounding.junior, 0);
+                        assert_eq!(compounded.side(asset).fees.junior.seed_swap_amount, fee / 2);
                     } else {
                         let gain = junior_value(&compounded) - junior_value(&baseline);
                         // One hundred atoms of the six-decimal fixture tokens.

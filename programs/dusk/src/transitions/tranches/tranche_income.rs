@@ -1,7 +1,8 @@
 use super::TrancheRevenueSource;
 use crate::{
+    constants::BPS_DENOMINATOR,
     errors::ErrorCode,
-    math::distribute_growth_q64,
+    math::{distribute_growth_q64, mul_div_u128},
     state::{TrancheCapital, TrancheIncome, TrancheRevenueCarry},
 };
 use anchor_lang::prelude::*;
@@ -117,6 +118,33 @@ impl TrancheIncome {
             *remainder = carry;
         }
         Ok(allocation.senior)
+    }
+
+    /// The least `allocate` gives senior and junior of a swap fee of at least
+    /// `credit`, whatever the carry holds: both parts round down.
+    pub(crate) fn sure_swap_fee_parts(&self, credit: u64) -> Result<(u64, u64)> {
+        if !self.initialized {
+            return Ok((credit, 0));
+        }
+        let part = |share_bps: u16| -> Result<u64> {
+            let part = mul_div_u128(u128::from(credit), u128::from(share_bps), u128::from(BPS_DENOMINATOR))?;
+            u64::try_from(part).map_err(|_| ErrorCode::MarketMathOverflow.into())
+        };
+        let senior_share_bps = BPS_DENOMINATOR
+            .checked_sub(self.income_share_bps)
+            .ok_or(ErrorCode::InvalidParameterUpdate)?;
+        Ok((part(senior_share_bps)?, part(self.income_share_bps)?))
+    }
+
+    /// Swap fee paid to junior alone, over its receipts.
+    pub(crate) fn credit_swap_fee(&mut self, amount: u64) -> Result<()> {
+        let (growth, remainder) = distribute_growth_q64(amount, self.receipt_supply, self.swap_remainder)?;
+        self.swap_growth_q64 = self
+            .swap_growth_q64
+            .checked_add(growth)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        self.swap_remainder = remainder;
+        Ok(())
     }
 
     pub fn senior_supply(&self, common_supply: u64) -> Result<u64> {
