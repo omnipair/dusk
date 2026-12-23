@@ -147,10 +147,12 @@ market reference but do not execute an hLP hedge by themselves.
 ## Compute budgets
 
 A transaction without a compute limit gets 200,000 units, less than most Dusk
-trades use. Every transaction builder (`swapTransaction`,
-`buildSwapTransaction`, `buildOpenLeverageTransaction` and so on) therefore
-leads with a limit sized to the market. A bare instruction cannot carry one:
-when you compose `swapInstruction` and the like yourself, add
+trades use. Every builder of a swap, liquidity, lending or leverage transaction
+(`swapTransaction`, `buildOpenLeverageTransaction`, `referredBorrow` and so on)
+therefore leads with a limit sized to the market. Leverage trades also request
+a 256 KiB heap, since an opening across a curve-ramp step comes close to the
+default 32 KiB. A bare instruction cannot carry a budget: when you compose
+`swapInstruction` and the like yourself, add
 `computeBudgetInstructions(action, market)` once, before binding any
 instruction index.
 
@@ -171,9 +173,9 @@ a concentrated curve without hLP. Oracle-guided markets take
 the oracle budget (1,400,000 units and a 256 KiB heap) for every action. A
 token's transfer hook adds its own cost.
 
-The runtime rejects a transaction with two compute limits, and a priority fee
-is charged on the limit, not on what is used. To pay less, simulate, then
-replace the limit in place with the simulated use plus a margin.
+The runtime rejects a transaction with two compute limits or two heap requests,
+and a priority fee is charged on the limit, not on what is used. To pay less,
+simulate, then replace the limit in place with the simulated use plus a margin.
 
 ## Protocol revenue defaults
 
@@ -1201,8 +1203,11 @@ The first deposit into a side with no receipts must borrow at least one atom
 of the opposite asset, or it fails `HlpFirstDepositTooSmall`. On such a side the
 preview also reports `minFirstDepositNet` and `minFirstDepositGross`: two
 opposite atoms' worth at the reserve ratio behind the funding ceiling, after the
-recenter-bucket premium. Both are zero once the side has receipts. The exact
-boundary can be lower, so simulate the deposit for amounts below the quote.
+recenter-bucket premium and the settlement rounding. Both are zero once the side
+has receipts. The exact boundary can be lower, so simulate the deposit for
+amounts below the quote. Every hLP deposit pays settlement rounding to ordinary
+LPs, one atom of each mint valued in the deposited asset (two or three atoms on
+a 6-decimal pair); a deposit no larger than that fails.
 
 `Ready` and the capacity ceiling do not guarantee execution for every amount.
 Simulate the completed deposit transaction to check rounding, cash custody,

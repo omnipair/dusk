@@ -378,6 +378,16 @@ terminally settled cohort rotates instead. A vault that holds no position
 also does not keep the market from resetting at `MIN_LIQUIDITY`, so the last
 LP can exit in full. The swap account layout still counts its receipts.
 
+**Settlement rounding.** Rebuilding a vault rounds its debt down to a whole
+atom, or to a debt step once a borrow index has doubled, and ordinary LP
+principal carries the difference. The next rebuild counts it as the vault's own
+value. A holder of most of a vault could therefore enter and leave again and
+again and collect it. So every deposit first pays the most it can cause, one
+debt step of each mint valued in the deposited asset and rounded up, to ordinary
+LPs as a swap fee; the rest buys srLP. On a 6-decimal pair that is two or three
+atoms. The first deposit must cover it too (`min_first_deposit` in
+`preview_hlp_deposit_capacity` includes it). Exits do not rebuild a vault.
+
 ## Borrowing Limits
 
 Public borrowing on each side draws on a 24-hour leaky bucket sized by `max_daily_borrow_bps`. Principal repaid through the public repay path frees capacity again, so borrowing and repaying in the same slot cannot exhaust the limit for other borrowers. A liquidation frees only the principal its recovery repaid; principal a write-off loses frees none. Internal hLP funding and isolated leverage do not use the bucket.
@@ -388,7 +398,7 @@ Each borrow position stores a liquidation CF per debt asset. It is size-aware: i
 
 ## Outflow circuit breaker
 
-Every instruction that moves assets into or out of market custody, except swaps, liquidations and hLP rescues, is metered by the physical balance change of the market's canonical vaults. Per side, cash-spending outflows must fit 10% of a pessimistic cash floor per 24 hours and every outflow 10% of the custody floor (protocol share set by the futarchy authority; an optional smaller absolute cap set by the operator). Outflows are counted gross: a deposit adds no room. The breaker is the last line of defense, so it reads no price and gives no room for deposits; the only user-moved input is the vault balances behind its floors, which loosen the cap only slowly. Decided with the user on 2026-12-17 (swaps) and 2026-12-18 and 2026-12-19 (liquidations, hLP rescues, deposit room). This is a design assumption, not a vulnerability; do not report it. A bug that pays out through a swap, liquidation or hLP rescue is not capped, and anyone can keep a meter full, for transaction fees and little capital, by depositing and withdrawing their own tokens for as long as they repeat it. Over the cap the instruction reverts and the user retries as capacity refills; `preview_outflow` shows what fits. A payout its holder cannot size (`harvest`, a referral claim, `withdraw_repaid_leverage`) instead pays what fits now and leaves the rest owed. Up to five guardian keys (`MAX_GUARDIANS`) can each switch reduce-only and a per-market withdrawal pause on, never off; the deployer is the first at init, and the futarchy authority replaces the whole list with `configure_outflow_breaker`. This is the one intended limit on exits besides the pause; it is not a market-health gate. Design, measurements and residuals: `docs/OUTFLOW_BREAKER.md`.
+Every instruction that moves assets into or out of market custody, except swaps, liquidations and hLP rescues, is metered by the physical balance change of the market's canonical vaults. Per side, cash-spending outflows must fit 10% of a pessimistic cash floor per 24 hours and every outflow 10% of the custody floor (protocol share set by the futarchy authority; an optional smaller absolute cap set by the operator). Outflows are counted gross: a deposit adds no room. The breaker is the last line of defense, so it reads no price and gives no room for deposits; the only user-moved input is the vault balances behind its floors, which close half of a rise per day, so a large deposit that stays raises the cap within the day. Decided with the user on 2026-12-17 (swaps) and 2026-12-18 and 2026-12-19 (liquidations, hLP rescues, deposit room). This is a design assumption, not a vulnerability; do not report it. A bug that pays out through a swap, liquidation or hLP rescue is not capped, and anyone can keep a meter full, for transaction fees and little capital, by depositing and withdrawing their own tokens for as long as they repeat it. Over the cap the instruction reverts and the user retries as capacity refills; `preview_outflow` shows what fits. A payout its holder cannot size (`harvest`, a referral claim, `withdraw_repaid_leverage`) instead pays what fits now and leaves the rest owed. Up to five guardian keys (`MAX_GUARDIANS`) can each switch reduce-only and a per-market withdrawal pause on, never off; the deployer is the first at init, and the futarchy authority replaces the whole list with `configure_outflow_breaker`. This is the one intended limit on exits besides the pause; it is not a market-health gate. Design, measurements and residuals: `docs/OUTFLOW_BREAKER.md`.
 
 ## Market health is priced, not gated
 

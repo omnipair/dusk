@@ -168,11 +168,13 @@ unit replay).
 ## Guarantee
 
 Per side and meter, over a window of length T: metered raw outflow ≤
-`cap × (1 + T / 24 h)`, whatever flowed in meanwhile. Within one instruction
+`cap × (1 + T / 24 h)`, where `cap` is the largest the cap was in the window.
+Deposits add no room of their own, but one that stays raises the floors, by
+half the gap a day, and the cap with them (residual 11). Within one instruction
 a fee-bearing deposit counts at its gross amount, so spendable custody can fall
 by that deposit's transfer fee beyond the bound (residual 10). Value that leaves through
 swaps, liquidations or hLP rescues is outside this bound. Any 24 h span can see
-up to about twice the cap (burst plus refill), as with every token bucket.
+up to about twice that cap (burst plus refill), as with every token bucket.
 
 ## Measured
 
@@ -257,3 +259,9 @@ rescues is not bounded (residuals 1 and 2).
     out, spendable custody can fall by the room plus that deposit's transfer
     fee. The extra is the fee, which goes to the mint's withdraw authority,
     not to the caller.
+11. A deposit that stays raises the cap within the day. On a pool of 1,000,000
+    with a cap of 100,000, at most 264,974 leaves in the 24 hours after a
+    deposit of the pool's own size and 950,505 after one of ten times it
+    (232,643 and 576,003 with the earlier 2.4-day rise). The depositor's own
+    tokens leave through the same meter, so raising the cap this way locks more
+    capital than it lets out.

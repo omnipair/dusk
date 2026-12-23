@@ -596,13 +596,32 @@ reported from outside:
 | ID | Severity | Finding | Outcome |
 | --- | --- | --- | --- |
 | NM-MAIN-AMM-01 | Medium | A swap that re-hedges an hLP vault without building a post-trade cache changed the srLP supply but not the recorded depth per share, so the controller committed recenters nobody had funded: 19 in 30 slots of trending flow on a 12/12-decimal market, and the first swap after any vault activation. | Fixed where every settlement writes the supply: depth per share is recorded again at the stored curve, keeping the protected buffer. A liquidation that writes off a loss now measures it against the supply it settled at. |
-| Known limit (#170) | Low | An hLP entry could revert with `HlpSettlementUnavailable` over whole-atom rounding. It was documented for an expensive base. Measured, it also refused up to a quarter of entries beside a vault holding under about a million atoms, at any price. | Fixed: exposure within one debt step plus one atom of the coarser mint counts as settled, and an entry that ends settled is accepted from any starting state. Over 37 market shapes and about 33,000 random entries none is refused and no holder loses more than 2.5 atoms. |
+| Known limit (#170) | Low | An hLP entry could revert with `HlpSettlementUnavailable` over whole-atom rounding. It was documented for an expensive base. Measured, it also refused up to a quarter of entries beside a vault holding under about a million atoms, at any price. | Fixed: exposure within one debt step plus one atom of the coarser mint counts as settled, and an entry that ends settled is accepted from any starting state. Over 37 market shapes and about 33,000 random entries none is refused and no holder loses more than 2.5 atoms. The entrant pays the settlement rounding (UH-01 below). |
 | External report | Medium | Comparisons and divisions past 128 bits ran loops of software divisions, so a recentering swap on a deep concentrated market passed the 1.4M compute limit and the market stopped trading (2.02M units at 12M tokens a side with hLP). Emergency liquidations and leverage trades passed it too. | Fixed: both use exact 256-bit products and a fixed-cost division, and their cost levels off with depth. |
 | Compute, found while fixing it | Medium | Every quote on a market with the divergence fee searched for the fee's cap threshold in about 49 steps, and rebuilt the same curve up to 23 times. A leverage opening on the first mainnet market used up to 1.35M of the 1.4M limit. | Fixed with identical results: a path that ends within the cap needs no threshold, any other solves it in closed form, and a trade reuses its curve geometry. The opening costs 0.78M. |
 
 The remaining findings of that run are open: NM-MAIN-LEV-01 (an entry far above
 the EMA is bounded only by the opener's own limit price), NM-MAIN-XF-01 (srLP
 add or remove moves spot slightly after a no-swap write-off) and the Infos.
+
+### Audits of the upgrade branch (2026-12-23)
+
+Two blind `nemesis-auditor` runs on `0241dd29`, one on the math and one on hLP
+entries, the breaker, the delegate and the names. The math run replayed millions
+of old and new results and found every one identical.
+
+| ID | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| UH-01 | High on mints whose atom is worth a cent or more | Accepting every settled entry let a holder of most of a vault enter and leave again and again and collect the debt rounding from ordinary LPs: +$180 in 400 pairs on a 0-decimal $1 token. The old rule stopped the loop after one pair. | Fixed: every entry pays the rounding first, to ordinary LPs, as a fee outside the curve. The audit's own loops now lose on all eight mints. `repeated_hlp_entries_never_earn_the_settlement_rounding` fails without the payment. |
+| UH-02 | Medium, in the deployed program too | The same rounding through swap round trips. A stronger search than the audit's (entries, exits, trades there and back, in up to four steps) earns up to 0.7 atoms a round for a vault holder. Where both mints are coarse, an ordinary LP earns up to 3.7 atoms a round from the vaults. | Open, see "Coarse mints" below. |
+| UH-03 | Low (docs) | The breaker's stated guarantee ignored that a deposit which stays raises the cap within the day. | Fixed: the bound uses the largest cap in the window, and residual 11 gives the measured effect. |
+| UH-04 | Info | The first operation after the upgrade can read a depth record the old program left stale, and one unfunded recenter could commit. | The live market's record matched its curve exactly on 2026-12-23 (slot 485,009,230). Check it again just before the upgrade, or make any LP operation first. |
+| UH-05 | Info | Interface files and a test were missing for the new delegate instruction, and AGENTS.md said Dusk was not deployed. | Fixed. |
+| UM-01 | Low | A model of the heap put a leverage opening across a curve-ramp step 208 to 540 bytes past the default 32 KiB. | Not reproduced: on the SBF binary the opening it describes, with both vaults, the side's first leverage vault, a referral and a due step, fits the default heap, and a LiteSVM test now holds it there. SDK leverage budgets request a larger heap as margin. |
+
+Found while fixing these: the SDK's `addToLeverageTransaction` carried the
+lending limit and the referred builders carried none. The SDK now reads the limit
+from the instruction itself.
 
 An oracle-guided decrease with an hLP vault stays the heaviest instruction:
 1.10M units on a small pool and 1.30M on one of fifteen million base tokens.

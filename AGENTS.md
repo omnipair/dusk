@@ -1,9 +1,9 @@
 # Project Context
 
-- Dusk is under active development and has not been deployed to production.
-- There are no production markets, legacy deployed accounts, or migration constraints unless the user explicitly introduces them.
+- Dusk is deployed on mainnet and has live markets. A change must keep every stored account readable, or come with a migration the user has approved.
+- A new program version reaches mainnet only through the user's own release decision; do not deploy from a development session.
 - Do not disable features, add production-only launch gates, or make deployment/release-scope decisions merely to close an audit finding. Surface the unresolved design risk and ask before changing product scope.
-- A Cargo feature named `production` is a prospective build profile, not evidence that a production deployment exists.
+- The Cargo feature named `production` is a build profile. It does not say which build is deployed.
 
 # Risk Design Principles
 
