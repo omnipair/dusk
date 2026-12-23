@@ -64,10 +64,8 @@ pass more if a scheduled fee change may land first. The price the deposit
 seeds must also lie within 10 bps of the bootstrap price, so a deposit whose
 cost is only a few quote atoms is refused with `InvalidSettlementPrice`.
 Add and remove liquidity first apply a due, funded recenter on concentrated
-markets, which costs about as much as a recentering swap (about 327k compute
-units measured). `addLiquidityTransaction` and `removeLiquidityTransaction`
-lead with a `LIQUIDITY_RECENTER_COMPUTE_UNIT_LIMIT` compute limit there; raw
-instruction callers should size the limit by simulation. New shares are priced
+markets, which costs about as much as a recentering swap (see "Compute
+budgets"). New shares are priced
 including any retained recenter surcharge the controller could not yet deploy,
 and `previewAddLiquidity` returns the same amount.
 
@@ -136,7 +134,8 @@ budgets. When composing **raw instructions**, add
 `oracleComputeBudgetInstructions(policy)` once before constructing any
 index-bound flash plan; do not prepend instructions after binding its indices.
 Resolve `oracleReadAccounts(policy)` for direct Anchor calls. Zero weight needs
-neither feed accounts nor OP budgets. Simulate the whole transaction, including
+neither feed accounts nor OP budgets, only the ordinary limit in "Compute
+budgets". Simulate the whole transaction, including
 any provider update and callback: a passing isolated price calculation does not
 establish route feasibility.
 
@@ -144,6 +143,37 @@ A stale or invalid source rejects price-sensitive operations. Direct repayment
 in the debt token and adding collateral remain possible without a valid price;
 this does not permit a collateral sale or removal. Oracle updates change the
 market reference but do not execute an hLP hedge by themselves.
+
+## Compute budgets
+
+A transaction without a compute limit gets 200,000 units, less than most Dusk
+trades use. Every transaction builder (`swapTransaction`,
+`buildSwapTransaction`, `buildOpenLeverageTransaction` and so on) therefore
+leads with a limit sized to the market. A bare instruction cannot carry one:
+when you compose `swapInstruction` and the like yourself, add
+`computeBudgetInstructions(action, market)` once, before binding any
+instruction index.
+
+The most one instruction used on the finished binary, from a small pool to a
+trillion tokens a side, with a recenter due and every dynamic fee on:
+
+| Action | CPMM | CPMM + hLP | Concentrated | Concentrated + hLP |
+| --- | --- | --- | --- | --- |
+| `swap` | 148k | 312k | 511k | 755k |
+| `liquidity` (add, remove) | 172k | 263k | 464k | 595k |
+| `lending` (collateral, borrow, repay) | 209k | 268k | 318k | 398k |
+| `leverage` (open, increase, decrease, close) | 284k | 523k | 705k | 952k |
+
+`COMPUTE_UNIT_LIMITS` adds at least 10% to these. Leverage takes the
+1,400,000 maximum, since apps often add orders to the same transaction. An
+ordinary swap costs far less than the maximum: about 99k on a CPMM and 130k on
+a concentrated curve without hLP. Oracle-guided markets take
+the oracle budget (1,400,000 units and a 256 KiB heap) for every action. A
+token's transfer hook adds its own cost.
+
+The runtime rejects a transaction with two compute limits, and a priority fee
+is charged on the limit, not on what is used. To pay less, simulate, then
+replace the limit in place with the simulated use plus a margin.
 
 ## Protocol revenue defaults
 
@@ -547,6 +577,12 @@ Both programs' aliases apply IDL-generic types that accept any Anchor IDL
 type, such as `DuskIdl` or `LeverageDelegateIdl`:
 `ProgramInstructionArgs<Idl, Name>`, `ProgramInstructionAccounts<Idl, Name>`
 and `ProgramDefinedInput<Idl, TypeName>`.
+
+Closing a position leaves its other exit orders behind: a stop-loss that fills
+leaves the take-profit beside it, holding its rent. Once the position account
+is closed, anyone can close such an order with `closeOrphanedOrderInstruction`
+and the rent returns to the order's owner. While the position is open, or holds
+a parked payout, only the owner can cancel its orders.
 
 ### Leverage funding
 

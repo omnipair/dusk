@@ -50,5 +50,6 @@ export * from "./risk-pricing.js";
 export * from "./tranche-client.js";
 
 export * from "./oracle.js";
+export * from "./compute-budget.js";
 
 export * from "./protocol-auctions.js";

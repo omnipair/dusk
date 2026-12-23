@@ -40,7 +40,7 @@ test("uses the constrained pair API, verifies every document and preserves base/
     assert.equal(result.baseHlp.json.name, "META hLP");
     assert.equal(result.quoteHlp.json.symbol, "hUSDC");
     assert.equal(result.junior?.uri, f.uris.junior);
-    assert.equal(JSON.parse(readFileSync(join(f.outDir, "srlp.json"), "utf8")).name, "META/USDC srLP");
+    assert.equal(JSON.parse(readFileSync(join(f.outDir, "srlp.json"), "utf8")).name, "META/USDC Senior LP");
   } finally { globalThis.fetch = previous; rmSync(f.outDir, { recursive: true, force: true }); }
 });
 

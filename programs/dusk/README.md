@@ -56,8 +56,10 @@ Dusk exposes the current market instruction set:
 
 `initialize_junior` and `rotate_hlp_cohort` are permissionless, so neither
 takes receipt metadata from its caller. A new junior generation derives its
-Metaplex name, symbol and URI from the market's srLP record (the srLP name
-plus " Junior", a "j"-prefixed symbol, the same URI). A rotated hLP cohort
+Metaplex name, symbol and URI from the market's srLP record: "Senior LP"
+becomes "Junior LP" (or "srLP" "jrLP"), an "sr" symbol prefix becomes "jr",
+and the URI is the same; any other name gains " Junior" and any other symbol a
+"j". A rotated hLP cohort
 copies the retiring receipt's record, and its replacement mint may carry
 only the transfer-hook extension, never embedded Token-2022 metadata. The
 operator can still edit current receipts' metadata with `update_lp_metadata`.

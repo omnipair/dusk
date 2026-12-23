@@ -114,6 +114,16 @@ test("cancelOrderInstruction encodes the same bytes as before, however the order
   await assert.rejects(orders.cancelOrderInstruction({ owner, orderId: 9n }), /needs `order`, or `leveragePosition`/);
 });
 
+test("closeOrphanedOrderInstruction names the closed position and needs no signature", async () => {
+  const order = deriveLeverageOrderAddress(leveragePosition, owner, 9n, program.programId)[0];
+  const expected = await program.methods.closeOrphanedLeverageOrder().accounts({ order, owner, leveragePosition }).instruction();
+  assert.equal(expected.keys.some(meta => meta.isSigner), false);
+  for (const located of [{ leveragePosition }, { market, positionId }, { leveragePosition, order }]) {
+    assertSameInstruction(await orders.closeOrphanedOrderInstruction({ owner, orderId: 9n, ...located }), expected);
+  }
+  await assert.rejects(orders.closeOrphanedOrderInstruction({ owner, orderId: 9n, order }), /leveragePosition/);
+});
+
 test("yield settlement requires the owner's signature only when requested", async () => {
   const instruction = program.idl.instructions.find((ix) => ix.name === "settleHlpOrderYield");
   const accounts = Object.fromEntries(instruction.accounts.map((account, i) => [account.name, key(i + 10)]));

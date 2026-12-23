@@ -8,7 +8,8 @@ import { AddressLookupTableAccount, PublicKey, TransactionInstruction } from "@s
 import { marketCreationLookupTablePlan, marketCreationV0Transaction } from "../dist/market-launch.js";
 
 import IDL from "../dist/idl_v2.js";
-import { DuskWrite, LIQUIDITY_RECENTER_COMPUTE_UNIT_LIMIT } from "../dist/write.js";
+import { DuskWrite } from "../dist/write.js";
+import { COMPUTE_UNIT_LIMITS, computeBudgetInstructions } from "../dist/compute-budget.js";
 import { defaultMarketLaunchConfig, MARKET_PARAMS_HASH_DOMAIN } from "../dist/market-bootstrap.js";
 import { deriveJuniorCohortAddress, deriveTokenMetadataAddress, TOKEN_METADATA_PROGRAM_ID, MARKET_LAYOUT_VERSION } from "../dist/constants.js";
 
@@ -28,7 +29,7 @@ const provider = {
   wallet: { publicKey: owner },
 };
 const program = new anchor.Program(IDL, provider);
-program.account.market.fetch = async () => ({ version: MARKET_LAYOUT_VERSION,
+program.account.market.fetch = async () => ({ version: MARKET_LAYOUT_VERSION, config: { amm: { peakAmplificationNad: 1_000_000_000n } },
   operator: {revenueRecipient:owner,revenueEpoch:new anchor.BN(0)},
   srlpMint: key(7),
   baseSide: { assetMint: baseMint },
@@ -264,8 +265,8 @@ test("transaction helpers and generic builds over oracle-reading instructions ca
     const cancel = await writer.transaction("convertTranche", { cancelExit: {} }, { accounts: trancheAccounts });
     assert.equal(cancel.instructions.length, 1);
     assert.ok(!cancel.instructions[0].keys.some(meta => meta.pubkey.equals(key(21))));
+    const conversion = await writer.transaction("convertTranche", [{ convertExit: { minimumSenior: 1n } }], { accounts: trancheAccounts });
     const transactions = await Promise.all([
-      writer.transaction("convertTranche", [{ convertExit: { minimumSenior: 1n } }], { accounts: trancheAccounts }),
       writer.depositCollateralTransaction({ ...lending, depositAmount: 100n }),
       writer.withdrawCollateralTransaction({ ...lending, withdrawAmount: 1n, minAssetAmountOut: 0n, minLiquidationCfBps: 0 }),
       writer.repayTransaction({ market, owner, positionId, debtAssetMint: baseMint, collateralAssetMint: quoteMint,
@@ -273,12 +274,14 @@ test("transaction helpers and generic builds over oracle-reading instructions ca
       writer.addLiquidityTransaction({ ...srlp, baseDepositAmount: 100n, quoteDepositAmount: 100n, minSrlpAmount: 0n }),
       writer.removeLiquidityTransaction({ ...srlp, srlpAmount: 1n, minBaseAmountOut: 0n, minQuoteAmountOut: 0n }),
     ]);
-    for (const tx of transactions) {
+    for (const tx of [conversion, ...transactions]) {
       const action = tx.instructions.at(-1);
       assert.ok(action.programId.equals(client.programId));
       assert.equal(action.keys.some(meta => meta.pubkey.equals(key(21))), lambdaBps > 0);
-      // A positive weight needs the heap frame and unit limit ahead of the action.
-      assert.deepEqual(tx.instructions.slice(0, -1).map(ix => ix.data[0]), lambdaBps > 0 ? [1, 2] : []);
+      // A positive weight needs the heap frame and unit limit ahead of the
+      // action; a native market only the limit, and a conversion neither.
+      assert.deepEqual(tx.instructions.slice(0, -1).map(ix => ix.data[0]),
+        lambdaBps > 0 ? [1, 2] : tx === conversion ? [] : [2]);
       if (lambdaBps > 0) {
         assert.equal(tx.instructions[0].data.readUInt32LE(1), 256 * 1024);
         assert.equal(tx.instructions[1].data.readUInt32LE(1), 1_400_000);
@@ -304,26 +307,60 @@ test("generic junior initialization includes the market oracle when replacing a 
   }
 });
 
-test("liquidity transactions on concentrated markets budget for a recenter", async () => {
+test("every transaction that can pass the default compute limit leads with one sized to its market", async () => {
   const state = await program.account.market.fetch();
-  const client = new anchor.Program(IDL, provider);
-  client.account.market.fetch = async () => ({ ...state, oracle: { policy: policy(0) },
-    config: { amm: { peakAmplificationNad: new anchor.BN(4_000_000_000), adjustmentStepNad: new anchor.BN(1_000_000) } } });
-  const writer = new DuskWrite(client);
   const srlp = { market, owner, baseMint, quoteMint, srlpMint: key(7),
     ownerBaseAccount: key(8), ownerQuoteAccount: key(9), ownerSrlpAccount: key(10) };
-  for (const tx of await Promise.all([
-    writer.addLiquidityTransaction({ ...srlp, baseDepositAmount: 100n, quoteDepositAmount: 100n, minSrlpAmount: 0n }),
-    writer.removeLiquidityTransaction({ ...srlp, srlpAmount: 1n, minBaseAmountOut: 0n, minQuoteAmountOut: 0n }),
-  ])) {
-    assert.equal(tx.instructions.length, 2);
-    assert.equal(tx.instructions[0].data[0], 2);
-    assert.equal(tx.instructions[0].data.readUInt32LE(1), LIQUIDITY_RECENTER_COMPUTE_UNIT_LIMIT);
+  const lending = { market, owner, positionId };
+  const leverage = { market, owner, positionOwner: owner, positionId, debtAsset: "quote", debtMint: quoteMint,
+    collateralMint: baseMint, ownerDebtAccount: key(9) };
+  const vault = (current, hlpSupply) => ({ ...current, hlpSupply: new anchor.BN(hlpSupply), residualExposure: new anchor.BN(0) });
+  for (const [shape, amplification, hlpSupply] of [
+    ["cpmm", 1_000_000_000, 0], ["cpmmHlp", 1_000_000_000, 1], ["concentrated", 4_000_000_000, 0], ["concentratedHlp", 4_000_000_000, 1],
+  ]) {
+    const client = new anchor.Program(IDL, provider);
+    client.account.market.fetch = async () => ({ ...state, oracle: { policy: policy(0) },
+      config: { amm: { peakAmplificationNad: new anchor.BN(amplification) } },
+      baseHlpVault: vault(state.baseHlpVault, 0), quoteHlpVault: vault(state.quoteHlpVault, hlpSupply) });
+    const writer = new DuskWrite(client);
+    const swapAccounts = { trader: owner, assetInMint: baseMint, assetOutMint: quoteMint, reserveInVault: key(11), reserveOutVault: key(12),
+      traderAssetInAccount: key(8), traderAssetOutAccount: key(9), futarchyAuthority: key(13), tokenProgram: key(14), token2022Program: key(15) };
+    const amounts = { exactAssetIn: 1n, minAssetOut: 1n };
+    for (const [action, transactions] of Object.entries({
+      swap: [
+        writer.swapTransaction(amounts, { market, accounts: swapAccounts }),
+        writer.buildSwapTransaction({ market, trader: owner, assetInMint: baseMint, assetOutMint: quoteMint, ...amounts }),
+        writer.transaction("swap", amounts, { accounts: { market, ...swapAccounts } }),
+      ],
+      liquidity: [
+        writer.addLiquidityTransaction({ ...srlp, baseDepositAmount: 100n, quoteDepositAmount: 100n, minSrlpAmount: 0n }),
+        writer.removeLiquidityTransaction({ ...srlp, srlpAmount: 1n, minBaseAmountOut: 0n, minQuoteAmountOut: 0n }),
+      ],
+      lending: [
+        writer.depositCollateralTransaction({ ...lending, assetMint: baseMint, ownerAssetAccount: key(6), depositAmount: 100n }),
+        writer.buildBorrowTransaction({ ...lending, debtAssetMint: quoteMint, collateralAssetMint: baseMint, borrowAmount: 1n, minDebtAmountOut: 1n }),
+      ],
+      leverage: [
+        writer.buildOpenLeverageTransaction({ ...leverage, marginAmount: 1n, multiplierBps: 20_000, minCollateralOut: 1n }),
+        writer.closeLeverageTransaction({ ...leverage, minAmountOut: 0n }),
+      ],
+    })) {
+      for (const tx of await Promise.all(transactions)) {
+        assert.equal(tx.instructions.length, 2, `${action} on ${shape}`);
+        assert.equal(tx.instructions[0].data[0], 2);
+        assert.equal(tx.instructions[0].data.readUInt32LE(1), COMPUTE_UNIT_LIMITS[action][shape], `${action} on ${shape}`);
+      }
+    }
+    // A bare instruction carries no budget; the helper builds the same one.
+    assert.equal((await writer.swapInstruction(amounts, { market, accounts: swapAccounts })).data[0] === 2, false);
+    const [limit, ...rest] = computeBudgetInstructions("swap", await client.account.market.fetch());
+    assert.equal(rest.length, 0);
+    assert.equal(limit.data.readUInt32LE(1), COMPUTE_UNIT_LIMITS.swap[shape]);
   }
-  // Collateral paths never recenter and keep the default budget.
-  const deposit = await writer.depositCollateralTransaction({ market, owner, positionId, assetMint: baseMint,
-    ownerAssetAccount: key(6), depositAmount: 100n });
-  assert.equal(deposit.instructions.length, 1);
+  // An oracle-guided market keeps its heap frame and the transaction maximum.
+  const oracle = computeBudgetInstructions("swap", { ...state, oracle: { policy: policy() } });
+  assert.deepEqual(oracle.map(ix => ix.data[0]), [1, 2]);
+  assert.equal(oracle[1].data.readUInt32LE(1), 1_400_000);
 });
 
 test("hLP liquidity actions preserve a caller-supplied oracle policy", async () => {

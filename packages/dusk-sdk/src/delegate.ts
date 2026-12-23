@@ -422,25 +422,45 @@ export class DuskLeverageOrders {
     return new Transaction().add(await this.cancelOrderInstruction(params));
   }
 
+  /**
+   * Close an exit order whose position no longer exists. Anyone may send it;
+   * the rent returns to the order's owner. The program refuses with
+   * `PositionStillOpen` while the position account exists, parked payouts
+   * included.
+   */
+  async closeOrphanedOrderInstruction(
+    params: CancelLeverageOrderParams
+  ): Promise<TransactionInstruction> {
+    const owner = address(params.owner);
+    const orderId = checkedOrderId(normalizeInstructionArgs(this.program.idl, "cancelLeverageOrder", {
+      orderId: params.orderId,
+    } satisfies LeverageDelegateInstructionArgs<"cancelLeverageOrder">));
+    const leveragePosition = this.resolvePositionAddress(params);
+    const order = address(params.order ?? this.resolveOrderAddress(params, orderId));
+    return this.anchorBuilder("closeOrphanedLeverageOrder", [], {
+      accounts: { order, owner, leveragePosition } satisfies LeverageDelegateInstructionAccounts<"closeOrphanedLeverageOrder">,
+    }).instruction();
+  }
+
+  private resolvePositionAddress(params: CancelLeverageOrderParams): PublicKey {
+    if (params.leveragePosition) return address(params.leveragePosition);
+    if (!params.market || !params.positionId) {
+      throw new Error(
+        "Cancelling an order needs `order`, or `leveragePosition`, or both `market` and `positionId`"
+      );
+    }
+    return deriveLeveragePositionAddress(
+      address(params.market),
+      address(params.owner),
+      address(params.positionId),
+      address(params.namespaceAuthority ?? params.owner),
+      this.duskProgramId
+    )[0];
+  }
+
   private resolveOrderAddress(params: CancelLeverageOrderParams, orderId: string): PublicKey {
-    const leveragePosition = params.leveragePosition
-      ? address(params.leveragePosition)
-      : (() => {
-          if (!params.market || !params.positionId) {
-            throw new Error(
-              "Cancelling an order needs `order`, or `leveragePosition`, or both `market` and `positionId`"
-            );
-          }
-          return deriveLeveragePositionAddress(
-            address(params.market),
-            address(params.owner),
-            address(params.positionId),
-            address(params.namespaceAuthority ?? params.owner),
-            this.duskProgramId
-          )[0];
-        })();
     return deriveLeverageOrderAddress(
-      leveragePosition,
+      this.resolvePositionAddress(params),
       address(params.owner),
       orderId,
       this.program.programId

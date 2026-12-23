@@ -1396,14 +1396,14 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
   }
 
   // Leaves `room` atoms of payout room on one side (0 base, 1 quote), as if
-  // the day's other outflows had used the rest of the half-cap lane claims
+  // the day's other outflows had used the rest of the 75% lane claims
   // and repaid leverage withdrawals share with borrows, on both meters.
   function squeezeOutflowRoom(marketAddress: PublicKey, side: number, room: bigint) {
     standOutflowBalances(marketAddress);
     editOutflow(marketAddress, (outflow) => {
       const share = BigInt(outflow.cap_bps.toString());
       for (const meter of outflow.sides[side].meters) {
-        const lane = BigInt(meter.floor_nad.toString()) * share / 10_000n / 2n;
+        const lane = BigInt(meter.floor_nad.toString()) * share / 10_000n * 3n / 4n;
         meter.level_nad = new BN((lane - room * 1_000_000_000n).toString());
       }
     });
@@ -1449,7 +1449,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
 
   async function openBaseHedge(
     fixture: Awaited<ReturnType<typeof addBalancedLiquidity>>,
-    depositAmount = 10_000,
+    depositAmount: number | bigint = 10_000,
     existingOwnerBaseHlpAccount?: PublicKey,
     oracleAccounts: {pubkey: PublicKey; isWritable: boolean; isSigner: boolean}[] = []
   ) {
@@ -1479,7 +1479,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
 
     const tx = await program.methods
       .depositSingleSided({
-        depositAmount: new BN(depositAmount),
+        depositAmount: new BN(depositAmount.toString()),
         minHlpAmount: new BN(1),
       })
       .accounts({
@@ -1517,7 +1517,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
 
   async function openQuoteHedge(
     fixture: Awaited<ReturnType<typeof addBalancedLiquidity>>,
-    depositAmount = 20_000,
+    depositAmount: number | bigint = 20_000,
     existingOwnerQuoteHlpAccount?: PublicKey,
     oracleAccounts: {pubkey: PublicKey; isWritable: boolean; isSigner: boolean}[] = []
   ) {
@@ -1547,7 +1547,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
 
     const tx = await program.methods
       .depositSingleSided({
-        depositAmount: new BN(depositAmount),
+        depositAmount: new BN(depositAmount.toString()),
         minHlpAmount: new BN(1),
       })
       .accounts({
@@ -5644,6 +5644,45 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     await expectSwapMarketState(cpiEvent(ethSwap.transaction, "swapExecuted"), ethUsdc.market);
   });
 
+  // The first mainnet market's settings: 10x with a base hLP vault, both
+  // dynamic fees and compounding. Each quote prices the divergence surcharge
+  // along its path, and an opening quotes the curve four times, so this costs
+  // far more than the same trades on the static-fee fixtures.
+  it("measures a swap and a leverage opening with every dynamic fee on", async function () {
+    const config = marketConfig();
+    config.swapFeeBps = 25;
+    config.divergenceFeeShareCapBps = 30;
+    config.volatilityFeeShareCapBps = 20;
+    Object.assign(config.amm, {
+      peakAmplificationNad: new BN("10000000000"), coreHalfWidthBps: 150, fadeWidthBps: 475,
+      centerEmaHalfLifeMs: new BN(600_000), volatilityHalfLifeMs: new BN(600_000),
+      volatilityShockCapNad: new BN(1_000_000_000), volatilityCapNad: new BN(1_000_000_000),
+      divergenceFeeCoefficientNad: new BN(3_000_000), volatilityFeeCoefficientNad: new BN(2_000_000),
+      compoundingFeeBps: 2_500,
+    });
+    const label = "dynamic_fees_hlp";
+    const fixture = await addBalancedLiquidity(930, config, {
+      baseDeposit: 800_000_000, quoteDeposit: 1_500_000_000, minSrlp: 1,
+      baseMint: 5_000_000_000, quoteMint: 5_000_000_000,
+    }, 6, TOKEN_PROGRAM_ID, await fixedAssetMints(label, { base: 6, quote: 6 }));
+    await openBaseHedge(fixture, 12_000_000);
+    const remaining = hlpSwapAccounts(fixture);
+    for (const amount of [20_000_000, 5_000_000]) {
+      svm.warpToSlot(svm.getClock().slot + 300n);
+      svm.expireBlockhash();
+      const swap = await swapBaseForQuote(fixture, remaining, amount, 1);
+      recordPricedComputeScenario("swap_dynamic_fees_hlp", swap);
+    }
+    trackV2Instruction("swap", this.test?.title);
+    svm.warpToSlot(svm.getClock().slot + 300n);
+    svm.expireBlockhash();
+    const { measurement: opening } = await openQuoteDebtLeverage(
+      fixture, 5_000_000, remaining, 20_000, 1, false, undefined, fixedKeypair(`${label}:position_id`).publicKey
+    );
+    recordPricedComputeScenario("open_leverage_dynamic_fees_hlp", opening);
+    trackV2Instruction("openLeverage", this.test?.title);
+  });
+
   it("retains a concentrated dynamic surcharge as recentering principal on SBF", async function () {
     const config = marketConfig();
     config.swapFeeBps = MIN_CONCENTRATED_SWAP_FEE_BPS;
@@ -6335,6 +6374,47 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(recentered.quote_hlp_vault.hlp_supply.gt(new BN(0))).to.equal(true);
     expect(recentered.last_marginal_observation_e18.gt(new BN(0))).to.equal(true);
     expect(recentered.curve_revision.gt(recentered.risk_revision)).to.equal(true);
+  });
+
+  // Reserves whose curve products pass 128 bits: twelve million tokens a side,
+  // and a $0.00001 token with $2M of total liquidity. Repeated one-way trades
+  // of 2% of the pool make a recenter due on nearly every swap; none may
+  // reach the transaction limit, or the market stops trading both ways.
+  it("keeps recentering swaps affordable on deep markets", async function () {
+    this.timeout(120_000);
+    const unit = 1_000_000n;
+    let seed = 920;
+    for (const [base, quote] of [[12_000_000n, 12_000_000n], [100_000_000_000n, 1_000_000n]]) {
+      for (const hlp of [false, true]) {
+        const config = marketConfig();
+        config.divergenceFeeShareCapBps = 4_970;
+        config.amm.peakAmplificationNad = new BN("4000000000");
+        config.amm.coreHalfWidthBps = 100;
+        config.amm.fadeWidthBps = 400;
+        config.amm.divergenceFeeCoefficientNad = new BN("100000000000");
+        const fixture = await addBalancedLiquidity(seed++, config, {
+          baseDeposit: base * unit, quoteDeposit: quote * unit, minSrlp: 1,
+          baseMint: 3n * base * unit, quoteMint: 3n * quote * unit,
+        });
+        if (hlp) {
+          await openBaseHedge(fixture, base * unit / 10n);
+          await openQuoteHedge(fixture, quote * unit / 10n);
+        }
+        const center = () => decodedMarket(fixture.market).amm.center_price_e18.toString();
+        let previous = center();
+        let recenters = 0;
+        for (let i = 0; i < 12; i += 1) {
+          svm.warpToSlot(svm.getClock().slot + 40n);
+          svm.expireBlockhash();
+          const measurement = await swapBaseForQuote(fixture, hlp ? hlpSwapAccounts(fixture) : [], base * unit / 50n, 1);
+          recordSwapComputeScenario(hlp ? "deep_recenter_hlp" : "deep_recenter", measurement);
+          if (center() !== previous) recenters += 1;
+          previous = center();
+        }
+        trackV2Instruction("swap", this.test?.title);
+        expect(recenters >= 8, `${recenters} recenters`).to.equal(true);
+      }
+    }
   });
 
   it("keeps spot swaps live when hLP funding interest exceeds spare output cash", async function () {
@@ -7034,7 +7114,10 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
   // oracle-guided market, and check its step moved the remainder.
   it("measures depth refill steps on spot and leverage trades over an unpriced remainder", async function () {
     this.timeout(120_000);
-    for (const kind of ["concentrated_hlp", "oracle_hlp"] as const) {
+    // The deep markets hold fifteen million base tokens, where curve products
+    // pass 128 bits: every trade must still fit the transaction limit.
+    for (const [kind, scale] of [["concentrated_hlp", 1], ["oracle_hlp", 1],
+      ["concentrated_hlp", 100_000], ["oracle_hlp", 100_000]] as const) {
       const config = marketConfig();
       config.amm.peakAmplificationNad = new BN("4000000000");
       config.amm.coreHalfWidthBps = 100;
@@ -7043,19 +7126,19 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       config.amm.swapFeeCollectMode = 1;
       // Leverage is measured on this market, so every key its address and the
       // position's depend on is fixed.
-      const fixedLabel = `depth_refill_${kind}`;
+      const fixedLabel = `depth_refill_${kind}${scale === 1 ? "" : "_deep"}`;
       const oracle = kind === "oracle_hlp" ? normalizedTestOracle(2_500, fixedLabel) : undefined;
       // The test oracle reports 3 quote per base; the native market seeds 2.
-      const fixture = await addBalancedLiquidity(kind === "oracle_hlp" ? 911 : 910, config, {
-        baseDeposit: 150_000_000,
-        quoteDeposit: oracle ? 450_000_000 : 300_000_000,
+      const fixture = await addBalancedLiquidity((kind === "oracle_hlp" ? 911 : 910) + (scale === 1 ? 0 : 2), config, {
+        baseDeposit: 150_000_000 * scale,
+        quoteDeposit: (oracle ? 450_000_000 : 300_000_000) * scale,
         minSrlp: 1,
-        baseMint: 1_000_000_000,
-        quoteMint: 2_000_000_000,
+        baseMint: 1_000_000_000 * scale,
+        quoteMint: 2_000_000_000 * scale,
       }, 6, TOKEN_PROGRAM_ID, await fixedAssetMints(fixedLabel, { base: 6, quote: 6 }),
       oracle ? async (seeded) => oracle.publish(seeded) : undefined, oracle?.policy ?? null);
       const oracleMetas = oracle?.metas ?? [];
-      await openBaseHedge(fixture, 10_000_000, undefined, oracleMetas);
+      await openBaseHedge(fixture, 10_000_000 * scale, undefined, oracleMetas);
       trackV2Instruction("depositSingleSided", this.test?.title);
       const remaining = [...hlpSwapAccounts(fixture), ...oracleMetas];
       // A 10% funding premium on the vault's quote debt, as for the active
@@ -7105,15 +7188,15 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         const after = baseRemainder();
         // The step moves the remainder toward zero and never past it.
         expect(after > before && after <= 0n, `${scenario}: base remainder ${before} -> ${after}`).to.equal(true);
-        recordDepthRefillComputeScenario(scenario, measurement);
+        if (scale === 1) recordDepthRefillComputeScenario(scenario, measurement);
         trackV2Instruction(instruction, this.test?.title);
-        console.log(`    ${scenario}: ${measurement.computeUnits.toLocaleString()} CU`);
+        console.log(`    ${scenario}${scale === 1 ? "" : " (deep)"}: ${measurement.computeUnits.toLocaleString()} CU`);
       };
 
       // This trade pays the funding, which leaves base unpriced.
-      await connection.sendTransaction(prepared(await swap("quote", 2_000_000)), [payer]);
+      await connection.sendTransaction(prepared(await swap("quote", 2_000_000 * scale)), [payer]);
       expect(baseRemainder() < 0n, "the paid funding leaves a base remainder").to.equal(true);
-      await measure(`refill_spot_${kind}`, await swap("base", 1_000_000), "swap");
+      await measure(`refill_spot_${kind}`, await swap("base", 1_000_000 * scale), "swap");
 
       // Quote debt, base collateral: open, add to, reduce, then close the
       // position in two halves.
@@ -7130,12 +7213,12 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
       };
       await measure(`refill_open_leverage_${kind}`, await program.methods.openLeverage({
-        positionId, debtAsset, marginAmount: new BN(1_000_000), multiplierBps: new BN(20_000),
+        positionId, debtAsset, marginAmount: new BN(1_000_000 * scale), multiplierBps: new BN(20_000),
         minCollateralOut: new BN(1), referrer: null, positionOwner: null, limitPriceE18: new BN(0),
       }).accounts({ ...common, owner: payer.publicKey, payer: payer.publicKey, ownerDebtAccount: fixture.ownerQuoteAccount })
         .remainingAccounts(remaining).transaction(), "openLeverage");
       await measure(`refill_increase_leverage_${kind}`, await program.methods.increaseLeverage({
-        debtAsset, debtAmount: new BN(500_000), marginAmount: new BN(500_000), minCollateralOut: new BN(1),
+        debtAsset, debtAmount: new BN(500_000 * scale), marginAmount: new BN(500_000 * scale), minCollateralOut: new BN(1),
       }).accounts({ ...common, owner: payer.publicKey, positionOwner: payer.publicKey, ownerDebtAccount: fixture.ownerQuoteAccount })
         .remainingAccounts(remaining).transaction(), "increaseLeverage");
       const position = () => accountCoder.decode("LeveragePosition", Buffer.from(svm.getAccount(leveragePosition)!.data)) as any;
@@ -12488,6 +12571,12 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     await connection.sendTransaction(await leverageDelegateProgram.methods
       .createLeverageOrder({ orderId, kind: ORDER_KIND_TAKE_PROFIT, triggerPriceE18: ema, closeBps: 10_000, minOwnerPayout: new BN(1) })
       .accounts({ ...orderAccounts, systemProgram: SystemProgram.programId }).transaction(), [payer]);
+    // A stop-loss beside it, which the take-profit's fill leaves behind.
+    const siblingId = new BN(2);
+    const sibling = deriveLeverageOrderAddress(leveragePosition, payer.publicKey, siblingId)[0];
+    await connection.sendTransaction(await leverageDelegateProgram.methods
+      .createLeverageOrder({ orderId: siblingId, kind: ORDER_KIND_STOP_LOSS, triggerPriceE18: ema, closeBps: 10_000, minOwnerPayout: new BN(1) })
+      .accounts({ ...orderAccounts, order: sibling, systemProgram: SystemProgram.programId }).transaction(), [payer]);
     const beforeIx = await leverageDelegateProgram.methods.beforeTakeProfit({ orderId }).accounts({
       order, market: fixture.market, leveragePosition, leverageDelegation,
       ownerTokenAccount: fixture.ownerQuoteAccount, feeRecipient, executorTokenAccount, futarchyAuthority,
@@ -12530,6 +12619,33 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     // The unpaid fees are the owner's: the position keeps the whole residual.
     expect(BigInt(decodedPosition(leveragePosition).parked_payout.toString())).to.equal(parked);
     expect(svm.getAccount(order)).to.equal(null);
+
+    // Anyone may close the order left behind, once the position is gone.
+    const closeSibling = async (owner = payer.publicKey, position = leveragePosition) => {
+      svm.expireBlockhash();
+      const tx = await leverageDelegateProgram.methods.closeOrphanedLeverageOrder()
+        .accounts({ order: sibling, owner, leveragePosition: position }).transaction();
+      tx.feePayer = executor.publicKey;
+      return connection.sendTransaction(tx, [executor]);
+    };
+    const refusal = async (attempt: Promise<unknown>) => {
+      try { await attempt; } catch (error) { return String(error); }
+      return "accepted";
+    };
+    // A parked payout keeps the position open.
+    expect(await refusal(closeSibling())).to.include("PositionStillOpen");
+    standOutflowBalances(fixture.market);
+    await connection.sendTransaction(await withdrawParkedTx(fixture, leveragePosition), [payer]);
+    expect(svm.getAccount(leveragePosition)).to.equal(null);
+    expect(await refusal(closeSibling(executor.publicKey))).to.include("InvalidOrder");
+    expect(await refusal(closeSibling(payer.publicKey, Keypair.generate().publicKey))).to.include("InvalidOrder");
+    // Lamports sent to the closed address do not hold the order open.
+    await connection.requestAirdrop(leveragePosition, LAMPORTS_PER_SOL);
+    const rent = BigInt(svm.getAccount(sibling)!.lamports);
+    const ownerLamports = BigInt(svm.getAccount(payer.publicKey)!.lamports);
+    await closeSibling();
+    expect(svm.getAccount(sibling)).to.equal(null);
+    expect(BigInt(svm.getAccount(payer.publicKey)!.lamports) - ownerLamports).to.equal(rent);
   });
 
   for (const tokenProgram of [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID]) {
@@ -13410,7 +13526,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
   // An oracle-market leverage position with both hLP vaults and a day of
   // interest, just insolvent at the EMA price: emergency settlement opens. The
   // fresh report sits at that EMA price.
-  async function oracleEmergencyRequest(seed: number, tiered = false) {
+  async function oracleEmergencyRequest(seed: number, tiered = false, scale = 1) {
     if (tiered) await updateInterestRevenue(10_000, 5_000);
     const config = marketConfig();
     config.swapFeeBps = 300;
@@ -13418,16 +13534,16 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     config.amm.peakAmplificationNad = new BN(3_000_000_000);
     config.amm.coreHalfWidthBps = 250; config.amm.fadeWidthBps = 500;
     const oracle = normalizedTestOracle(2_500);
-    const f = await addBalancedLiquidity(seed, config, { baseDeposit: 1_000_000_000, quoteDeposit: 2_000_000_000,
-      minSrlp: 1, baseMint: 5_000_000_000, quoteMint: 5_000_000_000 }, 6, TOKEN_PROGRAM_ID, undefined,
+    const f = await addBalancedLiquidity(seed, config, { baseDeposit: 1_000_000_000 * scale, quoteDeposit: 2_000_000_000 * scale,
+      minSrlp: 1, baseMint: 5_000_000_000 * scale, quoteMint: 5_000_000_000 * scale }, 6, TOKEN_PROGRAM_ID, undefined,
       async fixture => oracle.publish(fixture), oracle.policy);
-    await openBaseHedge(f, 100_000_000, undefined, oracle.metas);
-    await openQuoteHedge(f, 200_000_000, undefined, oracle.metas);
+    await openBaseHedge(f, 100_000_000 * scale, undefined, oracle.metas);
+    await openQuoteHedge(f, 200_000_000 * scale, undefined, oracle.metas);
     const referral = tiered ? {
       partner: await configureReferralPartner(payer.publicKey, 5_000),
       accrual: await initializeReferralAccrual(payer.publicKey, f.market, f.quoteMint),
     } : undefined;
-    const { leveragePosition } = await openQuoteDebtLeverage(f, 1_000_000,
+    const { leveragePosition } = await openQuoteDebtLeverage(f, 1_000_000 * scale,
       [...hlpSwapAccounts(f), ...oracle.metas], 20_000, 1, true, referral);
     const now = svm.getClock();
     now.slot += 216_000n; now.unixTimestamp += 86_400n; svm.setClock(now);
@@ -13467,8 +13583,10 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
 
   it("emergency AMM liquidation executes on oracle markets against the native EMA reference", async function () {
     const sdk = new DuskLiquidations(createDuskProgram({ provider: program.provider as any }), payer.publicKey);
-    {
-      const { oracle, leveragePosition, request } = await oracleEmergencyRequest(256);
+    // The second market is a hundred thousand times deeper: bad debt must
+    // stay liquidatable where curve products pass 128 bits.
+    for (const [seed, scale] of [[256, 1], [260, 100_000]]) {
+      const { oracle, leveragePosition, request } = await oracleEmergencyRequest(seed, false, scale);
       const preview = await sdk.previewEmergency(request);
       trackV2Instruction("previewEmergencyLiquidation", this.test?.title);
       const plan = await sdk.buildEmergency({ ...request, caller: payer.publicKey });
@@ -13482,7 +13600,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       const after = accountCoder.decode("LeveragePosition", Buffer.from(svm.getAccount(leveragePosition)!.data)) as any;
       expect(after.debt_shares.toString()).to.equal("0");
       expect(after.collateral_amount.toString()).to.equal("0");
-      console.log(`    Oracle-market emergency write-off: ${computeUnits.toLocaleString()} CU`);
+      console.log(`    Oracle-market emergency write-off${scale === 1 ? "" : " (deep)"}: ${computeUnits.toLocaleString()} CU`);
       // Keep headroom for PDA/address-dependent account-validation work.
       expect(computeUnits <= 1_250_000n).to.equal(true);
     }
@@ -14049,7 +14167,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const cash = BigInt(sameSlot.quoteSide.reserves.cashReserve.toString());
     const outflow = program.coder.types.decode("previewOutflow", await simulateReturnData(
       await program.methods.previewOutflow().accounts({market:f.market,futarchyAuthority}).transaction())) as any;
-    // Claims share the half-cap lane with borrows: the side's borrow room.
+    // Claims share the 75% lane with borrows: the side's borrow room.
     const room = [outflow.quote_borrow ?? outflow.quoteBorrow]
       .map((value: { toString(): string }) => BigInt(value.toString()));
     const paid = [claimable, cash, ...room].reduce((least, value) => (value < least ? value : least));

@@ -701,9 +701,19 @@ acceptedOneUseHelpers.set("programs/dusk/src/math/op_gamm/interval.rs", new Set(
 // observation is the authority boundary for price-free repayment, also tested
 // directly to ensure deserialization cannot restore execution authority.
 acceptedOneUseHelpers.set("programs/dusk/src/oracle.rs", new Set(["read", "assert_not_before", "bind"]));
-// The native geometry memo costs one heap block, so an instruction opts in
-// where it re-reads the same few curves; emergency liquidation does.
-acceptedOneUseHelpers.get("programs/dusk/src/oracle.rs").add("memoize_native_geometry");
+// The 256-by-128 division is tested against 256-bit reference arithmetic
+// apart from the multiply that feeds it.
+for (const [file, names] of [
+  ["programs/dusk/src/math/arithmetic.rs", ["div_rem_wide"]],
+  // The closed-form cap is proven against a search over the rate it bounds, so
+  // both stay callable on their own.
+  ["programs/dusk/src/transitions/amm/fees.rs", ["capped_divergence_outward_raw", "uncapped_divergence_marginal_rate_raw_nad"]],
+  // States what a whole-atom settlement can leave; valued only when the
+  // residual exceeds dust.
+  ["programs/dusk/src/transitions/liquidity/hlp/engine.rs", ["hlp_settlement_rounding_nad"]],
+]) {
+  acceptedOneUseHelpers.set(file, new Set([...(acceptedOneUseHelpers.get(file) ?? []), ...names]));
+}
 // The launch-resolution check re-reads the private feed sources, which only
 // the policy can parse; markets bind it before their first deposit.
 acceptedOneUseHelpers.get("programs/dusk/src/oracle.rs").add("require_launch_resolution");

@@ -22,7 +22,7 @@ const provider = {
   wallet: { publicKey: owner },
 };
 const program = new anchor.Program(IDL, provider);
-program.account.market.fetch = async () => ({ version: MARKET_LAYOUT_VERSION,
+program.account.market.fetch = async () => ({ version: MARKET_LAYOUT_VERSION, config: { amm: { peakAmplificationNad: 1_000_000_000n } },
   srlpMint: key(7),
   baseSide: { assetMint: baseMint, reserveVault: key(17) },
   quoteSide: { assetMint: quoteMint, reserveVault: key(18) },

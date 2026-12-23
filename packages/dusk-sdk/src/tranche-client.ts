@@ -69,7 +69,8 @@ export class DuskTranches {
   }
 
   /** Junior receipt metadata is derived on-chain from the market's srLP
-   * metadata (name + " Junior", "j" + symbol, same URI). */
+   * metadata: "Senior LP" becomes "Junior LP" (or "srLP" "jrLP"), the "sr"
+   * symbol prefix "jr", and the URI stays. */
   async initialize(params: { market: AddressLike; payer: AddressLike }) {
     const market = address(params.market), payer = address(params.payer);
     const state = await this.marketState(market);

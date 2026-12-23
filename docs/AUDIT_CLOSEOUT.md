@@ -586,6 +586,27 @@ the refill suite's stack on Windows).
 | --- | --- | --- | --- |
 | H-1 | High | Compounded fees funded refill steps, so a held push paid on markets compounding more than about half the LP fee. A step at a pushed point costs the LPs nearly its full size, but the cap counted the whole LP share of the base fee, and a compounded fee lands in the curve at the pushed endpoint, where the unwinding pusher takes part of it back. It pays when compounding × (1 − protocol share) > 1/2. On the SDK default after a 600k write-off, a 50x push with 10 round trips in one transaction made +459,766 at 75% compounding (−493,307 with the refill off), +938,466 at 100%. | Fixed with A, the cap (owner, 2026-12-22): a step draws only on the LP fee kept as claimable fees, `min(½ × configured-rate base fee, LP fee − ceil(LP fee × compounding_fee_bps))`, so the pusher's best case is at most −protocol share × fee. Regressions: `a_held_push_with_round_trips_never_pays` (11 regime configurations, compounding 0/50/60/75/100%, protocol shares 0/20/49.99%; 73 attacks pay with the old cap, none with the fix), `lowering_compounding_restarts_a_stuck_refill`, and the capped step in `compounding_and_the_step_never_double_count` and the regime matrix (100% compounding: no step). Consequence, documented as a market-configuration rule: a market compounding 100% of the LP fee does not refill until its compounding is lowered; lending markets compound under 100%. |
 
+## Nemesis skill run on main (2026-12-23)
+
+The full `nemesis-auditor` skill on `main` at `51dc9b26` (five areas and a
+cross-area pass) found no Critical or High, one Medium, two Lows and seven
+Infos. This upgrade resolves the Medium, a known hLP limit, and a compute limit
+reported from outside:
+
+| ID | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| NM-MAIN-AMM-01 | Medium | A swap that re-hedges an hLP vault without building a post-trade cache changed the srLP supply but not the recorded depth per share, so the controller committed recenters nobody had funded: 19 in 30 slots of trending flow on a 12/12-decimal market, and the first swap after any vault activation. | Fixed where every settlement writes the supply: depth per share is recorded again at the stored curve, keeping the protected buffer. A liquidation that writes off a loss now measures it against the supply it settled at. |
+| Known limit (#170) | Low | An hLP entry could revert with `HlpSettlementUnavailable` over whole-atom rounding. It was documented for an expensive base. Measured, it also refused up to a quarter of entries beside a vault holding under about a million atoms, at any price. | Fixed: exposure within one debt step plus one atom of the coarser mint counts as settled, and an entry that ends settled is accepted from any starting state. Over 37 market shapes and about 33,000 random entries none is refused and no holder loses more than 2.5 atoms. |
+| External report | Medium | Comparisons and divisions past 128 bits ran loops of software divisions, so a recentering swap on a deep concentrated market passed the 1.4M compute limit and the market stopped trading (2.02M units at 12M tokens a side with hLP). Emergency liquidations and leverage trades passed it too. | Fixed: both use exact 256-bit products and a fixed-cost division, and their cost levels off with depth. |
+| Compute, found while fixing it | Medium | Every quote on a market with the divergence fee searched for the fee's cap threshold in about 49 steps, and rebuilt the same curve up to 23 times. A leverage opening on the first mainnet market used up to 1.35M of the 1.4M limit. | Fixed with identical results: a path that ends within the cap needs no threshold, any other solves it in closed form, and a trade reuses its curve geometry. The opening costs 0.78M. |
+
+The remaining findings of that run are open: NM-MAIN-LEV-01 (an entry far above
+the EMA is bounded only by the opener's own limit price), NM-MAIN-XF-01 (srLP
+add or remove moves spot slightly after a no-swap write-off) and the Infos.
+
+An oracle-guided decrease with an hLP vault stays the heaviest instruction:
+1.10M units on a small pool and 1.30M on one of fifteen million base tokens.
+
 ## Validation
 
 The 2026-10-16 closeout passed the complete mandatory local CI sequence:

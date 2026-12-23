@@ -636,6 +636,41 @@ export type LeverageDelegate = {
       "args": []
     },
     {
+      "name": "closeOrphanedLeverageOrder",
+      "docs": [
+        "Closes an exit order whose position no longer exists, for anyone. Its",
+        "rent returns to its owner."
+      ],
+      "discriminator": [
+        176,
+        122,
+        17,
+        153,
+        186,
+        82,
+        169,
+        244
+      ],
+      "accounts": [
+        {
+          "name": "order",
+          "writable": true
+        },
+        {
+          "name": "owner",
+          "writable": true
+        },
+        {
+          "name": "leveragePosition",
+          "docs": [
+            "payouts included, and closing one returns the address to the system",
+            "program."
+          ]
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "closeProtectionOrder",
       "docs": [
         "Close a cancelled order whose LP custody is empty and whose yield",
@@ -2691,6 +2726,11 @@ export type LeverageDelegate = {
       "code": 6011,
       "name": "ownerSignatureRequired",
       "msg": "Yield in a transfer-fee asset is settled only with the order owner's signature"
+    },
+    {
+      "code": 6012,
+      "name": "positionStillOpen",
+      "msg": "The order's position is still open"
     }
   ],
   "types": [

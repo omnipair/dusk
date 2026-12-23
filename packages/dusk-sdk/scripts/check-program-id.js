@@ -53,6 +53,7 @@ const provider = {
 const inactiveHlp = (srlpVault) => ({ srlpVault, hlpSupply: new BN(0), residualExposure: new BN(0) });
 const marketState = {
   version: MARKET_LAYOUT_VERSION,
+  config: { amm: { peakAmplificationNad: 1_000_000_000n } },
   srlpMint,
   juniorMint: PublicKey.default,
   baseSide: { assetMint: baseMint, hlpMint: baseHlpMint, reserveVault: key(20) },
