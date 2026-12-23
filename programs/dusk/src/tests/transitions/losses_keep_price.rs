@@ -333,7 +333,7 @@ fn hlp_pool(amplification: u64, base_hlp: u64, quote_hlp: u64) -> Market {
     m.config.settlement_divergence_bps = 10_000;
     for (asset, amount) in [(MarketAsset::Base, base_hlp), (MarketAsset::Quote, quote_hlp)] {
         if amount > 0 {
-            m.deposit_single_sided(asset, amount, 1).unwrap();
+            m.deposit_hlp_backing(asset, amount).unwrap();
             m.finalize_amm_transition_and_observe_risk(0).unwrap();
         }
     }

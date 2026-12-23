@@ -178,3 +178,12 @@ impl HlpTerminalWaterfallPlan {
         self.reference_recovery_in_borrowed
     }
 }
+
+impl Market {
+    /// Deposits `backing` and the settlement rounding an entry pays on top, so
+    /// a fixture's vault is backed by exactly `backing`.
+    pub(crate) fn deposit_hlp_backing(&mut self, target_asset: MarketAsset, backing: u64) -> Result<SingleSidedLiquidityReceipt> {
+        let rounding = hlp_entry_rounding_atoms(self, target_asset, current_hlp_curve_prices(self)?)?;
+        self.deposit_single_sided(target_asset, backing + rounding, 1)
+    }
+}

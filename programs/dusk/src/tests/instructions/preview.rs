@@ -247,8 +247,8 @@ fn active_concentrated_preview_market() -> Market {
     market.config.target_hlp_leverage_bps = 20_000;
     market.config.settlement_divergence_bps = 10_000;
     market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
-    market.deposit_single_sided(MarketAsset::Base, 100_000, 1).unwrap();
-    market.deposit_single_sided(MarketAsset::Quote, 200_000, 1).unwrap();
+    market.deposit_hlp_backing(MarketAsset::Base, 100_000).unwrap();
+    market.deposit_hlp_backing(MarketAsset::Quote, 200_000).unwrap();
     market.config.amm = AmmConfig {
         peak_amplification_nad: 4 * NAD,
         core_half_width_bps: 100,
@@ -744,17 +744,21 @@ fn same_slot_hlp_entry_and_exit_earn_no_swap_fee() {
     let honest_growth = honest.base_side.fees.swap_fee_growth_index_q64;
 
     // Ten times the vault's receipts enter, the swap trades, they exit.
-    let entry = jit.deposit_single_sided(MarketAsset::Base, 1_000_000, 1).unwrap();
+    let growth_before = jit.base_side.fees.swap_fee_growth_index_q64;
+    let entry = jit.deposit_hlp_backing(MarketAsset::Base, 1_000_000).unwrap();
     assert!(entry.hlp_amount >= 10 * holders);
+    // Ordinary srLP earns the settlement rounding the entry pays, right away.
+    let entry_growth = jit.base_side.fees.swap_fee_growth_index_q64 - growth_before;
+    assert!(entry_growth > 0);
     let (_, left_out) = jit.swap_fee_eligibility(slot).unwrap();
     assert!(left_out > 0);
     assert_eq!(swap(&mut jit), honest_eligible);
     jit.withdraw_single_sided(MarketAsset::Base, entry.hlp_amount).unwrap();
     assert_eq!(jit.base_hlp_vault.hlp_supply, holders);
     // The entrant's receipts were held while the holder index stood still,
-    // and ordinary srLP earned exactly what it earns without them.
+    // and the swap paid ordinary srLP exactly what it pays without them.
     assert_eq!(holder_index(&jit), index_before);
-    assert_eq!(jit.base_side.fees.swap_fee_growth_index_q64, honest_growth);
+    assert_eq!(jit.base_side.fees.swap_fee_growth_index_q64, honest_growth + entry_growth);
 
     // Next slot: the earlier holders receive the whole fee in both runs.
     for market in [&mut honest, &mut jit] {
@@ -1178,8 +1182,8 @@ fn preview_and_spot_share_the_exact_post_quote_state_lifecycle() {
     market.config.target_hlp_leverage_bps = 20_000;
     market.config.settlement_divergence_bps = 10_000;
     market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
-    market.deposit_single_sided(MarketAsset::Base, 100_000, 1).unwrap();
-    market.deposit_single_sided(MarketAsset::Quote, 200_000, 1).unwrap();
+    market.deposit_hlp_backing(MarketAsset::Base, 100_000).unwrap();
+    market.deposit_hlp_backing(MarketAsset::Quote, 200_000).unwrap();
     market.config.divergence_fee_share_cap_bps = 2_000;
     market.config.amm.divergence_fee_coefficient_nad = 10 * NAD;
     market.checkpoint_amm_neutral_inventory_raw(1, None).unwrap();

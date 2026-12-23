@@ -22,7 +22,7 @@ use crate::{
     transitions::{
         flash_liquidation::LiquidationPositionRef,
         liquidity::{
-            current_hlp_curve_prices, current_hlp_entry_state_with_prices,
+            current_hlp_curve_prices, current_hlp_entry_state_with_prices, hlp_entry_rounding_atoms,
             prepare_concentrated_hlp_transition_at_current_state, HlpEntryDisposition, HlpFlashQuote,
         },
         MarketHealth,
@@ -1430,7 +1430,7 @@ fn preview_hlp_funding_limit(
         // The first cohort must borrow a debt atom. Back two atoms of the
         // opposite asset, and two srLP shares, at the reserve ratio the
         // funding limit uses, then add the slice the entry pays into the
-        // recenter bucket.
+        // recenter bucket and the settlement rounding it pays for.
         let srlp_supply = u128::from(market.base_side.shares.srlp_supply);
         let backing = crate::math::mul_div_ceil_u128(2, target_reserve, opposite_reserve)?
             .max(crate::math::mul_div_ceil_u128(2, target_reserve, srlp_supply)?)
@@ -1446,6 +1446,9 @@ fn preview_hlp_funding_limit(
             )?,
             None => backing,
         };
+        let net = net
+            .checked_add(hlp_entry_rounding_atoms(market, target, prices)?.into())
+            .ok_or(ErrorCode::MarketMathOverflow)?;
         u64::try_from(net).map_err(|_| ErrorCode::MarketMathOverflow)?
     };
     Ok((HlpDepositStatus::Ready, limit, min_first_deposit))

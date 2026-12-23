@@ -1049,7 +1049,11 @@ fn srlp_entry_ahead_of_a_funded_controller_recenter_gains_nothing() {
 
 #[test]
 fn hlp_entry_pays_for_retained_surcharge_its_srlp_will_claim() {
+    use crate::transitions::liquidity::{current_hlp_curve_prices, hlp_entry_rounding_atoms};
     let deposit = 200_000 * NAD;
+    let rounding = |market: &Market, target| {
+        hlp_entry_rounding_atoms(market, target, current_hlp_curve_prices(market).unwrap()).unwrap()
+    };
     for target in [MarketAsset::Base, MarketAsset::Quote] {
         for (base_bucket, quote_bucket) in [(20_000 * NAD, 20_000 * NAD), (0, 40_000 * NAD)] {
             let market = retained_surcharge_market(base_bucket, quote_bucket);
@@ -1059,6 +1063,7 @@ fn hlp_entry_pays_for_retained_surcharge_its_srlp_will_claim() {
             // The same entry after the bucket reached its holders.
             let mut deployed_first = market.clone();
             deploy_retained_surcharge(&mut deployed_first, 11);
+            let control_rounding = rounding(&deployed_first, target);
             let entry = deployed_first.deposit_single_sided(target, deposit, 1).unwrap();
             let control = deployed_first
                 .withdraw_single_sided(target, entry.hlp_amount)
@@ -1066,6 +1071,7 @@ fn hlp_entry_pays_for_retained_surcharge_its_srlp_will_claim() {
                 .target_amount_out;
 
             let mut market = market;
+            let entry_rounding = rounding(&market, target);
             let entry = market.deposit_single_sided(target, deposit, 1).unwrap();
             assert!(
                 market.side(target).reserves.protected_recenter_reserve
@@ -1082,8 +1088,10 @@ fn hlp_entry_pays_for_retained_surcharge_its_srlp_will_claim() {
             // Without the entry payment the vault's new srLP would capture
             // about `capture` of the bucket. The payment is made in the
             // target asset, so a one-sided bucket costs the entry slightly
-            // more than its slice once deployed; it never gains.
-            assert!(u128::from(received) <= u128::from(control), "{target:?} {received} > {control}");
+            // more than its slice once deployed; it never gains. Settlement
+            // rounding is priced at each entry's own market, so it is set aside.
+            let (received, control) = (received + entry_rounding, control + control_rounding);
+            assert!(received <= control, "{target:?} {received} > {control}");
             assert!(
                 u128::from(received) + capture / 50 >= u128::from(control),
                 "{target:?} {received} vs {control}"

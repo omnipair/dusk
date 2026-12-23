@@ -11,8 +11,8 @@ fn funding_market_with_shape(vaults: u8, above: bool, shape: ConcentratedCurvePa
     }
     for (mask, asset) in [(1, MarketAsset::Base), (2, MarketAsset::Quote)] {
         if vaults & mask != 0 {
-            let deposit = reserve_raw(&market, asset) / 20;
-            market.deposit_single_sided(asset, deposit, 1).unwrap();
+            let backing = reserve_raw(&market, asset) / 20;
+            market.deposit_hlp_backing(asset, backing).unwrap();
         }
     }
     let asset = if above { MarketAsset::Quote } else { MarketAsset::Base };
@@ -523,8 +523,8 @@ fn concentration_ramps_complete_off_center_with_both_hlp_vaults() {
     for asset_in in [MarketAsset::Base, MarketAsset::Quote] {
         let mut market = seeded_market(PAIRS[1], 1_000_000.0, Shape::Moderate).unwrap();
         for asset in [MarketAsset::Base, MarketAsset::Quote] {
-            let deposit = reserve_raw(&market, asset) / 20;
-            market.deposit_single_sided(asset, deposit, 1).unwrap();
+            let backing = reserve_raw(&market, asset) / 20;
+            market.deposit_hlp_backing(asset, backing).unwrap();
         }
         let amount = reserve_raw(&market, asset_in) / 1_000;
         swap(&mut market, asset_in, amount, 2).unwrap();
