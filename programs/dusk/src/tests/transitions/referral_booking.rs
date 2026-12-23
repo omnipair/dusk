@@ -65,6 +65,7 @@ fn close_leverage_leaves_the_payment_share_for_its_referral() {
                 debt_shares: position.debt_shares,
                 debt_principal: position.debt_principal,
                 shares_to_burn: position.debt_shares,
+                full: true,
             },
         );
         let quote = prepared.leverage_quote();

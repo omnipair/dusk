@@ -335,7 +335,13 @@ fn h_lp_exit_survives_stale_reference_after_concentrated_swap() {
                 let preview = market.quote_hlp_withdrawal(target, slice).unwrap();
                 let exit = market.withdraw_single_sided(target, slice).unwrap();
                 assert_eq!(exit.target_amount_out, preview);
-                assert!(exit.target_amount_out.abs_diff(baseline) <= 4);
+                // What the trade's rounding took from the vault, the trade paid
+                // its holders; it waits with their swap fees.
+                let paid = match target {
+                    MarketAsset::Base => swap.quote.settlement_rounding.base_vault,
+                    MarketAsset::Quote => swap.quote.settlement_rounding.quote_vault,
+                };
+                assert!((exit.target_amount_out + paid).abs_diff(baseline) <= 4);
 
                 // A trader who moves the price, exits their hLP, then reverses
                 // the trade does not extract value in this zero/30-bps fixture.

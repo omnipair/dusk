@@ -6,11 +6,13 @@ pub(crate) use flash_terminal::HlpFlashTerminalSettlement;
 mod harvest;
 pub(crate) mod integrated;
 pub(crate) mod recovery;
+mod rounding;
 pub(crate) mod solver;
 
 pub use engine::*;
 pub(crate) use integrated::*;
 pub(crate) use recovery::*;
+pub use rounding::SettlementRounding;
 pub(crate) use solver::*;
 
 use super::*;

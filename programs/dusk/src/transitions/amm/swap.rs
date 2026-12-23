@@ -9,7 +9,9 @@ use crate::{
     errors::ErrorCode,
     state::{ConcentratedCurveCache, Debt, Market, MarketAsset, ProtocolAuctionSplit},
     transitions::{
-        liquidity::{prepare_concentrated_hlp_transition, ConcentratedHlpTransition, SwapCashPolicy},
+        liquidity::{
+            prepare_concentrated_hlp_transition, ConcentratedHlpTransition, SettlementRounding, SwapCashPolicy,
+        },
         AmmSwapQuote, HlpRebalanceReceipt, HlpYieldEligibility, SwapFeeBreakdown,
     },
 };
@@ -255,7 +257,7 @@ impl PreparedSwap {
             )?
         };
         // Ownership is frozen before the hLP share/debt reconstruction.
-        let fees = market.side_mut(fee_asset).record_swap_fee_allocation(
+        let mut fees = market.side_mut(fee_asset).record_swap_fee_allocation(
             quote.fee.base_fee_debit,
             quote.fee.distributed_surcharge_debit,
             quote.fee.compounded_base_fee_debit,
@@ -280,6 +282,10 @@ impl PreparedSwap {
             self.interest_eligibility.quote_hlp_srlp_shares,
             current_slot,
         )?;
+        if quote.settlement_rounding != SettlementRounding::default() {
+            market.pay_settlement_rounding(quote.asset_in, quote.settlement_rounding, current_slot)?;
+            fees = FeesReceipt::from_side(market.side(fee_asset))?;
+        }
         let debt_asset = quote.asset_in.opposite();
         consume_hlp_tracking_unrealized_interest(
             &mut self.base_pre_rebalance,
@@ -538,16 +544,36 @@ impl SwapRequest {
         market.config.amm.concentrated_curve_parameters()?;
         market.advance_one_amm_controller_target(self.current_slot)?;
         let pre_state = market.dynamic_fee_pre_state(self.current_slot)?;
-        let preliminary = market.preliminary_swap_inputs_for_state_at_time(
+        let start_price_e18 = market
+            .current_concentrated_spot_price_e18()?
+            .ok_or(ErrorCode::InsufficientLiquidity)?;
+        // The trade rebuilds the vaults, so it pays for the rounding first and
+        // trades what is left.
+        let settlement_rounding = market.trade_rounding(
             self.asset_in,
             self.reserve_credit,
+            cash_policy.settlements_paid(),
+            self.protocol_fee_bps,
+            start_price_e18,
+            interest_eligibility,
+        )?;
+        let rounding_paid = settlement_rounding.total();
+        require!(
+            rounding_paid == 0 || self.reserve_credit > rounding_paid,
+            ErrorCode::InsufficientOutputAmount
+        );
+        let reserve_credit = self.reserve_credit - rounding_paid;
+        let preliminary = market.preliminary_swap_inputs_at_reference_price(
+            self.asset_in,
+            reserve_credit,
             self.current_slot,
             self.current_unix_timestamp,
             pre_state,
+            start_price_e18,
         )?;
         let (mut integrated_start, mut concentrated) = market.prepare_current_hlp_quote_with_distress_freeze(
             self.asset_in,
-            self.reserve_credit,
+            reserve_credit,
             preliminary,
             self.protocol_fee_bps,
         )?;
@@ -587,7 +613,7 @@ impl SwapRequest {
             ) {
                 let (carry_start, carry_quote) = market.prepare_current_hlp_quote(
                     self.asset_in,
-                    self.reserve_credit,
+                    reserve_credit,
                     preliminary,
                     self.protocol_fee_bps,
                     true,
@@ -622,7 +648,10 @@ impl SwapRequest {
         };
         require!(cash_available, ErrorCode::InsufficientLiquidity);
         let post_fee_curve_cache = concentrated.post_fee_curve_cache.map(Box::new);
-        let quote = concentrated.as_swap_quote(self.asset_in);
+        let quote = AmmSwapQuote {
+            settlement_rounding,
+            ..concentrated.as_swap_quote(self.asset_in)
+        };
         Ok(Box::new(PreparedSwap {
             inventory_settlement: None,
             quoted_slot: self.current_slot,
@@ -703,6 +732,7 @@ fn settlement_cash_out(
             debt_shares,
             debt_principal,
             shares_to_burn,
+            ..
         } => {
             require_gte!(debt_shares, shares_to_burn, ErrorCode::DebtShareMathOverflow);
             if shares_to_burn == 0 {

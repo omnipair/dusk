@@ -70,7 +70,7 @@ impl Reserves {
 }
 
 impl FeesReceipt {
-    fn from_side(market_side: &MarketSide) -> Result<Self> {
+    pub(crate) fn from_side(market_side: &MarketSide) -> Result<Self> {
         let fees = &market_side.fees;
         Ok(Self {
             swap_fee_growth_index_q64: fees.swap_fee_growth_index_q64,

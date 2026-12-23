@@ -537,7 +537,7 @@ impl SwapExecuted {
             origin,
             slot,
             asset_in_side: swap.asset_in.code(),
-            amount_in: swap.fee.reserve_credit,
+            amount_in: swap.amount_in(),
             amount_out: swap.amount_out,
             gross_amount_out: swap.gross_amount_out,
             fee_asset_side: swap.fee.fee_asset,

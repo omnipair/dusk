@@ -378,15 +378,38 @@ terminally settled cohort rotates instead. A vault that holds no position
 also does not keep the market from resetting at `MIN_LIQUIDITY`, so the last
 LP can exit in full. The swap account layout still counts its receipts.
 
-**Settlement rounding.** Rebuilding a vault rounds its debt down to a whole
-atom, or to a debt step once a borrow index has doubled, and ordinary LP
-principal carries the difference. The next rebuild counts it as the vault's own
-value. A holder of most of a vault could therefore enter and leave again and
-again and collect it. So every deposit first pays the most it can cause, one
-debt step of each mint valued in the deposited asset and rounded up, to ordinary
-LPs as a swap fee; the rest buys srLP. On a 6-decimal pair that is two or three
-atoms. The first deposit must cover it too (`min_first_deposit` in
-`preview_hlp_deposit_capacity` includes it). Exits do not rebuild a vault.
+**Settlement rounding.** Rebuilding the vaults rounds their srLP and debt to
+whole atoms, so each rebuild moves a fraction of an atom, and at most about one
+debt step of each mint, between ordinary LPs and the holders of each vault.
+Whoever owns the side it lands on could trade back and forth, or enter and leave,
+and collect it. So whoever makes the vaults rebuild pays for it first
+(`SettlementRounding`): each class of LP gets one debt step of each mint, valued
+in the asset paid and rounded up, less what the class is sure to earn from the
+trade's own claimable fee. A step is one atom until a borrow index doubles.
+
+| Action | Pays |
+|---|---|
+| Swap, leverage decrease, partial close | one rebuild |
+| Leverage open, increase that borrows | two: the second is for the full close that follows |
+| hLP deposit | one, to ordinary LPs and the other vault |
+| Full leverage close, liquidation, hLP exit, srLP deposit or exit | nothing |
+
+- On an ordinary trade the fee covers it and nothing is paid. A payment remains on
+  dust, on a trade whose fee compounds in full or is taken from the output, and
+  for a vault too small to earn an atom from the fee. It is at most a few atoms:
+  under a cent on an 8-decimal token at $100,000.
+- The trade is priced on what is left. `SwapExecuted.amount_in` is the whole
+  input, so `amount_in - amount_in_after_fee` can exceed the reported fees by the
+  payment. A trade no larger than the payment fails with
+  `InsufficientOutputAmount`.
+- No position is too small to leave: a full close never pays. A liquidation never
+  pays because it must never fail on its size, and no one can repeat it at will.
+- The payment is an LP fee outside the curve. It moves neither the price nor a
+  hedge. A vault's part waits with its other swap fees of the slot.
+- It is large where one atom is worth a lot: a small trade of a 0-decimal $1
+  token pays up to six tokens. Such a market is not useful with hLP.
+- The first hLP deposit must cover it too (`min_first_deposit` in
+  `preview_hlp_deposit_capacity` includes it).
 
 ## Borrowing Limits
 

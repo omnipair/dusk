@@ -2301,6 +2301,7 @@ impl BenchmarkMarket {
                 debt_shares: leverage.position.debt_shares,
                 debt_principal: leverage.position.debt_principal,
                 shares_to_burn: slice.debt_shares,
+                full: slice.collateral_amount == leverage.position.collateral_amount,
             })?;
         require_gte!(
             prepared_swap.leverage_quote().amount_out,

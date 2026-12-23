@@ -237,3 +237,33 @@ impl Market {
         })
     }
 }
+
+pub(crate) fn empty_position() -> LeveragePosition {
+    LeveragePosition {
+        active_liquidation_session: Pubkey::default(),
+        close_approval: Default::default(),
+        owner: Pubkey::default(),
+        market: Pubkey::default(),
+        namespace_authority: Pubkey::default(),
+        position_id: Pubkey::default(),
+        referral_partner: Pubkey::default(),
+        referral_interest_share_bps: 0,
+        debt_asset: 0,
+        collateral_amount: 0,
+        parked_payout: 0,
+        margin_terms: crate::state::LeverageMarginTerms::default(),
+        margin_amount: 0,
+        open_notional: 0,
+        margin_remainder_q64: 0,
+        notional_remainder_q64: 0,
+        debt_principal: 0,
+        debt_shares: 0,
+        multiplier_bps: 0,
+        opened_at: 0,
+        opened_slot: 0,
+        open_curve_revision: 0,
+        grant_generation: 0,
+        referral_debt_basis: Default::default(),
+        bump: 0,
+    }
+}

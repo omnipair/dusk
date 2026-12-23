@@ -11227,7 +11227,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const preview = decodePreviewSwapReturnData(
       await simulateReturnData(
         await program.methods
-          .previewSwap({ exactAssetIn: new BN(notional) })
+          // The opening pays settlement rounding for two rebuilds and a swap for
+          // one: two quote atoms to each of the three LP classes.
+          .previewSwap({ exactAssetIn: new BN(notional - 6) })
           .accounts({
             market: fixture.market,
             futarchyAuthority,

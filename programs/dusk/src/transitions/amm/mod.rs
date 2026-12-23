@@ -602,16 +602,8 @@ impl Market {
         }
         // Fit the step before anything is written.
         let fitted = (|| {
-            let lp_fee = base_fee
-                .checked_sub(fee_bps_floor(base_fee, protocol_fee_bps)?)
-                .ok_or(ErrorCode::FeeMathOverflow)?;
-            // Only the LP fee kept at face funds a step. A compounded fee
-            // lands in the curve at the trade's endpoint, where a pusher who
-            // unwinds takes part of it back, so it cannot cover a step; the
-            // compounded share is rounded up to stay on the safe side.
-            let compounded = u64::try_from(mul_bps_ceil(u128::from(lp_fee), self.config.amm.compounding_fee_bps)?)
-                .map_err(|_| ErrorCode::FeeMathOverflow)?;
-            let kept_lp_fee = lp_fee.saturating_sub(compounded);
+            // Only the LP fee kept at face funds a step.
+            let kept_lp_fee = self.kept_lp_fee(base_fee, protocol_fee_bps)?;
             let decimals = self.side(fee_asset).asset_decimals;
             let funded = (self.normalize_amount(u128::from(base_fee), decimals)? / 2)
                 .min(self.normalize_amount(u128::from(kept_lp_fee), decimals)?);
@@ -2704,6 +2696,19 @@ impl Market {
         Price::from_reserves(reserves.quote, reserves.base, Rounding::Down)
     }
 
+    /// The part of a base fee LPs are sure to keep at face, as claimable fees. A
+    /// compounded fee lands in the curve at the trade's endpoint, where a
+    /// pusher who unwinds takes part of it back, so it counts for nothing here;
+    /// the compounded share is rounded up to stay on the safe side.
+    pub(crate) fn kept_lp_fee(&self, base_fee: u64, protocol_fee_bps: u16) -> Result<u64> {
+        let lp_fee = base_fee
+            .checked_sub(fee_bps_floor(base_fee, protocol_fee_bps)?)
+            .ok_or(ErrorCode::FeeMathOverflow)?;
+        let compounded = u64::try_from(mul_bps_ceil(u128::from(lp_fee), self.config.amm.compounding_fee_bps)?)
+            .map_err(|_| ErrorCode::FeeMathOverflow)?;
+        Ok(lp_fee.saturating_sub(compounded))
+    }
+
     pub(crate) fn curve_depth_per_share_nad(&self, curve_depth_nad: u128) -> Result<u128> {
         let supply = self.base_side.shares.srlp_supply;
         require_eq!(supply, self.quote_side.shares.srlp_supply, ErrorCode::BrokenInvariant);
@@ -2921,8 +2926,18 @@ pub struct AmmSwapQuote {
     pub reserve_end_quote_price_e18: u128,
     pub decayed_volatility_nad: u64,
     pub post_success_volatility_nad: u64,
+    /// Priced on the input left after `settlement_rounding`.
     pub fee: SwapFeeBreakdown,
     pub recovery: HlpRecoveryBreakdown,
+    /// Input atoms taken before the quote to pay for settlement rounding.
+    pub settlement_rounding: super::liquidity::SettlementRounding,
+}
+
+impl AmmSwapQuote {
+    /// The whole input: what the quote was priced on and the rounding paid.
+    pub(crate) fn amount_in(&self) -> u64 {
+        self.fee.reserve_credit.saturating_add(self.settlement_rounding.total())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2959,6 +2974,7 @@ impl ConcentratedIntegratedAmmQuote {
             post_success_volatility_nad: self.post_success_volatility_nad,
             fee: self.fee,
             recovery: self.recovery,
+            settlement_rounding: Default::default(),
         }
     }
 }

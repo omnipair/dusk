@@ -28,7 +28,7 @@ impl HlpVault {
 /// Borrowed atoms one debt share can move at `borrow_index_nad`: indexed debt
 /// is only representable in steps of about index / NAD atoms, so no
 /// reconstruction can land closer than that to a proportional claim.
-fn hlp_debt_step_atoms(borrow_index_nad: u128) -> u128 {
+pub(super) fn hlp_debt_step_atoms(borrow_index_nad: u128) -> u128 {
     (borrow_index_nad / NAD as u128).max(1)
 }
 
@@ -46,28 +46,6 @@ fn hlp_settlement_rounding_nad(market: &Market, target_asset: MarketAsset, price
         .checked_add(value(borrowed, 1)?.max(value(target_asset, 1)?))
         .and_then(|rounding| rounding.checked_add(1))
         .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
-}
-
-/// What an entry pays for the rounding it can cause, in atoms of the target
-/// asset, rounded up: one debt step of each vault. Settling an entry re-hedges
-/// both vaults and floors their debts, and ordinary LP principal carries what
-/// the floors drop. The entrant pays ordinary LPs the most that can be, so
-/// repeating entries never earns the rounding from them. It is one atom of each
-/// mint until a borrow index doubles.
-pub(crate) fn hlp_entry_rounding_atoms(
-    market: &Market,
-    target_asset: MarketAsset,
-    prices: HlpCurvePrices,
-) -> Result<u64> {
-    let mut value = 0_u128;
-    for borrowed in [MarketAsset::Base, MarketAsset::Quote] {
-        let step = u64::try_from(hlp_debt_step_atoms(market.debt.borrow_index(borrowed)))
-            .map_err(|_| ErrorCode::DebtMathOverflow)?;
-        value = asset_value_in_target_nad_with_prices(market, prices, borrowed, step, target_asset)?
-            .checked_add(value)
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-    }
-    market.denormalize_amount_ceil(value, market.side(target_asset).asset_decimals)
 }
 
 /// The vault's hedge residual, or zero when it is dust or no more than
@@ -1744,11 +1722,11 @@ impl Market {
             .map_err(|_| ErrorCode::MarketMathOverflow)?,
             None => 0,
         };
-        let rounding = hlp_entry_rounding_atoms(market, target_asset, pre_prices)?;
+        let rounding = market.entry_rounding(target_asset, pre_prices)?;
         let backing_amount = deposit_amount
             .checked_sub(bucket_premium)
             .ok_or(ErrorCode::MarketMathOverflow)?
-            .saturating_sub(rounding);
+            .saturating_sub(rounding.total());
         require!(
             backing_amount > 0,
             if supply_before == 0 || restart {
@@ -1757,31 +1735,9 @@ impl Market {
                 ErrorCode::AmountZero
             }
         );
-        // The rounding is paid as an LP fee, outside the curve, so it moves
-        // neither the price nor the hedge. Both vaults have just checkpointed
-        // their srLP yield; skipping this interval leaves it to ordinary srLP.
-        let vault_srlp = market
-            .base_hlp_vault
-            .srlp_shares
-            .checked_add(market.quote_hlp_vault.srlp_shares)
-            .ok_or(ErrorCode::SupplyOverflow)?;
-        let ordinary_srlp = market
-            .yield_eligible_srlp_supply()?
-            .checked_sub(vault_srlp)
-            .ok_or(ErrorCode::SupplyUnderflow)?;
-        market.side_mut(target_asset).record_swap_fee_allocation(
-            0,
-            rounding,
-            0,
-            0,
-            0,
-            ProtocolAuctionSplit::default(),
-            ordinary_srlp,
-        )?;
+        // Both vaults have just checkpointed their srLP yield.
         let slot = market.current_risk_slot();
-        for asset in [MarketAsset::Base, MarketAsset::Quote] {
-            checkpoint_hlp_yield_from_srlp_shares(market, asset, 0, slot)?;
-        }
+        market.pay_settlement_rounding(target_asset, rounding, slot)?;
         // Credit the bucket first: a premium past a full bucket enters LP
         // principal, and the end state below must include it.
         market.credit_protected_recenter_reserve(target_asset, bucket_premium)?;

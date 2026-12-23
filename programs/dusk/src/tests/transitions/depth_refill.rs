@@ -824,6 +824,7 @@ fn leverage_trades_step_after_their_checks() {
                     debt_shares: position.debt_shares,
                     debt_principal: position.debt_principal,
                     shares_to_burn: slice.debt_shares,
+                    full: slice.collateral_amount == position.collateral_amount,
                 },
             );
             let quote = prepared.leverage_quote();
@@ -1619,7 +1620,7 @@ fn matrix_trade(m: &Market, row: &Row, slot: u64, off: bool) -> std::result::Res
                 }
                 let close_bps = if row.trade == Trade::PartialClose { 5_000 } else { BPS_DENOMINATOR };
                 let slice = t.leverage_close_slice(&position, close_bps).map_err(fail)?;
-                let prepared = prepare_leverage_with(&mut t, pay, slice.collateral_amount, slot, SwapCashPolicy::Close { debt_asset, debt_shares: position.debt_shares, debt_principal: position.debt_principal, shares_to_burn: slice.debt_shares }, row.protocol_bps);
+                let prepared = prepare_leverage_with(&mut t, pay, slice.collateral_amount, slot, SwapCashPolicy::Close { debt_asset, debt_shares: position.debt_shares, debt_principal: position.debt_principal, shares_to_burn: slice.debt_shares, full: close_bps == BPS_DENOMINATOR }, row.protocol_bps);
                 let quote = prepared.leverage_quote();
                 let receipt = if close_bps == BPS_DENOMINATOR {
                     t.close_leverage(&mut position, 0, prepared, full_fee_credit(&quote), row.protocol_bps, ProtocolAuctionSplit::default(), slot, LeverageCollateralFee::default())

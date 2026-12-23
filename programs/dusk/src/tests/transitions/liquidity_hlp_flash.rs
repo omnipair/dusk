@@ -1104,7 +1104,14 @@ fn rescue_outcome(start: &Market, push: Option<(MarketAsset, u64)>, between: boo
     if let Some((input, amount, out)) = pushed {
         pnl += try_rescue_trade(&mut m, input.opposite(), out, 1)? as i128 - amount as i128;
     }
-    Some((pnl + try_rescue_trade(&mut m, MarketAsset::Base, quote.collateral_credit, 1)? as i128, equity))
+    // A rescue of an atom or two is too small to sell: it cannot cover the
+    // settlement rounding a trade pays first.
+    let sold = if quote.collateral_credit > 8 {
+        try_rescue_trade(&mut m, MarketAsset::Base, quote.collateral_credit, 1)?
+    } else {
+        0
+    };
+    Some((pnl + sold as i128, equity))
 }
 
 /// The risk EMAs as after a genuine move to the current spot whose symmetric

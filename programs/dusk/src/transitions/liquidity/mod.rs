@@ -54,6 +54,8 @@ pub(crate) enum SwapCashPolicy {
         debt_shares: u128,
         debt_principal: u128,
         shares_to_burn: u128,
+        /// The whole position closes.
+        full: bool,
     },
     Liquidate {
         debt_asset: MarketAsset,
@@ -80,6 +82,24 @@ pub(crate) enum SwapCashPolicy {
         /// whole write-off junior first.
         junior_loss_cap: Option<u64>,
     },
+}
+
+impl SwapCashPolicy {
+    /// Vault rebuilds a trade pays rounding for (`SettlementRounding`). An
+    /// opening or an increase also pays for the full close that follows, so a
+    /// full close pays nothing and no position is too small to leave. A
+    /// liquidation pays nothing either: no one can repeat it at will, and it
+    /// must never fail on its size.
+    pub(crate) fn settlements_paid(self) -> u64 {
+        match self {
+            Self::Spot | Self::Decrease { .. } | Self::Close { full: false, .. } => 1,
+            Self::Borrow { .. } => 2,
+            Self::Close { full: true, .. }
+            | Self::LiquidationQuote
+            | Self::Liquidate { .. }
+            | Self::SettleLiquidation { .. } => 0,
+        }
+    }
 }
 
 pub(crate) fn reserve_for_srlp_mint_ceil(

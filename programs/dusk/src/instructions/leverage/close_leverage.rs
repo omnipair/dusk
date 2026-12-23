@@ -488,6 +488,7 @@ impl<'info> CloseLeverage<'info> {
             debt_shares: ctx.accounts.leverage_position.debt_shares,
             debt_principal: ctx.accounts.leverage_position.debt_principal,
             shares_to_burn: close_slice.debt_shares,
+            full: is_full_close,
         };
         let mut approved_swap = None;
         // A delegate needs a payout quote before its approval callback. An

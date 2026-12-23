@@ -196,13 +196,24 @@ fn indexed_hlp_debt_gap_does_not_block_swap_settlement() {
                 reserve_credit: 2,
                 protocol_fee_bps: 0,
             };
+            // Two atoms trade; settlement rounding, large at this index, is
+            // paid on top of them.
+            let price = market.current_concentrated_spot_price_e18().unwrap().unwrap();
+            let (eligible, _) = market.swap_fee_eligibility(0).unwrap();
+            let on_top = |policy: SwapCashPolicy| SwapRequest {
+                reserve_credit: 2 + market
+                    .trade_rounding(asset_in, 2, policy.settlements_paid(), 0, price, eligible)
+                    .unwrap()
+                    .total(),
+                ..request
+            };
+            let borrow = SwapCashPolicy::Borrow { asset: asset_in, amount: 2 };
+            let (leveraged_request, request) = (on_top(borrow), on_top(SwapCashPolicy::Spot));
+            assert!(leveraged_request.reserve_credit > request.reserve_credit && request.reserve_credit > 2);
             // Open/increase leverage use this same planner with a Borrow
             // cash policy; its quote must also survive the indexed gap.
-            let leveraged = request
-                .prepare_with_cash_policy(&mut market, SwapCashPolicy::Borrow {
-                        asset: asset_in,
-                        amount: 2,
-                    })
+            let leveraged = leveraged_request
+                .prepare_with_cash_policy(&mut market, borrow)
                 .unwrap();
             let mut prepared = request.prepare(&mut market).unwrap();
             assert!(prepared.quote.amount_out > 0);
@@ -833,9 +844,12 @@ fn hlp_entry_after_a_swap_pays_for_its_share_of_the_waiting_fee() {
     let entrant_fee = fee_since(&attack, entry.hlp_amount, index_at_entry);
     let holders_value = u128::from(attack.quote_hlp_withdrawal(MarketAsset::Base, holders).unwrap())
         + fee_since(&attack, holders, index_before);
-    // The payout shares the fee with the entrant, which paid that much on entry.
+    // The payout shares the fee with the entrant, which paid that much on
+    // entry. The two runs floor at different states: over a few hundred
+    // deposit sizes they differ by at most two atoms, either way.
     assert!(entrant_fee > 0);
-    assert!(u128::from(out) + entrant_fee <= u128::from(control_out));
+    assert!(u128::from(out) + entrant_fee <= u128::from(control_out) + 2);
+    assert!(u128::from(out) + entrant_fee < u128::from(deposit));
     assert!(holders_value >= honest_value);
 }
 

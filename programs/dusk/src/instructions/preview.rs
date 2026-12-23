@@ -22,7 +22,7 @@ use crate::{
     transitions::{
         flash_liquidation::LiquidationPositionRef,
         liquidity::{
-            current_hlp_curve_prices, current_hlp_entry_state_with_prices, hlp_entry_rounding_atoms,
+            current_hlp_curve_prices, current_hlp_entry_state_with_prices,
             prepare_concentrated_hlp_transition_at_current_state, HlpEntryDisposition, HlpFlashQuote,
         },
         MarketHealth,
@@ -1447,7 +1447,7 @@ fn preview_hlp_funding_limit(
             None => backing,
         };
         let net = net
-            .checked_add(hlp_entry_rounding_atoms(market, target, prices)?.into())
+            .checked_add(market.entry_rounding(target, prices)?.total().into())
             .ok_or(ErrorCode::MarketMathOverflow)?;
         u64::try_from(net).map_err(|_| ErrorCode::MarketMathOverflow)?
     };

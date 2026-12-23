@@ -1205,9 +1205,15 @@ preview also reports `minFirstDepositNet` and `minFirstDepositGross`: two
 opposite atoms' worth at the reserve ratio behind the funding ceiling, after the
 recenter-bucket premium and the settlement rounding. Both are zero once the side
 has receipts. The exact boundary can be lower, so simulate the deposit for
-amounts below the quote. Every hLP deposit pays settlement rounding to ordinary
-LPs, one atom of each mint valued in the deposited asset (two or three atoms on
-a 6-decimal pair); a deposit no larger than that fails.
+amounts below the quote.
+
+An hLP deposit first pays settlement rounding to ordinary LPs, and to the other
+vault when it is live: for each, one atom of each mint valued in the deposited
+asset (two or three atoms on a 6-decimal pair). A deposit no larger than that
+fails. Swaps and leverage trades on a market with hLP pay the same, but only when
+their own fee is too small to cover it, so an ordinary trade pays nothing.
+`previewSwap` runs the same transition: its `amountOut` is net of the payment,
+and `reserveCredit` minus `amountInForQuote` can exceed the fee fields by it.
 
 `Ready` and the capacity ceiling do not guarantee execution for every amount.
 Simulate the completed deposit transaction to check rounding, cash custody,

@@ -1049,10 +1049,13 @@ fn srlp_entry_ahead_of_a_funded_controller_recenter_gains_nothing() {
 
 #[test]
 fn hlp_entry_pays_for_retained_surcharge_its_srlp_will_claim() {
-    use crate::transitions::liquidity::{current_hlp_curve_prices, hlp_entry_rounding_atoms};
+    use crate::transitions::liquidity::current_hlp_curve_prices;
     let deposit = 200_000 * NAD;
     let rounding = |market: &Market, target| {
-        hlp_entry_rounding_atoms(market, target, current_hlp_curve_prices(market).unwrap()).unwrap()
+        market
+            .entry_rounding(target, current_hlp_curve_prices(market).unwrap())
+            .unwrap()
+            .total()
     };
     for target in [MarketAsset::Base, MarketAsset::Quote] {
         for (base_bucket, quote_bucket) in [(20_000 * NAD, 20_000 * NAD), (0, 40_000 * NAD)] {

@@ -122,6 +122,20 @@ impl Fees {
         }
     }
 
+    /// Swap fee paid to one hLP vault's holders alone. It is owed at once, as
+    /// the vault's share of any srLP fee is.
+    pub(crate) fn credit_vault_swap_fee(&mut self, amount: u64) -> Result<()> {
+        self.swap_fee_custody_balance = self
+            .swap_fee_custody_balance
+            .checked_add(amount)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        self.swap_fee_liability = self
+            .swap_fee_liability
+            .checked_add(amount)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        self.assert_backed()
+    }
+
     pub fn assert_backed(&self) -> Result<()> {
         let swap_liability = self
             .swap_fee_liability

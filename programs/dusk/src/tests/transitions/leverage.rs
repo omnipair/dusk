@@ -155,36 +155,6 @@ fn test_market(base_cash: u64, quote_cash: u64) -> Market {
     market
 }
 
-fn empty_position() -> LeveragePosition {
-    LeveragePosition {
-        active_liquidation_session: Pubkey::default(),
-        close_approval: Default::default(),
-        owner: Pubkey::default(),
-        market: Pubkey::default(),
-        namespace_authority: Pubkey::default(),
-        position_id: Pubkey::default(),
-        referral_partner: Pubkey::default(),
-        referral_interest_share_bps: 0,
-        debt_asset: 0,
-        collateral_amount: 0,
-        parked_payout: 0,
-        margin_terms: crate::state::LeverageMarginTerms::default(),
-        margin_amount: 0,
-        open_notional: 0,
-        margin_remainder_q64: 0,
-        notional_remainder_q64: 0,
-        debt_principal: 0,
-        debt_shares: 0,
-        multiplier_bps: 0,
-        opened_at: 0,
-        opened_slot: 0,
-        open_curve_revision: 0,
-        grant_generation: 0,
-        referral_debt_basis: Default::default(),
-        bump: 0,
-    }
-}
-
 #[test]
 fn leverage_entry_price_is_side_aware_and_conservatively_rounded() {
     let mut market = test_market(1_000_000, 2_000_000);
@@ -306,6 +276,7 @@ fn prepared_leverage_swap(
             post_success_volatility_nad: swap.post_success_volatility_nad,
             fee: swap.fee_breakdown,
             recovery: Default::default(),
+            settlement_rounding: Default::default(),
         },
         base_pre_rebalance: HlpRebalanceReceipt::default(),
         quote_pre_rebalance: HlpRebalanceReceipt {
@@ -372,6 +343,7 @@ fn apply_leverage_lifecycle_transition_reference(
             debt_shares,
             debt_principal,
             shares_to_burn,
+            ..
         } => {
             require!(debt_asset == asset_in.opposite(), ErrorCode::BrokenInvariant);
             let mut shares = debt_shares;
@@ -577,6 +549,7 @@ fn leverage_lifecycle_cases(asset_in: MarketAsset) -> Vec<(Market, SwapCashPolic
             debt_shares: close_position.debt_shares,
             debt_principal: close_position.debt_principal,
             shares_to_burn: close_position.debt_shares,
+            full: true,
         },
         81_011,
         close_debt + 10_007,
@@ -1207,6 +1180,7 @@ fn close_leverage_clears_isolated_debt_and_residual_cash() {
             debt_shares: position.debt_shares,
             debt_principal: position.debt_principal,
             shares_to_burn: position.debt_shares,
+            full: true,
         },
     );
 
@@ -1305,6 +1279,7 @@ fn partial_close_leverage_pays_equity_and_keeps_the_remainder_open() {
             debt_shares: position.debt_shares,
             debt_principal: position.debt_principal,
             shares_to_burn: slice.debt_shares,
+            full: slice.collateral_amount == position.collateral_amount,
         },
     );
 
@@ -1418,6 +1393,7 @@ fn full_close_executor_incentive_uses_margin_still_held_after_partial_close() {
             debt_shares: position.debt_shares,
             debt_principal: position.debt_principal,
             shares_to_burn: slice.debt_shares,
+            full: slice.collateral_amount == position.collateral_amount,
         },
     );
     let receipt = market
@@ -1527,6 +1503,7 @@ fn repeated_partial_closes_preserve_repayable_principal() {
                 debt_shares: position.debt_shares,
                 debt_principal: position.debt_principal,
                 shares_to_burn: slice.debt_shares,
+                full: slice.collateral_amount == position.collateral_amount,
             },
         );
         let quote = prepared.leverage_quote();
@@ -1733,6 +1710,7 @@ fn partial_close_checks_the_remainder_against_an_announced_fee() {
                 debt_shares: position.debt_shares,
                 debt_principal: position.debt_principal,
                 shares_to_burn: slice.debt_shares,
+                full: slice.collateral_amount == position.collateral_amount,
             },
         );
         let quote = prepared.leverage_quote();
@@ -2264,6 +2242,7 @@ fn concentrated_close_leverage_checkpoints_active_hlp_exposure() {
             debt_shares: position.debt_shares,
             debt_principal: position.debt_principal,
             shares_to_burn: position.debt_shares,
+            full: true,
         },
     );
     let quote = prepared.leverage_quote();
@@ -2713,6 +2692,7 @@ fn close_and_decrease_preflight_count_only_cash_after_principal_netting() {
                 debt_shares: position.debt_shares,
                 debt_principal: position.debt_principal,
                 shares_to_burn: position.debt_shares,
+                full: true,
             }
         } else {
             SwapCashPolicy::Decrease {

@@ -86,6 +86,12 @@ fn hlp_entry_then_exit_returns_at_most_the_deposit() {
                             continue;
                         }
                         let context = format!("{} {quote_tokens} concentrated={concentrated} {target:?} {deposit}", pair.name);
+                        // A deposit that mostly pays settlement rounding is dust too.
+                        let rounding = market
+                            .entry_rounding(target, current_hlp_curve_prices(&market).unwrap())
+                            .unwrap()
+                            .total();
+                        let dust = dust || deposit <= 2 * rounding;
                         let mut entered = market.clone();
                         let entry = match entered.deposit_single_sided(target, deposit, 1) {
                             Ok(entry) => entry,

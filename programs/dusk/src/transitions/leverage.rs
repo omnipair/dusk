@@ -157,7 +157,10 @@ use super::{
 pub struct LeverageSwapQuote {
     pub asset_in: u8,
     pub quoted_slot: u64,
+    /// The whole input, `settlement_rounding` included.
     pub amount_in: u64,
+    /// Input atoms that pay for settlement rounding before the quote.
+    pub settlement_rounding: u64,
     pub amount_in_after_fee: u64,
     pub reserve_input_credit: u64,
     /// Net output credited to collateral, repayment, or the trader.
@@ -433,6 +436,7 @@ fn derive_leverage_lifecycle_plan_from_state(
             debt_shares,
             debt_principal,
             shares_to_burn,
+            ..
         } => {
             require!(debt_asset == asset_in.opposite(), ErrorCode::BrokenInvariant);
             require_gte!(debt_shares, shares_to_burn, ErrorCode::DebtShareMathOverflow);
@@ -730,7 +734,8 @@ impl LeverageSwapQuote {
         Self {
             asset_in: quote.asset_in.code(),
             quoted_slot: current_slot,
-            amount_in: quote.fee.reserve_credit,
+            amount_in: quote.amount_in(),
+            settlement_rounding: quote.settlement_rounding.total(),
             amount_in_after_fee: quote.fee.amount_in_for_quote,
             reserve_input_credit: quote.fee.reserve_input_credit,
             amount_out: quote.amount_out,
@@ -1056,7 +1061,13 @@ impl Market {
         require!(quote.asset_in == asset_in.code(), ErrorCode::BrokenInvariant);
         require_eq!(quote.quoted_slot, current_slot, ErrorCode::BrokenInvariant);
         require!(quote.amount_in > 0 && quote.amount_out > 0, ErrorCode::BrokenInvariant);
-        require_eq!(fee.reserve_credit, quote.amount_in, ErrorCode::BrokenInvariant);
+        require_eq!(
+            fee.reserve_credit
+                .checked_add(quote.settlement_rounding)
+                .ok_or(ErrorCode::MarketMathOverflow)?,
+            quote.amount_in,
+            ErrorCode::BrokenInvariant
+        );
         require_eq!(
             fee.amount_in_for_quote,
             quote.amount_in_after_fee,
@@ -1637,6 +1648,7 @@ impl Market {
             debt_shares: position.debt_shares,
             debt_principal: position.debt_principal,
             shares_to_burn: slice.debt_shares,
+            full: is_full_close,
         };
         let finalized = prepared_swap.apply(
             self,
