@@ -1044,12 +1044,47 @@ fn depth_refill_never_prices_a_frozen_carve_out() {
         }
         let (point, inventory) = (m.ordinary_curve_point_nad().unwrap(), m.ordinary_inventory_point_nad().unwrap());
         assert!(point.base_reserve <= inventory.base_reserve && point.quote_reserve <= inventory.quote_reserve);
-        arbitrage(&mut m, SLOT + k);
+        // Judged on the trade that refills: the one back can leave an atom of
+        // its own output rounding.
         if remainder_atoms(&m, MarketAsset::Base) == 0 {
-            break;
+            return;
         }
+        arbitrage(&mut m, SLOT + k);
     }
-    assert_eq!(remainder_atoms(&m, MarketAsset::Base), 0);
+    panic!("{} atoms never refilled", remainder_atoms(&m, MarketAsset::Base));
+}
+
+/// Settle resumes a rescued vault with the equity judged at its quote, so a
+/// loss booked while its session is open would leave the vault's part to the
+/// other LPs. The write-off is refused until the session is settled, and the
+/// session cannot outlive its transaction.
+#[test]
+fn a_write_off_waits_for_an_open_flash_rescue() {
+    for target in [MarketAsset::Base, MarketAsset::Quote] {
+        let mut m = hlp_pool(1, 100_000, 100_000);
+        let mut position = seeded_position(&mut m, MarketAsset::Quote, 100_000, 95_000);
+        m.refresh_risk_at_slot(SLOT).unwrap();
+        let fee = LeverageCollateralFee::default();
+        // The funding a rescue needs: a gap past what rounding leaves.
+        assert!(m.price_hlp_flash_recovery(target, fee, fee).is_err());
+        let borrowed = target.opposite();
+        let index = match borrowed {
+            MarketAsset::Base => &mut m.debt.base_borrow_index_nad,
+            MarketAsset::Quote => &mut m.debt.quote_borrow_index_nad,
+        };
+        *index += *index / 1_000;
+        m.recognize_accrued_interest(borrowed).unwrap();
+        let (quote, resumed) = m.price_hlp_flash_recovery(target, fee, fee).unwrap();
+        m.begin_hlp_flash_recovery(quote).unwrap();
+        let refused = error!(ErrorCode::LiquidationSessionActive);
+        assert_eq!(emergency(&mut m.clone(), &mut position.clone(), MarketAsset::Quote).unwrap_err(), refused);
+        assert_eq!(m.clone().settle_public_debt(MarketAsset::Quote, 0, 0, 10).unwrap_err(), refused);
+        // A trade in the session, which can round interest by an atom, runs.
+        swap_at(&mut m, MarketAsset::Base, 1_000, SLOT).unwrap();
+        m.settle_hlp_flash_recovery(quote, resumed, SLOT).unwrap();
+        emergency(&mut m, &mut position, MarketAsset::Quote).unwrap();
+        m.assert_market_invariants().unwrap();
+    }
 }
 
 /// With hLP vaults on either side the refill completes with trading, the

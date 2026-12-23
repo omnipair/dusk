@@ -617,7 +617,6 @@ const acceptedOneUseHelpers = new Map([
   [
     "programs/dusk/src/transitions/liquidity/hlp/integrated.rs",
     new Set(["refresh_hlp_endpoint",
-      "reconstruct_hlp_ownership",
       "apply_hlp_recovery_bonus",
       "quote_integrated_exact_in",
     ]),
@@ -711,13 +710,16 @@ for (const [file, names] of [
   // States what a whole-atom settlement can leave; valued only when the
   // residual exceeds dust.
   ["programs/dusk/src/transitions/liquidity/hlp/engine.rs", ["hlp_settlement_rounding_nad"]],
-  // One rule in parts, each tested on its own: what a trade and a flash rescue
-  // pay, which trades pay, and the ledger entry that keeps a class's part backed.
-  ["programs/dusk/src/transitions/liquidity/hlp/rounding.rs", ["trade_rounding", "rescue_rounding"]],
+  // The vault's exact settlement, tested on its own over random vaults, and the
+  // debt it rounds first.
+  ["programs/dusk/src/transitions/liquidity/hlp/engine.rs", ["settle_hlp_equity", "hlp_debt_within"]],
+  // One rule in parts, each tested on its own: what a trade pays, which trades
+  // pay, and the ledger entry that keeps a vault's part backed.
+  ["programs/dusk/src/transitions/liquidity/hlp/rounding.rs", ["trade_rounding"]],
   ["programs/dusk/src/transitions/liquidity/mod.rs", ["settlements_paid"]],
-  ["programs/dusk/src/transitions/revenue.rs", ["credit_senior_swap_fee"]],
+  ["programs/dusk/src/transitions/revenue.rs", ["credit_vault_swap_fee"]],
   // Junior's ledger stays private to the module that owns its growth indexes.
-  ["programs/dusk/src/transitions/tranches/tranche_income.rs", ["sure_swap_fee_parts", "credit_swap_fee"]],
+  ["programs/dusk/src/transitions/tranches/tranche_income.rs", ["sure_senior_swap_fee"]],
 ]) {
   acceptedOneUseHelpers.set(file, new Set([...(acceptedOneUseHelpers.get(file) ?? []), ...names]));
 }

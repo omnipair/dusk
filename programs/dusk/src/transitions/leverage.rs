@@ -987,6 +987,7 @@ impl Market {
         if transition.socialized_principal_loss == 0 && transition.interest_written_off == 0 {
             return Ok(HlpSocializedLossRebase::default());
         }
+        self.require_no_loss_in_hlp_flash(loss)?;
         require!(self.amm.initialized, ErrorCode::BrokenInvariant);
         let start_price = self
             .current_concentrated_spot_price_e18()?

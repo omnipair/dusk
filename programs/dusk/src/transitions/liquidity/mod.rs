@@ -10,7 +10,7 @@ use crate::{
     errors::ErrorCode,
     math::{ceil_div, mul_div_ceil_u128, mul_div_u128, Price, Rounding, SqrtU128},
     state::{Market, MarketAsset},
-    transitions::market_config::require_supported_launch_price,
+    transitions::{amm::ConcentratedCurvePoint, market_config::require_supported_launch_price},
 };
 use anchor_lang::prelude::*;
 
@@ -119,37 +119,45 @@ pub(crate) fn reserve_for_srlp_mint_ceil(
 }
 
 impl Market {
-    fn scale_hlp_pricing_offsets(&mut self, supply_before: u64) -> Result<()> {
-        if self.amm.hlp_funding_base_pricing_offset_nad == 0 && self.amm.hlp_funding_quote_pricing_offset_nad == 0 {
+    /// The priced point a deposit or exit keeps the price of, where part of the
+    /// inventory is unpriced (`hlp_funding_*_pricing_offset_nad`). Without such
+    /// a remainder the point is the inventory, which reserves already scale.
+    fn unpriced_pricing_point(&self) -> Result<Option<ConcentratedCurvePoint>> {
+        let priced_in_full =
+            self.amm.hlp_funding_base_pricing_offset_nad == 0 && self.amm.hlp_funding_quote_pricing_offset_nad == 0;
+        if priced_in_full || self.curve_wiped() {
+            return Ok(None);
+        }
+        self.ordinary_curve_point_nad().map(Some)
+    }
+
+    /// Scales the priced point `before` with the ordinary shares that own it, on
+    /// its price ray, and leaves the rest of the inventory unpriced. The point
+    /// can be a small part of the inventory, so the remainder is what is left
+    /// of the inventory and never scaled by itself: a rounding of it could move
+    /// the price, or leave no point at all and refuse the exit.
+    fn scale_hlp_pricing_point(&mut self, before: Option<ConcentratedCurvePoint>, supply_before: u64) -> Result<()> {
+        let Some(point) = before else { return Ok(()) };
+        // The last LP leaves no owner: the checkpoint resets the curve.
+        if self.base_side.shares.srlp_supply == MIN_LIQUIDITY {
             return Ok(());
         }
-        // The separation belongs to ordinary ownership. Internal hedge
-        // mint/burn changes total srLP supply without changing that cohort.
+        // Internal hedge mint/burn changes total srLP supply without changing
+        // the cohort that owns the point.
         let hlp = self
             .base_hlp_vault
             .srlp_shares
             .checked_add(self.quote_hlp_vault.srlp_shares)
             .ok_or(ErrorCode::SupplyOverflow)?;
-        let before = supply_before.checked_sub(hlp).ok_or(ErrorCode::SupplyUnderflow)?;
-        let after = self
-            .base_side
-            .shares
-            .srlp_supply
-            .checked_sub(hlp)
-            .ok_or(ErrorCode::SupplyUnderflow)?;
-        require!(before > 0, ErrorCode::SupplyUnderflow);
-        let scale = |offset: i128| -> Result<i128> {
-            let value = i128::try_from(mul_div_u128(
-                offset.unsigned_abs(),
-                u128::from(after),
-                u128::from(before),
-            )?)
-            .map_err(|_| ErrorCode::MarketMathOverflow)?;
-            Ok(if offset < 0 { -value } else { value })
-        };
-        self.amm.hlp_funding_base_pricing_offset_nad = scale(self.amm.hlp_funding_base_pricing_offset_nad)?;
-        self.amm.hlp_funding_quote_pricing_offset_nad = scale(self.amm.hlp_funding_quote_pricing_offset_nad)?;
-        Ok(())
+        let owners = |supply: u64| supply.checked_sub(hlp).ok_or(ErrorCode::SupplyUnderflow);
+        let (before, after) = (
+            u128::from(owners(supply_before)?),
+            u128::from(owners(self.base_side.shares.srlp_supply)?),
+        );
+        self.preserve_hlp_pricing_point(ConcentratedCurvePoint {
+            base_reserve: mul_div_u128(point.base_reserve, after, before)?,
+            quote_reserve: mul_div_u128(point.quote_reserve, after, before)?,
+        })
     }
 
     pub fn add_liquidity(
@@ -169,12 +177,13 @@ impl Market {
             None
         };
 
+        let priced = self.unpriced_pricing_point()?;
         self.base_side.credit_reserve(receipt.base_reserve_credit, true)?;
         self.quote_side.credit_reserve(receipt.quote_reserve_credit, true)?;
         self.base_side.shares.mint(internal_mint_amount)?;
         self.quote_side.shares.mint(internal_mint_amount)?;
-        self.scale_hlp_pricing_offsets(supply_before)?;
         self.scale_frozen_hlp_carve_out(supply_before)?;
+        self.scale_hlp_pricing_point(priced, supply_before)?;
         self.base_side.assert_share_backing()?;
         self.quote_side.assert_share_backing()?;
 
@@ -450,12 +459,13 @@ impl Market {
             ErrorCode::InsufficientLiquidity
         );
 
+        let priced = self.unpriced_pricing_point()?;
         self.base_side.debit_reserve(base_amount_out, true)?;
         self.quote_side.debit_reserve(quote_amount_out, true)?;
         self.base_side.shares.burn(srlp_amount)?;
         self.quote_side.shares.burn(srlp_amount)?;
-        self.scale_hlp_pricing_offsets(supply_before)?;
         self.scale_frozen_hlp_carve_out(supply_before)?;
+        self.scale_hlp_pricing_point(priced, supply_before)?;
         self.base_side.assert_share_backing()?;
         self.quote_side.assert_share_backing()?;
 

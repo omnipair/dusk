@@ -636,7 +636,7 @@ found a way to take funds on the live market.
 | UT-03 | Low | Three SDK builders could run out of their own compute limit on very large pools, and several had less than the promised margin. | Fixed: the compute pass below, two higher limits, and a table measured over 1,400 random markets. |
 | UT-04 | Low (docs) | Better-timed withdrawals beat the breaker figures residual 11 called the most. The guarantee itself held. | Fixed. |
 | UT-05 | Low, accepted | A vault too small to earn an atom from a trade's fee collects up to one step from every trade. | Accepted: traders pay about $0.001 where an atom is worth that, and leaving such a vault out would let the others drain it. Documented in the README. |
-| UT-06 | Info | The new binaries can be larger than the program accounts, which an upgrade from a buffer does not extend. | For the release: the production delegate is 952 bytes too large for its account (1,212,736 against 1,211,784), so extend it first. Dusk fits (3,931,904 of 3,945,744). |
+| UT-06 | Info | The new binaries can be larger than the program accounts, which an upgrade from a buffer does not extend. | For the release: the production delegate is about 1.1 KB too large for its account of 1,211,784 bytes, so extend it first, by the size of the final build. Dusk's account is 3,945,744 bytes. |
 
 After the fixes a search scored every group of owners at once, over 486 market
 shapes, junior shares of 10%, 50% and 90%, and the live market's state: none of
@@ -659,21 +659,53 @@ The live market was not exposed: one srLP share claimed 0.87 and 1.12 atoms ther
 
 | ID | Severity | Finding | Outcome |
 | --- | --- | --- | --- |
-| UV-01 | Medium | Settlement rounding covered a debt step of each mint but not the whole srLP share a vault is rounded down to. Whoever launches a market can compound fees against its own liquidity until a share is worth thousands of atoms, wait for someone to join a vault, and take up to a share from it per round trip: a $4,730 vault lost $1,178 for $752. | Fixed: a class is owed a share's claim as well. `no_round_trip_earns_the_settlement_rounding` covers shares of 40 to 250,000 atoms and fails without it. |
-| UV-02 | Low, Medium where an atom is worth about a cent | A partial flash rescue opens on a one-atom gap, which rounding leaves by itself, rebuilds both vaults and paid no class. Fixing it showed two more leaks on the same path, both up to about an atom a rescue: the vault's equity was read in whole atoms twice, and what the caller paid beyond the gap was credited at the price EMA while collateral left at spot. | Fixed: a rescue pays every class, the vault keeps its exact equity from quote to settle, and the excess is credited at the release price. Each of the three has a market in the same test that fails without it. |
+| UV-01 | Medium | Settlement rounding covered a debt step of each mint but not the whole srLP share a vault is rounded down to. Whoever launches a market can compound fees against its own liquidity until a share is worth thousands of atoms, wait for someone to join a vault, and take up to a share from it per round trip: a $4,730 vault lost $1,178 for $752. | Fixed first by charging a share's claim, which VT-01 below got around; now by exact settlement. |
+| UV-02 | Low, Medium where an atom is worth about a cent | A partial flash rescue opens on a one-atom gap, which rounding leaves by itself, rebuilds both vaults and paid no class. Fixing it showed two more leaks on the same path, both up to about an atom a rescue: the vault's equity was read in whole atoms twice, and what the caller paid beyond the gap was credited at the price EMA while collateral left at spot. | Fixed: rounding opens no rescue, the vault keeps its exact equity from quote to settle, and the excess is credited at the release price. |
 | UV-03 | Low | An hLP entry's exact price was still whole atoms for mints as fine as the market's own unit. | Fixed: it is read in millionths of a unit. `an_entry_never_costs_the_holders_it_joins` covers 12-decimal mints and fails without it. |
 | UV-04 | Info | On pools of a few thousand atoms a sale can be valued where the executable sale refuses the curve it would leave. | Accepted and stated where the sale is valued. |
 | UV-05 | Info | Leverage opens on dust margins (a few hundred atoms on the live market) are now refused. | Intended: they cannot cover the rounding. |
 
-UT-01, UT-02 and UV-01 to UV-03 are one mechanism: whole shares and whole debt
-steps. The bound is now counted from every rounding a rebuild makes, and every
-path that rebuilds the vaults pays it. The alternative is to store each vault's
-leftover fraction, which removes the rounding but needs a larger market account.
+### Fourth audits of the upgrade branch (2026-12-24)
 
-A search over grown shares, lagging prices, decimals from 0 to 12 and rescues ran
-1.3 million round trips on 6,193 random markets, each at five sizes of share. No
-class of LP ever lost anything, so no group of owners can gain. On `afe7f5df` the
-same search finds a winning group in up to 63% of the markets.
+Two more blind `nemesis-auditor` runs, on `3f3ae294`, which charged a share's claim.
+Both failed it. Everything below but the payments themselves is in the deployed
+program too. The live market was not exposed: it charges 0.25%, has one vault, and
+one srLP share is worth about an atom of each token.
+
+| ID | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| VT-01 | Medium | The charge was sized before the trade and the rounding happened after it. Full closes of positions opened before the first vault paid nothing (1,000 of them took 23% of a vault), and a trade ten times the pool paid for a share at the old reserves (52% in 100 rounds). | Fixed by exact settlement: a vault's equity is conserved at the trade's end price, and the part of a share it cannot hold is credited to its holders. |
+| VT-02 | Medium where an atom is worth a cent or more | A write-off inside a vault's own flash-rescue session left the vault's part of the loss to other LPs, because settle resumes it with the equity judged before. | Fixed: the pool books no loss while a session is open. A session lives in one transaction, so only its own caller is refused. `a_write_off_waits_for_an_open_flash_rescue`. |
+| VP-01 | Medium | A frozen vault that recovered was quoted a rescue that never settled, so its holders stayed locked. Settle valued the vaults at the price the vault froze at. | Fixed: the priced point is kept when the freeze clears. `every_rescue_quoted_to_a_recovered_vault_settles` fails without it, on a 1x pool too. |
+| VP-02 | Low | A frozen vault was left out of the charge but still lost to it. | Gone with exact settlement: only a vault that rebuilds loses the last part of an atom. |
+| VB-01 | High in a market with no swap fee | Found while fixing VT-01, in the deployed program too. A push far past the pool makes one atom of a vault's debt worth a real part of the vault, and every rebuild rounded that debt. With a flash loan and no swap fee a trade 3,000 times the pool took 0.26% of the pool from a vault, at a profit, again and again. The recovery bonus added to it, since a rounding gap counted as funding owed. | Fixed: the shares follow from equity and debt together, and a gap that rounding can leave earns no bonus. |
+| VB-02 | Critical in a market with one-token fees, compounding and a vault | Found while checking a lead one auditor left open; in the deployed program too. A compounded fee was shared out at the price before it joined the pool. With fees in one token, the way back from a push pays a fee larger than the reserve left, so junior and the vault that targets the other token took their parts at a price the fee had already left, from the ordinary LPs. On a $20,000 pool one flash-loan push, as real transactions, took $17,035 and left the senior LPs $1,961 of $19,980. Markets that take the fee in the input token, the default and the live market's setting, were not exposed: 0 of 576 configurations paid. An oracle-guided one with 20% fees and a junior share of 90% leaked 0.3%. | Fixed: every compounded fee is shared at the price the pool has with it. The same push now costs its caller $161. `a_push_never_costs_the_senior_lps`, `a_fee_compounded_after_a_settlement_keeps_every_share_whole`. |
+| VB-03 | Medium after an extreme crash on an oracle-guided market | Found by an existing test while fixing VB-02; in the deployed program too. A deposit or exit scaled the unpriced remainder instead of the priced point. Where the point was 0.003% of the inventory, an exit of a third of the LPs moved the price 16 times, and larger exits were refused. | Fixed: the point is scaled on its price ray and the remainder is what is left. `an_lp_exit_or_deposit_keeps_the_price_after_a_loss`. |
+| VB-04 | Low, open | An oracle-guided market with compounding refuses 0.3% to 0.7% of random swaps, of any pool size, because rounding can leave the curve a hair lower (`BrokenInvariant`). A slightly different size goes through. No such market is live. | Open. Unchanged by this upgrade. |
+| VP-03 | Info, accepted | On a target mint with a flat transfer fee, a rescue costs the vault that fee. It needs funding the vault really owes, and profits no one but the issuer. | Accepted. |
+| VP-04 | Info | `compoundJuniorSeed` was sent with the default compute limit; one README sentence was wrong. | Fixed. |
+
+UT-01, UT-02, UV-01 to UV-03, VT-01 and VB-01 were one mechanism, met five times:
+whoever rebuilds the vaults moves what their whole shares and whole debts round.
+Charging for it always left a way to make the rounding worth more than the charge.
+Exact settlement removes it. What is left is less than one atom of a vault's
+target a rebuild, which the trade pays.
+
+Proof, each part switched off in turn breaks its test:
+
+- `a_rebuild_keeps_a_vaults_equity_whole`: 4,096 random vaults over decimals,
+  prices, share sizes and debt steps. None gains, none loses an atom, all stay
+  solvent.
+- `no_round_trip_earns_the_settlement_rounding`: trades up to 300 times the pool,
+  shares of up to 250,000 atoms, vaults that owe funding.
+- A search of 1.43 million round trips on random markets of 0 to 9 decimals found
+  no group of owners that earns more than the last part of an atom a rescue leaves,
+  but for a few atoms on oracle-guided curves holding trillions, which is that
+  curve's own precision. 60,000 pushes of 3 to 30,000 times the pool found none
+  with a fee on the input.
+- For VB-02, a push of 0.1 to 10,000 times the pool and the way back over 1,728 fee
+  configurations: 232 paid before, up to 44% of the pool, and none of 81,360 trips
+  pays now. Every part of the change switched off breaks a test.
 
 ### Compute pass (2026-12-24)
 
@@ -681,11 +713,14 @@ Same results, less work: a trade keeps the two curves it alternates between,
 checks its settings once, and builds no curve that only a valuation would
 discard; decays, accrual and unit conversion use native arithmetic. On a copy of
 the live market a swap went from 541k units on the deployed program to 320k, a
-2x opening from 1,239k to 468k and its close from 763k to 417k. The heaviest
-instruction, an oracle-guided decrease with an hLP vault, went from 1.31M to
-0.99M.
+2x opening from 1,239k to 468k and its close from 763k to 417k. Exact settlement
+added about 4k to each. Sharing a compounded fee at the right price reads the
+curve once more, about 27k, on markets that compound. The final numbers there are
+351k, 508k and 456k. The heaviest instruction, an oracle-guided decrease with an
+hLP vault, went from 1.31M to 0.83M.
 
-Two comparisons found every result identical, refusals included: 3,002,700 random
+Before the settlement and fee changes above, two comparisons found every result of
+this pass identical, refusals included: 3,002,700 random
 operations on 50,045 markets, and the 7,467 transactions of the LiteSVM suite
 replayed on both binaries with the same keys. The one intended difference is a
 liquidation sale so large that its end price has no representable value: it is

@@ -270,7 +270,7 @@ fn funding_payment_alone_preserves_the_price_within_inventory() {
                 point,
                 "state vaults={vaults} above={above}"
             );
-            let payment = prepare_concentrated_hlp_transition_from_end(&market, state, false, true, 0, 0).unwrap();
+            let payment = prepare_concentrated_hlp_transition_from_end(&market, state, false, market.current_concentrated_spot_price_e18().unwrap().unwrap(), 0, 0).unwrap();
             let planned = payment.final_ordinary_point_nad(&market).unwrap();
             assert!(
                 planned.base_reserve <= point.base_reserve && planned.quote_reserve <= point.quote_reserve,
@@ -381,7 +381,7 @@ fn paid_funding_separation_survives_lp_round_trips_and_both_vault_closures() {
             let slot = 2 + crate::constants::MS_PER_DAY / crate::constants::TARGET_MS_PER_SLOT;
             market.update_at_slot(slot).unwrap();
             let state = market.integrated_curve_state_nad().unwrap();
-            prepare_concentrated_hlp_transition_from_end(&market, state, false, true, 0, 0)
+            prepare_concentrated_hlp_transition_from_end(&market, state, false, market.current_concentrated_spot_price_e18().unwrap().unwrap(), 0, 0)
                 .unwrap()
                 .consume(&mut market, crate::transitions::ProtocolCash::Required)
                 .unwrap();
@@ -733,7 +733,7 @@ fn retained_surcharge_entry_pricing_holds_with_paid_funding_offsets() {
         market.update_at_slot(slot).unwrap();
         // Paid funding moves the pricing offsets off zero without moving the point.
         let state = market.integrated_curve_state_nad().unwrap();
-        let payment = prepare_concentrated_hlp_transition_from_end(&market, state, false, true, 0, 0).unwrap();
+        let payment = prepare_concentrated_hlp_transition_from_end(&market, state, false, market.current_concentrated_spot_price_e18().unwrap().unwrap(), 0, 0).unwrap();
         payment.consume(&mut market, crate::transitions::ProtocolCash::Required).unwrap();
         assert_ne!(
             (market.amm.hlp_funding_base_pricing_offset_nad, market.amm.hlp_funding_quote_pricing_offset_nad),
@@ -928,7 +928,7 @@ fn bind_oracle_curve(market: &mut Market, lambda: u16, reference: u128) {
 fn prepay_funding(market: &mut Market, slot: u64) -> u64 {
     use crate::transitions::liquidity::prepare_concentrated_hlp_transition_from_end;
     let state = market.integrated_curve_state_nad().unwrap();
-    let plan = prepare_concentrated_hlp_transition_from_end(market, state, false, true, 0, 0).unwrap();
+    let plan = prepare_concentrated_hlp_transition_from_end(market, state, false, market.current_concentrated_spot_price_e18().unwrap().unwrap(), 0, 0).unwrap();
     let (base, quote) = plan.consume(market, crate::transitions::ProtocolCash::Required).unwrap();
     market.finalize_amm_transition_and_observe_risk(slot).unwrap();
     base.interest_paid + quote.interest_paid

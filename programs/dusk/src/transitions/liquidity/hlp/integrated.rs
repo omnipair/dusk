@@ -288,51 +288,6 @@ pub(crate) struct IntegratedHlpEndpoint {
     pub quote_hlp_base_debt: u128,
 }
 
-/// Canonical srLP ownership implied by an ordinary tranche and two one-sided
-/// hLP equities. Ordinary srLP shares never change during a swap; only the two
-/// vault-owned balances are reconstructed around them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct IntegratedOwnershipEndpoint {
-    pub total_srlp_supply: u64,
-    pub base_hlp_srlp_shares: u64,
-    pub quote_hlp_srlp_shares: u64,
-}
-
-pub(crate) fn reconstruct_hlp_ownership(
-    ordinary_srlp_supply: u64,
-    ordinary_base: u128,
-    ordinary_quote: u128,
-    base_hlp_equity: u128,
-    quote_hlp_equity: u128,
-) -> Result<IntegratedOwnershipEndpoint> {
-    require!(ordinary_srlp_supply > 0, ErrorCode::SupplyUnderflow);
-    require!(
-        ordinary_base > 0 && ordinary_quote > 0,
-        ErrorCode::InsufficientLiquidity
-    );
-    let base_hlp_srlp_shares = u64::try_from(mul_div_u128(
-        ordinary_srlp_supply as u128,
-        base_hlp_equity,
-        ordinary_base,
-    )?)
-    .map_err(|_| ErrorCode::SupplyOverflow)?;
-    let quote_hlp_srlp_shares = u64::try_from(mul_div_u128(
-        ordinary_srlp_supply as u128,
-        quote_hlp_equity,
-        ordinary_quote,
-    )?)
-    .map_err(|_| ErrorCode::SupplyOverflow)?;
-    let total_srlp_supply = ordinary_srlp_supply
-        .checked_add(base_hlp_srlp_shares)
-        .and_then(|value| value.checked_add(quote_hlp_srlp_shares))
-        .ok_or(ErrorCode::SupplyOverflow)?;
-    Ok(IntegratedOwnershipEndpoint {
-        total_srlp_supply,
-        base_hlp_srlp_shares,
-        quote_hlp_srlp_shares,
-    })
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct IntegratedExactInQuote {
     /// Certified U surplus above every no-trade baseline (Q56); native path uses zero.

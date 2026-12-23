@@ -283,7 +283,7 @@ impl PreparedSwap {
             current_slot,
         )?;
         if quote.settlement_rounding != SettlementRounding::default() {
-            market.pay_settlement_rounding(quote.asset_in, quote.settlement_rounding, current_slot)?;
+            market.pay_settlement_rounding(quote.asset_in, quote.settlement_rounding)?;
             fees = FeesReceipt::from_side(market.side(fee_asset))?;
         }
         let debt_asset = quote.asset_in.opposite();
@@ -315,7 +315,7 @@ impl PreparedSwap {
         let fresh_transition;
         let transition = if reserves_moved || inventory.is_some() {
             fresh_transition = if quote.fee.compounded_fee_debit > 0 {
-                market.prepare_post_settlement_compounding(fee_asset, quote.fee.compounded_fee_debit)?
+                market.prepare_post_settlement_compounding(fee_asset, quote.fee.compounded_fee_debit, quote.asset_in)?
             } else {
                 prepare_concentrated_hlp_transition_at_current_state(market)?
             };

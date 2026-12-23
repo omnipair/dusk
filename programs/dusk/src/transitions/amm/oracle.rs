@@ -94,7 +94,7 @@ impl Market {
             let endpoint = reconstruct_hlp_endpoint(end)?;
             end.base_hlp_quote_debt = endpoint.base_hlp_quote_debt;
             end.quote_hlp_base_debt = endpoint.quote_hlp_base_debt;
-            let plan = prepare_concentrated_hlp_transition_from_end(self, end, false, false, 0, 0)?;
+            let plan = prepare_concentrated_hlp_transition_from_end(self, end, false, mark, 0, 0)?;
             // Price the trade at the spot-preserving point; consume scales it
             // into inventory, as the native quote does.
             let point = plan.trade_pricing_point_nad(self, end)?;

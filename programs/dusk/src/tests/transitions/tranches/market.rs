@@ -354,7 +354,8 @@ fn native_compounding_allocates_half_to_each_tranche_including_empty_seed() {
                     let request = SwapRequest { reserve_credit: request.reserve_credit + rounding, ..request };
                     let mut compound = request.prepare(&mut compounded).unwrap();
                     let fee = compound.quote.fee.compounded_fee_debit;
-                    let mark = compound.quote.end_price_e18;
+                    // The fee is shared out at the price the pool has with it.
+                    let mark = compound.quote.reserve_end_price_e18;
                     assert_eq!(plain.quote.amount_out, compound.quote.amount_out);
                     plain.finalize_state(&mut baseline, 1, 0, Default::default()).unwrap();
                     compound.finalize_state(&mut compounded, 1, 0, Default::default()).unwrap();
@@ -368,8 +369,6 @@ fn native_compounding_allocates_half_to_each_tranche_including_empty_seed() {
                     let expected = if asset == MarketAsset::Base { Price::value_at(fee_nad, mark, Rounding::Down).unwrap() } else { fee_nad };
                     if junior_bps == 0 {
                         assert_eq!(compounded.tranches.junior_reserve_shares, 0);
-                        // What the trade paid for rounding goes to senior alone.
-                        assert_eq!(compound.quote.settlement_rounding.junior, 0);
                         assert_eq!(compounded.side(asset).fees.junior.seed_swap_amount, fee / 2);
                     } else {
                         let gain = junior_value(&compounded) - junior_value(&baseline);

@@ -4,6 +4,7 @@ import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAd
 import { address, type AddressLike } from "./address.js";
 import { deriveJuniorMintAddress, deriveJuniorCohortAddress, deriveJuniorExitAddress, deriveYieldAccountAddress, deriveTokenMetadataAddress, TOKEN_METADATA_PROGRAM_ID } from "./constants.js";
 import { integerBN, type IntegerLike } from "./parameters.js";
+import { computeBudgetInstructions } from "./compute-budget.js";
 import { oracleComputeBudgetInstructions, oracleReadAccounts } from "./oracle.js";
 import { DuskWrite } from "./write.js";
 import { assertCurrentMarketLayout } from "./market-layout.js";
@@ -64,7 +65,8 @@ export class DuskTranches {
     });
     return {
       instruction,
-      transaction: new Transaction().add(...oracleComputeBudgetInstructions(policy), instruction),
+      // The default 200,000 units leave a native market little room.
+      transaction: new Transaction().add(...computeBudgetInstructions("liquidity", state), instruction),
     };
   }
 

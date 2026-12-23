@@ -184,9 +184,9 @@ fn full_value_hlp_swap_rehedges_without_losing_unpaid_interest() {
                         let fee_value_nad = if target.code() == amm_quote.fee.fee_asset {
                             fee_share_nad
                         } else if target == MarketAsset::Base {
-                            Price::amount_for(fee_share_nad, amm_quote.end_price_e18, Rounding::Down).unwrap()
+                            Price::amount_for(fee_share_nad, amm_quote.reserve_end_price_e18, Rounding::Down).unwrap()
                         } else {
-                            Price::value_at(fee_share_nad, amm_quote.end_price_e18, Rounding::Down).unwrap()
+                            Price::value_at(fee_share_nad, amm_quote.reserve_end_price_e18, Rounding::Down).unwrap()
                         };
                         let expected_nav = starting_nav + fee_value_nad;
                         let vault = match target {

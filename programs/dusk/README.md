@@ -362,12 +362,14 @@ payment stay on the live claims.
 `hlp_funding_quote_pricing_offset_nad` hold the unpriced remainder: ordinary
 inventory the curve does not price, as a non-positive offset from the ordinary
 inventory to the priced point. Funding payment and every kept loss leave one.
-Depth refill steps move it back toward zero ("Depth refill" below).
-The names predate the losses rule and are kept, so the account layout and IDL
+Depth refill steps move it back toward zero ("Depth refill" below). An LP
+deposit or exit scales the priced point with the shares that own it, on its price
+ray, and the remainder is what is left (`scale_hlp_pricing_point`), so neither
+moves the price. The names predate the losses rule and are kept, so the account layout and IDL
 do not change.
 
-**Rounded dust cohorts.** Every swap rounds each vault's
-rebuilt srLP and debt down, so a cohort of a few receipts can be rounded to
+**Rounded dust cohorts.** A vault worth less than its shares can express is
+paid out to its holders as interest, so a cohort of a few receipts can hold
 nothing while its receipts stay outstanding. Only an explicit terminal
 settlement rotates a cohort, so such a vault keeps its receipt
 mint. The next deposit restarts it as a first deposit, one receipt per atom,
@@ -378,57 +380,87 @@ terminally settled cohort rotates instead. A vault that holds no position
 also does not keep the market from resetting at `MIN_LIQUIDITY`, so the last
 LP can exit in full. The swap account layout still counts its receipts.
 
-**Settlement rounding.** Rebuilding the vaults rounds their srLP and debt to
-whole atoms, so each rebuild moves a fraction of an atom, and at most one debt
-step and what one srLP share claims of each mint, between the classes of LP:
-senior srLP outside the vaults, junior, and the holders of each vault. Whoever owns the classes it lands
-on could trade back and forth, or enter and leave, and collect it from the
-others. So whoever makes the vaults rebuild pays for it first
-(`SettlementRounding`): each class gets one debt step and one srLP share's claim
-of each mint, valued in the asset paid and rounded up, less the part of the trade's own claimable fee that is
-sure to reach that class. Junior takes its share of a fee first, so senior and
-the vaults count only the rest. No class ever loses, so no group of owners gains.
-A step is one atom until a borrow index doubles. A share claims about one atom of
-each mint at launch and more as fees compound, without limit: whoever launches a
-market can trade against its own liquidity until a share is worth thousands of
-atoms, so the payment follows the share's real value.
+**Exact settlement.** A trade rebuilds each active vault, and the vault keeps its
+equity whole (`Market::settle_hlp_equity`). A vault hedges what its srLP claims
+of the other token with a debt in whole steps, so the debt misses the claim by a
+part of a step. That part can be worth a lot: after a trade many times the pool,
+one atom of the other token is worth as many of the target. So the debt is fixed
+first, just below the claim, and the srLP shares then follow from equity and debt
+together at the trade's end price, which is where the next trade marks the vault.
+Nothing passes to or from the srLP outside the vault.
 
-| Action | Pays |
+A share claims about one atom of each mint at launch and more, without limit, as
+fees compound: whoever launches a market can trade against its own liquidity
+until a share is worth thousands of atoms. The part of a share a vault cannot
+hold is therefore credited to its holders at once, as interest, down to the part
+of an atom. Where a share is coarse, trades slowly turn a vault's principal into
+interest its holders can claim; nothing is lost. On an ordinary market it is an
+atom now and then.
+
+A vault's debt can end a debt step and one share's claim past the srLP that
+covers it with no funding owed (`hlp_rounding_atoms`). Such a gap earns no
+recovery bonus and opens no flash rescue.
+
+**Compounded fees.** A compounded fee joins the reserves in one token and is
+shared out as it does: junior gets shares for its part, and a vault that targets
+the other token takes its part of the fee in that token, from the ordinary LPs.
+The fee itself moves the price, a little on an ordinary trade and a lot where it
+is large beside the reserve it joins. So all of it is shared at the price the pool
+has with the fee in it (`compounded_fee_price_e18`), or beyond that price, on the
+side that favours the ordinary LPs. Every ordinary share then keeps at least the
+depth it had, whatever the size of the fee.
+
+At the price before the fee, ordinary LPs would sell to the vault at a price the
+fee has already left. In a market that takes its fee in one token
+(`SWAP_FEE_COLLECT_BASE_ONLY` / `SWAP_FEE_COLLECT_QUOTE_ONLY`) a push of many
+times the pool pays, on the way back, a fee larger than the whole reserve.
+
+**Settlement rounding.** Only the last part of a target atom is lost to a vault,
+less than one atom a rebuild, to the srLP outside it. Whoever owns that srLP could
+trade back and forth and collect it. So whoever makes a vault rebuild pays it one
+atom of its target, valued in the asset paid and rounded up, less what the vault
+is sure to earn from the trade's own claimable fee (`SettlementRounding`). The
+atom is valued at spot or at the price EMA, whichever is higher, so a push does
+not cheapen it. Nothing rounds the other way, so senior and junior are owed
+nothing.
+
+| Action | Pays each active vault |
 |---|---|
-| Swap, leverage decrease, partial close | one rebuild |
-| Leverage open, increase that borrows | two: the second is for the full close that follows |
-| hLP deposit | one, to senior, junior and the other vault |
-| Partial flash rescue of a vault | one, to senior, junior, the rescued vault and the other vault |
-| Full leverage close, liquidation, full flash close, hLP exit, srLP deposit or exit | nothing |
+| Swap, leverage decrease, partial close | for one rebuild |
+| Leverage open, increase that borrows | for two: the second is the full close that follows |
+| hLP deposit | for one, to the other vault |
+| Full leverage close, liquidation, flash rescue, hLP exit, srLP deposit or exit | nothing |
 
-- On an ordinary trade the fee covers it and nothing is paid. A payment remains on
-  dust, on a trade whose fee compounds in full or is taken from the output, and
-  for a class too small to earn an atom from the fee. It is a few atoms unless a
-  share is worth many: under a cent on an 8-decimal token at $100,000.
-- So a very small vault collects up to one payment from every trade, whatever the
-  trade's size: about $0.001 where an atom is worth that, and $0.000005 on a pair
-  of 6-decimal dollar tokens. Traders pay it. This is accepted: a vault left out
-  for its size could be drained of the same atoms instead.
+- On an ordinary trade the vault's part of the fee covers it and nothing is paid. A
+  payment remains on dust, on a trade whose fee compounds in full or is taken from
+  the output, and for a vault too small to earn an atom from the fee. It is one or
+  two atoms a vault: about a tenth of a cent on an 8-decimal token at $100,000, and
+  $0.000002 on a 6-decimal dollar token.
+- So a very small vault collects an atom or two from every trade, whatever its
+  size. Traders pay it. This is accepted: left out, it could be drained of the
+  same atoms.
 - The trade is priced on what is left. `SwapExecuted.amount_in` is the whole
   input, so `amount_in - amount_in_after_fee` can exceed the reported fees by the
   payment. A trade no larger than the payment fails with
   `InsufficientOutputAmount`.
-- No position is too small to leave: a full close never pays. A liquidation never
-  pays because it must never fail on its size, and no one can repeat it at will.
+- No position is too small to leave: a full close never pays. One opened before
+  the first vault paid nothing for its close either, so that close costs each
+  vault less than an atom. A liquidation never pays because it must never fail on
+  its size, and no one can repeat it at will. A flash rescue needs funding the
+  vault really owes.
 - The payment is an LP fee outside the curve. It moves neither the price nor a
-  hedge. A vault's part waits with its other swap fees of the slot.
+  hedge, and waits with the vault's other swap fees of the slot.
 - The holders an hLP deposit joins are not paid: its receipts are priced on the
   vault's exact value (`hlp_exact_nav`), so it takes nothing from them.
-- A gap of one atom, which rounding alone can leave, is enough to open a partial
-  flash rescue, and anyone may send one. Its `payment` therefore includes the
-  rounding, fixed at the quote. The rescued vault keeps its exact equity from
-  quote to settle, and what the caller pays beyond the gap is credited at the
-  price the collateral is released at.
-- It is large where one atom is worth a lot: a small trade of a 0-decimal $1
-  token pays up to twenty tokens. Such a market is not useful with hLP. The same
-  holds for a market whose srLP shares were made coarse.
-- The first hLP deposit must cover it too (`min_first_deposit` in
-  `preview_hlp_deposit_capacity` includes it).
+- Values are read to a market unit: a trillionth of a token, or an atom of a mint
+  with more than twelve decimals. A trade x times the pool makes one such unit of
+  the token it takes out worth about x squared of the other, so in a market with no
+  swap fee a trade 30,000 times the pool can still move about 6,000 atoms of a
+  6-decimal token ($0.006) out of a vault. A fee on the input is far more. A
+  market that takes its fee in one token charges a push in the other only about
+  twice the fee rate of the pool, so there a large enough push can pay on a very
+  small pool: a flash loan of over $2,000,000 took about $2.80 from the vault of a
+  $140 pool. The gain falls with the square of the pool's size.
 
 ## Borrowing Limits
 
@@ -729,7 +761,8 @@ custody moves at 4.
 
 `SwapExecuted` is the single canonical spot-swap receipt whether or not inline
 hLP settlement changes tokens. It identifies the input by `asset_in_side`,
-reports the trader's exact debit and net output credit, separates the three
+reports the trader's exact debit and the output before the output mint's transfer
+fee, separates the three
 fee components and retained surcharge, and records the final live reserves
 after every inline state change. It also records the market immediately
 after the swap: the internal srLP supply and, for each side, the spot price and
@@ -771,7 +804,7 @@ different.
   applied curve. Public borrowing deliberately uses a stricter full-range-tail
   CPMM shadow curve.
 - An hLP deposit that increases funding must leave aggregate indexed funding debt within cash on that side. Solvent vaults can use external flash recovery; terminal closure uses native `close_insolvent_hlp` or full hLP flash settlement.
-- A frozen vault's partial flash rescue is judged on its EMA-point claims: its pro-rata srLP claims where a fee-free swap from the priced point would bring the mark to the symmetric base risk EMA. On an oracle-guided curve that point lies on the swap invariant, not on the native curve through the current point, which a push would move. Its short and the payment that clears it are valued at the symmetric EMA, and the released collateral at the higher of the EMA and the live target spot, as is any payment beyond the short. The quote records the vault's equity (`reference_equity`) and the session what remains of it after the payment and the release; settle resumes the vault with exactly that and keeps the executable price where it was, and the ordinary book takes the difference from the live mark. A swap in the same transaction therefore moves nothing the rescue judges or the vault keeps. The quote still runs only while each symmetric risk EMA is within 1% (`HLP_FROZEN_RESCUE_MAX_DIVERGENCE_BPS`) of the directional EMAs: at most 1% above its own asset's, and at most 1% below the price the other asset's implies. A base vault reads only the base EMA, so only the base EMA's two checks apply to it; a quote vault, whose point is read at the base EMA and its reference at the quote EMA, gets all four. After a genuine move the EMA point trails spot, and the band bounds what that lag moves between the vault and ordinary LPs, up to about 0.55% of the vault at the band edge on 50-500x curves. A directional EMA follows a fall at once, so the band catches the lag after a move either way; it reads no spot price, and since a swap can only lower a directional EMA, a push in the transaction can only close it. On an oracle-guided curve a genuine move arrives with a report, which moves the mark without a trade; every trade therefore caps the directional EMAs at the mark it started from as well as its final mark, so a push that undoes a report in the same transaction still records it. The other operations that settle without observing a report bound before them, the terminal hLP closes (flash and native `close_insolvent_hlp`) and a flash-liquidation settle that books a pool loss, cap at their start mark the same way, although each keeps the priced point; every other operation observes the bound report before it moves the mark, or leaves the mark where it is. Settle has no price band, so a keeper may sell the released collateral through Dusk inside the session; settle still refuses a vault whose equity at the live mark is negative. Terminal closes, flash and native, still decide on and release the vault's live claims, since they burn its live srLP shares; neither moves the price, and the full flash close's discount is judged on the EMA-point claims. A push cannot force one on a vault that is solvent at its EMA point: at one price a curve position is worth least at that price's point. A push that lifts a terminal vault out of the close lands in the partial rescue, which reads the EMA point and refuses it. After a genuine move the rescue waits for the EMAs: about 2.4, 3.5 and 4.7 half-lives for 5%, 10% and 20% falls on every curve (24 to 47 minutes at 10-minute half-lives), and 4.9 to 7.7 half-lives for a quote vault after 30% to 200% base rises; a base vault does not wait for the quote EMA.
+- A frozen vault's partial flash rescue is judged on its EMA-point claims: its pro-rata srLP claims where a fee-free swap from the priced point would bring the mark to the symmetric base risk EMA. On an oracle-guided curve that point lies on the swap invariant, not on the native curve through the current point, which a push would move. Its short and the payment that clears it are valued at the symmetric EMA, and the released collateral at the higher of the EMA and the live target spot, as is any payment beyond the short. The quote records the vault's equity (`reference_equity`) and the session what remains of it after the payment and the release (`resumed_equity_nad`); settle resumes the vault with exactly that and keeps the executable price where it was, and the ordinary book takes the difference from the live mark. A swap in the same transaction therefore moves nothing the rescue judges or the vault keeps. The quote still runs only while each symmetric risk EMA is within 1% (`HLP_FROZEN_RESCUE_MAX_DIVERGENCE_BPS`) of the directional EMAs: at most 1% above its own asset's, and at most 1% below the price the other asset's implies. A base vault reads only the base EMA, so only the base EMA's two checks apply to it; a quote vault, whose point is read at the base EMA and its reference at the quote EMA, gets all four. After a genuine move the EMA point trails spot, and the band bounds what that lag moves between the vault and ordinary LPs, up to about 0.55% of the vault at the band edge on 50-500x curves. A directional EMA follows a fall at once, so the band catches the lag after a move either way; it reads no spot price, and since a swap can only lower a directional EMA, a push in the transaction can only close it. On an oracle-guided curve a genuine move arrives with a report, which moves the mark without a trade; every trade therefore caps the directional EMAs at the mark it started from as well as its final mark, so a push that undoes a report in the same transaction still records it. The other operations that settle without observing a report bound before them, the terminal hLP closes (flash and native `close_insolvent_hlp`) and a flash-liquidation settle that books a pool loss, cap at their start mark the same way, although each keeps the priced point; every other operation observes the bound report before it moves the mark, or leaves the mark where it is. Settle has no price band, so a keeper may sell the released collateral through Dusk inside the session; settle still refuses a vault whose equity at the live mark is negative. Terminal closes, flash and native, still decide on and release the vault's live claims, since they burn its live srLP shares; neither moves the price, and the full flash close's discount is judged on the EMA-point claims. A push cannot force one on a vault that is solvent at its EMA point: at one price a curve position is worth least at that price's point. A push that lifts a terminal vault out of the close lands in the partial rescue, which reads the EMA point and refuses it. After a genuine move the rescue waits for the EMAs: about 2.4, 3.5 and 4.7 half-lives for 5%, 10% and 20% falls on every curve (24 to 47 minutes at 10-minute half-lives), and 4.9 to 7.7 half-lives for a quote vault after 30% to 200% base rises; a base vault does not wait for the quote EMA.
 - hLP debt shares stay matched to aggregate hLP vault debt.
 - hLP operations never use srLP-denominated debt.
 - Isolated leverage debt contributes to utilization without entering normal borrower health.

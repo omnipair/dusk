@@ -1,6 +1,7 @@
 //! Endpoint-valued fee compounding with distinct senior/junior ownership.
 use super::*;
 
+#[derive(Clone, Copy)]
 pub(super) struct CompoundedTrancheFee {
     pub asset: MarketAsset,
     pub amount: u64,
@@ -9,6 +10,62 @@ pub(super) struct CompoundedTrancheFee {
 }
 
 impl Market {
+    /// The price to share out a compounded fee at: `fee.price` is the price
+    /// before it.
+    ///
+    /// The fee moves the price as it goes in, a lot where a fee kept from the
+    /// output is larger than the reserve the trade leaves. Shared at the price
+    /// before it, that move is a loss, and the ordinary LPs carry it for junior
+    /// and for the vault that takes its part in the other token. So the fee is
+    /// shared at the price the pool has with it: a first sharing at a price the
+    /// fee has not passed ends at or beyond that price, and the second, at the
+    /// price the first ended at, costs the ordinary LPs nothing.
+    ///
+    /// An input fee is a part of the reserve it joins, so its first sharing
+    /// takes `fee.price`. An output fee can be many times its reserve, where a
+    /// vault's part at `fee.price` can be more than the pool has. Its first
+    /// sharing takes the price with the whole fee in the pool.
+    #[inline(never)]
+    pub(super) fn compounded_fee_price_e18(
+        &self,
+        state: &IntegratedCurveState,
+        end: &IntegratedCurveState,
+        mut fee: CompoundedTrancheFee,
+        asset_in: MarketAsset,
+        solver: &mut Option<ConcentratedCurveSolver>,
+    ) -> Result<u128> {
+        let mut trial = Box::new(*end);
+        if fee.asset != asset_in {
+            let amount = self.normalize_amount(u128::from(fee.amount), self.side(fee.asset).asset_decimals)?;
+            let reserve = match fee.asset {
+                MarketAsset::Base => &mut trial.ordinary_base,
+                MarketAsset::Quote => &mut trial.ordinary_quote,
+            };
+            *reserve = reserve.checked_add(amount).ok_or(ErrorCode::ReserveOverflow)?;
+            fee.price = self.fitted_spot_e18(&trial, solver)?;
+            *trial = *end;
+        }
+        self.apply_compounded_tranche_fee(state, &mut trial, fee)?;
+        self.fitted_spot_e18(&trial, solver)
+    }
+
+    /// Spot of the curve fitted through `state`'s ordinary reserves.
+    fn fitted_spot_e18(
+        &self,
+        state: &IntegratedCurveState,
+        solver: &mut Option<ConcentratedCurveSolver>,
+    ) -> Result<u128> {
+        let point = ConcentratedCurvePoint {
+            base_reserve: state.ordinary_base,
+            quote_reserve: state.ordinary_quote,
+        };
+        if let Some(curve) = self.bounded_curve()? {
+            return curve.spot_price_e18(point);
+        }
+        let (_, geometry) = self.fit_curve_with(solver, point, self.current_curve_center_price_e18()?)?;
+        geometry.spot_price_e18_prevalidated(point)
+    }
+
     // Separate SBF frame: the swap evaluator already holds both curve quotes.
     #[inline(never)]
     pub(super) fn apply_compounded_tranche_fee(
@@ -158,23 +215,27 @@ impl Market {
         &mut self,
         asset: MarketAsset,
         amount: u64,
+        asset_in: MarketAsset,
     ) -> Result<super::super::liquidity::ConcentratedHlpTransition> {
         let state = self.integrated_curve_state_nad()?;
         let mut end = state;
         let price = self
             .current_concentrated_spot_price_e18()?
             .ok_or(ErrorCode::BrokenInvariant)?;
-        self.apply_compounded_tranche_fee(
-            &state,
-            &mut end,
-            CompoundedTrancheFee {
-                asset,
-                amount,
-                claimable_lp: 0,
-                price,
-            },
-        )?;
+        let mut fee = CompoundedTrancheFee {
+            asset,
+            amount,
+            claimable_lp: 0,
+            price,
+        };
+        fee.price = self.compounded_fee_price_e18(&state, &end, fee, asset_in, &mut None)?;
+        self.apply_compounded_tranche_fee(&state, &mut end, fee)?;
         self.side_mut(asset).credit_reserve(amount, true)?;
-        super::super::liquidity::prepare_concentrated_hlp_transition_from_end(self, end, false, true, 0, 0)
+        super::super::liquidity::prepare_concentrated_hlp_transition_from_end(self, end, false, price, 0, 0)
     }
+}
+
+#[cfg(test)]
+mod tests {
+    include!("../../tests/transitions/amm_compounded_fees.rs");
 }

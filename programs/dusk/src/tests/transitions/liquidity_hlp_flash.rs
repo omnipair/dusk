@@ -1908,12 +1908,50 @@ fn frozen_rescue_band_leaves_terminal_paths_open() {
         .unwrap();
 }
 
+/// A frozen vault that a genuine move brought back is quoted a partial rescue,
+/// and any it is quoted settles. Settle values the vaults at the live price,
+/// not at the one the vault froze at: read there, a recovered vault looks
+/// insolvent on a steep curve and its holders stay locked.
+#[test]
+fn every_rescue_quoted_to_a_recovered_vault_settles() {
+    let fee = LeverageCollateralFee::default();
+    for amplification in [1_u64, 10, 20, 50] {
+        let mut settled = 0;
+        for funding in [9_900_u128, 10_050, 10_500, 12_000, 15_000] {
+            for buy in [10_000_000_000_u64, 100_000_000_000, 300_000_000_000, 600_000_000_000, 1_000_000_000_000] {
+                let mut m = frozen_shaped(amplification, 0, 200_000_000_000, funding);
+                if try_rescue_trade(&mut m, MarketAsset::Quote, buy, 1).is_none() {
+                    continue;
+                }
+                pin_emas_to_spot(&mut m);
+                let Some((quote, terms)) = m.price_hlp_flash_recovery(MarketAsset::Base, fee, fee).ok().filter(|(q, _)| !q.full) else {
+                    continue;
+                };
+                let price = m.current_concentrated_spot_price_e18().unwrap().unwrap();
+                m.begin_hlp_flash_recovery(quote).unwrap();
+                m.settle_hlp_flash_recovery(quote, terms, 1)
+                    .unwrap_or_else(|e| panic!("amp={amplification} funding={funding} buy={buy}: {e}"));
+                assert!(!m.hlp_frozen(MarketAsset::Base));
+                assert!(m.current_concentrated_spot_price_e18().unwrap().unwrap().abs_diff(price) <= price / 1_000_000);
+                settled += 1;
+            }
+        }
+        assert!(settled >= 5, "amp={amplification}: {settled}");
+    }
+}
+
 /// Scope pin for the frozen band: an unfrozen vault is re-hedged at
 /// every swap, so a push before its partial rescue earns exactly what the
 /// same round trip earns without the rescue.
 #[test]
 fn unfrozen_partial_rescue_gains_nothing_from_a_push() {
     let fee = LeverageCollateralFee::default();
+    // Every swap settles the funding a rescue needs, so more accrues after the
+    // push.
+    let accrue = |m: &mut Market| {
+        m.debt.quote_borrow_index_nad += m.debt.quote_borrow_index_nad / 10_000;
+        m.recognize_accrued_interest(MarketAsset::Quote).unwrap();
+    };
     let mut measured = 0;
     for vault in [20_000_000_000_u64, 200_000_000_000] {
         for input in [MarketAsset::Quote, MarketAsset::Base] {
@@ -1922,6 +1960,7 @@ fn unfrozen_partial_rescue_gains_nothing_from_a_push() {
                 assert_eq!(start.amm.frozen_hlp_mask, 0);
                 let mut a = start.clone();
                 let out = frozen_rescue_trade(&mut a, input, push, 1);
+                accrue(&mut a);
                 let Some((quote, terms)) = a.price_hlp_flash_recovery(MarketAsset::Base, fee, fee).ok().filter(|(q, _)| !q.full) else {
                     continue;
                 };
@@ -1930,6 +1969,7 @@ fn unfrozen_partial_rescue_gains_nothing_from_a_push() {
                 let back = frozen_rescue_trade(&mut a, input.opposite(), out, 1);
                 let mut c = start.clone();
                 let out_c = frozen_rescue_trade(&mut c, input, push, 1);
+                accrue(&mut c);
                 let back_c = frozen_rescue_trade(&mut c, input.opposite(), out_c, 1);
                 assert_eq!(back, back_c, "vault={vault} push={push} {input:?}: the rescue changed the round trip");
                 measured += 1;

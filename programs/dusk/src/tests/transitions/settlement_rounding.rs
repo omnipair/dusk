@@ -174,16 +174,34 @@ fn rescue(market: &Market, target: MarketAsset, times: u64) -> Option<(Market, [
     let mut cash = [0, 0];
     for _ in 0..times {
         let mut next = market.clone();
-        let Ok((quote, settlement)) = next.price_hlp_flash_recovery(target, fee, fee) else { break };
+        let Ok((quote, resumed)) = next.price_hlp_flash_recovery(target, fee, fee) else { break };
         assert!(!quote.full);
         next.begin_hlp_flash_recovery(quote).ok()?;
-        next.settle_hlp_flash_recovery(quote, settlement, SLOT).ok()?;
+        next.settle_hlp_flash_recovery(quote, resumed, SLOT).ok()?;
         next.assert_market_invariants().unwrap();
         cash[usize::from(target == Quote)] += quote.collateral_credit as i64;
         cash[usize::from(target == Base)] -= quote.payment as i64;
         market = next;
     }
     (cash != [0, 0]).then_some((market, cash))
+}
+
+/// Funding both vaults owe, a few steps past what rounding leaves, so that they
+/// can be rescued.
+fn fund(market: &Market, atoms: u64) -> Market {
+    let mut market = ready(market);
+    for asset in [Base, Quote] {
+        let debt = market.hlp_funding_debt(asset).unwrap();
+        if debt == 0 {
+            continue;
+        }
+        let index = if asset == Base { &mut market.debt.base_borrow_index_nad } else { &mut market.debt.quote_borrow_index_nad };
+        let step = *index / NAD as u128 + 1;
+        *index += (*index * step * u128::from(atoms)).div_ceil(debt);
+        market.recognize_accrued_interest(asset).unwrap();
+    }
+    market.checkpoint_hlp_vaults().unwrap();
+    market
 }
 
 /// Who owns what, at one fixed price and without flooring to atoms.
@@ -214,6 +232,20 @@ fn fees(market: &Market, owner: Owner, asset: MarketAsset) -> f64 {
     let senior = (market.yield_eligible_srlp_supply().unwrap() - market.tranches.junior_reserve_shares) as f64;
     let owed_by = |shares: u64| owed_junior * shares as f64 / senior;
     let vault = |vault: &HlpVault| {
+        // Interest too: a vault's equity beyond whole srLP shares is paid as it.
+        let (interest_index, interest_held, interest_spread) = match asset {
+            Base => (
+                vault.base_interest_growth_index_q64,
+                vault.unallocated_base_interest_amount,
+                vault.base_interest_growth_remainder_scaled,
+            ),
+            Quote => (
+                vault.quote_interest_growth_index_q64,
+                vault.unallocated_quote_interest_amount,
+                vault.quote_interest_growth_remainder_scaled,
+            ),
+        };
+        let interest = interest_index as f64 / Q64 * vault.hlp_supply as f64 + interest_held as f64 + interest_spread as f64 / Q64;
         let (checkpoint, index, waiting, carried, spread) = match asset {
             Base => (
                 vault.base_swap_fee_checkpoint_q64,
@@ -231,7 +263,7 @@ fn fees(market: &Market, owner: Owner, asset: MarketAsset) -> f64 {
             ),
         };
         let since = (side.fees.swap_fee_growth_index_q64 - checkpoint) as f64 / Q64 * vault.srlp_shares as f64;
-        index as f64 / Q64 * vault.hlp_supply as f64 + waiting as f64 + (carried as f64 + spread as f64) / Q64 + since
+        index as f64 / Q64 * vault.hlp_supply as f64 + waiting as f64 + (carried as f64 + spread as f64) / Q64 + since + interest
             - owed_by(vault.srlp_shares)
     };
     match owner {
@@ -278,10 +310,14 @@ impl Mark {
 
     fn holdings(&self, market: &Market, owner: Owner) -> f64 {
         // The srLP outside the vaults, which senior and junior hold together.
-        let shares = shares_outside_vaults(market) as f64;
-        let junior = market.tranches.junior_reserve_shares as f64;
+        // Junior also owns the part of a share its compounded fees have not
+        // completed yet.
+        let part = market.tranches.junior_compound_carry_q64 as f64 / 18_446_744_073_709_551_616.0;
+        let shares = shares_outside_vaults(market) as f64 + part;
+        let junior = market.tranches.junior_reserve_shares as f64 + part;
         let principal = |part: f64| {
-            let backed = |asset| market.curve_reserve(asset).unwrap() as f64 - market.hlp_live_reserve(asset).unwrap() as f64;
+            // Funding a vault owes is the LPs' already, as interest.
+            let backed = |asset| market.curve_reserve(asset).unwrap() as f64 - market.hlp_funding_debt(asset).unwrap() as f64;
             (self.pair(market, backed(Base), backed(Quote)) - self.vault(market, Base) - self.vault(market, Quote)) * part / shares
         };
         self.pair(market, fees(market, owner, Base), fees(market, owner, Quote))
@@ -357,12 +393,14 @@ fn round_trip(market: &Market, kind: u64, asset: MarketAsset, amount: u64, part:
     Some((market, own(back as i64 - amount as i64)))
 }
 
-/// Each rebuild moves up to a debt step and an srLP share between the vaults,
-/// senior and junior. A share is worth thousands of atoms once enough fees
-/// compounded behind it, which whoever launches a market can arrange. A caller that owns the classes it lands on and
-/// tries many sizes would collect it again and again: with the payments off,
-/// every market below pays such a caller. With them, no single round trip
-/// leaves any group of owners ahead, so no number of them does.
+/// A rebuild leaves each vault its equity, all but a part of an atom, which the
+/// trade pays. Whoever owns the other LP shares and tries many sizes would
+/// collect that part again and again: with the payments off, markets below pay
+/// such a caller. With them, no single round trip leaves any group of owners
+/// ahead, so no number of them does. Nothing makes the part larger: not an srLP
+/// share worth thousands of atoms, as compounded fees can make it, nor a trade
+/// many times the pool, after which one atom of debt is worth as many of the
+/// target.
 #[test]
 fn no_round_trip_earns_the_settlement_rounding() {
     let mut rng = 0x9e37_79b9_7f4a_7c15_u64;
@@ -410,20 +448,41 @@ fn no_round_trip_earns_the_settlement_rounding() {
         let precision = 8.0 * f64::EPSILON * pool;
         assert!(precision < 0.01 * coarse);
         for _ in 0..300 {
-            // Most rescues are refused: a vault needs a gap.
+            if next(3) == 0 {
+                market = fund(&market, 1 + next(6));
+            }
+            // Everything is worth what it trades for now.
+            let mark = Mark(current_hlp_curve_prices(&market).unwrap().base_in_quote_e18() as f64 / 1e18);
+            let coarse = mark.coarse(&market);
             let kind = [0, 1, 2, 3, 4, 5, 5, 6, 6, 7][next(10) as usize];
             let asset = [Base, Quote][next(2) as usize];
             let unit = (coarse / mark.value(&market, asset, 1.0)).max(1.0) as u64;
             let bound = [16, 200, 5_000][next(3) as usize] * unit;
-            let amount = 1 + next(bound.min(market.curve_reserve(asset).unwrap() / 4));
+            let reserve = market.curve_reserve(asset).unwrap();
+            // One trade in ten is worth up to three hundred times the pool.
+            let times = [30, 300][next(2) as usize];
+            let amount = if next(10) == 0 { reserve * (1 + next(times)) } else { 1 + next(bound.min(reserve / 4)) };
             let Some((after, cash)) = round_trip(&market, kind, asset, amount, next(6_000)) else { continue };
             ran[kind as usize] += 1;
             let gain = mark.best_group_gain(&market, &after, mark.pair(&market, cash[0] as f64, cash[1] as f64));
-            assert!(gain <= precision, "market {index}: kind {kind} of {amount} {asset:?} earned {} atoms", gain / coarse);
+            // A rescue pays nothing, and needs funding the vault really owes.
+            let rescues = match kind {
+                5 => 3.0,
+                6 => 1.0,
+                _ => 0.0,
+            };
+            let unpaid = rescues * mark.pair(&market, 1.0, 1.0);
+            // Values are read to a market unit, a trillionth of a token or an
+            // atom of a mint as fine. After a trade x times the pool, one unit
+            // of the token it took is worth about x squared of the other.
+            let reach = 1.0 + amount as f64 / reserve as f64;
+            let units = 8.0 * reach * reach * mark.0.max(1.0);
+            assert!(gain <= precision + unpaid + units, "market {index}: kind {kind} of {amount} {asset:?} earned {} atoms", gain / coarse);
             market = after;
         }
     }
-    assert!(ran.iter().all(|count| *count > 100), "{ran:?}");
+    // A trade settles the funding a rescue needs, so few follow one.
+    assert!(ran.iter().enumerate().all(|(kind, count)| *count > 100 || kind == 6), "{ran:?}");
 }
 
 /// An entry pays the vault it joins nothing, because its receipts are priced
@@ -445,7 +504,7 @@ fn an_entry_never_costs_the_holders_it_joins() {
         for (target, owner) in [(Base, Owner::BaseVault), (Quote, Owner::QuoteVault)] {
             let supply = |market: &Market| if target == Base { market.base_hlp_vault.hlp_supply } else { market.quote_hlp_vault.hlp_supply } as f64;
             let before = mark.holdings(&market, owner);
-            let mut amount = 8.0 * market.entry_rounding(target, current_hlp_curve_prices(&market).unwrap()).unwrap().ordinary as f64;
+            let mut amount = 20.0 * market.entry_rounding(target, current_hlp_curve_prices(&market).unwrap()).unwrap().total().max(1) as f64;
             while amount < market.curve_reserve(target).unwrap() as f64 / 20.0 {
                 let (after, _) = enter(&market, target, amount as u64).unwrap();
                 let kept = mark.holdings(&after, owner) * supply(&market) / supply(&after);
@@ -456,33 +515,46 @@ fn an_entry_never_costs_the_holders_it_joins() {
     }
 }
 
-/// A rescue is priced before its route runs. If the other vault's last holder
-/// leaves on the way, its part goes to senior and no fee is left without an
-/// owner.
+/// A full close pays nothing, and a position opened before the first vault paid
+/// nothing for it either. However much an srLP share is worth by the time it
+/// closes, each vault loses a part of an atom of its target at most, and no one
+/// else loses anything.
 #[test]
-fn a_rescue_pays_senior_for_a_vault_its_route_emptied() {
-    let shape = Shape { decimals: [2, 2], pool: [100_137_123, 100_137_077], vaults: [5, 40], ..BTC };
-    let fee = LeverageCollateralFee::default();
-    let mut market = build(&shape);
-    // Trade until rounding leaves the base vault a gap.
-    let (quote, settlement) = (1..200)
-        .find_map(|amount| {
-            market = swap(&market, [Base, Quote][amount as usize % 2], 100 * amount)?.0;
-            market.price_hlp_flash_recovery(Base, fee, fee).ok()
-        })
-        .unwrap();
-    assert!(settlement.rounding.quote_vault > 0);
-    market.begin_hlp_flash_recovery(quote).unwrap();
-    let supply = market.quote_hlp_vault.hlp_supply;
-    market.withdraw_single_sided(Quote, supply).unwrap();
-    assert_eq!(market.quote_hlp_vault.hlp_supply, 0);
-    let left_behind = market.quote_hlp_vault.unallocated_quote_swap_fee_amount;
-    let before = fees(&market, Owner::Senior, Quote);
-    market.settle_hlp_flash_recovery(quote, settlement, SLOT).unwrap();
-    assert_eq!(market.quote_hlp_vault.unallocated_quote_swap_fee_amount, left_behind);
-    let owed = settlement.rounding.ordinary + settlement.rounding.quote_vault;
-    assert!(fees(&market, Owner::Senior, Quote) - before >= owed as f64 - 1e-3);
-    market.assert_market_invariants().unwrap();
+fn positions_opened_before_a_vault_close_at_its_cost_by_atoms_only() {
+    for shape in [
+        Shape { vaults: [0, 0], ..BTC },
+        Shape { decimals: [6, 6], pool: [10_013_713, 10_013_707], grown: 3_000, fee_bps: 1, compounding_bps: 10_000, vaults: [0, 0], ..BTC },
+        Shape { decimals: [6, 6], pool: [100_137, 100_139], grown: 250_000, fee_bps: 1, compounding_bps: 10_000, vaults: [0, 0], ..BTC },
+    ] {
+        let mut market = build(&shape);
+        let mut positions = Vec::new();
+        for index in 0..60_u64 {
+            let debt = [Base, Quote][index as usize % 2];
+            let margin = (100 + 7 * index) * if debt == Quote { shape.pool[1].div_ceil(shape.pool[0]) } else { 1 };
+            let (next, position) = open(&market, debt, margin).unwrap();
+            market = next;
+            positions.push(position);
+        }
+        for target in [Base, Quote] {
+            let amount = market.curve_reserve(target).unwrap() / 10;
+            market = enter(&market, target, amount).unwrap().0;
+        }
+        let mark = Mark(current_hlp_curve_prices(&market).unwrap().base_in_quote_e18() as f64 / 1e18);
+        let coarse = mark.coarse(&market);
+        for mut position in positions {
+            let (after, _) = close(&market, &mut position, BPS_DENOMINATOR).unwrap();
+            for owner in OWNERS {
+                let lost = mark.holdings(&market, owner) - mark.holdings(&after, owner);
+                let atom = match owner {
+                    Owner::BaseVault => mark.value(&market, Base, 1.0),
+                    Owner::QuoteVault => mark.value(&market, Quote, 1.0),
+                    _ => 0.0,
+                };
+                assert!(lost <= atom + 0.05 * coarse, "{owner:?} lost {} atoms", lost / coarse);
+            }
+            market = after;
+        }
+    }
 }
 
 /// The parts of a unit an entry is priced in must not make the largest amounts
@@ -504,11 +576,11 @@ fn an_entry_fits_the_largest_amounts_of_far_apart_mints() {
     }
 }
 
-/// The payment and the trade's own fee together give every class one debt step
-/// and one srLP share of each mint, whatever junior takes of the fee. Sizes run from dust to far
-/// above the point where the fee covers everyone alone.
+/// The payment and the trade's own fee together give each vault an atom of its
+/// target, whatever junior takes of the fee. Sizes run from dust to far above
+/// the point where the fee covers it alone.
 #[test]
-fn every_trade_gives_each_class_a_whole_step() {
+fn every_trade_gives_each_vault_an_atom_of_its_target() {
     for (junior_bps, vaults, fee_bps, compounding_bps, grown) in
         [(1_000, [4, 4], 25, 0), (5_000, [23, 200], 25, 2_500), (9_000, [4, 4], 25, 0), (9_000, [3, 40], 100, 2_500), (5_000, [8, 0], 5, 0)]
         .into_iter()
@@ -519,19 +591,17 @@ fn every_trade_gives_each_class_a_whole_step() {
         let prices = current_hlp_curve_prices(&market).unwrap();
         let mut covered = [0, 0];
         for asset in [Base, Quote] {
-            let owed = market.settlement_rounding_atoms(asset, prices).unwrap() as f64;
-            let mut amount = 8.0 * owed;
+            let owed = |vault| market.settlement_rounding_atoms(vault, asset, prices).unwrap();
+            assert_eq!(owed(Quote) > 0, vaults[1] > 0);
+            let mut amount = 8.0 * (owed(Base) + owed(Quote)) as f64;
             while amount < market.curve_reserve(asset).unwrap() as f64 / 20.0 {
                 let mut after = market.clone();
                 let mut prepared = prepare(&mut after, asset, amount as u64, SwapCashPolicy::Spot).unwrap();
                 covered[usize::from(prepared.quote.settlement_rounding.total() == 0)] += 1;
                 prepared.finalize_state(&mut after, SLOT, PROTOCOL_BPS, Default::default()).unwrap();
-                for owner in OWNERS {
-                    if owner == Owner::QuoteVault && vaults[1] == 0 {
-                        continue;
-                    }
+                for (vault, owner) in [(Base, Owner::BaseVault), (Quote, Owner::QuoteVault)] {
                     let given = fees(&after, owner, asset) - fees(&market, owner, asset);
-                    assert!(given > owed - 1e-3, "junior {junior_bps}, {vaults:?}: {amount} {asset:?} gave {owner:?} {given} of {owed}");
+                    assert!(given > owed(vault) as f64 - 1e-3, "junior {junior_bps}, {vaults:?}: {amount} {asset:?} gave {owner:?} {given}");
                 }
                 amount *= 1.07;
             }
@@ -540,12 +610,12 @@ fn every_trade_gives_each_class_a_whole_step() {
     }
 }
 
-/// An ordinary trade's own fee covers every class, so it pays nothing. A dust
-/// trade pays each class, on top of what it trades, and every atom stays
-/// backed: ordinary LPs earn theirs at once and a vault's waits with its other
-/// fees of the slot.
+/// An ordinary trade's own fee covers both vaults, so it pays nothing. A dust
+/// trade pays each, on top of what it trades, and every atom stays backed: the
+/// payment waits with the vault's other fees of the slot. A trade pays no one
+/// else, and nothing where no vault is live.
 #[test]
-fn only_dust_trades_pay_settlement_rounding_and_each_class_receives_it() {
+fn only_dust_trades_pay_settlement_rounding() {
     let start = build(&BTC);
     let mut market = start.clone();
     let ordinary = prepare(&mut market, Quote, 5_000_000_000, SwapCashPolicy::Spot).unwrap().quote;
@@ -559,13 +629,11 @@ fn only_dust_trades_pay_settlement_rounding_and_each_class_receives_it() {
     let mut prepared = prepare(&mut market, Quote, amount, SwapCashPolicy::Spot).unwrap();
     let quote = prepared.quote;
     let paid = quote.settlement_rounding;
-    // An atom of the base is a thousand quote atoms. A class is owed one, an
-    // atom of the quote, and an srLP share, which claims 32 of each.
-    let whole = start.settlement_rounding_atoms(Quote, current_hlp_curve_prices(&start).unwrap()).unwrap();
-    assert_eq!(whole, 1_065);
-    assert!(paid.ordinary > 0 && paid.ordinary <= whole && paid.base_vault <= whole && paid.quote_vault <= whole, "{paid:?}");
-    assert!(paid.junior > 0 && paid.junior <= whole, "{paid:?}");
-    assert!(paid.base_vault > paid.ordinary && paid.quote_vault > paid.base_vault, "{paid:?}");
+    // An atom of the base vault's target is worth a thousand quote atoms, and
+    // the vault's own part of the fee covers some of it. The quote vault is
+    // owed one of its own, rounded up.
+    assert!(paid.base_vault > 900 && paid.base_vault <= 1_001, "{paid:?}");
+    assert_eq!(paid.quote_vault, 2);
     assert_eq!(quote.fee.reserve_credit + paid.total(), amount);
     prepared.finalize_state(&mut market, SLOT, PROTOCOL_BPS, Default::default()).unwrap();
     let side = &market.quote_side;
@@ -575,7 +643,7 @@ fn only_dust_trades_pay_settlement_rounding_and_each_class_receives_it() {
     side.fees.assert_backed().unwrap();
     assert!(market.base_hlp_vault.unallocated_quote_swap_fee_amount >= paid.base_vault);
     assert!(market.quote_hlp_vault.unallocated_quote_swap_fee_amount >= paid.quote_vault);
-    // The next slot hands the vaults' part to their holders.
+    // The next slot hands it to the vaults' holders.
     let index = market.base_hlp_vault.quote_swap_fee_growth_index_q64;
     market.last_update_slot = SLOT + 1;
     market.checkpoint_hlp_vaults().unwrap();
@@ -586,6 +654,22 @@ fn only_dust_trades_pay_settlement_rounding_and_each_class_receives_it() {
     let mut plain = build(&Shape { vaults: [0, 0], fee_bps: 0, compounding_bps: 0, ..BTC });
     let quote = prepare(&mut plain, Base, 1, SwapCashPolicy::Spot).unwrap().quote;
     assert_eq!(quote.settlement_rounding, SettlementRounding::default());
+}
+
+/// A push that makes the target's atoms look cheap does not make the payment
+/// cheaper: they are valued at the price EMA, which a transaction cannot move.
+#[test]
+fn a_push_does_not_cheapen_the_payment() {
+    let start = build(&Shape { fee_bps: 0, compounding_bps: 0, ..BTC });
+    for (vault, input) in [(Base, Quote), (Quote, Base)] {
+        let owed = |market: &Market| {
+            let paid = prepare(&mut market.clone(), input, 5_000_000, SwapCashPolicy::Spot).unwrap().quote.settlement_rounding;
+            if vault == Base { paid.base_vault } else { paid.quote_vault }
+        };
+        let (pushed, _) = swap(&start, vault, 30 * start.curve_reserve(vault).unwrap()).unwrap();
+        assert!(owed(&start) > 0);
+        assert!(owed(&pushed) >= owed(&start), "{vault:?}: {} < {}", owed(&pushed), owed(&start));
+    }
 }
 
 /// No position is too small to leave. Opening pays for the close to come, so a

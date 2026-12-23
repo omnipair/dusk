@@ -2428,16 +2428,14 @@ impl Market {
             .checked_add(fee_allocation.compounded_dynamic_surcharge)
             .ok_or(ErrorCode::FeeMathOverflow)?;
         if compounded_fee_debit > 0 {
-            self.apply_compounded_tranche_fee(
-                state,
-                &mut integrated.executable.end,
-                compounding::CompoundedTrancheFee {
-                    asset: fee_asset,
-                    amount: compounded_fee_debit,
-                    claimable_lp: claimable_fee_debit - fee_bps_floor(dynamic.base_fee_amount, protocol_fee_bps)?,
-                    price: end_price_e18,
-                },
-            )?;
+            let mut fee = compounding::CompoundedTrancheFee {
+                asset: fee_asset,
+                amount: compounded_fee_debit,
+                claimable_lp: claimable_fee_debit - fee_bps_floor(dynamic.base_fee_amount, protocol_fee_bps)?,
+                price: end_price_e18,
+            };
+            fee.price = self.compounded_fee_price_e18(state, &integrated.executable.end, fee, asset_in, solver)?;
+            self.apply_compounded_tranche_fee(state, &mut integrated.executable.end, fee)?;
             integrated.refresh_hlp_endpoint(state)?;
         }
         let reserve_input_credit = if fees_on_input {

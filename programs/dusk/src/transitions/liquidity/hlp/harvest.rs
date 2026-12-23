@@ -40,6 +40,36 @@ impl HlpVault {
 }
 
 impl Market {
+    /// Moves a leftover from the curve to the interest the vault is owed. No
+    /// cash moves, so a rebuild never fails on it.
+    pub(super) fn hold_hlp_leftover(&mut self, target: MarketAsset, leftover: u64) -> Result<()> {
+        if leftover == 0 {
+            return Ok(());
+        }
+        let ledger = &mut self.side_mut(target).fees.ledger;
+        ledger.credited = ledger
+            .credited
+            .checked_add(u128::from(leftover))
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        let held = match target {
+            MarketAsset::Base => &mut self.base_hlp_vault.unallocated_base_interest_amount,
+            MarketAsset::Quote => &mut self.quote_hlp_vault.unallocated_quote_interest_amount,
+        };
+        *held = held.checked_add(leftover).ok_or(ErrorCode::MarketMathOverflow)?;
+        Ok(())
+    }
+
+    /// Hands the leftovers their vaults hold to the receipts live now.
+    pub(super) fn publish_hlp_leftovers(&mut self) -> Result<()> {
+        if self.base_hlp_vault.unallocated_base_interest_amount > 0 {
+            self.base_hlp_vault.publish_new_interest(MarketAsset::Base, 0)?;
+        }
+        if self.quote_hlp_vault.unallocated_quote_interest_amount > 0 {
+            self.quote_hlp_vault.publish_new_interest(MarketAsset::Quote, 0)?;
+        }
+        Ok(())
+    }
+
     // A terminal settlement returns remaining principal through the yield
     // index. Only the live holders' fraction can be published there. As with
     // terminal funding fees, any forfeiture in excess of cash stays in the

@@ -955,6 +955,52 @@ fn a_write_off_at_a_deep_dip_with_hlp_vaults_stays_live() {
 }
 
 
+/// After a loss the priced point can be a small part of the inventory. An LP
+/// that leaves or joins then takes or adds its part of both, whatever its size:
+/// the price stays and the checkpoint accepts the curve.
+#[test]
+fn an_lp_exit_or_deposit_keeps_the_price_after_a_loss() {
+    let mut states = 0;
+    for lambda in [0, 5_000, 9_000, 9_999] {
+        for (dip, debt) in [(10, 900_000_000), (15, 900_000_000), (15, 850_000_001), (17, 777_777_777)] {
+            let mut m = dip_pool(lambda, 5_000, 3);
+            let mut position = seeded_position(&mut m, MarketAsset::Quote, debt, 500_000_000);
+            // The guided curve refuses some of these dips.
+            if dip_swap(&mut m, MarketAsset::Base, dip * 1_000_000_000).is_none()
+                || !matches!(dip_write_off(&mut m, &mut position, MarketAsset::Quote, DipRoute::Emergency), Ok(Some(_)))
+            {
+                continue;
+            }
+            states += 1;
+            let price = spot_e18(&m) as f64;
+            let label = format!("lambda {lambda} dip {dip} debt {debt}");
+            let mut settle = |mut t: Market, what: String| {
+                t.finalize_amm_transition_and_observe_risk(DIP_SLOT)
+                    .unwrap_or_else(|e| panic!("{label}: {what} refused {e:?}"));
+                t.assert_market_invariants().unwrap();
+                let moved = (spot_e18(&t) as f64 / price - 1.0).abs();
+                assert!(moved < 1e-6, "{label}: {what} moved the price by {moved}");
+            };
+            let ordinary = m.base_side.shares.srlp_supply
+                - crate::constants::MIN_LIQUIDITY
+                - m.base_hlp_vault.srlp_shares
+                - m.quote_hlp_vault.srlp_shares;
+            for percent in [1, 10, 33, 50, 67, 90, 99] {
+                let mut t = m.clone();
+                t.remove_liquidity(ordinary / 100 * percent).unwrap();
+                settle(t, format!("an exit of {percent}%"));
+            }
+            for divisor in [1_000_000, 10_000, 100] {
+                let mut t = m.clone();
+                let part = |asset| u64::try_from(m.curve_reserve(asset).unwrap()).unwrap() / divisor + 2;
+                t.add_liquidity(part(MarketAsset::Base), part(MarketAsset::Quote)).unwrap();
+                settle(t, format!("a deposit of 1/{divisor}"));
+            }
+        }
+    }
+    assert!(states >= 10, "only {states} dips settled");
+}
+
 mod depth_refill {
     include!("depth_refill.rs");
 }

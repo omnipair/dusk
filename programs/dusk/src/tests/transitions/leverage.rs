@@ -862,7 +862,13 @@ fn concentrated_hlp_deposit_rebases_curve_without_legacy_solver() {
         .deposit_single_sided(MarketAsset::Base, 100_000 * scale, 1)
         .unwrap();
     market.finalize_amm_transition_and_observe_risk(2).unwrap();
-    assert_eq!(market.amm.concentrated_curve_cache, before);
+    // The deposit leaves the curve where it was, to the part of an atom the new
+    // vault's whole debt misses its claim by.
+    let after = market.amm.concentrated_curve_cache;
+    assert_eq!((after.peak_amplification_nad, after.core_half_width_bps, after.fade_width_bps),
+        (before.peak_amplification_nad, before.core_half_width_bps, before.fade_width_bps));
+    assert!(after.tail_liquidity.abs_diff(before.tail_liquidity) <= before.tail_liquidity / 1_000_000_000);
+    assert!(after.concentrated_liquidity.abs_diff(before.concentrated_liquidity) <= before.concentrated_liquidity / 1_000_000_000);
     assert_eq!(market.base_hlp_vault.residual_exposure, 0);
     market.assert_market_invariants().unwrap();
 }

@@ -1,22 +1,3 @@
-/// Chooses indexed debt within one raw atom of the vault's proportional
-/// opposite-asset srLP claim at the final reserve point.
-fn canonical_debt_for_proportional_claim(
-    non_debt_reserve: u128,
-    hlp_srlp_shares: u64,
-    total_srlp_supply: u64,
-    borrow_index_nad: u128,
-    quoted_debt: Option<u64>,
-) -> Result<(u128, u64)> {
-    canonical_debt_for_proportional_claim_with_carry(
-        non_debt_reserve,
-        hlp_srlp_shares,
-        total_srlp_supply,
-        borrow_index_nad,
-        0,
-        quoted_debt,
-    )
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct HlpTrackingReference {
     pub(crate) principal_nav_nad: i128,

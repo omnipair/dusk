@@ -1,11 +1,6 @@
 use anchor_lang::prelude::*;
 
-use crate::{
-    constants::*,
-    errors::ErrorCode,
-    math::{distribute_growth_q64, mul_div_ceil_u128},
-    state::*,
-};
+use crate::{constants::*, errors::ErrorCode, math::mul_div_ceil_u128, state::*};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ProtocolAuctionSettlementQuote {
@@ -127,22 +122,9 @@ impl Fees {
         }
     }
 
-    /// Swap fee paid to senior srLP alone, spread over `common_supply` less
-    /// junior's reserve: junior takes no part of it.
-    pub(crate) fn credit_senior_swap_fee(&mut self, amount: u64, common_supply: u64) -> Result<()> {
-        let supply = self.junior.senior_supply(common_supply)?;
-        let (growth, remainder) = distribute_growth_q64(amount, supply, self.swap_fee_growth_remainder_scaled)?;
-        self.swap_fee_growth_index_q64 = self
-            .swap_fee_growth_index_q64
-            .checked_add(growth)
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-        self.swap_fee_growth_remainder_scaled = remainder;
-        self.credit_class_swap_fee(amount)
-    }
-
-    /// Custody and liability of a swap fee paid to one class of LP alone. It is
+    /// Custody and liability of a swap fee paid to one hLP vault alone. It is
     /// owed at once, as any allocated LP fee is.
-    pub(crate) fn credit_class_swap_fee(&mut self, amount: u64) -> Result<()> {
+    pub(crate) fn credit_vault_swap_fee(&mut self, amount: u64) -> Result<()> {
         self.swap_fee_custody_balance = self
             .swap_fee_custody_balance
             .checked_add(amount)

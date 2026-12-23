@@ -1209,14 +1209,17 @@ recenter-bucket premium and the settlement rounding. Both are zero once the side
 has receipts. The exact boundary can be lower, so simulate the deposit for
 amounts below the quote.
 
-An hLP deposit first pays settlement rounding to senior LPs, to junior, and to
-the other vault when it is live: for each, one atom of each mint and what one
-srLP share claims of it, valued in the deposited asset. On a 6-decimal pair that
-is four or five atoms each, and more once many fees have compounded behind each
-srLP share. A deposit no larger than that fails. Swaps and leverage trades on a market with hLP pay the same, but only when
-their own fee is too small to cover it, so an ordinary trade pays nothing.
+An hLP deposit first pays settlement rounding to the other vault when it is live:
+one atom of that vault's target, valued in the deposited asset (one or two atoms
+on a 6-decimal pair). A deposit no larger than that fails. Swaps and leverage
+trades on a market with hLP pay each live vault the same, but only when its part
+of their own fee is too small to cover it, so an ordinary trade pays nothing.
 `previewSwap` runs the same transition: its `amountOut` is net of the payment,
 and `reserveCredit` minus `amountInForQuote` can exceed the fee fields by it.
+
+A vault's srLP is whole shares. What is left of one is credited to the vault's
+holders as interest, so an hLP yield account can show an atom or two of interest
+after any trade, and more where one srLP share is worth many atoms.
 
 `Ready` and the capacity ceiling do not guarantee execution for every amount.
 Simulate the completed deposit transaction to check rounding, cash custody,
@@ -1291,9 +1294,8 @@ rescue after its gap falls. Full flash closeout remains restricted to insolvency
 at the current-slot symmetric EMA; the caller's fixed payment determines actual
 flash recovery.
 
-A partial rescue also pays settlement rounding, to senior LPs, junior, the
-rescued vault and the other vault. `payment` and `reserveCredit` include it, so
-the payment for a one-atom gap is about twenty atoms on a 6-decimal pair.
+A gap that rounding alone can leave, a debt step and one srLP share's claim, opens
+no rescue: `preview` then fails with `HlpNotLiquidatable`.
 
 ```ts
 const quote = await dusk.hlpLiquidations.preview({ market, targetAsset: "base" });
