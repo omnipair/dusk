@@ -623,8 +623,48 @@ Found while fixing these: the SDK's `addToLeverageTransaction` carried the
 lending limit and the referred builders carried none. The SDK now reads the limit
 from the instruction itself.
 
-An oracle-guided decrease with an hLP vault stays the heaviest instruction:
-1.11M units on a small pool and 1.31M on one of fifteen million base tokens.
+### Second audits of the upgrade branch (2026-12-24)
+
+Two more blind `nemesis-auditor` runs on `6542d467`: one on trades, vaults and the
+math, one on the delegate, the breaker, custody, the names and the SDK. Neither
+found a way to take funds on the live market.
+
+| ID | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| UT-01 | Medium where an atom is worth about $0.0001 or more | Settlement rounding netted a class against the whole LP fee, although junior takes its share first, and split the payment to ordinary LPs with junior. The owner of a vault and of junior could still collect it: +20.4 coarse atoms over 60 round trips at a 90% junior share. | Fixed: senior and junior are separate classes, each credited only with the part of the fee that reaches it and paid on its own. Paying senior alone, as the audit suggested, would have left the same leak against junior. `every_trade_gives_each_class_a_whole_step` and `no_round_trip_earns_the_settlement_rounding` fail without either half. |
+| UT-02 | Low, in the deployed program too | Found while checking UT-01 against every group of owners. An hLP entry read the vault's value in whole atoms, so it could take a fraction of an atom from the holders already there: 11 coarse atoms over 4,000 actions by an owner of nearly all other LP capital, for far more in network fees. | Fixed: entries price receipts on the exact value. `an_entry_never_costs_the_holders_it_joins` fails without it. |
+| UT-03 | Low | Three SDK builders could run out of their own compute limit on very large pools, and several had less than the promised margin. | Fixed: the compute pass below, two higher limits, and a table measured over 1,400 random markets. |
+| UT-04 | Low (docs) | Better-timed withdrawals beat the breaker figures residual 11 called the most. The guarantee itself held. | Fixed. |
+| UT-05 | Low, accepted | A vault too small to earn an atom from a trade's fee collects up to one step from every trade. | Accepted: traders pay about $0.001 where an atom is worth that, and leaving such a vault out would let the others drain it. Documented in the README. |
+| UT-06 | Info | The new binaries can be larger than the program accounts, which an upgrade from a buffer does not extend. | For the release: compare sizes and extend first if needed. |
+
+After the fixes a search scored every group of owners at once, over 486 market
+shapes, junior shares of 10%, 50% and 90%, and the live market's state: none of
+809,944 sequences of swaps, hLP entries, srLP entries and leverage trades earned
+anything. The same search finds paying ones on `6542d467`.
+
+An outside review of the curve math (2026-12-24) sent three notes. All hold and
+none can lose funds: a round trip on one frozen curve can return slightly more
+than it took on an enormous pool, which no trade does; the documented round-trip
+excess of a rebuilt curve was too low, though still under the minimum fee; and an
+oracle market's price interval widens far beyond the launch limits
+([OP-GAMM status](OP_GAMM_IMPLEMENTATION_STATUS.md)).
+
+### Compute pass (2026-12-24)
+
+Same results, less work: a trade keeps the two curves it alternates between,
+checks its settings once, and builds no curve that only a valuation would
+discard; decays, accrual and unit conversion use native arithmetic. On a copy of
+the live market a swap went from 541k units on the deployed program to 320k, a
+2x opening from 1,239k to 468k and its close from 763k to 417k. The heaviest
+instruction, an oracle-guided decrease with an hLP vault, went from 1.31M to
+0.99M.
+
+Two comparisons found every result identical, refusals included: 3,002,700 random
+operations on 50,045 markets, and the 7,467 transactions of the LiteSVM suite
+replayed on both binaries with the same keys. The one intended difference is a
+liquidation sale valued at over a million times the reference reserve, which is
+worth all the curve holds instead of failing.
 
 ## Validation
 

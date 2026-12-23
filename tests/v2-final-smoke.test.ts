@@ -2640,7 +2640,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
   it("rejects a first hLP deposit that would not borrow one opposite atom", async function () {
     // One base atom buys far less than one srLP share in this pool, and about
     // a million base atoms back one quote atom of debt. Every deposit first
-    // pays 1,000,001 for settlement rounding, one atom of each mint.
+    // pays 2,000,002 for settlement rounding: one atom of each mint to senior
+    // and as much to junior.
     const f = await addBalancedLiquidity(331, marketConfig(), {
       baseDeposit: 1_000_000_000_000n,
       quoteDeposit: 1_000_000n,
@@ -2659,11 +2660,11 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
 
     // A deposit that borrows opens the vault, and later entries still price against it.
     svm.expireBlockhash();
-    await openBaseHedge(f, 3_000_001, ownerBaseHlpAccount);
-    expect(hlpSupply()).to.equal(3_000_001n);
+    await openBaseHedge(f, 4_000_002, ownerBaseHlpAccount);
+    expect(hlpSupply()).to.equal(4_000_002n);
     svm.expireBlockhash();
-    await openBaseHedge(f, 2_000_001, ownerBaseHlpAccount);
-    expect(hlpSupply() > 3_000_001n).to.equal(true);
+    await openBaseHedge(f, 3_000_002, ownerBaseHlpAccount);
+    expect(hlpSupply() > 4_000_002n).to.equal(true);
     trackV2Instruction("depositSingleSided", this.test?.title);
   });
 
@@ -4229,16 +4230,17 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       TOKEN_2022_PROGRAM_ID
     );
     expect(ownerHlp.amount).to.equal(10_000n);
-    // Two of the 10,000 atoms pay for settlement rounding; the rest buys srLP.
-    expect(vaultSrlp.amount).to.equal(14_139n);
+    // Four of the 10,000 atoms pay for settlement rounding, two to senior and
+    // two to junior; the rest buys srLP.
+    expect(vaultSrlp.amount).to.equal(14_136n);
 
     const account = svm.getAccount(fixture.market);
     expect(account).to.not.equal(null);
     const decoded = accountCoder.decode("Market", Buffer.from(account!.data)) as any;
-    expect(decoded.base_side.reserves.live_reserve.toNumber()).to.equal(109_998);
-    expect(decoded.quote_side.reserves.live_reserve.toNumber()).to.equal(219_995);
-    expect(decoded.base_hlp_vault.srlp_shares.toNumber()).to.equal(14_139);
-    expect(decoded.base_side.fees.swap_fee_custody_balance.toNumber()).to.equal(2);
+    expect(decoded.base_side.reserves.live_reserve.toNumber()).to.equal(109_996);
+    expect(decoded.quote_side.reserves.live_reserve.toNumber()).to.equal(219_991);
+    expect(decoded.base_hlp_vault.srlp_shares.toNumber()).to.equal(14_136);
+    expect(decoded.base_side.fees.swap_fee_custody_balance.toNumber()).to.equal(4);
     expect(decoded.base_hlp_vault.hlp_supply.toNumber()).to.equal(10_000);
     expect(decoded.base_hlp_vault.debt_shares.toNumber()).to.be.greaterThan(0);
   });
@@ -4776,15 +4778,15 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       undefined,
       TOKEN_2022_PROGRAM_ID
     );
-    expect(ownerHlp.amount).to.equal(11_001n);
-    // Each deposit pays two atoms for settlement rounding first.
-    expect(vaultSrlp.amount).to.equal(15_550n);
+    expect(ownerHlp.amount).to.equal(11_000n);
+    // Each deposit pays four atoms for settlement rounding first.
+    expect(vaultSrlp.amount).to.equal(15_544n);
 
     const account = svm.getAccount(fixture.market);
     expect(account).to.not.equal(null);
     const decoded = accountCoder.decode("Market", Buffer.from(account!.data)) as any;
-    expect(decoded.base_hlp_vault.srlp_shares.toNumber()).to.equal(15_550);
-    expect(decoded.base_hlp_vault.hlp_supply.toNumber()).to.equal(11_001);
+    expect(decoded.base_hlp_vault.srlp_shares.toNumber()).to.equal(15_544);
+    expect(decoded.base_hlp_vault.hlp_supply.toNumber()).to.equal(11_000);
   });
 
   it("reconciles a partial direct hLP burn before pricing the next deposit", async function () {
@@ -4872,7 +4874,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(Number(ownerCredit)).to.be.within(0, 1);
     const booked = revenue(decoded) - revenue(before);
     expect(BigInt(cpiEvent(tx, "hlpClosed").forfeitedPrincipal.toString())).to.equal(booked);
-    expect(Number(booked)).to.be.closeTo(9_999, 3);
+    // Four atoms of the deposit paid for settlement rounding.
+    expect(Number(booked)).to.be.closeTo(9_995, 1);
     expect(decoded.base_hlp_vault.forfeited_hlp_supply.toNumber()).to.equal(0);
     expect(liveAfterExit.amount).to.equal(0n);
     expect(vaultSrlpAfterExit.amount).to.equal(0n);
@@ -4955,7 +4958,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const tx = await program.methods
       .withdrawSingleSided({
         hlpAmount: new BN(10_000),
-        minTargetAmountOut: new BN(9_996),
+        minTargetAmountOut: new BN(9_994),
       })
       .accounts({
         market: fixture.market,
@@ -4992,8 +4995,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     );
     expect(BigInt(closedEvent.srlpAmount.toString()) > 0n).to.equal(true);
     expect(BigInt(closedEvent.debtRepaid.toString()) > 0n).to.equal(true);
-    // Two atoms paid for settlement rounding on entry, one rounds on exit.
-    expect(ownerBaseAfterClose.amount).to.equal(ownerBaseBeforeOpen.amount - 3n);
+    // Four atoms paid for settlement rounding on entry, one rounds on exit.
+    expect(ownerBaseAfterClose.amount).to.equal(ownerBaseBeforeOpen.amount - 5n);
 
     const ownerHlp = await getAccount(
       connection as any,
@@ -5044,21 +5047,21 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       TOKEN_2022_PROGRAM_ID
     );
     expect(ownerHlp.amount).to.equal(20_000n);
-    // Three of the 20,000 atoms pay for settlement rounding: one quote atom
-    // and one base atom, worth two.
-    expect(vaultSrlp.amount).to.equal(14_139n);
+    // Six of the 20,000 atoms pay for settlement rounding: one quote atom and
+    // one base atom, worth two, to senior and as much to junior.
+    expect(vaultSrlp.amount).to.equal(14_137n);
 
     let account = svm.getAccount(fixture.market);
     expect(account).to.not.equal(null);
     let decoded = accountCoder.decode("Market", Buffer.from(account!.data)) as any;
-    expect(decoded.quote_hlp_vault.srlp_shares.toNumber()).to.equal(14_139);
+    expect(decoded.quote_hlp_vault.srlp_shares.toNumber()).to.equal(14_137);
     expect(decoded.quote_hlp_vault.hlp_supply.toNumber()).to.equal(20_000);
     expect(decoded.quote_hlp_vault.debt_shares.toNumber()).to.be.greaterThan(0);
 
     const tx = await program.methods
       .withdrawSingleSided({
         hlpAmount: new BN(20_000),
-        minTargetAmountOut: new BN(19_993),
+        minTargetAmountOut: new BN(19_990),
       })
       .accounts({
         market: fixture.market,
@@ -5086,7 +5089,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
 
     const ownerQuoteAfterClose = await getAccount(connection as any, fixture.ownerQuoteAccount);
     // 14,139 srLP claims 19,995 of the 19,997 that bought it.
-    expect(ownerQuoteAfterClose.amount).to.equal(ownerQuoteBeforeOpen.amount - 5n);
+    expect(ownerQuoteAfterClose.amount).to.equal(ownerQuoteBeforeOpen.amount - 8n);
 
     account = svm.getAccount(fixture.market);
     expect(account).to.not.equal(null);

@@ -571,6 +571,7 @@ impl SwapRequest {
             pre_state,
             start_price_e18,
         )?;
+        let frozen_before = market.amm.frozen_hlp_mask;
         let (mut integrated_start, mut concentrated) = market.prepare_current_hlp_quote_with_distress_freeze(
             self.asset_in,
             reserve_credit,
@@ -584,6 +585,9 @@ impl SwapRequest {
                 market,
                 self.asset_in,
                 integrated_start,
+                // The market has not changed since this price was read, unless
+                // the quote froze a vault.
+                (market.amm.frozen_hlp_mask == frozen_before).then_some(start_price_e18),
                 &mut concentrated,
             )?;
         }

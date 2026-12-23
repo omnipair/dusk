@@ -381,10 +381,12 @@ pub(crate) fn prepare_concentrated_hlp_transition(
 /// Adds the hLP funding-recovery tranche to a Spot quote. The complete
 /// input remains on the ordinary curve; only the incremental price improvement
 /// is paid by the hLP whose borrowed asset matches `asset_in`.
+/// `start_price_e18` is the current spot when the caller already read it.
 pub(crate) fn apply_concentrated_hlp_recovery(
     market: &Market,
     asset_in: MarketAsset,
     start: IntegratedCurveState,
+    start_price_e18: Option<u128>,
     quote: &mut ConcentratedIntegratedAmmQuote,
 ) -> Result<()> {
     let target_asset = asset_in.opposite();
@@ -429,7 +431,11 @@ pub(crate) fn apply_concentrated_hlp_recovery(
     // of the swap. On a concentrated curve the reserve ratio is not the price;
     // off centre it overstated the target paid per unit of input. The
     // opposite-side equivalent rounds up, so the bonus never rounds up.
-    let (target_per_opposite_num, target_per_opposite_den) = match market.current_concentrated_spot_price_e18()? {
+    let spot = match start_price_e18 {
+        Some(price) => Some(price),
+        None => market.current_concentrated_spot_price_e18()?,
+    };
+    let (target_per_opposite_num, target_per_opposite_den) = match spot {
         Some(price) if price > 0 && target_reserve > 0 => {
             let opposite_nad = match target_asset {
                 MarketAsset::Base => Price::value_at(target_reserve_nad, price, Rounding::Up)?,
