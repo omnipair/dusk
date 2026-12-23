@@ -5,7 +5,7 @@ use crate::{
         BPS_DENOMINATOR, MAX_PARAMETER_FEE_BPS, NAD, NATURAL_LOG_OF_TWO_NAD, TARGET_MS_PER_SLOT, TAYLOR_TERMS,
     },
     errors::ErrorCode,
-    math::{mul_div_ceil_u128, taylor_exp},
+    math::{div_rem_native, mul_div_ceil_u128, taylor_exp, widening_mul_u64},
 };
 
 const Q64: u128 = 1_u128 << 64;
@@ -144,31 +144,34 @@ fn uncapped_divergence_state_potential_raw_saturating(
     let center = center_input_reserve_raw as u128;
     let endpoint = endpoint as u128;
 
-    let outward_squared = outward.checked_mul(outward).ok_or(ErrorCode::MarketMathOverflow)?;
-    let first_quotient = outward_squared / center;
-    let first_remainder = outward_squared % center;
+    let outward_squared = widening_mul_u64(outward_coordinate_raw, outward_coordinate_raw);
+    let (first_quotient, first_remainder) = div_rem_native(outward_squared, center);
     // Here `outward` and `endpoint` are raw u64 reserve coordinates. Split
     // before multiplying: the only remainder product is therefore 64x64 and
     // cannot overflow u128. Sending this stage through the generic 128-round
     // fallback is both unnecessary and dominant in stressed divergence quotes.
-    let base_shape = match (first_quotient / endpoint).checked_mul(outward) {
+    let (whole_shape, shape_remainder) = div_rem_native(first_quotient, endpoint);
+    let base_shape = match whole_shape.checked_mul(outward) {
         Some(value) => value,
         None => return Ok((u128::MAX, true)),
     };
-    let remainder_product = (first_quotient % endpoint) * outward;
-    let mut shape = match base_shape.checked_add(remainder_product / endpoint) {
+    let (carried_shape, second_remainder) = div_rem_native(shape_remainder * outward, endpoint);
+    let mut shape = match base_shape.checked_add(carried_shape) {
         Some(value) => value,
         None => return Ok((u128::MAX, true)),
     };
-    let second_remainder = remainder_product % endpoint;
 
     // Fraction = second_remainder/endpoint
     //          + (first_remainder/center)*(outward/endpoint).
-    let first_fraction_q64 = (second_remainder << 64) / endpoint;
-    let carried_fraction_q64 = ((first_remainder << 64) / center)
-        .checked_mul(outward)
-        .ok_or(ErrorCode::MarketMathOverflow)?
-        / endpoint;
+    let first_fraction_q64 = div_rem_native(second_remainder << 64, endpoint).0;
+    let carried_fraction_q64 = div_rem_native(
+        div_rem_native(first_remainder << 64, center)
+            .0
+            .checked_mul(outward)
+            .ok_or(ErrorCode::MarketMathOverflow)?,
+        endpoint,
+    )
+    .0;
     let mut fraction_q64 = first_fraction_q64
         .checked_add(carried_fraction_q64)
         .ok_or(ErrorCode::MarketMathOverflow)?;
@@ -187,24 +190,28 @@ fn uncapped_divergence_state_potential_raw_saturating(
     // integer part directly, while the remainder product is bounded by
     // `denominator_scale * (4 * u64::MAX)` and therefore fits u128. If the
     // integer product overflows, the final quotient cannot fit u128 either.
-    let Some(integer_product) = (shape / denominator_scale).checked_mul(coefficient_times_four) else {
+    let (shape_whole, shape_rest) = div_rem_native(shape, denominator_scale);
+    let Some(integer_product) = shape_whole.checked_mul(coefficient_times_four) else {
         return Ok((u128::MAX, true));
     };
-    let remainder_product = (shape % denominator_scale)
+    let remainder_product = shape_rest
         .checked_mul(coefficient_times_four)
         .ok_or(ErrorCode::MarketMathOverflow)?;
-    let Some(whole) = integer_product.checked_add(remainder_product / denominator_scale) else {
+    let (rest_whole, remainder) = div_rem_native(remainder_product, denominator_scale);
+    let Some(whole) = integer_product.checked_add(rest_whole) else {
         return Ok((u128::MAX, true));
     };
-    let remainder = remainder_product % denominator_scale;
     let Some(fraction_product) = fraction_q64.checked_mul(coefficient_times_four) else {
         return Ok((u128::MAX, true));
     };
     let fractional_whole = fraction_product >> 64;
-    let correction = remainder
-        .checked_add(fractional_whole)
-        .ok_or(ErrorCode::MarketMathOverflow)?
-        / denominator_scale;
+    let correction = div_rem_native(
+        remainder
+            .checked_add(fractional_whole)
+            .ok_or(ErrorCode::MarketMathOverflow)?,
+        denominator_scale,
+    )
+    .0;
     match whole.checked_add(correction) {
         Some(value) => Ok((value, false)),
         None => Ok((u128::MAX, true)),
@@ -229,25 +236,9 @@ impl PreparedDivergenceStatePotential {
         let maximum_outward = u64::MAX - center_input_reserve_raw;
         let huber_threshold_outward_raw = if coefficient_nad == 0 || marginal_cap_nad == 0 {
             0
-        } else if uncapped_divergence_marginal_rate_raw_nad(center_input_reserve_raw, maximum_outward, coefficient_nad)?
-            <= marginal_cap_nad
-        {
-            maximum_outward
         } else {
-            let mut low = 0_u64;
-            let mut high = maximum_outward;
-            while low < high {
-                let width = high - low;
-                let midpoint = low + width / 2 + width % 2;
-                if uncapped_divergence_marginal_rate_raw_nad(center_input_reserve_raw, midpoint, coefficient_nad)?
-                    <= marginal_cap_nad
-                {
-                    low = midpoint;
-                } else {
-                    high = midpoint - 1;
-                }
-            }
-            low
+            capped_divergence_outward_raw(center_input_reserve_raw, coefficient_nad, marginal_cap_nad)?
+                .min(maximum_outward)
         };
         let (threshold_potential_raw, threshold_potential_saturated) =
             uncapped_divergence_state_potential_raw_saturating(
@@ -317,13 +308,79 @@ pub(crate) fn gross_path_divergence_fee_raw(
         return Ok((0, false));
     }
     let marginal_cap_nad = fee_share_cap_to_marginal_rate_nad(divergence_fee_share_cap_bps)?;
-    let potential = PreparedDivergenceStatePotential::new(center_input_reserve_raw, coefficient_nad, marginal_cap_nad)?;
-    let (start, start_saturated) = potential.state_potential(start_outward)?;
-    let (end, end_saturated) = potential.state_potential(end_outward)?;
+    // The marginal rate only rises with displacement, so a path that ends
+    // within the cap never meets the threshold and needs no solve.
+    let uncapped = uncapped_divergence_marginal_rate_raw_nad(center_input_reserve_raw, end_outward, coefficient_nad)?
+        <= marginal_cap_nad;
+    let ((start, start_saturated), (end, end_saturated)) = if uncapped {
+        let potential = |outward| {
+            uncapped_divergence_state_potential_raw_saturating(outward, center_input_reserve_raw, coefficient_nad)
+        };
+        (potential(start_outward)?, potential(end_outward)?)
+    } else {
+        let potential =
+            PreparedDivergenceStatePotential::new(center_input_reserve_raw, coefficient_nad, marginal_cap_nad)?;
+        (
+            potential.state_potential(start_outward)?,
+            potential.state_potential(end_outward)?,
+        )
+    };
     if start_saturated || end_saturated {
         return Ok((u128::MAX, true));
     }
     Ok((end.checked_sub(start).ok_or(ErrorCode::FeeMathOverflow)?, false))
+}
+
+/// The largest displacement whose marginal rate is at most `marginal_cap_nad`,
+/// for a nonzero coefficient and a cap below `u64::MAX`.
+///
+/// `uncapped_divergence_marginal_rate_raw_nad` reads the displacement only
+/// through `f = floor(outward * 2^48 / (center + outward))`, and every step of
+/// it is monotone. The search therefore runs over the 48-bit `f`, on
+/// cross-products instead of the rate's divisions, and the largest `f` within
+/// the cap gives the displacement in closed form.
+fn capped_divergence_outward_raw(
+    center_input_reserve_raw: u64,
+    coefficient_nad: u64,
+    marginal_cap_nad: u64,
+) -> Result<u64> {
+    const Q48: u64 = 1 << 48;
+    // rate <= cap exactly when the shape is below this limit: the rate is
+    // floor(shape * 4c / (3 * 2^48)).
+    let shape_limit = div_rem_native(
+        (u128::from(marginal_cap_nad) + 1) * 3 * u128::from(Q48) - 1,
+        4 * u128::from(coefficient_nad),
+    )
+    .0 + 1;
+    let within_cap = |fraction: u64| {
+        let squared = (widening_mul_u64(fraction, fraction) >> 48) as u64;
+        // Below 2^98, so a saturated limit still compares as above it.
+        let shape_numerator = widening_mul_u64(squared, 3 * Q48 - fraction);
+        let limit = match u64::try_from(shape_limit) {
+            Ok(shape_limit) => widening_mul_u64(shape_limit, Q48 - fraction),
+            Err(_) => shape_limit.saturating_mul(u128::from(Q48 - fraction)),
+        };
+        shape_numerator < limit
+    };
+    // A zero fraction has a zero rate; `above` stays past the last one within.
+    let (mut within, mut above) = (0, Q48);
+    while above - within > 1 {
+        let middle = within + (above - within) / 2;
+        if within_cap(middle) {
+            within = middle;
+        } else {
+            above = middle;
+        }
+    }
+    if above == Q48 {
+        return Ok(u64::MAX);
+    }
+    // outward * 2^48 < above * (center + outward).
+    let (outward, _) = div_rem_native(
+        widening_mul_u64(above, center_input_reserve_raw) - 1,
+        u128::from(Q48 - above),
+    );
+    Ok(u64::try_from(outward).unwrap_or(u64::MAX))
 }
 
 fn uncapped_divergence_marginal_rate_raw_nad(
@@ -339,10 +396,7 @@ fn uncapped_divergence_marginal_rate_raw_nad(
         .checked_add(outward)
         .ok_or(ErrorCode::MarketMathOverflow)?;
     let q48 = 1_u128 << 48;
-    let outward_fraction_q48 = outward
-        .checked_mul(q48)
-        .and_then(|value| value.checked_div(endpoint))
-        .ok_or(ErrorCode::MarketMathOverflow)?;
+    let outward_fraction_q48 = div_rem_native(outward << 48, endpoint).0;
     let outward_squared_q48 = outward_fraction_q48
         .checked_mul(outward_fraction_q48)
         .ok_or(ErrorCode::MarketMathOverflow)?
@@ -357,7 +411,7 @@ fn uncapped_divergence_marginal_rate_raw_nad(
         .ok_or(ErrorCode::MarketMathOverflow)?;
     let shape_q48 = outward_squared_q48
         .checked_mul(slope_factor_q48)
-        .and_then(|value| value.checked_div(center_fraction_q48))
+        .map(|value| div_rem_native(value, center_fraction_q48).0)
         .ok_or(ErrorCode::MarketMathOverflow)?;
     let coefficient_times_four = (coefficient_nad as u128)
         .checked_mul(4)
@@ -365,9 +419,7 @@ fn uncapped_divergence_marginal_rate_raw_nad(
     let Some(numerator) = shape_q48.checked_mul(coefficient_times_four) else {
         return Ok(u64::MAX);
     };
-    let rate = numerator
-        .checked_div(q48.checked_mul(3).ok_or(ErrorCode::MarketMathOverflow)?)
-        .ok_or(ErrorCode::MarketMathOverflow)?;
+    let rate = div_rem_native(numerator, 3 * q48).0;
     Ok(rate.min(u64::MAX as u128) as u64)
 }
 

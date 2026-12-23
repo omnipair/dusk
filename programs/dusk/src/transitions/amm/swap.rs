@@ -513,6 +513,10 @@ impl SwapRequest {
             ErrorCode::InsufficientLiquidity
         );
         let (interest_eligibility, fee_left_out_srlp) = market.swap_fee_eligibility(self.current_slot)?;
+        // One trade reads the same few curves many times over.
+        if !market.config.amm.concentrated_curve_parameters()?.is_cpmm() {
+            market.oracle.runtime.memoize_native_geometry();
+        }
         if market.base_side.reserves.live_reserve > 0 && market.quote_side.reserves.live_reserve > 0 {
             market.prepare_amm_for_swap(self.current_slot)?;
         }
