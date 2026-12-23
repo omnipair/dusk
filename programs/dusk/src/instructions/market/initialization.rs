@@ -608,13 +608,25 @@ pub(crate) fn read_lp_metadata(metadata: &AccountInfo, mint: Pubkey) -> Result<I
     Ok(args)
 }
 
-/// Junior receipt metadata derived from the market's srLP metadata: the
-/// srLP name with " Junior", a "j"-prefixed symbol, and the srLP URI.
+/// Junior receipt metadata derived from the market's srLP metadata: a name
+/// ending in " Senior LP" or " srLP" ends in " Junior LP" or " jrLP" instead,
+/// and an "sr" symbol prefix becomes "jr". Any other name gains " Junior" and
+/// any other symbol a "j". The URI is the srLP's.
 pub(crate) fn junior_lp_metadata(srlp: InitializeLpMetadataArgs) -> Result<InitializeLpMetadataArgs> {
     let prefix = |value: &str, length: usize| value.chars().take(length).collect::<String>();
+    let senior_name = srlp.name.trim_end();
     let args = InitializeLpMetadataArgs {
-        name: format!("{} Junior", prefix(srlp.name.trim_end(), 25)),
-        symbol: format!("j{}", prefix(&srlp.symbol, 9)),
+        name: if let Some(pair) = senior_name.strip_suffix(" Senior LP") {
+            format!("{pair} Junior LP")
+        } else if let Some(pair) = senior_name.strip_suffix(" srLP") {
+            format!("{pair} jrLP")
+        } else {
+            format!("{} Junior", prefix(senior_name, 25))
+        },
+        symbol: match srlp.symbol.strip_prefix("sr") {
+            Some(pair) => format!("jr{pair}"),
+            None => format!("j{}", prefix(&srlp.symbol, 9)),
+        },
         uri: srlp.uri,
     };
     validate_lp_metadata_args(&args)?;

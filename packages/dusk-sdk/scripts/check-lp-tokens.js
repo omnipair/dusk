@@ -55,9 +55,9 @@ test("naming follows the sr/jr/h scheme within Metaplex limits", () => {
   const naming = marketLpTokenNaming({ baseSymbol: "META", quoteSymbol: "USDC" });
   assert.deepEqual(
     { ...naming.srlp, description: undefined },
-    { name: "META/USDC srLP", symbol: "srME/US", description: undefined }
+    { name: "META/USDC Senior LP", symbol: "srME/US", description: undefined }
   );
-  assert.equal(naming.junior.name, "META/USDC jrLP");
+  assert.equal(naming.junior.name, "META/USDC Junior LP");
   assert.equal(naming.junior.symbol, "jrME/US");
   assert.equal(naming.baseHlp.name, "META hLP");
   assert.equal(naming.baseHlp.symbol, "hMETA");
@@ -72,10 +72,18 @@ test("naming follows the sr/jr/h scheme within Metaplex limits", () => {
 test("pair tickers always use two uppercase characters and names shorten deterministically", () => {
   const srlp = lpTokenNaming({ kind: "srlp", baseSymbol: "cbBTC", quoteSymbol: "USDC" });
   assert.equal(srlp.symbol, "srCB/US");
-  assert.equal(srlp.name, "cbBTC/USDC srLP");
+  assert.equal(srlp.name, "cbBTC/USDC Senior LP");
   const junior = lpTokenNaming({ kind: "junior", baseSymbol: "JitoSOL", quoteSymbol: "USDC" });
   assert.equal(junior.symbol, "jrJI/US");
-  assert.equal(junior.name, "JitoSOL/USDC jrLP");
+  assert.equal(junior.name, "JitoSOL/USDC Junior LP");
+  // Twenty-two bytes of pair still fit " Senior LP"; one more does not.
+  for (const [quoteSymbol, senior, juniorName] of [
+    ["ABCDEFGHIJ", "ABCDEFGHIJK/ABCDEFGHIJ Senior LP", "ABCDEFGHIJK/ABCDEFGHIJ Junior LP"],
+    ["ABCDEFGHIJK", "ABCDEFGHIJK/ABCDEFGHIJK srLP", "ABCDEFGHIJK/ABCDEFGHIJK jrLP"],
+  ]) {
+    const names = marketLpTokenNaming({ baseSymbol: "ABCDEFGHIJK", quoteSymbol });
+    assert.deepEqual([names.srlp.name, names.junior.name], [senior, juniorName]);
+  }
   const hlp = lpTokenNaming({ kind: "quoteHlp", baseSymbol: "JitoSOL", quoteSymbol: "USDC" });
   assert.equal(hlp.symbol, "hUSDC");
   assert.equal(hlp.name, "USDC hLP");
@@ -177,7 +185,7 @@ test("createHookedLpMintWithSeedInstructions needs only the base and payer to si
 
 test("junior naming matches the native generation mint without changing srLP or hLP names", () => {
   const naming = lpTokenNaming({ kind: "junior", baseSymbol: "SOL", quoteSymbol: "USDC" });
-  assert.equal(naming.name, "SOL/USDC jrLP");
+  assert.equal(naming.name, "SOL/USDC Junior LP");
   assert.equal(naming.symbol, "jrSO/US");
   assert.match(naming.description, /first-loss/);
   assert.equal(marketLpTokenNaming({ baseSymbol: "SOL", quoteSymbol: "USDC" }).srlp.symbol, "srSO/US");
