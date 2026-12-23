@@ -106,7 +106,7 @@ test("SDK builders encode owner partial closes, net-risk funding and guarded ref
   assert.equal(program.idl.instructions.some(ix => ix.name === "removeLeverageMargin"), false);
 });
 
-test("leverage transaction helpers lead with a compute budget, and a heap frame on positive-weight markets", async () => {
+test("leverage transaction helpers lead with a compute budget, and trades with a heap frame", async () => {
   const [market, owner, positionId, debtMint, collateralMint, ownerDebtAccount, provider, feed] =
     Array.from({ length: 8 }, () => Keypair.generate().publicKey);
   const policy = lambdaBps => ({ format: 1, provider, baseAccount: feed, quoteAccount: anchor.web3.PublicKey.default,
@@ -117,6 +117,7 @@ test("leverage transaction helpers lead with a compute budget, and a heap frame 
     program.account.market.fetch = async () => ({ version: MARKET_LAYOUT_VERSION, oracle: { policy: policy(lambdaBps) }, config: { amm: { peakAmplificationNad: 1_000_000_000n } },
       baseHlpVault: { hlpSupply: 0n, residualExposure: 0n }, quoteHlpVault: { hlpSupply: 0n, residualExposure: 0n } });
     const write = new DuskWrite(program);
+    const decodeName = ix => program.coder.instruction.decode(ix.data).name;
     const common = { market, positionOwner: owner, positionId, debtMint, collateralMint, debtAsset: "quote", ownerDebtAccount };
     const transactions = await Promise.all([
       write.addToLeverageTransaction({ ...common, marginAmount: 100n, debtAmount: 200n, minCollateralOut: 290n }),
@@ -128,7 +129,8 @@ test("leverage transaction helpers lead with a compute budget, and a heap frame 
     ]);
     for (const tx of transactions) {
       assert.ok(tx.instructions.at(-1).keys.some(meta => meta.pubkey.equals(feed)) === (lambdaBps > 0));
-      assert.deepEqual(tx.instructions.slice(0, -1).map(ix => ix.data[0]), lambdaBps > 0 ? [1, 2] : [2]);
+      const trade = decodeName(tx.instructions.at(-1)) !== "repayLeverage";
+      assert.deepEqual(tx.instructions.slice(0, -1).map(ix => ix.data[0]), lambdaBps > 0 || trade ? [1, 2] : [2]);
     }
   }
 });

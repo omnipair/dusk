@@ -34,6 +34,9 @@ export const COMPUTE_UNIT_LIMITS: Readonly<Record<ComputeBudgetAction, {
   leverage: { cpmm: 1_400_000, cpmmHlp: 1_400_000, concentrated: 1_400_000, concentratedHlp: 1_400_000 },
 };
 
+/** The compute limit that creates a market with its mints and metadata. */
+export const MARKET_CREATION_COMPUTE_UNIT_LIMIT = 800_000;
+
 const ACTION_BY_INSTRUCTION: ReadonlyMap<string, ComputeBudgetAction> = new Map(Object.entries({
   swap: "swap",
   addLiquidity: "liquidity",
@@ -67,13 +70,25 @@ export function computeUnitLimit(action: ComputeBudgetAction, market: ComputeBud
 }
 
 /**
+ * The budget of `action` at `units` on a native-priced market. A leverage
+ * trade also takes a larger heap: an opening across a curve-ramp step comes
+ * close to the default 32 KiB.
+ */
+export function nativeComputeBudget(action: ComputeBudgetAction, units: number): TransactionInstruction[] {
+  const limit = ComputeBudgetProgram.setComputeUnitLimit({ units });
+  return action === "leverage"
+    ? [ComputeBudgetProgram.requestHeapFrame({ bytes: 256 * 1024 }), limit]
+    : [limit];
+}
+
+/**
  * The compute-budget instructions to lead a transaction with. Transaction
  * builders add them; a bare instruction cannot carry them, so add them once
  * when composing raw instructions, before binding any instruction index. The
- * runtime rejects a second limit in one transaction: replace this one to size
- * it from a simulation, and raise it when other instructions share the
- * transaction. An oracle-guided market takes the oracle heap and compute
- * budget for every instruction.
+ * runtime rejects a second limit or heap request in one transaction: replace
+ * the limit in place to size it from a simulation, and raise it when other
+ * instructions share the transaction. An oracle-guided market takes the oracle
+ * heap and compute budget for every instruction.
  */
 export function computeBudgetInstructions(
   action: ComputeBudgetAction,
@@ -82,7 +97,7 @@ export function computeBudgetInstructions(
   const oracle = oracleComputeBudgetInstructions(market.oracle?.policy);
   return oracle.length > 0
     ? oracle
-    : [ComputeBudgetProgram.setComputeUnitLimit({ units: computeUnitLimit(action, market) })];
+    : nativeComputeBudget(action, computeUnitLimit(action, market));
 }
 
 /** What `computeBudgetInstructions` calls the instruction, if it needs a budget. */

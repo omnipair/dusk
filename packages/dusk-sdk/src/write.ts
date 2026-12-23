@@ -1,10 +1,10 @@
 import { deriveJuniorCohortAddress } from "./constants.js";
 import {
-  COMPUTE_UNIT_LIMITS, computeBudgetAction, computeBudgetInstructions,
-  type ComputeBudgetAction, type ComputeBudgetMarket,
+  COMPUTE_UNIT_LIMITS, MARKET_CREATION_COMPUTE_UNIT_LIMIT, computeBudgetAction, computeBudgetInstructions, nativeComputeBudget,
+  type ComputeBudgetMarket,
 } from "./compute-budget.js";
 import { oracleComputeBudgetInstructions, oraclePolicy, oracleReadAccounts, type OraclePolicyInput } from "./oracle.js";
-import type { BN, Program } from "@coral-xyz/anchor";
+import type { BN, BorshInstructionCoder, Program } from "@coral-xyz/anchor";
 import {
   getAssociatedTokenAddressSync,
   getMint,
@@ -328,7 +328,7 @@ export class DuskWrite {
     const action = computeBudgetAction(name);
     return oracle.length > 0 || action === undefined
       ? oracle
-      : [ComputeBudgetProgram.setComputeUnitLimit({ units: COMPUTE_UNIT_LIMITS[action].concentratedHlp })];
+      : nativeComputeBudget(action, COMPUTE_UNIT_LIMITS[action].concentratedHlp);
   }
 
   async instruction<N extends DuskInstructionName>(
@@ -361,18 +361,22 @@ export class DuskWrite {
   }
 
   /**
-   * One built instruction as a transaction, led by the compute budget its
-   * market requires (`computeBudgetInstructions`). A bare instruction cannot
-   * carry that budget, so every transaction helper over an instruction that
-   * can exceed the default 200k compute units adds it here.
+   * Built instructions as a transaction, led by the compute budget the last
+   * one requires on its market (`computeBudgetInstructions`). A bare
+   * instruction cannot carry that budget, so every transaction helper over an
+   * instruction that can exceed the default 200k compute units adds it here.
+   * The action is read from the instruction itself, so a helper cannot size
+   * its transaction for another one.
    */
   private async budgetedTransaction(
-    action: ComputeBudgetAction,
     market: AddressLike,
-    instruction: TransactionInstruction
+    ...instructions: TransactionInstruction[]
   ): Promise<Transaction> {
+    const name = (this.program.coder.instruction as BorshInstructionCoder).decode(instructions.at(-1)!.data)?.name;
+    const action = name && computeBudgetAction(name);
+    if (!action) throw new Error(`No compute budget is defined for ${name ?? "this instruction"}`);
     const state = await this.fetchMarketAccount(address(market)) as ComputeBudgetMarket;
-    return new Transaction().add(...computeBudgetInstructions(action, state), instruction);
+    return new Transaction().add(...computeBudgetInstructions(action, state), ...instructions);
   }
 
   private async withOraclePolicy(
@@ -613,7 +617,7 @@ export class DuskWrite {
   }
 
   async buildBorrowTransaction(params: BorrowParams): Promise<Transaction> {
-    return this.budgetedTransaction("lending", params.market, await this.buildBorrowInstruction(params));
+    return this.budgetedTransaction(params.market, await this.buildBorrowInstruction(params));
   }
 
   /**
@@ -717,7 +721,7 @@ export class DuskWrite {
   async buildOpenLeverageTransaction(
     params: OpenLeverageParams
   ): Promise<Transaction> {
-    return this.budgetedTransaction("leverage", params.market, await this.buildOpenLeverageInstruction(params));
+    return this.budgetedTransaction(params.market, await this.buildOpenLeverageInstruction(params));
   }
 
   /**
@@ -1057,7 +1061,10 @@ export class DuskWrite {
   async initializeMarketTransaction(
     params: Parameters<DuskWrite["initializeMarketInstruction"]>[0]
   ): Promise<Transaction> {
-    return new Transaction().add(await this.initializeMarketInstruction(params));
+    return new Transaction().add(
+      ComputeBudgetProgram.setComputeUnitLimit({ units: MARKET_CREATION_COMPUTE_UNIT_LIMIT }),
+      await this.initializeMarketInstruction(params)
+    );
   }
 
   /** Update a current LP mint's cosmetic metadata, signed by the market operator.
@@ -1377,7 +1384,7 @@ export class DuskWrite {
       referralAccrual: referral.referralAccrual,
       setupInstruction,
       actionInstruction,
-      transaction: new Transaction().add(setupInstruction, actionInstruction),
+      transaction: await this.budgetedTransaction(market, setupInstruction, actionInstruction),
     };
   }
 
@@ -1617,7 +1624,7 @@ export class DuskWrite {
   async depositCollateralTransaction(
     params: DepositCollateralParams
   ): Promise<Transaction> {
-    return this.budgetedTransaction("lending", params.market, await this.depositCollateralInstruction(params));
+    return this.budgetedTransaction(params.market, await this.depositCollateralInstruction(params));
   }
 
   /**
@@ -1666,7 +1673,7 @@ export class DuskWrite {
   async withdrawCollateralTransaction(
     params: WithdrawCollateralParams
   ): Promise<Transaction> {
-    return this.budgetedTransaction("lending", params.market, await this.withdrawCollateralInstruction(params));
+    return this.budgetedTransaction(params.market, await this.withdrawCollateralInstruction(params));
   }
 
   /**
@@ -1720,7 +1727,7 @@ export class DuskWrite {
   }
 
   async repayTransaction(params: RepayParams): Promise<Transaction> {
-    return this.budgetedTransaction("lending", params.market, await this.repayInstruction(params));
+    return this.budgetedTransaction(params.market, await this.repayInstruction(params));
   }
 
   /**
@@ -1757,7 +1764,7 @@ export class DuskWrite {
   async addLiquidityTransaction(
     params: AddLiquidityParams
   ): Promise<Transaction> {
-    return this.budgetedTransaction("liquidity", params.market, await this.addLiquidityInstruction(params));
+    return this.budgetedTransaction(params.market, await this.addLiquidityInstruction(params));
   }
 
   /**
@@ -1789,7 +1796,7 @@ export class DuskWrite {
   async removeLiquidityTransaction(
     params: RemoveLiquidityParams
   ): Promise<Transaction> {
-    return this.budgetedTransaction("liquidity", params.market, await this.removeLiquidityInstruction(params));
+    return this.budgetedTransaction(params.market, await this.removeLiquidityInstruction(params));
   }
 
   /**
@@ -1809,7 +1816,7 @@ export class DuskWrite {
   }
 
   async addToLeverageTransaction(params: AddToLeverageParams): Promise<Transaction> {
-    return this.budgetedTransaction("lending", params.market, await this.addToLeverageInstruction(params));
+    return this.budgetedTransaction(params.market, await this.addToLeverageInstruction(params));
   }
 
   private async fundLeverageInstruction(
@@ -1855,7 +1862,7 @@ export class DuskWrite {
   async increaseLeverageTransaction(
     params: IncreaseLeverageParams
   ): Promise<Transaction> {
-    return this.budgetedTransaction("leverage", params.market, await this.increaseLeverageInstruction(params));
+    return this.budgetedTransaction(params.market, await this.increaseLeverageInstruction(params));
   }
 
   /** Sell collateral to repay debt without closing the position. */
@@ -1905,7 +1912,7 @@ export class DuskWrite {
   async decreaseLeverageTransaction(
     params: DecreaseLeverageParams
   ): Promise<Transaction> {
-    return this.budgetedTransaction("leverage", params.market, await this.decreaseLeverageInstruction(params));
+    return this.budgetedTransaction(params.market, await this.decreaseLeverageInstruction(params));
   }
 
   /** Repay anyone’s leverage debt from `owner`’s tokens; collateral stays with the position owner. */
@@ -1950,13 +1957,13 @@ export class DuskWrite {
   }
 
   async repayLeverageTransaction(params: LeverageMarginParams): Promise<Transaction> {
-    return this.budgetedTransaction("lending", params.market, await this.repayLeverageInstruction(params));
+    return this.budgetedTransaction(params.market, await this.repayLeverageInstruction(params));
   }
 
   async addLeverageMarginTransaction(
     params: LeverageMarginParams
   ): Promise<Transaction> {
-    return this.budgetedTransaction("lending", params.market, await this.repayLeverageInstruction(params));
+    return this.budgetedTransaction(params.market, await this.repayLeverageInstruction(params));
   }
 
   /**
@@ -2021,7 +2028,7 @@ export class DuskWrite {
   async closeLeverageTransaction(
     params: CloseLeverageParams
   ): Promise<Transaction> {
-    return this.budgetedTransaction("leverage", params.market, await this.closeLeverageInstruction(params));
+    return this.budgetedTransaction(params.market, await this.closeLeverageInstruction(params));
   }
 
   /**

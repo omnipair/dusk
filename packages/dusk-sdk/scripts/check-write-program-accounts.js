@@ -326,6 +326,9 @@ test("every transaction that can pass the default compute limit leads with one s
     const swapAccounts = { trader: owner, assetInMint: baseMint, assetOutMint: quoteMint, reserveInVault: key(11), reserveOutVault: key(12),
       traderAssetInAccount: key(8), traderAssetOutAccount: key(9), futarchyAuthority: key(13), tokenProgram: key(14), token2022Program: key(15) };
     const amounts = { exactAssetIn: 1n, minAssetOut: 1n };
+    const referral = { payer: owner, referrer: key(34), market, debtMint: quoteMint };
+    const opening = { positionId, debtAsset: "quote", marginAmount: 1n, multiplierBps: 20_000n, minCollateralOut: 1n };
+    const change = { ...leverage, debtAmount: 1n, minCollateralOut: 1n };
     for (const [action, transactions] of Object.entries({
       swap: [
         writer.swapTransaction(amounts, { market, accounts: swapAccounts }),
@@ -339,16 +342,29 @@ test("every transaction that can pass the default compute limit leads with one s
       lending: [
         writer.depositCollateralTransaction({ ...lending, assetMint: baseMint, ownerAssetAccount: key(6), depositAmount: 100n }),
         writer.buildBorrowTransaction({ ...lending, debtAssetMint: quoteMint, collateralAssetMint: baseMint, borrowAmount: 1n, minDebtAmountOut: 1n }),
+        writer.repayLeverageTransaction({ ...leverage, amount: 1n }),
+        writer.referredBorrow({ borrowAmount: 1n, minDebtAmountOut: 1n }, { ...referral, accounts: { futarchyAuthority: key(13), owner,
+          debtAssetMint: quoteMint, collateralAssetMint: baseMint, reserveVault: key(12), ownerDebtAccount: key(9), borrowPosition: key(16),
+          tokenProgram: key(14), token2022Program: key(15) } }).then(built => built.transaction),
       ],
       leverage: [
         writer.buildOpenLeverageTransaction({ ...leverage, marginAmount: 1n, multiplierBps: 20_000, minCollateralOut: 1n }),
+        writer.addToLeverageTransaction({ ...change, marginAmount: 1n }),
+        writer.increaseLeverageTransaction(change),
+        writer.decreaseLeverageTransaction({ ...leverage, collateralAmount: 1n, minRepayOut: 0n }),
         writer.closeLeverageTransaction({ ...leverage, minAmountOut: 0n }),
+        writer.referredOpenLeverage(opening, { ...referral, accounts: { owner, payer: owner, futarchyAuthority: key(13),
+          leveragePosition: key(16), debtMint: quoteMint, collateralMint: baseMint, debtReserveVault: key(12), collateralReserveVault: key(11),
+          leverageCollateralVault: key(17), ownerDebtAccount: key(9), tokenProgram: key(14), token2022Program: key(15) } }).then(built => built.transaction),
       ],
     })) {
       for (const tx of await Promise.all(transactions)) {
-        assert.equal(tx.instructions.length, 2, `${action} on ${shape}`);
-        assert.equal(tx.instructions[0].data[0], 2);
-        assert.equal(tx.instructions[0].data.readUInt32LE(1), COMPUTE_UNIT_LIMITS[action][shape], `${action} on ${shape}`);
+        const budgets = tx.instructions.filter(ix => ix.programId.equals(anchor.web3.ComputeBudgetProgram.programId));
+        assert.deepEqual(tx.instructions.slice(0, budgets.length), budgets);
+        // A leverage trade can come close to the default heap.
+        assert.deepEqual(budgets.map(ix => ix.data[0]), action === "leverage" ? [1, 2] : [2], `${action} on ${shape}`);
+        if (action === "leverage") assert.equal(budgets[0].data.readUInt32LE(1), 256 * 1024);
+        assert.equal(budgets.at(-1).data.readUInt32LE(1), COMPUTE_UNIT_LIMITS[action][shape], `${action} on ${shape}`);
       }
     }
     // A bare instruction carries no budget; the helper builds the same one.
