@@ -277,14 +277,16 @@ curve's spot and arbitrage takes the difference from the ordinary inventory
 that remains. Accepted: the effect is limited to
 hLP-dominated pools.
 
-In such a pool, unpaid hLP funding interest can grow past the borrowed
-asset's cash, which is roughly the ordinary LPs' whole stake. Swaps and full
-hLP exits then stop: the curve has no ordinary inventory left to price
-against, and spending what backs the interest owed to ordinary LPs would move
-value from them. Partial hLP exits and ordinary srLP exits keep working, and
-swaps resume once anyone adds enough liquidity or the vault becomes insolvent
-at the EMA price and is frozen. No funds are lost. Accepted; a design change
-would settle hLP funding outside the curve.
+In such a pool an hLP exit pays its vault's unpaid funding by selling on the
+curve, and the thin ordinary inventory may not take that sale. With ordinary LPs
+holding 7% of the pool, a full exit was refused once unpaid funding reached a
+fifth of the vault's debt, and a tenth of the vault once it reached nine tenths;
+at 3%, a full exit from a twentieth and a tenth of the vault from half. Every
+swap settles all unpaid funding without a sale, so an exit after a swap, in the
+same transaction or later, goes through: measured up to unpaid funding of nine
+tenths of the debt with ordinary LPs at 3%. Swaps and ordinary srLP exits keep
+working throughout, however large the unpaid funding. No funds are lost.
+Accepted; a design change would settle hLP funding outside the curve.
 
 Each market has two aggregate hLP vault records embedded in the `Market` account:
 
