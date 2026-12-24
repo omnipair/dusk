@@ -55,10 +55,23 @@ impl<'info> ExecuteProtectionOrder<'info> {
                 self.market.asset_for_hlp_mint(self.lp_mint.key())? == payment_asset,
                 LeverageDelegateError::InvalidOrder
             );
-            // The executor's accounts go to the exit unchanged. Given both
-            // vaults' srLP accounts first (the SDK passes them), the exit
-            // settles the vaults' funding before it pays, as a swap does, so it
-            // never sells on the curve for that funding.
+            // The exit takes both vaults' srLP accounts first, which the
+            // executor must pass (the SDK does): with them it settles the
+            // vaults' funding before it pays, as a swap does, so it never sells
+            // on the curve for that funding at the sponsor's cost.
+            let prefix = [
+                self.market.srlp_mint,
+                self.market.base_hlp_vault.srlp_vault,
+                self.market.quote_hlp_vault.srlp_vault,
+            ];
+            require!(
+                remaining.len() >= prefix.len()
+                    && remaining
+                        .iter()
+                        .zip(prefix)
+                        .all(|(account, key)| *account.key == key),
+                LeverageDelegateError::HlpSettlementAccountsRequired
+            );
             let accounts = dusk::cpi::accounts::WithdrawSingleSided {
                 market: self.market.to_account_info(),
                 futarchy_authority: self.futarchy_authority.to_account_info(),

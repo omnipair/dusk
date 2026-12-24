@@ -796,6 +796,19 @@ Two blind `nemesis-auditor` runs on cde6046a: trades FAIL (one Medium, oracle-gu
 | T-L1 | Low | The protection-order reason recorded under L-1 was out of date: an accrued repayment costs 0.60–0.80M units, not 1.35M, so its exit can settle first. | Fixed: the delegate forwards the executor's accounts unchanged and the SDK passes the hLP prefix for every hLP protection order. The accrued hLP protection tests check that the vaults' funding is settled before the exit closes; with the old stripping all three fail. 0.68–0.73M units measured. |
 | T-L2 | Low | The SDK readme's compute figure for a settling hLP order execution was low (0.54–1.16M measured). | The readme gives the measured range and says to budget 1.4M. |
 
+### Eleventh audits of the upgrade branch (2026-12-24)
+
+Two blind `nemesis-auditor` runs on e730ca4f.
+
+| ID | Severity | Finding | Resolution |
+| --- | --- | --- | --- |
+| U-L1 | Low | A protection-order keeper could leave out the settlement accounts, so the exit sold for unpaid funding at the sponsor's cost (672 of 34.2M atoms in real transactions after three quiet months; more where the vaults dominate). The deployed program always sold. | Fixed as for hLP orders (owner's rule): the delegate refuses an hLP protection exit without both vaults' srLP accounts (`HlpSettlementAccountsRequired`). The protection LiteSVM tests check the refusal for every hLP case. |
+| U-I1 | Info | On oracle-guided markets the gap between the EMA-value count and real borrowing has no stated size: 2.4–2.7x after 27–35% moves. | The owner's decision; a push within a transaction cannot hold it. |
+| U-I2 | Info | The README's live figures were not checked against the chain. | They were computed from live account bytes at the slot stated. |
+| V-L1 | Low | The same protection-keeper choice, found independently: up to 341–407 bps of a tenth of a vault at 20% unpaid funding where the vaults hold 93% of the pool. | Fixed with U-L1. |
+| V-I1 | Info | A settling protection exit measured 0.89–1.14M units on a heavy guided market, above the 0.68–0.73M quoted. | The README quotes 0.68–1.14M; under the 1.4M limit. |
+| U-I3 | Info | Depth-refill steps move the native count within a slot: 21 bps from one push, 133 bps from 30 round trips paying about 36k in fees. | The README states the exception; too costly to use. |
+
 ### Compute pass (2026-12-24)
 
 Same results, less work: a trade keeps the two curves it alternates between,

@@ -296,9 +296,9 @@ then makes with the same accounts: given the prefix, both settle the funding
 first; without it, both price the sale. The leverage delegate executes an hLP
 order only with the prefix (decided with the user, 2026-12-24), so an executor
 cannot fire a stop on the lower sale price. Protection orders' hLP exits go through
-the leverage delegate, which forwards the executor's accounts unchanged; the SDK
-passes the prefix for every hLP protection order, so those exits settle the
-funding first too (a settling accrued repayment measured about 0.68–0.73M compute
+the leverage delegate, which likewise requires the prefix (the SDK passes it), so
+those exits settle the funding first too and never sell for it at the sponsor's
+cost (a settling accrued repayment measured about 0.68–1.14M compute
 units).
 
 Each market has two aggregate hLP vault records embedded in the `Market` account:

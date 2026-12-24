@@ -14731,6 +14731,20 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         expect(rejected).to.equal(true);
         expect(Buffer.from(svm.getAccount(position)!.data).equals(beforePosition)).to.equal(true);
         await assertNoProtocolFee();
+        if (kind === "hlp") {
+          // Without both vaults' srLP accounts first the delegate refuses an
+          // hLP protection exit, which would otherwise sell for unpaid funding.
+          svm.expireBlockhash();
+          const bare = await leverageDelegateProgram.methods
+            .executeProtectionOrder({ lpAmount: new BN(lpBurn), paymentAmount: new BN(payment) })
+            .accountsStrict({ ...executeAccounts, duskProgram: DUSK_PROGRAM_ID, duskEventAuthority: eventAuthority(),
+              tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID } as any)
+            .instruction();
+          const tx = new Transaction().add(bare);
+          if (accrue && action === 0) tx.instructions.unshift(ComputeBudgetProgram.setComputeUnitLimit({ units: 1_380_000 }));
+          tx.feePayer = keeper.publicKey;
+          await rejectsWith(() => connection.sendTransaction(tx, [keeper]), "HlpSettlementAccountsRequired");
+        }
         const executeSignature = await execute(lpBurn, payment);
         const executionMeta = svm.getTransaction(Buffer.from(executeSignature, "base64")) as any;
         const protectionEvents = [...new anchor.EventParser(LEVERAGE_DELEGATE_PROGRAM_ID,

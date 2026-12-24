@@ -542,7 +542,8 @@ settle the vaults' funding first; without them it fails
 units with little unpaid funding and 0.54M–1.16M on concentrated or deep markets
 after a month of it, when the trigger and the exit both settle; budget the full
 1.4M. `DuskProtectionOrders.executeInstruction` passes the same prefix for every
-hLP protection order, so its exit settles the funding first as well.
+hLP protection order, which the delegate requires too, so its exit settles the
+funding first as well.
 
 For leverage TP/SL, set `triggerPriceE18` to the symmetric EMA threshold in
 whole debt tokens per collateral token, at `PRICE_SCALE`. Set `minOwnerPayout`

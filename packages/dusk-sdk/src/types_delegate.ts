@@ -2735,7 +2735,7 @@ export type LeverageDelegate = {
     {
       "code": 6013,
       "name": "hlpSettlementAccountsRequired",
-      "msg": "An hLP order executes with both vaults' srLP accounts first"
+      "msg": "An hLP order or hLP protection exit executes with both vaults' srLP accounts first"
     }
   ],
   "types": [

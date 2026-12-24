@@ -28,6 +28,6 @@ pub enum LeverageDelegateError {
     OwnerSignatureRequired,
     #[msg("The order's position is still open")]
     PositionStillOpen,
-    #[msg("An hLP order executes with both vaults' srLP accounts first")]
+    #[msg("An hLP order or hLP protection exit executes with both vaults' srLP accounts first")]
     HlpSettlementAccountsRequired,
 }
