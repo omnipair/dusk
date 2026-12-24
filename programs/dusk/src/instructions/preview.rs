@@ -763,6 +763,19 @@ impl<'info> PreviewHlpOrderTrigger<'info> {
         require!(args.hlp_amount > 0, ErrorCode::AmountZero);
         ctx.accounts.market.update()?;
         let target_asset = MarketAsset::try_from_code(args.target_asset)?;
+        // The trigger reads the exit the order then makes with the same
+        // accounts: given the hLP prefix, that exit settles the vaults'
+        // funding first, so the preview does too.
+        if crate::instructions::accounts::HlpSwapAccountLayout::exit_prefix(
+            &ctx.accounts.market,
+            ctx.remaining_accounts,
+        )?
+        .is_some()
+            && !ctx.accounts.market.hlp_terminally_closed(target_asset)
+            && !ctx.accounts.market.curve_wiped()
+        {
+            ctx.accounts.market.settle_hlp_funding()?;
+        }
         Ok(HlpOrderTriggerPreview {
             principal_nav_per_token_nad: ctx
                 .accounts
@@ -1222,6 +1235,8 @@ pub enum HlpDepositStatus {
     NoFundingCapacity,
     NoNetDeposit,
     Frozen,
+    /// The day's hLP funding limit for the borrowed asset is used up.
+    DailyLimitUsed,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -1419,6 +1434,40 @@ fn preview_hlp_funding_limit(
     };
     if headroom == 0 || crate::math::mul_div_u128(u128::from(limit), opposite_reserve, target_reserve)? == 0 {
         return Ok((HlpDepositStatus::NoFundingCapacity, 0, 0));
+    }
+    // The deposit also counts against the day's hLP funding limit, at the
+    // value the deposit instruction counts. The count rises with the amount.
+    let borrowed = target.opposite();
+    let daily = market.daily_limit_for_side(borrowed, market.hlp_funding_limit.max_daily_bps)?;
+    let bucket = match borrowed {
+        MarketAsset::Base => market.hlp_funding_limit.base,
+        MarketAsset::Quote => market.hlp_funding_limit.quote,
+    };
+    let remaining = bucket.remaining(daily, clock.slot)?;
+    if remaining == 0 {
+        return Ok((HlpDepositStatus::DailyLimitUsed, 0, 0));
+    }
+    let fits = |amount: u64| {
+        market
+            .hlp_funding_at_ema(target, amount)
+            .is_ok_and(|counted| counted <= remaining)
+    };
+    let limit = if fits(limit) {
+        limit
+    } else {
+        let (mut low, mut high) = (0, limit);
+        while high - low > 1 {
+            let mid = low + (high - low) / 2;
+            if fits(mid) {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        low
+    };
+    if limit == 0 {
+        return Ok((HlpDepositStatus::DailyLimitUsed, 0, 0));
     }
     let open_supply = match target {
         MarketAsset::Base => market.base_hlp_vault.hlp_supply,

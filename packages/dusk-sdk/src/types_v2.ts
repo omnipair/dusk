@@ -16809,6 +16809,9 @@ export type Dusk = {
           },
           {
             "name": "frozen"
+          },
+          {
+            "name": "dailyLimitUsed"
           }
         ]
       }

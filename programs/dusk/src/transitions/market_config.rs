@@ -827,6 +827,7 @@ impl Market {
         let previous_risk_revision = self.risk_revision;
         let previous_last_update_slot = self.last_update_slot;
         let previous_outflow = *self.outflow;
+        let previous_hlp_funding_limit = self.hlp_funding_limit;
 
         let apply_result = (|| {
             // No elapsed interest, EMA decay, or risk integration may be
@@ -969,6 +970,7 @@ impl Market {
             self.risk_revision = previous_risk_revision;
             self.last_update_slot = previous_last_update_slot;
             *self.outflow = previous_outflow;
+            self.hlp_funding_limit = previous_hlp_funding_limit;
         }
         apply_result
     }

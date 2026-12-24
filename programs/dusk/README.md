@@ -278,10 +278,10 @@ that remains. Accepted: the effect is limited to
 hLP-dominated pools.
 
 In such a pool an hLP exit that pays its vault's unpaid funding by selling on the
-curve can be refused: the thin ordinary inventory may not take that sale. With
-ordinary LPs holding 7% of the pool, a full exit was refused once unpaid funding
-reached a fifth of the vault's debt, and a tenth of the vault once it reached nine
-tenths; at 3%, a full exit from a twentieth and a tenth of the vault from half. So
+curve can be refused: the thin ordinary inventory may not take that sale.
+Measured in 1% steps of unpaid funding: with ordinary LPs holding 7% of the pool,
+a full exit was refused from 9–10% of the vault's debt and a tenth of the vault
+from 59–63%; at 3%, a full exit from 4% and a tenth of the vault from 36–38%. So
 an exit given both vaults' srLP accounts ahead of its hook accounts (the prefix a
 deposit takes, which the SDK passes) first settles all the funding the vaults owe,
 as every swap does (`Market::settle_hlp_funding`): no tokens move, the price
@@ -290,6 +290,14 @@ goes through, measured up to unpaid funding of nine tenths of the debt with
 ordinary LPs at 3% (decided with the user, 2026-12-24). An exit without those
 accounts pays by the sale, as before. Swaps and ordinary srLP exits keep working
 throughout, however large the unpaid funding. No funds are lost.
+
+An hLP order's trigger (`preview_hlp_order_trigger`) reads the exit the order
+then makes with the same accounts: given the prefix, both settle the funding
+first; without it, both price the sale. Protection orders' hLP exits go through
+the leverage delegate without the prefix, so they pay by the sale: settling there
+would add about 130k compute units to a repayment already near Solana's 1.4M
+limit. In a dominated pool such an exit can wait; any swap in an earlier
+transaction settles the funding and lets it through.
 
 Each market has two aggregate hLP vault records embedded in the `Market` account:
 
@@ -316,18 +324,26 @@ and isolated leverage alone determine cash utilization for governance, ramps
 and the rate controller. Junior LPs still back potential hLP losses. All indexed
 funding therefore counts in the controller's shared junior-coverage calculation.
 
-**Daily hLP funding limit** (decided with the user, 2026-12-24). The debt
-principal an hLP deposit adds to its own vault counts against a 24-hour leaky
-bucket per borrowed asset (`Market::hlp_funding_limit`), apart from the public
-borrow buckets: at most `max_daily_bps` of the borrowed asset's borrow depth a
-day, measured as for the borrow limit, which a push in the same transaction cannot
-raise. It starts at the market's daily borrow limit. On the live market at the
-upgrade that is 30%: about 342 USDC of funding a day for META vault deposits and
-147 META for USDC vault deposits. The operator changes it with
-`DailyHlpFundingLimit`, in the daily-limit family. Principal an exit repays frees
-capacity, as a repayment does for borrowers. Swaps, rescues and closes that
-re-hedge or repay a vault meter nothing. A deposit past the limit fails with
-`HlpDailyLimitExceeded`.
+**Daily hLP funding limit** (decided with the user, 2026-12-24). A vault hedges a
+deposit by borrowing the other asset at the curve's reserve ratio. That funding
+counts against a 24-hour leaky bucket per borrowed asset (`Market::hlp_funding_limit`),
+apart from the public borrow buckets: at most `max_daily_bps` of the borrowed
+asset's borrow depth a day, measured as for the borrow limit. A deposit counts the
+funding it carries at the symmetric EMA price, the curve's reserve ratio there
+(`Market::hlp_funding_at_ema`), and an exit frees the same measure of what it
+takes out. That reads only the curve's shape and the EMA, which a swap in the same
+transaction moves neither, so a swap before and after a deposit neither widens the
+day nor uses it up for others; the re-hedges swaps make at the curve price meter
+nothing. Where the EMA matches the price, it is the vault's funding to the atom,
+on constant-product and concentrated curves, centred or not. The limit starts
+at the market's daily borrow limit. On the live market at the upgrade that is 30%:
+about 342 USDC of funding a day, about 109 META of META vault deposits, and 147
+META, about 459 USDC of USDC vault deposits (the curve sits off centre: a META
+deposit borrows about 3.12 USDC per META at an EMA price of 2.26). The operator changes it with
+`DailyHlpFundingLimit`, in the daily-limit family. Rescues and closes that repay a
+vault free nothing; the bucket drains with time. A deposit past the limit fails
+with `HlpDailyLimitExceeded`, and `preview_hlp_deposit_capacity` caps its ceiling
+at what the day has left (status `DailyLimitUsed` once none is).
 
 The limit is the last field of the `Market` account. A market created before it
 cannot be read until `extend_market` appends it, which anyone may call once; the

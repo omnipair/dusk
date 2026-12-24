@@ -273,7 +273,7 @@ impl<'info> DepositSingleSided<'info> {
             .deposit_single_sided(target_asset, deposit_credit, args.min_hlp_amount)?;
         ctx.accounts
             .market
-            .record_hlp_deposit_funding(target_asset, receipt.funding_added, current_slot)?;
+            .record_hlp_deposit_funding(target_asset, deposit_credit, current_slot)?;
         crate::instructions::leverage::settlement::settle_inline_hlp_accounts(
             &mut ctx.accounts.market,
             &ctx.accounts.token_2022_program,

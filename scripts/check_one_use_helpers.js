@@ -719,9 +719,9 @@ for (const [file, names] of [
   // one for a quote's priced point beside the state it anchors.
   ["programs/dusk/src/transitions/amm/mod.rs", ["scale_frozen_hlp_carve_out"]],
   ["programs/dusk/src/transitions/liquidity/hlp/integrated.rs", ["anchor_pricing_point"]],
-  // Transitions an instruction runs, each tested on its own: the daily hLP
-  // funding limit, and the funding settlement an exit makes first.
-  ["programs/dusk/src/transitions/liquidity/hlp/engine.rs", ["record_hlp_deposit_funding", "settle_hlp_funding"]],
+  // A transition the deposit instruction runs, tested on its own: the daily
+  // hLP funding limit.
+  ["programs/dusk/src/transitions/liquidity/hlp/engine.rs", ["record_hlp_deposit_funding"]],
   // Junior's ledger stays private to the module that owns its growth indexes.
   ["programs/dusk/src/transitions/tranches/tranche_income.rs", ["sure_senior_swap_fee"]],
 ]) {

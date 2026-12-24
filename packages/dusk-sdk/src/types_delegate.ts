@@ -4161,6 +4161,61 @@ export type LeverageDelegate = {
       }
     },
     {
+      "name": "hlpFundingLimit",
+      "docs": [
+        "Daily limits on the funding hLP deposits add, one bucket per borrowed asset.",
+        "Kept apart from the public borrow buckets, so vault deposits and borrowers",
+        "never compete for one day's capacity."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "maxDailyBps",
+            "docs": [
+              "Share of the borrowed asset's borrow depth that hLP deposits may add as",
+              "funding per 24 hours. It starts at the market's daily borrow limit."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "base",
+            "docs": [
+              "Base funding added by the quote vault's deposits."
+            ],
+            "type": {
+              "defined": {
+                "name": "dailyBorrowBucket"
+              }
+            }
+          },
+          {
+            "name": "quote",
+            "docs": [
+              "Quote funding added by the base vault's deposits."
+            ],
+            "type": {
+              "defined": {
+                "name": "dailyBorrowBucket"
+              }
+            }
+          },
+          {
+            "name": "reserved",
+            "docs": [
+              "Room for later fields without another resize."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                8
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "hlpOrder",
       "type": {
         "kind": "struct",
@@ -5278,12 +5333,24 @@ export type LeverageDelegate = {
           {
             "name": "outflow",
             "docs": [
-              "Outflow circuit breaker (see `state/outflow.rs`). Last, so every",
-              "earlier field keeps its offset."
+              "Outflow circuit breaker (see `state/outflow.rs`)."
             ],
             "type": {
               "defined": {
                 "name": "outflowState"
+              }
+            }
+          },
+          {
+            "name": "hlpFundingLimit",
+            "docs": [
+              "Daily limit on the funding hLP deposits add. Last, so every earlier",
+              "field keeps its offset; `extend_market` appends it to a market created",
+              "before it."
+            ],
+            "type": {
+              "defined": {
+                "name": "hlpFundingLimit"
               }
             }
           }

@@ -220,15 +220,10 @@ impl<'info> WithdrawSingleSided<'info> {
         // vaults owe, as a swap does, so the vault's claim repays its debt with
         // no sale on the curve. A thin ordinary inventory may not take that
         // sale. Without them the exit pays by the sale, as before.
-        let layout = match ctx.remaining_accounts.first() {
-            Some(first) if first.key() == ctx.accounts.market.srlp_mint => {
-                Some(crate::instructions::accounts::HlpSwapAccountLayout::require_prefix(
-                    &ctx.accounts.market,
-                    ctx.remaining_accounts,
-                )?)
-            }
-            _ => None,
-        };
+        let layout = crate::instructions::accounts::HlpSwapAccountLayout::exit_prefix(
+            &ctx.accounts.market,
+            ctx.remaining_accounts,
+        )?;
         if let Some(layout) = layout {
             let settled = if terminal_burn || ctx.accounts.market.curve_wiped() {
                 None

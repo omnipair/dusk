@@ -735,9 +735,27 @@ stay open as recorded above; no live market is oracle-guided.
 
 | Change | Why | Proof |
 | --- | --- | --- |
-| hLP deposits have their own daily funding limit: the debt principal a deposit adds to its vault, against `max_daily_bps` of the borrowed asset's borrow depth a day, starting at the market's borrow limit. Exits free what they repay. A `DailyHlpFundingLimit` operator update changes it. | Owner: rate limit hLP deposits, apart from public borrowing. | `hlp_deposits_add_at_most_a_day_of_funding_on_their_own_limit`, `hlp_funding_rate_change_checkpoints_its_own_buckets_under_the_old_rate`; each part switched off breaks its test. |
+| hLP deposits have their own daily funding limit: the funding a deposit carries, against `max_daily_bps` of the borrowed asset's borrow depth a day, starting at the market's borrow limit. Exits free what they take out (see the seventh audits for how both are measured). A `DailyHlpFundingLimit` operator update changes it. | Owner: rate limit hLP deposits, apart from public borrowing. | `hlp_deposits_add_at_most_a_day_of_funding_on_their_own_limit`, `hlp_funding_rate_change_checkpoints_its_own_buckets_under_the_old_rate`; each part switched off breaks its test. |
 | `extend_market` appends the limit to a market created before it. | The `Market` account had no spare bytes. | `an_older_market_account_is_extended_once`. |
 | An exit given both vaults' srLP accounts settles the vaults' funding first, as a swap does. | Owner: in a pool the vaults dominate, an exit's sale for unpaid funding could be refused. | `an_exit_settles_the_vaults_funding_without_a_sale`: refused without, every exit through with it, price unchanged. |
+
+### Seventh audits of the upgrade branch (2026-12-24)
+
+Two blind `nemesis-auditor` runs on 37540643: trades, vaults and the new limit
+(FAIL, one Medium), and everything else with weight on the upgrade (PASS).
+
+| ID | Severity | Finding | Resolution |
+| --- | --- | --- | --- |
+| M-1 | Medium | The limit counted the debt a deposit added at the price it ran at. A swap before and after took a deposit past the day (1.4–2x on a constant-product curve, up to 3.8x on a 20x curve), and the mirror image used up most of the day with no position kept. | Fixed. A deposit counts the funding it carries at the symmetric EMA price, the curve's reserve ratio there (`hlp_funding_at_ema`), and an exit frees the same measure of its payout. It reads the curve's shape and the EMA, which integrates the price before the elapsed interval, so a push in the same slot moves nothing. Where the EMA equals the price it matches the vault's funding to the atom on constant-product, 4x and 20x curves, centred and off centre (a count at the EMA price alone was off by up to 2.4x off centre on a 20x curve). `a_push_around_a_deposit_neither_widens_nor_uses_up_the_day`: valued at the spot price instead, a push lets 1.2x, 1.4x and 2.0x the limit through and leaves 44% and 96% of the deposit's count in use after it exits. |
+| L-1 | Low | Protection orders' hLP exits go through the delegate without the srLP prefix, so they still pay funding by a sale and can wait in a dominated pool. | Accepted with a measured reason: the accrued concentrated hLP protection repayment already runs near 1.35M units, and settlement adds about 130k, past Solana's 1.4M limit. Any swap in an earlier transaction settles the funding. Documented in the README. Same as the deployed program. |
+| L-2 | Low (docs) | The README's exit-refusal thresholds were the owner test's grid points, not the thresholds. | Fixed: measured in 1% steps (7%: full exit from 9–10%, a tenth from 59–63%; 3%: 4% and 36–38%), matching the auditor's probe. |
+| I-1 / N-02 | Low | `preview_hlp_deposit_capacity` ignored the limit. | Fixed: the ceiling is capped at what the day has left, at the same measure; status `DailyLimitUsed` when none is. `preview_caps_hlp_deposits_at_what_the_day_has_left`. |
+| I-2 | Info | The parameter-update rollback omitted `hlp_funding_limit`. | Fixed (moot on chain: the transaction reverts). |
+| I-3 | Info | An exit's settlement leaves two flags a swap clears. | Accepted: both only make later quotes more conservative. |
+| N-01 | Low | hLP stop orders triggered on the unpaid-funding sale while the exit with the prefix settles first: up to 5,384 bps apart in a dominated pool, so a stop could fire above its threshold and charge the 5% incentive. | Fixed: `preview_hlp_order_trigger` settles the funding first exactly when the exit will, with the same prefix rule (`HlpSwapAccountLayout::exit_prefix`); the delegate already forwards the executor's accounts to both. The LiteSVM exit test checks the settled exit pays the settled trigger NAV, and that the sale NAV is lower. |
+| N-03 | Info | Until `extend_market` lands, everything on the market fails, LP token transfers and hLP order cancels included. | Runbook: Dusk, then `extend_market` in the next slot, then the delegate. Nothing can be lost or front-run. |
+| N-04 | Info | SDK gaps: no `executeHlpOrder` builder; an unextended market throws `RangeError`; stale delegate IDL; no `OutflowCap` update. | Delegate IDL regenerated; `outflowCapParameterUpdate` added with a round trip. Keepers build hLP order executions themselves: to settle first they pass the prefix and a higher compute limit (411k units measured for the settling exit alone; the trigger now settles too). The `RangeError` lasts only until the extension. |
+| N-05, N-06 | Info | Netted vault funding emits no `BorrowInterestPaid`; two sub-share roundings. | Accepted: same as the deployed program, no funds affected. |
 
 ### Compute pass (2026-12-24)
 

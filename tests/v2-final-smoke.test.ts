@@ -3063,6 +3063,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const senior = (await getAccount(connection as any, fixture.ownerSrlpAccount, undefined, TOKEN_2022_PROGRAM_ID)).amount;
     await connection.sendTransaction((await tranches.convert({ market: fixture.market, owner: payer.publicKey,
       action: { kind: "enter", seniorAmount: senior / 4n, minimumJunior: 1n } })).transaction, [payer]);
+    // This fixture opens a vault at exactly the day's hLP funding limit; lift it.
+    rewriteMarket(fixture.market, (market) => { market.hlp_funding_limit.max_daily_bps = 65_535; });
     await openBaseHedge(fixture, 20_000_000_000);
     await openQuoteHedge(fixture, 40_000_000_000);
     const market = fixture.market;
@@ -10677,6 +10679,16 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const owed = (market: any, vault: any, index: any) =>
       BigInt(vault.debt_shares.toString()) * BigInt(index.toString()) / 1_000_000_000n - BigInt(vault.debt_principal.toString());
     const hlp = (await getAccount(connection as any, hedge.ownerBaseHlpAccount, undefined, TOKEN_2022_PROGRAM_ID)).amount;
+    // An hLP order's trigger reads the exit the order then makes with the same
+    // accounts: with both vaults' accounts, the one that settles first.
+    const trigger = async (accounts: ReturnType<typeof hlpSwapAccounts>) => BigInt((decodePreviewHlpOrderTriggerReturnData(await simulateReturnData(
+      await program.methods.previewHlpOrderTrigger({ targetAsset: 0, hlpAmount: new BN((hlp / 2n).toString()) })
+        .accounts({ market: f.market }).remainingAccounts(accounts).transaction())) as any).principalNavPerTokenNad.toString());
+    const settledNav = await trigger(hlpSwapAccounts(f));
+    const saleNav = await trigger([]);
+    trackV2Instruction("previewHlpOrderTrigger", this.test?.title);
+    expect(saleNav < settledNav, `${saleNav} < ${settledNav}`).to.equal(true);
+    const baseBefore = (await getAccount(connection as any, f.ownerBaseAccount)).amount;
     const exit = await program.methods
       .withdrawSingleSided({ hlpAmount: new BN((hlp / 2n).toString()), minTargetAmountOut: new BN(1) })
       .accounts({
@@ -10696,6 +10708,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(rebalance).to.not.equal(undefined);
     const paid = cpiEvents(measured.transaction).filter((event) => event.name === "borrowInterestPaid");
     expect(paid.length).to.equal(2);
+    const received = (await getAccount(connection as any, f.ownerBaseAccount)).amount - baseBefore;
+    const quoted = settledNav * (hlp / 2n) / 1_000_000_000n;
+    expect(received >= quoted && received - quoted <= (hlp / 2n) / 1_000_000_000n + 1n, `${received} vs ${quoted}`).to.equal(true);
     const after = accountCoder.decode("Market", Buffer.from(svm.getAccount(f.market)!.data)) as any;
     expect(owed(after, after.base_hlp_vault, after.debt.quote_borrow_index_nad) <= 1n).to.equal(true);
     expect(owed(after, after.quote_hlp_vault, after.debt.base_borrow_index_nad) <= 1n).to.equal(true);
@@ -13052,6 +13067,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
             quote: await createMint(connection as any, payer, payer.publicKey, null, 6, undefined, undefined, assetProgram),
           })
         : await addBalancedLiquidity(231);
+      // This fixture opens a vault at exactly the day's hLP funding limit; lift it.
+      rewriteMarket(f.market, (market) => { market.hlp_funding_limit.max_daily_bps = 65_535; });
       const hedge = await openBaseHedge(f, 20_000);
       await initializeLpTransferHook(f, f.baseHlpMint);
       const orderId = new BN(900 + kind);
@@ -14495,6 +14512,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         let ownerLpAccount = f.ownerSrlpAccount;
         let hlpSrlpAccount: PublicKey | null = null;
         if (kind === "hlp") {
+          // This fixture opens a vault at exactly the day's hLP funding limit; lift it.
+          rewriteMarket(f.market, (market) => { market.hlp_funding_limit.max_daily_bps = 65_535; });
           if (action === 1) {
             const hedge = await openBaseHedge(f, 20_000);
             lpMint = f.baseHlpMint;

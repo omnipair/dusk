@@ -95,8 +95,6 @@ pub struct SingleSidedLiquidityReceipt {
     /// Protocol share of `interest_paid`, awaiting booking.
     pub protocol_paid: u64,
     pub rebalances: [HlpRebalanceReceipt; 2],
-    /// Debt principal a deposit's own vault added.
-    pub funding_added: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1829,14 +1827,6 @@ impl Market {
                 );
             }
         }
-        // The funding the deposit's own vault adds, which the instruction
-        // counts against the day's hLP funding limit. Its re-hedge of the other
-        // vault is a swap's, which no limit meters.
-        let funding_added = match target_asset {
-            MarketAsset::Base => market.base_hlp_vault.debt_principal,
-            MarketAsset::Quote => market.quote_hlp_vault.debt_principal,
-        }
-        .saturating_sub(principal_before[target_asset.opposite().code() as usize]);
         // The first mint establishes token units. Later mints use actual
         // economic NAV at the frozen pre-entry mark.
         if supply_before == 0 || restart {
@@ -1996,7 +1986,6 @@ impl Market {
             hlp_amount,
             hlp_supply,
             rebalances,
-            funding_added,
             ..SingleSidedLiquidityReceipt::default()
         })
     }
@@ -2038,10 +2027,38 @@ impl Market {
         u64::try_from(value).map_err(|_| ErrorCode::MarketMathOverflow.into())
     }
 
-    /// Counts the funding an hLP deposit added against the day's limit for the
-    /// asset its vault borrows, measured, like the borrow limit, on that asset's
-    /// borrow depth. A deposit past it is refused.
-    pub(crate) fn record_hlp_deposit_funding(&mut self, target: MarketAsset, added: u64, slot: u64) -> Result<()> {
+    /// The funding a vault holds to hedge `amount` of its target asset at the
+    /// symmetric EMA price: the amount times the borrowed-to-target reserve
+    /// ratio of the current curve there. It reads only the curve's shape and
+    /// the EMA, so a swap in the same transaction moves neither; swaps then
+    /// re-hedge every vault to the funding at the curve's price.
+    pub(crate) fn hlp_funding_at_ema(&self, target: MarketAsset, amount: u64) -> Result<u64> {
+        let cache = self.amm.concentrated_curve_cache;
+        let point = cache
+            .geometry()?
+            .point_at_price_e18_prevalidated(self.risk.base_price_ema_e18, cache.tail_liquidity)?;
+        let (target_reserve, borrowed_reserve) = match target {
+            MarketAsset::Base => (point.base_reserve, point.quote_reserve),
+            MarketAsset::Quote => (point.quote_reserve, point.base_reserve),
+        };
+        require!(target_reserve > 0, ErrorCode::InsufficientLiquidity);
+        let amount_nad = self.normalize_amount(u128::from(amount), self.side(target).asset_decimals)?;
+        let funding_nad = mul_div_u128(amount_nad, borrowed_reserve, target_reserve)?;
+        self.denormalize_amount_floor(funding_nad, self.side(target.opposite()).asset_decimals)
+    }
+
+    /// Counts an hLP deposit against the day's funding limit for the asset its
+    /// vault borrows, measured, like the borrow limit, on that asset's borrow
+    /// depth. A deposit past it is refused. It counts the funding the deposit
+    /// carries at the EMA price, and an exit frees the same measure of its
+    /// payout, so a push around either moves nothing.
+    pub(crate) fn record_hlp_deposit_funding(
+        &mut self,
+        target: MarketAsset,
+        deposit_credit: u64,
+        slot: u64,
+    ) -> Result<()> {
+        let added = self.hlp_funding_at_ema(target, deposit_credit)?;
         if added == 0 {
             return Ok(());
         }
@@ -2152,11 +2169,13 @@ impl Market {
                     market.base_hlp_vault.debt_principal,
                     redeemed == supply,
                 );
-                // Funding an exit repays frees the day's hLP deposit capacity.
+                // An exit frees what its payout would count as a deposit. A
+                // missing EMA leaves the capacity to decay: it never stops an exit.
+                let freed = market.hlp_funding_at_ema(MarketAsset::Base, base_out).unwrap_or(0);
                 market
                     .hlp_funding_limit
                     .bucket_mut(MarketAsset::Quote)
-                    .record_repayment(principal_before.saturating_sub(market.base_hlp_vault.debt_principal));
+                    .record_repayment(freed);
                 let interest_paid = debt_clearance.interest_paid;
                 market.base_side.debit_reserve(base_out, true)?;
                 debit_hlp_live_reserve(market, MarketAsset::Base, MarketAsset::Base, base_hlp_live_debit)?;
@@ -2248,11 +2267,13 @@ impl Market {
                     market.quote_hlp_vault.debt_principal,
                     redeemed == supply,
                 );
-                // Funding an exit repays frees the day's hLP deposit capacity.
+                // An exit frees what its payout would count as a deposit. A
+                // missing EMA leaves the capacity to decay: it never stops an exit.
+                let freed = market.hlp_funding_at_ema(MarketAsset::Quote, quote_out).unwrap_or(0);
                 market
                     .hlp_funding_limit
                     .bucket_mut(MarketAsset::Base)
-                    .record_repayment(principal_before.saturating_sub(market.quote_hlp_vault.debt_principal));
+                    .record_repayment(freed);
                 let interest_paid = debt_clearance.interest_paid;
                 market.quote_side.debit_reserve(quote_out, true)?;
                 debit_hlp_live_reserve(market, MarketAsset::Quote, MarketAsset::Quote, quote_hlp_live_debit)?;

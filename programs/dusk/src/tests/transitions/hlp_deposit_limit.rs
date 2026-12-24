@@ -20,16 +20,17 @@ fn market(limit_bps: u16) -> Market {
     m
 }
 
-/// A deposit as the instruction makes it, at `slot`. Returns the funding added.
+/// A deposit as the instruction makes it, at `slot`. Returns what it counted.
 fn deposit(m: &mut Market, target: MarketAsset, amount: u64, slot: u64) -> Result<u64> {
     let mut n = m.clone();
     n.update_at_slot(slot)?;
-    let receipt = n.deposit_single_sided(target, amount, 1)?;
-    n.record_hlp_deposit_funding(target, receipt.funding_added, slot)?;
+    n.deposit_single_sided(target, amount, 1)?;
+    let counted = n.hlp_funding_at_ema(target, amount)?;
+    n.record_hlp_deposit_funding(target, amount, slot)?;
     n.finalize_amm_transition_and_observe_risk(slot)?;
     n.assert_market_invariants()?;
     *m = n;
-    Ok(receipt.funding_added)
+    Ok(counted)
 }
 
 fn largest_deposit(m: &Market, target: MarketAsset, slot: u64) -> u64 {
@@ -83,7 +84,7 @@ fn hlp_deposits_add_at_most_a_day_of_funding_on_their_own_limit() {
         assert!(half.abs_diff(limit / 2) <= limit / 50, "{half} of {}", limit / 2);
         let day = largest_deposit(&m, target, 2 + SLOTS_PER_DAY);
         assert!(day.abs_diff(limit) <= limit / 50, "{day} of {limit}");
-        // An exit frees the funding it repays.
+        // An exit frees what its payout counts.
         let receipts = match target {
             Base => m.base_hlp_vault.hlp_supply,
             Quote => m.quote_hlp_vault.hlp_supply,
@@ -93,6 +94,50 @@ fn hlp_deposits_add_at_most_a_day_of_funding_on_their_own_limit() {
         exited.finalize_amm_transition_and_observe_risk(2).unwrap();
         let freed = largest_deposit(&exited, target, 2);
         assert!(freed.abs_diff(limit / 2) <= limit / 50, "{freed} of {}", limit / 2);
+    }
+}
+
+/// A swap that pushes the price before a deposit and one that brings it back
+/// after: the deposit counts what the vault ends up borrowing at the real
+/// price, and an exit that follows frees it again, so the push neither widens
+/// the day nor uses it up for others.
+#[test]
+fn a_push_around_a_deposit_neither_widens_nor_uses_up_the_day() {
+    let curve = |m: &Market, asset: MarketAsset| m.curve_reserve(asset).unwrap();
+    let debt = |m: &Market, target: MarketAsset| match target {
+        Base => m.base_hlp_vault.debt_principal,
+        Quote => m.quote_hlp_vault.debt_principal,
+    };
+    for target in [Base, Quote] {
+        let borrowed = target.opposite();
+        for push in [200_000 * T, 400_000 * T, 1_000_000 * T] {
+            // The deposit's price pushed down, then back.
+            let mut m = market(1_000);
+            let limit = m.daily_limit_for_side(borrowed, 1_000).unwrap();
+            let out_before = curve(&m, borrowed);
+            swap(&mut m, target, push, 2);
+            let taken = out_before - curve(&m, borrowed);
+            let largest = largest_deposit(&m, target, 2);
+            let counted = deposit(&mut m, target, largest, 2).unwrap();
+            swap(&mut m, borrowed, taken, 2);
+            let funding = debt(&m, target);
+            assert!(counted <= limit, "{counted} of {limit}");
+            assert!(funding <= limit + limit / 50, "push {push}: {funding} for a limit of {limit}");
+            // The price pushed up, then back, and the deposit leaves.
+            let mut m = market(1_000);
+            let in_before = curve(&m, target);
+            swap(&mut m, borrowed, push, 2);
+            let taken = in_before - curve(&m, target);
+            let counted = deposit(&mut m, target, limit / 2, 2).unwrap();
+            swap(&mut m, target, taken, 2);
+            let receipts = match target {
+                Base => m.base_hlp_vault.hlp_supply,
+                Quote => m.quote_hlp_vault.hlp_supply,
+            };
+            m.withdraw_single_sided(target, receipts).unwrap();
+            let left = m.hlp_funding_limit.bucket_mut(borrowed).borrowed_bucket;
+            assert!(left <= counted / 50, "push {push}: {left} of {counted} left used");
+        }
     }
 }
 

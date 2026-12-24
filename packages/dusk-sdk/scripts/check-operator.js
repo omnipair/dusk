@@ -8,7 +8,8 @@ import { PublicKey, AddressLookupTableAccount } from "@solana/web3.js";
 import {
   anchorParameterUpdate, assertProposalTitle, assertProposalUri, canonicalParameterUpdates,
   centerControllerParameterUpdate, concentrationParameterUpdate, createProposalMetadata,
-  dailyBorrowLimitParameterUpdate, emaHalfLivesParameterUpdate, feeParameterUpdate,
+  dailyBorrowLimitParameterUpdate, dailyHlpFundingLimitParameterUpdate, emaHalfLivesParameterUpdate, feeParameterUpdate,
+  outflowCapParameterUpdate, parameterUpdateFromAnchor,
   irmParameterUpdate, NAD, standardLaunchFeeParameterUpdate, trancheParameterUpdate,
   resolveProposalDescriptionUri, tryFetchProposalDescription,
 } from "../dist/parameters.js";
@@ -224,6 +225,24 @@ assert.throws(
   () => canonicalParameterUpdates([dailyBorrowLimitParameterUpdate(1_000), dailyBorrowLimitParameterUpdate(2_000)]),
   /more than once/
 );
+// The daily-limit family's three updates round-trip through Anchor's
+// encoding, and a proposal carries one of them.
+for (const daily of [
+  dailyBorrowLimitParameterUpdate(1_000),
+  dailyHlpFundingLimitParameterUpdate(2_000),
+  outflowCapParameterUpdate({ baseAmount: 5_000_000n, quoteAmount: 0 }),
+]) {
+  const back = parameterUpdateFromAnchor(anchorParameterUpdate(daily));
+  assert.equal(JSON.stringify(back), JSON.stringify(daily));
+}
+assert.throws(
+  () => canonicalParameterUpdates([
+    dailyHlpFundingLimitParameterUpdate(1_000),
+    outflowCapParameterUpdate({ baseAmount: 1, quoteAmount: 1 }),
+  ]),
+  /more than once/
+);
+assert.throws(() => outflowCapParameterUpdate({ baseAmount: -1, quoteAmount: 0 }), /baseAmount/);
 
 
 // Exact on-chain mutable surface: authority is independent of token balances.

@@ -701,9 +701,10 @@ nextManagerNonce` when the market manager signs.
 
 Use `feeParameterUpdate`, `concentrationParameterUpdate`, `irmParameterUpdate`,
 `emaHalfLivesParameterUpdate`, `dailyBorrowLimitParameterUpdate`,
-`dailyHlpFundingLimitParameterUpdate`, `centerControllerParameterUpdate` and
-`trancheParameterUpdate` for the seven mutable families; the two daily limits
-share one family, so a proposal carries one of them. Updates are canonicalized and execute atomically. The oracle
+`dailyHlpFundingLimitParameterUpdate`, `outflowCapParameterUpdate`,
+`centerControllerParameterUpdate` and
+`trancheParameterUpdate` for the seven mutable families; the three daily limits (borrowing, hLP funding
+and the outflow cap) share one family, so a proposal carries one of them. Updates are canonicalized and execute atomically. The oracle
 policy and initial APR cannot appear in an operator update. APR has a fixed 1%
 floor, no selectable ceiling, and a 12-hour–30-day half-life. The centering update
 contains only the adaptive minimum step; concentration always retains the
@@ -1196,9 +1197,12 @@ NAV carries no unpaid coupon.
 `dusk.write.depositSingleSided` and `dusk.write.withdrawSingleSided` supply the
 canonical backing-vault settlement prefix, a deposit including on its first
 deposit. An exit with it settles the funding the vaults owe before it pays out, as
-a swap does, so it never sells on the curve for that funding. Deposits count the
-funding they add against the market's daily hLP funding limit and fail with
-`HlpDailyLimitExceeded` past it. Pass
+a swap does, so it never sells on the curve for that funding. An hLP order's
+trigger preview given the same prefix prices that same settled exit. Deposits
+count the funding they carry at the symmetric EMA price against the market's
+daily hLP funding limit and fail with `HlpDailyLimitExceeded` past it; exits
+free the same measure of what they take out. `previewHlpDepositCapacity` caps its
+ceiling at what the day has left and reports `dailyLimitUsed` when none is. Pass
 `marketSnapshot` with the same coherent market snapshot used for the other
 accounts to avoid another market read. Its returned transaction includes a
 256 KiB heap and a 1.4M compute-unit limit for settlement. When composing a

@@ -105,6 +105,16 @@ impl<'info> TryFrom<(&Market, &[AccountInfo<'info>])> for HlpSwapAccountLayout {
 }
 
 impl HlpSwapAccountLayout {
+    /// The prefix an hLP exit may take ahead of its hook accounts: present
+    /// when the first remaining account is the srLP mint, and then required
+    /// whole. With it the exit settles the vaults' funding first.
+    pub(crate) fn exit_prefix(market: &Market, accounts: &[AccountInfo<'_>]) -> Result<Option<Self>> {
+        match accounts.first() {
+            Some(first) if first.key() == market.srlp_mint => Self::require_prefix(market, accounts).map(Some),
+            _ => Ok(None),
+        }
+    }
+
     pub(crate) fn require_prefix(market: &Market, accounts: &[AccountInfo<'_>]) -> Result<Self> {
         require_gte!(
             accounts.len(),
