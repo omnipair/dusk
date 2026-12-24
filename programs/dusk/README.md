@@ -296,10 +296,10 @@ then makes with the same accounts: given the prefix, both settle the funding
 first; without it, both price the sale. The leverage delegate executes an hLP
 order only with the prefix (decided with the user, 2026-12-24), so an executor
 cannot fire a stop on the lower sale price. Protection orders' hLP exits go through
-the leverage delegate without the prefix, so they pay by the sale: settling there
-would add about 130k compute units to a repayment already near Solana's 1.4M
-limit. In a dominated pool such an exit can wait; any swap in an earlier
-transaction settles the funding and lets it through.
+the leverage delegate, which forwards the executor's accounts unchanged; the SDK
+passes the prefix for every hLP protection order, so those exits settle the
+funding first too (a settling accrued repayment measured about 0.68–0.73M compute
+units).
 
 Each market has two aggregate hLP vault records embedded in the `Market` account:
 
@@ -336,13 +336,16 @@ deposit. A deposit counts the funding it carries at the symmetric EMA price
 (`Market::hlp_funding_at_ema`): the off-curve part of the basis, which is stored
 and which no swap moves (a depth-refill step returns a bounded slice of it, at
 most half a base fee per trade), is carried from the curve's point at the spot price to its
-point at the EMA (on an oracle-guided market, from the bounded curve's priced
-point to its own point at the EMA), and the hedge is sized on that basis. An exit frees the same
+point at the EMA, and the hedge is sized on that basis. On an oracle-guided
+market an oracle report moves the price without moving reserves, which the
+curve's geometry would magnify, so there a deposit counts its value at the
+symmetric EMA price instead (decided with the user, 2026-12-24); that can differ
+from the funding the vault takes by the curve's reserve ratio over its price. An exit frees the same
 measure of what it takes out. Both run on the final curve of the instruction. A
 swap in the same transaction moves neither the EMA nor the carried part, so a swap
 before and after a deposit neither widens the day nor uses it up for others; the
-re-hedges swaps make at the curve price meter nothing. With the EMA at the spot
-price the count is the deposit's own funding, on constant-product and
+re-hedges swaps make at the curve price meter nothing. On a native market, with
+the EMA at the spot price the count is the deposit's own funding, on constant-product and
 concentrated curves, centred or not, beside an unpriced remainder or a frozen
 vault. The limit starts
 at the market's daily borrow limit. On the live market (slot 485,260,259) that is 30%:

@@ -784,6 +784,18 @@ Two blind `nemesis-auditor` runs on 5a00a070: trades FAIL (one Medium, oracle-gu
 | R-I2 | Info | Test binaries carry the revision they were built from; the delegate is 3,184 bytes over its account in that build. | Release builds come from a clean checkout of the final commit; sizes are re-measured on it. |
 | R-I3 | Info | A depth-refill step moves the off-curve part, contrary to the readme. | The readme states the bounded exception. |
 
+### Tenth audits of the upgrade branch (2026-12-24)
+
+Two blind `nemesis-auditor` runs on cde6046a: trades FAIL (one Medium, oracle-guided markets only), everything else PASS.
+
+| ID | Severity | Finding | Resolution |
+| --- | --- | --- | --- |
+| S-F1 | Medium | On an oracle-guided market an oracle report the EMA had not caught up with moved the count by up to the oracle adjustment cap (2x in tests), with no price push: the curve point at the EMA lies 1/(1-lambda) times as far as the price gap. No guided market is live. | The fifth finding on the exact measure. Owner decision: native markets keep the exact count (two rounds held, the live market is native); oracle-guided markets count the deposit's value at the symmetric EMA price, which a report or a swap in the same slot does not move. `an_oracle_report_moves_no_hlp_count_on_a_guided_market`: with the curve reading the count moves 50,000 -> 50,075 on a 0.3% report; `a_push_moves_no_hlp_count_on_a_guided_market` still holds. |
+| S-F2 / T-I1 | Low | The deposit preview did not refit the curve after paying funding, so with months of unpaid funding its ceiling could sit up to about 116 count atoms over the day. | Fixed: the preview refits as the deposit's final curve is. `preview_ceiling_deposits_with_unpaid_funding_and_an_ema_lag` (0–24 months, EMA 0.5–2% off): a ceiling refused without the refit. |
+| S-F3 | Info | The preview freezes a vault negative at the EMA; the deposit does not, and fails beside it until a swap freezes it. Same in the deployed program. | Accepted; the preview test skips that state. |
+| T-L1 | Low | The protection-order reason recorded under L-1 was out of date: an accrued repayment costs 0.60–0.80M units, not 1.35M, so its exit can settle first. | Fixed: the delegate forwards the executor's accounts unchanged and the SDK passes the hLP prefix for every hLP protection order. The accrued hLP protection tests check that the vaults' funding is settled before the exit closes; with the old stripping all three fail. 0.68–0.73M units measured. |
+| T-L2 | Low | The SDK readme's compute figure for a settling hLP order execution was low (0.54–1.16M measured). | The readme gives the measured range and says to budget 1.4M. |
+
 ### Compute pass (2026-12-24)
 
 Same results, less work: a trade keeps the two curves it alternates between,

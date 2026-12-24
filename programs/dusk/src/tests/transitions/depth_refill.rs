@@ -2145,3 +2145,30 @@ fn an_exit_that_settles_first_keeps_the_risk_price_beside_a_frozen_vault() {
         }
     }
 }
+
+/// On an oracle-guided market an oracle report moves the price without moving
+/// reserves; the daily hLP funding limit counts a deposit at its value at the
+/// symmetric EMA price there, which a report in the same slot does not move.
+#[test]
+fn an_oracle_report_moves_no_hlp_count_on_a_guided_market() {
+    for lambda_bps in [5_000_u16, 9_990] {
+        for target in [MarketAsset::Base, MarketAsset::Quote] {
+            for permille in [997_u128, 1_003] {
+                let m = guided_vault_pool(lambda_bps);
+                let honest = m.hlp_funding_at_ema(target, 50_000).unwrap();
+                let mut reported = m.clone();
+                let price = spot_e18(&reported) * permille / 1_000;
+                reported.oracle.runtime = RuntimePricing::bind(
+                    reported.oracle.policy,
+                    OracleObservation { price_e18: price, ..OracleObservation::default() },
+                );
+                reported.refresh_risk().unwrap();
+                let counted = reported.hlp_funding_at_ema(target, 50_000).unwrap();
+                assert!(
+                    counted.abs_diff(honest) <= 1,
+                    "lambda {lambda_bps}, {target:?} vault, report x{permille}/1000: {honest} -> {counted}"
+                );
+            }
+        }
+    }
+}

@@ -2721,3 +2721,55 @@ fn the_cached_capacity_preview_reports_no_capacity_past_the_shadow_reserve() {
         .position_capacity_quote(&indebted, MarketAsset::Base, Some(0), false, slot, LeverageCollateralFee::default())
         .unwrap();
 }
+
+/// The deposit preview settles the vaults' funding and refits, as the
+/// instruction's final curve is, so with funding unpaid for months and the
+/// EMA away from the spot price a deposit of its ceiling still fits the day.
+#[test]
+fn preview_ceiling_deposits_with_unpaid_funding_and_an_ema_lag() {
+    let mut checked = 0;
+    for months in [0_u64, 1, 6, 24] {
+        for lag_bps in [-200_i128, -50, 50, 200] {
+            for target in [MarketAsset::Base, MarketAsset::Quote] {
+                let supply = if target == MarketAsset::Base { 10_000_000 } else { 0 };
+                let (mut m, mut clock) = snapshot();
+                clock.slot += months * 6_480_000;
+                clock.unix_timestamp += (months * 2_592_000) as i64;
+                m.hlp_funding_limit.max_daily_bps = 100;
+                m.accrue_interest_to_slot(clock.slot).unwrap();
+                m.prepare_amm_for_swap(clock.slot).unwrap();
+                m.observe_current_risk(clock.slot).unwrap();
+                let spot = m.current_concentrated_spot_prices_e18().unwrap().unwrap();
+                let ema = (spot.base_e18 as i128 * (10_000 + lag_bps) / 10_000) as u128;
+                m.risk.base_price_ema_e18 = ema;
+                m.risk.quote_price_ema_e18 = PRICE_SCALE * PRICE_SCALE / ema;
+                let mut preview = m.clone();
+                let Ok((HlpDepositStatus::Ready, limit, _)) =
+                    preview_hlp_funding_limit(&mut preview, target, supply, false, &clock)
+                else {
+                    continue;
+                };
+                // A vault the preview freezes in memory stops the real deposit
+                // whatever the limit (until a swap freezes it); not this test.
+                if preview.amm.frozen_hlp_mask != m.amm.frozen_hlp_mask {
+                    continue;
+                }
+                // The instruction: its validation, the day sized before the
+                // deposit, the deposit, its final curve, the count.
+                let mut n = m.clone();
+                reconcile_live_hlp_supply(&mut n, target, supply, false).unwrap();
+                n.prepare_amm_for_swap(clock.slot).unwrap();
+                n.advance_one_amm_controller_target(clock.slot).unwrap();
+                n.checkpoint_hlp_vaults().unwrap();
+                n.observe_current_risk(clock.slot).unwrap();
+                let daily = n.hlp_daily_funding_limit(target).unwrap();
+                n.deposit_single_sided(target, limit, 1).unwrap();
+                n.finalize_amm_transition_and_observe_risk(clock.slot).unwrap();
+                n.record_hlp_deposit_funding(target, limit, clock.slot, daily)
+                    .unwrap_or_else(|e| panic!("{months} months, lag {lag_bps}, {target:?}: ceiling {limit} refused: {e:?}"));
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked >= 16, "only {checked} previews were ready");
+}

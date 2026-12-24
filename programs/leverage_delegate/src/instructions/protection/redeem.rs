@@ -55,27 +55,10 @@ impl<'info> ExecuteProtectionOrder<'info> {
                 self.market.asset_for_hlp_mint(self.lp_mint.key())? == payment_asset,
                 LeverageDelegateError::InvalidOrder
             );
-            // Repayment carries Dusk's hLP prefix, but the single-sided exit
-            // binds those accounts as fixed accounts. Do not duplicate them
-            // through a second CPI on SBF's bump heap. Without the prefix the
-            // exit pays unpaid funding by a sale instead of settling it first,
-            // which would add about 130k units to a repayment near Solana's
-            // 1.4M limit. Preserve any trailing asset-hook accounts unchanged.
-            let prefix = [
-                self.market.srlp_mint,
-                self.market.base_hlp_vault.srlp_vault,
-                self.market.quote_hlp_vault.srlp_vault,
-            ];
-            let remaining = if remaining.len() >= prefix.len()
-                && remaining
-                    .iter()
-                    .zip(prefix)
-                    .all(|(info, key)| *info.key == key)
-            {
-                &remaining[prefix.len()..]
-            } else {
-                remaining
-            };
+            // The executor's accounts go to the exit unchanged. Given both
+            // vaults' srLP accounts first (the SDK passes them), the exit
+            // settles the vaults' funding before it pays, as a swap does, so it
+            // never sells on the curve for that funding.
             let accounts = dusk::cpi::accounts::WithdrawSingleSided {
                 market: self.market.to_account_info(),
                 futarchy_authority: self.futarchy_authority.to_account_info(),

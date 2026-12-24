@@ -14667,14 +14667,16 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
           referralPartner: null, referralAccrual: null, keeper: keeper.publicKey,
           duskEventAuthority: eventAuthority(), duskProgram: DUSK_PROGRAM_ID, tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
         };
+        let lastTx: Transaction | undefined;
         const execute = async (lpAmount: number, paymentAmount: number, overrides = {}) => {
           svm.expireBlockhash();
           const ix = await new DuskProtectionOrders(createLeverageDelegateProgram({ provider: program.provider })).executeInstruction(
             { lpAmount, paymentAmount }, { ...executeAccounts, ...overrides });
           const tx = new Transaction().add(ix);
-          // This accrued concentrated repayment is near the repository's 1.35M
-          // default guard across SBF build hosts. Request 1.38M explicitly,
-          // leaving 20k below Solana's transaction cap.
+          lastTx = tx;
+          // This accrued concentrated repayment, which also settles the vaults'
+          // funding first, measured about 0.68–0.73M units. Request 1.38M
+          // explicitly, as for every accrued debt case, below Solana's cap.
           if (accrue && action === 0) {
             tx.instructions.unshift(ComputeBudgetProgram.setComputeUnitLimit({ units: 1_380_000 }));
           }
@@ -14735,6 +14737,13 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
           new anchor.BorshCoder(leverageDelegateIdl)).parseLogs(executionMeta.logs())]
           .filter((event) => event.name === "ProtectionExecuted");
         expect(protectionEvents).to.have.length(1);
+        if (kind === "hlp" && accrue) {
+          // An hLP protection exit settles the vaults' funding first: the SDK
+          // passes both vaults' srLP accounts and the delegate forwards them.
+          const names = cpiEvents(lastTx!).map((event) => event.name);
+          const settledAt = names.indexOf("hlpRebalanced"), closedAt = names.indexOf("hlpClosed");
+          expect(settledAt >= 0 && closedAt > settledAt, names.join(",")).to.equal(true);
+        }
         const executionHealth = BigInt((protectionEvents[0].data as any).health_after_bps.toString());
         const paidProtocolFee = (await getAccount(connection as any, feeRecipient)).amount;
         expect(paidProtocolFee > 0n).to.equal(true);

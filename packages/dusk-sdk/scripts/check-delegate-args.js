@@ -408,7 +408,8 @@ test("protection execution checks its inputs before reading the order", async ()
     positionOwner: owner,
     baseMint: debtMint,
     quoteMint: collateralMint,
-    lpMint: key(11),
+    // An srLP order: a collateral payment from it takes no hLP prefix.
+    lpMint: key(23),
     srlpMint: key(23),
     baseReserveVault: key(24),
     quoteReserveVault: key(25),

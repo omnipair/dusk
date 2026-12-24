@@ -2043,26 +2043,26 @@ impl Market {
     /// The ownership basis `hlp_funding_at_ema` sizes a hedge on, as
     /// `(target, borrowed)` reserves in market amount units.
     pub(crate) fn hlp_basis_at_ema(&self, target: MarketAsset) -> Result<(u128, u128)> {
+        if self.oracle.policy.lambda_bps > 0 {
+            // An oracle-guided market: an oracle report moves its price
+            // without moving reserves, which the curve's geometry would
+            // magnify. Count the deposit at its value at the symmetric EMA
+            // price instead (decided with the user, 2026-12-24).
+            let price = match target {
+                MarketAsset::Base => self.risk.base_price_ema_e18,
+                MarketAsset::Quote => self.risk.quote_price_ema_e18,
+            };
+            require!(price > 0, ErrorCode::InvalidSettlementPrice);
+            return Ok((crate::constants::PRICE_SCALE, price));
+        }
         let ema = self.risk.base_price_ema_e18;
-        let (at_spot, at_ema) = match self.bounded_curve()? {
-            // An oracle-guided market prices on its bounded curve: take its
-            // priced point and the curve's own point at the EMA through it.
-            Some(curve) => {
-                let priced = self.ordinary_curve_point_nad()?;
-                (priced, curve.invariant_point_at_price_e18(priced, ema)?)
-            }
-            None => {
-                let cache = self.amm.concentrated_curve_cache;
-                let geometry = cache.geometry()?;
-                let spot = self
-                    .current_concentrated_spot_price_e18()?
-                    .ok_or(ErrorCode::InsufficientLiquidity)?;
-                (
-                    geometry.point_at_price_e18_prevalidated(spot, cache.tail_liquidity)?,
-                    geometry.point_at_price_e18_prevalidated(ema, cache.tail_liquidity)?,
-                )
-            }
-        };
+        let cache = self.amm.concentrated_curve_cache;
+        let geometry = cache.geometry()?;
+        let spot = self
+            .current_concentrated_spot_price_e18()?
+            .ok_or(ErrorCode::InsufficientLiquidity)?;
+        let at_spot = geometry.point_at_price_e18_prevalidated(spot, cache.tail_liquidity)?;
+        let at_ema = geometry.point_at_price_e18_prevalidated(ema, cache.tail_liquidity)?;
         let (basis_base, basis_quote) = self.integrated_curve_state_nad()?.ownership_basis()?;
         let carry = |ema: u128, basis: u128, spot: u128| -> Result<u128> {
             let signed = |value: u128| i128::try_from(value).map_err(|_| ErrorCode::MarketMathOverflow);

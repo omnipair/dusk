@@ -1396,8 +1396,13 @@ fn preview_hlp_funding_limit(
     // Entry settles the existing hedge atomically. Preview the same endpoint
     // and cash before classifying readiness and calculating the remaining
     // budget.
-    prepare_concentrated_hlp_transition_at_current_state(market)?
+    let (base, quote) = prepare_concentrated_hlp_transition_at_current_state(market)?
         .consume(market, crate::transitions::ProtocolCash::Required)?;
+    if (base.interest_paid > 0 || quote.interest_paid > 0) && !market.curve_wiped() {
+        // Paid funding kept the priced point; refit, as the deposit's final
+        // curve is, so the day's count below reads the same depth.
+        market.checkpoint_amm_neutral_inventory_raw(clock.slot, None)?;
+    }
     market.checkpoint_hlp_vaults()?;
     let prices = current_hlp_curve_prices(market)?;
     let entry = current_hlp_entry_state_with_prices(market, target, prices)?;
