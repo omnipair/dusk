@@ -183,6 +183,7 @@ fn invariant_market(base_cash: u64, quote_cash: u64) -> Market {
         reduce_only: false,
         bump: 255,
         outflow: Default::default(),
+        hlp_funding_limit: Default::default(),
     };
     market.prepare_amm_for_swap(0).unwrap();
     market.refresh_risk().unwrap();
@@ -1812,6 +1813,45 @@ fn utilization_rejection_rolls_back_old_parameter_checkpointing() {
 
     assert_eq!(error, anchor_lang::prelude::error!(ErrorCode::UtilizationGuardExceeded));
     assert_eq!(market.try_to_vec().unwrap(), before_market);
+}
+
+#[test]
+fn hlp_funding_rate_change_checkpoints_its_own_buckets_under_the_old_rate() {
+    let mut market = invariant_market(1_000_000, 1_000_000);
+    market.hlp_funding_limit.max_daily_bps = 2_000;
+    market.hlp_funding_limit.base.borrowed_bucket = 200_000;
+    market.hlp_funding_limit.quote.borrowed_bucket = 150_000;
+    market.base_side.daily_borrow_bucket.borrowed_bucket = 7;
+    let half_day_slot = MS_PER_DAY / TARGET_MS_PER_SLOT / 2;
+    let update = |bps| {
+        [MarketParameterUpdate::DailyHlpFundingLimit {
+            max_daily_hlp_funding_bps: bps,
+        }]
+    };
+    assert!(market
+        .clone()
+        .execute_parameter_updates(&update(crate::state::MAX_DAILY_BORROW_BPS + 1), half_day_slot)
+        .is_err());
+    assert!(market.clone().execute_parameter_updates(&update(2_000), half_day_slot).is_err());
+    // One bundle carries one daily limit.
+    let borrow = MarketParameterUpdate::DailyBorrowLimit {
+        max_daily_borrow_bps: 3_000,
+    };
+    assert!(crate::state::validate_parameter_update_set(&[borrow, update(3_000)[0].clone()]).is_err());
+
+    let mut expected = market.hlp_funding_limit;
+    for asset in [MarketAsset::Base, MarketAsset::Quote] {
+        let limit = market.daily_limit_for_side(asset, 2_000).unwrap();
+        expected.bucket_mut(asset).decay_to_slot(limit, half_day_slot).unwrap();
+    }
+    market.execute_parameter_updates(&update(3_000), half_day_slot).unwrap();
+    assert_eq!(market.hlp_funding_limit.max_daily_bps, 3_000);
+    assert_eq!(market.hlp_funding_limit.base.borrowed_bucket, expected.base.borrowed_bucket);
+    assert_eq!(market.hlp_funding_limit.quote.borrowed_bucket, expected.quote.borrowed_bucket);
+    assert!(expected.base.borrowed_bucket < 200_000);
+    // The public borrow limit and its buckets stay as they were.
+    assert_eq!(market.config.max_daily_borrow_bps, 2_000);
+    assert_eq!(market.base_side.daily_borrow_bucket.borrowed_bucket, 7);
 }
 
 #[test]

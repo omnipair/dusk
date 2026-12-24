@@ -1159,9 +1159,12 @@ export class DuskWrite {
         baseYieldAccount,
         quoteYieldAccount,
       },
-      remainingAccounts: name === "depositSingleSided"
-        ? mergeAccountMetas(await this.hlpRemainingAccounts(market, options.marketSnapshot, true), options.remainingAccounts ?? [])
-        : options.remainingAccounts,
+      // Both vaults' srLP accounts lead: a deposit needs them, and an exit with
+      // them settles the funding the vaults owe instead of selling for it.
+      remainingAccounts: mergeAccountMetas(
+        await this.hlpRemainingAccounts(market, options.marketSnapshot, true),
+        options.remainingAccounts ?? [],
+      ),
       oraclePolicy: options.oraclePolicy,
     });
     return {

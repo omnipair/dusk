@@ -731,6 +731,14 @@ Two more blind `nemesis-auditor` runs, on `dadbf943`: one on trades, vaults and 
 ownership, one on everything else. Both passed with no findings. VJ-03 and VB-04
 stay open as recorded above; no live market is oracle-guided.
 
+### Owner changes after the sixth audits (2026-12-24)
+
+| Change | Why | Proof |
+| --- | --- | --- |
+| hLP deposits have their own daily funding limit: the debt principal a deposit adds to its vault, against `max_daily_bps` of the borrowed asset's borrow depth a day, starting at the market's borrow limit. Exits free what they repay. A `DailyHlpFundingLimit` operator update changes it. | Owner: rate limit hLP deposits, apart from public borrowing. | `hlp_deposits_add_at_most_a_day_of_funding_on_their_own_limit`, `hlp_funding_rate_change_checkpoints_its_own_buckets_under_the_old_rate`; each part switched off breaks its test. |
+| `extend_market` appends the limit to a market created before it. | The `Market` account had no spare bytes. | `an_older_market_account_is_extended_once`. |
+| An exit given both vaults' srLP accounts settles the vaults' funding first, as a swap does. | Owner: in a pool the vaults dominate, an exit's sale for unpaid funding could be refused. | `an_exit_settles_the_vaults_funding_without_a_sale`: refused without, every exit through with it, price unchanged. |
+
 ### Compute pass (2026-12-24)
 
 Same results, less work: a trade keeps the two curves it alternates between,

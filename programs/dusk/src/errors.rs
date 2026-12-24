@@ -445,4 +445,8 @@ pub enum ErrorCode {
     InvalidOutflowCap,
     #[msg("Guardians must be 1 to 5 distinct keys, none the default key")]
     InvalidGuardianList,
+    #[msg("Today's hLP deposit limit is used up: deposit less or try again later")]
+    HlpDailyLimitExceeded,
+    #[msg("This market account already has every field")]
+    MarketAlreadyExtended,
 }

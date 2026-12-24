@@ -514,9 +514,6 @@ const acceptedOneUseHelpers = new Map([
   [
     "programs/dusk/src/transitions/amm/mod.rs",
     new Set([
-      // Reads both hLP vaults' indexed debt; kept out of the quote
-      // finalization frame, which sits near the SBF stack-frame limit.
-      "hlp_funding_accrued",
       // Complete swaps now have one caller for these AMM-owned ledger/observation kernels.
       // These freeze a complete book/curve quote and isolate temporary geometry
       // so neither routine's caller exceeds the SBF stack-frame limit.
@@ -722,6 +719,9 @@ for (const [file, names] of [
   // one for a quote's priced point beside the state it anchors.
   ["programs/dusk/src/transitions/amm/mod.rs", ["scale_frozen_hlp_carve_out"]],
   ["programs/dusk/src/transitions/liquidity/hlp/integrated.rs", ["anchor_pricing_point"]],
+  // Transitions an instruction runs, each tested on its own: the daily hLP
+  // funding limit, and the funding settlement an exit makes first.
+  ["programs/dusk/src/transitions/liquidity/hlp/engine.rs", ["record_hlp_deposit_funding", "settle_hlp_funding"]],
   // Junior's ledger stays private to the module that owns its growth indexes.
   ["programs/dusk/src/transitions/tranches/tranche_income.rs", ["sure_senior_swap_fee"]],
 ]) {

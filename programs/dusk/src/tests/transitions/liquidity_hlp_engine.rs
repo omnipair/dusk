@@ -11,7 +11,7 @@ fn captured_hlp_entries_settle_funding_and_preserve_existing_claims() {
     ] {
         for target in [MarketAsset::Base, MarketAsset::Quote] {
             for amount in [1_000_000, 10_000_000, 100_000_000] {
-                let mut market = Market::try_deserialize(&mut bytes.as_ref()).unwrap();
+                let mut market = Market::from_capture(bytes);
                 market.accrue_interest_to_slot(slot).unwrap();
                 market.advance_amm_clock(slot).unwrap();
                 market.checkpoint_hlp_vaults().unwrap();

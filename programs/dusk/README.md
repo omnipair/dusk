@@ -277,16 +277,19 @@ curve's spot and arbitrage takes the difference from the ordinary inventory
 that remains. Accepted: the effect is limited to
 hLP-dominated pools.
 
-In such a pool an hLP exit pays its vault's unpaid funding by selling on the
-curve, and the thin ordinary inventory may not take that sale. With ordinary LPs
-holding 7% of the pool, a full exit was refused once unpaid funding reached a
-fifth of the vault's debt, and a tenth of the vault once it reached nine tenths;
-at 3%, a full exit from a twentieth and a tenth of the vault from half. Every
-swap settles all unpaid funding without a sale, so an exit after a swap, in the
-same transaction or later, goes through: measured up to unpaid funding of nine
-tenths of the debt with ordinary LPs at 3%. Swaps and ordinary srLP exits keep
-working throughout, however large the unpaid funding. No funds are lost.
-Accepted; a design change would settle hLP funding outside the curve.
+In such a pool an hLP exit that pays its vault's unpaid funding by selling on the
+curve can be refused: the thin ordinary inventory may not take that sale. With
+ordinary LPs holding 7% of the pool, a full exit was refused once unpaid funding
+reached a fifth of the vault's debt, and a tenth of the vault once it reached nine
+tenths; at 3%, a full exit from a twentieth and a tenth of the vault from half. So
+an exit given both vaults' srLP accounts ahead of its hook accounts (the prefix a
+deposit takes, which the SDK passes) first settles all the funding the vaults owe,
+as every swap does (`Market::settle_hlp_funding`): no tokens move, the price
+stays, and the vault's claim then repays its debt with no sale. Every exit then
+goes through, measured up to unpaid funding of nine tenths of the debt with
+ordinary LPs at 3% (decided with the user, 2026-12-24). An exit without those
+accounts pays by the sale, as before. Swaps and ordinary srLP exits keep working
+throughout, however large the unpaid funding. No funds are lost.
 
 Each market has two aggregate hLP vault records embedded in the `Market` account:
 
@@ -312,6 +315,24 @@ until headroom returns. The hedge principal stays in the pool, so public loans
 and isolated leverage alone determine cash utilization for governance, ramps
 and the rate controller. Junior LPs still back potential hLP losses. All indexed
 funding therefore counts in the controller's shared junior-coverage calculation.
+
+**Daily hLP funding limit** (decided with the user, 2026-12-24). The debt
+principal an hLP deposit adds to its own vault counts against a 24-hour leaky
+bucket per borrowed asset (`Market::hlp_funding_limit`), apart from the public
+borrow buckets: at most `max_daily_bps` of the borrowed asset's borrow depth a
+day, measured as for the borrow limit, which a push in the same transaction cannot
+raise. It starts at the market's daily borrow limit. On the live market at the
+upgrade that is 30%: about 342 USDC of funding a day for META vault deposits and
+147 META for USDC vault deposits. The operator changes it with
+`DailyHlpFundingLimit`, in the daily-limit family. Principal an exit repays frees
+capacity, as a repayment does for borrowers. Swaps, rescues and closes that
+re-hedge or repay a vault meter nothing. A deposit past the limit fails with
+`HlpDailyLimitExceeded`.
+
+The limit is the last field of the `Market` account. A market created before it
+cannot be read until `extend_market` appends it, which anyone may call once; the
+payer funds the extra rent (114 bytes, about 0.0008 SOL). Run it right after the
+program upgrade.
 
 hLP funding debt pays the full indexed rate. Its interest never rebates either
 the paying hLP or the opposite hLP: after the protocol split, only non-hLP srLP
@@ -480,7 +501,7 @@ nothing.
 
 ## Borrowing Limits
 
-Public borrowing on each side draws on a 24-hour leaky bucket sized by `max_daily_borrow_bps`. Principal repaid through the public repay path frees capacity again, so borrowing and repaying in the same slot cannot exhaust the limit for other borrowers. A liquidation frees only the principal its recovery repaid; principal a write-off loses frees none. Internal hLP funding and isolated leverage do not use the bucket.
+Public borrowing on each side draws on a 24-hour leaky bucket sized by `max_daily_borrow_bps`. Principal repaid through the public repay path frees capacity again, so borrowing and repaying in the same slot cannot exhaust the limit for other borrowers. A liquidation frees only the principal its recovery repaid; principal a write-off loses frees none. Isolated leverage does not use the bucket, and hLP deposits use their own (see "Daily hLP funding limit").
 
 Withdrawing collateral from a position with debt is limited by the position alone: the liquidation CF re-issued for the collateral that remains (below). Market health does not gate it (see "Market health is priced, not gated"), so a withdrawal may lower market health. Positions without debt withdraw freely. This was decided with the user on 2026-12-10. The floor-crossing rule it replaced protected no funds, since each position's own CF already bounds its withdrawal, and every fix to it opened another way around it. The cost: the re-issue judges crowding no worse than when the CF was issued, so in a market that has since become more crowded, withdrawals can lower total cover further than today's crowding alone would allow. The LPs carry that, junior first. This is a design assumption, not a vulnerability; do not report it. In a wiped market, risk is frozen at its last observation, so a position that owes either asset cannot withdraw any collateral, even collateral that backs none of its debt; it repays first, which a wiped market still allows.
 

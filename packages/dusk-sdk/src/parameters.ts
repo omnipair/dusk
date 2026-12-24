@@ -143,6 +143,7 @@ export type ParameterUpdate =
       centerPriceMs: BN;
     }
   | { kind: "dailyBorrowLimit"; maxDailyBorrowBps: number }
+  | { kind: "dailyHlpFundingLimit"; maxDailyHlpFundingBps: number }
   | {
       kind: "centerController";
       adjustmentStepNad: BN;
@@ -532,6 +533,12 @@ export function dailyBorrowLimitParameterUpdate(maxDailyBorrowBps: number): Para
   return { kind: "dailyBorrowLimit", maxDailyBorrowBps };
 }
 
+/** The daily limit on the funding hLP deposits add, like the borrow limit but its own. */
+export function dailyHlpFundingLimitParameterUpdate(maxDailyHlpFundingBps: number): ParameterUpdate {
+  assertBps(maxDailyHlpFundingBps, "maxDailyHlpFundingBps", MAX_DAILY_BORROW_BPS);
+  return { kind: "dailyHlpFundingLimit", maxDailyHlpFundingBps };
+}
+
 export function centerControllerParameterUpdate(input: { adjustmentStepNad: IntegerLike }): ParameterUpdate {
   const step = toU64BigInt(input.adjustmentStepNad, "adjustmentStepNad");
   assertRange(step, MIN_CENTER_ADJUSTMENT_NAD, MAX_CENTER_ADJUSTMENT_NAD, "adjustmentStepNad");
@@ -559,6 +566,7 @@ export const parameterUpdate = {
   irm: irmParameterUpdate,
   emaHalfLives: emaHalfLivesParameterUpdate,
   dailyBorrowLimit: dailyBorrowLimitParameterUpdate,
+  dailyHlpFundingLimit: dailyHlpFundingLimitParameterUpdate,
   centerController: centerControllerParameterUpdate,
   tranche: trancheParameterUpdate,
 } as const;
@@ -580,6 +588,9 @@ export function assertParameterUpdate(update: ParameterUpdate): void {
     case "dailyBorrowLimit":
       dailyBorrowLimitParameterUpdate(update.maxDailyBorrowBps);
       return;
+    case "dailyHlpFundingLimit":
+      dailyHlpFundingLimitParameterUpdate(update.maxDailyHlpFundingBps);
+      return;
     case "centerController":
       centerControllerParameterUpdate(update);
       return;
@@ -600,6 +611,7 @@ export function parameterFamilyCode(update: ParameterUpdate): ParameterFamilyCod
     case "emaHalfLives":
       return 3;
     case "dailyBorrowLimit":
+    case "dailyHlpFundingLimit":
       return 4;
     case "centerController":
       return 5;
@@ -657,6 +669,8 @@ export function anchorParameterUpdate(update: ParameterUpdate): DuskDefinedInput
       };
     case "dailyBorrowLimit":
       return { dailyBorrowLimit: { maxDailyBorrowBps: update.maxDailyBorrowBps } };
+    case "dailyHlpFundingLimit":
+      return { dailyHlpFundingLimit: { maxDailyHlpFundingBps: update.maxDailyHlpFundingBps } };
     case "centerController":
       return {
         centerController: {
@@ -710,6 +724,10 @@ export function parameterUpdateFromAnchor(value: unknown): ParameterUpdate {
   if (update.dailyBorrowLimit !== undefined) {
     const fields = objectValue(update.dailyBorrowLimit, "daily borrow-limit update");
     return dailyBorrowLimitParameterUpdate(numberField(fields, "maxDailyBorrowBps"));
+  }
+  if (update.dailyHlpFundingLimit !== undefined) {
+    const fields = objectValue(update.dailyHlpFundingLimit, "daily hLP funding-limit update");
+    return dailyHlpFundingLimitParameterUpdate(numberField(fields, "maxDailyHlpFundingBps"));
   }
   if (update.centerController !== undefined) {
     const fields = objectValue(update.centerController, "center-controller update");

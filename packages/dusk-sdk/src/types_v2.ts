@@ -4320,6 +4320,42 @@ export type Dusk = {
       "args": []
     },
     {
+      "name": "extendMarket",
+      "docs": [
+        "Appends the daily hLP funding limit to a market created before it.",
+        "Anyone may call it, once; run it right after the upgrade."
+      ],
+      "discriminator": [
+        105,
+        89,
+        206,
+        205,
+        57,
+        31,
+        153,
+        252
+      ],
+      "accounts": [
+        {
+          "name": "market",
+          "docs": [
+            "is this program; the handler checks the discriminator and length."
+          ],
+          "writable": true
+        },
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "fundJuniorSeed",
       "discriminator": [
         245,
@@ -13527,6 +13563,16 @@ export type Dusk = {
       "code": 6156,
       "name": "invalidGuardianList",
       "msg": "Guardians must be 1 to 5 distinct keys, none the default key"
+    },
+    {
+      "code": 6157,
+      "name": "hlpDailyLimitExceeded",
+      "msg": "Today's hLP deposit limit is used up: deposit less or try again later"
+    },
+    {
+      "code": 6158,
+      "name": "marketAlreadyExtended",
+      "msg": "This market account already has every field"
     }
   ],
   "types": [
@@ -16979,6 +17025,61 @@ export type Dusk = {
       }
     },
     {
+      "name": "hlpFundingLimit",
+      "docs": [
+        "Daily limits on the funding hLP deposits add, one bucket per borrowed asset.",
+        "Kept apart from the public borrow buckets, so vault deposits and borrowers",
+        "never compete for one day's capacity."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "maxDailyBps",
+            "docs": [
+              "Share of the borrowed asset's borrow depth that hLP deposits may add as",
+              "funding per 24 hours. It starts at the market's daily borrow limit."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "base",
+            "docs": [
+              "Base funding added by the quote vault's deposits."
+            ],
+            "type": {
+              "defined": {
+                "name": "dailyBorrowBucket"
+              }
+            }
+          },
+          {
+            "name": "quote",
+            "docs": [
+              "Quote funding added by the base vault's deposits."
+            ],
+            "type": {
+              "defined": {
+                "name": "dailyBorrowBucket"
+              }
+            }
+          },
+          {
+            "name": "reserved",
+            "docs": [
+              "Room for later fields without another resize."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                8
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "hlpOpened",
       "type": {
         "kind": "struct",
@@ -19401,12 +19502,24 @@ export type Dusk = {
           {
             "name": "outflow",
             "docs": [
-              "Outflow circuit breaker (see `state/outflow.rs`). Last, so every",
-              "earlier field keeps its offset."
+              "Outflow circuit breaker (see `state/outflow.rs`)."
             ],
             "type": {
               "defined": {
                 "name": "outflowState"
+              }
+            }
+          },
+          {
+            "name": "hlpFundingLimit",
+            "docs": [
+              "Daily limit on the funding hLP deposits add. Last, so every earlier",
+              "field keeps its offset; `extend_market` appends it to a market created",
+              "before it."
+            ],
+            "type": {
+              "defined": {
+                "name": "hlpFundingLimit"
               }
             }
           }
@@ -20108,6 +20221,15 @@ export type Dusk = {
               {
                 "name": "quoteAmount",
                 "type": "u64"
+              }
+            ]
+          },
+          {
+            "name": "dailyHlpFundingLimit",
+            "fields": [
+              {
+                "name": "maxDailyHlpFundingBps",
+                "type": "u16"
               }
             ]
           }

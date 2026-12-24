@@ -722,6 +722,31 @@ pub struct HlpVault {
     pub fee_slot_supply: u64,
 }
 
+/// Daily limits on the funding hLP deposits add, one bucket per borrowed asset.
+/// Kept apart from the public borrow buckets, so vault deposits and borrowers
+/// never compete for one day's capacity.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]
+pub struct HlpFundingLimit {
+    /// Share of the borrowed asset's borrow depth that hLP deposits may add as
+    /// funding per 24 hours. It starts at the market's daily borrow limit.
+    pub max_daily_bps: u16,
+    /// Base funding added by the quote vault's deposits.
+    pub base: DailyBorrowBucket,
+    /// Quote funding added by the base vault's deposits.
+    pub quote: DailyBorrowBucket,
+    /// Room for later fields without another resize.
+    pub _reserved: [u64; 8],
+}
+
+impl HlpFundingLimit {
+    pub(crate) fn bucket_mut(&mut self, borrowed: MarketAsset) -> &mut DailyBorrowBucket {
+        match borrowed {
+            MarketAsset::Base => &mut self.base,
+            MarketAsset::Quote => &mut self.quote,
+        }
+    }
+}
+
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]
 pub struct DailyBorrowBucket {
     /// Principal lent out through the public borrow path, net of principal
@@ -784,9 +809,12 @@ pub struct Market {
     pub last_update_slot: u64,
     pub reduce_only: bool,
     pub bump: u8,
-    /// Outflow circuit breaker (see `state/outflow.rs`). Last, so every
-    /// earlier field keeps its offset.
+    /// Outflow circuit breaker (see `state/outflow.rs`).
     pub outflow: Box<OutflowState>,
+    /// Daily limit on the funding hLP deposits add. Last, so every earlier
+    /// field keeps its offset; `extend_market` appends it to a market created
+    /// before it.
+    pub hlp_funding_limit: HlpFundingLimit,
 }
 
 // Separate frames keep the largest fixed Borsh value off the caller's stack.
@@ -844,7 +872,36 @@ impl Market {
         reload_field(&mut self.reduce_only, &mut cursor)?;
         reload_field(&mut self.bump, &mut cursor)?;
         reload_field(&mut *self.outflow, &mut cursor)?;
+        reload_field(&mut self.hlp_funding_limit, &mut cursor)?;
         Ok(())
+    }
+
+    /// The fields `extend_market` appends to an account laid out before them:
+    /// the hLP funding limit, at the market's daily borrow limit. That limit is
+    /// read without decoding the whole market: the fields before it are
+    /// skipped one at a time, each in its own frame.
+    #[inline(never)]
+    pub fn appended_fields(data: &[u8]) -> Result<HlpFundingLimit> {
+        use anchor_lang::Discriminator;
+        require!(
+            data.starts_with(Self::DISCRIMINATOR),
+            anchor_lang::error::ErrorCode::AccountDiscriminatorMismatch
+        );
+        require_eq!(
+            data.len(),
+            8 + Self::INIT_SPACE - HlpFundingLimit::INIT_SPACE,
+            ErrorCode::MarketAlreadyExtended
+        );
+        let mut cursor = &data[Self::DISCRIMINATOR.len()..];
+        skip_field::<super::OracleState>(&mut cursor)?;
+        skip_field::<u8>(&mut cursor)?;
+        skip_field::<Pubkey>(&mut cursor)?;
+        skip_field::<MarketSide>(&mut cursor)?;
+        skip_field::<MarketSide>(&mut cursor)?;
+        Ok(HlpFundingLimit {
+            max_daily_bps: MarketConfig::deserialize(&mut cursor)?.max_daily_borrow_bps,
+            ..HlpFundingLimit::default()
+        })
     }
 
     /// Both sides' `cash_reserve`, read from account bytes after a CPI

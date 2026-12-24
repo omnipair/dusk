@@ -6780,6 +6780,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
           baseMint: 4_000_000_000_000n,
           quoteMint: 800_000_000_000n,
         }, { base: 9, quote: 6 });
+        // The fixture opens both vaults at once, past a day of hLP funding.
+        rewriteMarket(fixture.market, (market) => { market.hlp_funding_limit.max_daily_bps = 65_535; });
         const baseHedge = await openBaseHedge(fixture, 500_000_000_000);
         const quoteHedge = await openQuoteHedge(fixture, 100_000_000_000);
         const readMarket = () => accountCoder.decode("Market", Buffer.from(svm.getAccount(fixture.market)!.data)) as any;
@@ -10602,6 +10604,107 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     svm.warpToSlot(svm.getClock().slot + 1n);
     svm.expireBlockhash();
   }
+
+  it("extends a market created before the hLP funding limit", async function () {
+    const f = await addBalancedLiquidity(4401);
+    const account = svm.getAccount(f.market)!;
+    const full = account.data.length;
+    const tail = 114;
+    const before = accountCoder.decode("Market", Buffer.from(account.data)) as any;
+    // The same market as an older program wrote it: without the limit, and
+    // with rent for that size only.
+    const old = Buffer.from(account.data).subarray(0, full - tail);
+    svm.setAccount(f.market, {
+      ...account,
+      data: new Uint8Array(old),
+      lamports: Number(svm.minimumBalanceForRentExemption(BigInt(old.length))),
+    });
+    svm.expireBlockhash();
+    const refused = async (send: () => Promise<unknown>) => {
+      try { await send(); } catch (error) { svm.expireBlockhash(); return String(error); }
+      return "";
+    };
+    // This program cannot read it until it is extended.
+    expect(await refused(() => swapBaseForQuote(f, [], 1_000, 1))).to.contain("3003");
+    const extend = () => program.methods.extendMarket()
+      .accounts({ market: f.market, payer: payer.publicKey })
+      .transaction();
+    await connection.sendTransaction(await extend(), [payer]);
+    trackV2Instruction("extendMarket", this.test?.title);
+    const after = svm.getAccount(f.market)!;
+    expect(after.data.length).to.equal(full);
+    expect(BigInt(after.lamports)).to.equal(svm.minimumBalanceForRentExemption(BigInt(full)));
+    const decoded = accountCoder.decode("Market", Buffer.from(after.data)) as any;
+    expect(decoded.hlp_funding_limit.max_daily_bps).to.equal(before.config.max_daily_borrow_bps);
+    expect(decoded.hlp_funding_limit.base.borrowed_bucket.toString()).to.equal("0");
+    // Once only, and the market trades again.
+    svm.expireBlockhash();
+    expect(await refused(async () => connection.sendTransaction(await extend(), [payer]))).to.contain("MarketAlreadyExtended");
+    await swapBaseForQuote(f, [], 1_000, 1);
+  });
+
+  it("limits the funding hLP deposits add per day, apart from public borrowing", async function () {
+    const unit = 1_000_000;
+    const f = await addBalancedLiquidity(4402, marketConfig(), {
+      baseDeposit: 1_000_000 * unit, quoteDeposit: 1_000_000 * unit,
+      minSrlp: 1, baseMint: 3_000_000 * unit, quoteMint: 3_000_000 * unit,
+    });
+    const decode = () => accountCoder.decode("Market", Buffer.from(svm.getAccount(f.market)!.data)) as any;
+    expect(decode().hlp_funding_limit.max_daily_bps).to.equal(decode().config.max_daily_borrow_bps);
+    // One percent of the borrow depth a day.
+    rewriteMarket(f.market, (market) => { market.hlp_funding_limit.max_daily_bps = 100; });
+    let refusal = "";
+    try { await openBaseHedge(f, 50_000 * unit); } catch (error) { refusal = String(error); svm.expireBlockhash(); }
+    expect(refusal).to.contain("HlpDailyLimitExceeded");
+    await openBaseHedge(f, 5_000 * unit);
+    const after = decode();
+    const filled = BigInt(after.hlp_funding_limit.quote.borrowed_bucket.toString());
+    expect(filled > 4_000n * BigInt(unit) && filled <= 5_000n * BigInt(unit)).to.equal(true);
+    expect(after.quote_side.daily_borrow_bucket.borrowed_bucket.toString()).to.equal("0");
+  });
+
+  it("settles the vaults' funding before an hLP exit given both vaults' accounts", async function () {
+    const unit = 1_000_000;
+    const f = await addBalancedLiquidity(4403, marketConfig(), {
+      baseDeposit: 1_000_000 * unit, quoteDeposit: 1_000_000 * unit,
+      minSrlp: 1, baseMint: 3_000_000 * unit, quoteMint: 3_000_000 * unit,
+    });
+    const hedge = await openBaseHedge(f, 50_000 * unit);
+    await openQuoteHedge(f, 50_000 * unit);
+    // A month of funding accrues with no trade.
+    svm.warpToSlot(svm.getClock().slot + 6_480_000n);
+    svm.expireBlockhash();
+    const owed = (market: any, vault: any, index: any) =>
+      BigInt(vault.debt_shares.toString()) * BigInt(index.toString()) / 1_000_000_000n - BigInt(vault.debt_principal.toString());
+    const hlp = (await getAccount(connection as any, hedge.ownerBaseHlpAccount, undefined, TOKEN_2022_PROGRAM_ID)).amount;
+    const exit = await program.methods
+      .withdrawSingleSided({ hlpAmount: new BN((hlp / 2n).toString()), minTargetAmountOut: new BN(1) })
+      .accounts({
+        market: f.market, futarchyAuthority, owner: payer.publicKey,
+        baseMint: f.baseMint, quoteMint: f.quoteMint, srlpMint: f.srlpMint, targetHlpMint: f.baseHlpMint,
+        baseReserveVault: f.baseReserveVault, quoteReserveVault: f.quoteReserveVault,
+        ownerTargetAccount: f.ownerBaseAccount, ownerHlpAccount: hedge.ownerBaseHlpAccount,
+        hlpSrlpAccount: hedge.hlpSrlpAccount, baseYieldAccount: hedge.baseYieldAccount, quoteYieldAccount: hedge.quoteYieldAccount,
+        tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID, eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+      })
+      .remainingAccounts(hlpSwapAccounts(f))
+      .transaction();
+    exit.instructions.unshift(ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }));
+    const measured = await connection.sendTransactionMeasured(exit, [payer]);
+    trackV2Instruction("withdrawSingleSided", this.test?.title);
+    const rebalance = cpiEvent(measured.transaction, "hlpRebalanced");
+    expect(rebalance).to.not.equal(undefined);
+    const paid = cpiEvents(measured.transaction).filter((event) => event.name === "borrowInterestPaid");
+    expect(paid.length).to.equal(2);
+    const after = accountCoder.decode("Market", Buffer.from(svm.getAccount(f.market)!.data)) as any;
+    expect(owed(after, after.base_hlp_vault, after.debt.quote_borrow_index_nad) <= 1n).to.equal(true);
+    expect(owed(after, after.quote_hlp_vault, after.debt.base_borrow_index_nad) <= 1n).to.equal(true);
+    // The vaults' srLP accounts hold what the market records for them.
+    for (const [vault, account] of [[after.base_hlp_vault, after.base_hlp_vault.srlp_vault], [after.quote_hlp_vault, after.quote_hlp_vault.srlp_vault]] as const) {
+      const held = (await getAccount(connection as any, account, undefined, TOKEN_2022_PROGRAM_ID)).amount;
+      expect(held.toString()).to.equal(vault.srlp_shares.toString());
+    }
+  });
 
   it("keeps price-free exits open after a liquidation records an interest deficit", async function () {
     const f = await addBalancedLiquidity(231);

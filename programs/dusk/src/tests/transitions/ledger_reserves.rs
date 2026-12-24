@@ -35,6 +35,7 @@ fn empty_market() -> Market {
         reduce_only: false,
         bump: 255,
         outflow: Default::default(),
+        hlp_funding_limit: Default::default(),
     }
 }
 

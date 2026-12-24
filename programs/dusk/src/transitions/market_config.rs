@@ -758,6 +758,18 @@ impl Market {
                         ErrorCode::ParameterUpdateNotMeaningful
                     );
                 }
+                MarketParameterUpdate::DailyHlpFundingLimit {
+                    max_daily_hlp_funding_bps,
+                } => {
+                    require!(
+                        *max_daily_hlp_funding_bps <= MAX_DAILY_BORROW_BPS,
+                        ErrorCode::InvalidParameterUpdate
+                    );
+                    require!(
+                        self.hlp_funding_limit.max_daily_bps != *max_daily_hlp_funding_bps,
+                        ErrorCode::ParameterUpdateNotMeaningful
+                    );
+                }
                 MarketParameterUpdate::CenterController { adjustment_step_nad } => {
                     require!(
                         self.config.amm.adjustment_step_nad != *adjustment_step_nad,
@@ -853,6 +865,19 @@ impl Market {
                         self.advance_outflow_to(current_slot)?;
                         self.outflow.sides[0].operator_cap = *base_amount;
                         self.outflow.sides[1].operator_cap = *quote_amount;
+                    }
+                    MarketParameterUpdate::DailyHlpFundingLimit {
+                        max_daily_hlp_funding_bps,
+                    } => {
+                        // Close elapsed refill under the old rate first.
+                        let old_limit_bps = self.hlp_funding_limit.max_daily_bps;
+                        for asset in [MarketAsset::Base, MarketAsset::Quote] {
+                            let limit = self.daily_limit_for_side(asset, old_limit_bps)?;
+                            self.hlp_funding_limit
+                                .bucket_mut(asset)
+                                .decay_to_slot(limit, current_slot)?;
+                        }
+                        self.hlp_funding_limit.max_daily_bps = *max_daily_hlp_funding_bps;
                     }
                     MarketParameterUpdate::Tranche {
                         junior_income_share_bps,

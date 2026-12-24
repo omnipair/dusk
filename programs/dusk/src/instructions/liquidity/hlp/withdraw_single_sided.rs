@@ -215,6 +215,53 @@ impl<'info> WithdrawSingleSided<'info> {
             ErrorCode::BrokenInvariant
         );
 
+        // With both vaults' srLP accounts ahead of the hook accounts (the
+        // prefix a deposit takes), the exit first settles the funding the
+        // vaults owe, as a swap does, so the vault's claim repays its debt with
+        // no sale on the curve. A thin ordinary inventory may not take that
+        // sale. Without them the exit pays by the sale, as before.
+        let layout = match ctx.remaining_accounts.first() {
+            Some(first) if first.key() == ctx.accounts.market.srlp_mint => {
+                Some(crate::instructions::accounts::HlpSwapAccountLayout::require_prefix(
+                    &ctx.accounts.market,
+                    ctx.remaining_accounts,
+                )?)
+            }
+            _ => None,
+        };
+        if let Some(layout) = layout {
+            let settled = if terminal_burn || ctx.accounts.market.curve_wiped() {
+                None
+            } else {
+                ctx.accounts.market.settle_hlp_funding()?
+            };
+            if let Some([base, quote]) = settled {
+                crate::instructions::leverage::settlement::settle_inline_hlp_accounts(
+                    &mut ctx.accounts.market,
+                    &ctx.accounts.token_2022_program,
+                    ctx.remaining_accounts,
+                    layout,
+                    base,
+                    quote,
+                    ctx.accounts.event_authority.to_account_info(),
+                )?;
+                ctx.accounts
+                    .market
+                    .book_protocol_interest(ctx.accounts.futarchy_authority.protocol_auction_split)?;
+                crate::instructions::accounting::emit_hlp_rebalanced(
+                    &ctx.accounts.market,
+                    base,
+                    quote,
+                    Clock::get()?.slot,
+                    ctx.accounts.event_authority.to_account_info(),
+                )?;
+            }
+        }
+        let hook_accounts = match layout {
+            Some(layout) => layout.hook_accounts(ctx.remaining_accounts),
+            None => ctx.remaining_accounts,
+        };
+
         // Checkpoint all yield earned before reducing the owner's hLP balance.
         ctx.accounts.market.checkpoint_hlp_yield_from_srlp(target_asset)?;
         let (base_swap_growth, base_interest_growth) = ctx
@@ -365,7 +412,7 @@ impl<'info> WithdrawSingleSided<'info> {
                 receipt.target_amount_out,
                 target_decimals,
                 &[&generate_market_seeds!(ctx.accounts.market)[..]],
-                ctx.remaining_accounts,
+                hook_accounts,
             )?;
         }
         ctx.accounts.base_reserve_vault.reload()?;

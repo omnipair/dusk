@@ -284,6 +284,12 @@ pub mod dusk {
         InitializeMarket::handle_initialize(ctx, args)
     }
 
+    /// Appends the daily hLP funding limit to a market created before it.
+    /// Anyone may call it, once; run it right after the upgrade.
+    pub fn extend_market(ctx: Context<ExtendMarket>) -> Result<()> {
+        ExtendMarket::handle(ctx)
+    }
+
     #[access_control(ctx.accounts.validate())]
     pub fn set_market_reduce_only(ctx: Context<SetMarketReduceOnly>, args: SetMarketReduceOnlyArgs) -> Result<()> {
         SetMarketReduceOnly::handle_set(ctx, args)

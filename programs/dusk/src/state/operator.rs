@@ -95,11 +95,17 @@ pub enum MarketParameterUpdate {
     /// means none. Raising it waits the operator notice; lowering it is
     /// immediate through `lower_outflow_cap`. Either way each meter keeps at
     /// least `OUTFLOW_OPERATOR_FLOOR_BPS` of its floor. Shares the
-    /// daily-limit family, so one bundle carries at most one of the two
-    /// daily limits.
+    /// daily-limit family, so one bundle carries at most one of the daily
+    /// limits.
     OutflowCap {
         base_amount: u64,
         quote_amount: u64,
+    },
+    /// Rolling limit on the funding hLP deposits add, as a share of the
+    /// borrowed asset's borrow depth: `DailyBorrowLimit`'s rule with its own
+    /// buckets. Shares the daily-limit family.
+    DailyHlpFundingLimit {
+        max_daily_hlp_funding_bps: u16,
     },
 }
 
@@ -126,7 +132,9 @@ impl MarketParameterUpdate {
             Self::Concentration { .. } => ParameterFamily::Concentration,
             Self::Irm(_) => ParameterFamily::Irm,
             Self::EmaHalfLives { .. } => ParameterFamily::EmaHalfLives,
-            Self::DailyBorrowLimit { .. } | Self::OutflowCap { .. } => ParameterFamily::DailyBorrowLimit,
+            Self::DailyBorrowLimit { .. } | Self::OutflowCap { .. } | Self::DailyHlpFundingLimit { .. } => {
+                ParameterFamily::DailyBorrowLimit
+            }
             Self::CenterController { .. } => ParameterFamily::CenterController,
             Self::Tranche { .. } => ParameterFamily::Tranche,
         }

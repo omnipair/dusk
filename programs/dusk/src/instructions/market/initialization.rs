@@ -416,6 +416,9 @@ impl<'info> InitializeMarket<'info> {
             ctx.accounts.market.quote_side.asset_mint,
         )?
         .0;
+        // Vault deposits get a day's funding of their own, as large as the
+        // public borrowers'.
+        ctx.accounts.market.hlp_funding_limit.max_daily_bps = ctx.accounts.market.config.max_daily_borrow_bps;
         *ctx.accounts.market.outflow = crate::state::OutflowState {
             cap_bps: ctx.accounts.futarchy_authority.outflow_cap_bps,
             sides: [

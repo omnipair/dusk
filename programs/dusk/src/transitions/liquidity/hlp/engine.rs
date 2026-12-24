@@ -10,6 +10,11 @@ mod exit_tests {
     include!("../../../tests/transitions/liquidity_hlp_exit.rs");
 }
 
+#[cfg(test)]
+mod deposit_limit_tests {
+    include!("../../../tests/transitions/hlp_deposit_limit.rs");
+}
+
 /// A deposit restarts a vault that holds nothing only when it is at least
 /// this many times the dust receipts left in it, so those receipts can take
 /// at most about one basis point of the new cohort.
@@ -90,6 +95,8 @@ pub struct SingleSidedLiquidityReceipt {
     /// Protocol share of `interest_paid`, awaiting booking.
     pub protocol_paid: u64,
     pub rebalances: [HlpRebalanceReceipt; 2],
+    /// Debt principal a deposit's own vault added.
+    pub funding_added: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1822,6 +1829,14 @@ impl Market {
                 );
             }
         }
+        // The funding the deposit's own vault adds, which the instruction
+        // counts against the day's hLP funding limit. Its re-hedge of the other
+        // vault is a swap's, which no limit meters.
+        let funding_added = match target_asset {
+            MarketAsset::Base => market.base_hlp_vault.debt_principal,
+            MarketAsset::Quote => market.quote_hlp_vault.debt_principal,
+        }
+        .saturating_sub(principal_before[target_asset.opposite().code() as usize]);
         // The first mint establishes token units. Later mints use actual
         // economic NAV at the frozen pre-entry mark.
         if supply_before == 0 || restart {
@@ -1981,6 +1996,7 @@ impl Market {
             hlp_amount,
             hlp_supply,
             rebalances,
+            funding_added,
             ..SingleSidedLiquidityReceipt::default()
         })
     }
@@ -2020,6 +2036,36 @@ impl Market {
         let output = self.quote_hlp_withdrawal(target_asset, hlp_amount)?;
         let value = mul_div_u128(output as u128, NAD as u128, hlp_amount as u128)?;
         u64::try_from(value).map_err(|_| ErrorCode::MarketMathOverflow.into())
+    }
+
+    /// Counts the funding an hLP deposit added against the day's limit for the
+    /// asset its vault borrows, measured, like the borrow limit, on that asset's
+    /// borrow depth. A deposit past it is refused.
+    pub(crate) fn record_hlp_deposit_funding(&mut self, target: MarketAsset, added: u64, slot: u64) -> Result<()> {
+        if added == 0 {
+            return Ok(());
+        }
+        let borrowed = target.opposite();
+        let limit = self.daily_limit_for_side(borrowed, self.hlp_funding_limit.max_daily_bps)?;
+        let bucket = self.hlp_funding_limit.bucket_mut(borrowed);
+        require_gte!(bucket.remaining(limit, slot)?, added, ErrorCode::HlpDailyLimitExceeded);
+        bucket.record_borrow(added, limit, slot)
+    }
+
+    /// Settles all the funding the active vaults owe, as every swap does, with
+    /// no trade: no tokens move and the price stays. An exit that runs it first
+    /// repays its vault's debt from the vault's own claim, with no sale on the
+    /// curve, which a thin ordinary inventory may not take. Returns each
+    /// vault's rebalance, or none when nothing is owed.
+    pub(crate) fn settle_hlp_funding(&mut self) -> Result<Option<[HlpRebalanceReceipt; 2]>> {
+        if !self.hlp_funding_accrued()? {
+            return Ok(None);
+        }
+        checkpoint_hlp_yield_from_srlp(self, MarketAsset::Base)?;
+        checkpoint_hlp_yield_from_srlp(self, MarketAsset::Quote)?;
+        let (base, quote) = prepare_concentrated_hlp_transition_at_current_state(self)?
+            .consume(self, crate::transitions::ProtocolCash::IfCashAllows)?;
+        Ok(Some([base, quote]))
     }
 
     pub fn withdraw_single_sided(
@@ -2106,6 +2152,11 @@ impl Market {
                     market.base_hlp_vault.debt_principal,
                     redeemed == supply,
                 );
+                // Funding an exit repays frees the day's hLP deposit capacity.
+                market
+                    .hlp_funding_limit
+                    .bucket_mut(MarketAsset::Quote)
+                    .record_repayment(principal_before.saturating_sub(market.base_hlp_vault.debt_principal));
                 let interest_paid = debt_clearance.interest_paid;
                 market.base_side.debit_reserve(base_out, true)?;
                 debit_hlp_live_reserve(market, MarketAsset::Base, MarketAsset::Base, base_hlp_live_debit)?;
@@ -2197,6 +2248,11 @@ impl Market {
                     market.quote_hlp_vault.debt_principal,
                     redeemed == supply,
                 );
+                // Funding an exit repays frees the day's hLP deposit capacity.
+                market
+                    .hlp_funding_limit
+                    .bucket_mut(MarketAsset::Base)
+                    .record_repayment(principal_before.saturating_sub(market.quote_hlp_vault.debt_principal));
                 let interest_paid = debt_clearance.interest_paid;
                 market.quote_side.debit_reserve(quote_out, true)?;
                 debit_hlp_live_reserve(market, MarketAsset::Quote, MarketAsset::Quote, quote_hlp_live_debit)?;

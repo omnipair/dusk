@@ -2,6 +2,14 @@ impl Market {
     /// A zeroed market at the current layout, the only layout the program
     /// reads. Fixtures start here: `Market::default()` has version 0, which
     /// every amount conversion rejects.
+    /// A market captured before the hLP funding limit, with the fields
+    /// `extend_market` appends.
+    pub(crate) fn from_capture(bytes: &[u8]) -> Self {
+        let mut data = bytes.to_vec();
+        data.extend(Self::appended_fields(&data).unwrap().try_to_vec().unwrap());
+        Self::try_deserialize(&mut data.as_slice()).unwrap()
+    }
+
     pub(crate) fn current_layout() -> Self {
         Self { version: crate::constants::MARKET_LAYOUT_VERSION, ..Self::default() }
     }

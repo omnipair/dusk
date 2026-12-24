@@ -76,6 +76,7 @@ fn test_market(base_cash: u64, quote_cash: u64) -> Market {
         reduce_only: false,
         bump: 255,
         outflow: Default::default(),
+        hlp_funding_limit: Default::default(),
     }
 }
 
