@@ -769,6 +769,21 @@ Two blind `nemesis-auditor` runs on d13fa8a1, both PASS.
 | P-I1 | Info | The trigger preview fails on a frozen vault. | Accepted: the exit is refused there anyway. |
 | P-I2 | Info | The SDK named the wrong family when a bundle carries two daily limits. | Fixed: the error names the daily-limit family and both updates. |
 
+### Ninth audits of the upgrade branch (2026-12-24)
+
+Two blind `nemesis-auditor` runs on 5a00a070: trades FAIL (one Medium, oracle-guided markets only), everything else PASS.
+
+| ID | Severity | Finding | Resolution |
+| --- | --- | --- | --- |
+| Q-M1 | Medium | On an oracle-guided market the count read the bounded curve's spot on the native cache, so a swap around a deposit still moved it (up to 1.85x the count, 46% of a day left used with no position). No guided market is live. | Fixed: on a bounded curve the count takes the priced point and the bounded curve's own point at the EMA through it. `a_push_moves_no_hlp_count_on_a_guided_market` (lambda 0.5 and 0.999): with the old reading the count falls from 50,000 to 39,835 under a push. |
+| Q-L1 | Low | An exit that settled the vaults' funding beside a frozen vault observed risk on the curve cache before the payment, lowering the directional base EMA (0.62% at +30% unpaid funding, 9.8% at +90%). | Fixed: the settlement refits the curve after it pays funding, as the exit does for its own. `an_exit_that_settles_first_keeps_the_risk_price_beside_a_frozen_vault` fails without the refit. |
+| Q-I1 | Info | On one capture the preview's ceiling was one count atom over what the instruction accepts. | The preview now quotes one count atom inside the day. |
+| R-F1 | Low | The hLP order trigger skipped the funded recenter and controller step the exit applies first, so a stop could fire although the exit paid above its threshold. The deployed program has it too. | Fixed: the trigger runs the exit's update (`update_for_liquidity_change`). `prices an hLP order trigger after the recenter its exit applies` (LiteSVM). |
+| R-F2 | Low | The deposit preview recomputed the basis at every step of its search and ran out of compute on deep markets once the limit binds. | Fixed: the basis is read once (`hlp_basis_at_ema`) and the search only converts. The LiteSVM limit test checks the preview's compute (about 100k there, 443k with the old search) and that its ceiling deposits. |
+| R-I1 | Info | The SDK readme's 640k for a settling hLP order execution; 667k–729k measured. | The readme says up to about 730k. |
+| R-I2 | Info | Test binaries carry the revision they were built from; the delegate is 3,184 bytes over its account in that build. | Release builds come from a clean checkout of the final commit; sizes are re-measured on it. |
+| R-I3 | Info | A depth-refill step moves the off-curve part, contrary to the readme. | The readme states the bounded exception. |
+
 ### Compute pass (2026-12-24)
 
 Same results, less work: a trade keeps the two curves it alternates between,

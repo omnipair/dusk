@@ -761,7 +761,9 @@ fn preview_leverage_collateral(market: &Market, asset: MarketAsset) -> Result<Pr
 impl<'info> PreviewHlpOrderTrigger<'info> {
     pub fn handle_preview(ctx: Context<Self>, args: PreviewHlpOrderTriggerArgs) -> Result<HlpOrderTriggerPreview> {
         require!(args.hlp_amount > 0, ErrorCode::AmountZero);
-        ctx.accounts.market.update()?;
+        // The same update the exit makes first: accrual, a due funded
+        // recenter and the controller's step.
+        ctx.accounts.market.update_for_liquidity_change()?;
         let target_asset = MarketAsset::try_from_code(args.target_asset)?;
         // The trigger reads the exit the order then makes with the same
         // accounts: given the hLP prefix, that exit settles the vaults'
@@ -1447,10 +1449,16 @@ fn preview_hlp_funding_limit(
     if remaining == 0 {
         return Ok((HlpDepositStatus::DailyLimitUsed, 0, 0));
     }
+    // The instruction counts on its own final curve, which can differ from
+    // this one by an atom of count; quote one atom inside.
+    // The basis is read once; each step of the search only converts.
+    let basis = market.hlp_basis_at_ema(target).ok();
     let fits = |amount: u64| {
-        market
-            .hlp_funding_at_ema(target, amount)
-            .is_ok_and(|counted| counted <= remaining)
+        basis.is_some_and(|basis| {
+            market
+                .hlp_funding_on_basis(target, amount, basis)
+                .is_ok_and(|counted| counted < remaining)
+        })
     };
     let limit = if fits(limit) {
         limit

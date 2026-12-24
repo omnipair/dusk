@@ -684,10 +684,6 @@ acceptedOneUseHelpers.set("programs/dusk/src/math/op_gamm.rs", new Set([
   "raw_coefficients", "build_bands", "coordinate_uncached", "native_geometry_at",
   "historical_mark_nad", "native_primitive_uncached", "analytic_residual",
   "cpmm_integral", "taylor_cell", "elasticity", "native_seed", "solve_output", "taylor_quotient_integral",
-  // Inverts the bounded mark and composes the invariant from the curve's
-  // private coordinate, primitive and integral; tested against the swap
-  // engine's endpoint.
-  "invariant_point_at_price_e18",
 ]));
 // Keep the rare four-limb path out of inlined Q56 arithmetic (the combined
 // SBF body exceeded LLVM branch range). Log range reduction owns its series

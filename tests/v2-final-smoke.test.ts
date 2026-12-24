@@ -6384,6 +6384,70 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(recentered.curve_revision.gt(recentered.risk_revision)).to.equal(true);
   });
 
+  // With a funded recenter due, an exit applies it first; an hLP order's
+  // trigger makes the same update, so it reads what the exit pays.
+  it("prices an hLP order trigger after the recenter its exit applies", async function () {
+    const config = marketConfig();
+    config.swapFeeBps = MIN_CONCENTRATED_SWAP_FEE_BPS;
+    config.divergenceFeeShareCapBps = 5_000 - MIN_CONCENTRATED_SWAP_FEE_BPS;
+    config.amm.peakAmplificationNad = new BN("4000000000");
+    config.amm.coreHalfWidthBps = 100;
+    config.amm.fadeWidthBps = 400;
+    config.amm.adjustmentStepNad = new BN("1000");
+    config.amm.divergenceFeeCoefficientNad = new BN("100000000000");
+    const fixture = await addBalancedLiquidity(81, config, {
+      baseDeposit: 100_000_000, quoteDeposit: 200_000_000, minSrlp: 1, baseMint: 500_000_000, quoteMint: 500_000_000,
+    });
+    const hedge = await openBaseHedge(fixture, 10_000_000);
+    await openQuoteHedge(fixture, 20_000_000);
+    const hLpAccounts = hlpSwapAccounts(fixture);
+    await swapBaseForQuote(fixture, hLpAccounts, 35_000_001, 1);
+    letPriceEmaFollowLastTrade(fixture);
+    await swapBaseForQuote(fixture, hLpAccounts, 35_000_000, 1);
+    const accountBefore = svm.getAccount(fixture.market)!;
+    const funded = accountCoder.decode("Market", Buffer.from(accountBefore.data)) as any;
+    expect(funded.amm.deferred_controller_target.kind).to.equal(2);
+    funded.amm.price_ema_e18 = funded.amm.last_trade_price_e18;
+    funded.amm.retention_target_stale = true;
+    const marketLayout = (accountCoder as any).accountLayouts.get("Market");
+    const marketBody = Buffer.alloc(accountBefore.data.length - 8);
+    const marketBodyLength = marketLayout.layout.encode(funded, marketBody);
+    svm.setAccount(fixture.market, {
+      ...accountBefore,
+      data: new Uint8Array(Buffer.concat([(accountCoder as any).accountDiscriminator("Market"), marketBody.subarray(0, marketBodyLength)])),
+    });
+    svm.warpToSlot(BigInt(funded.amm.last_observation_slot.add(new BN(1)).toString()));
+    svm.expireBlockhash();
+
+    const hlp = (await getAccount(connection as any, hedge.ownerBaseHlpAccount, undefined, TOKEN_2022_PROGRAM_ID)).amount / 2n;
+    const nav = BigInt((decodePreviewHlpOrderTriggerReturnData(await simulateReturnData(
+      await program.methods.previewHlpOrderTrigger({ targetAsset: 0, hlpAmount: new BN(hlp.toString()) })
+        .accounts({ market: fixture.market }).remainingAccounts(hLpAccounts).transaction())) as any).principalNavPerTokenNad.toString());
+    trackV2Instruction("previewHlpOrderTrigger", this.test?.title);
+    const centerBefore = funded.amm.center_price_e18;
+    const before = (await getAccount(connection as any, fixture.ownerBaseAccount)).amount;
+    const exit = await program.methods
+      .withdrawSingleSided({ hlpAmount: new BN(hlp.toString()), minTargetAmountOut: new BN(1) })
+      .accounts({
+        market: fixture.market, futarchyAuthority, owner: payer.publicKey,
+        baseMint: fixture.baseMint, quoteMint: fixture.quoteMint, srlpMint: fixture.srlpMint, targetHlpMint: fixture.baseHlpMint,
+        baseReserveVault: fixture.baseReserveVault, quoteReserveVault: fixture.quoteReserveVault,
+        ownerTargetAccount: fixture.ownerBaseAccount, ownerHlpAccount: hedge.ownerBaseHlpAccount,
+        hlpSrlpAccount: hedge.hlpSrlpAccount, baseYieldAccount: hedge.baseYieldAccount, quoteYieldAccount: hedge.quoteYieldAccount,
+        tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID, eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+      })
+      .remainingAccounts(hLpAccounts)
+      .transaction();
+    exit.instructions.unshift(ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }));
+    await connection.sendTransaction(exit, [payer]);
+    trackV2Instruction("withdrawSingleSided", this.test?.title);
+    const after = accountCoder.decode("Market", Buffer.from(svm.getAccount(fixture.market)!.data)) as any;
+    expect(after.amm.center_price_e18.eq(centerBefore)).to.equal(false);
+    const received = (await getAccount(connection as any, fixture.ownerBaseAccount)).amount - before;
+    const quoted = nav * hlp / 1_000_000_000n;
+    expect(received >= quoted && received - quoted <= hlp / 1_000_000_000n + 1n, `${received} vs ${quoted}`).to.equal(true);
+  });
+
   // Reserves whose curve products pass 128 bits: twelve million tokens a side,
   // and a $0.00001 token with $2M of total liquidity. Repeated one-way trades
   // of 2% of the pool make a recenter due on nearly every swap; none may
@@ -10663,6 +10727,29 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const filled = BigInt(after.hlp_funding_limit.quote.borrowed_bucket.toString());
     expect(filled > 4_000n * BigInt(unit) && filled <= 5_000n * BigInt(unit)).to.equal(true);
     expect(after.quote_side.daily_borrow_bucket.borrowed_bucket.toString()).to.equal("0");
+    // The deposit preview quotes what the day has left, in a fraction of the
+    // compute limit, and a deposit of its ceiling goes through.
+    const capacityTx = async () => {
+      svm.expireBlockhash();
+      const tx = await program.methods.previewHlpDepositCapacity().accountsStrict({
+        market: f.market, futarchyAuthority, baseMint: f.baseMint, quoteMint: f.quoteMint, targetHlpMint: f.baseHlpMint,
+      }).transaction();
+      tx.instructions.unshift(ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }));
+      return tx;
+    };
+    const capacity = decodePreviewHlpDepositCapacityReturnData(await simulateReturnData(await capacityTx())) as any;
+    expect(capacity.status).to.have.property("ready");
+    const ceiling = BigInt(capacity.fundingLimitGross.toString());
+    expect(ceiling > 0n && ceiling < 5_000n * BigInt(unit)).to.equal(true);
+    const measuredPreview = await connection.sendTransactionMeasured(await capacityTx(), [payer]);
+    trackV2Instruction("previewHlpDepositCapacity", this.test?.title);
+    // The basis is read once: about 100k here, against 443k when the search
+    // recomputed it at every step.
+    expect(Number(measuredPreview.computeUnits) < 200_000, String(measuredPreview.computeUnits)).to.equal(true);
+    svm.expireBlockhash();
+    await openBaseHedge(f, Number(ceiling));
+    const used = decodePreviewHlpDepositCapacityReturnData(await simulateReturnData(await capacityTx())) as any;
+    expect("dailyLimitUsed" in used.status || BigInt(used.fundingLimitNet.toString()) < BigInt(unit)).to.equal(true);
   });
 
   it("settles the vaults' funding before an hLP exit given both vaults' accounts", async function () {

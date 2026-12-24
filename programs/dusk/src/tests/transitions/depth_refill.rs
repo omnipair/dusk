@@ -2079,3 +2079,69 @@ fn the_hlp_limit_counts_what_a_vault_borrows_beside_an_unpriced_remainder() {
         check(&format!("{regime:?} after a kept loss"), &m);
     }
 }
+
+/// An oracle-guided pool, with both vaults open.
+fn guided_vault_pool(lambda_bps: u16) -> Market {
+    let mut m = pool(Pool::Guided(lambda_bps));
+    m.synchronize_tranche_income();
+    m.config.target_hlp_leverage_bps = 20_000;
+    m.config.settlement_divergence_bps = 10_000;
+    for asset in [MarketAsset::Base, MarketAsset::Quote] {
+        m.deposit_hlp_backing(asset, 100_000).unwrap();
+        m.finalize_amm_transition_and_observe_risk(0).unwrap();
+    }
+    m
+}
+
+/// On an oracle-guided market the daily hLP funding limit reads the guided
+/// curve, so a swap in the same slot moves a deposit's count no more than on
+/// a native one.
+#[test]
+fn a_push_moves_no_hlp_count_on_a_guided_market() {
+    for lambda_bps in [5_000_u16, 9_990] {
+        for target in [MarketAsset::Base, MarketAsset::Quote] {
+            for (asset_in, push) in [(target, 300_000_u64), (target.opposite(), 300_000)] {
+                let m = guided_vault_pool(lambda_bps);
+                let honest = m.hlp_funding_at_ema(target, 50_000).unwrap();
+                let mut pushed = m.clone();
+                if swap_at(&mut pushed, asset_in, push, SLOT).is_none() {
+                    continue;
+                }
+                let counted = pushed.hlp_funding_at_ema(target, 50_000).unwrap();
+                assert!(
+                    counted.abs_diff(honest) <= honest / 10_000 + 2,
+                    "lambda {lambda_bps}, {target:?} vault, {push} {asset_in:?} in: {honest} -> {counted}"
+                );
+            }
+        }
+    }
+}
+
+/// An exit that settles the vaults' funding first, beside a frozen vault,
+/// observes risk on the refitted curve: its directional EMAs stay where they
+/// were, as a plain exit leaves them.
+#[test]
+fn an_exit_that_settles_first_keeps_the_risk_price_beside_a_frozen_vault() {
+    for amplification in [4_u64, 20] {
+        for rise in [30_u128, 90] {
+            let mut m = hlp_pool(amplification, 500_000, 100_000);
+            m.prepare_amm_for_swap(SLOT).unwrap();
+            m.debt.quote_borrow_index_nad = 3 * NAD as u128;
+            m.freeze_negative_hlp_vaults().unwrap();
+            m.debt.base_borrow_index_nad = m.debt.base_borrow_index_nad * (100 + rise) / 100;
+            m.recognize_interest(MarketAsset::Base).unwrap();
+            m.recognize_interest(MarketAsset::Quote).unwrap();
+            let before = (m.risk.directional_base_price_ema_e18, m.risk.directional_quote_price_ema_e18);
+            let receipts = m.quote_hlp_vault.hlp_supply / 3;
+            let mut n = m.clone();
+            n.settle_hlp_funding().unwrap().expect("funding is owed");
+            n.withdraw_single_sided(MarketAsset::Quote, receipts).unwrap();
+            n.finalize_amm_transition_and_observe_risk(SLOT).unwrap();
+            let after = (n.risk.directional_base_price_ema_e18, n.risk.directional_quote_price_ema_e18);
+            assert!(
+                after.0 >= before.0 - before.0 / 1_000_000 && after.1 >= before.1 - before.1 / 1_000_000,
+                "{amplification}x, +{rise}%: directional EMAs {before:?} -> {after:?}"
+            );
+        }
+    }
+}

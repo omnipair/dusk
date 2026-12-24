@@ -2304,17 +2304,19 @@ fn preview_caps_hlp_deposits_at_what_the_day_has_left() {
         let (status, limit, _) = preview_hlp_funding_limit(&mut market, target, supply, false, &clock).unwrap();
         assert_eq!(status, HlpDepositStatus::Ready);
         let daily = market.daily_limit_for_side(borrowed, 100).unwrap();
-        assert!(limit > 0 && market.hlp_funding_at_ema(target, limit).unwrap() <= daily);
-        assert!(market.hlp_funding_at_ema(target, limit + 1).unwrap() > daily);
+        // One count atom inside the day, for the instruction's own final curve.
+        assert!(limit > 0 && market.hlp_funding_at_ema(target, limit).unwrap() < daily);
+        assert!(market.hlp_funding_at_ema(target, limit + 1).unwrap() >= daily);
         let mut at_limit = market.clone();
         at_limit.deposit_single_sided(target, limit, 1).unwrap();
         at_limit.finalize_amm_transition_and_observe_risk(clock.slot).unwrap();
         at_limit.record_hlp_deposit_funding(target, limit, clock.slot, daily).unwrap();
         let mut above = market.clone();
-        above.deposit_single_sided(target, limit + 1, 1).unwrap();
+        let over = limit + limit / 100;
+        above.deposit_single_sided(target, over, 1).unwrap();
         above.finalize_amm_transition_and_observe_risk(clock.slot).unwrap();
         assert_eq!(
-            above.record_hlp_deposit_funding(target, limit + 1, clock.slot, daily).unwrap_err(),
+            above.record_hlp_deposit_funding(target, over, clock.slot, daily).unwrap_err(),
             ErrorCode::HlpDailyLimitExceeded.into()
         );
         // A used-up day.

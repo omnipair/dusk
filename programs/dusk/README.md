@@ -334,8 +334,10 @@ apart from the public borrow buckets: at most `max_daily_bps` of the borrowed
 asset's borrow depth a day, measured as for the borrow limit and sized before the
 deposit. A deposit counts the funding it carries at the symmetric EMA price
 (`Market::hlp_funding_at_ema`): the off-curve part of the basis, which is stored
-and no swap moves, is carried from the curve's point at the spot price to its
-point at the EMA, and the hedge is sized on that basis. An exit frees the same
+and which no swap moves (a depth-refill step returns a bounded slice of it, at
+most half a base fee per trade), is carried from the curve's point at the spot price to its
+point at the EMA (on an oracle-guided market, from the bounded curve's priced
+point to its own point at the EMA), and the hedge is sized on that basis. An exit frees the same
 measure of what it takes out. Both run on the final curve of the instruction. A
 swap in the same transaction moves neither the EMA nor the carried part, so a swap
 before and after a deposit neither widens the day nor uses it up for others; the
@@ -350,7 +352,7 @@ deposit borrows about 3.12 USDC per META at an EMA price of 2.26). The operator 
 `DailyHlpFundingLimit`, in the daily-limit family. Rescues and closes that repay a
 vault free nothing; the bucket drains with time. A deposit past the limit fails
 with `HlpDailyLimitExceeded`, and `preview_hlp_deposit_capacity` caps its ceiling
-at what the day has left (status `DailyLimitUsed` once none is).
+one count atom inside what the day has left (status `DailyLimitUsed` once none is).
 
 The limit is the last field of the `Market` account. A market created before it
 cannot be read until `extend_market` appends it, which anyone may call once; the

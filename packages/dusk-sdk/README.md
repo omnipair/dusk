@@ -539,8 +539,8 @@ remaining accounts (the srLP mint, then the base and quote vaults' srLP accounts
 the prefix `dusk.write` passes for hLP deposits), so its trigger and exit both
 settle the vaults' funding first; without them it fails
 `HlpSettlementAccountsRequired`. Such an execution measured 300k–345k compute
-units with little unpaid funding and about 640k after a month of it, when the
-trigger and the exit both settle; set the limit accordingly.
+units with little unpaid funding and up to about 730k after a month of it, when
+the trigger and the exit both settle; set the limit accordingly.
 
 For leverage TP/SL, set `triggerPriceE18` to the symmetric EMA threshold in
 whole debt tokens per collateral token, at `PRICE_SCALE`. Set `minOwnerPayout`

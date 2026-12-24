@@ -2036,13 +2036,33 @@ impl Market {
     /// A swap in the same transaction moves neither the EMA nor the carry; at
     /// an EMA equal to the spot price this is the deposit's own sizing.
     pub(crate) fn hlp_funding_at_ema(&self, target: MarketAsset, amount: u64) -> Result<u64> {
-        let cache = self.amm.concentrated_curve_cache;
-        let geometry = cache.geometry()?;
-        let spot = self
-            .current_concentrated_spot_price_e18()?
-            .ok_or(ErrorCode::InsufficientLiquidity)?;
-        let at_spot = geometry.point_at_price_e18_prevalidated(spot, cache.tail_liquidity)?;
-        let at_ema = geometry.point_at_price_e18_prevalidated(self.risk.base_price_ema_e18, cache.tail_liquidity)?;
+        let basis = self.hlp_basis_at_ema(target)?;
+        self.hlp_funding_on_basis(target, amount, basis)
+    }
+
+    /// The ownership basis `hlp_funding_at_ema` sizes a hedge on, as
+    /// `(target, borrowed)` reserves in market amount units.
+    pub(crate) fn hlp_basis_at_ema(&self, target: MarketAsset) -> Result<(u128, u128)> {
+        let ema = self.risk.base_price_ema_e18;
+        let (at_spot, at_ema) = match self.bounded_curve()? {
+            // An oracle-guided market prices on its bounded curve: take its
+            // priced point and the curve's own point at the EMA through it.
+            Some(curve) => {
+                let priced = self.ordinary_curve_point_nad()?;
+                (priced, curve.invariant_point_at_price_e18(priced, ema)?)
+            }
+            None => {
+                let cache = self.amm.concentrated_curve_cache;
+                let geometry = cache.geometry()?;
+                let spot = self
+                    .current_concentrated_spot_price_e18()?
+                    .ok_or(ErrorCode::InsufficientLiquidity)?;
+                (
+                    geometry.point_at_price_e18_prevalidated(spot, cache.tail_liquidity)?,
+                    geometry.point_at_price_e18_prevalidated(ema, cache.tail_liquidity)?,
+                )
+            }
+        };
         let (basis_base, basis_quote) = self.integrated_curve_state_nad()?.ownership_basis()?;
         let carry = |ema: u128, basis: u128, spot: u128| -> Result<u128> {
             let signed = |value: u128| i128::try_from(value).map_err(|_| ErrorCode::MarketMathOverflow);
@@ -2059,6 +2079,12 @@ impl Market {
             MarketAsset::Quote => (quote, base),
         };
         require!(target_reserve > 0, ErrorCode::InsufficientLiquidity);
+        Ok((target_reserve, borrowed_reserve))
+    }
+
+    /// The funding a hedge of `amount` takes on `basis` (see `hlp_basis_at_ema`).
+    pub(crate) fn hlp_funding_on_basis(&self, target: MarketAsset, amount: u64, basis: (u128, u128)) -> Result<u64> {
+        let (target_reserve, borrowed_reserve) = basis;
         let amount_nad = self.normalize_amount(u128::from(amount), self.side(target).asset_decimals)?;
         let funding_nad = mul_div_u128(amount_nad, borrowed_reserve, target_reserve)?;
         self.denormalize_amount_floor(funding_nad, self.side(target.opposite()).asset_decimals)
@@ -2119,6 +2145,13 @@ impl Market {
         checkpoint_hlp_yield_from_srlp(self, MarketAsset::Quote)?;
         let (base, quote) = prepare_concentrated_hlp_transition_at_current_state(self)?
             .consume(self, crate::transitions::ProtocolCash::IfCashAllows)?;
+        if (base.interest_paid > 0 || quote.interest_paid > 0) && !self.curve_wiped() {
+            // Paid funding kept the priced point, which can scale it down
+            // after the curve was last fitted. Refit, so what follows (the
+            // exit's quote and its risk observation) reads the final depth.
+            let slot = Clock::get().map(|clock| clock.slot).unwrap_or(self.last_update_slot);
+            self.checkpoint_amm_neutral_inventory_raw(slot, None)?;
+        }
         Ok(Some([base, quote]))
     }
 
