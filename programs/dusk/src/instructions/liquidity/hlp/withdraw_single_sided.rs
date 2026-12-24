@@ -341,6 +341,9 @@ impl<'info> WithdrawSingleSided<'info> {
             ctx.accounts
                 .market
                 .finalize_amm_transition_and_observe_risk(current_slot)?;
+            ctx.accounts
+                .market
+                .release_hlp_exit_funding(target_asset, receipt.target_amount_out);
         }
 
         // Burn backing srLP and transfer the released target asset to the owner.

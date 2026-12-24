@@ -2731,6 +2731,11 @@ export type LeverageDelegate = {
       "code": 6012,
       "name": "positionStillOpen",
       "msg": "The order's position is still open"
+    },
+    {
+      "code": 6013,
+      "name": "hlpSettlementAccountsRequired",
+      "msg": "An hLP order executes with both vaults' srLP accounts first"
     }
   ],
   "types": [

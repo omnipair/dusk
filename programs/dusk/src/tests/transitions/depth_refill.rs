@@ -2030,3 +2030,52 @@ fn depth_refill_measure_drift_with_flow() {
         }
     }
 }
+
+/// The daily hLP funding limit beside an unpriced remainder, left by paid
+/// funding or by a kept loss: with the EMA at the spot price, a deposit into
+/// either vault counts the funding the vault takes for it.
+#[test]
+fn the_hlp_limit_counts_what_a_vault_borrows_beside_an_unpriced_remainder() {
+    let check = |label: &str, market: &Market| {
+        let mut m = market.clone();
+        let spot = m.current_concentrated_spot_prices_e18().unwrap().unwrap();
+        (m.risk.base_price_ema_e18, m.risk.quote_price_ema_e18) = (spot.base_e18, spot.quote_e18);
+        (m.risk.base_price_ema_remainder_nad, m.risk.quote_price_ema_remainder_nad) = (0, 0);
+        for target in [MarketAsset::Base, MarketAsset::Quote] {
+            let debt = |n: &Market| match target {
+                MarketAsset::Base => n.base_hlp_vault.debt_principal,
+                MarketAsset::Quote => n.quote_hlp_vault.debt_principal,
+            };
+            let mut n = m.clone();
+            n.update_at_slot(SLOT).unwrap();
+            let before = debt(&n);
+            n.deposit_single_sided(target, 10_000, 1).unwrap();
+            n.finalize_amm_transition_and_observe_risk(SLOT).unwrap();
+            let added = debt(&n) - before;
+            let counted = n.hlp_funding_at_ema(target, 10_000).unwrap();
+            assert!(
+                added.abs_diff(counted) <= counted / 1_000 + 2,
+                "{label}, {target:?} vault: counted {counted}, funding {added}"
+            );
+        }
+    };
+    let mut remainders = 0;
+    for (amplification, base_hlp) in [(1, 300_000), (1, 1_000_000), (4, 1_000_000)] {
+        for rise in [5_u128, 20, 50] {
+            let mut m = hlp_pool(amplification, base_hlp, 0);
+            m.debt.quote_borrow_index_nad = m.debt.quote_borrow_index_nad * (100 + rise) / 100;
+            m.recognize_interest(MarketAsset::Quote).unwrap();
+            if swap_at(&mut m, MarketAsset::Quote, 1_000, SLOT).is_none() {
+                continue;
+            }
+            remainders += usize::from(offsets(&m) != (0, 0));
+            check(&format!("{amplification}x, vault {base_hlp}, funding +{rise}%"), &m);
+        }
+    }
+    assert!(remainders >= 6, "only {remainders} pools kept a remainder");
+    for regime in [Regime::Hlp1, Regime::Hlp4] {
+        let (m, _) = after_loss(regime, Scenario::OneSide).expect("a kept loss");
+        assert!(offsets(&m) != (0, 0));
+        check(&format!("{regime:?} after a kept loss"), &m);
+    }
+}

@@ -1726,3 +1726,54 @@ fn relaunched_oracle_market_starts_at_its_live_tail() {
         );
     }
 }
+
+/// Beside a frozen vault, with the EMA at the spot price, the daily hLP
+/// funding limit counts a deposit into the other vault at the funding it takes.
+#[test]
+fn the_hlp_limit_counts_what_a_vault_borrows_beside_a_frozen_vault() {
+    use crate::transitions::{amm::SwapRequest, liquidity::SwapCashPolicy, LeverageSwapFeeCredit};
+    for config in [AmmConfig::default(), concentrated_config()] {
+        for push in [0_u64, 20_000, 100_000] {
+            let mut market = market_with_liquidity(config);
+            market.deposit_single_sided(MarketAsset::Base, 500_000 * NAD, 1).unwrap();
+            market.deposit_single_sided(MarketAsset::Quote, 100_000 * NAD, 1).unwrap();
+            market.prepare_amm_for_swap(2).unwrap();
+            market.debt.quote_borrow_index_nad = 3 * NAD as u128;
+            market.freeze_negative_hlp_vaults().unwrap();
+            assert_eq!(market.amm.frozen_hlp_mask, 1);
+            if push > 0 {
+                let mut prepared = SwapRequest {
+                    current_slot: 2,
+                    current_unix_timestamp: 0,
+                    asset_in: MarketAsset::Quote,
+                    reserve_credit: push * NAD,
+                    protocol_fee_bps: 0,
+                }
+                .prepare(&mut market)
+                .unwrap();
+                let credit = LeverageSwapFeeCredit::from_total_actual_credit(
+                    &prepared.leverage_quote(),
+                    prepared.quote.fee.claimable_fee_debit,
+                )
+                .unwrap();
+                prepared
+                    .apply(&mut market, SwapCashPolicy::Spot, credit, 2, 0, Default::default(), None)
+                    .unwrap();
+            }
+            let spot = market.current_concentrated_spot_prices_e18().unwrap().unwrap();
+            (market.risk.base_price_ema_e18, market.risk.quote_price_ema_e18) = (spot.base_e18, spot.quote_e18);
+            (market.risk.base_price_ema_remainder_nad, market.risk.quote_price_ema_remainder_nad) = (0, 0);
+            let mut n = market.clone();
+            let before = n.quote_hlp_vault.debt_principal;
+            let amount = 10_000 * NAD;
+            n.deposit_single_sided(MarketAsset::Quote, amount, 1).unwrap();
+            n.finalize_amm_transition_and_observe_risk(2).unwrap();
+            let added = n.quote_hlp_vault.debt_principal - before;
+            let counted = n.hlp_funding_at_ema(MarketAsset::Quote, amount).unwrap();
+            assert!(
+                added.abs_diff(counted) <= counted / 1_000 + 2,
+                "push {push}: counted {counted}, funding {added}"
+            );
+        }
+    }
+}

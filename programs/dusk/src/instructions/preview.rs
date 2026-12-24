@@ -1438,7 +1438,7 @@ fn preview_hlp_funding_limit(
     // The deposit also counts against the day's hLP funding limit, at the
     // value the deposit instruction counts. The count rises with the amount.
     let borrowed = target.opposite();
-    let daily = market.daily_limit_for_side(borrowed, market.hlp_funding_limit.max_daily_bps)?;
+    let daily = market.hlp_daily_funding_limit(target)?;
     let bucket = match borrowed {
         MarketAsset::Base => market.hlp_funding_limit.base,
         MarketAsset::Quote => market.hlp_funding_limit.quote,

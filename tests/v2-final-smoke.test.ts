@@ -13091,7 +13091,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       }).remainingAccounts(buildLpTransferHookAccountMetas({ lpMint: f.baseHlpMint, market: f.market, sourceOwner: payer.publicKey,
         destinationOwner: order, baseMint: f.baseMint, quoteMint: f.quoteMint, tokenKind: "hlp" })).transaction(), [payer]);
       const ownerBefore = (await getAccount(connection as any, f.ownerBaseAccount, undefined, assetProgram)).amount;
-      const execute = async (recipient = feeRecipient) => {
+      // The executor passes both vaults' srLP accounts first, so the trigger
+      // and the exit read the settled vault; without them the order refuses.
+      const execute = async (recipient = feeRecipient, settle = true) => {
         svm.expireBlockhash();
         return connection.sendTransaction(await leverageDelegateProgram.methods.executeHlpOrder({ orderId }).accounts({
           order, market: f.market, futarchyAuthority, baseMint: f.baseMint, quoteMint: f.quoteMint,
@@ -13100,8 +13102,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
           ...yieldAccounts, ownerTargetAccount: f.ownerBaseAccount, executorTargetAccount, executor: executor.publicKey,
           orderOwner: payer.publicKey, duskEventAuthority: eventAuthority(), duskProgram: DUSK_PROGRAM_ID,
           protocolFee: { feeRecipient: recipient }, tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
-        }).transaction(), [payer, executor]);
+        }).remainingAccounts(settle ? hlpSwapAccounts(f) : []).transaction(), [payer, executor]);
       };
+      await rejectsWith(() => execute(feeRecipient, false), "HlpSettlementAccountsRequired");
       let rejected = false;
       try { await execute(executorTargetAccount); } catch { rejected = true; }
       expect(rejected).to.equal(true);

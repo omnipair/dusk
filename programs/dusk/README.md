@@ -293,7 +293,9 @@ throughout, however large the unpaid funding. No funds are lost.
 
 An hLP order's trigger (`preview_hlp_order_trigger`) reads the exit the order
 then makes with the same accounts: given the prefix, both settle the funding
-first; without it, both price the sale. Protection orders' hLP exits go through
+first; without it, both price the sale. The leverage delegate executes an hLP
+order only with the prefix (decided with the user, 2026-12-24), so an executor
+cannot fire a stop on the lower sale price. Protection orders' hLP exits go through
 the leverage delegate without the prefix, so they pay by the sale: settling there
 would add about 130k compute units to a repayment already near Solana's 1.4M
 limit. In a dominated pool such an exit can wait; any swap in an earlier
@@ -325,18 +327,23 @@ and the rate controller. Junior LPs still back potential hLP losses. All indexed
 funding therefore counts in the controller's shared junior-coverage calculation.
 
 **Daily hLP funding limit** (decided with the user, 2026-12-24). A vault hedges a
-deposit by borrowing the other asset at the curve's reserve ratio. That funding
-counts against a 24-hour leaky bucket per borrowed asset (`Market::hlp_funding_limit`),
+deposit by borrowing the other asset at the ratio of the pool's ownership
+basis: the priced curve plus what lies off it, the unpriced remainder of paid
+funding and a frozen vault's carve-outs. That funding counts against a 24-hour leaky bucket per borrowed asset (`Market::hlp_funding_limit`),
 apart from the public borrow buckets: at most `max_daily_bps` of the borrowed
-asset's borrow depth a day, measured as for the borrow limit. A deposit counts the
-funding it carries at the symmetric EMA price, the curve's reserve ratio there
-(`Market::hlp_funding_at_ema`), and an exit frees the same measure of what it
-takes out. That reads only the curve's shape and the EMA, which a swap in the same
-transaction moves neither, so a swap before and after a deposit neither widens the
-day nor uses it up for others; the re-hedges swaps make at the curve price meter
-nothing. Where the EMA matches the price, it is the vault's funding to the atom,
-on constant-product and concentrated curves, centred or not. The limit starts
-at the market's daily borrow limit. On the live market at the upgrade that is 30%:
+asset's borrow depth a day, measured as for the borrow limit and sized before the
+deposit. A deposit counts the funding it carries at the symmetric EMA price
+(`Market::hlp_funding_at_ema`): the off-curve part of the basis, which is stored
+and no swap moves, is carried from the curve's point at the spot price to its
+point at the EMA, and the hedge is sized on that basis. An exit frees the same
+measure of what it takes out. Both run on the final curve of the instruction. A
+swap in the same transaction moves neither the EMA nor the carried part, so a swap
+before and after a deposit neither widens the day nor uses it up for others; the
+re-hedges swaps make at the curve price meter nothing. With the EMA at the spot
+price the count is the deposit's own funding, on constant-product and
+concentrated curves, centred or not, beside an unpriced remainder or a frozen
+vault. The limit starts
+at the market's daily borrow limit. On the live market (slot 485,260,259) that is 30%:
 about 342 USDC of funding a day, about 109 META of META vault deposits, and 147
 META, about 459 USDC of USDC vault deposits (the curve sits off centre: a META
 deposit borrows about 3.12 USDC per META at an EMA price of 2.26). The operator changes it with
@@ -347,7 +354,7 @@ at what the day has left (status `DailyLimitUsed` once none is).
 
 The limit is the last field of the `Market` account. A market created before it
 cannot be read until `extend_market` appends it, which anyone may call once; the
-payer funds the extra rent (114 bytes, about 0.0008 SOL). Run it right after the
+payer funds the rent for the 114 extra bytes. Run it right after the
 program upgrade.
 
 hLP funding debt pays the full indexed rate. Its interest never rebates either

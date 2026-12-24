@@ -2308,11 +2308,13 @@ fn preview_caps_hlp_deposits_at_what_the_day_has_left() {
         assert!(market.hlp_funding_at_ema(target, limit + 1).unwrap() > daily);
         let mut at_limit = market.clone();
         at_limit.deposit_single_sided(target, limit, 1).unwrap();
-        at_limit.record_hlp_deposit_funding(target, limit, clock.slot).unwrap();
+        at_limit.finalize_amm_transition_and_observe_risk(clock.slot).unwrap();
+        at_limit.record_hlp_deposit_funding(target, limit, clock.slot, daily).unwrap();
         let mut above = market.clone();
         above.deposit_single_sided(target, limit + 1, 1).unwrap();
+        above.finalize_amm_transition_and_observe_risk(clock.slot).unwrap();
         assert_eq!(
-            above.record_hlp_deposit_funding(target, limit + 1, clock.slot).unwrap_err(),
+            above.record_hlp_deposit_funding(target, limit + 1, clock.slot, daily).unwrap_err(),
             ErrorCode::HlpDailyLimitExceeded.into()
         );
         // A used-up day.

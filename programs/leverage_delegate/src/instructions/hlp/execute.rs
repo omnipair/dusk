@@ -91,6 +91,26 @@ impl<'info> ExecuteHlpOrder<'info> {
             LeverageDelegateError::InvalidTokenAccount
         );
 
+        // The trigger and the exit read the same exit. Given both vaults' srLP
+        // accounts first, both settle the funding the vaults owe, as a swap
+        // does, so the order reads its vault's settled value. Without them both
+        // would price a sale for that funding, lower, and an executor could
+        // choose it to fire a stop early.
+        let prefix = [
+            ctx.accounts.market.srlp_mint,
+            ctx.accounts.market.base_hlp_vault.srlp_vault,
+            ctx.accounts.market.quote_hlp_vault.srlp_vault,
+        ];
+        require!(
+            ctx.remaining_accounts.len() >= prefix.len()
+                && ctx
+                    .remaining_accounts
+                    .iter()
+                    .zip(prefix)
+                    .all(|(account, key)| *account.key == key),
+            LeverageDelegateError::HlpSettlementAccountsRequired
+        );
+
         let trigger_preview = fetch_hlp_order_trigger_preview(
             ctx.accounts,
             ctx.remaining_accounts,

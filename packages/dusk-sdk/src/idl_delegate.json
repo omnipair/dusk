@@ -2725,6 +2725,11 @@
       "code": 6012,
       "name": "PositionStillOpen",
       "msg": "The order's position is still open"
+    },
+    {
+      "code": 6013,
+      "name": "HlpSettlementAccountsRequired",
+      "msg": "An hLP order executes with both vaults' srLP accounts first"
     }
   ],
   "types": [

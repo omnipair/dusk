@@ -757,6 +757,18 @@ Two blind `nemesis-auditor` runs on 37540643: trades, vaults and the new limit
 | N-04 | Info | SDK gaps: no `executeHlpOrder` builder; an unextended market throws `RangeError`; stale delegate IDL; no `OutflowCap` update. | Delegate IDL regenerated; `outflowCapParameterUpdate` added with a round trip. Keepers build hLP order executions themselves: to settle first they pass the prefix and a higher compute limit (411k units measured for the settling exit alone; the trigger now settles too). The `RangeError` lasts only until the extension. |
 | N-05, N-06 | Info | Netted vault funding emits no `BorrowInterestPaid`; two sub-share roundings. | Accepted: same as the deployed program, no funds affected. |
 
+### Eighth audits of the upgrade branch (2026-12-24)
+
+Two blind `nemesis-auditor` runs on d13fa8a1, both PASS.
+
+| ID | Severity | Finding | Resolution |
+| --- | --- | --- | --- |
+| O-L1 | Low (borderline) | The limit measured the priced curve, while a vault borrows on the pool's ownership basis, which also holds the unpriced remainder of paid funding and kept losses, and a frozen vault's carve-outs: 1.1–1.5x where paid funding left a remainder, up to 4x after a kept loss, 1.07x beside a frozen vault. Not attacker-made. | Fixed. `hlp_funding_at_ema` carries the stored off-curve part of the basis (basis minus the curve's point at the spot price) to the curve's point at the EMA and sizes the hedge on that. Count and release run on the instruction's final curve; the day's limit is sized before the deposit, so the preview quotes it exactly. `the_hlp_limit_counts_what_a_vault_borrows_beside_an_unpriced_remainder` (paid funding 5/20/50%, kept losses) and `..._beside_a_frozen_vault`: within 0.1% with the EMA at the spot price; with the carry off, both fail. The push test still passes. |
+| P-L1 / O-I1 | Low | The executor chose whether an hLP order's trigger and exit settle funding or price the sale, so a stop could fire early on the lower sale price. | Owner decision: the delegate executes an hLP order only with both vaults' srLP accounts first (`HlpSettlementAccountsRequired` otherwise). The order-fee LiteSVM test executes with them and checks the refusal without. Keepers pass the three accounts and a compute limit for a settling execution. |
+| O-I2 | Info | The closeout quoted 411k units for a settling exit through the delegate; the CPMM fixture used 301k. | Both are fixture-specific; the SDK readme gives the higher figure for budgeting. |
+| P-I1 | Info | The trigger preview fails on a frozen vault. | Accepted: the exit is refused there anyway. |
+| P-I2 | Info | The SDK named the wrong family when a bundle carries two daily limits. | Fixed: the error names the daily-limit family and both updates. |
+
 ### Compute pass (2026-12-24)
 
 Same results, less work: a trade keeps the two curves it alternates between,

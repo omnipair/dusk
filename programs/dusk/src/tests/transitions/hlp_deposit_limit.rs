@@ -24,10 +24,11 @@ fn market(limit_bps: u16) -> Market {
 fn deposit(m: &mut Market, target: MarketAsset, amount: u64, slot: u64) -> Result<u64> {
     let mut n = m.clone();
     n.update_at_slot(slot)?;
+    let limit = n.hlp_daily_funding_limit(target)?;
     n.deposit_single_sided(target, amount, 1)?;
-    let counted = n.hlp_funding_at_ema(target, amount)?;
-    n.record_hlp_deposit_funding(target, amount, slot)?;
     n.finalize_amm_transition_and_observe_risk(slot)?;
+    let counted = n.hlp_funding_at_ema(target, amount)?;
+    n.record_hlp_deposit_funding(target, amount, slot, limit)?;
     n.assert_market_invariants()?;
     *m = n;
     Ok(counted)
@@ -90,8 +91,9 @@ fn hlp_deposits_add_at_most_a_day_of_funding_on_their_own_limit() {
             Quote => m.quote_hlp_vault.hlp_supply,
         };
         let mut exited = m.clone();
-        exited.withdraw_single_sided(target, receipts / 2).unwrap();
+        let receipt = exited.withdraw_single_sided(target, receipts / 2).unwrap();
         exited.finalize_amm_transition_and_observe_risk(2).unwrap();
+        exited.release_hlp_exit_funding(target, receipt.target_amount_out);
         let freed = largest_deposit(&exited, target, 2);
         assert!(freed.abs_diff(limit / 2) <= limit / 50, "{freed} of {}", limit / 2);
     }
@@ -134,7 +136,9 @@ fn a_push_around_a_deposit_neither_widens_nor_uses_up_the_day() {
                 Base => m.base_hlp_vault.hlp_supply,
                 Quote => m.quote_hlp_vault.hlp_supply,
             };
-            m.withdraw_single_sided(target, receipts).unwrap();
+            let receipt = m.withdraw_single_sided(target, receipts).unwrap();
+            m.finalize_amm_transition_and_observe_risk(2).unwrap();
+            m.release_hlp_exit_funding(target, receipt.target_amount_out);
             let left = m.hlp_funding_limit.bucket_mut(borrowed).borrowed_bucket;
             assert!(left <= counted / 50, "push {push}: {left} of {counted} left used");
         }

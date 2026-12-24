@@ -653,7 +653,10 @@ export function canonicalParameterUpdates(updates: readonly ParameterUpdate[]): 
   const sorted = [...updates].sort((left, right) => parameterFamilyCode(left) - parameterFamilyCode(right));
   for (let index = 1; index < sorted.length; index += 1) {
     if (parameterFamilyCode(sorted[index - 1]!) === parameterFamilyCode(sorted[index]!)) {
-      throw new Error(`a proposal changes the ${sorted[index]!.kind} family more than once`);
+      const family = parameterFamilyCode(sorted[index]!) === 4
+        ? `daily-limit (${sorted[index - 1]!.kind}, ${sorted[index]!.kind})`
+        : sorted[index]!.kind;
+      throw new Error(`a proposal changes the ${family} family more than once`);
     }
   }
   sorted.forEach(assertParameterUpdate);
