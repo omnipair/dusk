@@ -452,7 +452,7 @@ proptest! {
         let (target, own, other) = if base { (MarketAsset::Base, outside.0, outside.1) } else { (MarketAsset::Quote, outside.1, outside.0) };
         let equity = own * u128::from(equity_ppm) / 1_000_000;
         // Amounts no market can hold are refused.
-        let Ok(settled) = market.settle_hlp_equity(target, prices, equity, 0, outside, supply) else { return Ok(()) };
+        let Ok(settled) = market.settle_hlp_equity(target, prices, equity, outside, supply) else { return Ok(()) };
         let borrowed = target.opposite();
         let atom = |asset: MarketAsset| market.normalize_amount(1, market.side(asset).asset_decimals).unwrap();
         let worth = |units: u128| prices.convert(units, borrowed, target, Rounding::Down).unwrap();

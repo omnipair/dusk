@@ -1050,11 +1050,10 @@ fn a_loss_on_the_remainder_axis_keeps_the_price() {
 }
 
 
-/// A swap pays hLP funding when cash covers the payment's protocol share and
-/// the trader's output; the payment itself stays in reserve cash. When cash
-/// cannot cover the share, the swap still executes and carries the funding.
+/// Every swap settles hLP funding. Only the payment's protocol share leaves
+/// reserve cash; what cash cannot pay of it stays with the LPs.
 #[test]
-fn funding_payment_needs_only_its_protocol_share_in_cash() {
+fn funding_payment_takes_only_its_protocol_share_from_cash() {
     let spd = crate::constants::MS_PER_DAY / crate::constants::TARGET_MS_PER_SLOT;
     let d1 = 2 + spd;
     for markup in [0_u16, 2_000] {
@@ -1080,14 +1079,14 @@ fn funding_payment_needs_only_its_protocol_share_in_cash() {
         assert_eq!(paying.quote_side.reserves.cash_reserve, cash0 - out - receipt.protocol_paid);
         paying.assert_market_invariants().unwrap();
 
-        // Leave cash just short of the output plus the protocol share: the
-        // swap carries the funding instead of failing.
+        // Leave cash one atom short of the output plus the protocol share: the
+        // swap pays the share but for that atom.
         if markup > 0 {
-            let mut carrying = start.clone();
-            let short = carrying.quote_side.reserves.cash_reserve - (out + receipt.protocol_paid) + 1;
-            carrying.debt.add_isolated_debt(MarketAsset::Quote, short).unwrap();
-            carrying.quote_side.reserves.cash_reserve -= short;
-            carrying.recognize_interest(MarketAsset::Quote).unwrap();
+            let mut scarce = start.clone();
+            let short = scarce.quote_side.reserves.cash_reserve - (out + receipt.protocol_paid) + 1;
+            scarce.debt.add_isolated_debt(MarketAsset::Quote, short).unwrap();
+            scarce.quote_side.reserves.cash_reserve -= short;
+            scarce.recognize_interest(MarketAsset::Quote).unwrap();
             let mut prepared = SwapRequest {
                 current_slot: d1,
                 current_unix_timestamp: 0,
@@ -1095,12 +1094,14 @@ fn funding_payment_needs_only_its_protocol_share_in_cash() {
                 reserve_credit: 1_000,
                 protocol_fee_bps: 0,
             }
-            .prepare(&mut carrying)
+            .prepare(&mut scarce)
             .unwrap();
-            let finalized = prepared.finalize_state(&mut carrying, d1, 0, ProtocolAuctionSplit::default()).unwrap();
-            assert_eq!(finalized.base_rebalance.interest_paid, 0);
-            assert!(carrying.quote_side.fees.ledger.funding_recognized > 0);
-            carrying.assert_market_invariants().unwrap();
+            let finalized = prepared.finalize_state(&mut scarce, d1, 0, ProtocolAuctionSplit::default()).unwrap();
+            assert_eq!(finalized.base_rebalance.interest_paid, receipt.interest_paid);
+            assert_eq!(finalized.base_rebalance.protocol_paid, receipt.protocol_paid - 1);
+            assert_eq!(scarce.quote_side.reserves.cash_reserve, 0);
+            assert_eq!(scarce.quote_side.fees.ledger.funding_recognized, 0);
+            scarce.assert_market_invariants().unwrap();
         }
     }
 }

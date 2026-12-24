@@ -436,7 +436,7 @@ fn flash_receivables_compose_with_same_market_swaps_and_independent_recovery() {
 }
 
 #[test]
-fn spot_swap_carries_hlp_interest_when_cash_only_covers_trader_output() {
+fn a_spot_swap_settles_hlp_funding_when_cash_only_covers_its_output() {
     use crate::transitions::{amm::SwapRequest, liquidity::SwapCashPolicy, LeverageSwapFeeCredit};
 
     for amp in [1, 4] {
@@ -487,23 +487,18 @@ fn spot_swap_carries_hlp_interest_when_cash_only_covers_trader_output() {
                 .unwrap_or_else(|e| panic!("amp={amp} target={target:?} apply: {e}"));
             let vault_after = if target == MarketAsset::Base { market.base_hlp_vault } else { market.quote_hlp_vault };
             let debt_after = Debt::shares_to_debt(vault_after.debt_shares, market.debt.borrow_index(borrowed)).unwrap();
-            assert_eq!(debt_after - u128::from(vault_after.debt_principal), interest_before);
-            assert_eq!(market.side(borrowed).reserves.cash_reserve, cash_before - output);
-            assert_eq!(result.base_rebalance.interest_paid + result.quote_rebalance.interest_paid, 0);
+            // The vault owes nothing more. The protocol's share takes the cash
+            // that is left, and the rest of it stays with the LPs.
+            assert_eq!(debt_after, u128::from(vault_after.debt_principal));
+            assert_eq!(market.side(borrowed).reserves.cash_reserve, 0);
+            let settled = if target == MarketAsset::Base { result.base_rebalance } else { result.quote_rebalance };
+            assert_eq!(u128::from(settled.interest_paid), interest_before);
+            assert_eq!(settled.protocol_paid, cash_before - output);
             market.assert_market_invariants().unwrap();
 
-            // A keeper can instead supply the missing token atomically while
-            // the original cash shortage persists.
-            let mut rescued = market.clone();
+            // With no funding owed, there is nothing to rescue.
             let fee = LeverageCollateralFee::default();
-            let (rescue, terms) = rescued.price_hlp_flash_recovery(target, fee, fee).unwrap();
-            assert!(!rescue.full);
-            rescued.begin_hlp_flash_recovery(rescue).unwrap();
-            rescued.settle_hlp_flash_recovery(rescue, terms, 2).unwrap();
-            let rescued_vault = if target == MarketAsset::Base { rescued.base_hlp_vault } else { rescued.quote_hlp_vault };
-            let rescued_debt = Debt::shares_to_debt(rescued_vault.debt_shares, rescued.debt.borrow_index(borrowed)).unwrap();
-            assert_eq!(rescued_debt, u128::from(rescued_vault.debt_principal));
-            rescued.assert_market_invariants().unwrap();
+            assert!(market.clone().price_hlp_flash_recovery(target, fee, fee).is_err());
 
             // Crossing the cash threshold must not let a same-slot trader
             // extract target tokens by reversing the ordinary spot swap.
@@ -527,8 +522,7 @@ fn spot_swap_carries_hlp_interest_when_cash_only_covers_trader_output() {
                 "amp={amp} target={target:?} compounding={compounding_bps} round trip output={reverse_user_output}");
             reversed.assert_market_invariants().unwrap();
 
-            // A later trade replenishes the borrowed asset. Interest remains
-            // indexed until a subsequent safe settlement pays it once.
+            // A later trade replenishes the borrowed asset.
             let mut replenish = SwapRequest {
                 current_slot: 2,
                 current_unix_timestamp: 0,
@@ -556,34 +550,13 @@ fn spot_swap_carries_hlp_interest_when_cash_only_covers_trader_output() {
                 .unwrap_or_else(|e| panic!("amp={amp} target={target:?} rebuild consume: {e}"));
             rebuilt.assert_market_invariants().unwrap();
 
-            let mut settle = SwapRequest {
-                current_slot: 3,
-                current_unix_timestamp: 0,
-                asset_in: target,
-                reserve_credit: 100_000_000,
-                protocol_fee_bps: 0,
-            }
-            .prepare(&mut market)
-            .unwrap_or_else(|e| panic!("amp={amp} target={target:?} settle prepare: {e}"));
-            let settle_quote = settle.leverage_quote();
-            let settle_credit = LeverageSwapFeeCredit::from_total_actual_credit(
-                &settle_quote, settle.quote.fee.claimable_fee_debit,
-            ).unwrap();
-            let settled = settle.apply(&mut market, SwapCashPolicy::Spot, settle_credit, 3, 0,
-                ProtocolAuctionSplit::default(), None)
-                .unwrap_or_else(|e| panic!("amp={amp} target={target:?} settle apply: {e}"));
-            assert!(settled.base_rebalance.interest_paid + settled.quote_rebalance.interest_paid > 0);
-            let final_vault = if target == MarketAsset::Base { market.base_hlp_vault } else { market.quote_hlp_vault };
-            let final_debt = Debt::shares_to_debt(final_vault.debt_shares, market.debt.borrow_index(borrowed)).unwrap();
-            assert_eq!(final_debt, u128::from(final_vault.debt_principal));
-            market.assert_market_invariants().unwrap();
             }
         }
     }
 }
 
 #[test]
-fn cash_constrained_swap_carries_both_hlp_funding_liabilities() {
+fn a_cash_constrained_swap_settles_both_hlp_funding_liabilities() {
     use crate::transitions::{amm::SwapRequest, liquidity::SwapCashPolicy, LeverageSwapFeeCredit};
 
     for amp in [1, 4] {
@@ -624,16 +597,92 @@ fn cash_constrained_swap_carries_both_hlp_funding_liabilities() {
         let credit = LeverageSwapFeeCredit::from_total_actual_credit(&quote, swap.quote.fee.claimable_fee_debit).unwrap();
         let result = swap.apply(&mut market, SwapCashPolicy::Spot, credit, 1, 0,
             ProtocolAuctionSplit::default(), None).unwrap();
-        assert_eq!(result.base_rebalance.interest_paid, 0);
-        assert_eq!(result.quote_rebalance.interest_paid, 0);
-        for (i, target) in [MarketAsset::Base, MarketAsset::Quote].into_iter().enumerate() {
+        assert_eq!(u128::from(result.base_rebalance.interest_paid), due_before[0]);
+        assert_eq!(u128::from(result.quote_rebalance.interest_paid), due_before[1]);
+        for target in [MarketAsset::Base, MarketAsset::Quote] {
             let vault = if target == MarketAsset::Base { market.base_hlp_vault } else { market.quote_hlp_vault };
-            let due = Debt::shares_to_debt(vault.debt_shares, market.debt.borrow_index(target.opposite())).unwrap()
-                - u128::from(vault.debt_principal);
-            assert_eq!(due, due_before[i]);
+            let debt = Debt::shares_to_debt(vault.debt_shares, market.debt.borrow_index(target.opposite())).unwrap();
+            assert_eq!(debt, u128::from(vault.debt_principal));
         }
         market.assert_market_invariants().unwrap();
     }
+}
+
+/// A trade that empties the reserve's cash makes the token a vault owes funding
+/// in as dear as the push. The vault settles that funding in the trade itself,
+/// so what it is worth in its target does not depend on the last atom of cash.
+#[test]
+fn a_push_that_drains_the_cash_never_costs_a_vault_its_funding() {
+    use crate::transitions::amm::SwapRequest;
+    fn trade(market: &Market, asset_in: MarketAsset, amount: u64) -> Option<(Market, u64)> {
+        let mut next = market.clone();
+        let request = SwapRequest {
+            current_slot: 1,
+            current_unix_timestamp: 0,
+            asset_in,
+            reserve_credit: amount,
+            protocol_fee_bps: 0,
+        };
+        let mut prepared = request.prepare(&mut next).ok()?;
+        let out = prepared.quote.amount_out;
+        prepared.finalize_state(&mut next, 1, 0, ProtocolAuctionSplit::default()).ok()?;
+        next.assert_market_invariants().unwrap();
+        Some((next, out))
+    }
+    let mut drained = 0;
+    for amp in [1, 4] {
+        for target in [MarketAsset::Base, MarketAsset::Quote] {
+            for lent_bps in [300, 1_000, 5_000] {
+                let mut market = market_for_flash_with_markup(amp, target, 500, 10_000);
+                let borrowed = target.opposite();
+                let lent = market.side(borrowed).reserves.cash_reserve / 10_000 * lent_bps;
+                let index = market.debt.borrow_index(borrowed);
+                let shares = Debt::debt_to_shares(lent, index).unwrap();
+                let owed = Debt::shares_to_debt(shares, index).unwrap();
+                match borrowed {
+                    MarketAsset::Base => {
+                        market.debt.fixed_base_shares = shares;
+                        market.debt.fixed_base_principal = lent;
+                    }
+                    MarketAsset::Quote => {
+                        market.debt.fixed_quote_shares = shares;
+                        market.debt.fixed_quote_principal = lent;
+                    }
+                }
+                market.side_mut(borrowed).reserves.cash_reserve -= lent;
+                market.side_mut(borrowed).reserves.live_reserve += owed - u128::from(lent);
+                market.recognize_interest(borrowed).unwrap();
+                market.assert_market_invariants().unwrap();
+                let receipts = |m: &Market| match target {
+                    MarketAsset::Base => m.base_hlp_vault.hlp_supply,
+                    MarketAsset::Quote => m.quote_hlp_vault.hlp_supply,
+                };
+                let leaves = |m: &Market| m.clone().withdraw_single_sided(target, receipts(m)).unwrap().target_amount_out;
+                let before = leaves(&market);
+                for keep in [0_u64, 1, 2] {
+                    // The least input that leaves no more than `keep` atoms.
+                    let (mut low, mut high) = (1_u64, 1_u64 << 54);
+                    while low < high {
+                        let amount = low + (high - low) / 2;
+                        match trade(&market, target, amount) {
+                            Some((after, _)) if after.side(borrowed).reserves.cash_reserve > keep => low = amount + 1,
+                            _ => high = amount,
+                        }
+                    }
+                    let Some((pushed, out)) = trade(&market, target, low) else { continue };
+                    assert!(pushed.side(borrowed).reserves.cash_reserve <= keep);
+                    drained += 1;
+                    let Some((back, _)) = trade(&pushed, borrowed, out) else {
+                        panic!("amp={amp} target={target:?} lent={lent_bps} keep={keep}: no way back")
+                    };
+                    let after = leaves(&back);
+                    assert!(after + 2 >= before,
+                        "amp={amp} target={target:?} lent={lent_bps} keep={keep}: {before} -> {after}");
+                }
+            }
+        }
+    }
+    assert!(drained >= 30, "only {drained} drains");
 }
 
 #[test]

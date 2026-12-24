@@ -572,7 +572,7 @@ impl SwapRequest {
             start_price_e18,
         )?;
         let frozen_before = market.amm.frozen_hlp_mask;
-        let (mut integrated_start, mut concentrated) = market.prepare_current_hlp_quote_with_distress_freeze(
+        let (integrated_start, mut concentrated) = market.prepare_current_hlp_quote_with_distress_freeze(
             self.asset_in,
             reserve_credit,
             preliminary,
@@ -601,37 +601,16 @@ impl SwapRequest {
                 &mut None,
             )?;
         }
-        let mut transition =
-            prepare_concentrated_hlp_transition(market, &integrated_start, &concentrated, self.asset_in)?;
-        // The funding payment belongs to hLP, not to this spot trader. If
-        // paying it in full would consume the trader's output cash, quote the
-        // same swap with the unpaid amount still on indexed hLP debt. Keep at
-        // least one raw atom of residual reserve cash on each side.
-        if cash_policy == SwapCashPolicy::Spot
-            && (market.base_hlp_vault.debt_shares > 0 || market.quote_hlp_vault.debt_shares > 0)
-        {
-            let floors = transition.interest_cash_floors(market, self.asset_in, concentrated.gross_amount_out, None)?;
-            if !floors.available_amounts(
-                market.base_side.reserves.cash_reserve.saturating_sub(1),
-                market.quote_side.reserves.cash_reserve.saturating_sub(1),
-            ) {
-                let (carry_start, carry_quote) = market.prepare_current_hlp_quote(
-                    self.asset_in,
-                    reserve_credit,
-                    preliminary,
-                    self.protocol_fee_bps,
-                    true,
-                )?;
-                integrated_start = carry_start;
-                concentrated = carry_quote;
-                // A carried payment cannot fund a recovery bonus. The whole
-                // trader input still follows the ordinary curve.
-                transition =
-                    prepare_concentrated_hlp_transition(market, &integrated_start, &concentrated, self.asset_in)?;
-            }
-        }
+        let transition = prepare_concentrated_hlp_transition(market, &integrated_start, &concentrated, self.asset_in)?;
         let cash_available = match cash_policy {
             SwapCashPolicy::LiquidationQuote => true,
+            // The vaults settle their funding in every swap. Only the
+            // protocol's share of it leaves cash, and a spot swap pays that as
+            // far as cash allows (`ProtocolCash::IfCashAllows`). Funding left
+            // owing would be valued at whatever price this trade reaches.
+            SwapCashPolicy::Spot => {
+                market.side(self.asset_in.opposite()).reserves.cash_reserve >= concentrated.gross_amount_out
+            }
             SwapCashPolicy::Decrease { debt_asset, .. }
             | SwapCashPolicy::Close { debt_asset, .. }
             | SwapCashPolicy::SettleLiquidation { debt_asset, .. } => {

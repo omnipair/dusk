@@ -1215,7 +1215,7 @@ fn bounded_oracle_swaps_materialize_hlp_and_reject_cycle_profit() {
 }
 
 #[test]
-fn bounded_oracle_carry_is_not_recharged_by_repeated_materialization() {
+fn bounded_oracle_funding_is_charged_once_by_repeated_materialization() {
     use crate::transitions::liquidity::prepare_concentrated_hlp_transition;
     for lambda in [2500,5000,9999] {
         for asset in [MarketAsset::Base,MarketAsset::Quote] {
@@ -1225,11 +1225,12 @@ fn bounded_oracle_carry_is_not_recharged_by_repeated_materialization() {
             market.deposit_single_sided(MarketAsset::Quote,20_000*NAD,1).unwrap();
             market.debt.base_borrow_index_nad=101*NAD as u128/100;
             market.debt.quote_borrow_index_nad=101*NAD as u128/100;
+            for asset in [MarketAsset::Base,MarketAsset::Quote] {market.recognize_interest(asset).unwrap();}
             market.oracle.policy=OraclePolicy{lambda_bps:lambda,adjustment_cap_nad:2*NAD,..OraclePolicy::default()};
             market.oracle.runtime=RuntimePricing::bind(market.oracle.policy,OracleObservation{price_e18:3*PRICE_SCALE/2,..OracleObservation::default()});
             let mut trade=|side:MarketAsset,input:u64|->Result<u64>{
                 let preliminary=market.preliminary_swap_inputs_for_state(side,input,2,DynamicFeePreState {center_price_e18:market.amm.center_price_e18,volatility_accumulator_nad:market.amm.volatility_accumulator_nad,volatility_last_update_slot:market.amm.last_observation_slot})?;
-                let (start,quote)=market.prepare_current_hlp_quote(side,input,preliminary,0,true)?;
+                let (start,quote)=market.prepare_current_hlp_quote(side,input,preliminary,0)?;
                 let plan=prepare_concentrated_hlp_transition(&market,&start,&quote,side)?;
                 let previous_point=market.ordinary_curve_point_nad()?;
                 market.side_mut(side).credit_reserve(quote.fee.amount_in_for_quote,true)?;
@@ -1238,14 +1239,15 @@ fn bounded_oracle_carry_is_not_recharged_by_repeated_materialization() {
                 market.checkpoint_amm_neutral_inventory_raw(2,quote.post_fee_curve_cache)?;
                 market.assert_market_invariants()?;
                 let after=market.ordinary_curve_point_nad()?;
-                assert!(market.bounded_curve()?.unwrap().invariant_delta_bounds(previous_point,after)?.1>=0);
+                // Only the trade that pays the funding leaves less to price.
+                assert!(plan.pays_funding()||market.bounded_curve()?.unwrap().invariant_delta_bounds(previous_point,after)?.1>=0);
                 Ok(quote.amount_out)
             };
             for cycle in 0..32 {
                 let input=1000*NAD;
-                let out=trade(asset,input).unwrap_or_else(|e|panic!("carry lambda={lambda} cycle={cycle} asset={asset:?}: {e}"));
-                let returned=trade(asset.opposite(),out).unwrap_or_else(|e|panic!("reverse carry lambda={lambda} cycle={cycle} asset={asset:?}: {e}"));
-                assert!(returned<=input,"carry round-trip extraction: {returned}>{input}");
+                let out=trade(asset,input).unwrap_or_else(|e|panic!("funding lambda={lambda} cycle={cycle} asset={asset:?}: {e}"));
+                let returned=trade(asset.opposite(),out).unwrap_or_else(|e|panic!("reverse funding lambda={lambda} cycle={cycle} asset={asset:?}: {e}"));
+                assert!(returned<=input,"funding round-trip extraction: {returned}>{input}");
             }
         }
     }

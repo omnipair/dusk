@@ -49,15 +49,21 @@ impl Market {
         self.fitted_spot_e18(&trial, solver)
     }
 
-    /// Spot of the curve fitted through `state`'s ordinary reserves.
+    /// Spot of the curve fitted through `state`'s priced point.
     fn fitted_spot_e18(
         &self,
         state: &IntegratedCurveState,
         solver: &mut Option<ConcentratedCurveSolver>,
     ) -> Result<u128> {
-        let point = ConcentratedCurvePoint {
-            base_reserve: state.ordinary_base,
-            quote_reserve: state.ordinary_quote,
+        let point = if state.uses_book_hedge() {
+            state
+                .reconstructed_curve_point()?
+                .ok_or(ErrorCode::InsufficientLiquidity)?
+        } else {
+            ConcentratedCurvePoint {
+                base_reserve: state.ordinary_base,
+                quote_reserve: state.ordinary_quote,
+            }
         };
         if let Some(curve) = self.bounded_curve()? {
             return curve.spot_price_e18(point);

@@ -1795,7 +1795,6 @@ impl Market {
                 .ok_or(ErrorCode::MarketMathOverflow)?
         };
         let mut state = IntegratedCurveState {
-            funding_carry_cover: Default::default(),
             base_pricing_offset_nad: self.amm.hlp_funding_base_pricing_offset_nad,
             quote_pricing_offset_nad: self.amm.hlp_funding_quote_pricing_offset_nad,
             ordinary_base: ordinary.base_reserve,
@@ -1820,8 +1819,6 @@ impl Market {
             } else {
                 quote_hlp_base_debt
             },
-            base_hlp_quote_carry: 0,
-            quote_hlp_base_carry: 0,
             ordinary_base_book_offset: base_book_offset,
             ordinary_quote_book_offset: quote_book_offset,
             base_atom_nad: self.normalize_amount(1, self.base_side.asset_decimals)?,
@@ -2074,33 +2071,8 @@ impl Market {
         reserve_credit: u64,
         preliminary: PreliminarySwapInputs,
         protocol_fee_bps: u16,
-        carry_interest: bool,
     ) -> Result<(IntegratedCurveState, Box<ConcentratedIntegratedAmmQuote>)> {
-        let (mut state, mark) = self.integrated_curve_state_with_mark_nad()?;
-        if carry_interest {
-            let base_debt = Debt::shares_to_debt(self.base_hlp_vault.debt_shares, self.debt.quote_borrow_index_nad)?;
-            let quote_debt = Debt::shares_to_debt(self.quote_hlp_vault.debt_shares, self.debt.base_borrow_index_nad)?;
-            if !self.hlp_frozen(MarketAsset::Base) {
-                state.base_hlp_quote_carry =
-                    u64::try_from(base_debt.saturating_sub(u128::from(self.base_hlp_vault.debt_principal)))
-                        .map_err(|_| ErrorCode::DebtMathOverflow)?;
-            }
-            if !self.hlp_frozen(MarketAsset::Quote) {
-                state.quote_hlp_base_carry =
-                    u64::try_from(quote_debt.saturating_sub(u128::from(self.quote_hlp_vault.debt_principal)))
-                        .map_err(|_| ErrorCode::DebtMathOverflow)?;
-            }
-            let funding_mark = match mark {
-                Some((_, price)) => price,
-                None => self
-                    .current_concentrated_spot_price_e18()?
-                    .ok_or(ErrorCode::BrokenInvariant)?,
-            };
-            // Carry retains the entire liability. Its cover is a gross
-            // ownership claim, not a second deduction from net hLP equity.
-            state = state.with_funding_carry_cover(funding_mark)?;
-            state.anchor_pricing_point()?;
-        }
+        let (state, mark) = self.integrated_curve_state_with_mark_nad()?;
         let quote = self
             .evaluate_concentrated_swap_with_mark(
                 asset_in,
@@ -2127,7 +2099,7 @@ impl Market {
         preliminary: PreliminarySwapInputs,
         protocol_fee_bps: u16,
     ) -> Result<(IntegratedCurveState, Box<ConcentratedIntegratedAmmQuote>)> {
-        match self.prepare_current_hlp_quote(asset_in, reserve_credit, preliminary, protocol_fee_bps, false) {
+        match self.prepare_current_hlp_quote(asset_in, reserve_credit, preliminary, protocol_fee_bps) {
             Ok(quote) => Ok(quote),
             Err(original_error) => {
                 let before = self.amm.frozen_hlp_mask;
@@ -2135,7 +2107,7 @@ impl Market {
                 if self.amm.frozen_hlp_mask == before {
                     return Err(original_error);
                 }
-                self.prepare_current_hlp_quote(asset_in, reserve_credit, preliminary, protocol_fee_bps, false)
+                self.prepare_current_hlp_quote(asset_in, reserve_credit, preliminary, protocol_fee_bps)
             }
         }
     }
@@ -2569,7 +2541,7 @@ impl Market {
         if certified_point.is_none() {
             if let Some(curve) = self.bounded_curve()? {
                 let (end, point) =
-                    self.reprice_oracle_endpoint(&curve, quote.integrated.executable.end, quote.end_price_e18)?;
+                    self.reprice_oracle_endpoint(quote.integrated.executable.end, quote.end_price_e18)?;
                 let movement = curve
                     .invariant_delta_bounds(quote.integrated.executable.pricing_end, point)?
                     .0;
