@@ -298,8 +298,12 @@ order only with the prefix (decided with the user, 2026-12-24), so an executor
 cannot fire a stop on the lower sale price. Protection orders' hLP exits go through
 the leverage delegate, which likewise requires the prefix (the SDK passes it), so
 those exits settle the funding first too and never sell for it at the sponsor's
-cost (a settling accrued repayment measured about 0.68–1.14M compute
-units).
+cost (a settling accrued repayment measured up to 1.18M compute units on
+native markets and 1.395M on oracle-guided ones). An hLP stop order settles twice,
+in its trigger and in its exit: up to 1.23M units on native markets, but on an
+oracle-guided market left without a swap for about 40 days or more it can pass
+Solana's 1.4M limit. Any swap settles the funding and brings it back under; the
+owner can always exit directly.
 
 Each market has two aggregate hLP vault records embedded in the `Market` account:
 

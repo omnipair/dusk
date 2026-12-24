@@ -1,7 +1,11 @@
 use anchor_lang::prelude::*;
 
+// The program's own allocator, over the heap frame a transaction requests;
+// consumers that embed the delegate keep theirs.
 pub mod constants;
 pub mod errors;
+#[cfg(all(feature = "custom-heap", not(feature = "no-entrypoint")))]
+mod heap;
 pub mod instructions;
 pub mod state;
 pub(crate) mod token;

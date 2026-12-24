@@ -14872,6 +14872,96 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(String(failure)).to.include(error);
   }
 
+  // On an oracle-guided market an hLP protection execution that leaves debt
+  // checks health again after its payment, which needs more than the default
+  // 32 KiB heap; the delegate's allocator uses the frame the transaction
+  // requests, and the SDK's executeTransaction requests 256 KiB.
+  for (const [action, referral] of [[1, false], [0, true]] as const) {
+    it(`executes a guided-market hLP protection order that leaves debt (action ${action}${referral ? ", referred" : ""})`, async function () {
+      const config = marketConfig();
+      config.amm.peakAmplificationNad = new BN(4_000_000_000);
+      config.amm.coreHalfWidthBps = 1000;
+      config.amm.fadeWidthBps = 4000;
+      const oracle = normalizedTestOracle(5_000);
+      const metas = oracle.metas;
+      const f = await addBalancedLiquidity(9320 + action, config, {
+        baseDeposit: 100_000_000n, quoteDeposit: 200_000_000n, minSrlp: 1, baseMint: 1_000_000_000n, quoteMint: 2_000_000_000n,
+      }, 6, TOKEN_PROGRAM_ID, undefined, async (fx) => oracle.publish(fx), oracle.policy);
+      rewriteMarket(f.market, (m) => { m.hlp_funding_limit.max_daily_bps = 65_535; });
+      const bh: any = await openBaseHedge(f, 2_000_000n, undefined, metas);
+      const qh: any = await openQuoteHedge(f, 4_000_000n, undefined, metas);
+      let referralPartner: PublicKey | null = null, referralAccrual: PublicKey | null = null;
+      if (referral) {
+        referralPartner = await configureReferralPartner(payer.publicKey, 5_000);
+        referralAccrual = await initializeReferralAccrual(payer.publicKey, f.market, f.quoteMint);
+      }
+      const positionId = Keypair.generate().publicKey;
+      const borrowPosition = deriveBorrowPositionAddress(f.market, payer.publicKey, positionId)[0];
+      await connection.sendTransaction(await program.methods.depositCollateral({ positionId, depositAmount: new BN(100_000) }).accounts({
+        market: f.market, owner: payer.publicKey, assetMint: f.baseMint, collateralVault: f.baseCollateralVault,
+        ownerAssetAccount: f.ownerBaseAccount, borrowPosition, tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
+        systemProgram: SystemProgram.programId, eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+      }).remainingAccounts(metas).transaction(), [payer]);
+      const borrow = await program.methods.borrow({ borrowAmount: new BN(50_000), minDebtAmountOut: new BN(1), minLiquidationCfBps: 0, referrer: referral ? payer.publicKey : null }).accounts({
+        market: f.market, futarchyAuthority, owner: payer.publicKey, debtAssetMint: f.quoteMint, collateralAssetMint: f.baseMint,
+        reserveVault: f.quoteReserveVault, ownerDebtAccount: f.ownerQuoteAccount, borrowPosition, referralPartner, referralAccrual,
+        tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID, eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+      }).remainingAccounts(metas).transaction();
+      borrow.instructions.unshift(ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }));
+      await connection.sendTransaction(borrow, [payer]);
+      const lpMint = action === 1 ? f.baseHlpMint : f.quoteHlpMint;
+      const hedge: any = action === 1 ? bh : qh;
+      const ownerLpAccount = action === 1 ? hedge.ownerBaseHlpAccount : hedge.ownerQuoteHlpAccount;
+      const keeper = Keypair.generate();
+      await connection.requestAirdrop(keeper.publicKey, LAMPORTS_PER_SOL);
+      const paymentMint = action === 1 ? f.baseMint : f.quoteMint;
+      const keeperPaymentAccount = await createAccount(connection as any, payer, paymentMint, keeper.publicKey);
+      await mintTo(connection as any, payer, paymentMint, keeperPaymentAccount, payer, 10_000_000);
+      const orderId = new BN(9320 + action);
+      const order = PublicKey.findProgramAddressSync([Buffer.from("protection_order"), payer.publicKey.toBuffer(), orderId.toArrayLike(Buffer, "le", 8)], LEVERAGE_DELEGATE_PROGRAM_ID)[0];
+      await initializeLpTransferHook(f, lpMint);
+      const custodyLpAccount = await createToken2022Ata(lpMint, order);
+      const custodyBaseAccount = await createAccount(connection as any, payer, f.baseMint, order, Keypair.generate());
+      const custodyQuoteAccount = await createAccount(connection as any, payer, f.quoteMint, order, Keypair.generate());
+      const yieldAccounts = await initializeYieldAccounts(f, order, lpMint, "hlp");
+      const maxPay = action === 1 ? 5_000 : 500;
+      await connection.sendTransaction(await leverageDelegateProgram.methods.createProtectionOrder({ orderId, action, debtAsset: 1,
+        lpAmount: new BN(1_000_000), maxLpPerExecution: new BN(1_000_000), maxPaymentPerExecution: new BN(maxPay),
+        triggerHealthBps: new BN("18446744073709551614"), targetHealthBps: new BN("18446744073709551615"),
+        minPaymentPerLpNad: new BN(1), keeperFeeBps: 100, expiresAt: new BN(svm.getClock().unixTimestamp.toString()).addn(36_000_000),
+      }).accounts({ market: f.market, borrowPosition, leveragePosition: null, lpMint, baseMint: f.baseMint, quoteMint: f.quoteMint,
+        order, ownerLpAccount, custodyLpAccount, ...yieldAccounts, owner: payer.publicKey, duskEventAuthority: eventAuthority(),
+        duskProgram: DUSK_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID, systemProgram: SystemProgram.programId,
+      }).remainingAccounts([...buildLpTransferHookAccountMetas({ lpMint, market: f.market, sourceOwner: payer.publicKey, destinationOwner: order,
+        baseMint: f.baseMint, quoteMint: f.quoteMint, tokenKind: "hlp" }), ...metas]).transaction(), [payer]);
+      // Funding accrues with no trade; the oracle reports again.
+      svm.warpToSlot(svm.getClock().slot + 1_000_000n);
+      const now = svm.getClock(); now.unixTimestamp += 400_000n; svm.setClock(now);
+      const oracleAccount = svm.getAccount(oracle.key)!, data = Buffer.from(oracleAccount.data);
+      data.writeBigInt64LE(now.unixTimestamp, 120); data.writeBigUInt64LE(now.slot, 128); data.writeBigUInt64LE(data.readBigUInt64LE(136) + 1n, 136);
+      svm.setAccount(oracle.key, { ...oracleAccount, data });
+      const executeAccounts = { protocolFee: { feeRecipient: await orderFeeRecipient(paymentMint) }, order, market: f.market, futarchyAuthority,
+        borrowPosition, leveragePosition: null, positionOwner: payer.publicKey, baseMint: f.baseMint, quoteMint: f.quoteMint, lpMint, srlpMint: f.srlpMint,
+        baseReserveVault: f.baseReserveVault, quoteReserveVault: f.quoteReserveVault, paymentVault: action === 1 ? f.baseCollateralVault : f.quoteReserveVault,
+        hlpSrlpAccount: hedge.hlpSrlpAccount, custodyLpAccount, custodyBaseAccount, custodyQuoteAccount, ...yieldAccounts,
+        ownerBaseAccount: f.ownerBaseAccount, ownerQuoteAccount: f.ownerQuoteAccount, keeperPaymentAccount,
+        referralPartner: action === 1 ? null : referralPartner, referralAccrual: action === 1 ? null : referralAccrual, keeper: keeper.publicKey,
+      };
+      svm.expireBlockhash();
+      const tx = await new DuskProtectionOrders(createLeverageDelegateProgram({ provider: program.provider }))
+        .executeTransaction({ lpAmount: action === 1 ? 20_000 : 200_000, paymentAmount: maxPay }, executeAccounts as any);
+      tx.feePayer = keeper.publicKey;
+      const budget = new ComputeBudget(); budget.computeUnitLimit = 1_400_000n; svm.withComputeBudget(budget);
+      try {
+        const measured = await connection.sendTransactionMeasured(tx, [keeper]);
+        const names = cpiEvents(measured.transaction).map((event) => event.name);
+        expect(names.indexOf("hlpRebalanced") >= 0 && names.indexOf("hlpClosed") > names.indexOf("hlpRebalanced"), names.join(",")).to.equal(true);
+      } finally {
+        const standard = new ComputeBudget(); standard.computeUnitLimit = LITESVM_COMPUTE_UNIT_LIMIT; svm.withComputeBudget(standard);
+      }
+    });
+  }
+
   it("settles capped protection that improves health short of the target", async function () {
     const f = await addBalancedLiquidity(219);
     const { borrowPosition } = await protectionBorrow(f);

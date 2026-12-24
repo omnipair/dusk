@@ -809,6 +809,18 @@ Two blind `nemesis-auditor` runs on e730ca4f.
 | V-I1 | Info | A settling protection exit measured 0.89–1.14M units on a heavy guided market, above the 0.68–0.73M quoted. | The README quotes 0.68–1.14M; under the 1.4M limit. |
 | U-I3 | Info | Depth-refill steps move the native count within a slot: 21 bps from one push, 133 bps from 30 round trips paying about 36k in fees. | The README states the exception; too costly to use. |
 
+### Twelfth audits of the upgrade branch (2026-12-24)
+
+Two blind `nemesis-auditor` runs on cc5960be.
+
+| ID | Severity | Finding | Resolution |
+| --- | --- | --- | --- |
+| W-M1 | Medium | The leverage delegate kept the default 32 KiB allocator, so a protection execution that leaves debt ran out of memory on an oracle-guided market whatever heap frame the transaction requested: hLP collateral donations and referred hLP partial repayments since the prefix became required, srLP donations and partial repayments in the deployed program too. No guided market is live. | Fixed: the delegate uses Dusk's allocator over the requested frame (`custom-heap`, on by default), and the SDK's `DuskProtectionOrders.executeTransaction` requests 256 KiB and 1.4M units. Two guided-market LiteSVM tests (hLP collateral donation; referred hLP partial repayment) execute and settle first; built without the allocator, both fail out of memory. |
+| AX-L1 | Low | An hLP stop order settles the vaults' funding twice (trigger and exit). On an oracle-guided 100x market with a recenter due it needs 1.35M units after 10 slots and passes 1.4M after about 40 days without a swap. Native markets peak at 1.23M. | Accepted: guided markets only, none live; any swap first settles the funding and brings the execution back under, and the owner can exit directly. The README and SDK readme state the figures. |
+| AX-I1 | Info | Settling protection exits measured up to 1.18M (native) and 1.395M (guided), above the quoted range. | The README and SDK readme give those figures. |
+| AX-I2 | Info | The deployed SDK passes no prefix for collateral protection orders, which the new delegate refuses; SDK 4.1.0 cannot read the market before `extend_market`. | Runbook: executors switch to SDK 4.1.0 between the extension and the delegate upgrade. |
+| AX-I3 | Info | An hLP-limit operator bundle pending across a Dusk rollback stays stuck until the re-upgrade (rent only). | Runbook: propose no `DailyHlpFundingLimit` update until the upgrade is final. |
+
 ### Compute pass (2026-12-24)
 
 Same results, less work: a trade keeps the two curves it alternates between,

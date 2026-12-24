@@ -1,5 +1,5 @@
 import type { IdlTypes } from "@coral-xyz/anchor";
-import { PublicKey, type AccountMeta } from "@solana/web3.js";
+import { ComputeBudgetProgram, PublicKey, Transaction, type AccountMeta } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from "@solana/spl-token";
 import { SystemProgram } from "@solana/web3.js";
 import type { LeverageDelegate } from "./types_delegate.js";
@@ -144,5 +144,17 @@ export class DuskProtectionOrders {
     const remaining = await this.oracleAccounts(new PublicKey(checked.market), completeRemaining);
     return this.program.methods.executeProtectionOrder(args).accountsStrict(checked)
       .remainingAccounts(remaining).instruction();
+  }
+
+  /** `executeInstruction` in a transaction with a 1.4M compute-unit limit and a
+   * 256 KiB heap frame. A settling hLP exit, or the health check that follows a
+   * payment on an oracle-guided market, needs more than the default 32 KiB. */
+  async executeTransaction(params: { lpAmount: RawAmount; paymentAmount: RawAmount },
+    accounts: ExecuteAccounts, remainingAccounts: AccountMeta[] = []) {
+    return new Transaction().add(
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }),
+      ComputeBudgetProgram.requestHeapFrame({ bytes: 256 * 1024 }),
+      await this.executeInstruction(params, accounts, remainingAccounts),
+    );
   }
 }
