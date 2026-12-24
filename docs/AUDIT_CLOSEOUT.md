@@ -707,6 +707,24 @@ Proof, each part switched off in turn breaks its test:
   configurations: 232 paid before, up to 44% of the pool, and none of 81,360 trips
   pays now. Every part of the change switched off breaks a test.
 
+### Fifth audits of the upgrade branch (2026-12-24)
+
+Two more blind `nemesis-auditor` runs, on `3b83a06e`. Both failed it, on findings
+that are in the deployed program too. The live market was not exposed: its one
+vault was not frozen and owed an atom of funding.
+
+| ID | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| VI-01 | Medium | A spot swap that took the last atom of cash left the vaults' funding owing instead of settling it. The next trade settled it at the price the first one had pushed to: on a pool of $1,000,000 a side with a day of funding, a vault's exit fell from $499,355 to $432,172 for one atom more of input. Other LPs gained it. | Fixed: a spot swap always settles the funding. Only the protocol's share needs cash, and it takes what is left. The code that carried funding across a trade is removed. `a_push_that_drains_the_cash_never_costs_a_vault_its_funding`. |
+| VJ-01 | Critical in a market with a frozen vault | srLP added at a pushed price beside a frozen vault, and removed after the way back, took up to 44% of the pool from the other LPs in one transaction. As real transactions on a $20,000 pool it took $7,819. The curve prices a frozen vault as a fixed amount; its srLP claims a moving one. For a deposit of `a` times the supply and a vault holding `s` of it, the caller earns `a s / ((1 + a)(1 - s))` of what the push adds to the pool's value. | Fixed: deposits wait while a vault is frozen. The same sum is a loss for an exit, so exits stay open. Entering or leaving the other vault, and rescuing around a deposit, earn nothing. `a_frozen_vault_stops_srlp_deposits_and_never_an_exit`. |
+| VJ-02 | Low | The SDK's swap limits were too low for the largest pools with hLP vaults: 467k of 450k, 855k of 850k. | Fixed: 550k and 1,000k. |
+| VJ-03 | Low, open | On an oracle-guided market with vaults and compounding, `decrease_leverage` can take more than the 1.4M units a transaction may use, up to 1.72M (3.08M on the deployed program). A partial close took at most 1.27M. No live market is oracle-guided. | Open. |
+
+An exit of most of the ordinary srLP beside a large frozen vault is refused after a
+large move (`InsufficientLiquidity`), as before: the vault's borrowed leg is then
+more than the reserve the exit would leave. A smaller exit, or closing the vault
+first, goes through.
+
 ### Compute pass (2026-12-24)
 
 Same results, less work: a trade keeps the two curves it alternates between,
@@ -716,8 +734,9 @@ the live market a swap went from 541k units on the deployed program to 320k, a
 2x opening from 1,239k to 468k and its close from 763k to 417k. Exact settlement
 added about 4k to each. Sharing a compounded fee at the right price reads the
 curve once more, about 27k, on markets that compound. The final numbers there are
-351k, 508k and 456k. The heaviest instruction, an oracle-guided decrease with an
-hLP vault, went from 1.31M to 0.83M.
+348k, 504k and 455k. The heaviest instruction, an oracle-guided decrease with an
+hLP vault, went from 1.31M to 0.83M in the test suite, and from 3.08M to 1.72M at
+the largest pools with every fee on.
 
 Before the settlement and fee changes above, two comparisons found every result of
 this pass identical, refusals included: 3,002,700 random

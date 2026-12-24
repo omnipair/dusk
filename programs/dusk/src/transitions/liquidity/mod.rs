@@ -22,14 +22,7 @@ pub(crate) struct SwapCashFloors {
 
 impl SwapCashFloors {
     pub(crate) fn available(self, market: &Market) -> bool {
-        self.available_amounts(
-            market.base_side.reserves.cash_reserve,
-            market.quote_side.reserves.cash_reserve,
-        )
-    }
-
-    pub(crate) fn available_amounts(self, base: u64, quote: u64) -> bool {
-        base >= self.base && quote >= self.quote
+        market.base_side.reserves.cash_reserve >= self.base && market.quote_side.reserves.cash_reserve >= self.quote
     }
 }
 
@@ -182,7 +175,6 @@ impl Market {
         self.quote_side.credit_reserve(receipt.quote_reserve_credit, true)?;
         self.base_side.shares.mint(internal_mint_amount)?;
         self.quote_side.shares.mint(internal_mint_amount)?;
-        self.scale_frozen_hlp_carve_out(supply_before)?;
         self.scale_hlp_pricing_point(priced, supply_before)?;
         self.base_side.assert_share_backing()?;
         self.quote_side.assert_share_backing()?;
@@ -212,6 +204,13 @@ impl Market {
         mut max_quote_reserve_credit: u64,
     ) -> Result<AddLiquidityReceipt> {
         self.require_no_interest_deficit()?;
+        // The curve prices a frozen vault as the reserves it held at freeze,
+        // while its srLP claims a part of the reserves that follows every trade.
+        // Liquidity that joins where a push has moved them apart, and leaves
+        // where they meet again, takes the difference from the other LPs. An
+        // exit there loses it instead, so exits stay open. Deposits wait for the
+        // vault's close, which anyone can make.
+        require!(self.amm.frozen_hlp_mask == 0, ErrorCode::HlpSettlementUnavailable);
         require!(
             max_base_reserve_credit > 0 && max_quote_reserve_credit > 0,
             ErrorCode::AmountZero

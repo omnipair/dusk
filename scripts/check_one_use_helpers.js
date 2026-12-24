@@ -718,6 +718,10 @@ for (const [file, names] of [
   ["programs/dusk/src/transitions/liquidity/hlp/rounding.rs", ["trade_rounding"]],
   ["programs/dusk/src/transitions/liquidity/mod.rs", ["settlements_paid"]],
   ["programs/dusk/src/transitions/revenue.rs", ["credit_vault_swap_fee"]],
+  // The rule for a frozen vault's fixed amount lives beside the freeze, and the
+  // one for a quote's priced point beside the state it anchors.
+  ["programs/dusk/src/transitions/amm/mod.rs", ["scale_frozen_hlp_carve_out"]],
+  ["programs/dusk/src/transitions/liquidity/hlp/integrated.rs", ["anchor_pricing_point"]],
   // Junior's ledger stays private to the module that owns its growth indexes.
   ["programs/dusk/src/transitions/tranches/tranche_income.rs", ["sure_senior_swap_fee"]],
 ]) {

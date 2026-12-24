@@ -6485,18 +6485,22 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       .quote_side.reserves.cash_reserve);
     svm.expireBlockhash();
     const measured = await swapBaseForQuote(f, hlpSwapAccounts(f), exactAssetIn, 1);
-    recordSwapComputeScenario("hlp_cash_carry", measured);
+    recordSwapComputeScenario("hlp_scarce_cash", measured);
     const executed = cpiEvent(measured.transaction, "swapExecuted");
     const output = BigInt(executed.grossAmountOut.toString());
     const after = accountCoder.decode("Market", Buffer.from(svm.getAccount(f.market)!.data)) as any;
-    const protocolUnpaid = raw(after.quote_side.fees.ledger.protocol_unpaid);
-    expect(cashBefore >= output && cashBefore - output < protocolUnpaid,
-      `cash ${cashBefore} output ${output} protocol ${protocolUnpaid}`).to.equal(true);
-    // The swap carried the funding payment: the vault debt is unchanged and
-    // the interest stays credited and recognized as outstanding.
+    expect(cashBefore >= output && cashBefore - output < protocolShare,
+      `cash ${cashBefore} output ${output} protocol share ${protocolShare}`).to.equal(true);
+    // The swap settled the funding: the vault owes its principal alone. The
+    // protocol's share took the cash that was left; the rest of it stays with
+    // the LPs.
     const interestAfter = raw(after.base_hlp_vault.debt_shares) * 101n / 100n - raw(after.base_hlp_vault.debt_principal);
-    expect(interestAfter).to.equal(interestBefore);
-    expect(raw(after.quote_side.fees.ledger.funding_recognized)).to.equal(interestBefore);
+    expect(interestAfter).to.equal(0n);
+    expect(raw(after.quote_side.fees.ledger.funding_recognized)).to.equal(0n);
+    expect(raw(after.quote_side.reserves.cash_reserve)).to.equal(0n);
+    const settled = cpiEvent(measured.transaction, "borrowInterestPaid");
+    expect(settled.interestPaid.toString()).to.equal(interestBefore.toString());
+    expect(settled.protocolInterestRevenue.toString()).to.equal((cashBefore - output).toString());
     expect(measured.computeUnits < LITESVM_COMPUTE_UNIT_LIMIT).to.equal(true);
     trackV2Instruction("swap", this.test?.title);
     await resetFutarchyDefaults();

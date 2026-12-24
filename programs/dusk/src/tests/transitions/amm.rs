@@ -299,9 +299,12 @@ fn frozen_hlp_keeps_opposite_hedge_and_cannot_reset_the_swap_price() {
         let exited = liquidity.withdraw_single_sided(MarketAsset::Quote, added.hlp_amount).unwrap();
         assert!(exited.target_amount_out > 0);
         assert_eq!(liquidity.amm.frozen_hlp_mask, 1);
-        let old_supply = liquidity.base_side.shares.srlp_supply;
-        let ordinary_entry = liquidity.add_liquidity(1_000 * NAD, 1_000 * NAD).unwrap();
-        liquidity.remove_liquidity(ordinary_entry.srlp_supply - old_supply).unwrap();
+        assert!(liquidity.add_liquidity(1_000 * NAD, 1_000 * NAD).is_err());
+        let ordinary = liquidity.base_side.shares.srlp_supply
+            - MIN_LIQUIDITY
+            - liquidity.base_hlp_vault.srlp_shares
+            - liquidity.quote_hlp_vault.srlp_shares;
+        liquidity.remove_liquidity(ordinary / 100).unwrap();
         liquidity.assert_market_invariants().unwrap();
     }
 }
@@ -394,11 +397,13 @@ fn closing_one_of_two_frozen_hlp_vaults_keeps_the_other_isolated() {
     market.assert_market_invariants().unwrap();
 }
 
-/// A frozen vault is priced as a fixed carve-out. After the price has moved
-/// since the freeze, a pro-rata srLP add or remove must still leave the
-/// executable price unchanged, as it does without a frozen vault.
+/// A frozen vault is priced as a fixed carve-out, while its srLP claims a part of
+/// the reserves that moves with the price. Liquidity added at a pushed price and
+/// removed after the way back would take the difference, so a frozen vault stops
+/// deposits. An exit stays open and leaves the executable price unchanged; made
+/// at a pushed price, it leaves the difference to the LPs who stay.
 #[test]
-fn srlp_add_and_remove_with_a_frozen_vault_keep_the_executable_price() {
+fn a_frozen_vault_stops_srlp_deposits_and_never_an_exit() {
     use crate::transitions::{amm::SwapRequest, liquidity::SwapCashPolicy, LeverageSwapFeeCredit};
 
     fn swap(market: &mut Market, asset_in: MarketAsset, reserve_credit: u64, slot: u64) {
@@ -448,12 +453,10 @@ fn srlp_add_and_remove_with_a_frozen_vault_keep_the_executable_price() {
                 - market.quote_hlp_vault.srlp_shares;
 
             let mut added = market.clone();
-            added
-                .add_liquidity(
-                    added.curve_reserve(MarketAsset::Base).unwrap() * 9,
-                    added.curve_reserve(MarketAsset::Quote).unwrap() * 9,
-                )
-                .unwrap();
+            let deposit = |asset| market.curve_reserve(asset).unwrap() * 9;
+            let (base, quote) = (deposit(MarketAsset::Base), deposit(MarketAsset::Quote));
+            assert_eq!(market.preview_add_liquidity(base, quote).is_ok(), frozen_mask == 0);
+            assert_eq!(added.add_liquidity(base, quote).is_ok(), frozen_mask == 0);
             added.finalize_amm_transition_and_observe_risk(2).unwrap();
 
             let mut removed = market.clone();
@@ -476,6 +479,39 @@ fn srlp_add_and_remove_with_a_frozen_vault_keep_the_executable_price() {
             }
             assert_eq!(added.amm.frozen_hlp_mask, frozen_mask);
             assert_eq!(removed.amm.frozen_hlp_mask, frozen_mask);
+
+            // An LP who leaves at a price pushed far off, before the way back,
+            // takes nothing from those who stay.
+            let per_share = |market: &Market| {
+                let value = Price::value_at(
+                    u128::from(market.curve_reserve(MarketAsset::Base).unwrap()),
+                    price,
+                    Rounding::Down,
+                )
+                .unwrap()
+                    + u128::from(market.curve_reserve(MarketAsset::Quote).unwrap());
+                value as f64 / market.base_side.shares.srlp_supply as f64
+            };
+            let had = per_share(&market);
+            for push in [MarketAsset::Base, MarketAsset::Quote] {
+                let mut left = market.clone();
+                swap(&mut left, push, market.curve_reserve(push).unwrap() / 2, 2);
+                left.remove_liquidity(ordinary / 5).unwrap();
+                left.finalize_amm_transition_and_observe_risk(2).unwrap();
+                let back = push.opposite();
+                let (mut low, mut high) = (0, left.curve_reserve(back).unwrap() * 40);
+                while high - low > 1 {
+                    let amount = low + (high - low) / 2;
+                    let mut trial = left.clone();
+                    swap(&mut trial, back, amount.max(NAD), 2);
+                    let past = if back == MarketAsset::Quote { spot(&trial) > price } else { spot(&trial) < price };
+                    if past { high = amount } else { low = amount }
+                }
+                swap(&mut left, back, low, 2);
+                assert!(spot(&left).abs_diff(price) <= price / 1_000_000);
+                assert!(per_share(&left) >= had * (1.0 - 1e-6),
+                    "mask {frozen_mask} push {push:?}: {had} -> {}", per_share(&left));
+            }
         }
     }
 }

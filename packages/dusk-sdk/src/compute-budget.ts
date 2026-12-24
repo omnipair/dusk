@@ -28,7 +28,7 @@ export const COMPUTE_UNIT_LIMITS: Readonly<Record<ComputeBudgetAction, {
   readonly concentrated: number;
   readonly concentratedHlp: number;
 }>> = {
-  swap: { cpmm: 250_000, cpmmHlp: 450_000, concentrated: 600_000, concentratedHlp: 850_000 },
+  swap: { cpmm: 250_000, cpmmHlp: 550_000, concentrated: 600_000, concentratedHlp: 1_000_000 },
   liquidity: { cpmm: 300_000, cpmmHlp: 350_000, concentrated: 550_000, concentratedHlp: 700_000 },
   lending: { cpmm: 350_000, cpmmHlp: 350_000, concentrated: 450_000, concentratedHlp: 500_000 },
   leverage: { cpmm: 1_400_000, cpmmHlp: 1_400_000, concentrated: 1_400_000, concentratedHlp: 1_400_000 },

@@ -261,6 +261,15 @@ frozen vault is insolvent at the EMA price its holders have no equity, so
 these fees are a bounded transfer from its creditors for as long as it stays
 frozen; its interest, unlike its fees, is held for them. Accepted.
 
+srLP deposits wait while a vault is frozen (`HlpSettlementUnavailable`). The
+curve prices the vault as the reserves it held at freeze, while its srLP claims a
+part of the reserves that follows every trade. Liquidity added where a push has
+moved the two apart and removed after the way back would take the difference: up
+to 44% of a pool with one flash loan. An exit made there loses the difference to
+the LPs who stay, so exits are never stopped. Anyone can end the wait by closing
+the vault (`close_insolvent_hlp` or a full flash close), or by rescuing it once it
+has recovered.
+
 In a pool where hLP holds almost all srLP, the vaults' funding position is
 measured against a thin ordinary inventory, so an ordinary exit moves the
 curve's spot and arbitrage takes the difference from the ordinary inventory
@@ -309,7 +318,11 @@ burned backstop. With no ordinary srLP holder, the credited LP liability stays
 backed but locked and cannot be captured by a later deposit. Ownership is fixed
 at recognition, not payment: interest is credited through the interest ledger
 to the holders of record when it accrues, and a later cash payment only settles
-that credit. Public-borrow interest and swap fees are unchanged and may still
+that credit. Every swap settles all the funding its active vaults owe. Only the
+protocol's share of it leaves reserve cash; a spot swap that leaves too little
+cash pays what is left, and the rest of that share stays in LP principal. Funding
+is never left owing across a trade, where the vault would owe it at whatever price
+the trade reached. Public-borrow interest and swap fees are unchanged and may still
 accrue to hLP-owned srLP under their normal rules.
 
 Automatic deleverage pays funding interest inside the paying hLP's
