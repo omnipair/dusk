@@ -716,7 +716,7 @@ vault was not frozen and owed an atom of funding.
 | ID | Severity | Finding | Outcome |
 | --- | --- | --- | --- |
 | VI-01 | Medium | A spot swap that took the last atom of cash left the vaults' funding owing instead of settling it. The next trade settled it at the price the first one had pushed to: on a pool of $1,000,000 a side with a day of funding, a vault's exit fell from $499,355 to $432,172 for one atom more of input. Other LPs gained it. | Fixed: a spot swap always settles the funding. Only the protocol's share needs cash, and it takes what is left. The code that carried funding across a trade is removed. `a_push_that_drains_the_cash_never_costs_a_vault_its_funding`. |
-| VJ-01 | Critical in a market with a frozen vault | srLP added at a pushed price beside a frozen vault, and removed after the way back, took up to 44% of the pool from the other LPs in one transaction. As real transactions on a $20,000 pool it took $7,819. The curve prices a frozen vault as a fixed amount; its srLP claims a moving one. For a deposit of `a` times the supply and a vault holding `s` of it, the caller earns `a s / ((1 + a)(1 - s))` of what the push adds to the pool's value. | Fixed: deposits wait while a vault is frozen. The same sum is a loss for an exit, so exits stay open. Entering or leaving the other vault, and rescuing around a deposit, earn nothing. `a_frozen_vault_stops_srlp_deposits_and_never_an_exit`. |
+| VJ-01 | Critical in a market with a frozen vault | srLP added at a pushed price beside a frozen vault, and removed after the way back, took up to 44% of the pool from the other LPs in one transaction. As real transactions on a $20,000 pool it took $7,819. The curve prices a frozen vault as a fixed amount; its srLP claims a moving one. For a deposit of `a` times the supply and a vault holding `s` of it, the caller earns `a s / ((1 + a)(1 - s))` of what the push adds to the pool's value. | Fixed: deposits wait while a vault is frozen (owner, 2026-12-24). The same sum is a loss for an exit, so exits stay open. Entering or leaving the other vault, and rescuing around a deposit, earn nothing. `a_frozen_vault_stops_srlp_deposits_and_never_an_exit`. |
 | VJ-02 | Low | The SDK's swap limits were too low for the largest pools with hLP vaults: 467k of 450k, 855k of 850k. | Fixed: 550k and 1,000k. |
 | VJ-03 | Low, open | On an oracle-guided market with vaults and compounding, `decrease_leverage` can take more than the 1.4M units a transaction may use, up to 1.72M (3.08M on the deployed program). A partial close took at most 1.27M. No live market is oracle-guided. | Open. |
 
@@ -724,6 +724,12 @@ An exit of most of the ordinary srLP beside a large frozen vault is refused afte
 large move (`InsufficientLiquidity`), as before: the vault's borrowed leg is then
 more than the reserve the exit would leave. A smaller exit, or closing the vault
 first, goes through.
+
+### Sixth audits of the upgrade branch (2026-12-24)
+
+Two more blind `nemesis-auditor` runs, on `dadbf943`: one on trades, vaults and LP
+ownership, one on everything else. Both passed with no findings. VJ-03 and VB-04
+stay open as recorded above; no live market is oracle-guided.
 
 ### Compute pass (2026-12-24)
 

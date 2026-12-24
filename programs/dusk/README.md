@@ -261,7 +261,8 @@ frozen vault is insolvent at the EMA price its holders have no equity, so
 these fees are a bounded transfer from its creditors for as long as it stays
 frozen; its interest, unlike its fees, is held for them. Accepted.
 
-srLP deposits wait while a vault is frozen (`HlpSettlementUnavailable`). The
+srLP deposits wait while a vault is frozen (`HlpSettlementUnavailable`; decided
+with the user, 2026-12-24), as do the frozen vault's own hLP deposits and exits. The
 curve prices the vault as the reserves it held at freeze, while its srLP claims a
 part of the reserves that follows every trade. Liquidity added where a push has
 moved the two apart and removed after the way back would take the difference: up
