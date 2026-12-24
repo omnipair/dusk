@@ -539,15 +539,19 @@ remaining accounts (the srLP mint, then the base and quote vaults' srLP accounts
 the prefix `dusk.write` passes for hLP deposits), so its trigger and exit both
 settle the vaults' funding first; without them it fails
 `HlpSettlementAccountsRequired`. Such an execution settles twice, in its trigger
-and in its exit: it measured 300k–345k compute units with little unpaid funding
-and up to 1.23M on native markets; budget the full 1.4M. On an oracle-guided
+and in its exit: it measured 300k–572k compute units with little unpaid funding
+(more with both vaults on a concentrated curve) and up to 1.23M on native markets; budget the full 1.4M. On an oracle-guided
 market with weeks of unpaid funding it can pass 1.4M; send any swap first, which
 settles the funding. A settling hLP protection exit measured up to 1.18M (native)
 and 1.395M (oracle-guided). `DuskProtectionOrders.executeInstruction` passes the same prefix for every
 hLP protection order, which the delegate requires too, so its exit settles the
 funding first as well. `executeTransaction` wraps it with a 1.4M compute-unit
-limit and a 256 KiB heap frame, which an execution that leaves debt on an
-oracle-guided market needs (the delegate allocates from the requested frame).
+limit and a 256 KiB heap frame, as margin: the delegate allocates from the frame
+the transaction requests, and an execution that leaves debt on an oracle-guided
+market ran within the default 32 KiB. It
+is a legacy transaction: a referred repayment on an oracle-guided market that
+reads two price feeds comes to 1,236 bytes, over the 1,232-byte limit, so send
+those instructions in a v0 transaction with an address lookup table.
 
 For leverage TP/SL, set `triggerPriceE18` to the symmetric EMA threshold in
 whole debt tokens per collateral token, at `PRICE_SCALE`. Set `minOwnerPayout`

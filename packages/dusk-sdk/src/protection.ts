@@ -147,8 +147,10 @@ export class DuskProtectionOrders {
   }
 
   /** `executeInstruction` in a transaction with a 1.4M compute-unit limit and a
-   * 256 KiB heap frame. A settling hLP exit, or the health check that follows a
-   * payment on an oracle-guided market, needs more than the default 32 KiB. */
+   * 256 KiB heap frame, as margin for a settling hLP exit or the health check
+   * that follows a payment on an oracle-guided market.
+   * A legacy transaction: a referred repayment on a market whose oracle reads two
+   * feeds exceeds its size limit; send those instructions with a lookup table. */
   async executeTransaction(params: { lpAmount: RawAmount; paymentAmount: RawAmount },
     accounts: ExecuteAccounts, remainingAccounts: AccountMeta[] = []) {
     return new Transaction().add(

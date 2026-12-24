@@ -821,6 +821,18 @@ Two blind `nemesis-auditor` runs on cc5960be.
 | AX-I2 | Info | The deployed SDK passes no prefix for collateral protection orders, which the new delegate refuses; SDK 4.1.0 cannot read the market before `extend_market`. | Runbook: executors switch to SDK 4.1.0 between the extension and the delegate upgrade. |
 | AX-I3 | Info | An hLP-limit operator bundle pending across a Dusk rollback stays stuck until the re-upgrade (rent only). | Runbook: propose no `DailyHlpFundingLimit` update until the upgrade is final. |
 
+### Thirteenth audits of the upgrade branch (2026-12-24)
+
+Two blind `nemesis-auditor` runs on 858ee354.
+
+| ID | Severity | Finding | Resolution |
+| --- | --- | --- | --- |
+| TY-L1 | Low | `DuskProtectionOrders.executeTransaction` is a legacy transaction; a referred hLP repayment on an oracle-guided market whose oracle reads two feeds comes to 1,236 bytes, over Solana's 1,232. The same instruction in a v0 transaction with a lookup table executes (about 1.04M units). | Documented in the SDK readme and the method's comment: send those instructions in a v0 transaction with an address lookup table. Guided markets only. |
+| TY-I1 | Info | Settling hLP order executions measured 442k–572k units on concentrated pools with both vaults, above the readme's low figure. | The readme gives 300k–572k; the 1.4M budget holds. |
+| Z-I1 | Info | With the delegate's allocator the W-M1 cases run within the default 32 KiB (0.97M–1.08M units); the 256 KiB request is margin. Built without it they fail at 32 and 256 KiB. | The protection doc, SDK readme and method comment say so. |
+| Z-I2 | Info | Between `extend_market` and the delegate upgrade the deployed delegate still lets an hLP order run without the settlement accounts and strips them from hLP protection exits, as the deployed system does today. | Runbook: upgrade the delegate in the slot after the extension. |
+| TY-I2 | Info | The carried part moves with pushes of 3,000 times the pool or more (1–12.6%), not below 300 times (under 0.1%); in 144 push-deposit-push runs no usable deposit fitted. | The README states the bound. |
+
 ### Compute pass (2026-12-24)
 
 Same results, less work: a trade keeps the two curves it alternates between,

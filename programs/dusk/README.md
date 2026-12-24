@@ -346,8 +346,10 @@ curve's geometry would magnify, so there a deposit counts its value at the
 symmetric EMA price instead (decided with the user, 2026-12-24); that can differ
 from the funding the vault takes by the curve's reserve ratio over its price. An exit frees the same
 measure of what it takes out. Both run on the final curve of the instruction. A
-swap in the same transaction moves neither the EMA nor the carried part, so a swap
-before and after a deposit neither widens the day nor uses it up for others; the
+swap in the same transaction moves neither the EMA nor the carried part (to within
+0.1% for pushes up to 300 times the pool; larger pushes leave room for no more
+than a tiny deposit, counted accurately), so a swap before and after a deposit
+neither widens the day nor uses it up for others; the
 re-hedges swaps make at the curve price meter nothing. On a native market, with
 the EMA at the spot price the count is the deposit's own funding, on constant-product and
 concentrated curves, centred or not, beside an unpriced remainder or a frozen
