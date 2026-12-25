@@ -40,7 +40,8 @@ pub struct OpenLeverageArgs {
     /// key. `None` preserves the ordinary self-funded path.
     pub position_owner: Option<Pubkey>,
     /// All-in average execution limit in Quote per Base at `PRICE_SCALE`. Zero disables the
-    /// limit. Long Base requires price <= limit; long Quote requires >= limit.
+    /// limit, then `min_collateral_out` must be above zero. Long Base requires price <= limit;
+    /// long Quote requires >= limit.
     pub limit_price_e18: u128,
 }
 
@@ -164,6 +165,12 @@ impl<'info> OpenLeverage<'info> {
         current_epoch: u64,
         unix_timestamp: i64,
     ) -> Result<()> {
+        // A market open names its worst fill: the lenders' checks bound an
+        // entry far above the EMA only for them, not for the opener.
+        require!(
+            args.min_collateral_out > 0 || args.limit_price_e18 > 0,
+            ErrorCode::InvalidArgument
+        );
         let market_key = ctx.accounts.market.key();
         let h_lp_accounts = {
             let market: &Market = &ctx.accounts.market;

@@ -1742,6 +1742,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     oracleBudget = false,
     referral?: { partner: PublicKey; accrual: PublicKey },
     positionId = Keypair.generate().publicKey,
+    minCollateralOut = 1,
   ) {
     const leveragePosition = deriveLeveragePositionAddress(fixture.market, payer.publicKey, positionId)[0];
     const leverageCollateralVault = deriveLeverageCollateralVaultAddress(
@@ -1755,7 +1756,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         debtAsset,
         marginAmount: new BN(marginAmount),
         multiplierBps: new BN(multiplierBps),
-        minCollateralOut: new BN(1),
+        minCollateralOut: new BN(minCollateralOut),
         referrer: referral ? payer.publicKey : null,
         positionOwner: null,
         limitPriceE18: new BN(0),
@@ -10510,11 +10511,11 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       ownerQuoteBefore.amount - 1_000n
     );
 
-    const increaseTx = await program.methods
+    const increase = (minCollateralOut: number) => program.methods
       .increaseLeverage({ marginAmount: new BN(0),
         debtAsset: 1,
         debtAmount: new BN(100),
-        minCollateralOut: new BN(1),
+        minCollateralOut: new BN(minCollateralOut),
       })
       .accounts({
         market: fixture.market,
@@ -10534,6 +10535,15 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         program: DUSK_PROGRAM_ID,
       })
       .transaction();
+    // An increase names its worst fill too.
+    let uncappedIncrease: unknown;
+    try {
+      await connection.sendTransaction(await increase(0), [payer]);
+    } catch (error) {
+      uncappedIncrease = error;
+    }
+    expect(String(uncappedIncrease)).to.include("InvalidArgument");
+    const increaseTx = await increase(1);
     await connection.sendTransaction(increaseTx, [payer]);
     trackV2Instruction("increaseLeverage", this.test?.title);
 
@@ -11449,6 +11459,19 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       )
     ) as any;
     trackV2Instruction("previewSwap", this.test?.title);
+
+    // A market open names its worst fill: no minimum out and no price limit
+    // is refused before anything moves.
+    let uncapped: unknown;
+    try {
+      await openQuoteDebtLeverage(
+        fixture, marginAmount, hlpSwapAccounts(fixture), 20_000, 1, false, undefined,
+        Keypair.generate().publicKey, 0
+      );
+    } catch (error) {
+      uncapped = error;
+    }
+    expect(String(uncapped)).to.include("InvalidArgument");
 
     const { leveragePosition, leverageCollateralVault, measurement } =
       await openQuoteDebtLeverage(
