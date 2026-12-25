@@ -37,6 +37,12 @@ impl Market {
         Ok(())
     }
 
+    /// Whether a flash rescue of either vault is open. It fixed that vault's
+    /// equity at begin, so no principal may enter the pool until it settles.
+    pub(crate) fn hlp_flash_open(&self) -> bool {
+        self.base_hlp_vault.flash_collateral_debit > 0 || self.quote_hlp_vault.flash_collateral_debit > 0
+    }
+
     /// The pool cannot absorb a loss while a flash session is open: settle
     /// resumes the vault with the equity judged at its quote, so the vault's
     /// part of the loss would fall on the other LPs. A session lives within one

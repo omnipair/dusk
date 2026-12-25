@@ -926,6 +926,15 @@ impl Market {
                 )?;
                 transition.protocol_paid = settlement.protocol_paid;
                 transition.protocol_written_off = settlement.protocol_written_off;
+                // The ledger no longer owes the protocol its share of the
+                // interest written off, so the live reserve stops backing it
+                // here too: curve reserves, backing less what is owed, then
+                // move only with the pool's own loss.
+                let reserves = &mut self.side_mut(asset_in.opposite()).reserves;
+                reserves.live_reserve = reserves
+                    .live_reserve
+                    .checked_sub(u128::from(settlement.protocol_written_off))
+                    .ok_or(ErrorCode::ReserveUnderflow)?;
             }
         }
         Ok(transition)
@@ -995,11 +1004,16 @@ impl Market {
         let start_prices = hlp_curve_prices_from_base_price_e18(start_price)?;
         let (base_before, quote_before) = current_hlp_signed_navs_with_prices(self, start_prices)?;
 
+        // The lifecycle settlement already took the protocol's share of the
+        // interest written off out of the live reserve.
         let post_loss_live_reserve = self
             .side(debt_asset)
             .reserves
             .live_reserve
-            .checked_sub(u128::from(loss))
+            .checked_sub(u128::from(
+                loss.checked_sub(transition.protocol_written_off)
+                    .ok_or(ErrorCode::BrokenInvariant)?,
+            ))
             .ok_or(ErrorCode::ReserveUnderflow)?;
         self.side_mut(debt_asset).reserves.live_reserve = post_loss_live_reserve;
         // The settlement already dropped the protocol share of the interest
@@ -1018,12 +1032,9 @@ impl Market {
         // transition then restores zero opposite-asset exposure around it.
         let curve_depth_per_share_nad =
             self.rebase_concentrated_curve_at_current_ordinary_point(pricing_point.ok_or(ErrorCode::BrokenInvariant)?)?;
+        // The caller records the oracle's risk depth once its hLP rebuild has
+        // settled the final tail.
         self.amm.checkpoint_recenter_or_loss(curve_depth_per_share_nad);
-        if !self.curve_wiped() {
-            // As after a terminal hLP loss. A liquidation swap records the
-            // final tail again after its hLP rebuild.
-            self.checkpoint_oracle_risk_depth(true)?;
-        }
         self.defer_amm_retention_target()?;
         self.advance_curve_revision()?;
 
@@ -1047,6 +1058,7 @@ impl Market {
         quote: LeverageSwapQuote,
         asset_in: MarketAsset,
         current_slot: u64,
+        recovery_bonus: u64,
     ) -> Result<()> {
         let fee = quote.fee_breakdown;
         require!(quote.asset_in == asset_in.code(), ErrorCode::BrokenInvariant);
@@ -1115,22 +1127,22 @@ impl Market {
             fee.dynamic_surcharge_debit,
             ErrorCode::BrokenInvariant
         );
-        if self.amm.retain_dynamic_surcharge {
-            require_eq!(
-                fee.retained_surcharge,
-                fee.dynamic_surcharge_debit,
-                ErrorCode::BrokenInvariant
-            );
-            require_eq!(fee.distributed_surcharge_debit, 0, ErrorCode::BrokenInvariant);
-        } else {
-            require_eq!(fee.retained_surcharge, 0, ErrorCode::BrokenInvariant);
-            require_eq!(
-                fee.distributed_surcharge_debit,
-                fee.dynamic_surcharge_debit,
-                ErrorCode::BrokenInvariant
-            );
-        }
         let fee_asset = MarketAsset::try_from_code(fee.fee_asset)?;
+        require!(
+            (fee.retained_surcharge, fee.distributed_surcharge_debit)
+                == self.split_dynamic_surcharge(
+                    asset_in,
+                    fee_asset,
+                    fee.dynamic_surcharge_debit,
+                    fee.amount_in_for_quote,
+                    // The quote split the surcharge before a recovery bonus
+                    // added to the output.
+                    fee.gross_amount_out
+                        .checked_sub(recovery_bonus)
+                        .ok_or(ErrorCode::BrokenInvariant)?,
+                )?,
+            ErrorCode::BrokenInvariant
+        );
         if fee_asset == asset_in {
             require_eq!(quote.amount_out, quote.gross_amount_out, ErrorCode::BrokenInvariant);
             require_eq!(

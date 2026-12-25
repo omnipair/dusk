@@ -432,10 +432,10 @@ const acceptedOneUseHelpers = new Map([
   // caller's 4 KiB stack. These boundaries are exercised by native liquidation
   // and compound-fee conservation tests and the executable SBF paths.
   ["programs/dusk/src/transitions/amm/compounding.rs", new Set(["prepare_post_settlement_compounding"])],
-  // A curve-sold liquidation re-keeps its trade endpoint after the hLP
-  // rebuild in its own SBF frame: inlined into `PreparedSwap::apply` the host
-  // suite overflowed a 64 MB test stack.
-  ["programs/dusk/src/transitions/amm/swap.rs", new Set(["keep_trade_endpoint_after_rebuild"])],
+  // A curve-sold liquidation settles its trade's own hLP plan before the
+  // write-off in its own SBF frame, out of `PreparedSwap::apply`, whose
+  // host suite overflowed a 64 MB test stack when such a step was inlined.
+  ["programs/dusk/src/transitions/amm/swap.rs", new Set(["settle_trade_before_write_off"])],
   // All derived hedge fields must move with a fee-adjusted endpoint; keep the
   // refresh beside the endpoint materialization and signed rounding rules.
   // Bounded fixed-point exp2/log2 kernels are kept separate so their precision,
@@ -594,9 +594,9 @@ const acceptedOneUseHelpers = new Map([
       // Quote finalization must derive its point from the private, atom-rounded
       // ownership/debt plan rather than duplicate that accounting in the AMM.
       "debt_deltas",
-      // The swap reads whether the plan pays funding before consuming it; the
-      // paid amounts stay private to the plan.
-      "pays_funding",
+      // A trade that also writes off debt settles the plan's own state before
+      // the loss; the plan's fields stay private to it.
+      "consume_before_write_off",
       // The oracle solver prices a trade at the plan's private, unscaled
       // spot-preserving point.
       "trade_pricing_point_nad",

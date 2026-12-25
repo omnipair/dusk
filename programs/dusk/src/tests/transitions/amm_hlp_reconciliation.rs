@@ -40,13 +40,12 @@ fn native_hlp_first_deposit_prices_backing_before_receipt_mint() {
     }
 }
 
-/// Once a recenter bucket reaches its cap (the side's live
-/// LP reserve), what it cannot hold enters LP principal. That credit lands
-/// after an operation priced its hLP transition, so both a swap that retains
-/// surcharge and an hLP deposit that pays a bucket premium must include it,
-/// or the final reserve identity fails with `BrokenInvariant`.
+/// Once a recenter bucket reaches its cap (the side's live LP reserve), a
+/// swap's surcharge that does not fit is paid to LPs as fee income, and an
+/// hLP deposit locks its whole bucket premium past the cap. Neither enters
+/// one side's reserve, so neither moves the price.
 #[test]
-fn native_hlp_operations_settle_past_a_full_bucket() {
+fn native_hlp_operations_past_a_full_bucket_keep_the_price() {
     let mut market = hlp_market();
     market.config.amm.swap_fee_collect_mode = crate::state::SWAP_FEE_COLLECT_QUOTE_ONLY;
     // Leave room under the aggregate fee cap for the divergence share.
@@ -89,13 +88,31 @@ fn native_hlp_operations_settle_past_a_full_bucket() {
     .unwrap()
     .quote;
     assert_eq!(quote.fee.fee_asset, MarketAsset::Quote.code());
-    assert!(quote.fee.retained_surcharge > 0);
+    assert!(quote.fee.dynamic_surcharge_debit > 0);
+    assert_eq!(quote.fee.retained_surcharge, 0);
+    assert_eq!(quote.fee.distributed_surcharge_debit, quote.fee.dynamic_surcharge_debit);
     let (swapped, _) = sale(&full, MarketAsset::Base, 10 * CALIBRATION_UNIT, 3).unwrap();
     swapped.assert_market_invariants().unwrap();
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
+        assert_eq!(
+            swapped.side(asset).reserves.protected_recenter_reserve,
+            full.side(asset).reserves.protected_recenter_reserve
+        );
+    }
+    let spot = full.current_concentrated_spot_price_e18().unwrap().unwrap();
+    for asset in [MarketAsset::Base, MarketAsset::Quote] {
         let mut deposited = full.clone();
         deposited.deposit_single_sided(asset, 100 * CALIBRATION_UNIT, 3).unwrap();
+        deposited.finalize_amm_transition_and_observe_risk(3).unwrap();
         deposited.assert_market_invariants().unwrap();
+        assert!(
+            deposited.side(asset).reserves.protected_recenter_reserve
+                > full.side(asset).reserves.protected_recenter_reserve
+        );
+        // The hedge the deposit installs rounds at the nad scale (2.4e-10 of
+        // spot here); a premium credited to one side moved spot by percents.
+        let after = deposited.current_concentrated_spot_price_e18().unwrap().unwrap();
+        assert!(after.abs_diff(spot) <= spot / 1_000_000_000, "{asset:?}: {spot} -> {after}");
     }
 }
 

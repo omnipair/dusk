@@ -187,7 +187,7 @@ impl PreparedSwap {
         );
         let quote = self.quote;
         let swap = self.leverage_quote();
-        market.validate_leverage_swap_quote(swap, quote.asset_in, current_slot)?;
+        market.validate_leverage_swap_quote(swap, quote.asset_in, current_slot, quote.recovery.bonus_output)?;
         require_eq!(quote.fee.protocol_fee_bps, protocol_fee_bps, ErrorCode::BrokenInvariant);
         require!(
             fee_credit == LeverageSwapFeeCredit::from_total_actual_credit(&swap, quote.fee.claimable_fee_debit,)?,
@@ -297,24 +297,31 @@ impl PreparedSwap {
             debt_asset,
             lifecycle.removed_unrealized_interest,
         )?;
-        let rebase = market.apply_leverage_socialized_loss(debt_asset, lifecycle, current_slot, pricing_before)?;
+        market.lock_protected_recenter_reserve(fee_asset, quote.fee.retained_surcharge)?;
         let socialized_loss = lifecycle.socialized_principal_loss > 0 || lifecycle.interest_written_off > 0;
+        // Only the plan prepared with the trade knows its price move. Rebuilt
+        // from the reserves the trade leaves, an hLP vault would pay for that
+        // move, so a trade that also writes off debt settles its plan first
+        // and shares the loss from there.
+        let traded = if socialized_loss && inventory.is_none() {
+            Some(settle_trade_before_write_off(
+                market,
+                &prepared_transition,
+                fee_asset,
+                quote.fee.compounded_fee_debit,
+                current_slot,
+            )?)
+        } else {
+            None
+        };
+        let rebase = market.apply_leverage_socialized_loss(debt_asset, lifecycle, current_slot, pricing_before)?;
         if socialized_loss {
             rebase_hlp_tracking_for_socialized_loss(&mut self.base_pre_rebalance, 0, rebase.base_nav_delta_nad)?;
             rebase_hlp_tracking_for_socialized_loss(&mut self.quote_pre_rebalance, 0, rebase.quote_nav_delta_nad)?;
         }
-        let bucket_overflow = if quote.fee.retained_surcharge > 0 {
-            market.credit_protected_recenter_reserve(fee_asset, quote.fee.retained_surcharge)?
-        } else {
-            0
-        };
-        // Surcharge past a full bucket entered LP principal after the quote
-        // prepared its transition and curve, so rebuild both from the settled
-        // reserves, as after a loss.
-        let reserves_moved = socialized_loss || bucket_overflow > 0;
         let fresh_transition;
-        let transition = if reserves_moved || inventory.is_some() {
-            fresh_transition = if quote.fee.compounded_fee_debit > 0 {
+        let transition = if socialized_loss || inventory.is_some() {
+            fresh_transition = if quote.fee.compounded_fee_debit > 0 && traded.is_none() {
                 market.prepare_post_settlement_compounding(fee_asset, quote.fee.compounded_fee_debit, quote.asset_in)?
             } else {
                 prepare_concentrated_hlp_transition_at_current_state(market)?
@@ -334,8 +341,12 @@ impl PreparedSwap {
         let rebuild_for_funding = transition.pays_funding() && inventory.is_none() && prepared_cache.is_none();
         // A swap never fails on a funding payment's protocol share: cash pays
         // what it can and the rest stays in LP principal.
-        let (base_rebalance, quote_rebalance) =
+        let (mut base_rebalance, mut quote_rebalance) =
             transition.consume(market, crate::transitions::ProtocolCash::IfCashAllows)?;
+        if let Some((base, quote)) = traded {
+            base_rebalance = base.followed_by(base_rebalance)?;
+            quote_rebalance = quote.followed_by(quote_rebalance)?;
+        }
         // The transition rebuilt every unfrozen vault, closing any gap a prior
         // external write-off left.
         for target in [MarketAsset::Base, MarketAsset::Quote] {
@@ -347,8 +358,6 @@ impl PreparedSwap {
             }
         }
         market.amm.bucket_price_anchor = false;
-        let endpoint_rekept =
-            socialized_loss && inventory.is_none() && keep_trade_endpoint_after_rebuild(market, pricing_before)?;
         if inventory.is_some() {
             require!(prepared_cache.is_none(), ErrorCode::BrokenInvariant);
             // Reference pricing can change real invariant depth even without
@@ -357,7 +366,7 @@ impl PreparedSwap {
             market
                 .checkpoint_amm_socialized_loss_raw(current_slot, pricing_before.ok_or(ErrorCode::BrokenInvariant)?)?;
         } else if prepared_cache.is_some() {
-            let cache = if reserves_moved {
+            let cache = if socialized_loss {
                 None
             } else {
                 Some(*prepared_cache.ok_or(ErrorCode::BrokenInvariant)?)
@@ -365,7 +374,9 @@ impl PreparedSwap {
             market.checkpoint_amm_neutral_inventory_raw(current_slot, cache)?;
         } else {
             require_eq!(quote.fee.compounded_fee_debit, 0, ErrorCode::BrokenInvariant);
-            if rebuild_for_funding || bucket_overflow > 0 || endpoint_rekept {
+            // A write-off rebuilt the vaults after the loss rebased the
+            // curve, so the curve is refit to what they left.
+            if rebuild_for_funding || socialized_loss {
                 market.checkpoint_amm_neutral_inventory_raw(current_slot, None)?;
             }
         }
@@ -436,7 +447,7 @@ impl PreparedSwap {
         } else if let Some(stepped) = refilled {
             // The step is the last change to the curve: its own spot.
             stepped
-        } else if reserves_moved || inventory.is_some() || rebuild_for_funding {
+        } else if socialized_loss || inventory.is_some() || rebuild_for_funding {
             market
                 .current_concentrated_spot_prices_e18()?
                 .ok_or(ErrorCode::BrokenInvariant)?
@@ -660,25 +671,26 @@ impl SwapRequest {
     }
 }
 
-/// A liquidation sold through the curve keeps its trade's endpoint, which
-/// already holds the compounded LP fee. The hLP rebuild after its write-off
-/// credits that fee and prices the end with it again; keeping the endpoint
-/// once more prices the fee once, so the close lands where the same sale as a
-/// plain swap lands. The EMA inventory settlement re-keeps
-/// its point in its loss checkpoint instead. Returns whether the priced point
-/// moved, so a curve cache built at the old point is rebuilt. Kept out of
-/// `apply`'s frame.
+/// Settles a trade's own plan, with the LP fee it compounds, before the same
+/// operation writes off debt. Kept out of `apply`'s frame.
 #[inline(never)]
-fn keep_trade_endpoint_after_rebuild(market: &mut Market, endpoint: Option<super::PricingPoint>) -> Result<bool> {
-    let offsets = |m: &Market| {
-        (
-            m.amm.hlp_funding_base_pricing_offset_nad,
-            m.amm.hlp_funding_quote_pricing_offset_nad,
-        )
-    };
-    let before = offsets(market);
-    market.keep_pricing_point_after_loss(endpoint.ok_or(ErrorCode::BrokenInvariant)?)?;
-    Ok(offsets(market) != before)
+fn settle_trade_before_write_off(
+    market: &mut Market,
+    plan: &ConcentratedHlpTransition,
+    fee_asset: MarketAsset,
+    compounded_fee: u64,
+    current_slot: u64,
+) -> Result<(HlpRebalanceReceipt, HlpRebalanceReceipt)> {
+    if compounded_fee > 0 {
+        market.side_mut(fee_asset).credit_reserve(compounded_fee, true)?;
+    }
+    let receipts = plan.consume_before_write_off(market, crate::transitions::ProtocolCash::IfCashAllows)?;
+    // Paid funding can scale the priced point down; the loss reads the
+    // curve, so it is refit there first.
+    if plan.pays_funding() {
+        market.checkpoint_concentrated_curve_cache(current_slot, false)?;
+    }
+    Ok(receipts)
 }
 
 /// Output-asset cash a debt-clearing swap removes, and its public interest

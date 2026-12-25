@@ -1,4 +1,18 @@
 impl Market {
+    /// Locks `amount` in the recenter bucket up to the side's live reserve
+    /// and credits the rest to LP principal, as a fixture for a bucket of a
+    /// chosen size. Returns the part credited to principal.
+    #[cfg(test)]
+    pub(crate) fn credit_protected_recenter_reserve(&mut self, asset: MarketAsset, amount: u64) -> Result<u64> {
+        let room = u64::try_from(self.side(asset).reserves.live_reserve)
+            .unwrap_or(u64::MAX)
+            .saturating_sub(self.side(asset).reserves.protected_recenter_reserve);
+        let locked = amount.min(room);
+        self.lock_protected_recenter_reserve(asset, locked)?;
+        self.side_mut(asset).credit_reserve(amount - locked, true)?;
+        Ok(amount - locked)
+    }
+
     /// Finalizes observations after the complete swap and hLP settlement.
     /// The caller supplies the final executable price, including compounding.
     #[cfg(test)]

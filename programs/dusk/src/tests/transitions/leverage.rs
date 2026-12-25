@@ -2365,24 +2365,24 @@ fn leverage_execution_rejects_a_tampered_internal_quote() {
     let mut wrong_direction = quote;
     wrong_direction.asset_in = MarketAsset::Quote.code();
     assert!(market
-        .validate_leverage_swap_quote(wrong_direction, MarketAsset::Base, 1)
+        .validate_leverage_swap_quote(wrong_direction, MarketAsset::Base, 1, 0)
         .is_err());
 
     let mut stale_slot = quote;
     stale_slot.quoted_slot = 2;
     assert!(market
-        .validate_leverage_swap_quote(stale_slot, MarketAsset::Base, 1)
+        .validate_leverage_swap_quote(stale_slot, MarketAsset::Base, 1, 0)
         .is_err());
 
     let mut broken_fee_identity = quote;
     broken_fee_identity.reserve_input_credit += 1;
     assert!(market
-        .validate_leverage_swap_quote(broken_fee_identity, MarketAsset::Base, 1)
+        .validate_leverage_swap_quote(broken_fee_identity, MarketAsset::Base, 1, 0)
         .is_err());
 
     market.amm.retain_dynamic_surcharge = !market.amm.retain_dynamic_surcharge;
     assert!(market
-        .validate_leverage_swap_quote(quote, MarketAsset::Base, 1)
+        .validate_leverage_swap_quote(quote, MarketAsset::Base, 1, 0)
         .is_err());
 }
 

@@ -129,6 +129,30 @@ pub struct HlpRebalanceReceipt {
     pub(crate) preposition_capacity_bound: bool,
 }
 
+impl HlpRebalanceReceipt {
+    /// One receipt for two rebuilds of the same vault in one operation: this
+    /// one, then `next`. Shares are minted or burned once, for the net change.
+    pub(crate) fn followed_by(self, next: Self) -> Result<Self> {
+        require!(self.target_asset == next.target_asset, ErrorCode::BrokenInvariant);
+        let add = |a: i128, b: i128| a.checked_add(b).ok_or(ErrorCode::MarketMathOverflow);
+        let add_atoms = |a: u64, b: u64| a.checked_add(b).ok_or(ErrorCode::MarketMathOverflow);
+        let minted = add_atoms(self.srlp_mint_amount, next.srlp_mint_amount)?;
+        let burned = add_atoms(self.srlp_burn_amount, next.srlp_burn_amount)?;
+        Ok(Self {
+            ideal_delta: add(self.ideal_delta, next.ideal_delta)?,
+            executed_delta: add(self.executed_delta, next.executed_delta)?,
+            residual_exposure: next.residual_exposure,
+            srlp_mint_amount: minted.saturating_sub(burned),
+            srlp_burn_amount: burned.saturating_sub(minted),
+            debt_delta: add(self.debt_delta, next.debt_delta)?,
+            interest_paid: add_atoms(self.interest_paid, next.interest_paid)?,
+            protocol_paid: add_atoms(self.protocol_paid, next.protocol_paid)?,
+            nav_nad: next.nav_nad,
+            ..self
+        })
+    }
+}
+
 impl Default for HlpRebalanceReceipt {
     fn default() -> Self {
         Self {
@@ -1443,9 +1467,34 @@ impl ConcentratedHlpTransition {
         Ok(receipts)
     }
 
+    /// `consume` for a trade whose settlement still has a debt to write off.
+    /// The written-off debt has left the debt ledger but not the live reserve,
+    /// so the virtual reserve identity holds only once the caller has booked
+    /// the loss.
+    pub(crate) fn consume_before_write_off(
+        &self,
+        market: &mut Market,
+        protocol: crate::transitions::ProtocolCash,
+    ) -> Result<(HlpRebalanceReceipt, HlpRebalanceReceipt)> {
+        let receipts = self.install(market, protocol)?;
+        market.publish_hlp_leftovers()?;
+        Ok(receipts)
+    }
+
     /// `consume`, but each leftover waits in its vault: an entry mints first,
     /// so the entrant holds its part of what its own deposit left over.
     fn apply(
+        &self,
+        market: &mut Market,
+        protocol: crate::transitions::ProtocolCash,
+    ) -> Result<(HlpRebalanceReceipt, HlpRebalanceReceipt)> {
+        let receipts = self.install(market, protocol)?;
+        market.assert_virtual_reserve_invariant(MarketAsset::Base)?;
+        market.assert_virtual_reserve_invariant(MarketAsset::Quote)?;
+        Ok(receipts)
+    }
+
+    fn install(
         &self,
         market: &mut Market,
         protocol: crate::transitions::ProtocolCash,
@@ -1681,8 +1730,6 @@ impl ConcentratedHlpTransition {
             market.quote_hlp_vault.last_nav_nad = self.quote_receipt.nav_nad;
             market.quote_hlp_vault.residual_exposure = 0;
         }
-        market.assert_virtual_reserve_invariant(MarketAsset::Base)?;
-        market.assert_virtual_reserve_invariant(MarketAsset::Quote)?;
         // An active vault's installed debt is its principal; recognition
         // absorbs any rounding atom.
         market.recognize_interest(MarketAsset::Base)?;
@@ -1796,9 +1843,10 @@ impl Market {
             }
         );
         market.pay_settlement_rounding(target_asset, rounding)?;
-        // Credit the bucket first: a premium past a full bucket enters LP
-        // principal, and the end state below must include it.
-        market.credit_protected_recenter_reserve(target_asset, bucket_premium)?;
+        // The premium buys the entry's share of the bucket, so all of it is
+        // locked there, past the bucket's cap if need be: crediting any of it
+        // to one side's reserve would move the price.
+        market.lock_protected_recenter_reserve(target_asset, bucket_premium)?;
         let mut end = market.integrated_curve_state_nad()?;
         let value = market.normalize_amount(backing_amount as u128, market.side(target_asset).asset_decimals)?;
         let equity = match target_asset {

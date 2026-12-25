@@ -318,6 +318,10 @@ cannot recover only their own receipt's hedge or assign the cost to new holders.
    settlement instruction. Target reserve cash leaves; a matching temporary
    receivable preserves backing and is never spendable cash. The affected
    vault cannot mint or redeem hLP while its recovery is outstanding.
+   Settle resumes the vault at the equity the quote judged, so no principal
+   enters the pool until then: LP fees are paid out instead of compounded,
+   the center controller and the concentration ramp wait, and srLP deposits
+   and bucket releases are refused. srLP exits stay open.
 3. **Route:** the buyer may supply their own inventory or sell the collateral
    through another venue or Dusk. Swaps and independent market actions compose
    with the actual state. An active flash cohort does not also pay a native swap

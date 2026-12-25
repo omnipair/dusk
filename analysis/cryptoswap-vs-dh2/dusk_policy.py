@@ -467,13 +467,16 @@ def assess_swap_fee(
     center_input_reserve: int,
     start_input_reserve: int,
     retain_dynamic_surcharge: bool,
+    bucket_room: int | None = None,
 ) -> SwapFeeAssessment:
     """Assess a Dusk swap before the final invariant quote.
 
     ``center_input_reserve`` and ``start_input_reserve`` are the invariant's
     input-token coordinates in the same integer unit as ``reserve_credit``.
     The preliminary endpoint intentionally excludes divergence, matching the
-    conservative on-chain two-pass algorithm.
+    conservative on-chain two-pass algorithm. ``bucket_room`` is what the
+    recenter bucket can still hold beside the live reserve the trade leaves;
+    surcharge past it is paid to LPs. ``None`` models an unbounded bucket.
     """
 
     preliminary = preliminary_swap_inputs(
@@ -509,7 +512,9 @@ def assess_swap_fee(
         raise ValueError("fees consume the entire input")
     if retain_dynamic_surcharge:
         retained_surcharge = dynamic.dynamic_surcharge_amount
-        distributed_surcharge = 0
+        if bucket_room is not None:
+            retained_surcharge = min(retained_surcharge, max(bucket_room, 0))
+        distributed_surcharge = dynamic.dynamic_surcharge_amount - retained_surcharge
     else:
         retained_surcharge = 0
         distributed_surcharge = dynamic.dynamic_surcharge_amount

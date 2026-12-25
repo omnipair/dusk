@@ -166,13 +166,14 @@ budget rounds down, and total fees cannot exceed half the gross atoms. When a
 budget has less than one whole atom of room, that component collects zero.
 A one-atom gross trade therefore collects no fee.
 
-When a surcharge is credited, the side admits only what fits between the current
-bucket and live reserve. The excess enters cash as ordinary LP principal. That
-credit lands after the operation priced its hLP transition, so a swap rebuilds
-its transition and curve from the settled reserves, and an hLP deposit credits
-its bucket premium before reading its end state. A later
-reserve decrease can leave a previously funded bucket above the new reserve.
-Further retention waits until capacity returns. When the last user withdraws and srLP supply
+A swap's quote splits its surcharge: the bucket keeps what fits between it and
+the live reserve the trade leaves (before any recovery bonus), and the rest is
+paid to LPs as fee income, like a surcharge outside retention. Nothing is added
+to reserves after the quote priced the trade. An hLP deposit's bucket premium
+is the entry's share of the bucket, so it is locked whole, past the cap if need
+be: crediting it to one side's reserve would move the price. A later reserve
+decrease can leave a previously funded bucket above the new reserve. Further
+swap retention waits until capacity returns. When the last user withdraws and srLP supply
 returns to the minimum liquidity, the reset moves both buckets back into cash
 beside the minimum-liquidity reserves before the curve is cleared. No live LP
 owns them then, and the bucket is usually one-sided, so the first swap after

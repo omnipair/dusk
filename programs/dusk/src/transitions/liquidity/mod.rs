@@ -158,6 +158,8 @@ impl Market {
         max_base_reserve_credit: u64,
         max_quote_reserve_credit: u64,
     ) -> Result<AddLiquidityReceipt> {
+        // Principal added while a flash rescue is open would pass its vault by.
+        require!(!self.hlp_flash_open(), ErrorCode::LiquidationSessionActive);
         let receipt = self.preview_add_liquidity(max_base_reserve_credit, max_quote_reserve_credit)?;
         let supply_before = self.base_side.shares.srlp_supply;
         let internal_mint_amount = receipt

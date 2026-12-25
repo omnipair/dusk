@@ -3162,3 +3162,5 @@ fn a_frozen_rescue_with_an_unpriced_remainder_never_deepens() {
         assert!(ran >= 3, "amp {amp} lambda {lambda}: too few pushed rescues ran");
     }
 }
+
+include!("hlp_vault_settlement.rs");

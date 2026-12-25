@@ -17,7 +17,9 @@ impl Market {
     /// jump. A ramp that falls behind completes after `end_slot`.
     pub(crate) fn advance_concentration_ramp(&mut self, slot: u64) -> Result<bool> {
         let ramp = self.amm.concentration_ramp;
-        if !ramp.active || !self.amm.initialized || slot <= ramp.last_attempt_slot {
+        // A step to CPMM releases the bucket into principal: it waits while a
+        // flash rescue is open.
+        if !ramp.active || !self.amm.initialized || slot <= ramp.last_attempt_slot || self.hlp_flash_open() {
             return Ok(false);
         }
         // `last_attempt_slot >= start_slot`, so every step makes progress.

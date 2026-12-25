@@ -111,31 +111,53 @@ impl Market {
             .map(|(cache, _)| cache)
     }
 
-    /// Locks retained toxicity surcharge outside executable/srLP inventory.
-    /// The physical reserve vault already received these atoms from the
-    /// trader; this ledger is the exclusive ownership claim until a funded
-    /// recenter deploys the bucket. At credit time, the cap is the side's live
-    /// LP reserve: any excess is credited to cash as ordinary LP principal.
-    /// Returns that excess. It changes curve reserves after a caller may have
-    /// prepared its hLP transition, so a caller that gets a nonzero excess
-    /// must rebuild from the settled reserves.
-    pub(crate) fn credit_protected_recenter_reserve(&mut self, asset: MarketAsset, amount: u64) -> Result<u64> {
+    /// Locks retained surcharge, or an entry's bucket premium, outside
+    /// executable and srLP inventory. The reserve vault already holds the
+    /// atoms; this ledger is their exclusive claim until a funded recenter
+    /// deploys the bucket.
+    pub(crate) fn lock_protected_recenter_reserve(&mut self, asset: MarketAsset, amount: u64) -> Result<()> {
         if amount == 0 {
-            return Ok(0);
+            return Ok(());
         }
         let side = self.side_mut(asset);
-        let cap = u64::try_from(side.reserves.live_reserve).unwrap_or(u64::MAX);
-        let room = cap.saturating_sub(side.reserves.protected_recenter_reserve);
-        let locked = amount.min(room);
         side.reserves.protected_recenter_reserve = side
             .reserves
             .protected_recenter_reserve
-            .checked_add(locked)
+            .checked_add(amount)
             .ok_or(ErrorCode::ReserveOverflow)?;
-        side.credit_reserve(amount - locked, true)?;
-        self.amm.bucket_price_anchor |= locked > 0;
+        self.amm.bucket_price_anchor = true;
         self.amm.mark_retention_target_stale();
-        Ok(amount - locked)
+        Ok(())
+    }
+
+    /// Splits a swap's dynamic surcharge into the part the recenter bucket
+    /// keeps and the part LPs are paid. While a center move is pending the
+    /// bucket keeps what fits beside the live reserve the trade leaves; what
+    /// does not fit is paid like any surcharge outside retention. Splitting at
+    /// the quote leaves nothing to add to reserves after it.
+    pub(crate) fn split_dynamic_surcharge(
+        &self,
+        asset_in: MarketAsset,
+        fee_asset: MarketAsset,
+        surcharge: u64,
+        amount_in_for_quote: u64,
+        gross_amount_out: u64,
+    ) -> Result<(u64, u64)> {
+        if surcharge == 0 || !self.amm.retain_dynamic_surcharge {
+            return Ok((0, surcharge));
+        }
+        let live = self.side(fee_asset).reserves.live_reserve;
+        let live = if fee_asset == asset_in {
+            live.checked_add(u128::from(amount_in_for_quote))
+        } else {
+            live.checked_sub(u128::from(gross_amount_out))
+        }
+        .ok_or(ErrorCode::MarketMathOverflow)?;
+        let room = u64::try_from(live)
+            .unwrap_or(u64::MAX)
+            .saturating_sub(self.side(fee_asset).reserves.protected_recenter_reserve);
+        let retained = surcharge.min(room);
+        Ok((retained, surcharge - retained))
     }
 
     /// Release unused recenter custody when the operator removes its
@@ -143,6 +165,7 @@ impl Market {
     /// rata by srLP share, so it is released the same way: into cash, owned
     /// by every srLP share, not through the swap-fee lanes.
     pub(crate) fn release_protected_recenter_reserves(&mut self) -> Result<()> {
+        require!(!self.hlp_flash_open(), ErrorCode::LiquidationSessionActive);
         for asset in [MarketAsset::Base, MarketAsset::Quote] {
             let side = self.side_mut(asset);
             let amount = side.reserves.protected_recenter_reserve;
@@ -758,7 +781,9 @@ impl Market {
     /// Lazily advances at most one already-authorized center target. No
     /// transition depends on a keeper or auxiliary instruction.
     pub(crate) fn advance_one_amm_controller_target(&mut self, current_slot: u64) -> Result<bool> {
-        if !self.amm.initialized {
+        // A center move can deploy the bucket into principal, which would pass
+        // a vault under an open flash rescue by: the controller waits.
+        if !self.amm.initialized || self.hlp_flash_open() {
             return Ok(false);
         }
         let parameters = self.curve_parameters()?;
@@ -2372,11 +2397,6 @@ impl Market {
             start_price_e18 > 0 && end_price_e18 > 0,
             ErrorCode::InvalidSettlementPrice
         );
-        let (retained_surcharge, distributed_surcharge_debit) = if self.amm.retain_dynamic_surcharge {
-            (dynamic.dynamic_surcharge_amount, 0)
-        } else {
-            (0, dynamic.dynamic_surcharge_amount)
-        };
         let amount_in_for_quote = if fees_on_input {
             preliminary
                 .amount_in_for_quote
@@ -2385,11 +2405,25 @@ impl Market {
         } else {
             reserve_credit
         };
+        let (retained_surcharge, distributed_surcharge_debit) = self.split_dynamic_surcharge(
+            asset_in,
+            fee_asset,
+            dynamic.dynamic_surcharge_amount,
+            amount_in_for_quote,
+            gross_amount_out,
+        )?;
         let fee_allocation = split_compounded_swap_fee(
             dynamic.base_fee_amount,
             distributed_surcharge_debit,
             protocol_fee_bps,
-            self.config.amm.compounding_fee_bps,
+            // A vault under an open flash rescue resumes with an equity fixed
+            // when the rescue began, so principal added before it settles
+            // would pass that vault by: LP fees are paid out in full until then.
+            if self.hlp_flash_open() {
+                0
+            } else {
+                self.config.amm.compounding_fee_bps
+            },
         )?;
         let claimable_fee_debit = fee_allocation
             .claimable_base_fee
