@@ -1443,22 +1443,79 @@ fn oracle_only_repricing_records_volatility_once_without_rehedging() {
     assert_eq!(market.amm.last_trade_price_e18,market.current_concentrated_spot_price_e18().unwrap().unwrap());
 }
 
+/// The reset pays what holders are owed from cash first, the retained bucket
+/// included, and gives the rest to the protocol fee lane, leaving the pool
+/// empty beside the locked minimum with no launch price.
 #[test]
-fn minimum_liquidity_reset_returns_the_recenter_bucket_to_cash() {
+fn the_reset_pays_holders_first_and_gives_the_rest_to_the_protocol() {
+    for case in 0..3 {
+        let mut market = market_with_liquidity(concentrated_config());
+        market.ensure_amm_initialized(10).unwrap();
+        market.amm.launch_reference_price_e18 = 2 * PRICE_SCALE;
+        market.credit_protected_recenter_reserve(MarketAsset::Base, 1_000).unwrap();
+        let user_shares = market.base_side.shares.srlp_supply - MIN_LIQUIDITY;
+        market.remove_liquidity(user_shares).unwrap();
+        let held = u128::from(market.base_side.reserves.cash_reserve) + 1_000;
+        let quote_left = market.quote_side.reserves.cash_reserve;
+        // Holders owed nothing, part of the cash, or more than it.
+        let owed = [0, 500, held + 9][case];
+        market.base_side.fees.ledger.credited = owed;
+        market.finalize_amm_transition_and_observe_risk(11).unwrap();
+        assert!(!market.amm.initialized);
+        assert_eq!(market.amm.launch_reference_price_e18, 0);
+        assert_eq!(market.base_side.reserves.protected_recenter_reserve, 0);
+        let kept = held.min(owed);
+        assert_eq!(u128::from(market.base_side.reserves.cash_reserve), kept, "case {case}");
+        assert_eq!(market.base_side.reserves.live_reserve, kept);
+        assert_eq!(
+            u128::from(market.base_side.fees.interest_protocol_fee_liability),
+            held - kept,
+            "case {case}"
+        );
+        assert_eq!(market.quote_side.reserves.cash_reserve, 0);
+        assert_eq!(market.quote_side.fees.interest_protocol_fee_liability, quote_left);
+        assert_eq!(market.curve_reserve(MarketAsset::Quote).unwrap(), 0);
+    }
+}
+
+/// After every LP leaves a pool whose inventory no longer sits at its price,
+/// the next deposit is a first deposit at its own price: it takes both its
+/// amounts, starts the curve there, and gets them back less the locked
+/// minimum, whatever the departed LPs left and whatever the first launch
+/// price was. Pro rata, the 1:1 deposit here would have had to match the
+/// leftover's skewed ratio.
+#[test]
+fn a_deposit_into_an_emptied_pool_is_priced_by_itself_not_the_leftover() {
     let mut market = market_with_liquidity(concentrated_config());
     market.ensure_amm_initialized(10).unwrap();
-    market.credit_protected_recenter_reserve(MarketAsset::Base, 1_000).unwrap();
+    market.amm.launch_reference_price_e18 = 2 * PRICE_SCALE;
+    swap_in(&mut market, MarketAsset::Base, 400_000 * NAD, 10);
     let user_shares = market.base_side.shares.srlp_supply - MIN_LIQUIDITY;
     market.remove_liquidity(user_shares).unwrap();
-    let cash = market.base_side.reserves.cash_reserve;
+    let left = [market.base_side.reserves.cash_reserve, market.quote_side.reserves.cash_reserve];
+    assert!(left[0] > 2 * left[1], "the leftover is skewed: {left:?}");
     market.finalize_amm_transition_and_observe_risk(11).unwrap();
-    assert!(!market.amm.initialized);
-    assert_eq!(market.base_side.reserves.protected_recenter_reserve, 0);
-    assert_eq!(market.base_side.reserves.cash_reserve, cash + 1_000);
+    assert_eq!(market.base_side.fees.interest_protocol_fee_liability, left[0]);
+    assert_eq!(market.quote_side.fees.interest_protocol_fee_liability, left[1]);
+
+    let deposit = 1_000_000 * NAD;
+    let receipt = market.add_liquidity(deposit, deposit).unwrap();
+    assert_eq!((receipt.base_reserve_credit, receipt.quote_reserve_credit), (deposit, deposit));
+    market.finalize_amm_transition_and_observe_risk(12).unwrap();
+    assert_eq!(market.amm.launch_reference_price_e18, PRICE_SCALE);
+    // The curve is the one a never-launched pool gets from the same deposit.
+    let mut fresh = market_with_liquidity(concentrated_config());
+    fresh.ensure_amm_initialized(12).unwrap();
+    assert_eq!(market.amm.concentrated_curve_cache, fresh.amm.concentrated_curve_cache);
     assert_eq!(
-        market.base_side.reserves.live_reserve,
-        u128::from(market.base_side.reserves.cash_reserve)
+        market.current_concentrated_spot_price_e18().unwrap(),
+        fresh.current_concentrated_spot_price_e18().unwrap()
     );
+    let supply = market.base_side.shares.srlp_supply;
+    assert_eq!(receipt.srlp_amount, supply - MIN_LIQUIDITY);
+    let exit = market.remove_liquidity(receipt.srlp_amount).unwrap();
+    let back = u64::try_from(u128::from(deposit) * u128::from(receipt.srlp_amount) / u128::from(supply)).unwrap();
+    assert_eq!((exit.base_amount_out, exit.quote_amount_out), (back, back));
 }
 
 #[test]
@@ -1674,57 +1731,43 @@ fn an_unplaceable_recenter_bucket_never_freezes_the_market() {
     }
 }
 
-/// A relaunched oracle market starts at its own live
-/// tail. The reset clears the old LPs' ceiling, and a pool of only the locked
-/// minimum records none, so dust round trips before the relaunch cannot carry
-/// a lagged ceiling into it. Before the fix the relaunch kept 97.45% (no dust
-/// trades) and 24.1% (400 compounding dust round trips) of native depth.
+/// A relaunched oracle market starts at its own live tail, at its oracle price.
+/// The reset clears the old LPs' ceiling and their launch price, and leaves
+/// nothing to trade before the relaunch, so no lagged ceiling reaches it.
 #[test]
 fn relaunched_oracle_market_starts_at_its_live_tail() {
-    for pump_dust in [false, true] {
-        let mut market = market_with_liquidity(AmmConfig::default());
-        market.config.swap_fee_bps = 100;
-        market.config.amm.compounding_fee_bps = 10_000;
-        market.prepare_amm_for_swap(1).unwrap();
-        bind_test_oracle(&mut market, 5_000, PRICE_SCALE);
-        // Ordinary fee compounding: the documented, accepted lag.
-        for _ in 0..10 {
-            let out = oracle_test_trade(&mut market, MarketAsset::Base, 300_000 * NAD).unwrap();
-            oracle_test_trade(&mut market, MarketAsset::Quote, out).unwrap();
-        }
-        let tail = market.amm.concentrated_curve_cache.tail_liquidity;
-        assert!(market.oracle.recognized_tail_liquidity < tail, "the old market carries a lag");
-        // Every LP leaves: the reset path.
-        let supply = market.base_side.shares.srlp_supply;
-        market.remove_liquidity(supply - MIN_LIQUIDITY).unwrap();
-        market.finalize_amm_transition_and_observe_risk(3).unwrap();
-        assert!(!market.amm.initialized);
-        assert_eq!(market.oracle.recognized_ordinary_supply, 0);
-        assert_eq!(market.oracle.recognized_tail_liquidity, 0);
-        if pump_dust {
-            // A swap re-initializes the AMM on the dust; compounding swaps
-            // then grow the dust tail without new shares.
-            let dust_quote = market.curve_reserve(MarketAsset::Quote).unwrap();
-            for _ in 0..400 {
-                let out = oracle_test_trade(&mut market, MarketAsset::Quote, dust_quote).unwrap();
-                oracle_test_trade(&mut market, MarketAsset::Base, out).unwrap();
-            }
-            assert_eq!(market.oracle.recognized_ordinary_supply, 0, "dust records no ceiling");
-        }
-        let base_dust = market.curve_reserve(MarketAsset::Base).unwrap();
-        let quote_dust = market.curve_reserve(MarketAsset::Quote).unwrap();
-        market
-            .add_liquidity(base_dust * 1_000_000_000, quote_dust * 1_000_000_000)
-            .unwrap();
-        market.finalize_amm_transition_and_observe_risk(4).unwrap();
-        let cache = market.amm.concentrated_curve_cache;
-        let native = cache.tail_liquidity + cache.concentrated_liquidity;
-        assert_eq!(
-            market.recognized_oracle_depth(native).unwrap(),
-            native,
-            "pump_dust={pump_dust}: the relaunch did not start at its live tail"
-        );
+    let mut market = market_with_liquidity(AmmConfig::default());
+    market.amm.launch_reference_price_e18 = 3 * PRICE_SCALE / 2;
+    market.config.swap_fee_bps = 100;
+    market.config.amm.compounding_fee_bps = 10_000;
+    market.prepare_amm_for_swap(1).unwrap();
+    bind_test_oracle(&mut market, 5_000, PRICE_SCALE);
+    // Ordinary fee compounding: the documented, accepted lag.
+    for _ in 0..10 {
+        let out = oracle_test_trade(&mut market, MarketAsset::Base, 300_000 * NAD).unwrap();
+        oracle_test_trade(&mut market, MarketAsset::Quote, out).unwrap();
     }
+    let tail = market.amm.concentrated_curve_cache.tail_liquidity;
+    assert!(market.oracle.recognized_tail_liquidity < tail, "the old market carries a lag");
+    // Every LP leaves: the reset path.
+    let supply = market.base_side.shares.srlp_supply;
+    market.remove_liquidity(supply - MIN_LIQUIDITY).unwrap();
+    market.finalize_amm_transition_and_observe_risk(3).unwrap();
+    assert!(!market.amm.initialized);
+    assert_eq!(market.oracle.recognized_ordinary_supply, 0);
+    assert_eq!(market.oracle.recognized_tail_liquidity, 0);
+    assert!(oracle_test_trade(&mut market, MarketAsset::Quote, NAD).is_err());
+    // The guided first deposit takes the oracle ratio from its caps.
+    let receipt = market.add_liquidity(1_000 * NAD, 2_000 * NAD).unwrap();
+    assert_eq!((receipt.base_reserve_credit, receipt.quote_reserve_credit), (1_000 * NAD, 1_000 * NAD));
+    market.finalize_amm_transition_and_observe_risk(4).unwrap();
+    let cache = market.amm.concentrated_curve_cache;
+    let native = cache.tail_liquidity + cache.concentrated_liquidity;
+    assert_eq!(
+        market.recognized_oracle_depth(native).unwrap(),
+        native,
+        "the relaunch did not start at its live tail"
+    );
 }
 
 /// Beside a frozen vault, with the EMA at the spot price, the daily hLP

@@ -16109,9 +16109,9 @@ export type Dusk = {
           {
             "name": "interestProtocolFeeLiability",
             "docs": [
-              "Booked protocol interest and liquidation-fee revenue, both sold through",
-              "the interest auction lanes. Its atoms sit in the reserve vault outside",
-              "`cash_reserve`."
+              "Booked protocol interest, liquidation-fee revenue and the leftover of an",
+              "emptied pool, sold through the interest auction lanes. Its atoms sit in",
+              "the reserve vault outside `cash_reserve`."
             ],
             "type": "u64"
           },

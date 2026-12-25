@@ -611,9 +611,9 @@ pub struct Fees {
     pub unallocated_swap_fee_liability: u64,
     pub swap_protocol_fee_liability: u64,
     pub swap_buyback_fee_liability: u64,
-    /// Booked protocol interest and liquidation-fee revenue, both sold through
-    /// the interest auction lanes. Its atoms sit in the reserve vault outside
-    /// `cash_reserve`.
+    /// Booked protocol interest, liquidation-fee revenue and the leftover of an
+    /// emptied pool, sold through the interest auction lanes. Its atoms sit in
+    /// the reserve vault outside `cash_reserve`.
     pub interest_protocol_fee_liability: u64,
     pub interest_buyback_remainder_bps: u16,
     pub swap_buyback_remainder_bps: u16,

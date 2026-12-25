@@ -112,6 +112,13 @@ pub(crate) fn reserve_for_srlp_mint_ceil(
 }
 
 impl Market {
+    /// No LP capital is in the pool: before the first deposit, or after the
+    /// last LP left and the reset emptied the pool beside the locked minimum.
+    /// The next deposit is a first deposit, priced by the launch rule.
+    pub(crate) fn awaits_first_liquidity(&self) -> bool {
+        self.base_side.shares.srlp_supply <= MIN_LIQUIDITY && !self.amm.initialized
+    }
+
     /// The priced point a deposit or exit keeps the price of, where part of the
     /// inventory is unpriced (`hlp_funding_*_pricing_offset_nad`). Without such
     /// a remainder the point is the inventory, which reserves already scale.
@@ -166,7 +173,7 @@ impl Market {
             .srlp_supply
             .checked_sub(supply_before)
             .ok_or(ErrorCode::SupplyUnderflow)?;
-        let seeded_price_e18 = if supply_before == 0 {
+        let seeded_price_e18 = if self.awaits_first_liquidity() {
             Some(self.first_deposit_seed_price(receipt.base_reserve_credit, receipt.quote_reserve_credit)?)
         } else {
             None
@@ -231,7 +238,8 @@ impl Market {
         // Guided first liquidity has no caller-selected initial price. The
         // authenticated observation fixes the ratio; both arguments are caps.
         // Round the base down and the required quote up to whole token atoms.
-        if self.base_side.shares.srlp_supply == 0 && self.oracle.policy.lambda_bps > 0 {
+        let first = self.awaits_first_liquidity();
+        if first && self.oracle.policy.lambda_bps > 0 {
             let price = self.oracle.runtime.observation()?.price_e18;
             require!(price > 0, ErrorCode::InvalidSettlementPrice);
             let quote = self.normalize_amount(u128::from(max_quote_reserve_credit), self.quote_side.asset_decimals)?;
@@ -249,7 +257,7 @@ impl Market {
                 max_base_reserve_credit > 0 && max_quote_reserve_credit > 0,
                 ErrorCode::AmountZero
             );
-        } else if self.base_side.shares.srlp_supply == 0 && self.amm.launch_reference_price_e18 > 0 {
+        } else if first && self.amm.launch_reference_price_e18 > 0 {
             // A launch price fixes the ratio too: the base cap is deposited
             // with its rounded-up cost in quote, unless the quote cap is
             // lower. `add_liquidity` accepts one atom less than that cost.
@@ -265,7 +273,7 @@ impl Market {
         )?;
         require!(srlp_amount > 0, ErrorCode::SlippageExceeded);
 
-        let (base_reserve_credit, quote_reserve_credit) = if self.base_side.shares.srlp_supply == 0 {
+        let (base_reserve_credit, quote_reserve_credit) = if first {
             self.first_deposit_seed_price(max_base_reserve_credit, max_quote_reserve_credit)?;
             (max_base_reserve_credit, max_quote_reserve_credit)
         } else {
@@ -294,7 +302,7 @@ impl Market {
         // new shares are valued including the bucket: an entrant pays for
         // its slice on entry and recovers it when the bucket is deployed.
         let srlp_amount = match self.protected_recenter_value(MarketAsset::Quote, true)? {
-            Some((reserve_value, bucket_value)) if self.base_side.shares.srlp_supply > 0 => {
+            Some((reserve_value, bucket_value)) if !first => {
                 let total_value = reserve_value
                     .checked_add(bucket_value)
                     .ok_or(ErrorCode::MarketMathOverflow)?;
@@ -564,7 +572,7 @@ impl Market {
             self.quote_side.shares.srlp_supply,
             ErrorCode::BrokenInvariant
         );
-        if self.base_side.shares.srlp_supply == 0 {
+        if self.awaits_first_liquidity() {
             // sqrt(amount0_in * amount1_in) - MINIMUM_LIQUIDITY
             // MINIMUM_LIQUIDITY = 1000
             // 9 decimals: 1000 / 10^9 = 1e-6 full LP tokens

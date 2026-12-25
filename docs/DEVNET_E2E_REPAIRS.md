@@ -16,8 +16,9 @@ An uninitialized market with only minimum shares now uses the existing
 terminal checkpoint. That checkpoint still requires equal srLP supplies, no
 public or isolated debt or principal, cash equal to live reserves, and no
 active hLP vault. The new deposit then rebuilds the curve with its added
-liquidity. The deposit's ordinary share calculation still accounts for the
-locked shares and residual reserves.
+liquidity. The checkpoint gives the residual reserves no holder is owed to
+the protocol fee lane, so the new deposit is a first deposit beside the locked
+shares (see the program README, "Emptied pool").
 
 The regression seeds a concentrated market, swaps, withdraws all external
 shares, previews a new deposit, executes it at the previewed share minimum,

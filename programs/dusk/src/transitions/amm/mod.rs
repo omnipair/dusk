@@ -519,15 +519,35 @@ impl Market {
                     && self.amm.frozen_hlp_mask == 0,
                 ErrorCode::InsufficientLiquidity
             );
-            // No LP ownership survives the reset, so the retained bucket
-            // returns to cash beside the minimum liquidity, where the first
-            // swap can take most of it; no holder loses it (accepted).
+            // No LP ownership survives the reset. Cash first pays what holders
+            // are owed (credited interest and the protocol's unpaid share),
+            // the retained bucket included; the rest has no owner and goes to
+            // the protocol fee lane. The pool is left empty, so the next
+            // deposit is a first deposit and nothing the departed LPs left
+            // prices it.
             for asset in [MarketAsset::Base, MarketAsset::Quote] {
                 let side = self.side_mut(asset);
                 let bucket = side.reserves.protected_recenter_reserve;
                 side.reserves.protected_recenter_reserve = 0;
                 side.credit_reserve(bucket, true)?;
+                let owed = side
+                    .fees
+                    .ledger
+                    .credited
+                    .checked_add(side.fees.ledger.protocol_unpaid)
+                    .ok_or(ErrorCode::MarketMathOverflow)?;
+                let ownerless = u64::try_from(u128::from(side.reserves.cash_reserve).saturating_sub(owed))
+                    .map_err(|_| ErrorCode::MarketMathOverflow)?;
+                side.debit_reserve(ownerless, true)?;
+                side.fees.interest_protocol_fee_liability = side
+                    .fees
+                    .interest_protocol_fee_liability
+                    .checked_add(ownerless)
+                    .ok_or(ErrorCode::MarketMathOverflow)?;
             }
+            // A relaunch is priced like a launch: a guided market at its
+            // oracle, any other at its first deposit's own price.
+            self.amm.launch_reference_price_e18 = 0;
             self.amm.concentrated_curve_cache = Default::default();
             self.amm.initialized = false;
             self.amm.bucket_price_anchor = false;
