@@ -1,5 +1,15 @@
 import type { IdlTypes } from "@coral-xyz/anchor";
-import { ComputeBudgetProgram, PublicKey, Transaction, type AccountMeta } from "@solana/web3.js";
+import {
+  ComputeBudgetProgram,
+  PACKET_DATA_SIZE,
+  PublicKey,
+  Transaction,
+  TransactionMessage,
+  VersionedTransaction,
+  type AccountMeta,
+  type AddressLookupTableAccount,
+  type TransactionInstruction,
+} from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from "@solana/spl-token";
 import { SystemProgram } from "@solana/web3.js";
 import type { LeverageDelegate } from "./types_delegate.js";
@@ -15,6 +25,8 @@ import { DuskWrite, type RawAmount } from "./write.js";
 import { createDuskProgram } from "./program.js";
 import { oracleReadAccounts } from "./oracle.js";
 import { assertCurrentMarketLayout } from "./market-layout.js";
+import { marketCreationLookupTablePlan } from "./market-launch.js";
+import { DuskTransactionSizeError, serializedTransactionSize } from "./transaction-size.js";
 
 export const PROTECTION_ACTION = { borrowRepay: 0, borrowCollateral: 1, leverageRepay: 2 } as const;
 
@@ -149,8 +161,9 @@ export class DuskProtectionOrders {
   /** `executeInstruction` in a transaction with a 1.4M compute-unit limit and a
    * 256 KiB heap frame, as margin for a settling hLP exit or the health check
    * that follows a payment on an oracle-guided market.
-   * A legacy transaction: a referred repayment on a market whose oracle reads two
-   * feeds exceeds its size limit; send those instructions with a lookup table. */
+   * A legacy transaction, which cannot always hold the instruction: a referred
+   * hLP repayment on a market whose oracle reads two feeds comes to 1,236 bytes,
+   * over Solana's 1,232. `executeVersionedTransaction` builds a form that fits. */
   async executeTransaction(params: { lpAmount: RawAmount; paymentAmount: RawAmount },
     accounts: ExecuteAccounts, remainingAccounts: AccountMeta[] = []) {
     return new Transaction().add(
@@ -159,4 +172,47 @@ export class DuskProtectionOrders {
       await this.executeInstruction(params, accounts, remainingAccounts),
     );
   }
+
+  /** The instructions of `executeTransaction`, as a legacy message when that fits
+   * Solana's packet limit and otherwise as a v0 message that loads accounts from
+   * `lookupTables` (active tables; `protectionExecutionLookupTablePlan` prepares
+   * one). The fee payer defaults to the keeper; another payer adds a signature.
+   * A compute-unit price in micro-lamports adds a priority fee, which the size
+   * check includes. Throws `DuskTransactionSizeError` when neither form fits. */
+  async executeVersionedTransaction(params: { lpAmount: RawAmount; paymentAmount: RawAmount },
+    accounts: ExecuteAccounts, options: {
+      recentBlockhash: string;
+      payer?: PublicKey;
+      lookupTables?: readonly AddressLookupTableAccount[];
+      computeUnitPrice?: number | bigint;
+    }, remainingAccounts: AccountMeta[] = []): Promise<VersionedTransaction> {
+    // Built first: it checks the accounts, the keeper included.
+    const { instructions } = await this.executeTransaction(params, accounts, remainingAccounts);
+    if (options.computeUnitPrice !== undefined)
+      instructions.unshift(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: options.computeUnitPrice }));
+    const message = new TransactionMessage({
+      payerKey: options.payer ?? new PublicKey(accounts.keeper!),
+      recentBlockhash: options.recentBlockhash,
+      instructions,
+    });
+    const legacy = message.compileToLegacyMessage();
+    if (serializedTransactionSize(legacy) <= PACKET_DATA_SIZE) return new VersionedTransaction(legacy);
+    const v0 = message.compileToV0Message([...options.lookupTables ?? []]);
+    const size = serializedTransactionSize(v0);
+    if (size > PACKET_DATA_SIZE) throw new DuskTransactionSizeError(size);
+    return new VersionedTransaction(v0);
+  }
+}
+
+/** Prepare a lookup table for `executeVersionedTransaction`. It holds the
+ * accounts of the execute instruction but its signer, so later executions of
+ * the same order reuse it. The caller submits the create and extend
+ * instructions, pays the table's rent, and waits one slot before using it. */
+export function protectionExecutionLookupTablePlan(params: {
+  payer: PublicKey;
+  recentSlot: number;
+  executeInstruction: TransactionInstruction;
+}) {
+  return marketCreationLookupTablePlan({ payer: params.payer, recentSlot: params.recentSlot,
+    initializeMarketInstruction: params.executeInstruction });
 }

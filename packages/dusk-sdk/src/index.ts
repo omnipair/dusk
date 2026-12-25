@@ -34,6 +34,7 @@ export * from "./write.js";
 export * from "./instruction-args.js";
 export * from "./virtual-book/index.js";
 export * from "./protection.js";
+export * from "./transaction-size.js";
 
 export * from "./operator-client.js";
 

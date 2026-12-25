@@ -9,7 +9,7 @@
  * line after it.
  */
 import { BN } from "@coral-xyz/anchor";
-import { PublicKey } from "@solana/web3.js";
+import { PublicKey, Transaction, VersionedTransaction } from "@solana/web3.js";
 
 import {
   DuskLeverageOrders,
@@ -178,6 +178,15 @@ export async function typedBuilders(): Promise<void> {
   void custodyLpAccount;
   // @ts-expect-error the LP custody account is required
   await protection.closeInstruction(withoutCustodyLp);
+
+  // The legacy builder keeps its type; the versioned one needs a blockhash.
+  const executeAccounts = { protocolFee: { feeRecipient: key }, order: key, market: key, futarchyAuthority: key, borrowPosition: key, leveragePosition: null, positionOwner: key, baseMint: key, quoteMint: key, lpMint: key, srlpMint: key, baseReserveVault: key, quoteReserveVault: key, paymentVault: key, hlpSrlpAccount: null, custodyLpAccount: key, custodyBaseAccount: key, custodyQuoteAccount: key, baseYieldAccount: key, quoteYieldAccount: key, ownerBaseAccount: key, ownerQuoteAccount: key, keeperPaymentAccount: key, referralPartner: null, referralAccrual: null, keeper: key };
+  const executeParams = { lpAmount: 1n, paymentAmount: 1n };
+  const legacy: Transaction = await protection.executeTransaction(executeParams, executeAccounts);
+  const versioned: VersionedTransaction = await protection.executeVersionedTransaction(executeParams, executeAccounts, { recentBlockhash: "", lookupTables: [] });
+  void legacy; void versioned;
+  // @ts-expect-error a versioned transaction needs a recent blockhash
+  await protection.executeVersionedTransaction(executeParams, executeAccounts, { lookupTables: [] });
 }
 
 // The aliases are the IDL-generic types applied to each program.

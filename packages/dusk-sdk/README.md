@@ -548,10 +548,36 @@ hLP protection order, which the delegate requires too, so its exit settles the
 funding first as well. `executeTransaction` wraps it with a 1.4M compute-unit
 limit and a 256 KiB heap frame, as margin: the delegate allocates from the frame
 the transaction requests, and an execution that leaves debt on an oracle-guided
-market ran within the default 32 KiB. It
-is a legacy transaction: a referred repayment on an oracle-guided market that
-reads two price feeds comes to 1,236 bytes, over the 1,232-byte limit, so send
-those instructions in a v0 transaction with an address lookup table.
+market ran within the default 32 KiB.
+
+`executeTransaction` is a legacy transaction, which cannot always hold the
+execution. Paid by the keeper, a referred hLP repayment on an oracle-guided market
+that reads two price feeds comes to 1,236 bytes, over Solana's 1,232. A fee payer
+other than the keeper adds 96 bytes (a signature and a key), which puts more
+executions over, on native markets too: a referred hLP repayment there takes
+1,266 bytes. `executeVersionedTransaction` takes the parameters and accounts of
+`executeTransaction`, then options (a recent blockhash, an optional fee payer
+that defaults to the keeper, active lookup tables, an optional compute-unit
+price), then the remaining accounts. It returns the legacy form when that fits,
+and otherwise a v0 transaction that loads accounts from the tables. It throws
+`DuskTransactionSizeError`, with the size, when neither fits.
+`protectionExecutionLookupTablePlan` lists the accounts of the execute
+instruction but its signer, for a table that later executions of the order
+reuse; it builds the instructions and sends nothing.
+The caller submits them, pays the table's rent and waits one slot. With that
+table the referred two-feed repayment takes 342 bytes.
+`serializedTransactionSize` counts any message's signed size without
+serializing it.
+
+```typescript
+const protection = new DuskProtectionOrders(delegateProgram);
+const executeInstruction = await protection.executeInstruction(params, accounts);
+const plan = protectionExecutionLookupTablePlan({ payer: keeper, recentSlot, executeInstruction });
+// Send plan.createInstruction and plan.extendInstructions, wait one slot, then:
+const table = (await connection.getAddressLookupTable(plan.address)).value!;
+const tx = await protection.executeVersionedTransaction(params, accounts,
+  { recentBlockhash, lookupTables: [table] });
+```
 
 For leverage TP/SL, set `triggerPriceE18` to the symmetric EMA threshold in
 whole debt tokens per collateral token, at `PRICE_SCALE`. Set `minOwnerPayout`
