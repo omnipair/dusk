@@ -130,26 +130,33 @@ pub struct HlpRebalanceReceipt {
 }
 
 impl HlpRebalanceReceipt {
-    /// One receipt for two rebuilds of the same vault in one operation: this
-    /// one, then `next`. Shares are minted or burned once, for the net change.
-    pub(crate) fn followed_by(self, next: Self) -> Result<Self> {
-        require!(self.target_asset == next.target_asset, ErrorCode::BrokenInvariant);
+    /// Folds a receipt settled earlier in the same operation into this one:
+    /// flows add up, srLP mints and burns net, the end state is this
+    /// receipt's and the start state the earlier one's. In place, so a swap
+    /// carries no second pair of receipts on its stack.
+    pub(crate) fn absorb_earlier(&mut self, earlier: &Self) -> Result<()> {
+        require!(self.target_asset == earlier.target_asset, ErrorCode::BrokenInvariant);
         let add = |a: i128, b: i128| a.checked_add(b).ok_or(ErrorCode::MarketMathOverflow);
         let add_atoms = |a: u64, b: u64| a.checked_add(b).ok_or(ErrorCode::MarketMathOverflow);
-        let minted = add_atoms(self.srlp_mint_amount, next.srlp_mint_amount)?;
-        let burned = add_atoms(self.srlp_burn_amount, next.srlp_burn_amount)?;
-        Ok(Self {
-            ideal_delta: add(self.ideal_delta, next.ideal_delta)?,
-            executed_delta: add(self.executed_delta, next.executed_delta)?,
-            residual_exposure: next.residual_exposure,
-            srlp_mint_amount: minted.saturating_sub(burned),
-            srlp_burn_amount: burned.saturating_sub(minted),
-            debt_delta: add(self.debt_delta, next.debt_delta)?,
-            interest_paid: add_atoms(self.interest_paid, next.interest_paid)?,
-            protocol_paid: add_atoms(self.protocol_paid, next.protocol_paid)?,
-            nav_nad: next.nav_nad,
-            ..self
-        })
+        let minted = add_atoms(earlier.srlp_mint_amount, self.srlp_mint_amount)?;
+        let burned = add_atoms(earlier.srlp_burn_amount, self.srlp_burn_amount)?;
+        self.ideal_delta = add(earlier.ideal_delta, self.ideal_delta)?;
+        self.executed_delta = add(earlier.executed_delta, self.executed_delta)?;
+        self.srlp_mint_amount = minted.saturating_sub(burned);
+        self.srlp_burn_amount = burned.saturating_sub(minted);
+        self.debt_delta = add(earlier.debt_delta, self.debt_delta)?;
+        self.interest_paid = add_atoms(earlier.interest_paid, self.interest_paid)?;
+        self.protocol_paid = add_atoms(earlier.protocol_paid, self.protocol_paid)?;
+        self.current_swap_fee_eligible_srlp_shares = earlier.current_swap_fee_eligible_srlp_shares;
+        self.tracking_start_nav_nad = earlier.tracking_start_nav_nad;
+        self.tracking_loss_budget_nad = earlier.tracking_loss_budget_nad;
+        self.tracking_base_unrealized_interest = earlier.tracking_base_unrealized_interest;
+        self.tracking_quote_unrealized_interest = earlier.tracking_quote_unrealized_interest;
+        self.tracking_start_srlp_shares = earlier.tracking_start_srlp_shares;
+        self.tracking_start_srlp_supply = earlier.tracking_start_srlp_supply;
+        self.tracking_retained_contribution_nad = earlier.tracking_retained_contribution_nad;
+        self.preposition_capacity_bound = earlier.preposition_capacity_bound;
+        Ok(())
     }
 }
 

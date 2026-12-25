@@ -343,9 +343,9 @@ impl PreparedSwap {
         // what it can and the rest stays in LP principal.
         let (mut base_rebalance, mut quote_rebalance) =
             transition.consume(market, crate::transitions::ProtocolCash::IfCashAllows)?;
-        if let Some((base, quote)) = traded {
-            base_rebalance = base.followed_by(base_rebalance)?;
-            quote_rebalance = quote.followed_by(quote_rebalance)?;
+        if let Some(earlier) = traded {
+            base_rebalance.absorb_earlier(&earlier.0)?;
+            quote_rebalance.absorb_earlier(&earlier.1)?;
         }
         // The transition rebuilt every unfrozen vault, closing any gap a prior
         // external write-off left.
@@ -680,7 +680,7 @@ fn settle_trade_before_write_off(
     fee_asset: MarketAsset,
     compounded_fee: u64,
     current_slot: u64,
-) -> Result<(HlpRebalanceReceipt, HlpRebalanceReceipt)> {
+) -> Result<Box<(HlpRebalanceReceipt, HlpRebalanceReceipt)>> {
     if compounded_fee > 0 {
         market.side_mut(fee_asset).credit_reserve(compounded_fee, true)?;
     }
@@ -690,7 +690,8 @@ fn settle_trade_before_write_off(
     if plan.pays_funding() {
         market.checkpoint_concentrated_curve_cache(current_slot, false)?;
     }
-    Ok(receipts)
+    // Boxed: `PreparedSwap::apply` is at the SBF frame limit.
+    Ok(Box::new(receipts))
 }
 
 /// Output-asset cash a debt-clearing swap removes, and its public interest
