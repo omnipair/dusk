@@ -781,9 +781,7 @@ impl Market {
     /// Lazily advances at most one already-authorized center target. No
     /// transition depends on a keeper or auxiliary instruction.
     pub(crate) fn advance_one_amm_controller_target(&mut self, current_slot: u64) -> Result<bool> {
-        // A center move can deploy the bucket into principal, which would pass
-        // a vault under an open flash rescue by: the controller waits.
-        if !self.amm.initialized || self.hlp_flash_open() {
+        if !self.amm.initialized {
             return Ok(false);
         }
         let parameters = self.curve_parameters()?;

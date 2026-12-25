@@ -195,7 +195,11 @@ impl<'info> BeginHlpFlash<'info> {
             ctx.accounts.event_authority.to_account_info(),
             &a.futarchy_authority,
         )?;
-        a.market.advance_amm_clock(clock.slot)?;
+        // The slot's curve decisions come first, as for every operation: a
+        // center move or ramp step cannot then happen inside the rescue, nor
+        // wait until after it settles and act at a price pushed inside it.
+        a.market.prepare_amm_for_swap(clock.slot)?;
+        a.market.advance_one_amm_controller_target(clock.slot)?;
         // Price recovery over live receipts only.
         let live_hlp_supply = a.target_hlp_mint.supply;
         require!(live_hlp_supply > 0, ErrorCode::InsufficientLiquidity);

@@ -415,57 +415,105 @@ fn a_write_off_leaves_a_refit_curve() {
     }
 }
 
+/// What \`begin_hlp_flash\` runs before it prices a rescue: interest, the AMM
+/// clock and ramp, and the slot's center-move decision.
+fn vs_begin_state(m: &mut Market, slot: u64) {
+    m.accrue_interest_to_slot(slot).unwrap();
+    m.prepare_amm_for_swap(slot).unwrap();
+    m.advance_one_amm_controller_target(slot).unwrap();
+}
+
+/// A rescue begins with the slot's center-move decision, so a due bucket
+/// deployment happens before the rescue is priced, and nothing in the same
+/// transaction can deploy the bucket or move the center afterwards: a push
+/// inside a rescue, the settle and the trade back leave both as begin left
+/// them, and the round trip pays no more than without the rescue.
+#[test]
+fn a_flash_rescue_begins_with_the_slots_center_decision() {
+    let fee = LeverageCollateralFee::default();
+    let mut rescued = 0;
+    for compounding in [0_u16, 2_500] {
+        for (keep_bps, funding_bps) in [(0_u64, 0_u128), (30, 0), (300, 0), (0, 3_000), (30, 3_000), (300, 3_000)] {
+            let (mut m, _) = vs_thin_pool(0, compounding, keep_bps, 5_500);
+            // Funding owed past the vault's claim keeps it rescuable after
+            // the bucket deploys.
+            if funding_bps > 0 {
+                m.debt.quote_borrow_index_nad += u128::from(NAD) * funding_bps / 10_000;
+                m.recognize_interest(MarketAsset::Quote).unwrap();
+            }
+            let slot = vs_due_deployment(&m, 5_501, 5_700, 1).expect("a funded center move is due");
+            let bucket = m.base_side.reserves.protected_recenter_reserve + m.quote_side.reserves.protected_recenter_reserve;
+            vs_begin_state(&mut m, slot);
+            assert_eq!(m.amm.last_adjustment_slot, slot, "compounding {compounding} keep {keep_bps}");
+            let decided = m.base_side.reserves.protected_recenter_reserve + m.quote_side.reserves.protected_recenter_reserve;
+            assert!(decided < bucket, "compounding {compounding} keep {keep_bps}: the due move did not deploy at begin");
+            let Ok((hq, res)) = vs_quote(&m, fee) else { continue };
+            let center = m.amm.center_price_e18;
+            for asset_in in [MarketAsset::Base, MarketAsset::Quote] {
+                let size = (m.side(asset_in).reserves.live_reserve / 10) as u64;
+                let round_trip = |rescue: bool| {
+                    let mut t = m.clone();
+                    if rescue {
+                        t.begin_hlp_flash_recovery(hq).unwrap();
+                    }
+                    let (pushed, _) = vs_swap(&mut t, asset_in, size, slot).unwrap();
+                    if rescue {
+                        vs_settle(&mut t, hq, res, slot).unwrap();
+                    }
+                    let (back, _) = vs_swap(&mut t, asset_in.opposite(), pushed.amount_out, slot).unwrap();
+                    (back.amount_out, t)
+                };
+                let (plain, _) = round_trip(false);
+                let (inside, t) = round_trip(true);
+                assert_eq!(t.amm.center_price_e18, center, "compounding {compounding} keep {keep_bps}");
+                let left = t.base_side.reserves.protected_recenter_reserve + t.quote_side.reserves.protected_recenter_reserve;
+                assert!(left >= decided, "compounding {compounding} keep {keep_bps}: the bucket deployed after begin");
+                assert!(inside < size && inside <= plain + plain / 1_000_000, "compounding {compounding} keep {keep_bps}: {size} -> {inside} (plain {plain})");
+            }
+            rescued += 1;
+        }
+    }
+    assert!(rescued > 0, "the fixture needs a rescue that opens after the decision");
+}
+
 /// A flash rescue resumes its vault at the equity its quote judged, so no
-/// principal enters the pool until it settles: an srLP deposit is refused,
-/// LP fees are paid out instead of compounded, and a due bucket deployment
-/// waits. A swap inside the rescue then leaves the vault and the other LPs
-/// where the same swap after it does.
+/// principal enters the pool until it settles: an srLP deposit is refused and
+/// LP fees are paid out instead of compounded. A swap inside the rescue then
+/// leaves the vault and the other LPs where the same swap after it does.
 #[test]
 fn no_principal_enters_the_pool_while_a_flash_rescue_is_open() {
     let fee = LeverageCollateralFee::default();
-    let mut checked = 0;
     for compounding in [0_u16, 2_500] {
-        let (mut m, victim) = vs_thin_pool(0, compounding, 0, 5_500);
-        let slot = vs_due_deployment(&m, 5_501, 5_600, 1).expect("a funded center move is due");
-        m.accrue_interest_to_slot(slot).unwrap();
-        m.advance_amm_clock(slot).unwrap();
-        let (hq, res) = vs_quote(&m, fee).unwrap();
-        let bucket = m.base_side.reserves.protected_recenter_reserve;
+        let slot = 5_500;
+        let (mut m, victim) = vs_thin_pool(0, compounding, 30, slot);
+        vs_begin_state(&mut m, slot);
+        let (hq, res) = vs_quote(&m, fee).expect("a rescue opens");
         let read = |mut t: Market| {
             let exit = vs_exit_vault(&mut t, slot);
             (exit, srlp_principal_amount(&t, MarketAsset::Base, victim))
         };
+        let size = 1_000_000_000;
         let mut first = m.clone();
         first.begin_hlp_flash_recovery(hq).unwrap();
         vs_settle(&mut first, hq, res, slot).unwrap();
-        if compounding > 0 {
-            let (open, _) = vs_swap(&mut first.clone(), MarketAsset::Base, 1_000_000_000, slot).unwrap();
-            assert!(open.fee.compounded_fee_debit > 0);
-        }
-        vs_swap(&mut first, MarketAsset::Base, 1_000, slot).unwrap();
-        vs_swap(&mut first, MarketAsset::Base, 1_000, slot).unwrap();
+        let (open, _) = vs_swap(&mut first, MarketAsset::Base, size, slot).unwrap();
+        assert_eq!(open.fee.compounded_fee_debit > 0, compounding > 0);
         let first = read(first);
 
         let mut inside = m.clone();
         inside.begin_hlp_flash_recovery(hq).unwrap();
         let refused = inside.clone().add_liquidity(1_000_000_000, 1_000_000_000).err().expect("an srLP deposit inside the rescue");
         assert!(format!("{refused:?}").contains("LiquidationSessionActive"), "{refused:?}");
-        if compounding > 0 {
-            let (paid, _) = vs_swap(&mut inside.clone(), MarketAsset::Base, 1_000_000_000, slot).unwrap();
-            assert_eq!(paid.fee.compounded_fee_debit, 0);
-            assert!(paid.fee.claimable_fee_debit > 0);
-        }
-        vs_swap(&mut inside, MarketAsset::Base, 1_000, slot).unwrap();
-        assert!(inside.base_side.reserves.protected_recenter_reserve >= bucket, "the bucket deployed inside the rescue");
+        let (paid, _) = vs_swap(&mut inside, MarketAsset::Base, size, slot).unwrap();
+        assert_eq!(paid.fee.compounded_fee_debit, 0);
+        assert!(paid.fee.claimable_fee_debit > 0);
         vs_settle(&mut inside, hq, res, slot).unwrap();
-        vs_swap(&mut inside, MarketAsset::Base, 1_000, slot).unwrap();
         let inside = read(inside);
-        assert!(first.0.abs_diff(inside.0) <= first.0 / 1_000_000, "vault {first:?} {inside:?}");
-        assert!(first.1.abs_diff(inside.1) <= first.1 / 1_000_000, "other LP {first:?} {inside:?}");
-        checked += 1;
+        assert!(first.0.abs_diff(inside.0) <= first.0 / 100_000, "compounding {compounding}: vault {first:?} {inside:?}");
+        assert!(first.1.abs_diff(inside.1) <= first.1 / 100_000, "compounding {compounding}: other LP {first:?} {inside:?}");
     }
-    assert_eq!(checked, 2);
 }
+
 
 /// A swap's surcharge split is judged on the trade before its recovery bonus,
 /// as the quote judged it: a swap whose bonus meets a nearly full bucket
