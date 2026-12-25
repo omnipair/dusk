@@ -431,7 +431,7 @@ const acceptedOneUseHelpers = new Map([
   // Separate SBF frames keep the large swap/market scratch state out of the
   // caller's 4 KiB stack. These boundaries are exercised by native liquidation
   // and compound-fee conservation tests and the executable SBF paths.
-  ["programs/dusk/src/transitions/amm/compounding.rs", new Set(["prepare_post_settlement_compounding"])],
+  ["programs/dusk/src/transitions/amm/compounding.rs", new Set(["prepare_post_settlement_compounding", "compound_quoted_fee"])],
   // A curve-sold liquidation settles its trade's own hLP plan before the
   // write-off in its own SBF frame, out of `PreparedSwap::apply`, whose
   // host suite overflowed a 64 MB test stack when such a step was inlined.
