@@ -21,6 +21,7 @@ impl Market {
         if self.base_side.shares.srlp_supply <= crate::constants::MIN_LIQUIDITY {
             self.oracle.recognized_tail_liquidity = 0;
             self.oracle.recognized_ordinary_supply = 0;
+            self.oracle_ceiling_loss = 0;
             return Ok(());
         }
         let ordinary = self
@@ -32,29 +33,32 @@ impl Market {
             .ok_or(ErrorCode::SupplyUnderflow)?;
         require!(ordinary > 0, ErrorCode::SupplyUnderflow);
         let current = self.amm.concentrated_curve_cache.tail_liquidity;
-        let recognized = if self.oracle.recognized_ordinary_supply == 0 {
-            current
+        let (recognized, loss_record) = if self.oracle.recognized_ordinary_supply == 0 {
+            (current, 0)
         } else {
-            let scaled = if ordinary == self.oracle.recognized_ordinary_supply {
-                self.oracle.recognized_tail_liquidity
-            } else {
-                // A scaled tail too large for u128 falls back to `current`;
-                // the denominator is nonzero here.
-                crate::math::mul_div_u128(
-                    self.oracle.recognized_tail_liquidity,
-                    ordinary as u128,
-                    self.oracle.recognized_ordinary_supply as u128,
-                )
-                .unwrap_or(current)
+            // The ceiling and its loss record scale with the ordinary supply
+            // they are held at; the denominator is nonzero here.
+            let rescale = |value: u128| {
+                if ordinary == self.oracle.recognized_ordinary_supply {
+                    Ok(value)
+                } else {
+                    crate::math::mul_div_u128(value, ordinary as u128, self.oracle.recognized_ordinary_supply as u128)
+                }
             };
+            // A scaled tail too large for u128 falls back to `current`, and a
+            // record too large to scale to zero: it then raises nothing.
+            let scaled = rescale(self.oracle.recognized_tail_liquidity).unwrap_or(current);
+            let record = rescale(self.oracle_ceiling_loss).unwrap_or(0);
             if at_loss {
-                scaled.min(current)
+                let kept = scaled.min(current);
+                (kept, record.saturating_add(scaled - kept))
             } else {
-                scaled
+                (scaled, record)
             }
         };
         self.oracle.recognized_tail_liquidity = recognized;
         self.oracle.recognized_ordinary_supply = ordinary;
+        self.oracle_ceiling_loss = loss_record;
         Ok(())
     }
 

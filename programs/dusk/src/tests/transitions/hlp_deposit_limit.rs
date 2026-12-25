@@ -1,7 +1,7 @@
 // The daily limit on hLP deposit funding, exits that settle funding first, and
 // the account extension that adds the limit to an older market.
 use super::*;
-use crate::state::{HlpFundingLimit, MAX_DAILY_BORROW_BPS};
+use crate::state::MAX_DAILY_BORROW_BPS;
 use crate::transitions::amm::SwapRequest;
 use MarketAsset::{Base, Quote};
 
@@ -152,7 +152,7 @@ fn an_older_market_account_is_extended_once() {
     let mut bytes = Vec::new();
     m.try_serialize(&mut bytes).unwrap();
     assert_eq!(bytes.len(), 8 + Market::INIT_SPACE);
-    let old = bytes[..bytes.len() - HlpFundingLimit::INIT_SPACE].to_vec();
+    let old = bytes[..bytes.len() - Market::APPENDED_SPACE].to_vec();
     assert!(Market::try_deserialize(&mut old.as_slice()).is_err());
     let appended = Market::appended_fields(&old).unwrap();
     assert_eq!(appended.max_daily_bps, 1_234);
@@ -166,8 +166,10 @@ fn an_older_market_account_is_extended_once() {
     assert!(Market::appended_fields(&other).is_err());
     let mut extended = old;
     extended.extend(appended.try_to_vec().unwrap());
+    extended.extend([0_u8; 16]);
     let back = Market::try_deserialize(&mut extended.as_slice()).unwrap();
     assert_eq!(back.hlp_funding_limit.max_daily_bps, 1_234);
+    assert_eq!(back.oracle_ceiling_loss, 0);
     assert_eq!(back.config.max_daily_borrow_bps, 1_234);
 }
 

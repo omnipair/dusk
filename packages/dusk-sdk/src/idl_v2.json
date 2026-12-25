@@ -19510,15 +19510,26 @@
           {
             "name": "hlp_funding_limit",
             "docs": [
-              "Daily limit on the funding hLP deposits add. Last, so every earlier",
-              "field keeps its offset; `extend_market` appends it to a market created",
-              "before it."
+              "Daily limit on the funding hLP deposits add. It and the field after it",
+              "end the account, so every earlier field keeps its offset;",
+              "`extend_market` appends both to a market created before them."
             ],
             "type": {
               "defined": {
                 "name": "HlpFundingLimit"
               }
             }
+          },
+          {
+            "name": "oracle_ceiling_loss",
+            "docs": [
+              "Recognized oracle tail that losses took from the ceiling, held at",
+              "`oracle.recognized_ordinary_supply` as the ceiling is. A depth refill",
+              "step gives the ceiling back at most this much, so the ceiling never",
+              "ends above its level before the losses. After `hlp_funding_limit`;",
+              "`extend_market` appends both, this one at zero."
+            ],
+            "type": "u128"
           }
         ]
       }

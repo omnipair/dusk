@@ -828,6 +828,7 @@ impl Market {
         let previous_last_update_slot = self.last_update_slot;
         let previous_outflow = *self.outflow;
         let previous_hlp_funding_limit = self.hlp_funding_limit;
+        let previous_oracle_ceiling_loss = self.oracle_ceiling_loss;
 
         let apply_result = (|| {
             // No elapsed interest, EMA decay, or risk integration may be
@@ -971,6 +972,7 @@ impl Market {
             self.last_update_slot = previous_last_update_slot;
             *self.outflow = previous_outflow;
             self.hlp_funding_limit = previous_hlp_funding_limit;
+            self.oracle_ceiling_loss = previous_oracle_ceiling_loss;
         }
         apply_result
     }

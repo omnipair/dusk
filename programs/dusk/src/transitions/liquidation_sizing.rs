@@ -38,6 +38,7 @@ impl Market {
                 bump,
                 outflow,
                 hlp_funding_limit,
+                oracle_ceiling_loss,
             } = self;
             copy.oracle.clone_from(oracle);
             copy.version.clone_from(version);
@@ -69,6 +70,7 @@ impl Market {
             copy.bump.clone_from(bump);
             copy.outflow.clone_from(outflow);
             copy.hlp_funding_limit.clone_from(hlp_funding_limit);
+            copy.oracle_ceiling_loss.clone_from(oracle_ceiling_loss);
         }
         copy
     }

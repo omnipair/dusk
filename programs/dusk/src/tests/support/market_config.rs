@@ -3,10 +3,11 @@ impl Market {
     /// reads. Fixtures start here: `Market::default()` has version 0, which
     /// every amount conversion rejects.
     /// A market captured before the hLP funding limit, with the fields
-    /// `extend_market` appends.
+    /// `extend_market` appends: the limit, and a zero oracle ceiling loss.
     pub(crate) fn from_capture(bytes: &[u8]) -> Self {
         let mut data = bytes.to_vec();
         data.extend(Self::appended_fields(&data).unwrap().try_to_vec().unwrap());
+        data.extend([0_u8; 16]);
         Self::try_deserialize(&mut data.as_slice()).unwrap()
     }
 

@@ -36,6 +36,7 @@ fn empty_market() -> Market {
         bump: 255,
         outflow: Default::default(),
         hlp_funding_limit: Default::default(),
+        oracle_ceiling_loss: 0,
     }
 }
 

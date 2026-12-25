@@ -811,10 +811,16 @@ pub struct Market {
     pub bump: u8,
     /// Outflow circuit breaker (see `state/outflow.rs`).
     pub outflow: Box<OutflowState>,
-    /// Daily limit on the funding hLP deposits add. Last, so every earlier
-    /// field keeps its offset; `extend_market` appends it to a market created
-    /// before it.
+    /// Daily limit on the funding hLP deposits add. It and the field after it
+    /// end the account, so every earlier field keeps its offset;
+    /// `extend_market` appends both to a market created before them.
     pub hlp_funding_limit: HlpFundingLimit,
+    /// Recognized oracle tail that losses took from the ceiling, held at
+    /// `oracle.recognized_ordinary_supply` as the ceiling is. A depth refill
+    /// step gives the ceiling back at most this much, so the ceiling never
+    /// ends above its level before the losses. After `hlp_funding_limit`;
+    /// `extend_market` appends both, this one at zero.
+    pub oracle_ceiling_loss: u128,
 }
 
 // Separate frames keep the largest fixed Borsh value off the caller's stack.
@@ -873,13 +879,18 @@ impl Market {
         reload_field(&mut self.bump, &mut cursor)?;
         reload_field(&mut *self.outflow, &mut cursor)?;
         reload_field(&mut self.hlp_funding_limit, &mut cursor)?;
+        reload_field(&mut self.oracle_ceiling_loss, &mut cursor)?;
         Ok(())
     }
 
     /// The fields `extend_market` appends to an account laid out before them:
-    /// the hLP funding limit, at the market's daily borrow limit. That limit is
+    /// the hLP funding limit, at the market's daily borrow limit, and the
+    /// oracle ceiling's loss record, at zero. That limit is
     /// read without decoding the whole market: the fields before it are
     /// skipped one at a time, each in its own frame.
+    /// Bytes `extend_market` appends.
+    pub const APPENDED_SPACE: usize = HlpFundingLimit::INIT_SPACE + core::mem::size_of::<u128>();
+
     #[inline(never)]
     pub fn appended_fields(data: &[u8]) -> Result<HlpFundingLimit> {
         use anchor_lang::Discriminator;
@@ -889,7 +900,7 @@ impl Market {
         );
         require_eq!(
             data.len(),
-            8 + Self::INIT_SPACE - HlpFundingLimit::INIT_SPACE,
+            8 + Self::INIT_SPACE - Self::APPENDED_SPACE,
             ErrorCode::MarketAlreadyExtended
         );
         let mut cursor = &data[Self::DISCRIMINATOR.len()..];

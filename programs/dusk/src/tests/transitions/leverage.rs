@@ -150,6 +150,7 @@ fn test_market(base_cash: u64, quote_cash: u64) -> Market {
         bump: 255,
         outflow: Default::default(),
         hlp_funding_limit: Default::default(),
+        oracle_ceiling_loss: 0,
     };
     market.prepare_amm_for_swap(0).unwrap();
     market.refresh_risk().unwrap();

@@ -25,6 +25,7 @@ impl Market {
         let config = self.config;
         let amm = self.amm.clone();
         let oracle = self.oracle.clone();
+        let oracle_ceiling_loss = self.oracle_ceiling_loss;
         let base_side = self.base_side.clone();
         let quote_side = self.quote_side.clone();
         let risk = self.risk;
@@ -52,6 +53,7 @@ impl Market {
             self.config = config;
             self.amm = amm;
             self.oracle = oracle;
+            self.oracle_ceiling_loss = oracle_ceiling_loss;
             self.base_side = base_side;
             self.quote_side = quote_side;
             self.risk = risk;

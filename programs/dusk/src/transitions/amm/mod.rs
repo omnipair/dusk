@@ -547,6 +547,7 @@ impl Market {
             // at its own live tail.
             self.oracle.recognized_tail_liquidity = 0;
             self.oracle.recognized_ordinary_supply = 0;
+            self.oracle_ceiling_loss = 0;
             self.advance_curve_revision()?;
             self.risk_revision = self.curve_revision;
             self.last_update_slot = current_slot;
@@ -706,16 +707,25 @@ impl Market {
             };
         // The depth a step returns is LP inventory the pool already held, so
         // the protected floor moves with it (neutral): it funds no recenter.
+        let tail_before = self.amm.concentrated_curve_cache.tail_liquidity;
         self.amm.hlp_funding_base_pricing_offset_nad = base;
         self.amm.hlp_funding_quote_pricing_offset_nad = quote;
         self.amm.concentrated_curve_cache = cache;
         self.amm.checkpoint_neutral_liquidity(curve_depth_per_share_nad);
-        // On an oracle market the step is a neutral checkpoint for the
-        // recognized-depth ceiling: it restores executable depth, not
-        // recognized risk depth. The tail a step adds depends on where the
-        // native point sits, which an oracle-priced trade moves at no cost,
-        // so it cannot bound a raise by what the loss took.
         self.checkpoint_oracle_risk_depth(false)?;
+        // On an oracle market a step gives the recognized-depth ceiling back
+        // the tail it returned, at most what losses took from it. The tail a
+        // step adds depends on where the native point sits, which an
+        // oracle-priced trade moves at no cost, so only that stored record
+        // keeps the ceiling at or below its level before the losses.
+        if self.oracle.policy.lambda_bps > 0 && self.oracle.recognized_ordinary_supply > 0 {
+            let raise = cache
+                .tail_liquidity
+                .saturating_sub(tail_before)
+                .min(self.oracle_ceiling_loss);
+            self.oracle.recognized_tail_liquidity = self.oracle.recognized_tail_liquidity.saturating_add(raise);
+            self.oracle_ceiling_loss -= raise;
+        }
         self.defer_amm_retention_target_for(parameters)?;
         self.advance_curve_revision()?;
         // `current_concentrated_spot_prices_e18` at the state just written:

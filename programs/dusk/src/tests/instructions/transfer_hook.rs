@@ -168,6 +168,7 @@ fn virtual_hlp_context_checkpoints_pending_yield_before_transfer() {
         bump: 0,
         outflow: Default::default(),
         hlp_funding_limit: Default::default(),
+        oracle_ceiling_loss: 0,
     };
     market.base_side.shares.srlp_supply = 100;
     market.base_side.fees.swap_fee_custody_balance = 100;

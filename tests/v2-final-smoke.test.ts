@@ -10685,7 +10685,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const f = await addBalancedLiquidity(4401);
     const account = svm.getAccount(f.market)!;
     const full = account.data.length;
-    const tail = 114;
+    // The hLP funding limit (114 bytes) and the oracle ceiling loss (16).
+    const tail = 130;
     const before = accountCoder.decode("Market", Buffer.from(account.data)) as any;
     // The same market as an older program wrote it: without the limit, and
     // with rent for that size only.
@@ -10713,6 +10714,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const decoded = accountCoder.decode("Market", Buffer.from(after.data)) as any;
     expect(decoded.hlp_funding_limit.max_daily_bps).to.equal(before.config.max_daily_borrow_bps);
     expect(decoded.hlp_funding_limit.base.borrowed_bucket.toString()).to.equal("0");
+    expect(decoded.oracle_ceiling_loss.toString()).to.equal("0");
     // Once only, and the market trades again.
     svm.expireBlockhash();
     expect(await refused(async () => connection.sendTransaction(await extend(), [payer]))).to.contain("MarketAlreadyExtended");
