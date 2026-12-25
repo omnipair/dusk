@@ -218,3 +218,145 @@ fn a_fee_compounded_after_a_settlement_keeps_every_share_whole() {
         }
     }
 }
+
+/// A launched six-decimal market of 1,000 tokens a side at a price of one,
+/// with a base vault of half that and a quote vault of a fifth, then guided by
+/// an oracle at its own price.
+fn guided_pool(collect: u8, compounding_fee_bps: u16) -> Market {
+    use crate::state::{MarketConfig, MarketSide, MAX_DAILY_BORROW_BPS};
+    let side = || MarketSide {
+        asset_mint: Pubkey::new_unique(),
+        hlp_mint: Pubkey::new_unique(),
+        reserve_vault: Pubkey::new_unique(),
+        collateral_vault: Pubkey::new_unique(),
+        asset_decimals: 6,
+        ..MarketSide::default()
+    };
+    let config = MarketConfig {
+        swap_fee_bps: 25,
+        divergence_fee_share_cap_bps: 30,
+        volatility_fee_share_cap_bps: 20,
+        target_hlp_leverage_bps: 20_000,
+        settlement_divergence_bps: 1_000,
+        ema_half_life_ms: 60_000,
+        directional_ema_half_life_ms: 60_000,
+        curve_depth_ema_half_life_ms: 60_000,
+        max_daily_borrow_bps: MAX_DAILY_BORROW_BPS,
+        global_health_contribution_cap_bps: 15_000,
+        amm: AmmConfig {
+            peak_amplification_nad: 10 * NAD,
+            core_half_width_bps: 150,
+            fade_width_bps: 475,
+            center_ema_half_life_ms: 60_000,
+            volatility_half_life_ms: 60_000,
+            adjustment_step_nad: NAD / 1_000,
+            volatility_shock_cap_nad: NAD / 10,
+            volatility_cap_nad: NAD / 5,
+            divergence_fee_coefficient_nad: 10 * NAD,
+            volatility_fee_coefficient_nad: NAD / 10,
+            compounding_fee_bps,
+            swap_fee_collect_mode: collect,
+            ..AmmConfig::default()
+        },
+        ..MarketConfig::default()
+    };
+    let mut market = Market::current_layout();
+    market
+        .initialize(
+            Pubkey::new_unique(),
+            Box::new(side()),
+            Box::new(side()),
+            config,
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+            [0; 32],
+            Pubkey::new_unique(),
+            PRICE_SCALE,
+            0,
+            1,
+            255,
+        )
+        .unwrap();
+    market.add_liquidity(1_000_000_000, 1_000_000_000).unwrap();
+    market.finalize_amm_transition_and_observe_risk(1).unwrap();
+    for (target, amount) in [(Base, 500_000_000), (Quote, 200_000_000)] {
+        market.deposit_single_sided(target, amount, 1).unwrap();
+        market.finalize_amm_transition_and_observe_risk(1).unwrap();
+    }
+    let price_e18 = spot(&market);
+    market.oracle.policy = OraclePolicy {
+        lambda_bps: 5_000,
+        adjustment_cap_nad: 2 * NAD,
+        ..OraclePolicy::default()
+    };
+    market.oracle.runtime = RuntimePricing::bind(
+        market.oracle.policy,
+        OracleObservation { price_e18, ..OracleObservation::default() },
+    );
+    market.checkpoint_amm_neutral_inventory_raw(1, None).unwrap();
+    market.checkpoint_oracle_risk_depth(false).unwrap();
+    market
+}
+
+/// `trade`, reporting the fee and any refusal.
+fn trade_with_fee(market: &mut Market, asset_in: MarketAsset, amount: u64) -> Result<(u64, SwapFeeBreakdown)> {
+    let mut next = market.clone();
+    next.accrue_interest_to_slot(SLOT)?;
+    let request = SwapRequest {
+        current_slot: SLOT,
+        current_unix_timestamp: 0,
+        asset_in,
+        reserve_credit: amount,
+        protocol_fee_bps: 0,
+    };
+    let mut prepared = request.prepare(&mut next)?;
+    let (out, fee) = (prepared.quote.amount_out, prepared.quote.fee);
+    prepared.finalize_state(&mut next, SLOT, 0, Default::default())?;
+    next.assert_market_invariants()?;
+    *market = next;
+    Ok((out, fee))
+}
+
+/// On an oracle market a swap's output is certified against its endpoint
+/// settled without the compounded fee. With the fee in, the vaults settle
+/// again in whole shares, debt steps and atoms, which can land a few atoms
+/// lower than a fee of an atom or two adds. Such a swap still settles, on the
+/// endpoint it was certified against, with its fee paid out as claimable in
+/// full; the priced point it leaves is no lower than the one it found, and the
+/// way back returns no more than went in.
+#[test]
+fn a_guided_swap_whose_compounded_fee_misses_its_certificate_settles() {
+    let mut claimable = 0;
+    let mut swaps = 0;
+    for collect in COLLECT {
+        for compounding_bps in [2_500, 5_000] {
+            let start = guided_pool(collect, compounding_bps);
+            let mut before = start.clone();
+            before.accrue_interest_to_slot(SLOT).unwrap();
+            let curve = before.bounded_curve().unwrap().unwrap();
+            let from = before.ordinary_curve_point_nad().unwrap();
+            for asset_in in [Base, Quote] {
+                for amount in 1_000..2_600 {
+                    let mut market = start.clone();
+                    let (out, fee) = trade_with_fee(&mut market, asset_in, amount)
+                        .unwrap_or_else(|e| panic!("collect {collect} at {compounding_bps} bps, {amount} {asset_in:?} in: {e}"));
+                    swaps += 1;
+                    let compounds = |amount: u64| amount * u64::from(compounding_bps) / u64::from(BPS_DENOMINATOR);
+                    if fee.compounded_fee_debit > 0
+                        || compounds(fee.base_fee_debit) + compounds(fee.distributed_surcharge_debit) == 0
+                    {
+                        continue;
+                    }
+                    claimable += 1;
+                    // The whole LP fee is paid out, none of it lost.
+                    assert_eq!(fee.claimable_fee_debit, fee.base_fee_debit + fee.distributed_surcharge_debit);
+                    let to = market.ordinary_curve_point_nad().unwrap();
+                    assert!(curve.invariant_delta_bounds(from, to).unwrap().0 >= 0, "{amount} {asset_in:?} in");
+                    let back = trade_with_fee(&mut market, asset_in.opposite(), out).unwrap().0;
+                    assert!(back <= amount, "collect {collect}, {amount} {asset_in:?} in came back as {back}");
+                }
+            }
+        }
+    }
+    assert!(claimable > 0, "no swap of {swaps} paid its compounded fee as claimable");
+}

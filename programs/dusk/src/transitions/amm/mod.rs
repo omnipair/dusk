@@ -2420,38 +2420,38 @@ impl Market {
             amount_in_for_quote,
             gross_amount_out,
         )?;
-        let fee_allocation = split_compounded_swap_fee(
-            dynamic.base_fee_amount,
-            distributed_surcharge_debit,
-            protocol_fee_bps,
-            // A vault under an open flash rescue resumes with an equity fixed
-            // when the rescue began, so principal added before it settles
-            // would pass that vault by: LP fees are paid out in full until then.
-            if self.hlp_flash_open() {
-                0
-            } else {
-                self.config.amm.compounding_fee_bps
-            },
-        )?;
-        let claimable_fee_debit = fee_allocation
-            .claimable_base_fee
-            .checked_add(fee_allocation.claimable_dynamic_surcharge)
-            .ok_or(ErrorCode::FeeMathOverflow)?;
-        let compounded_fee_debit = fee_allocation
-            .compounded_base_fee
-            .checked_add(fee_allocation.compounded_dynamic_surcharge)
-            .ok_or(ErrorCode::FeeMathOverflow)?;
-        if compounded_fee_debit > 0 {
+        let split = |compounding_fee_bps| {
+            split_compounded_swap_fee(
+                dynamic.base_fee_amount,
+                distributed_surcharge_debit,
+                protocol_fee_bps,
+                compounding_fee_bps,
+            )
+        };
+        // A vault under an open flash rescue resumes with an equity fixed
+        // when the rescue began, so principal added before it settles
+        // would pass that vault by: LP fees are paid out in full until then.
+        let mut fee_allocation = split(if self.hlp_flash_open() {
+            0
+        } else {
+            self.config.amm.compounding_fee_bps
+        })?;
+        // The oracle endpoint certified with the compounded fee in it.
+        let mut compounded_point = None;
+        if fee_allocation.compounded()? > 0 {
             let mut fee = compounding::CompoundedTrancheFee {
                 asset: fee_asset,
-                amount: compounded_fee_debit,
-                claimable_lp: claimable_fee_debit - fee_bps_floor(dynamic.base_fee_amount, protocol_fee_bps)?,
+                amount: fee_allocation.compounded()?,
+                claimable_lp: fee_allocation.claimable()? - fee_bps_floor(dynamic.base_fee_amount, protocol_fee_bps)?,
                 price: end_price_e18,
             };
             fee.price = self.compounded_fee_price_e18(state, &integrated.executable.end, fee, asset_in, solver)?;
-            self.apply_compounded_tranche_fee(state, &mut integrated.executable.end, fee)?;
-            integrated.refresh_hlp_endpoint(state)?;
+            if !self.compound_quoted_fee(state, &mut integrated, fee, end_price_e18, &mut compounded_point)? {
+                fee_allocation = split(0)?;
+            }
         }
+        let claimable_fee_debit = fee_allocation.claimable()?;
+        let compounded_fee_debit = fee_allocation.compounded()?;
         let reserve_input_credit = if fees_on_input {
             amount_in_for_quote
                 .checked_add(retained_surcharge)
@@ -2553,9 +2553,13 @@ impl Market {
         // that same certificate. Claimable/retained fees are not curve cash.
         // Execution still builds its final cache; compounded value-only quotes
         // must certify the altered endpoint before exposing a closeout value.
+        // On an oracle market `compound_quoted_fee` already certified it.
         if materialize_transition || compounded_fee_debit > 0 {
-            let certified_point = (self.oracle.policy.lambda_bps > 0 && compounded_fee_debit == 0)
-                .then_some(quote.integrated.executable.pricing_end);
+            let certified_point = match (self.oracle.policy.lambda_bps > 0, compounded_fee_debit) {
+                (false, _) => None,
+                (true, 0) => Some(quote.integrated.executable.pricing_end),
+                (true, _) => compounded_point,
+            };
             self.finalize_concentrated_book_curve(
                 *state,
                 &mut quote,
@@ -2582,18 +2586,15 @@ impl Market {
     ) -> Result<()> {
         if certified_point.is_none() {
             if let Some(curve) = self.bounded_curve()? {
-                let (end, point) =
-                    self.reprice_oracle_endpoint(quote.integrated.executable.end, quote.end_price_e18)?;
-                let movement = curve
-                    .invariant_delta_bounds(quote.integrated.executable.pricing_end, point)?
-                    .0;
-                require!(
-                    movement
-                        .checked_add(quote.integrated.executable.oracle_slack_q56)
-                        .ok_or(ErrorCode::MarketMathOverflow)?
-                        >= 0,
-                    ErrorCode::BrokenInvariant
-                );
+                let Some((end, _)) = self.oracle_endpoint_within_certificate(
+                    &curve,
+                    &quote.integrated.executable,
+                    quote.integrated.executable.end,
+                    quote.end_price_e18,
+                )?
+                else {
+                    return err!(ErrorCode::BrokenInvariant);
+                };
                 let hlp = super::liquidity::materialized_hlp_endpoint(end)?;
                 quote.integrated.executable.end = end;
                 quote.integrated.executable.hlp = hlp;
@@ -2830,6 +2831,20 @@ struct CompoundedSwapFeeAllocation {
     claimable_dynamic_surcharge: u64,
     compounded_base_fee: u64,
     compounded_dynamic_surcharge: u64,
+}
+
+impl CompoundedSwapFeeAllocation {
+    fn claimable(&self) -> Result<u64> {
+        self.claimable_base_fee
+            .checked_add(self.claimable_dynamic_surcharge)
+            .ok_or_else(|| ErrorCode::FeeMathOverflow.into())
+    }
+
+    fn compounded(&self) -> Result<u64> {
+        self.compounded_base_fee
+            .checked_add(self.compounded_dynamic_surcharge)
+            .ok_or_else(|| ErrorCode::FeeMathOverflow.into())
+    }
 }
 
 fn fee_bps_floor(amount: u64, bps: u16) -> Result<u64> {

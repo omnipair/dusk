@@ -89,6 +89,26 @@ impl Market {
         Ok((end, point))
     }
 
+    /// `end` settled in whole atoms, shares and debt steps, with its priced
+    /// point, if that point still clears the bar the trade's output was
+    /// certified against: never below the start or the no-trade baseline.
+    #[inline(never)]
+    pub(super) fn oracle_endpoint_within_certificate(
+        &self,
+        curve: &BoundedOracleCurve,
+        trade: &IntegratedExactInQuote,
+        end: IntegratedCurveState,
+        mark: u128,
+    ) -> Result<Option<(IntegratedCurveState, ConcentratedCurvePoint)>> {
+        let (end, point) = self.reprice_oracle_endpoint(end, mark)?;
+        let movement = curve.invariant_delta_bounds(trade.pricing_end, point)?.0;
+        let clears = movement
+            .checked_add(trade.oracle_slack_q56)
+            .ok_or(ErrorCode::MarketMathOverflow)?
+            >= 0;
+        Ok(clears.then_some((end, point)))
+    }
+
     #[inline(never)]
     pub(super) fn quote_oracle_integrated(
         &self,

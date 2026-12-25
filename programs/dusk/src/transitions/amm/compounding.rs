@@ -49,6 +49,43 @@ impl Market {
         self.fitted_spot_e18(&trial, solver)
     }
 
+    /// Compounds a priced `fee` into the quoted trade endpoint, or returns
+    /// `false` and leaves the endpoint as the trade certified it.
+    ///
+    /// On an oracle market the output was certified against the endpoint
+    /// settled without the fee. With the fee in it, the vaults settle again in
+    /// whole shares, debt steps and atoms, and that settlement can land up to
+    /// a few atoms on the other side of the one certified: more than a fee of
+    /// an atom or two adds. Where it would leave the priced point below the
+    /// trade's bar, the fee is not compounded; the caller pays it out as a
+    /// claimable fee instead, so the swap settles on its certified endpoint
+    /// and no settlement rounding pays for its output. `certified` receives
+    /// the compounded endpoint's priced point otherwise.
+    #[inline(never)]
+    pub(super) fn compound_quoted_fee(
+        &self,
+        state: &IntegratedCurveState,
+        quote: &mut IntegratedFrozenFeeQuote,
+        fee: CompoundedTrancheFee,
+        mark: u128,
+        certified: &mut Option<ConcentratedCurvePoint>,
+    ) -> Result<bool> {
+        let mut end = quote.executable.end;
+        self.apply_compounded_tranche_fee(state, &mut end, fee)?;
+        if let Some(curve) = self.bounded_curve()? {
+            let Some((repriced, point)) =
+                self.oracle_endpoint_within_certificate(&curve, &quote.executable, end, mark)?
+            else {
+                return Ok(false);
+            };
+            end = repriced;
+            *certified = Some(point);
+        }
+        quote.executable.end = end;
+        quote.refresh_hlp_endpoint(state)?;
+        Ok(true)
+    }
+
     /// Spot of the curve fitted through `state`'s priced point.
     fn fitted_spot_e18(
         &self,

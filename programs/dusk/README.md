@@ -481,6 +481,16 @@ has with the fee in it (`compounded_fee_price_e18`), or beyond that price, on th
 side that favours the ordinary LPs. Every ordinary share then keeps at least the
 depth it had, whatever the size of the fee.
 
+On an oracle-guided market a trade's output is certified against its endpoint
+settled without the compounded fee. With the fee in, the vaults settle again in
+whole shares, debt steps and atoms, and that can land an atom or two (in value)
+lower than a fee of an atom or two adds. Such a swap does not compound its fee:
+it pays it out as claimable, in full, and settles on the endpoint it was
+certified against, so no settlement rounding pays for its output
+(`compound_quoted_fee`). Before, such a swap was refused. In random swaps on guided
+markets compounding 25% and 50%, every swap that took this route had a
+compounded part of one or two atoms.
+
 At the price before the fee, ordinary LPs would sell to the vault at a price the
 fee has already left. In a market that takes its fee in one token
 (`SWAP_FEE_COLLECT_BASE_ONLY` / `SWAP_FEE_COLLECT_QUOTE_ONLY`) a push of many
