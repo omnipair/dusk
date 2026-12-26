@@ -1632,6 +1632,48 @@ fn fixed_transfer_fee_is_charged_again_for_leverage_health() {
     );
 }
 
+/// Emergency settlement sells each position alone, so each pays its own
+/// transfer fee, capped per transfer. A new position is admitted on its sale
+/// after the side's other collateral, with that fee: exactly as if each
+/// position's collateral were already net of its own fee and no fee applied.
+/// Charging one capped fee on the whole side instead would let the new
+/// position skip its own fee.
+#[test]
+fn a_capped_transfer_fee_is_charged_to_each_position_on_its_own() {
+    let capped = LeverageCollateralFee::new(Some(TransferFee {
+        epoch: 0_u64.into(),
+        maximum_fee: 10_000_u64.into(),
+        transfer_fee_basis_points: 9_000_u16.into(),
+    }));
+    let largest_debt = |fee: LeverageCollateralFee, other: u64, own: u64| {
+        let admitted = |debt: u64| {
+            let mut market = test_market(1_000_000, 1_000_000);
+            seeded_position(&mut market, MarketAsset::Quote, 1, other);
+            let position = seeded_position(&mut market, MarketAsset::Quote, debt, own);
+            market.require_position_initial_leverage_health(&position, 1, 0, fee, 0).is_ok()
+        };
+        let (mut low, mut high) = (1_u64, own);
+        assert!(admitted(low));
+        while low < high {
+            let mid = low + (high - low).div_ceil(2);
+            if admitted(mid) {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        low
+    };
+    // The side's other collateral is large enough that the sale after it,
+    // not the initial margin, limits the new debt.
+    for (other, own) in [(600_000, 300_000), (600_000, 20_000), (15_000, 300_000)] {
+        let charged = largest_debt(capped, other, own);
+        let net = |gross: u64| capped.unwind_credit(gross).unwrap();
+        let expected = largest_debt(LeverageCollateralFee::default(), net(other), net(own));
+        assert_eq!(charged, expected, "other {other}, own {own}");
+    }
+}
+
 /// A partial close pays its residual out, so the handler values what
 /// stays open with the announced fee as well. The same close that passes under
 /// the effective fee alone is refused once a 90% fee is announced; a full

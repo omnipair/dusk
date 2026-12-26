@@ -1972,8 +1972,7 @@ impl Market {
             let risk = reads.risk_at_slot(self, current_slot)?;
             let (admitted_depth, settlement_depth) = (risk.pessimistic_depth_nad(), risk.settlement_depth_nad());
             require_gt!(admitted_depth, 0, ErrorCode::InsufficientLiquidity);
-            let mut ema_curve_sale = |collateral: u64| -> Result<u64> {
-                let reserve_credit = collateral_fee.unwind_credit(collateral)?;
+            let mut ema_curve_sale = |reserve_credit: u64| -> Result<u64> {
                 if reserve_credit == 0 {
                     return Ok(0);
                 }
@@ -1994,11 +1993,22 @@ impl Market {
                 u64::try_from(mul_div_u128(u128::from(output), admitted_depth, settlement_depth)?)
                     .map_err(|_| ErrorCode::MarketMathOverflow.into())
             };
-            let exposure_sale = ema_curve_sale(exposure)?;
+            // Emergency settlement sells each position on its own, so each
+            // pays its own transfer fee, capped per transfer. This position's
+            // credit is added to the others' as one transfer: one fee on the
+            // whole side would let a capped fee cover this position's fee, and
+            // the others counted as one pay the least fee they can, which only
+            // leaves this position's sale lower.
+            let others_credit = collateral_fee.unwind_credit(others)?;
+            let exposure_sale = ema_curve_sale(
+                others_credit
+                    .checked_add(unwind_credit)
+                    .ok_or(ErrorCode::MarketMathOverflow)?,
+            )?;
             // Other collateral whose sale rounds to nothing is worth nothing,
             // so a dust position that no longer sells for an atom cannot block
             // the side's entries. This position's own sale stays strict.
-            let others_sale = match ema_curve_sale(others) {
+            let others_sale = match ema_curve_sale(others_credit) {
                 Err(error) if error == anchor_lang::error::Error::from(ErrorCode::InsufficientOutputAmount) => 0,
                 sale => sale?,
             };

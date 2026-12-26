@@ -899,6 +899,12 @@ that recovered, gaining under 2% of the capacity the restored depth would add.
 The daily limit had made this look like a 20x gap, because the bucket was
 already used.
 
+### Outside report: capped transfer fee at leverage admission (2026-12-26)
+
+| ID | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| CF-01 | Low | A new leveraged position was admitted on its sale after the side's other collateral, priced as the sale of the whole side less the sale of the others, with the transfer fee taken from each pile. With a Token-2022 fee that has a maximum, both piles paid the same capped fee, so the new position paid none of its own, though emergency settlement sells each position alone and charges each its fee. In a test with a 90% fee capped at 10,000 atoms, a position was admitted with 99,829 of debt where its own fee allowed 97,015. The gap is at most one capped fee per position, and only on a market whose collateral has a capped transfer fee; neither live token has a transfer fee. | Fixed: the new position's credit, net of its own fee, is added to the others' credit, so each position pays its own fee. Unchanged for tokens without a transfer fee or with an uncapped one (within an atom of rounding). A test compares every case with the same market holding each position's collateral net of its own fee and no fee, and fails on the earlier code. |
+
 ## Validation
 
 The 2026-10-16 closeout passed the complete mandatory local CI sequence:
