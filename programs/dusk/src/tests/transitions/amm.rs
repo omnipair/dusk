@@ -1524,6 +1524,34 @@ fn a_deposit_into_an_emptied_pool_is_priced_by_itself_not_the_leftover() {
     assert_eq!((exit.base_amount_out, exit.quote_amount_out), (back, back));
 }
 
+
+/// Seed compounding adds the junior seed's custody as liquidity. In a pool
+/// that awaits its first deposit it would be that deposit, priced at the
+/// custody's own ratio, so it waits for the relaunch deposit, as it waits for
+/// the first launch, and the relaunch is priced by itself.
+#[test]
+fn seed_compounding_waits_for_the_relaunch_deposit() {
+    let mut market = market_with_liquidity(concentrated_config());
+    market.ensure_amm_initialized(10).unwrap();
+    let user_shares = market.base_side.shares.srlp_supply - MIN_LIQUIDITY;
+    market.remove_liquidity(user_shares).unwrap();
+    market.finalize_amm_transition_and_observe_risk(11).unwrap();
+    assert!(market.awaits_first_liquidity());
+    // Seed custody three to one, far from any price the relaunch picks.
+    for (side, amount) in [(&mut market.base_side, 300_000 * NAD), (&mut market.quote_side, 100_000 * NAD)] {
+        side.fees.junior.seed_swap_amount = amount;
+        side.fees.swap_fee_liability += amount;
+        side.fees.swap_fee_custody_balance += amount;
+    }
+    let error = market.clone().compound_junior_seed().err().expect("seed compounding waits for the relaunch");
+    assert_eq!(error, error!(ErrorCode::InsufficientLiquidity));
+    let deposit = 1_000_000 * NAD;
+    let receipt = market.add_liquidity(deposit, deposit).unwrap();
+    assert_eq!((receipt.base_reserve_credit, receipt.quote_reserve_credit), (deposit, deposit));
+    market.finalize_amm_transition_and_observe_risk(12).unwrap();
+    assert_eq!(market.amm.launch_reference_price_e18, PRICE_SCALE);
+}
+
 #[test]
 fn new_retention_is_capped_at_the_live_reserve() {
     let mut market = market_with_liquidity(concentrated_config());

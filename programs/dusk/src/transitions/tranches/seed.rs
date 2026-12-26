@@ -45,7 +45,12 @@ impl Market {
     /// Reinvest a balanced slice without granting any senior tokens. The
     /// unused asset stays a seed-only custody claim until its pair is available.
     pub fn compound_junior_seed(&mut self) -> Result<AddLiquidityReceipt> {
-        require!(self.base_side.shares.srlp_supply > 0, ErrorCode::InsufficientLiquidity);
+        // A pool that awaits its first deposit takes its price from that
+        // deposit; the seed's custody would set it at its own ratio.
+        require!(
+            self.base_side.shares.srlp_supply > 0 && !self.awaits_first_liquidity(),
+            ErrorCode::InsufficientLiquidity
+        );
         require!(
             self.tranches.junior_reserve_shares > 0 || self.tranches.junior_receipt_supply == 0,
             ErrorCode::InvalidArgument
