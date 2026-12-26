@@ -125,11 +125,13 @@ pub(crate) fn require_market_tokens(
     Ok(())
 }
 
-/// What one of the holder's yield accounts can claim now: its stored amounts
-/// brought up to the side's growth indexes, computed on copies as Dusk's
-/// harvest would before paying.
+/// What a harvest of one of the holder's yield accounts would pay now: its
+/// swap fees brought up to the side's growth indexes, plus its credited
+/// interest as far as the side's cash covers it (Dusk pays interest only from
+/// cash and leaves the rest claimable). Computed on copies, as Dusk's harvest
+/// would before paying.
 #[inline(never)]
-pub(crate) fn owed_to_holder(
+pub(crate) fn payable_to_holder(
     side: &MarketSide,
     yield_account: &YieldAccount,
     holder_balance: u64,
@@ -137,7 +139,10 @@ pub(crate) fn owed_to_holder(
     let mut side = *side;
     let mut account = yield_account.clone();
     side.prepare_yield_claim(&mut account, holder_balance)?;
-    Ok(u128::from(account.accrued_swap_fee_amount).saturating_add(account.accrued_interest_amount))
+    let interest = account
+        .accrued_interest_amount
+        .min(u128::from(side.reserves.cash_reserve));
+    Ok(u128::from(account.accrued_swap_fee_amount).saturating_add(interest))
 }
 
 /// Each side's curve reserve and the srLP supply, read from the market's

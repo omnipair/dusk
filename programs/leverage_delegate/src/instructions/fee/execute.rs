@@ -3,9 +3,12 @@ use super::*;
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug)]
 pub struct ExecuteFeeOrderArgs {
     /// How many leading remaining accounts belong to the Dusk swap (its hLP
-    /// prefix when the market has active vaults). The rest are the srLP
-    /// transfer hook's accounts.
+    /// prefix when the market has active vaults).
     pub swap_account_count: u8,
+    /// How many remaining accounts after those are the market's oracle
+    /// accounts, which an oracle-guided market's swaps and deposits read. The
+    /// rest are the srLP transfer hook's accounts.
+    pub oracle_account_count: u8,
 }
 
 /// Runs the owner's rule when it holds: the order claims the owner's srLP
@@ -84,15 +87,19 @@ impl<'info> ExecuteFeeOrder<'info> {
     pub fn handle(ctx: Context<'_, '_, '_, 'info, Self>, args: ExecuteFeeOrderArgs) -> Result<()> {
         let clock = Clock::get()?;
         let swap_count = usize::from(args.swap_account_count);
+        let oracle_count = usize::from(args.oracle_account_count);
         require_gte!(
             ctx.remaining_accounts.len(),
-            swap_count,
+            swap_count + oracle_count,
             LeverageDelegateError::InvalidOrder
         );
-        let (swap_accounts, hook_accounts) = ctx.remaining_accounts.split_at(swap_count);
+        let (oracle_accounts, hook_accounts) =
+            ctx.remaining_accounts[swap_count..].split_at(oracle_count);
+        // A swap takes its hLP prefix first and finds oracle accounts by key.
+        let swap_accounts = &ctx.remaining_accounts[..swap_count + oracle_count];
         let a = ctx.accounts;
         a.validate(&clock)?;
-        let price = a.price_in_band()?;
+        let price = a.price_in_band(clock.slot)?;
         let bump = [a.order.bump];
         let (market_key, owner_key) = (a.order.market, a.order.owner);
         let seeds: &[&[u8]] = &[
@@ -121,7 +128,9 @@ impl<'info> ExecuteFeeOrder<'info> {
         a.pay_shares(false, quote, signer)?;
 
         match a.order.action {
-            FEE_ORDER_ACTION_REINVEST => a.reinvest(price, signer, swap_accounts, hook_accounts)?,
+            FEE_ORDER_ACTION_REINVEST => {
+                a.reinvest(price, signer, swap_accounts, oracle_accounts, hook_accounts)?
+            }
             FEE_ORDER_ACTION_CONVERT_TO_BASE => a.convert(false, price, signer, swap_accounts)?,
             FEE_ORDER_ACTION_CONVERT_TO_QUOTE => a.convert(true, price, signer, swap_accounts)?,
             _ => return err!(LeverageDelegateError::InvalidFeeOrder),
@@ -205,9 +214,17 @@ impl<'info> ExecuteFeeOrder<'info> {
 
     /// The risk EMA price, when the owner's band holds: inside the price
     /// limits, and the pool's latest marginal price within the allowed gap of
-    /// it, so a pool pushed away from its EMA cannot fill the order.
+    /// it. The order runs only before anything changes the curve in its slot:
+    /// otherwise a trade placed just before it in the same transaction or slot
+    /// could push a pool that has moved away from a lagging EMA back towards
+    /// it, and fill the order at the EMA's stale price. A push must then hold
+    /// across a slot boundary, open to every arbitrageur.
     #[inline(never)]
-    fn price_in_band(&self) -> Result<u128> {
+    fn price_in_band(&self, slot: u64) -> Result<u128> {
+        require!(
+            self.market.last_update_slot < slot,
+            LeverageDelegateError::FeeOrderCurveMovedThisSlot
+        );
         let order = &self.order;
         let ema = self.market.risk.base_price_ema_e18;
         let spot = self.market.last_marginal_observation_e18;
@@ -256,17 +273,20 @@ impl<'info> ExecuteFeeOrder<'info> {
         } else {
             &self.market.quote_side
         };
-        let owed = owed_to_holder(side, yield_account, self.owner_srlp_account.amount)?;
-        if owed == 0 || self.market.outflow.withdrawals_paused {
+        // Dusk refuses a harvest that would pay nothing.
+        let payable = payable_to_holder(side, yield_account, self.owner_srlp_account.amount)?;
+        if payable == 0 || self.market.outflow.withdrawals_paused {
             return Ok(());
         }
+        // The breaker meters against the governance cap, as Dusk's own
+        // outflow preview reads it.
         let room = self.market.outflow_available(
             slot,
-            self.market.outflow.cap_bps,
+            self.futarchy_authority.outflow_cap_bps,
             OutflowKind::Payout,
         )?[usize::from(!base)];
         let room = room[0].min(room[1]);
-        if owed.saturating_mul(2) > u128::from(room) {
+        if payable.saturating_mul(2) > u128::from(room) {
             return Ok(());
         }
         dusk::cpi::harvest(
@@ -344,6 +364,7 @@ impl<'info> ExecuteFeeOrder<'info> {
         price: u128,
         signer: &[&[&[u8]]],
         swap_accounts: &[AccountInfo<'info>],
+        oracle_accounts: &[AccountInfo<'info>],
         hook_accounts: &[AccountInfo<'info>],
     ) -> Result<()> {
         self.agent_base_account.reload()?;
@@ -402,7 +423,8 @@ impl<'info> ExecuteFeeOrder<'info> {
                     program: self.dusk_program.to_account_info(),
                 },
                 signer,
-            ),
+            )
+            .with_remaining_accounts(oracle_accounts.to_vec()),
             AddLiquidityArgs {
                 base_deposit_amount: base,
                 quote_deposit_amount: quote,

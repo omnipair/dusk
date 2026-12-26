@@ -31,6 +31,7 @@ import { normalizeInstructionArgs } from "./instruction-args.js";
 import { DuskWrite } from "./write.js";
 import { createDuskProgram } from "./program.js";
 import { assertCurrentMarketLayout } from "./market-layout.js";
+import { oracleReadAccounts } from "./oracle.js";
 import { marketCreationLookupTablePlan } from "./market-launch.js";
 import { DuskTransactionSizeError, serializedTransactionSize } from "./transaction-size.js";
 
@@ -64,6 +65,8 @@ type MarketTokens = {
   baseMint: PublicKey; quoteMint: PublicKey; srlpMint: PublicKey;
   baseReserveVault: PublicKey; quoteReserveVault: PublicKey;
   baseTokenProgram: PublicKey; quoteTokenProgram: PublicKey;
+  /** The oracle accounts an oracle-guided market's swaps and deposits read; empty on native markets. */
+  oracleAccounts: AccountMeta[];
 };
 
 /** Keeper orders that put an LP's srLP fees to work. The owner points both
@@ -95,6 +98,7 @@ export class DuskFeeOrders {
       baseMint: state.baseSide.assetMint, quoteMint: state.quoteSide.assetMint, srlpMint: state.srlpMint,
       baseReserveVault: state.baseSide.reserveVault, quoteReserveVault: state.quoteSide.reserveVault,
       baseTokenProgram: await owner(state.baseSide.assetMint), quoteTokenProgram: await owner(state.quoteSide.assetMint),
+      oracleAccounts: oracleReadAccounts(state.oracle.policy),
     };
   }
 
@@ -198,7 +202,9 @@ export class DuskFeeOrders {
     const authority = await (this.dusk().account as any).futarchyAuthority.fetch(futarchyAuthority);
     const treasury = authority.recipients.futarchyTreasury as PublicKey;
     const swapAccounts = await new DuskWrite(this.dusk()).hlpRemainingAccounts(market);
-    return this.program.methods.executeFeeOrder({ swapAccountCount: swapAccounts.length }).accountsStrict({
+    return this.program.methods.executeFeeOrder({
+      swapAccountCount: swapAccounts.length, oracleAccountCount: tokens.oracleAccounts.length,
+    }).accountsStrict({
       order, market, futarchyAuthority, baseMint: tokens.baseMint, quoteMint: tokens.quoteMint, srlpMint: tokens.srlpMint,
       baseReserveVault: tokens.baseReserveVault, quoteReserveVault: tokens.quoteReserveVault, owner,
       ownerBaseAccount: a.ownerBaseAccount, ownerQuoteAccount: a.ownerQuoteAccount, ownerSrlpAccount: a.ownerSrlpAccount,
@@ -212,7 +218,8 @@ export class DuskFeeOrders {
       duskEventAuthority: deriveEventAuthorityAddress(this.duskProgramId)[0], instructionsSysvar: SYSVAR_INSTRUCTIONS_PUBKEY,
       duskProgram: this.duskProgramId, tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
       systemProgram: SystemProgram.programId,
-    }).remainingAccounts([...swapAccounts, ...this.hookAccounts(market, a.order, owner, tokens)]).instruction();
+    }).remainingAccounts([...swapAccounts, ...tokens.oracleAccounts, ...this.hookAccounts(market, a.order, owner, tokens)])
+      .instruction();
   }
 
   /** `executeInstruction` with a 1.4M compute-unit limit and a 256 KiB heap

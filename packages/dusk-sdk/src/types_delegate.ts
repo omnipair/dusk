@@ -3388,6 +3388,11 @@ export type LeverageDelegate = {
       "code": 6019,
       "name": "feeOrderNotRecipient",
       "msg": "The fee order is not its owner's yield recipient"
+    },
+    {
+      "code": 6020,
+      "name": "feeOrderCurveMovedThisSlot",
+      "msg": "The pool's curve already changed in this slot"
     }
   ],
   "types": [
@@ -4515,8 +4520,16 @@ export type LeverageDelegate = {
             "name": "swapAccountCount",
             "docs": [
               "How many leading remaining accounts belong to the Dusk swap (its hLP",
-              "prefix when the market has active vaults). The rest are the srLP",
-              "transfer hook's accounts."
+              "prefix when the market has active vaults)."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "oracleAccountCount",
+            "docs": [
+              "How many remaining accounts after those are the market's oracle",
+              "accounts, which an oracle-guided market's swaps and deposits read. The",
+              "rest are the srLP transfer hook's accounts."
             ],
             "type": "u8"
           }

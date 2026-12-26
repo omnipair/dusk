@@ -3382,6 +3382,11 @@
       "code": 6019,
       "name": "FeeOrderNotRecipient",
       "msg": "The fee order is not its owner's yield recipient"
+    },
+    {
+      "code": 6020,
+      "name": "FeeOrderCurveMovedThisSlot",
+      "msg": "The pool's curve already changed in this slot"
     }
   ],
   "types": [
@@ -4509,8 +4514,16 @@
             "name": "swap_account_count",
             "docs": [
               "How many leading remaining accounts belong to the Dusk swap (its hLP",
-              "prefix when the market has active vaults). The rest are the srLP",
-              "transfer hook's accounts."
+              "prefix when the market has active vaults)."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "oracle_account_count",
+            "docs": [
+              "How many remaining accounts after those are the market's oracle",
+              "accounts, which an oracle-guided market's swaps and deposits read. The",
+              "rest are the srLP transfer hook's accounts."
             ],
             "type": "u8"
           }

@@ -15098,19 +15098,31 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(svm.getAccount(yieldAccounts.quoteYieldAccount)).to.not.equal(null);
   });
 
-  // The last market has META/USDC's decimals and a price near its own.
-  for (const { label, seed, withHlp, decimals: mintDecimals, baseUnit, quoteUnit } of [
+  // The third market has META/USDC's decimals and a price near its own; the
+  // last is oracle-guided, priced by its report at 3.
+  for (const { label, seed, withHlp, decimals: mintDecimals, baseUnit, quoteUnit, guided } of [
     { label: "", seed: 223, withHlp: false, decimals: { base: 6, quote: 6 }, baseUnit: 1_000_000, quoteUnit: 2_000_000 },
     { label: " (hLP market)", seed: 224, withHlp: true, decimals: { base: 6, quote: 6 }, baseUnit: 1_000_000, quoteUnit: 2_000_000 },
     { label: " (hLP market, 9 and 6 decimals)", seed: 226, withHlp: true, decimals: { base: 9, quote: 6 }, baseUnit: 1_000_000_000, quoteUnit: 2_900_000 },
+    { label: " (oracle-guided hLP market)", seed: 227, withHlp: true, decimals: { base: 6, quote: 6 }, baseUnit: 1_000_000, quoteUnit: 3_000_000, guided: true },
   ]) it(`runs a fee order: reinvests, then converts the owner's swap fees by their rule, and cancels${label}`, async function () {
+    const oracle = guided ? normalizedTestOracle() : undefined;
     const f = await addBalancedLiquidity(seed, marketConfig(), {
       baseDeposit: 100 * baseUnit, quoteDeposit: 100 * quoteUnit, minSrlp: 1, baseMint: 500 * baseUnit, quoteMint: 500 * quoteUnit,
-    }, mintDecimals);
+    }, mintDecimals, TOKEN_PROGRAM_ID, undefined, oracle ? async fixture => oracle.publish(fixture) : undefined, oracle?.policy ?? null);
+    // An oracle report lasts 100 slots: every step forward publishes a fresh one.
+    let oracleSequence = 1n;
+    const advance = (slots: bigint) => {
+      svm.warpToSlot(svm.getClock().slot + slots);
+      if (oracle) oracle.publish(f, ++oracleSequence);
+    };
+    const oracleMetas = oracle ? oracle.metas : [];
     await initializeLpTransferHook(f, f.srlpMint);
     // With hLP capital in the pool, every swap carries the hLP accounts.
-    if (withHlp) await openBaseHedge(f, 10 * baseUnit);
-    const swapAccounts = withHlp ? hlpSwapAccounts(f) : [];
+    if (withHlp) await openBaseHedge(f, 10 * baseUnit, undefined, oracleMetas);
+    const hlpAccounts = withHlp ? hlpSwapAccounts(f) : [];
+    // A swap takes the hLP accounts first and finds the oracle accounts by key.
+    const swapAccounts = [...hlpAccounts, ...oracleMetas];
     const order = PublicKey.findProgramAddressSync([Buffer.from("fee_order"), f.market.toBuffer(), payer.publicKey.toBuffer()],
       LEVERAGE_DELEGATE_PROGRAM_ID)[0];
     const classicAta = async (mint: PublicKey, owner: PublicKey) => {
@@ -15186,12 +15198,17 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         keys: shared.map(pubkey => ({ pubkey, isWritable: false, isSigner: false })) }) });
     await connection.sendTransaction(new Transaction().add(plan.createInstruction), [payer]);
     for (const ix of plan.extendInstructions) await connection.sendTransaction(new Transaction().add(ix), [payer]);
-    svm.warpToSlot(svm.getClock().slot + 1n);
+    advance(1n);
     const lookup = new AddressLookupTableAccount({ key: plan.address,
       state: AddressLookupTableAccount.deserialize(svm.getAccount(plan.address)!.data) });
-    const execute = async () => {
+    // An order runs only before the curve changes in its slot: each execution
+    // starts a new one unless the test means to share the slot.
+    const execute = async (sameSlot = false) => {
+      if (!sameSlot) advance(1n);
       svm.expireBlockhash();
-      const tx = await leverageDelegateProgram.methods.executeFeeOrder({ swapAccountCount: swapAccounts.length }).accounts({
+      const tx = await leverageDelegateProgram.methods.executeFeeOrder({
+        swapAccountCount: hlpAccounts.length, oracleAccountCount: oracleMetas.length,
+      }).accounts({
         order, market: f.market, futarchyAuthority, baseMint: f.baseMint, quoteMint: f.quoteMint, srlpMint: f.srlpMint,
         baseReserveVault: f.baseReserveVault, quoteReserveVault: f.quoteReserveVault, owner: payer.publicKey,
         ownerBaseAccount: f.ownerBaseAccount, ownerQuoteAccount: f.ownerQuoteAccount, ownerSrlpAccount: f.ownerSrlpAccount,
@@ -15228,7 +15245,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     await swapQuoteForBase(f, swapAccounts, quoteUnit, 1);
     const srlpBefore = await balance(f.ownerSrlpAccount, TOKEN_2022_PROGRAM_ID);
     const reinvested = await execute();
-    console.log(`    fee order reinvest${withHlp ? " (hLP)" : ""}: ${reinvested.computeUnits.toLocaleString()} CU, ${transactionBytes} bytes`);
+    console.log(`    fee order reinvest${label}: ${reinvested.computeUnits.toLocaleString()} CU, ${transactionBytes} bytes`);
     expect(await balance(f.ownerSrlpAccount, TOKEN_2022_PROGRAM_ID) > srlpBefore).to.equal(true);
     await agentEmpty();
     for (const account of [ownerYield.base, ownerYield.quote]) expect(decodeYield(account).accrued_swap_fee_amount.toString()).to.equal("0");
@@ -15239,17 +15256,22 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     await rejectsWith(() => execute(), "FeeOrderNotDue");
 
     // Converted to quote: the owner receives quote and keeps no base fee.
-    svm.warpToSlot(svm.getClock().slot + 101n);
+    advance(101n);
     await update({ action: 3 });
     const [baseBefore, quoteBefore] = [await balance(f.ownerBaseAccount), await balance(f.ownerQuoteAccount)];
     const converted = await execute();
-    console.log(`    fee order convert${withHlp ? " (hLP)" : ""}: ${converted.computeUnits.toLocaleString()} CU`);
+    console.log(`    fee order convert${label}: ${converted.computeUnits.toLocaleString()} CU`);
     expect(await balance(f.ownerQuoteAccount) > quoteBefore).to.equal(true);
     expect(await balance(f.ownerBaseAccount)).to.equal(baseBefore);
     await agentEmpty();
+    // A trade earlier in the same slot holds the order back, so a push towards
+    // a lagging EMA cannot be followed by a fill at its stale price.
+    advance(101n);
+    await swapBaseForQuote(f, swapAccounts, baseUnit, 1);
+    await rejectsWith(() => execute(true), "FeeOrderCurveMovedThisSlot");
 
     // Outside the owner's price band, or below their minimum, nothing runs.
-    svm.warpToSlot(svm.getClock().slot + 101n);
+    advance(101n);
     await swapQuoteForBase(f, swapAccounts, quoteUnit, 1);
     await update({ action: 3, maxPriceE18: new BN(1) });
     await rejectsWith(() => execute(), "FeeOrderPriceOutOfBand");
@@ -15280,7 +15302,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     }
 
     // The owner stops the order from Dusk alone: it then claims nothing.
-    svm.warpToSlot(svm.getClock().slot + 101n);
+    advance(101n);
     await setRecipient(payer.publicKey);
     await rejectsWith(() => execute(), "FeeOrderNotRecipient");
 

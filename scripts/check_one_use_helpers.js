@@ -640,7 +640,7 @@ acceptedOneUseHelpers.set("programs/leverage_delegate/src/instructions/protectio
 // without accounts.
 acceptedOneUseHelpers.set("programs/leverage_delegate/src/instructions/fee/execute.rs", new Set(["validate", "price_in_band", "reinvest", "sweep"]));
 acceptedOneUseHelpers.set("programs/leverage_delegate/src/instructions/fee/math.rs", new Set(["base_value", "rebalancing_swap", "proportional_srlp"]));
-acceptedOneUseHelpers.set("programs/leverage_delegate/src/instructions/fee/mod.rs", new Set(["owed_to_holder"]));
+acceptedOneUseHelpers.set("programs/leverage_delegate/src/instructions/fee/mod.rs", new Set(["payable_to_holder"]));
 // Alternate flash settlement has its own CPI frame; merging it into the
 // external settle handler would overlap two large SBF settlement frames.
 // The paired-AMM preview and settle paths live together so they share the same

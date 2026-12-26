@@ -42,4 +42,6 @@ pub enum LeverageDelegateError {
     FeeOrderTransferFeeMint,
     #[msg("The fee order is not its owner's yield recipient")]
     FeeOrderNotRecipient,
+    #[msg("The pool's curve already changed in this slot")]
+    FeeOrderCurveMovedThisSlot,
 }
