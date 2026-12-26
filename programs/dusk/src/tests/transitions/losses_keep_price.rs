@@ -993,3 +993,7 @@ mod depth_refill {
 mod amm_depth_per_share {
     include!("amm_depth_per_share.rs");
 }
+
+mod price_integrity {
+    include!("price_integrity.rs");
+}

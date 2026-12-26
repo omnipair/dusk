@@ -129,3 +129,7 @@ On 2026-12-22 the layout-25 Market fixtures and the SDK batch fixture gained
 each side's `parked_payout_liability` (8 bytes each, zero), the reserve-vault
 atoms owed to leverage positions from closes the outflow breaker parked.
 Every other value is copied unchanged.
+
+## Price-integrity hLP exit snapshot
+
+`price-integrity-hlp-exit.bin` is a synthetic Market (Borsh, no account discriminator, no keys) that `price_integrity.rs`'s random interleavings reached with `PI_SEED=1 PI_CASES=120` (case 12: 8/6 decimals, a 50x curve, a quote hLP vault, unpriced remainders on both axes after earlier write-offs). `an_hlp_exit_after_interleaved_losses_keeps_the_price` replays the quote vault exit of 250,000,000 receipts at slot 151082 from it. It is a regression input, not market data.
