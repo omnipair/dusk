@@ -247,3 +247,29 @@ fn square_roots_match_the_newton_path() {
         assert_eq!(interval.sqrt(), reference_sqrt(interval), "{interval:?}");
     }
 }
+
+#[test]
+fn ratio_of_products_is_the_exact_quotient_within_a_unit() {
+    use num_bigint::BigUint;
+    let mut bits = Bits(0x9e37_79b9_7f4a_7c15);
+    for i in 0..200_000 {
+        let n1 = bits.up_to(128);
+        let n2 = if i % 2 == 0 { crate::constants::PRICE_SCALE } else { bits.up_to(64) };
+        let (d1, d2) = (bits.up_to(128), bits.up_to(128));
+        let result = Interval::ratio_of_products(n1, n2, d1, d2);
+        if d1 == 0 || d2 == 0 {
+            assert!(result.is_err());
+            continue;
+        }
+        let numerator = (BigUint::from(n1) * BigUint::from(n2)) << 56;
+        let denominator = BigUint::from(d1) * BigUint::from(d2);
+        let quotient = &numerator / &denominator;
+        let exact = (&quotient * &denominator) == numerator;
+        match u128::try_from(&quotient) {
+            Ok(q) if q < 1 << 126 => {
+                assert_eq!(result.unwrap(), Interval { lo: q as i128, hi: (q + u128::from(!exact)) as i128 });
+            }
+            _ => assert!(result.is_err(), "n1={n1} n2={n2} d1={d1} d2={d2}"),
+        }
+    }
+}

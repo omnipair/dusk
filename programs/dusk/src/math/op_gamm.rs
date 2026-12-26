@@ -357,7 +357,13 @@ impl BoundedOracleCurve {
             point.base_reserve > 0 && point.quote_reserve > 0,
             ErrorCode::InsufficientLiquidity
         );
-        let r = I::ratio(point.quote_reserve, point.base_reserve)?.mul(I::ratio(PRICE_SCALE, self.center)?)?;
+        let mut r = I::ratio(point.quote_reserve, point.base_reserve)?.mul(I::ratio(PRICE_SCALE, self.center)?)?;
+        if r.lo == 0 {
+            // At an extreme price or center one factor rounds to a few units
+            // and the product reaches bands far from the point. The single
+            // quotient keeps the ratio within a unit.
+            r = I::ratio_of_products(point.quote_reserve, PRICE_SCALE, point.base_reserve, self.center)?;
+        }
         if self.layers.is_empty() {
             return r.ln()?.divide_integer(2);
         }
@@ -375,9 +381,9 @@ impl BoundedOracleCurve {
             } else {
                 root.sub(v)?.div(a.scale(2)?)?
             };
-            if u.lo <= 0 {
-                continue;
-            }
+            // A band the interval cannot enclose is refused, never dropped:
+            // the other bands' union need not hold the point.
+            require!(u.lo > 0, ErrorCode::MarketMathOverflow);
             let t = u.ln()?;
             if t.hi >= band.left.lo && t.lo <= band.right.hi {
                 low = low.min(t.lo.max(band.left.lo));

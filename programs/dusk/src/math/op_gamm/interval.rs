@@ -126,6 +126,26 @@ impl Interval {
             hi: narrow(hi, false)?,
         })
     }
+    /// `n1 * n2 / (d1 * d2)` as one quotient, within a unit. The product of
+    /// the two ratios can lose it: a ratio that rounds to a few units carries
+    /// its whole unit of error into the product.
+    #[inline(never)]
+    pub fn ratio_of_products(n1: u128, n2: u128, d1: u128, d2: u128) -> Result<Self> {
+        let numerator = U256::from(n1)
+            .checked_mul(U256::from(n2))
+            .and_then(|value| value.checked_mul(U256::from(ONE as u128)))
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        // Two u128 factors always fit 256 bits.
+        let denominator = U256::from(d1) * U256::from(d2);
+        require!(!denominator.is_zero(), ErrorCode::DenominatorOverflow);
+        let (quotient, remainder) = numerator.div_mod(denominator);
+        require!(quotient.bits() < 127, ErrorCode::MarketMathOverflow);
+        let quotient = quotient.low_u128();
+        Ok(Self {
+            lo: narrow(quotient, false)?,
+            hi: narrow(quotient + u128::from(!remainder.is_zero()), false)?,
+        })
+    }
     pub fn add(self, other: Self) -> Result<Self> {
         Ok(Self {
             lo: self.lo.checked_add(other.lo).ok_or(ErrorCode::MarketMathOverflow)?,
