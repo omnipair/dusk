@@ -1230,3 +1230,76 @@ fn repeated_hlp_entries_never_earn_the_settlement_rounding() {
         }
     }
 }
+
+/// An exit sells the borrowed surplus left after its share of the debt is
+/// repaid, often a single atom. Where one atom of the borrowed token is worth
+/// less than a curve unit of the vault's token, that sale pays nothing: the
+/// pool keeps the atom, as it keeps every quote's floor, and the exit pays
+/// what it redeemed. Partial exits in a row, with no swap between them, all
+/// go through and pay their quote.
+#[test]
+fn an_hlp_exit_whose_borrowed_surplus_sells_for_nothing_goes_through() {
+    use crate::state::{AmmConfig, AmmState};
+    let mut rng = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = |bound: u64| {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng % bound
+    };
+    // A 6-decimal token at 5e-8 of a 9-decimal one: an atom of the cheap
+    // token is worth a twentieth of a curve unit of the other.
+    let (base_atoms, quote_atoms) = (2_000_000_000_000_000_u64, 100_000_000_000_u64);
+    let pool_of = |decimals: (u8, u8), base_atoms: u64, quote_atoms: u64| {
+        let mut market = Market::current_layout();
+        market.base_side.asset_decimals = decimals.0;
+        market.quote_side.asset_decimals = decimals.1;
+        market.debt.base_borrow_index_nad = NAD as u128;
+        market.debt.quote_borrow_index_nad = NAD as u128;
+        market.config.swap_fee_bps = 30;
+        market.config.settlement_divergence_bps = 10_000;
+        market.add_liquidity(base_atoms, quote_atoms).unwrap();
+        market.config.amm = AmmConfig {
+            peak_amplification_nad: 4 * NAD,
+            core_half_width_bps: 100,
+            fade_width_bps: 400,
+            center_ema_half_life_ms: crate::constants::MIN_HALF_LIFE_MS,
+            ..AmmConfig::default()
+        };
+        *market.amm = AmmState::default();
+        market.prepare_amm_for_swap(1).unwrap();
+        market.finalize_amm_transition_and_observe_risk(1).unwrap();
+        market
+    };
+    let pool = || pool_of((6, 9), base_atoms, quote_atoms);
+    // The quote vault sells cheap base; mirrored, the base vault sells cheap quote.
+    let market = pool();
+    assert_eq!(settled_close_target_amount(&market, MarketAsset::Quote, 1_000, 1, 0).unwrap(), 1_000);
+    assert_eq!(settled_close_target_amount(&market, MarketAsset::Quote, 1_000, 3, 2).unwrap(), 1_000);
+    let mirrored = pool_of((9, 6), quote_atoms, base_atoms);
+    assert_eq!(settled_close_target_amount(&mirrored, MarketAsset::Base, 1_000, 1, 0).unwrap(), 1_000);
+
+    let mut exits = 0;
+    for _ in 0..4 {
+        let mut market = pool();
+        market
+            .deposit_single_sided(MarketAsset::Quote, quote_atoms / 20 + next(quote_atoms / 10), 1)
+            .unwrap();
+        market.finalize_amm_transition_and_observe_risk(1).unwrap();
+        for _ in 0..20 {
+            let (asset_in, atoms) =
+                [(MarketAsset::Base, base_atoms), (MarketAsset::Quote, quote_atoms)][next(2) as usize];
+            swap_exact_in(&mut market, asset_in, 1 + next(atoms / 50), 1);
+            let mut exiting = market.clone();
+            for _ in 0..5 {
+                let amount = next(exiting.quote_hlp_vault.hlp_supply / 2).max(1);
+                let quoted = exiting.quote_hlp_withdrawal(MarketAsset::Quote, amount).unwrap();
+                let receipt = exiting.withdraw_single_sided(MarketAsset::Quote, amount).unwrap();
+                assert_eq!(receipt.target_amount_out, quoted);
+                exiting.assert_market_invariants().unwrap();
+                exits += 1;
+            }
+        }
+    }
+    assert_eq!(exits, 400);
+}

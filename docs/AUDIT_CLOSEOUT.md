@@ -921,6 +921,15 @@ Two defects were found and fixed while the feature was built, before any review:
 | FO-01 | Low | A swap leg of a few atoms could never meet its minimum: the owner's slippage rounded to nothing on it, while Dusk rounds its fee up and its output down. Execution then reverted until the leg grew, and anyone could hold an order there by sending dust to its token account. | Fixed: the minimum also allows eight atoms of the coarser token for Dusk's rounding, and a leg that cannot cover that goes to the owner unswapped. A test sends 1 to 610 atoms (scaled by decimals) before each execution of every action, on plain and hLP markets at 6/6 and 9/6 decimals, and fails with the allowance removed. |
 | FO-02 | Low | Base valued at a price rounded twice: quote atoms were divided by the price before the decimal scale, so with a 9-decimal base and a 6-decimal quote one quote atom bought zero base atoms instead of 344. Convert-to-base minimums were up to one quote atom loose, and the rounding allowance of FO-01 collapsed. | Fixed: one floor over the exact quotient. A unit test compares the value with one exact division over 100,000 random amounts, prices and decimals. |
 
+### Formal verification findings (2026-12-27)
+
+Findings of the formal verification package (checked against `6cca9378`),
+fixed on the upgrade branch.
+
+| ID | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| F8 | Low | An hLP exit sells the borrowed atoms left after it repays its share of the debt, often one. Where one such atom is worth less than a curve unit of the vault's token, the curve quote pays nothing and refuses, so the exit and its preview reverted: 536 of 6,000 partial exits in a row (8.9%) with a 6-decimal token at 5e-8 SOL, 47 at 1e-6 SOL, 55 with a 9-decimal token at 1e-5 USDC; none in a META/USDC-like pool. One receipt fewer usually worked. | Fixed: a surplus sale that pays nothing counts as zero, so the pool keeps the atom, as it keeps every quote's floor, and the exit pays what it redeemed. The exiter gives up less than one curve unit of its token, which the payout's rounding to whole atoms already drops. A test sells one cheap atom in both directions and runs 400 partial exits in a row in the 5e-8 pool, each paying its preview; it fails on the earlier code. |
+
 ## Validation
 
 The 2026-10-16 closeout passed the complete mandatory local CI sequence:

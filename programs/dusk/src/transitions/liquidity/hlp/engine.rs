@@ -2527,8 +2527,14 @@ fn settled_close_target_amount(
             MarketAsset::Base => ConcentratedCurveDirection::BaseToQuote,
             MarketAsset::Quote => ConcentratedCurveDirection::QuoteToBase,
         };
-        let quote = geometry.quote_exact_in(start, surplus_nad, direction)?;
-        let mut target_nad = quote.amount_out;
+        // A surplus worth less than one curve unit of the target sells for
+        // nothing: the pool keeps it, as it keeps the floor of every quote,
+        // and the exit goes through. Only a trade that pays nothing is refused.
+        let mut target_nad = match geometry.quote_exact_in(start, surplus_nad, direction) {
+            Ok(quote) => quote.amount_out,
+            Err(error) if error == anchor_lang::error::Error::from(ErrorCode::InsufficientOutputAmount) => 0,
+            Err(error) => return Err(error),
+        };
         if let Some((low, high)) = bounds {
             // Selling the surplus: the bound that yields less target.
             let bounded = match borrowed_asset {
