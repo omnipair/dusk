@@ -85,8 +85,11 @@ pub const LTV_BUFFER_BPS: u16 = 500;
 /// Their configured component caps must also sum to no more than this value.
 #[constant]
 pub const MAX_PARAMETER_FEE_BPS: u16 = 5_000;
-/// Minimum base swap fee of a concentrated curve. It exceeds the round-trip
-/// excess that curve reconstruction can leave at the minimum tail share.
+/// Minimum base swap fee of a concentrated curve. On bands up to a 5,000 bps
+/// core and a 10,000 bps fade it exceeds the round-trip excess that curve
+/// reconstruction leaves at the minimum tail share once the smaller side holds
+/// 10^8 atoms. Wider bands can return a few atoms past it: 11 on a trade of
+/// 1,178,105 (0.09 bps) at a 47,662 bps core, with the fee on both legs.
 #[constant]
 pub const MIN_CONCENTRATED_SWAP_FEE_BPS: u16 = 1;
 #[constant]

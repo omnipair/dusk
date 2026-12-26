@@ -1177,11 +1177,13 @@ proptest! {
     // Every transition rebuilds the curve at its endpoint, so a live round
     // trip prices its way back on a rebuilt curve. Integer reserves sit a few
     // atoms off any curve, and the rebuild can then return slightly more than
-    // the input. The excess grows as the tails thin. The minimum fee must cover
-    // it on every admitted curve once the smaller side holds 10^8 atoms (0.1
-    // token at nine decimals). Below that, whole-atom rounding outweighs a fee
-    // that itself floors to zero on small trades: such dust pools can return
-    // up to a few thousand atoms per round trip.
+    // the input. The excess grows as the tails thin. On the bands sampled here
+    // (core up to 5,000 bps, fade up to 10,000 bps) the minimum fee covers it
+    // once the smaller side holds 10^8 atoms (0.1 token at nine decimals).
+    // Wider bands can return a few atoms past it (11 on a trade of 1,178,105 at
+    // a 47,662 bps core). Below 10^8, whole-atom rounding outweighs a fee that
+    // itself floors to zero on small trades, and dust pools can return far
+    // more than the fee.
     #[test]
     fn rebuilt_round_trips_never_gain_more_than_the_minimum_fee(
         (parameters, base, quote, center_price_e18) in curve_inputs(

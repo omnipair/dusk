@@ -415,7 +415,9 @@ impl MarketConfig {
             ErrorCode::InvalidMarketConfig
         );
         // A round trip across curve reconstruction can return slightly more
-        // than its input. The base fee must exceed that excess.
+        // than its input. The minimum base fee exceeds that excess on bands up
+        // to a 5,000 bps core and a 10,000 bps fade once the smaller side holds
+        // 10^8 atoms; wider bands can leave a few atoms past it.
         require!(
             curve.is_cpmm() || self.swap_fee_bps >= MIN_CONCENTRATED_SWAP_FEE_BPS,
             ErrorCode::ConcentratedSwapFeeBelowMinimum

@@ -10,9 +10,13 @@ pub const MAX_AMM_AMPLIFICATION_NAD: u64 = 2_000 * NAD;
 /// full-range tail, in NAD: 0.01%. Every transition rebuilds the curve from
 /// rounded reserves, and a round trip across that rebuild can return slightly
 /// more than its input. The excess grows as the tail thins and falls as the
-/// pool grows. At this floor the largest excess found is under 1 bps of the
-/// trade, on pools of 10^8 to 10^9 atoms a side, and never more than the fee
-/// at `MIN_CONCENTRATED_SWAP_FEE_BPS`; from 10^9 atoms it is under 0.03 bps.
+/// pool grows. At this floor, on bands up to a 5,000 bps core and a 10,000 bps
+/// fade, the largest excess found is 0.3 bps of the trade on pools of 10^8 to
+/// 10^9 atoms a side, never more than the fee at
+/// `MIN_CONCENTRATED_SWAP_FEE_BPS`, and under 0.02 bps from 10^9 atoms. Wider
+/// bands leave more: on a trade of 1,178,105 at a 47,662 bps core, 1.1 bps
+/// without a fee and 11 atoms past the fee on both legs; about 0.04 bps from
+/// 10^9 atoms.
 pub const MIN_AMM_TAIL_SHARE_NAD: u64 = NAD / 10_000;
 pub const MIN_AMM_ADJUSTMENT_NAD: u64 = NAD / 1_000_000;
 pub const MAX_AMM_ADJUSTMENT_NAD: u64 = NAD / 10;
