@@ -305,7 +305,7 @@ movers with their own rows (M-ramp, M-recenter); they decide once per slot.
 | 54 | repay | BIND-R, AMI, UPD-DR, `repay_with_finalization_and_fee` → `finalize_debt_repayment` | A | kept exactly | cash in, debt out | risk reused or refreshed | — | tested exact |
 | 55 | donate_collateral | as 51 | A | kept | collateral | — | the position | code reading (same kernel as 51) |
 | 56 | withdraw_all_collateral | `Market::withdraw_collateral` | A | kept | collateral | — | — | code reading |
-| 57 | withdraw_repaid_leverage | `debit_collateral` | N/A | kept | leverage collateral vault | — | — | code reading |
+| 57 | withdraw_repaid_leverage | `debit_collateral` | N | — | leverage collateral vault | — | — | code reading |
 | 58 | withdraw_parked_payout | `release_parked_payout` | A | kept | parked liability | — | — | code reading |
 | 59 | open_leverage | BIND, AMI, PREP, `Market::open_leverage` (APPLY Borrow), `refill_depth_after_trade` | M (A borrow + sale) + refill | the plain sale's endpoint, then the funded step | debt in, collateral to the vault | trade recorded; the step recorded as a second same-slot trade | trader pays fees | sale-endpoint test |
 | 60–61 | close_leverage, delegated_close_leverage | BIND, AMI, ramp + controller, PREP, `close_leverage`/`partial_close_leverage`, refill | M (sale + A repay) + refill | the plain sale of the slice, then the step | repayment, payout parked | as 59 | trader | sale-endpoint test (partial and full) |
@@ -375,6 +375,10 @@ movers with their own rows (M-ramp, M-recenter); they decide once per slot.
 ## 7. Lean statement and evidence
 
 ### 7.1 The proof obligation
+
+A statement of the obligation in Lean syntax; it is not compiled, and
+`trace`, `curveTrade`, `stepToward`, `funded` and `scheduled` name the models
+it would need (most exist in `C:/fvl` under other names, section 7.2).
 
 ```lean
 /-- Executable curve state: priced point (nad), center, shape, guided report. -/
