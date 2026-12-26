@@ -217,8 +217,11 @@ so the same bound holds.
 
 A refit of the same point at another scale reads the spot through the
 solver's rounding: up to `1e-8` relative measured (8e-9 on a 4x curve,
-`losses_keep_price.rs`; at most 1.8e-9 across 2,880 swaps here). This bound
-(`REFIT_E18`) is measured, not derived.
+`losses_keep_price.rs`; at most 1.8e-9 across about 10,000 swaps and
+refits here). This bound (`REFIT_E18`) is measured, not derived. A swap
+that leaves an unpriced remainder adds one output atom over the output
+coordinate (the floored fraction stays unpriced), up to 1.0e-8 seen on
+small coordinates.
 
 **Quotes.** A trade's output moves by at most the output-axis error plus the
 input-axis error at the start price, plus one atom of the output floor. Two
