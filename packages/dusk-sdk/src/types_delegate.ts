@@ -313,6 +313,185 @@ export type LeverageDelegate = {
       ]
     },
     {
+      "name": "cancelFeeOrder",
+      "discriminator": [
+        229,
+        70,
+        34,
+        140,
+        64,
+        127,
+        187,
+        236
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "order"
+          ]
+        },
+        {
+          "name": "order",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  101,
+                  101,
+                  95,
+                  111,
+                  114,
+                  100,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "relations": [
+            "order"
+          ]
+        },
+        {
+          "name": "baseMint"
+        },
+        {
+          "name": "quoteMint"
+        },
+        {
+          "name": "srlpMint"
+        },
+        {
+          "name": "agentBaseAccount",
+          "writable": true
+        },
+        {
+          "name": "agentQuoteAccount",
+          "writable": true
+        },
+        {
+          "name": "agentSrlpAccount",
+          "writable": true
+        },
+        {
+          "name": "ownerBaseAccount",
+          "writable": true
+        },
+        {
+          "name": "ownerQuoteAccount",
+          "writable": true
+        },
+        {
+          "name": "ownerSrlpAccount",
+          "writable": true
+        },
+        {
+          "name": "ownerBaseYieldAccount",
+          "writable": true
+        },
+        {
+          "name": "ownerQuoteYieldAccount",
+          "writable": true
+        },
+        {
+          "name": "duskEventAuthority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  95,
+                  95,
+                  101,
+                  118,
+                  101,
+                  110,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                191,
+                215,
+                212,
+                251,
+                99,
+                56,
+                173,
+                153,
+                111,
+                148,
+                21,
+                75,
+                3,
+                218,
+                23,
+                103,
+                79,
+                180,
+                128,
+                81,
+                2,
+                39,
+                161,
+                28,
+                97,
+                171,
+                128,
+                186,
+                27,
+                5,
+                63,
+                183
+              ]
+            }
+          }
+        },
+        {
+          "name": "duskProgram",
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
+        },
+        {
+          "name": "tokenProgram",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "token2022Program",
+          "address": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "cancelHlpOrder",
       "discriminator": [
         129,
@@ -791,6 +970,107 @@ export type LeverageDelegate = {
         }
       ],
       "args": []
+    },
+    {
+      "name": "createFeeOrder",
+      "docs": [
+        "Current liquidation-relative health for an order's target, after interest accrual.",
+        "This preview does not mutate market or position state."
+      ],
+      "discriminator": [
+        195,
+        32,
+        118,
+        61,
+        145,
+        244,
+        9,
+        221
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "market"
+        },
+        {
+          "name": "baseMint"
+        },
+        {
+          "name": "quoteMint"
+        },
+        {
+          "name": "srlpMint"
+        },
+        {
+          "name": "order",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  101,
+                  101,
+                  95,
+                  111,
+                  114,
+                  100,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              }
+            ]
+          }
+        },
+        {
+          "name": "agentBaseAccount"
+        },
+        {
+          "name": "agentQuoteAccount"
+        },
+        {
+          "name": "agentSrlpAccount"
+        },
+        {
+          "name": "ownerBaseYieldAccount"
+        },
+        {
+          "name": "ownerQuoteYieldAccount"
+        },
+        {
+          "name": "agentBaseYieldAccount"
+        },
+        {
+          "name": "agentQuoteYieldAccount"
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "rule",
+          "type": {
+            "defined": {
+              "name": "feeOrderRule"
+            }
+          }
+        }
+      ]
     },
     {
       "name": "createHlpOrder",
@@ -1325,6 +1605,303 @@ export type LeverageDelegate = {
           "type": {
             "defined": {
               "name": "createProtectionOrderArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "executeFeeOrder",
+      "discriminator": [
+        158,
+        33,
+        72,
+        141,
+        95,
+        179,
+        144,
+        248
+      ],
+      "accounts": [
+        {
+          "name": "order",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  101,
+                  101,
+                  95,
+                  111,
+                  114,
+                  100,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              },
+              {
+                "kind": "account",
+                "path": "order.owner",
+                "account": "feeOrder"
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "relations": [
+            "order"
+          ]
+        },
+        {
+          "name": "futarchyAuthority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  117,
+                  116,
+                  97,
+                  114,
+                  99,
+                  104,
+                  121,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                191,
+                215,
+                212,
+                251,
+                99,
+                56,
+                173,
+                153,
+                111,
+                148,
+                21,
+                75,
+                3,
+                218,
+                23,
+                103,
+                79,
+                180,
+                128,
+                81,
+                2,
+                39,
+                161,
+                28,
+                97,
+                171,
+                128,
+                186,
+                27,
+                5,
+                63,
+                183
+              ]
+            }
+          }
+        },
+        {
+          "name": "baseMint"
+        },
+        {
+          "name": "quoteMint"
+        },
+        {
+          "name": "srlpMint",
+          "writable": true
+        },
+        {
+          "name": "baseReserveVault",
+          "writable": true
+        },
+        {
+          "name": "quoteReserveVault",
+          "writable": true
+        },
+        {
+          "name": "owner"
+        },
+        {
+          "name": "ownerBaseAccount",
+          "writable": true
+        },
+        {
+          "name": "ownerQuoteAccount",
+          "writable": true
+        },
+        {
+          "name": "ownerSrlpAccount",
+          "writable": true
+        },
+        {
+          "name": "ownerBaseYieldAccount",
+          "writable": true
+        },
+        {
+          "name": "ownerQuoteYieldAccount",
+          "writable": true
+        },
+        {
+          "name": "agentBaseAccount",
+          "writable": true
+        },
+        {
+          "name": "agentQuoteAccount",
+          "writable": true
+        },
+        {
+          "name": "agentSrlpAccount",
+          "writable": true
+        },
+        {
+          "name": "agentBaseYieldAccount",
+          "writable": true
+        },
+        {
+          "name": "agentQuoteYieldAccount",
+          "writable": true
+        },
+        {
+          "name": "executor",
+          "signer": true
+        },
+        {
+          "name": "executorBaseAccount",
+          "writable": true
+        },
+        {
+          "name": "executorQuoteAccount",
+          "writable": true
+        },
+        {
+          "name": "treasuryBaseAccount",
+          "writable": true
+        },
+        {
+          "name": "treasuryQuoteAccount",
+          "writable": true
+        },
+        {
+          "name": "duskEventAuthority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  95,
+                  95,
+                  101,
+                  118,
+                  101,
+                  110,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                191,
+                215,
+                212,
+                251,
+                99,
+                56,
+                173,
+                153,
+                111,
+                148,
+                21,
+                75,
+                3,
+                218,
+                23,
+                103,
+                79,
+                180,
+                128,
+                81,
+                2,
+                39,
+                161,
+                28,
+                97,
+                171,
+                128,
+                186,
+                27,
+                5,
+                63,
+                183
+              ]
+            }
+          }
+        },
+        {
+          "name": "instructionsSysvar",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "duskProgram",
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
+        },
+        {
+          "name": "tokenProgram",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "token2022Program",
+          "address": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "executeFeeOrderArgs"
             }
           }
         }
@@ -2109,10 +2686,6 @@ export type LeverageDelegate = {
     },
     {
       "name": "previewProtectionOrder",
-      "docs": [
-        "Current liquidation-relative health for an order's target, after interest accrual.",
-        "This preview does not mutate market or position state."
-      ],
       "discriminator": [
         144,
         211,
@@ -2405,6 +2978,42 @@ export type LeverageDelegate = {
       ]
     },
     {
+      "name": "updateFeeOrder",
+      "discriminator": [
+        13,
+        133,
+        111,
+        170,
+        8,
+        177,
+        198,
+        137
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "signer": true,
+          "relations": [
+            "order"
+          ]
+        },
+        {
+          "name": "order",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "rule",
+          "type": {
+            "defined": {
+              "name": "feeOrderRule"
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "updateLeverageOrder",
       "discriminator": [
         25,
@@ -2492,6 +3101,19 @@ export type LeverageDelegate = {
         243,
         114,
         55
+      ]
+    },
+    {
+      "name": "feeOrder",
+      "discriminator": [
+        15,
+        155,
+        235,
+        217,
+        137,
+        78,
+        54,
+        194
       ]
     },
     {
@@ -2736,6 +3358,36 @@ export type LeverageDelegate = {
       "code": 6013,
       "name": "hlpSettlementAccountsRequired",
       "msg": "An hLP order or hLP protection exit executes with both vaults' srLP accounts first"
+    },
+    {
+      "code": 6014,
+      "name": "invalidFeeOrder",
+      "msg": "Invalid fee order settings"
+    },
+    {
+      "code": 6015,
+      "name": "feeOrderNotDue",
+      "msg": "The fee order's rule does not hold now"
+    },
+    {
+      "code": 6016,
+      "name": "feeOrderPriceOutOfBand",
+      "msg": "The pool price is outside the fee order's band"
+    },
+    {
+      "code": 6017,
+      "name": "feeOrderBelowMinimum",
+      "msg": "The claimed fees are below the fee order's minimum"
+    },
+    {
+      "code": 6018,
+      "name": "feeOrderTransferFeeMint",
+      "msg": "Fee orders do not run on transfer-fee tokens"
+    },
+    {
+      "code": 6019,
+      "name": "feeOrderNotRecipient",
+      "msg": "The fee order is not its owner's yield recipient"
     }
   ],
   "types": [
@@ -3855,6 +4507,23 @@ export type LeverageDelegate = {
       }
     },
     {
+      "name": "executeFeeOrderArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "swapAccountCount",
+            "docs": [
+              "How many leading remaining accounts belong to the Dusk swap (its hLP",
+              "prefix when the market has active vaults). The rest are the srLP",
+              "transfer hook's accounts."
+            ],
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
       "name": "executeOrderArgs",
       "type": {
         "kind": "struct",
@@ -3881,6 +4550,151 @@ export type LeverageDelegate = {
               "Maximum gross payment taken from the keeper's own token account."
             ],
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "feeOrder",
+      "docs": [
+        "An LP's standing rule for the swap fees their srLP earns. The order's own",
+        "address is the fee agent: the LP points both of their srLP yield accounts'",
+        "recipient at it. When the rule holds, a keeper has the agent claim the",
+        "fees and either add them back to the pool as srLP for the LP (reinvest) or",
+        "swap them into one of the market's tokens and send it to the LP (convert).",
+        "The LP's srLP never leaves their wallet. Pointing the recipient back at",
+        "themselves in Dusk stops the order without this program."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "action",
+            "docs": [
+              "`FEE_ORDER_ACTION_*`."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "minClaimQuote",
+            "docs": [
+              "Smallest claim worth executing, valued in quote atoms at the risk EMA",
+              "price."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "minIntervalSlots",
+            "docs": [
+              "Slots that must pass between two executions."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "lastExecutedSlot",
+            "type": "u64"
+          },
+          {
+            "name": "minPriceE18",
+            "docs": [
+              "Executions only while the risk EMA price (quote per base, 1e18 scale)",
+              "is inside this band; zero leaves a side open."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "maxPriceE18",
+            "type": "u128"
+          },
+          {
+            "name": "maxSpotEmaGapBps",
+            "docs": [
+              "The pool's latest marginal price may differ from the risk EMA price by",
+              "at most this share, so a pushed pool cannot fill the order."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "slippageBps",
+            "docs": [
+              "A swap must return at least its value at the risk EMA price less this",
+              "share; a deposit must mint at least its proportional srLP less it."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "keeperFeeBps",
+            "docs": [
+              "The executor's share of each claimed token, at most",
+              "`MAX_FEE_ORDER_KEEPER_BPS`."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "expiresAt",
+            "docs": [
+              "Unix time after which the order no longer executes; zero never expires."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "feeOrderRule",
+      "docs": [
+        "The owner's rule, as created or updated."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "action",
+            "type": "u8"
+          },
+          {
+            "name": "minClaimQuote",
+            "type": "u64"
+          },
+          {
+            "name": "minIntervalSlots",
+            "type": "u64"
+          },
+          {
+            "name": "minPriceE18",
+            "type": "u128"
+          },
+          {
+            "name": "maxPriceE18",
+            "type": "u128"
+          },
+          {
+            "name": "maxSpotEmaGapBps",
+            "type": "u16"
+          },
+          {
+            "name": "slippageBps",
+            "type": "u16"
+          },
+          {
+            "name": "keeperFeeBps",
+            "type": "u16"
+          },
+          {
+            "name": "expiresAt",
+            "type": "i64"
           }
         ]
       }

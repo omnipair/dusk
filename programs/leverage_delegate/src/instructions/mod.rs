@@ -14,3 +14,6 @@ pub use preview::*;
 
 pub mod fees;
 pub use fees::*;
+
+pub mod fee;
+pub use fee::*;

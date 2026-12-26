@@ -13,3 +13,19 @@ pub const ENTRY_ORDER_SEED_PREFIX: &[u8] = b"leverage_entry_order";
 pub const ORDER_PROTOCOL_FEE_BPS: u64 = 10;
 
 pub const PROTECTION_ORDER_SEED_PREFIX: &[u8] = b"protection_order";
+
+pub const FEE_ORDER_SEED_PREFIX: &[u8] = b"fee_order";
+/// Claim the fees and add them back to the pool as the owner's srLP.
+pub const FEE_ORDER_ACTION_REINVEST: u8 = 1;
+/// Claim the fees, swap them into the market's base token and send it to the owner.
+pub const FEE_ORDER_ACTION_CONVERT_TO_BASE: u8 = 2;
+/// Claim the fees, swap them into the market's quote token and send it to the owner.
+pub const FEE_ORDER_ACTION_CONVERT_TO_QUOTE: u8 = 3;
+/// Largest executor share of each claimed token: 1%.
+pub const MAX_FEE_ORDER_KEEPER_BPS: u16 = 100;
+/// Largest slippage or spot/EMA gap an owner may allow: 10%.
+pub const MAX_FEE_ORDER_TOLERANCE_BPS: u16 = 1_000;
+/// Atoms of the coarser token a fee order's swap allows for Dusk's rounding:
+/// one for the fee, two for each vault's settlement, one for the output, and
+/// two to spare.
+pub const SWAP_ROUNDING_UNITS: u128 = 8;

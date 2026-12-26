@@ -149,6 +149,33 @@ pub mod leverage_delegate {
     }
     /// Current liquidation-relative health for an order's target, after interest accrual.
     /// This preview does not mutate market or position state.
+    pub fn create_fee_order<'info>(
+        ctx: Context<'_, '_, '_, 'info, CreateFeeOrder<'info>>,
+        rule: FeeOrderRule,
+    ) -> Result<()> {
+        CreateFeeOrder::handle(ctx, rule)
+    }
+
+    pub fn update_fee_order<'info>(
+        ctx: Context<'_, '_, '_, 'info, UpdateFeeOrder<'info>>,
+        rule: FeeOrderRule,
+    ) -> Result<()> {
+        UpdateFeeOrder::handle(ctx, rule)
+    }
+
+    pub fn cancel_fee_order<'info>(
+        ctx: Context<'_, '_, '_, 'info, CancelFeeOrder<'info>>,
+    ) -> Result<()> {
+        CancelFeeOrder::handle(ctx)
+    }
+
+    pub fn execute_fee_order<'info>(
+        ctx: Context<'_, '_, '_, 'info, ExecuteFeeOrder<'info>>,
+        args: ExecuteFeeOrderArgs,
+    ) -> Result<()> {
+        ExecuteFeeOrder::handle(ctx, args)
+    }
+
     pub fn preview_protection_order(ctx: Context<PreviewProtectionOrder>) -> Result<u64> {
         PreviewProtectionOrder::handle(ctx)
     }

@@ -8,3 +8,6 @@ pub use leverage_order::*;
 
 mod protection_order;
 pub use protection_order::*;
+
+mod fee_order;
+pub use fee_order::*;

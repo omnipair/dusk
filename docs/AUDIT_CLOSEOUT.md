@@ -905,6 +905,22 @@ already used.
 | --- | --- | --- | --- |
 | CF-01 | Low | A new leveraged position was admitted on its sale after the side's other collateral, priced as the sale of the whole side less the sale of the others, with the transfer fee taken from each pile. With a Token-2022 fee that has a maximum, both piles paid the same capped fee, so the new position paid none of its own, though emergency settlement sells each position alone and charges each its fee. In a test with a 90% fee capped at 10,000 atoms, a position was admitted with 99,829 of debt where its own fee allowed 97,015. The gap is at most one capped fee per position, and only on a market whose collateral has a capped transfer fee; neither live token has a transfer fee. | Fixed: the new position's credit, net of its own fee, is added to the others' credit, so each position pays its own fee. Unchanged for tokens without a transfer fee or with an uncapped one (within an atom of rounding). A test compares every case with the same market holding each position's collateral net of its own fee and no fee, and fails on the earlier code. |
 
+### Fee orders (2026-12-26)
+
+The swap-fee compounding and one-token fee settings removed above return as an
+opt-in keeper order in the leverage-delegate program
+([fee orders](fee-orders.md)): the owner points both srLP yield recipients at
+the order, and a keeper claims, takes its share and the 10 bps order fee, and
+reinvests the rest as srLP or converts it to one token, by the owner's rule.
+The owner's srLP never moves; Dusk is unchanged. Not yet audited.
+
+Two defects were found and fixed while the feature was built, before any review:
+
+| ID | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| FO-01 | Low | A swap leg of a few atoms could never meet its minimum: the owner's slippage rounded to nothing on it, while Dusk rounds its fee up and its output down. Execution then reverted until the leg grew, and anyone could hold an order there by sending dust to its token account. | Fixed: the minimum also allows eight atoms of the coarser token for Dusk's rounding, and a leg that cannot cover that goes to the owner unswapped. A test sends 1 to 610 atoms (scaled by decimals) before each execution of every action, on plain and hLP markets at 6/6 and 9/6 decimals, and fails with the allowance removed. |
+| FO-02 | Low | Base valued at a price rounded twice: quote atoms were divided by the price before the decimal scale, so with a 9-decimal base and a 6-decimal quote one quote atom bought zero base atoms instead of 344. Convert-to-base minimums were up to one quote atom loose, and the rounding allowance of FO-01 collapsed. | Fixed: one floor over the exact quotient. A unit test compares the value with one exact division over 100,000 random amounts, prices and decimals. |
+
 ## Validation
 
 The 2026-10-16 closeout passed the complete mandatory local CI sequence:

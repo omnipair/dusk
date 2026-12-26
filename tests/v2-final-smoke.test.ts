@@ -107,6 +107,7 @@ import { createDuskProgram } from "../packages/dusk-sdk/src/program.js";
 import { DuskHlpLiquidations } from "../packages/dusk-sdk/src/hlp-liquidation-client.js";
 import { createLeverageDelegateProgram } from "../packages/dusk-sdk/src/delegate.js";
 import { DuskProtectionOrders } from "../packages/dusk-sdk/src/protection.js";
+import { DuskFeeOrders, FEE_ORDER_ACTION, deriveFeeOrderAddress, feeOrderLookupTablePlan } from "../packages/dusk-sdk/src/fee-orders.js";
 import { DuskTranches } from "../packages/dusk-sdk/src/tranche-client.js";
 import { DuskYield } from "../packages/dusk-sdk/src/yield-client.js";
 import { DuskLiquidations } from "../packages/dusk-sdk/src/liquidation-client.js";
@@ -15095,6 +15096,253 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     // Dusk keeps the yield accounts; they still name the sponsor as recipient.
     expect(decodeYield(yieldAccounts.baseYieldAccount).recipient.equals(payer.publicKey)).to.equal(true);
     expect(svm.getAccount(yieldAccounts.quoteYieldAccount)).to.not.equal(null);
+  });
+
+  // The last market has META/USDC's decimals and a price near its own.
+  for (const { label, seed, withHlp, decimals: mintDecimals, baseUnit, quoteUnit } of [
+    { label: "", seed: 223, withHlp: false, decimals: { base: 6, quote: 6 }, baseUnit: 1_000_000, quoteUnit: 2_000_000 },
+    { label: " (hLP market)", seed: 224, withHlp: true, decimals: { base: 6, quote: 6 }, baseUnit: 1_000_000, quoteUnit: 2_000_000 },
+    { label: " (hLP market, 9 and 6 decimals)", seed: 226, withHlp: true, decimals: { base: 9, quote: 6 }, baseUnit: 1_000_000_000, quoteUnit: 2_900_000 },
+  ]) it(`runs a fee order: reinvests, then converts the owner's swap fees by their rule, and cancels${label}`, async function () {
+    const f = await addBalancedLiquidity(seed, marketConfig(), {
+      baseDeposit: 100 * baseUnit, quoteDeposit: 100 * quoteUnit, minSrlp: 1, baseMint: 500 * baseUnit, quoteMint: 500 * quoteUnit,
+    }, mintDecimals);
+    await initializeLpTransferHook(f, f.srlpMint);
+    // With hLP capital in the pool, every swap carries the hLP accounts.
+    if (withHlp) await openBaseHedge(f, 10 * baseUnit);
+    const swapAccounts = withHlp ? hlpSwapAccounts(f) : [];
+    const order = PublicKey.findProgramAddressSync([Buffer.from("fee_order"), f.market.toBuffer(), payer.publicKey.toBuffer()],
+      LEVERAGE_DELEGATE_PROGRAM_ID)[0];
+    const classicAta = async (mint: PublicKey, owner: PublicKey) => {
+      const ata = getAssociatedTokenAddressSync(mint, owner, true, TOKEN_PROGRAM_ID);
+      svm.expireBlockhash();
+      await connection.sendTransaction(new Transaction().add(createAssociatedTokenAccountIdempotentInstruction(
+        payer.publicKey, ata, owner, mint, TOKEN_PROGRAM_ID)), [payer]);
+      return ata;
+    };
+    const balance = async (account: PublicKey, program = TOKEN_PROGRAM_ID) =>
+      (await getAccount(connection as any, account, undefined, program)).amount;
+    const decodeYield = (address: PublicKey) => accountCoder.decode("YieldAccount", Buffer.from(svm.getAccount(address)!.data)) as any;
+    // The owner's client sets the order up: its token and yield accounts,
+    // then the owner's fee recipient pointed at it.
+    const agentBase = await classicAta(f.baseMint, order);
+    const agentQuote = await classicAta(f.quoteMint, order);
+    const agentSrlp = await createToken2022Ata(f.srlpMint, order);
+    const agentYield = await initializeYieldAccounts(f, order, f.srlpMint, "srlp");
+    const ownerYield = {
+      base: deriveYieldAccountAddress(f.market, payer.publicKey, f.srlpMint, f.baseMint, "srlp")[0],
+      quote: deriveYieldAccountAddress(f.market, payer.publicKey, f.srlpMint, f.quoteMint, "srlp")[0],
+    };
+    const setRecipient = async (recipient: PublicKey) => {
+      for (const [assetMint, yieldAccount] of [[f.baseMint, ownerYield.base], [f.quoteMint, ownerYield.quote]]) {
+        svm.expireBlockhash();
+        await connection.sendTransaction(await program.methods.setYieldRecipient({ tokenKind: { srlp: {} }, recipient }).accounts({
+          market: f.market, owner: payer.publicKey, assetMint, lpMint: f.srlpMint, yieldAccount,
+          eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+        }).transaction(), [payer]);
+      }
+    };
+    const rule = (overrides: Record<string, unknown> = {}) => ({
+      action: 1, minClaimQuote: new BN(1), minIntervalSlots: new BN(100), minPriceE18: new BN(0), maxPriceE18: new BN(0),
+      maxSpotEmaGapBps: 1_000, slippageBps: 500, keeperFeeBps: 50, expiresAt: new BN(0), ...overrides,
+    });
+    const createAccounts = {
+      owner: payer.publicKey, market: f.market, baseMint: f.baseMint, quoteMint: f.quoteMint, srlpMint: f.srlpMint, order,
+      agentBaseAccount: agentBase, agentQuoteAccount: agentQuote, agentSrlpAccount: agentSrlp,
+      ownerBaseYieldAccount: ownerYield.base, ownerQuoteYieldAccount: ownerYield.quote,
+      agentBaseYieldAccount: agentYield.baseYieldAccount, agentQuoteYieldAccount: agentYield.quoteYieldAccount,
+      systemProgram: SystemProgram.programId,
+    };
+    // Creating the order needs the recipient already pointed at it.
+    await rejectsWith(async () => connection.sendTransaction(await leverageDelegateProgram.methods.createFeeOrder(rule())
+      .accounts(createAccounts).transaction(), [payer]), "FeeOrderNotRecipient");
+    await setRecipient(order);
+    svm.expireBlockhash();
+    await connection.sendTransaction(await leverageDelegateProgram.methods.createFeeOrder(rule()).accounts(createAccounts).transaction(), [payer]);
+
+    const executor = Keypair.generate();
+    await connection.requestAirdrop(executor.publicKey, LAMPORTS_PER_SOL);
+    const executorBase = await classicAta(f.baseMint, executor.publicKey);
+    const executorQuote = await classicAta(f.quoteMint, executor.publicKey);
+    const treasuryBase = await orderFeeRecipient(f.baseMint);
+    const treasuryQuote = await orderFeeRecipient(f.quoteMint);
+    const hook = buildLpTransferHookAccountMetas({ lpMint: f.srlpMint, market: f.market, sourceOwner: order,
+      destinationOwner: payer.publicKey, baseMint: f.baseMint, quoteMint: f.quoteMint, tokenKind: "srlp" });
+    let transactionBytes = 0;
+    // A keeper keeps one lookup table for each market's shared accounts; an
+    // order's own accounts stay in the transaction.
+    const ownAccounts = new Set([order, agentBase, agentQuote, agentSrlp, agentYield.baseYieldAccount, agentYield.quoteYieldAccount,
+      payer.publicKey, f.ownerBaseAccount, f.ownerQuoteAccount, f.ownerSrlpAccount, ownerYield.base, ownerYield.quote,
+      executor.publicKey, executorBase, executorQuote].map(key => key.toBase58()));
+    const shared = [futarchyAuthority, f.market, f.baseMint, f.quoteMint, f.srlpMint, f.baseReserveVault, f.quoteReserveVault,
+      treasuryBase, treasuryQuote, eventAuthority(), SYSVAR_INSTRUCTIONS_PUBKEY, DUSK_PROGRAM_ID, TOKEN_PROGRAM_ID,
+      TOKEN_2022_PROGRAM_ID, SystemProgram.programId, ComputeBudgetProgram.programId, LEVERAGE_DELEGATE_PROGRAM_ID,
+      ...[...swapAccounts, ...hook].map(meta => meta.pubkey)].filter(key => !ownAccounts.has(key.toBase58()));
+    const slotHash = svm.getSlotHashes()[0];
+    slotHash.slot = svm.getClock().slot; slotHash.hash = (await connection.getLatestBlockhash()).blockhash;
+    svm.setSlotHashes([slotHash]);
+    const plan = marketCreationLookupTablePlan({ payer: payer.publicKey, recentSlot: Number(slotHash.slot),
+      initializeMarketInstruction: new TransactionInstruction({ programId: DUSK_PROGRAM_ID, data: Buffer.alloc(0),
+        keys: shared.map(pubkey => ({ pubkey, isWritable: false, isSigner: false })) }) });
+    await connection.sendTransaction(new Transaction().add(plan.createInstruction), [payer]);
+    for (const ix of plan.extendInstructions) await connection.sendTransaction(new Transaction().add(ix), [payer]);
+    svm.warpToSlot(svm.getClock().slot + 1n);
+    const lookup = new AddressLookupTableAccount({ key: plan.address,
+      state: AddressLookupTableAccount.deserialize(svm.getAccount(plan.address)!.data) });
+    const execute = async () => {
+      svm.expireBlockhash();
+      const tx = await leverageDelegateProgram.methods.executeFeeOrder({ swapAccountCount: swapAccounts.length }).accounts({
+        order, market: f.market, futarchyAuthority, baseMint: f.baseMint, quoteMint: f.quoteMint, srlpMint: f.srlpMint,
+        baseReserveVault: f.baseReserveVault, quoteReserveVault: f.quoteReserveVault, owner: payer.publicKey,
+        ownerBaseAccount: f.ownerBaseAccount, ownerQuoteAccount: f.ownerQuoteAccount, ownerSrlpAccount: f.ownerSrlpAccount,
+        ownerBaseYieldAccount: ownerYield.base, ownerQuoteYieldAccount: ownerYield.quote,
+        agentBaseAccount: agentBase, agentQuoteAccount: agentQuote, agentSrlpAccount: agentSrlp,
+        agentBaseYieldAccount: agentYield.baseYieldAccount, agentQuoteYieldAccount: agentYield.quoteYieldAccount,
+        executor: executor.publicKey, executorBaseAccount: executorBase, executorQuoteAccount: executorQuote,
+        treasuryBaseAccount: treasuryBase, treasuryQuoteAccount: treasuryQuote, duskEventAuthority: eventAuthority(),
+        instructionsSysvar: SYSVAR_INSTRUCTIONS_PUBKEY, duskProgram: DUSK_PROGRAM_ID, tokenProgram: TOKEN_PROGRAM_ID,
+        token2022Program: TOKEN_2022_PROGRAM_ID, systemProgram: SystemProgram.programId,
+      }).remainingAccounts([...swapAccounts, ...hook]).transaction();
+      // Like protection orders, an execution allocates past the default heap.
+      const v0 = new VersionedTransaction(new TransactionMessage({ payerKey: executor.publicKey,
+        recentBlockhash: (await connection.getLatestBlockhash()).blockhash,
+        instructions: [ComputeBudgetProgram.requestHeapFrame({ bytes: 256 * 1024 }), ...tx.instructions] }).compileToV0Message([lookup]));
+      v0.sign([executor]);
+      transactionBytes = v0.serialize().length;
+      expect(transactionBytes).to.be.at.most(1_232);
+      return connection.sendTransactionMeasured(v0, []);
+    };
+    const update = async (overrides: Record<string, unknown>) => {
+      svm.expireBlockhash();
+      await connection.sendTransaction(await leverageDelegateProgram.methods.updateFeeOrder(rule(overrides))
+        .accounts({ owner: payer.publicKey, order }).transaction(), [payer]);
+    };
+    const agentEmpty = async () => {
+      expect(await balance(agentBase)).to.equal(0n);
+      expect(await balance(agentQuote)).to.equal(0n);
+      expect(await balance(agentSrlp, TOKEN_2022_PROGRAM_ID)).to.equal(0n);
+    };
+
+    // Fees in both tokens; the order reinvests them as the owner's srLP.
+    await swapBaseForQuote(f, swapAccounts, baseUnit, 1);
+    await swapQuoteForBase(f, swapAccounts, quoteUnit, 1);
+    const srlpBefore = await balance(f.ownerSrlpAccount, TOKEN_2022_PROGRAM_ID);
+    const reinvested = await execute();
+    console.log(`    fee order reinvest${withHlp ? " (hLP)" : ""}: ${reinvested.computeUnits.toLocaleString()} CU, ${transactionBytes} bytes`);
+    expect(await balance(f.ownerSrlpAccount, TOKEN_2022_PROGRAM_ID) > srlpBefore).to.equal(true);
+    await agentEmpty();
+    for (const account of [ownerYield.base, ownerYield.quote]) expect(decodeYield(account).accrued_swap_fee_amount.toString()).to.equal("0");
+    expect(await balance(executorBase) + await balance(executorQuote) > 0n).to.equal(true);
+    expect(await balance(treasuryBase) + await balance(treasuryQuote) > 0n).to.equal(true);
+    // The rule's interval holds the next execution back.
+    await swapBaseForQuote(f, swapAccounts, baseUnit, 1);
+    await rejectsWith(() => execute(), "FeeOrderNotDue");
+
+    // Converted to quote: the owner receives quote and keeps no base fee.
+    svm.warpToSlot(svm.getClock().slot + 101n);
+    await update({ action: 3 });
+    const [baseBefore, quoteBefore] = [await balance(f.ownerBaseAccount), await balance(f.ownerQuoteAccount)];
+    const converted = await execute();
+    console.log(`    fee order convert${withHlp ? " (hLP)" : ""}: ${converted.computeUnits.toLocaleString()} CU`);
+    expect(await balance(f.ownerQuoteAccount) > quoteBefore).to.equal(true);
+    expect(await balance(f.ownerBaseAccount)).to.equal(baseBefore);
+    await agentEmpty();
+
+    // Outside the owner's price band, or below their minimum, nothing runs.
+    svm.warpToSlot(svm.getClock().slot + 101n);
+    await swapQuoteForBase(f, swapAccounts, quoteUnit, 1);
+    await update({ action: 3, maxPriceE18: new BN(1) });
+    await rejectsWith(() => execute(), "FeeOrderPriceOutOfBand");
+    await update({ action: 3, minClaimQuote: new BN("1000000000000") });
+    await rejectsWith(() => execute(), "FeeOrderBelowMinimum");
+    // Back inside the rule, the same claim converts.
+    await update({ action: 3 });
+    const quoteBeforeRetry = await balance(f.ownerQuoteAccount);
+    await execute();
+    expect(await balance(f.ownerQuoteAccount) > quoteBeforeRetry).to.equal(true);
+    await agentEmpty();
+    // A few atoms, claimed or sent to the order by anyone, never block it:
+    // too little to swap, they go to the owner as they are.
+    // Base atoms are scaled so the sweep crosses the swap threshold at any decimals.
+    const baseScale = 10 ** (mintDecimals.base - mintDecimals.quote) * (mintDecimals.base > mintDecimals.quote ? 1_000 : 1);
+    for (const [action, mint, from, to, scale, decimals] of [
+      [3, f.baseMint, f.ownerBaseAccount, agentBase, baseScale, mintDecimals.base],
+      [2, f.quoteMint, f.ownerQuoteAccount, agentQuote, 1, mintDecimals.quote],
+      [1, f.baseMint, f.ownerBaseAccount, agentBase, baseScale, mintDecimals.base]] as const) {
+      await update({ action, minIntervalSlots: new BN(0) });
+      for (const atoms of [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610]) {
+        svm.expireBlockhash();
+        await connection.sendTransaction(new Transaction().add(createTransferCheckedInstruction(
+          from, mint, to, payer.publicKey, atoms * scale, decimals)), [payer]);
+        await execute();
+        await agentEmpty();
+      }
+    }
+
+    // The owner stops the order from Dusk alone: it then claims nothing.
+    svm.warpToSlot(svm.getClock().slot + 101n);
+    await setRecipient(payer.publicKey);
+    await rejectsWith(() => execute(), "FeeOrderNotRecipient");
+
+    // Cancelling closes the order and its accounts; the recipient stays the owner.
+    await setRecipient(order);
+    const closed = [order, agentBase, agentQuote, agentSrlp];
+    svm.expireBlockhash();
+    await connection.sendTransaction(await leverageDelegateProgram.methods.cancelFeeOrder().accounts({
+      owner: payer.publicKey, order, market: f.market, baseMint: f.baseMint, quoteMint: f.quoteMint, srlpMint: f.srlpMint,
+      agentBaseAccount: agentBase, agentQuoteAccount: agentQuote, agentSrlpAccount: agentSrlp,
+      ownerBaseAccount: f.ownerBaseAccount, ownerQuoteAccount: f.ownerQuoteAccount, ownerSrlpAccount: f.ownerSrlpAccount,
+      ownerBaseYieldAccount: ownerYield.base, ownerQuoteYieldAccount: ownerYield.quote, duskEventAuthority: eventAuthority(),
+      duskProgram: DUSK_PROGRAM_ID, tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
+    }).remainingAccounts(hook).transaction(), [payer]);
+    for (const address of closed) expect(svm.getAccount(address)).to.equal(null);
+    for (const account of [ownerYield.base, ownerYield.quote]) expect(decodeYield(account).recipient.equals(payer.publicKey)).to.equal(true);
+  });
+
+  it("builds fee orders with the SDK: opens one, executes it through a lookup table, and cancels it", async function () {
+    const f = await addBalancedLiquidity(225, marketConfig(), {
+      baseDeposit: 100_000_000, quoteDeposit: 200_000_000, minSrlp: 1, baseMint: 500_000_000, quoteMint: 500_000_000,
+    });
+    await initializeLpTransferHook(f, f.srlpMint);
+    await openBaseHedge(f, 10_000_000);
+    const sdk = new DuskFeeOrders(createLeverageDelegateProgram({ provider: program.provider }));
+    const order = deriveFeeOrderAddress(f.market, payer.publicKey)[0];
+    const opening = await sdk.createInstructions(f.market, payer.publicKey, {
+      action: FEE_ORDER_ACTION.convertToQuote, minClaimQuote: 1, minIntervalSlots: 0,
+      maxSpotEmaGapBps: 1_000, slippageBps: 500, keeperFeeBps: 50,
+    });
+    for (const part of [opening.slice(0, 4), opening.slice(4)]) {
+      svm.expireBlockhash();
+      await connection.sendTransaction(new Transaction().add(...part), [payer]);
+    }
+    await swapBaseForQuote(f, hlpSwapAccounts(f), 1_000_000, 1);
+    const executor = Keypair.generate();
+    await connection.requestAirdrop(executor.publicKey, LAMPORTS_PER_SOL);
+    for (const mint of [f.baseMint, f.quoteMint]) {
+      await orderFeeRecipient(mint);
+      await connection.sendTransaction(new Transaction().add(createAssociatedTokenAccountIdempotentInstruction(payer.publicKey,
+        getAssociatedTokenAddressSync(mint, executor.publicKey), executor.publicKey, mint)), [payer]);
+    }
+    const slotHash = svm.getSlotHashes()[0];
+    slotHash.slot = svm.getClock().slot; slotHash.hash = (await connection.getLatestBlockhash()).blockhash;
+    svm.setSlotHashes([slotHash]);
+    const plan = feeOrderLookupTablePlan({ payer: payer.publicKey, recentSlot: Number(slotHash.slot),
+      executeInstruction: await sdk.executeInstruction(order, executor.publicKey) });
+    await connection.sendTransaction(new Transaction().add(plan.createInstruction), [payer]);
+    for (const ix of plan.extendInstructions) await connection.sendTransaction(new Transaction().add(ix), [payer]);
+    svm.warpToSlot(svm.getClock().slot + 1n);
+    svm.expireBlockhash();
+    const lookup = new AddressLookupTableAccount({ key: plan.address,
+      state: AddressLookupTableAccount.deserialize(svm.getAccount(plan.address)!.data) });
+    const quoteBefore = (await getAccount(connection as any, f.ownerQuoteAccount)).amount;
+    const tx = await sdk.executeVersionedTransaction(order, executor.publicKey,
+      { recentBlockhash: (await connection.getLatestBlockhash()).blockhash, lookupTables: [lookup] });
+    tx.sign([executor]);
+    await connection.sendTransaction(tx);
+    expect((await getAccount(connection as any, f.ownerQuoteAccount)).amount > quoteBefore).to.equal(true);
+    svm.expireBlockhash();
+    await connection.sendTransaction(new Transaction().add(await sdk.cancelInstruction(f.market, payer.publicKey)), [payer]);
+    expect(svm.getAccount(order)).to.equal(null);
   });
 
   it("fails hLP orders on a retired cohort before funds move and still cancels them", async function () {

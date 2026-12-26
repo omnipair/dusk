@@ -578,6 +578,26 @@ const tx = await protection.executeVersionedTransaction(params, accounts,
   { recentBlockhash, lookupTables: [table] });
 ```
 
+`DuskFeeOrders` builds fee orders ([fee orders](../../docs/fee-orders.md)),
+which reinvest an LP's srLP fees or convert them to one token by the owner's
+rule. `createInstructions` returns everything an owner signs to open one: the
+order's token and yield accounts, both srLP yield recipients pointed at the
+order, then `createFeeOrder`; send them in two transactions.
+`updateInstruction` replaces the rule and `cancelInstruction` closes the order
+and returns its rent. A keeper calls `executeVersionedTransaction` with the
+order, its own key and a recent blockhash; a reinvest on a market with hLP
+capital needs a lookup table, which `feeOrderLookupTablePlan` prepares like
+the protection plan above.
+
+```typescript
+const fees = new DuskFeeOrders(delegateProgram);
+const open = await fees.createInstructions(market, owner, {
+  action: FEE_ORDER_ACTION.reinvest, minClaimQuote: 1_000_000n, minIntervalSlots: 216_000n,
+  maxSpotEmaGapBps: 100, slippageBps: 150, keeperFeeBps: 50,
+});
+const tx = await fees.executeVersionedTransaction(order, keeper, { recentBlockhash, lookupTables: [table] });
+```
+
 For leverage TP/SL, set `triggerPriceE18` to the symmetric EMA threshold in
 whole debt tokens per collateral token, at `PRICE_SCALE`. Set `minOwnerPayout`
 to the minimum net credit in raw debt-token units after repayment and fees.

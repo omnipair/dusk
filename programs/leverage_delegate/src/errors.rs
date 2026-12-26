@@ -30,4 +30,16 @@ pub enum LeverageDelegateError {
     PositionStillOpen,
     #[msg("An hLP order or hLP protection exit executes with both vaults' srLP accounts first")]
     HlpSettlementAccountsRequired,
+    #[msg("Invalid fee order settings")]
+    InvalidFeeOrder,
+    #[msg("The fee order's rule does not hold now")]
+    FeeOrderNotDue,
+    #[msg("The pool price is outside the fee order's band")]
+    FeeOrderPriceOutOfBand,
+    #[msg("The claimed fees are below the fee order's minimum")]
+    FeeOrderBelowMinimum,
+    #[msg("Fee orders do not run on transfer-fee tokens")]
+    FeeOrderTransferFeeMint,
+    #[msg("The fee order is not its owner's yield recipient")]
+    FeeOrderNotRecipient,
 }
