@@ -26,6 +26,8 @@ pub const MAX_FEE_ORDER_KEEPER_BPS: u16 = 100;
 /// Largest slippage or spot/EMA gap an owner may allow: 10%.
 pub const MAX_FEE_ORDER_TOLERANCE_BPS: u16 = 1_000;
 /// Atoms of the coarser token a fee order's swap allows for Dusk's rounding:
-/// one for the fee, two for each vault's settlement, one for the output, and
-/// two to spare.
-pub const SWAP_ROUNDING_UNITS: u128 = 8;
+/// one for the fee, up to four for each vault's settlement (an atom and three
+/// valuation units when a token has the market's full amount precision), one
+/// for the output, and two to spare. Twelve cover every price; eight fall
+/// short on two 18-decimal tokens near parity.
+pub const SWAP_ROUNDING_UNITS: u128 = 12;
