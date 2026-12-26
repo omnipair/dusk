@@ -2115,3 +2115,70 @@ fn an_oracle_report_moves_no_hlp_count_on_a_guided_market() {
         }
     }
 }
+
+/// The ceiling and its loss record are held in the tail units of the current
+/// shape, so a shape change rescales both by the new tail over the old one,
+/// rounding down. After a write-off, ceiling plus record then stays the same
+/// pool's ceiling without the loss, whichever way the shape moves, and a refill
+/// raise can never lift the ceiling past it: through an operator update and
+/// through each step of a ramp.
+#[test]
+fn a_shape_change_rescales_the_ceiling_loss_record_with_the_ceiling() {
+    let shape = |m: &mut Market, (peak, core, fade): (u64, u16, u16)| {
+        m.config.amm.peak_amplification_nad = peak;
+        m.config.amm.core_half_width_bps = core;
+        m.config.amm.fade_width_bps = fade;
+        m.config.amm.validate().unwrap();
+        m.apply_concentrated_curve_parameter_update(SLOT).unwrap();
+    };
+    // Ceiling plus record against the clean pool's ceiling: never above it,
+    // and below it only by the floors of each rescale.
+    let holds = |m: &Market, clean: &Market| {
+        let (sum, clean) = (ceiling(m).0 + m.oracle_ceiling_loss, ceiling(clean).0);
+        assert!(sum <= clean && clean - sum < 1_000, "ceiling {} + record {} vs {clean}", ceiling(m).0, m.oracle_ceiling_loss);
+    };
+    let mut clean = guided_pool();
+    let (mut m, _, _) = guided_after_loss();
+    assert!(m.oracle_ceiling_loss > 0);
+    holds(&m, &clean);
+    for target in [(4 * NAD, 100, 400), (20 * NAD, 50, 200), (NAD, 0, 0)] {
+        let tail = m.amm.concentrated_curve_cache.tail_liquidity;
+        let record = m.oracle_ceiling_loss;
+        shape(&mut clean, target);
+        shape(&mut m, target);
+        let scaled = crate::math::mul_div_u128(record, m.amm.concentrated_curve_cache.tail_liquidity, tail).unwrap();
+        assert_eq!(m.oracle_ceiling_loss, scaled);
+        holds(&m, &clean);
+    }
+
+    // The same through a ramp's steps.
+    let mut clean = guided_pool();
+    let (mut m, _, _) = guided_after_loss();
+    let update = crate::state::MarketParameterUpdate::Concentration {
+        peak_amplification_nad: 4 * NAD,
+        core_half_width_bps: 100,
+        fade_width_bps: 400,
+        ramp_duration_slots: crate::state::MIN_CONCENTRATION_RAMP_SLOTS,
+    };
+    let mut steps = 0;
+    for t in [&mut m, &mut clean] {
+        // A configuration the ramp step validates.
+        t.config.amm.adjustment_step_nad = NAD / 1_000;
+        t.config.target_hlp_leverage_bps = 20_000;
+        t.config.settlement_divergence_bps = 10_000;
+        t.config.ema_half_life_ms = crate::constants::MIN_HALF_LIFE_MS;
+        t.config.directional_ema_half_life_ms = crate::constants::MIN_HALF_LIFE_MS;
+        t.config.global_health_contribution_cap_bps = 15_000;
+        t.config.validate().unwrap();
+        t.execute_parameter_updates(&[update.clone()], SLOT).unwrap();
+    }
+    let mut slot = SLOT;
+    while m.amm.concentration_ramp.active {
+        slot += crate::state::MAX_CONCENTRATION_RAMP_STEP_SLOTS;
+        assert!(m.advance_concentration_ramp(slot).unwrap());
+        assert!(clean.advance_concentration_ramp(slot).unwrap());
+        holds(&m, &clean);
+        steps += 1;
+    }
+    assert!(steps > 1);
+}

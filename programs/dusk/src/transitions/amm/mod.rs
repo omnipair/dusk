@@ -1138,16 +1138,19 @@ impl Market {
         self.amm.concentrated_curve_cache = cache;
         // The oracle's recognized tail moves with the shape too, or a shallower
         // shape (a larger tail) would read as unrecognized depth until shares
-        // arrive. Rounding down keeps it conservative.
+        // arrive. Its loss record is held in the same tail units, so it moves
+        // with it, or a refill could lift the ceiling past its level before the
+        // losses. Rounding down keeps both conservative.
         if self.oracle.policy.lambda_bps > 0
             && self.oracle.recognized_ordinary_supply > 0
             && prior_cache.tail_liquidity > 0
         {
-            self.oracle.recognized_tail_liquidity = mul_div_u128(
-                self.oracle.recognized_tail_liquidity,
-                cache.tail_liquidity,
-                prior_cache.tail_liquidity,
-            )?;
+            for value in [
+                &mut self.oracle.recognized_tail_liquidity,
+                &mut self.oracle_ceiling_loss,
+            ] {
+                *value = mul_div_u128(*value, cache.tail_liquidity, prior_cache.tail_liquidity)?;
+            }
         }
         self.checkpoint_oracle_risk_depth(false)?;
         // The shape changed at unchanged reserves, so no money arrived. Rescale
