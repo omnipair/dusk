@@ -21,7 +21,6 @@ fn sol_usdc_market(hlp_dollars: u64) -> Market {
         ema_half_life_ms: 60_000,
         directional_ema_half_life_ms: 60_000,
         curve_depth_ema_half_life_ms: 60_000,
-        max_daily_borrow_bps: crate::state::DEFAULT_DAILY_BORROW_BPS,
         global_health_contribution_cap_bps: 15_000,
         amm: AmmConfig {
             peak_amplification_nad: 5 * NAD,
@@ -91,14 +90,9 @@ fn settle_and_check(market: &mut Market, asset: MarketAsset, slot: u64) {
         } else {
             -(quote.gross_amount_out as i128)
         };
-        let compounded = if side.code() == quote.fee.fee_asset {
-            quote.fee.compounded_fee_debit
-        } else {
-            0
-        };
         assert_eq!(
             market.side(side).reserves.cash_reserve as i128,
-            before.side(side).reserves.cash_reserve as i128 + trader_flow + compounded as i128
+            before.side(side).reserves.cash_reserve as i128 + trader_flow
                 - receipt.protocol_paid as i128
         );
         let settled_vault = if side == MarketAsset::Base {

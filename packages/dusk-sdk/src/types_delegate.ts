@@ -2789,22 +2789,17 @@ export type LeverageDelegate = {
             "type": "u64"
           },
           {
-            "name": "swapFeeCollectMode",
+            "name": "reserved",
             "docs": [
-              "Asset in which swap, toxicity, volatility, and retained-recenter fees",
-              "are denominated. Lending and hLP funding interest remain in the",
-              "borrowed asset and are not affected by this setting."
+              "Swap fees are paid in the asset a trade pays in, and the LPs' share",
+              "is a claimable fee, never reserve principal."
             ],
-            "type": "u8"
-          },
-          {
-            "name": "compoundingFeeBps",
-            "docs": [
-              "Share of the LP-owned swap fee which becomes ordinary reserve",
-              "principal instead of a claimable fee liability. Zero disables native",
-              "compounding; `BPS_DENOMINATOR` compounds the complete LP share."
-            ],
-            "type": "u16"
+            "type": {
+              "array": [
+                "u8",
+                3
+              ]
+            }
           },
           {
             "name": "launchFeeStartBps",
@@ -2827,7 +2822,8 @@ export type LeverageDelegate = {
             "docs": [
               "When all three values are zero, the launch fee follows the time",
               "schedule above. A fully nonzero tuple selects a price-milestone",
-              "scheduler whose reference price is bound by the first liquidity seed."
+              "scheduler whose reference price is bound by the first liquidity seed.",
+              "Base is the launch asset: the fee steps down as its price rises."
             ],
             "type": "u16"
           },
@@ -2864,15 +2860,6 @@ export type LeverageDelegate = {
           {
             "name": "launchRateLimitDurationSeconds",
             "type": "u64"
-          },
-          {
-            "name": "reserved",
-            "type": {
-              "array": [
-                "u8",
-                0
-              ]
-            }
           }
         ]
       }
@@ -3651,11 +3638,9 @@ export type LeverageDelegate = {
           {
             "name": "borrowedBucket",
             "docs": [
-              "Principal lent out through the public borrow path, net of principal",
-              "repaid through the public repay path. Internal hLP funding and isolated",
-              "leverage do not consume this capacity. This is a 24-hour leaky/token",
-              "bucket, not an exact trailing-window sum: it permits a full burst after",
-              "idle and then refills at the configured daily rate."
+              "Funding hLP deposits added, net of what was repaid. This is a 24-hour",
+              "leaky/token bucket, not an exact trailing-window sum: it permits a",
+              "full burst after idle and then refills at the configured daily rate."
             ],
             "type": "u64"
           },
@@ -4168,9 +4153,7 @@ export type LeverageDelegate = {
     {
       "name": "hlpFundingLimit",
       "docs": [
-        "Daily limits on the funding hLP deposits add, one bucket per borrowed asset.",
-        "Kept apart from the public borrow buckets, so vault deposits and borrowers",
-        "never compete for one day's capacity."
+        "Daily limits on the funding hLP deposits add, one bucket per borrowed asset."
       ],
       "type": {
         "kind": "struct",
@@ -4179,7 +4162,7 @@ export type LeverageDelegate = {
             "name": "maxDailyBps",
             "docs": [
               "Share of the borrowed asset's borrow depth that hLP deposits may add as",
-              "funding per 24 hours. It starts at the market's daily borrow limit."
+              "funding per 24 hours. It starts at `MAX_DAILY_HLP_FUNDING_BPS`."
             ],
             "type": "u16"
           },
@@ -5349,15 +5332,26 @@ export type LeverageDelegate = {
           {
             "name": "hlpFundingLimit",
             "docs": [
-              "Daily limit on the funding hLP deposits add. Last, so every earlier",
-              "field keeps its offset; `extend_market` appends it to a market created",
-              "before it."
+              "Daily limit on the funding hLP deposits add. It and the field after it",
+              "end the account, so every earlier field keeps its offset;",
+              "`extend_market` appends both to a market created before them."
             ],
             "type": {
               "defined": {
                 "name": "hlpFundingLimit"
               }
             }
+          },
+          {
+            "name": "oracleCeilingLoss",
+            "docs": [
+              "Recognized oracle tail that losses took from the ceiling, held at",
+              "`oracle.recognized_ordinary_supply` as the ceiling is. A depth refill",
+              "step gives the ceiling back at most this much, so the ceiling never",
+              "ends above its level before the losses. After `hlp_funding_limit`;",
+              "`extend_market` appends both, this one at zero."
+            ],
+            "type": "u128"
           }
         ]
       }
@@ -5400,8 +5394,13 @@ export type LeverageDelegate = {
             "type": "u64"
           },
           {
-            "name": "maxDailyBorrowBps",
-            "type": "u16"
+            "name": "reserved",
+            "type": {
+              "array": [
+                "u8",
+                2
+              ]
+            }
           },
           {
             "name": "globalHealthContributionCapBps",
@@ -5480,11 +5479,16 @@ export type LeverageDelegate = {
             }
           },
           {
-            "name": "dailyBorrowBucket",
+            "name": "reserved",
+            "docs": [
+              "Where the daily borrow bucket was. Nothing reads it; new markets store",
+              "zeros. The outflow breaker limits borrows."
+            ],
             "type": {
-              "defined": {
-                "name": "dailyBorrowBucket"
-              }
+              "array": [
+                "u64",
+                3
+              ]
             }
           }
         ]
@@ -6601,12 +6605,10 @@ export type LeverageDelegate = {
             "type": "u128"
           },
           {
-            "name": "juniorCompoundCarryQ64",
+            "name": "reserved",
             "docs": [
-              "Fraction of one reserve share (Q64) that compounded swap fees owe",
-              "junior beyond `junior_reserve_shares`. Compounding floors junior's",
-              "whole shares and settles the carry once it crosses a share, so how a",
-              "fee stream is split across swaps cannot move senior principal."
+              "Where the compounding carry was. Nothing reads it; it is written as",
+              "zero."
             ],
             "type": "u64"
           },

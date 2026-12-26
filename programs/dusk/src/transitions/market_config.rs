@@ -16,6 +16,10 @@ pub(crate) fn require_supported_launch_price(price_e18: u128) -> Result<()> {
 
 impl FeeProfile {
     pub fn validate(&self) -> Result<()> {
+        require!(
+            self.reserved == [0; AMM_CONFIG_RESERVED_BYTES],
+            ErrorCode::InvalidParameterUpdate
+        );
         validate_fee_share_caps(
             self.base_fee_bps,
             self.divergence_fee_share_cap_bps,
@@ -52,18 +56,6 @@ impl FeeProfile {
             self.volatility_fee_coefficient_nad == 0 || volatility_signal_valid,
             ErrorCode::InvalidMarketConfig
         );
-        require!(
-            matches!(
-                self.swap_fee_collect_mode,
-                SWAP_FEE_COLLECT_INPUT_ASSET | SWAP_FEE_COLLECT_BASE_ONLY | SWAP_FEE_COLLECT_QUOTE_ONLY
-            ),
-            ErrorCode::InvalidMarketConfig
-        );
-        require_gte!(
-            BPS_DENOMINATOR,
-            self.compounding_fee_bps,
-            ErrorCode::InvalidMarketConfig
-        );
 
         let launch_fee_disabled = self.launch_fee_start_bps == 0
             && self.launch_fee_duration_seconds == 0
@@ -98,15 +90,6 @@ impl FeeProfile {
                 market_schedule_disabled || market_schedule_enabled,
                 ErrorCode::InvalidMarketConfig
             );
-            if market_schedule_enabled {
-                require!(
-                    matches!(
-                        self.swap_fee_collect_mode,
-                        SWAP_FEE_COLLECT_BASE_ONLY | SWAP_FEE_COLLECT_QUOTE_ONLY
-                    ),
-                    ErrorCode::InvalidMarketConfig
-                );
-            }
         }
 
         let rate_limit_disabled = self.launch_rate_limit_asset == LAUNCH_RATE_LIMIT_ASSET_DISABLED
@@ -152,15 +135,6 @@ mod market_tests {
 }
 
 impl MarketConfig {
-    pub fn swap_fee_asset(&self, asset_in: MarketAsset) -> Result<MarketAsset> {
-        match self.amm.swap_fee_collect_mode {
-            SWAP_FEE_COLLECT_INPUT_ASSET => Ok(asset_in),
-            SWAP_FEE_COLLECT_BASE_ONLY => Ok(MarketAsset::Base),
-            SWAP_FEE_COLLECT_QUOTE_ONLY => Ok(MarketAsset::Quote),
-            _ => err!(ErrorCode::InvalidMarketConfig),
-        }
-    }
-
     pub const fn fee_profile(&self) -> FeeProfile {
         FeeProfile {
             base_fee_bps: self.swap_fee_bps,
@@ -171,8 +145,7 @@ impl MarketConfig {
             volatility_half_life_ms: self.amm.volatility_half_life_ms,
             volatility_shock_cap_nad: self.amm.volatility_shock_cap_nad,
             volatility_accumulator_cap_nad: self.amm.volatility_cap_nad,
-            swap_fee_collect_mode: self.amm.swap_fee_collect_mode,
-            compounding_fee_bps: self.amm.compounding_fee_bps,
+            reserved: [0; AMM_CONFIG_RESERVED_BYTES],
             launch_fee_start_bps: self.amm.launch_fee_start_bps,
             launch_fee_duration_seconds: self.amm.launch_fee_duration_seconds,
             launch_fee_decay_mode: self.amm.launch_fee_decay_mode,
@@ -207,8 +180,7 @@ impl MarketConfig {
         self.amm.volatility_half_life_ms = profile.volatility_half_life_ms;
         self.amm.volatility_shock_cap_nad = profile.volatility_shock_cap_nad;
         self.amm.volatility_cap_nad = profile.volatility_accumulator_cap_nad;
-        self.amm.swap_fee_collect_mode = profile.swap_fee_collect_mode;
-        self.amm.compounding_fee_bps = profile.compounding_fee_bps;
+
         self.amm.launch_fee_start_bps = profile.launch_fee_start_bps;
         self.amm.launch_fee_duration_seconds = profile.launch_fee_duration_seconds;
         self.amm.launch_fee_decay_mode = profile.launch_fee_decay_mode;
@@ -298,15 +270,9 @@ impl MarketConfig {
         if elapsed >= amm.launch_fee_duration_seconds {
             return Ok(self.swap_fee_bps);
         }
-        let (current, reference) = match amm.swap_fee_collect_mode {
-            // Quote-only fees identify Base as the launch asset. Its price is
-            // already expressed as Quote per Base.
-            SWAP_FEE_COLLECT_QUOTE_ONLY => (current_base_price_e18, reference_base_price_e18),
-            // Base-only fees identify Quote as the launch asset, so compare
-            // the reciprocal price without materializing a rounded inverse.
-            SWAP_FEE_COLLECT_BASE_ONLY => (reference_base_price_e18, current_base_price_e18),
-            _ => return err!(ErrorCode::InvalidMarketConfig),
-        };
+        // Base is the launch asset: its price, in quote per base, steps the
+        // fee down as it rises above the launch price.
+        let (current, reference) = (current_base_price_e18, reference_base_price_e18);
         let price_steps = if current <= reference {
             0
         } else {
@@ -428,8 +394,7 @@ impl MarketConfig {
             ErrorCode::InvalidMarketConfig
         );
         require!(
-            self.max_daily_borrow_bps <= MAX_DAILY_BORROW_BPS
-                && (1..=BPS_DENOMINATOR).contains(&self.settlement_divergence_bps),
+            (1..=BPS_DENOMINATOR).contains(&self.settlement_divergence_bps),
             ErrorCode::InvalidMarketConfig
         );
         require!(
@@ -737,17 +702,8 @@ impl Market {
                     next.curve_depth_ema_half_life_ms = *curve_depth_ms;
                     next.amm.center_ema_half_life_ms = *center_price_ms;
                 }
-                MarketParameterUpdate::DailyBorrowLimit { max_daily_borrow_bps } => {
-                    require!(
-                        *max_daily_borrow_bps <= MAX_DAILY_BORROW_BPS,
-                        ErrorCode::InvalidParameterUpdate
-                    );
-                    require!(
-                        self.config.max_daily_borrow_bps != *max_daily_borrow_bps,
-                        ErrorCode::ParameterUpdateNotMeaningful
-                    );
-                    next.max_daily_borrow_bps = *max_daily_borrow_bps;
-                }
+
+                MarketParameterUpdate::Reserved { .. } => return err!(ErrorCode::InvalidParameterUpdate),
                 MarketParameterUpdate::OutflowCap {
                     base_amount,
                     quote_amount,
@@ -762,7 +718,7 @@ impl Market {
                     max_daily_hlp_funding_bps,
                 } => {
                     require!(
-                        *max_daily_hlp_funding_bps <= MAX_DAILY_BORROW_BPS,
+                        *max_daily_hlp_funding_bps <= MAX_DAILY_HLP_FUNDING_BPS,
                         ErrorCode::InvalidParameterUpdate
                     );
                     require!(
@@ -846,19 +802,6 @@ impl Market {
             // back into another's accounting.
             for update in updates {
                 match update {
-                    MarketParameterUpdate::DailyBorrowLimit { .. } => {
-                        // Close elapsed refill under the old governed rate. The
-                        // newly selected rate applies only from this slot onward.
-                        let old_limit_bps = self.config.max_daily_borrow_bps;
-                        let base_limit = self.daily_limit_for_side(MarketAsset::Base, old_limit_bps)?;
-                        let quote_limit = self.daily_limit_for_side(MarketAsset::Quote, old_limit_bps)?;
-                        self.base_side
-                            .daily_borrow_bucket
-                            .decay_to_slot(base_limit, current_slot)?;
-                        self.quote_side
-                            .daily_borrow_bucket
-                            .decay_to_slot(quote_limit, current_slot)?;
-                    }
                     MarketParameterUpdate::OutflowCap {
                         base_amount,
                         quote_amount,

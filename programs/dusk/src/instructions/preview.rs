@@ -245,7 +245,10 @@ pub struct PreviewSide {
     pub isolated_debt: u128,
     pub hlp_funding_debt: u128,
     pub total_debt: u128,
+    /// Always `u64::MAX`: borrows have no daily limit (the outflow breaker
+    /// limits them). Kept so the preview layout does not change.
     pub daily_borrow_limit: u64,
+    /// Always `u64::MAX`, as `daily_borrow_limit`.
     pub daily_borrow_remaining: u64,
 }
 
@@ -381,8 +384,10 @@ pub struct SwapPreview {
     pub retained_surcharge: u64,
     pub distributed_surcharge_debit: u64,
     pub claimable_fee_debit: u64,
-    /// LP-owned fee converted into reserve principal at the configured rate.
+    /// Always zero: swap fees no longer compound. Kept, with the field after
+    /// it, so the preview layout does not change.
     pub compounded_fee_debit: u64,
+    /// Always zero.
     pub compounding_fee_bps: u16,
     pub amount_in_for_quote: u64,
     pub reserve_input_credit: u64,
@@ -445,6 +450,8 @@ pub struct BorrowCapacityPreview {
     pub collateral_value_nad: u128,
     pub max_debt_by_health: u64,
     pub max_debt_by_cash: u64,
+    /// Always `u64::MAX`: borrows have no daily limit. Kept so the preview
+    /// layout does not change.
     pub max_debt_by_daily_limit: u64,
     pub max_debt: u64,
     pub max_borrow_amount: u64,
@@ -591,7 +598,6 @@ impl<'info> PreviewBorrowPositionCapacity<'info> {
             collateral_asset,
             args.projected_borrow_amount.or(reduce_only.then_some(0)),
             borrow_capacity,
-            Clock::get()?.slot,
             fees,
         )?;
         // Execution rejects every borrow in reduce-only mode and lets
@@ -725,8 +731,8 @@ impl<'info> PreviewMarket<'info> {
         };
         Ok(MarketPreview {
             slot,
-            base: preview_side(market, MarketAsset::Base, slot)?,
-            quote: preview_side(market, MarketAsset::Quote, slot)?,
+            base: preview_side(market, MarketAsset::Base)?,
+            quote: preview_side(market, MarketAsset::Quote)?,
             liquidity_nad: geometric_mean_floor(
                 market.normalize_amount(market.base_side.reserves.live_reserve, market.base_side.asset_decimals)?,
                 market.normalize_amount(
@@ -946,8 +952,8 @@ impl<'info> PreviewSwap<'info> {
             retained_surcharge: quote.fee.retained_surcharge,
             distributed_surcharge_debit: quote.fee.distributed_surcharge_debit,
             claimable_fee_debit: quote.fee.claimable_fee_debit,
-            compounded_fee_debit: quote.fee.compounded_fee_debit,
-            compounding_fee_bps: market.config.amm.compounding_fee_bps,
+            compounded_fee_debit: 0,
+            compounding_fee_bps: 0,
             amount_in_for_quote: quote.fee.amount_in_for_quote,
             reserve_input_credit: quote.fee.reserve_input_credit,
             base_fee_credit,
@@ -1003,7 +1009,6 @@ impl<'info> PreviewBorrowCapacity<'info> {
         let collateral_asset = market.asset_for_mint(ctx.accounts.collateral_asset_mint.key())?;
         let debt_asset = market.asset_for_mint(ctx.accounts.debt_asset_mint.key())?;
         require!(debt_asset == collateral_asset.opposite(), ErrorCode::InvalidMint);
-        let slot = Clock::get()?.slot;
         let fees = match collateral_asset {
             MarketAsset::Base => crate::instructions::lending_market_admission_fees(
                 market,
@@ -1026,7 +1031,6 @@ impl<'info> PreviewBorrowCapacity<'info> {
             args.collateral_amount,
             fees,
             args.projected_borrow_amount.or(closed.then_some(0)),
-            slot,
         )?;
         let max_debt = if closed { 0 } else { quote.max_debt };
 
@@ -1037,7 +1041,7 @@ impl<'info> PreviewBorrowCapacity<'info> {
             collateral_value_nad: quote.collateral_value_nad,
             max_debt_by_health: quote.max_debt_by_health,
             max_debt_by_cash: quote.max_debt_by_cash,
-            max_debt_by_daily_limit: quote.max_debt_by_daily_limit,
+            max_debt_by_daily_limit: u64::MAX,
             max_debt,
             max_borrow_amount: max_debt,
             global_health_contribution_cap_bps: market.config.global_health_contribution_cap_bps,
@@ -1095,7 +1099,7 @@ impl<'info> PreviewBorrowPosition<'info> {
     }
 }
 
-fn preview_side(market: &Market, asset: MarketAsset, slot: u64) -> Result<PreviewSide> {
+fn preview_side(market: &Market, asset: MarketAsset) -> Result<PreviewSide> {
     let side = market.side(asset);
     let price_ema_e18 = match asset {
         MarketAsset::Base => market.risk.base_price_ema_e18,
@@ -1128,7 +1132,7 @@ fn preview_side(market: &Market, asset: MarketAsset, slot: u64) -> Result<Previe
             ..PreviewSide::default()
         });
     }
-    let lending = market.lending_side_preview(asset, slot)?;
+    let lending = market.lending_side_preview(asset)?;
     let spot = market
         .current_concentrated_spot_prices_e18()?
         .ok_or(ErrorCode::BrokenInvariant)?;
@@ -1152,8 +1156,8 @@ fn preview_side(market: &Market, asset: MarketAsset, slot: u64) -> Result<Previe
         isolated_debt: lending.isolated_debt,
         hlp_funding_debt: lending.hlp_funding_debt,
         total_debt: lending.total_debt,
-        daily_borrow_limit: lending.daily_borrow_limit,
-        daily_borrow_remaining: lending.daily_borrow_remaining,
+        daily_borrow_limit: u64::MAX,
+        daily_borrow_remaining: u64::MAX,
     })
 }
 

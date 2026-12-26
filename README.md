@@ -43,7 +43,7 @@ Liquidity providers
 
 Traders
   swap base <-> quote
-  split LP-owned fees between configured reserve compounding and claimable yield
+  pay swap fees in the input asset; the LP-owned share is claimable yield
   trigger O(1) hLP vault checkpoints when needed
 
 Borrowers
@@ -91,7 +91,7 @@ Normal LPs enter with `add_liquidity`, depositing both assets at the current mar
 asset_claim = user_srlp_shares * live_reserve / total_srlp_supply
 ```
 
-An operator-configured share of the LP-owned base fee and non-retained dynamic surcharge may compound into ordinary reserve principal. The remainder is claimable yield: swap-fee liabilities stay physically in the reserve vault as `swap_fee_custody_balance`, outside executable `cash_reserve`, while the interest ledger records claims payable from available reserve cash. Public-borrow interest uses the all-srLP growth lane, while hLP funding interest uses a separate non-hLP denominator and source-specific rounding carry. The LP owner, designated yield recipient, or separately designated harvest authority may trigger `harvest`; payment goes only to the recipient's canonical associated token account. Only the LP owner may change the recipient or set, rotate, and revoke the harvest authority. Dynamic surcharge retained while recenter protection is being funded enters a custody-backed, non-quoteable Base/Quote bucket; a later admitted recenter deploys that bucket, and ordinary srLP withdrawals cannot claim it.
+Swap fees are paid in the asset the trade pays in. The LP-owned base fee and non-retained dynamic surcharge are claimable yield, never reserve principal; LPs who want to reinvest claim and deposit again. Swap-fee liabilities stay physically in the reserve vault as `swap_fee_custody_balance`, outside executable `cash_reserve`, while the interest ledger records claims payable from available reserve cash. Public-borrow interest uses the all-srLP growth lane, while hLP funding interest uses a separate non-hLP denominator and source-specific rounding carry. The LP owner, designated yield recipient, or separately designated harvest authority may trigger `harvest`; payment goes only to the recipient's canonical associated token account. Only the LP owner may change the recipient or set, rotate, and revoke the harvest authority. Dynamic surcharge retained while recenter protection is being funded enters a custody-backed, non-quoteable Base/Quote bucket; a later admitted recenter deploys that bucket, and ordinary srLP withdrawals cannot claim it.
 
 ## Isolated Leverage
 
@@ -199,14 +199,10 @@ Dusk is designed around market-local risk accounting:
 - Price and risk books use cached EMA state to reduce same-transaction spot manipulation.
 - hLP entries price shares from current economic NAV. The hedge-state and funding checks still apply; accrued public interest is included in share value but excluded from executable AMM reserves.
 - Swaps stay live when hLP leverage-up is cash-constrained; unexecuted rebalance is stored as `residual_exposure`.
-- Each debt asset has one shared 24-hour leaky/token bucket for gross new
-  principal issued through public lending `borrow`. Isolated leverage and
-  direct or automatic hLP funding do not consume it because they do not lend
-  cash out. For a fixed absolute limit, refill is independent of
-  checkpoint frequency; repayments and exits do not refund flow capacity, and
-  the bucket is not an exact trailing-window sum. Changes in conservative
-  market depth may resize the bps-derived absolute limit.
-- The borrow admission floor, shared borrow-flow limits, junior backing, and LP
+- Public lending `borrow` has no daily limit of its own: the outflow circuit
+  breaker meters it, and borrows share a capped part of each day's outflow
+  with payouts. hLP deposits have their own daily funding limit.
+- The borrow admission floor, the outflow breaker, junior backing, and LP
   socialization bound how losses move through the system.
 
 ## Instruction Surface
@@ -296,7 +292,7 @@ checks the immutable intent, operator epoch, settings revisions, execution windo
 and both sides' utilization below 80%.
 
 Seven typed families cover fees, concentration, interest-controller dynamics,
-price/depth EMA half-lives, daily borrow limits, adaptive centering and junior
+price/depth EMA half-lives, daily limits (outflow cap and hLP funding), adaptive centering and junior
 income allocation. Oracle sources/policy and initial APR are creation-only.
 Borrowing has a fixed 1% APR floor, no configurable economic ceiling and a
 12-hour–30-day adaptation half-life. Concentration changes ramp over at least one
@@ -462,8 +458,8 @@ The core GAMM reserve/lending relationship is preserved, while the swap invarian
 - Normal borrow and repay paths still preserve `R_live = R_cash + D_cash_backed`.
 - Cash constraints still matter: virtual depth can quote, but only cash can leave vaults or settle realized liabilities.
 - LP minting and burning still use the V1-style proportional reserve math with permanently locked minimum liquidity.
-- The configured compounded share of LP-owned base and distributed dynamic fees enters ordinary principal. The remaining claimable swap fees stay reserve-custodied outside executable cash, while borrow-interest claims are paid from reserve cash.
-- Dynamic surcharge may be retained for protected recentering, compounded under the fee profile, or distributed as claimable yield; those buckets are accounted separately.
+- LP-owned base and distributed dynamic fees are claimable and never enter ordinary principal. Claimable swap fees stay reserve-custodied outside executable cash, while borrow-interest claims are paid from reserve cash.
+- Dynamic surcharge may be retained for protected recentering or distributed as claimable yield; those buckets are accounted separately.
 
 Dusk extends the invariant set where hLP needs curve-aware one-sided hedging:
 

@@ -26,8 +26,7 @@ pub(crate) struct SwapRequest {
     pub current_unix_timestamp: i64,
     pub asset_in: MarketAsset,
     pub reserve_credit: u64,
-    /// Protocol share frozen before the LP-owned remainder is split between
-    /// claimable yield and native reserve compounding.
+    /// Protocol share of the base fee, frozen for the quote.
     pub protocol_fee_bps: u16,
 }
 
@@ -187,7 +186,7 @@ impl PreparedSwap {
         );
         let quote = self.quote;
         let swap = self.leverage_quote();
-        market.validate_leverage_swap_quote(swap, quote.asset_in, current_slot, quote.recovery.bonus_output)?;
+        market.validate_leverage_swap_quote(swap, quote.asset_in, current_slot)?;
         require_eq!(quote.fee.protocol_fee_bps, protocol_fee_bps, ErrorCode::BrokenInvariant);
         require!(
             fee_credit == LeverageSwapFeeCredit::from_total_actual_credit(&swap, quote.fee.claimable_fee_debit,)?,
@@ -236,7 +235,8 @@ impl PreparedSwap {
         } else {
             None
         };
-        let fee_asset = MarketAsset::try_from_code(quote.fee.fee_asset)?;
+        // Every fee is paid in the input asset.
+        let fee_asset = quote.asset_in;
         let lifecycle = if cash_policy == SwapCashPolicy::Spot || lending.is_some() {
             let (side_in, side_out) = market.swap_sides_mut(quote.asset_in);
             require_gte!(
@@ -260,8 +260,6 @@ impl PreparedSwap {
         let mut fees = market.side_mut(fee_asset).record_swap_fee_allocation(
             quote.fee.base_fee_debit,
             quote.fee.distributed_surcharge_debit,
-            quote.fee.compounded_base_fee_debit,
-            quote.fee.compounded_dynamic_surcharge_debit,
             protocol_fee_bps,
             protocol_auction_split,
             self.fee_eligible_srlp_supply,
@@ -307,8 +305,6 @@ impl PreparedSwap {
             Some(settle_trade_before_write_off(
                 market,
                 &prepared_transition,
-                fee_asset,
-                quote.fee.compounded_fee_debit,
                 current_slot,
             )?)
         } else {
@@ -321,18 +317,9 @@ impl PreparedSwap {
         }
         let fresh_transition;
         let transition = if socialized_loss || inventory.is_some() {
-            fresh_transition = if quote.fee.compounded_fee_debit > 0 && traded.is_none() {
-                market.prepare_post_settlement_compounding(fee_asset, quote.fee.compounded_fee_debit, quote.asset_in)?
-            } else {
-                prepare_concentrated_hlp_transition_at_current_state(market)?
-            };
+            fresh_transition = prepare_concentrated_hlp_transition_at_current_state(market)?;
             &fresh_transition
         } else {
-            if quote.fee.compounded_fee_debit > 0 {
-                market
-                    .side_mut(fee_asset)
-                    .credit_reserve(quote.fee.compounded_fee_debit, true)?;
-            }
             prepared_transition.as_ref()
         };
         // Paid funding can scale the priced point down to the inventory. A
@@ -373,7 +360,6 @@ impl PreparedSwap {
             };
             market.checkpoint_amm_neutral_inventory_raw(current_slot, cache)?;
         } else {
-            require_eq!(quote.fee.compounded_fee_debit, 0, ErrorCode::BrokenInvariant);
             // A write-off rebuilt the vaults after the loss rebased the
             // curve, so the curve is refit to what they left.
             if rebuild_for_funding || socialized_loss {
@@ -399,12 +385,8 @@ impl PreparedSwap {
         // ordinary-sized steps. The configured fee uses the quote's own basis
         // and rounding, so without a premium it is the base fee itself.
         let refill_base_fee = if self.funds_depth_refill {
-            let basis = if fee_asset == quote.asset_in {
-                quote.fee.reserve_credit
-            } else {
-                quote.fee.gross_amount_out
-            };
-            super::fees::base_fee_amount_ceil(basis, market.config.swap_fee_bps)?.min(quote.fee.base_fee_debit)
+            super::fees::base_fee_amount_ceil(quote.fee.reserve_credit, market.config.swap_fee_bps)?
+                .min(quote.fee.base_fee_debit)
         } else {
             0
         };
@@ -671,19 +653,14 @@ impl SwapRequest {
     }
 }
 
-/// Settles a trade's own plan, with the LP fee it compounds, before the same
-/// operation writes off debt. Kept out of `apply`'s frame.
+/// Settles a trade's own plan before the same operation writes off debt.
+/// Kept out of `apply`'s frame.
 #[inline(never)]
 fn settle_trade_before_write_off(
     market: &mut Market,
     plan: &ConcentratedHlpTransition,
-    fee_asset: MarketAsset,
-    compounded_fee: u64,
     current_slot: u64,
 ) -> Result<Box<(HlpRebalanceReceipt, HlpRebalanceReceipt)>> {
-    if compounded_fee > 0 {
-        market.side_mut(fee_asset).credit_reserve(compounded_fee, true)?;
-    }
     let receipts = plan.consume_before_write_off(market, crate::transitions::ProtocolCash::IfCashAllows)?;
     // Paid funding can scale the priced point down; the loss reads the
     // curve, so it is refit there first.
@@ -785,17 +762,10 @@ fn settlement_cash_out(
 }
 
 pub(crate) fn split_claimable_fee_credit(fee: &SwapFeeBreakdown, total_credit: u64) -> Result<(u64, u64)> {
-    let claimable_base_fee = fee
-        .base_fee_debit
-        .checked_sub(fee.compounded_base_fee_debit)
-        .ok_or(ErrorCode::FeeMathOverflow)?;
-    let claimable_dynamic_surcharge = fee
-        .distributed_surcharge_debit
-        .checked_sub(fee.compounded_dynamic_surcharge_debit)
-        .ok_or(ErrorCode::FeeMathOverflow)?;
+    let claimable_base_fee = fee.base_fee_debit;
     require_eq!(
         claimable_base_fee
-            .checked_add(claimable_dynamic_surcharge)
+            .checked_add(fee.distributed_surcharge_debit)
             .ok_or(ErrorCode::FeeMathOverflow)?,
         fee.claimable_fee_debit,
         ErrorCode::BrokenInvariant

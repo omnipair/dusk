@@ -49,8 +49,6 @@ impl MarketSide {
         self.record_swap_fee_allocation(
             base_fee_credit,
             distributed_dynamic_surcharge_credit,
-            0,
-            0,
             protocol_fee_bps,
             protocol_auction_split,
             eligible_srlp_supply,

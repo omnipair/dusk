@@ -283,7 +283,7 @@ impl Market {
             .cash_repaid
             .checked_sub(cash_repaid)
             .ok_or(ErrorCode::MarketMathOverflow)?;
-        let (interest_paid, _) = self.clear_fixed_position_principal(
+        let interest_paid = self.clear_fixed_position_principal(
             borrow_position,
             debt_asset,
             cash_repaid,

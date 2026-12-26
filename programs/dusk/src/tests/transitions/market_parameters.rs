@@ -1,5 +1,5 @@
 use super::*;
-use crate::state::{FeeProfile, IrmConfig, DEFAULT_DAILY_BORROW_BPS};
+use crate::state::{FeeProfile, IrmConfig, MAX_DAILY_HLP_FUNDING_BPS};
 use crate::transitions::lending::{total_cash_backed_borrowed, GlobalSideHealth};
 use crate::transitions::{LeverageCollateralFee, MarketHealth};
 use proptest::prelude::*;
@@ -14,7 +14,7 @@ fn valid_config() -> MarketConfig {
         ema_half_life_ms: MIN_HALF_LIFE_MS,
         directional_ema_half_life_ms: MIN_HALF_LIFE_MS,
         curve_depth_ema_half_life_ms: MIN_HALF_LIFE_MS,
-        max_daily_borrow_bps: DEFAULT_DAILY_BORROW_BPS,
+        reserved: Default::default(),
         global_health_contribution_cap_bps: 15_000,
         amm: Default::default(),
         irm: Default::default(),
@@ -298,7 +298,6 @@ fn borrow_preserves_virtual_reserve_as_cash_plus_debt() {
     assert_eq!(market.base_side.reserves.live_reserve, 1_000_000);
     assert_eq!(market.base_side.reserves.cash_reserve, 900_000);
     assert_eq!(market.debt.fixed_base_debt().unwrap(), 100_000);
-    assert_eq!(market.base_side.daily_borrow_bucket.borrowed_bucket, 100_000);
     market.assert_virtual_reserve_invariant(MarketAsset::Base).unwrap();
     market.assert_virtual_reserve_invariant(MarketAsset::Quote).unwrap();
 }
@@ -343,7 +342,6 @@ fn borrow_never_exceeds_cash_headroom() {
         .unwrap_err();
 
     assert_eq!(err, anchor_lang::prelude::error!(ErrorCode::InsufficientBorrowHeadroom));
-    assert_eq!(market.base_side.daily_borrow_bucket.borrowed_bucket, 0);
     assert_eq!(position.fixed_base_shares, 0);
 }
 
@@ -935,7 +933,7 @@ fn global_health_contribution_keeps_collateral_when_its_cap_exceeds_raw_atoms() 
 fn borrow_depth_keeps_the_reserve_when_virtual_depth_exceeds_raw_atoms() {
     // A base mark a thousand times below spot puts the pessimistic virtual
     // base reserve near 3.2e19 atoms, beyond u64. The actual reserve binds;
-    // converting first reverted every borrow's daily-limit check.
+    // converting first reverted every daily-limit check.
     let mut market = memecoin_market();
     let spot = market.risk.base_price_ema_e18;
     market.risk.base_price_ema_e18 = spot / 1_000;
@@ -943,7 +941,7 @@ fn borrow_depth_keeps_the_reserve_when_virtual_depth_exceeds_raw_atoms() {
     let (base_depth, quote_depth) = market.pessimistic_borrow_reserve_depths(&market.risk).unwrap();
     assert_eq!(base_depth, market.curve_reserve(MarketAsset::Base).unwrap());
     assert!(quote_depth > 0);
-    assert!(market.daily_limit_for_side(MarketAsset::Base, DEFAULT_DAILY_BORROW_BPS).unwrap() > 0);
+    assert!(market.daily_limit_for_side(MarketAsset::Base, 2_000).unwrap() > 0);
 }
 
 #[test]
@@ -1387,7 +1385,7 @@ fn governance_and_preview_use_public_utilization_and_keep_the_eighty_percent_bou
 
     market.debt.fixed_base_shares = 300;
     market.debt.isolated_base_shares = 200;
-    let preview = market.lending_side_preview(MarketAsset::Base, 0).unwrap();
+    let preview = market.lending_side_preview(MarketAsset::Base).unwrap();
     assert_eq!((preview.fixed_debt, preview.isolated_debt, preview.hlp_funding_debt), (300, 200, 800));
     assert_eq!(preview.total_debt, 1_300);
     assert_eq!(preview.utilization_bps, 7_142);
@@ -1442,7 +1440,7 @@ fn typed_parameter_execution_changes_only_one_family_and_revision() {
         .execute_parameter_updates(&[MarketParameterUpdate::Fee(fee)], 1)
         .unwrap();
     assert_eq!(market.config.fee_profile(), fee);
-    assert_eq!(market.config.max_daily_borrow_bps, before_fee.max_daily_borrow_bps);
+    assert_eq!(market.config.irm, before_fee.irm);
     assert_eq!(market.parameter_revisions, [1, 0, 0, 0, 0, 0, 0]);
 
     let irm = IrmConfig {
@@ -1477,13 +1475,13 @@ fn typed_parameter_execution_changes_only_one_family_and_revision() {
 
     market
         .execute_parameter_updates(
-            &[MarketParameterUpdate::DailyBorrowLimit {
-                max_daily_borrow_bps: 3_000,
+            &[MarketParameterUpdate::DailyHlpFundingLimit {
+                max_daily_hlp_funding_bps: 3_000,
             }],
             4,
         )
         .unwrap();
-    assert_eq!(market.config.max_daily_borrow_bps, 3_000);
+    assert_eq!(market.hlp_funding_limit.max_daily_bps, 3_000);
     assert_eq!(market.parameter_revisions, [1, 0, 1, 1, 1, 0, 0]);
 
     market
@@ -1496,6 +1494,38 @@ fn typed_parameter_execution_changes_only_one_family_and_revision() {
         .unwrap();
     assert_eq!(market.config.amm.adjustment_step_nad, NAD / 500);
     assert_eq!(market.parameter_revisions, [1, 0, 1, 1, 1, 1, 0]);
+}
+
+/// Removed settings keep their encoding slots, so an update built for the
+/// earlier program never decodes as a different one: the daily borrow limit's
+/// slot is refused, every later update keeps its index, and a fee profile
+/// carrying a removed setting's bytes is refused.
+#[test]
+fn removed_setting_slots_are_refused_and_keep_later_encodings() {
+    let market = invariant_market(1_000_000, 1_000_000);
+    let index = |update: MarketParameterUpdate| update.try_to_vec().unwrap()[0];
+    assert_eq!(index(MarketParameterUpdate::Reserved { reserved: 0 }), 4);
+    assert_eq!(index(MarketParameterUpdate::CenterController { adjustment_step_nad: 0 }), 5);
+    assert_eq!(index(MarketParameterUpdate::Tranche { junior_income_share_bps: 0 }), 6);
+    assert_eq!(index(MarketParameterUpdate::OutflowCap { base_amount: 0, quote_amount: 0 }), 7);
+    assert_eq!(index(MarketParameterUpdate::DailyHlpFundingLimit { max_daily_hlp_funding_bps: 0 }), 8);
+    let refused = anchor_lang::error::Error::from(ErrorCode::InvalidParameterUpdate);
+    assert_eq!(
+        market
+            .validate_operator_updates(&[MarketParameterUpdate::Reserved { reserved: 2_000 }])
+            .unwrap_err(),
+        refused
+    );
+    let mut profile = market.config.fee_profile();
+    profile.base_fee_bps += 1;
+    market.validate_operator_updates(&[MarketParameterUpdate::Fee(profile)]).unwrap();
+    for reserved in [[1, 0, 0], [0, 0xC4, 0x09]] {
+        profile.reserved = reserved;
+        assert_eq!(
+            market.validate_operator_updates(&[MarketParameterUpdate::Fee(profile)]).unwrap_err(),
+            refused
+        );
+    }
 }
 
 #[test]
@@ -1522,26 +1552,6 @@ fn an_ema_update_caps_price_half_lives_at_three_hours_and_depth_at_twelve() {
             anchor_lang::prelude::error!(ErrorCode::InvalidHalfLife)
         );
     }
-}
-
-#[test]
-fn fee_compounding_rate_is_configurable_from_zero_through_one_hundred_percent() {
-    let config = invariant_market(1_000_000, 1_000_000).config;
-    for compounding_fee_bps in [0, 4_000, BPS_DENOMINATOR] {
-        let mut profile = config.fee_profile();
-        profile.compounding_fee_bps = compounding_fee_bps;
-        profile.validate().unwrap();
-        let mut updated = config;
-        updated.apply_fee_profile(profile).unwrap();
-        assert_eq!(updated.amm.compounding_fee_bps, compounding_fee_bps);
-    }
-
-    let mut invalid = config.fee_profile();
-    invalid.compounding_fee_bps = BPS_DENOMINATOR + 1;
-    assert_eq!(
-        invalid.validate().unwrap_err(),
-        anchor_lang::prelude::error!(ErrorCode::InvalidMarketConfig)
-    );
 }
 
 #[test]
@@ -1805,8 +1815,8 @@ fn utilization_rejection_rolls_back_old_parameter_checkpointing() {
 
     let error = market
         .execute_parameter_updates(
-            &[MarketParameterUpdate::DailyBorrowLimit {
-                max_daily_borrow_bps: 1_000,
+            &[MarketParameterUpdate::DailyHlpFundingLimit {
+                max_daily_hlp_funding_bps: 1_000,
             }],
             MS_PER_YEAR / TARGET_MS_PER_SLOT,
         )
@@ -1822,7 +1832,6 @@ fn hlp_funding_rate_change_checkpoints_its_own_buckets_under_the_old_rate() {
     market.hlp_funding_limit.max_daily_bps = 2_000;
     market.hlp_funding_limit.base.borrowed_bucket = 200_000;
     market.hlp_funding_limit.quote.borrowed_bucket = 150_000;
-    market.base_side.daily_borrow_bucket.borrowed_bucket = 7;
     let half_day_slot = MS_PER_DAY / TARGET_MS_PER_SLOT / 2;
     let update = |bps| {
         [MarketParameterUpdate::DailyHlpFundingLimit {
@@ -1831,14 +1840,15 @@ fn hlp_funding_rate_change_checkpoints_its_own_buckets_under_the_old_rate() {
     };
     assert!(market
         .clone()
-        .execute_parameter_updates(&update(crate::state::MAX_DAILY_BORROW_BPS + 1), half_day_slot)
+        .execute_parameter_updates(&update(MAX_DAILY_HLP_FUNDING_BPS + 1), half_day_slot)
         .is_err());
     assert!(market.clone().execute_parameter_updates(&update(2_000), half_day_slot).is_err());
-    // One bundle carries one daily limit.
-    let borrow = MarketParameterUpdate::DailyBorrowLimit {
-        max_daily_borrow_bps: 3_000,
+    // One bundle carries one daily-limit update.
+    let outflow = MarketParameterUpdate::OutflowCap {
+        base_amount: 1,
+        quote_amount: 1,
     };
-    assert!(crate::state::validate_parameter_update_set(&[borrow, update(3_000)[0].clone()]).is_err());
+    assert!(crate::state::validate_parameter_update_set(&[outflow, update(3_000)[0].clone()]).is_err());
 
     let mut expected = market.hlp_funding_limit;
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
@@ -1850,35 +1860,6 @@ fn hlp_funding_rate_change_checkpoints_its_own_buckets_under_the_old_rate() {
     assert_eq!(market.hlp_funding_limit.base.borrowed_bucket, expected.base.borrowed_bucket);
     assert_eq!(market.hlp_funding_limit.quote.borrowed_bucket, expected.quote.borrowed_bucket);
     assert!(expected.base.borrowed_bucket < 200_000);
-    // The public borrow limit and its buckets stay as they were.
-    assert_eq!(market.config.max_daily_borrow_bps, 2_000);
-    assert_eq!(market.base_side.daily_borrow_bucket.borrowed_bucket, 7);
-}
-
-#[test]
-fn daily_borrow_rate_change_checkpoints_both_buckets_under_the_old_rate() {
-    let mut market = invariant_market(1_000_000, 1_000_000);
-    assert_eq!(market.config.max_daily_borrow_bps, 2_000);
-    market.base_side.daily_borrow_bucket.borrowed_bucket = 200_000;
-    market.quote_side.daily_borrow_bucket.borrowed_bucket = 150_000;
-    let half_day_slot = MS_PER_DAY / TARGET_MS_PER_SLOT / 2;
-
-    market
-        .execute_parameter_updates(
-            &[MarketParameterUpdate::DailyBorrowLimit {
-                max_daily_borrow_bps: 3_000,
-            }],
-            half_day_slot,
-        )
-        .unwrap();
-
-    // The old 20%/day absolute rate is 200_000 atoms/day. Applying the new
-    // 30% rate retroactively would have released 150_000 instead of 100_000.
-    assert_eq!(market.base_side.daily_borrow_bucket.borrowed_bucket, 100_000);
-    assert_eq!(market.quote_side.daily_borrow_bucket.borrowed_bucket, 50_000);
-    assert_eq!(market.base_side.daily_borrow_bucket.last_decay_slot, half_day_slot);
-    assert_eq!(market.quote_side.daily_borrow_bucket.last_decay_slot, half_day_slot);
-    assert_eq!(market.config.max_daily_borrow_bps, 3_000);
 }
 
 #[test]
@@ -1892,8 +1873,8 @@ fn one_proposal_applies_every_family_and_advances_each_revision() {
     };
     let updates = [
         MarketParameterUpdate::Irm(irm.into()),
-        MarketParameterUpdate::DailyBorrowLimit {
-            max_daily_borrow_bps: 3_000,
+        MarketParameterUpdate::DailyHlpFundingLimit {
+            max_daily_hlp_funding_bps: 3_000,
         },
         MarketParameterUpdate::Tranche {
             junior_income_share_bps: 4_500,
@@ -1904,7 +1885,7 @@ fn one_proposal_applies_every_family_and_advances_each_revision() {
     market.execute_parameter_updates(&updates, 1).unwrap();
 
     assert_eq!(market.config.irm, irm);
-    assert_eq!(market.config.max_daily_borrow_bps, 3_000);
+    assert_eq!(market.hlp_funding_limit.max_daily_bps, 3_000);
     assert_eq!(market.config.fee_profile(), before.fee_profile());
     assert_eq!(market.config.amm, before.amm);
     assert_eq!(market.parameter_revisions, [0, 0, 1, 0, 1, 0, 1]);
@@ -1914,8 +1895,8 @@ fn one_proposal_applies_every_family_and_advances_each_revision() {
 #[test]
 fn update_sets_reject_repeated_unordered_or_unchanged_families() {
     let market = invariant_market(1_000_000, 1_000_000);
-    let borrow_limit = |bps| MarketParameterUpdate::DailyBorrowLimit {
-        max_daily_borrow_bps: bps,
+    let funding_limit = |bps| MarketParameterUpdate::DailyHlpFundingLimit {
+        max_daily_hlp_funding_bps: bps,
     };
     let irm = MarketParameterUpdate::Irm(
         IrmConfig {
@@ -1931,13 +1912,13 @@ fn update_sets_reject_repeated_unordered_or_unchanged_families() {
     assert_eq!(market.validate_parameter_updates(&[]).unwrap_err(), not_canonical);
     assert_eq!(
         market
-            .validate_parameter_updates(&[borrow_limit(3_000), borrow_limit(4_000)])
+            .validate_parameter_updates(&[funding_limit(2_000), funding_limit(3_000)])
             .unwrap_err(),
         not_canonical
     );
     assert_eq!(
         market
-            .validate_parameter_updates(&[borrow_limit(3_000), irm.clone()])
+            .validate_parameter_updates(&[funding_limit(3_000), irm.clone()])
             .unwrap_err(),
         not_canonical
     );
@@ -1945,15 +1926,15 @@ fn update_sets_reject_repeated_unordered_or_unchanged_families() {
     // rejects the whole proposal.
     assert_eq!(
         market
-            .validate_parameter_updates(&[irm.clone(), borrow_limit(market.config.max_daily_borrow_bps)])
+            .validate_parameter_updates(&[irm.clone(), funding_limit(market.hlp_funding_limit.max_daily_bps)])
             .unwrap_err(),
         anchor_lang::prelude::error!(ErrorCode::ParameterUpdateNotMeaningful)
     );
     // One out-of-bounds family rejects the whole proposal.
     assert!(market
-        .validate_parameter_updates(&[irm.clone(), borrow_limit(MAX_DAILY_BORROW_BPS + 1)])
+        .validate_parameter_updates(&[irm.clone(), funding_limit(MAX_DAILY_HLP_FUNDING_BPS + 1)])
         .is_err());
-    market.validate_parameter_updates(&[irm, borrow_limit(3_000)]).unwrap();
+    market.validate_parameter_updates(&[irm, funding_limit(3_000)]).unwrap();
 }
 
 #[test]
@@ -1967,8 +1948,8 @@ fn a_failing_multi_family_execution_leaves_every_family_untouched() {
     let error = market
         .execute_parameter_updates(
             &[
-                MarketParameterUpdate::DailyBorrowLimit {
-                    max_daily_borrow_bps: 1_000,
+                MarketParameterUpdate::DailyHlpFundingLimit {
+                    max_daily_hlp_funding_bps: 1_000,
                 },
                 MarketParameterUpdate::Tranche {
                     junior_income_share_bps: 4_500,
@@ -1993,7 +1974,7 @@ fn failed_configuration_restores_live_hlp_funding_checkpoints() {
     market.base_side.reserves.cash_reserve -= principal;
     let before = market.try_to_vec().unwrap();
     let result = market.execute_parameter_updates(
-        &[MarketParameterUpdate::DailyBorrowLimit { max_daily_borrow_bps: 1_000 }],
+        &[MarketParameterUpdate::DailyHlpFundingLimit { max_daily_hlp_funding_bps: 1_000 }],
         100,
     );
     assert!(result.is_err());
@@ -2003,24 +1984,25 @@ fn failed_configuration_restores_live_hlp_funding_checkpoints() {
 #[test]
 fn every_family_closes_its_windows_before_any_family_moves() {
     let half_day_slot = MS_PER_DAY / TARGET_MS_PER_SLOT / 2;
-    let borrow_limit = MarketParameterUpdate::DailyBorrowLimit {
-        max_daily_borrow_bps: 3_000,
+    let funding_limit = MarketParameterUpdate::DailyHlpFundingLimit {
+        max_daily_hlp_funding_bps: 3_000,
     };
     let reshaped = || {
         let mut market = controller_market(1_000_000, 1_000_000);
         market.finalize_amm_transition_and_observe_risk(0).unwrap();
-        market.base_side.daily_borrow_bucket.borrowed_bucket = 200_000;
-        market.quote_side.daily_borrow_bucket.borrowed_bucket = 150_000;
+        market.hlp_funding_limit.max_daily_bps = 2_000;
+        market.hlp_funding_limit.base.borrowed_bucket = 200_000;
+        market.hlp_funding_limit.quote.borrowed_bucket = 150_000;
         market
     };
 
     let mut alone = reshaped();
     alone
-        .execute_parameter_updates(core::slice::from_ref(&borrow_limit), half_day_slot)
+        .execute_parameter_updates(core::slice::from_ref(&funding_limit), half_day_slot)
         .unwrap();
 
-    // The curve family runs first and rebuilds the risk depths, but the borrow
-    // buckets still refill at the old rate against the old depths.
+    // The curve family runs first and rebuilds the risk depths, but the hLP
+    // funding buckets still refill at the old rate against the old depths.
     let mut together = reshaped();
     together
         .execute_parameter_updates(
@@ -2031,21 +2013,15 @@ fn every_family_closes_its_windows_before_any_family_moves() {
                     core_half_width_bps: 100,
                     fade_width_bps: 400,
                 },
-                borrow_limit,
+                funding_limit,
             ],
             half_day_slot,
         )
         .unwrap();
 
     for (together, alone) in [
-        (
-            together.base_side.daily_borrow_bucket,
-            alone.base_side.daily_borrow_bucket,
-        ),
-        (
-            together.quote_side.daily_borrow_bucket,
-            alone.quote_side.daily_borrow_bucket,
-        ),
+        (together.hlp_funding_limit.base, alone.hlp_funding_limit.base),
+        (together.hlp_funding_limit.quote, alone.hlp_funding_limit.quote),
     ] {
         assert_eq!(together.try_to_vec().unwrap(), alone.try_to_vec().unwrap());
         assert!(together.borrowed_bucket > 0 && together.last_decay_slot == half_day_slot);
@@ -2365,8 +2341,6 @@ fn launch_configuration_is_frozen_at_start_while_runtime_fees_remain_governable(
     }
     let mut runtime = original;
     runtime.base_fee_bps = 100;
-    runtime.compounding_fee_bps = 10_000;
-    runtime.swap_fee_collect_mode = SWAP_FEE_COLLECT_QUOTE_ONLY;
     assert!(market
         .assert_launch_settings_unchanged_after_start(&[MarketParameterUpdate::Fee(runtime)], 100)
         .is_ok());
@@ -2435,31 +2409,6 @@ fn controller_market(base_cash: u64, quote_cash: u64) -> Market {
     // Concentration targets require the minimum concentrated base fee.
     market.config.swap_fee_bps = MIN_CONCENTRATED_SWAP_FEE_BPS;
     market
-}
-
-#[test]
-fn same_slot_borrow_and_repay_loops_do_not_exhaust_the_daily_limit() {
-    let debt_asset = MarketAsset::Quote;
-    let mut market = invariant_market(1_000_000, 1_000_000);
-    let mut position = borrow_position_for_debt(debt_asset, 600_000);
-    let limit = market
-        .daily_limit_for_side(debt_asset, market.config.max_daily_borrow_bps)
-        .unwrap();
-    let amount = limit / 2;
-    assert!(amount > 0);
-    // Gross accounting filled the bucket after two loops and refused the third.
-    for _ in 0..10 {
-        market.borrow(&mut position, debt_asset, amount, 0, 0).unwrap();
-        let credit = market
-            .fixed_repayment_for_max(&position, debt_asset, amount * 2)
-            .unwrap()
-            .cash_repaid;
-        market.repay(&mut position, debt_asset, credit).unwrap();
-        assert_eq!(market.side(debt_asset).daily_borrow_bucket.borrowed_bucket, 0);
-    }
-    market.borrow(&mut position, debt_asset, limit, 0, 0).unwrap();
-    assert!(market.borrow(&mut position, debt_asset, 1, 0, 0).is_err());
-    market.assert_market_invariants().unwrap();
 }
 
 /// By design, a collateral withdrawal is limited by the position alone, so it

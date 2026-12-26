@@ -23,7 +23,6 @@ fn vs_base_market(start_slot: u64) -> Market {
         ema_half_life_ms: 60_000,
         directional_ema_half_life_ms: 60_000,
         curve_depth_ema_half_life_ms: 60_000,
-        max_daily_borrow_bps: crate::state::MAX_DAILY_BORROW_BPS,
         global_health_contribution_cap_bps: 15_000,
         amm: AmmConfig {
             peak_amplification_nad: 10 * NAD,
@@ -36,7 +35,6 @@ fn vs_base_market(start_slot: u64) -> Market {
             volatility_cap_nad: NAD / 5,
             divergence_fee_coefficient_nad: 10 * NAD,
             volatility_fee_coefficient_nad: NAD / 10,
-            compounding_fee_bps: 2_500,
             ..AmmConfig::default()
         },
         ..MarketConfig::default()
@@ -116,10 +114,8 @@ fn vs_settle(m: &mut Market, q: HlpFlashQuote, resumed: u128, slot: u64) -> Resu
     m.settle_hlp_flash_recovery(q, resumed, slot).map(|_| ())
 }
 
-fn vs_market(mode: u8, compounding: u16, amp: u64) -> Market {
+fn vs_market(amp: u64) -> Market {
     let mut m = vs_base_market(1);
-    m.config.amm.swap_fee_collect_mode = mode;
-    m.config.amm.compounding_fee_bps = compounding;
     m.config.amm.peak_amplification_nad = amp * NAD;
     if amp == 1 {
         m.config.amm.core_half_width_bps = 0;
@@ -128,8 +124,8 @@ fn vs_market(mode: u8, compounding: u16, amp: u64) -> Market {
     m
 }
 
-fn vs_thin_pool(mode: u8, compounding: u16, keep_bps: u64, slot: u64) -> (Market, u64) {
-    let mut m = vs_market(mode, compounding, 10);
+fn vs_thin_pool(keep_bps: u64, slot: u64) -> (Market, u64) {
+    let mut m = vs_market(10);
     let victim = vs_deposit(&mut m, 100_000_000_000, 100_000_000_000, 1);
     let early = vs_deposit(&mut m, 100_000_000_000_000, 100_000_000_000_000, 1);
     vs_hlp(&mut m, 100_000_000_000, 1);
@@ -316,7 +312,7 @@ fn a_curve_sold_close_that_writes_off_accrued_interest_settles() {
 /// a vault that owes 30% funding settles.
 #[test]
 fn a_loss_after_a_sale_that_paid_vault_funding_settles() {
-    let mut m = vs_market(0, 0, 10);
+    let mut m = vs_market(10);
     m.add_liquidity(23_084_944_815, 23_084_944_815).unwrap();
     m.finalize_amm_transition_and_observe_risk(1).unwrap();
     m.deposit_single_sided(MarketAsset::Base, 21_152_113_836, 1).unwrap();
@@ -352,65 +348,61 @@ fn a_loss_after_a_sale_that_paid_vault_funding_settles() {
 /// 10.6% on a 40k sale from a 100k pool.
 #[test]
 fn a_curve_sold_loss_charges_a_vault_only_its_share() {
-    for compounding in [0_u16, 2_500] {
-        for vault in [MarketAsset::Base, MarketAsset::Quote] {
-            for debt_asset in [MarketAsset::Base, MarketAsset::Quote] {
-                let mut m = vs_market(0, compounding, 10);
-                m.add_liquidity(100_000_000_000, 100_000_000_000).unwrap();
-                m.finalize_amm_transition_and_observe_risk(1).unwrap();
-                m.deposit_single_sided(vault, 50_000_000_000, 1).unwrap();
-                m.finalize_amm_transition_and_observe_risk(1).unwrap();
-                let supply = match vault {
-                    MarketAsset::Base => m.base_hlp_vault.hlp_supply,
-                    MarketAsset::Quote => m.quote_hlp_vault.hlp_supply,
-                };
-                let sale = 40_000_000_000;
-                let out = vs_sale_output(&m, debt_asset, sale, 2).unwrap();
-                let close = |debt: u64| {
-                    let mut t = m.clone();
-                    let p = vs_seed(&mut t, debt_asset, debt, sale);
-                    let (t, done, _) = vs_close(&t, &p, debt_asset, 2).unwrap();
-                    t.assert_market_invariants().unwrap();
-                    (t.quote_hlp_withdrawal(vault, supply).unwrap(), done.lifecycle.socialized_principal_loss)
-                };
-                let (no_loss, none) = close(out);
-                let (one_atom, loss) = close(out + 1);
-                assert_eq!(none, 0);
-                assert!(loss > 0);
-                assert!(
-                    no_loss.abs_diff(one_atom) <= no_loss / 100_000,
-                    "compounding {compounding} vault {vault:?} debt {debt_asset:?}: {no_loss} -> {one_atom}"
-                );
-            }
+    for vault in [MarketAsset::Base, MarketAsset::Quote] {
+        for debt_asset in [MarketAsset::Base, MarketAsset::Quote] {
+            let mut m = vs_market(10);
+            m.add_liquidity(100_000_000_000, 100_000_000_000).unwrap();
+            m.finalize_amm_transition_and_observe_risk(1).unwrap();
+            m.deposit_single_sided(vault, 50_000_000_000, 1).unwrap();
+            m.finalize_amm_transition_and_observe_risk(1).unwrap();
+            let supply = match vault {
+                MarketAsset::Base => m.base_hlp_vault.hlp_supply,
+                MarketAsset::Quote => m.quote_hlp_vault.hlp_supply,
+            };
+            let sale = 40_000_000_000;
+            let out = vs_sale_output(&m, debt_asset, sale, 2).unwrap();
+            let close = |debt: u64| {
+                let mut t = m.clone();
+                let p = vs_seed(&mut t, debt_asset, debt, sale);
+                let (t, done, _) = vs_close(&t, &p, debt_asset, 2).unwrap();
+                t.assert_market_invariants().unwrap();
+                (t.quote_hlp_withdrawal(vault, supply).unwrap(), done.lifecycle.socialized_principal_loss)
+            };
+            let (no_loss, none) = close(out);
+            let (one_atom, loss) = close(out + 1);
+            assert_eq!(none, 0);
+            assert!(loss > 0);
+            assert!(
+                no_loss.abs_diff(one_atom) <= no_loss / 100_000,
+                "vault {vault:?} debt {debt_asset:?}: {no_loss} -> {one_atom}"
+            );
         }
     }
 }
 
 /// After a write-off the stored curve is the curve of the point the close
-/// leaves, with fee compounding off as well as on.
+/// leaves.
 #[test]
 fn a_write_off_leaves_a_refit_curve() {
-    for compounding in [0_u16, 2_500] {
-        for debt_asset in [MarketAsset::Base, MarketAsset::Quote] {
-            for loss in [1_u64, 1_000_000, 10_000_000_000] {
-                let mut m = vs_market(0, compounding, 10);
-                m.add_liquidity(100_000_000_000, 100_000_000_000).unwrap();
-                m.finalize_amm_transition_and_observe_risk(1).unwrap();
-                m.deposit_single_sided(MarketAsset::Base, 50_000_000_000, 1).unwrap();
-                m.finalize_amm_transition_and_observe_risk(1).unwrap();
-                let sale = 20_000_000_000;
-                let out = vs_sale_output(&m, debt_asset, sale, 2).unwrap();
-                let p = vs_seed(&mut m, debt_asset, out + loss, sale);
-                let (t, done, _) = vs_close(&m, &p, debt_asset, 2).unwrap();
-                assert!(done.lifecycle.socialized_principal_loss > 0);
-                let mut fresh = t.clone();
-                fresh.checkpoint_amm_neutral_inventory_raw(2, None).unwrap();
-                let depth = |m: &Market| {
-                    let c = &m.amm.concentrated_curve_cache;
-                    c.tail_liquidity + c.concentrated_liquidity
-                };
-                assert_eq!(depth(&t), depth(&fresh), "compounding {compounding} debt {debt_asset:?} loss {loss}");
-            }
+    for debt_asset in [MarketAsset::Base, MarketAsset::Quote] {
+        for loss in [1_u64, 1_000_000, 10_000_000_000] {
+            let mut m = vs_market(10);
+            m.add_liquidity(100_000_000_000, 100_000_000_000).unwrap();
+            m.finalize_amm_transition_and_observe_risk(1).unwrap();
+            m.deposit_single_sided(MarketAsset::Base, 50_000_000_000, 1).unwrap();
+            m.finalize_amm_transition_and_observe_risk(1).unwrap();
+            let sale = 20_000_000_000;
+            let out = vs_sale_output(&m, debt_asset, sale, 2).unwrap();
+            let p = vs_seed(&mut m, debt_asset, out + loss, sale);
+            let (t, done, _) = vs_close(&m, &p, debt_asset, 2).unwrap();
+            assert!(done.lifecycle.socialized_principal_loss > 0);
+            let mut fresh = t.clone();
+            fresh.checkpoint_amm_neutral_inventory_raw(2, None).unwrap();
+            let depth = |m: &Market| {
+                let c = &m.amm.concentrated_curve_cache;
+                c.tail_liquidity + c.concentrated_liquidity
+            };
+            assert_eq!(depth(&t), depth(&fresh), "debt {debt_asset:?} loss {loss}");
         }
     }
 }
@@ -432,133 +424,78 @@ fn vs_begin_state(m: &mut Market, slot: u64) {
 fn a_flash_rescue_begins_with_the_slots_center_decision() {
     let fee = LeverageCollateralFee::default();
     let mut rescued = 0;
-    for compounding in [0_u16, 2_500] {
-        for (keep_bps, funding_bps) in [(0_u64, 0_u128), (30, 0), (300, 0), (0, 3_000), (30, 3_000), (300, 3_000)] {
-            let (mut m, _) = vs_thin_pool(0, compounding, keep_bps, 5_500);
-            // Funding owed past the vault's claim keeps it rescuable after
-            // the bucket deploys.
-            if funding_bps > 0 {
-                m.debt.quote_borrow_index_nad += u128::from(NAD) * funding_bps / 10_000;
-                m.recognize_interest(MarketAsset::Quote).unwrap();
-            }
-            let slot = vs_due_deployment(&m, 5_501, 5_700, 1).expect("a funded center move is due");
-            let bucket = m.base_side.reserves.protected_recenter_reserve + m.quote_side.reserves.protected_recenter_reserve;
-            vs_begin_state(&mut m, slot);
-            assert_eq!(m.amm.last_adjustment_slot, slot, "compounding {compounding} keep {keep_bps}");
-            let decided = m.base_side.reserves.protected_recenter_reserve + m.quote_side.reserves.protected_recenter_reserve;
-            assert!(decided < bucket, "compounding {compounding} keep {keep_bps}: the due move did not deploy at begin");
-            let Ok((hq, res)) = vs_quote(&m, fee) else { continue };
-            let center = m.amm.center_price_e18;
-            for asset_in in [MarketAsset::Base, MarketAsset::Quote] {
-                let size = (m.side(asset_in).reserves.live_reserve / 10) as u64;
-                let round_trip = |rescue: bool| {
-                    let mut t = m.clone();
-                    if rescue {
-                        t.begin_hlp_flash_recovery(hq).unwrap();
-                    }
-                    let (pushed, _) = vs_swap(&mut t, asset_in, size, slot).unwrap();
-                    if rescue {
-                        vs_settle(&mut t, hq, res, slot).unwrap();
-                    }
-                    let (back, _) = vs_swap(&mut t, asset_in.opposite(), pushed.amount_out, slot).unwrap();
-                    (back.amount_out, t)
-                };
-                let (plain, _) = round_trip(false);
-                let (inside, t) = round_trip(true);
-                assert_eq!(t.amm.center_price_e18, center, "compounding {compounding} keep {keep_bps}");
-                let left = t.base_side.reserves.protected_recenter_reserve + t.quote_side.reserves.protected_recenter_reserve;
-                assert!(left >= decided, "compounding {compounding} keep {keep_bps}: the bucket deployed after begin");
-                assert!(inside < size && inside <= plain + plain / 1_000_000, "compounding {compounding} keep {keep_bps}: {size} -> {inside} (plain {plain})");
-            }
-            rescued += 1;
+    for (keep_bps, funding_bps) in [(0_u64, 0_u128), (30, 0), (300, 0), (0, 3_000), (30, 3_000), (300, 3_000)] {
+        let (mut m, _) = vs_thin_pool(keep_bps, 5_500);
+        // Funding owed past the vault's claim keeps it rescuable after
+        // the bucket deploys.
+        if funding_bps > 0 {
+            m.debt.quote_borrow_index_nad += u128::from(NAD) * funding_bps / 10_000;
+            m.recognize_interest(MarketAsset::Quote).unwrap();
         }
+        let slot = vs_due_deployment(&m, 5_501, 5_700, 1).expect("a funded center move is due");
+        let bucket = m.base_side.reserves.protected_recenter_reserve + m.quote_side.reserves.protected_recenter_reserve;
+        vs_begin_state(&mut m, slot);
+        assert_eq!(m.amm.last_adjustment_slot, slot, "keep {keep_bps}");
+        let decided = m.base_side.reserves.protected_recenter_reserve + m.quote_side.reserves.protected_recenter_reserve;
+        assert!(decided < bucket, "keep {keep_bps}: the due move did not deploy at begin");
+        let Ok((hq, res)) = vs_quote(&m, fee) else { continue };
+        let center = m.amm.center_price_e18;
+        for asset_in in [MarketAsset::Base, MarketAsset::Quote] {
+            let size = (m.side(asset_in).reserves.live_reserve / 10) as u64;
+            let round_trip = |rescue: bool| {
+                let mut t = m.clone();
+                if rescue {
+                    t.begin_hlp_flash_recovery(hq).unwrap();
+                }
+                let (pushed, _) = vs_swap(&mut t, asset_in, size, slot).unwrap();
+                if rescue {
+                    vs_settle(&mut t, hq, res, slot).unwrap();
+                }
+                let (back, _) = vs_swap(&mut t, asset_in.opposite(), pushed.amount_out, slot).unwrap();
+                (back.amount_out, t)
+            };
+            let (plain, _) = round_trip(false);
+            let (inside, t) = round_trip(true);
+            assert_eq!(t.amm.center_price_e18, center, "keep {keep_bps}");
+            let left = t.base_side.reserves.protected_recenter_reserve + t.quote_side.reserves.protected_recenter_reserve;
+            assert!(left >= decided, "keep {keep_bps}: the bucket deployed after begin");
+            assert!(inside < size && inside <= plain + plain / 1_000_000, "keep {keep_bps}: {size} -> {inside} (plain {plain})");
+        }
+        rescued += 1;
     }
     assert!(rescued > 0, "the fixture needs a rescue that opens after the decision");
 }
 
 /// A flash rescue resumes its vault at the equity its quote judged, so no
 /// principal enters the pool until it settles: an srLP deposit is refused and
-/// LP fees are paid out instead of compounded. A swap inside the rescue then
-/// leaves the vault and the other LPs where the same swap after it does.
+/// LP fees are paid out. A swap inside the rescue then leaves the vault and
+/// the other LPs where the same swap after it does.
 #[test]
 fn no_principal_enters_the_pool_while_a_flash_rescue_is_open() {
     let fee = LeverageCollateralFee::default();
-    for compounding in [0_u16, 2_500] {
-        let slot = 5_500;
-        let (mut m, victim) = vs_thin_pool(0, compounding, 30, slot);
-        vs_begin_state(&mut m, slot);
-        let (hq, res) = vs_quote(&m, fee).expect("a rescue opens");
-        let read = |mut t: Market| {
-            let exit = vs_exit_vault(&mut t, slot);
-            (exit, srlp_principal_amount(&t, MarketAsset::Base, victim))
-        };
-        let size = 1_000_000_000;
-        let mut first = m.clone();
-        first.begin_hlp_flash_recovery(hq).unwrap();
-        vs_settle(&mut first, hq, res, slot).unwrap();
-        let (open, _) = vs_swap(&mut first, MarketAsset::Base, size, slot).unwrap();
-        assert_eq!(open.fee.compounded_fee_debit > 0, compounding > 0);
-        let first = read(first);
+    let slot = 5_500;
+    let (mut m, victim) = vs_thin_pool(30, slot);
+    vs_begin_state(&mut m, slot);
+    let (hq, res) = vs_quote(&m, fee).expect("a rescue opens");
+    let read = |mut t: Market| {
+        let exit = vs_exit_vault(&mut t, slot);
+        (exit, srlp_principal_amount(&t, MarketAsset::Base, victim))
+    };
+    let size = 1_000_000_000;
+    let mut first = m.clone();
+    first.begin_hlp_flash_recovery(hq).unwrap();
+    vs_settle(&mut first, hq, res, slot).unwrap();
+    vs_swap(&mut first, MarketAsset::Base, size, slot).unwrap();
+    let first = read(first);
 
-        let mut inside = m.clone();
-        inside.begin_hlp_flash_recovery(hq).unwrap();
-        let refused = inside.clone().add_liquidity(1_000_000_000, 1_000_000_000).err().expect("an srLP deposit inside the rescue");
-        assert!(format!("{refused:?}").contains("LiquidationSessionActive"), "{refused:?}");
-        let (paid, _) = vs_swap(&mut inside, MarketAsset::Base, size, slot).unwrap();
-        assert_eq!(paid.fee.compounded_fee_debit, 0);
-        assert!(paid.fee.claimable_fee_debit > 0);
-        vs_settle(&mut inside, hq, res, slot).unwrap();
-        let inside = read(inside);
-        assert!(first.0.abs_diff(inside.0) <= first.0 / 100_000, "compounding {compounding}: vault {first:?} {inside:?}");
-        assert!(first.1.abs_diff(inside.1) <= first.1 / 100_000, "compounding {compounding}: other LP {first:?} {inside:?}");
-    }
-}
-
-
-/// A swap's surcharge split is judged on the trade before its recovery bonus,
-/// as the quote judged it: a swap whose bonus meets a nearly full bucket
-/// settles.
-#[test]
-fn a_recovery_bonus_beside_a_nearly_full_bucket_settles() {
-    let mut exercised = 0;
-    for keep_bps in [30_u64, 100, 300] {
-        for slot in [10_000_000_u64, 20_000_000] {
-            let (m, _) = vs_thin_pool(1, 0, keep_bps, slot);
-            let (live, bucket) = (
-                m.base_side.reserves.live_reserve as u64,
-                m.base_side.reserves.protected_recenter_reserve,
-            );
-            let quote_for = |size: u64| {
-                let mut t = m.clone();
-                vs_swap(&mut t, MarketAsset::Quote, size, slot).map(|(q, _)| q)
-            };
-            let (mut lo, mut hi) = (1_000_u64, m.quote_side.reserves.live_reserve as u64 * 200);
-            while hi - lo > 1 {
-                let mid = lo + (hi - lo) / 2;
-                match quote_for(mid) {
-                    Ok(q) if q.gross_amount_out < live.saturating_sub(bucket) => lo = mid,
-                    _ => hi = mid,
-                }
-            }
-            let steps = 400_u64;
-            for i in 0..steps {
-                let size = lo - lo / 10 + lo / 5 / steps * i;
-                match quote_for(size) {
-                    Ok(q) => {
-                        if q.recovery.bonus_output > 0
-                            && q.fee.retained_surcharge > 0
-                            && q.fee.retained_surcharge < q.fee.dynamic_surcharge_debit
-                        {
-                            exercised += 1;
-                        }
-                    }
-                    Err(e) => assert!(
-                        !format!("{e:?}").contains("BrokenInvariant"),
-                        "keep {keep_bps} slot {slot} size {size}: {e:?}"
-                    ),
-                }
-            }
-        }
-    }
-    assert!(exercised > 0, "the fixture needs a bonus beside a partly full bucket");
+    let mut inside = m.clone();
+    inside.begin_hlp_flash_recovery(hq).unwrap();
+    let refused = inside.clone().add_liquidity(1_000_000_000, 1_000_000_000).err().expect("an srLP deposit inside the rescue");
+    assert!(format!("{refused:?}").contains("LiquidationSessionActive"), "{refused:?}");
+    let (paid, _) = vs_swap(&mut inside, MarketAsset::Base, size, slot).unwrap();
+    assert!(paid.fee.claimable_fee_debit > 0);
+    vs_settle(&mut inside, hq, res, slot).unwrap();
+    let inside = read(inside);
+    assert!(first.0.abs_diff(inside.0) <= first.0 / 100_000, "vault {first:?} {inside:?}");
+    assert!(first.1.abs_diff(inside.1) <= first.1 / 100_000, "other LP {first:?} {inside:?}");
 }

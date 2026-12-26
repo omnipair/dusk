@@ -428,10 +428,6 @@ const acceptedOneUseHelpers = new Map([
   // separate from market writes. Boundary tests exercise index overflow,
   // exhausted LP units, fee conservation, repayment, and liquidation recovery.
   ["programs/dusk/src/transitions/lending/accrual.rs", new Set(["unbounded_accrual_index"])],
-  // Separate SBF frames keep the large swap/market scratch state out of the
-  // caller's 4 KiB stack. These boundaries are exercised by native liquidation
-  // and compound-fee conservation tests and the executable SBF paths.
-  ["programs/dusk/src/transitions/amm/compounding.rs", new Set(["prepare_post_settlement_compounding", "compound_quoted_fee"])],
   // A curve-sold liquidation settles its trade's own hLP plan before the
   // write-off in its own SBF frame, out of `PreparedSwap::apply`, whose
   // host suite overflowed a 64 MB test stack when such a step was inlined.
@@ -527,8 +523,6 @@ const acceptedOneUseHelpers = new Map([
       // ordinary-only and hLP accounting branches share one function body.
       "integrated_curve_state_without_hlp",
       "integrated_hlp_curve_state_with_mark_nad",
-      "output_denominated_dynamic_fee",
-      "split_compounded_swap_fee",
       "commit_concentrated_recenter",
     ]),
   ],
@@ -613,7 +607,7 @@ const acceptedOneUseHelpers = new Map([
   ],
   [
     "programs/dusk/src/transitions/liquidity/hlp/integrated.rs",
-    new Set(["refresh_hlp_endpoint",
+    new Set([
       "apply_hlp_recovery_bonus",
       "quote_integrated_exact_in",
     ]),
@@ -746,7 +740,12 @@ acceptedOneUseHelpers.get("programs/dusk/src/transitions/amm/mod.rs").add("finis
 // A native valuation's 696-byte quote needs its own SBF frame. On the swap
 // evaluation frame it overlapped the stack-argument slots of that frame's calls.
 acceptedOneUseHelpers.get("programs/dusk/src/transitions/amm/mod.rs").add("native_valuation_amount_out_nad");
-acceptedOneUseHelpers.set("programs/dusk/src/transitions/amm/oracle.rs", new Set(["quote_oracle_integrated"]));
+// The settled-endpoint certificate check keeps its own SBF frame, apart from
+// the quote finisher that calls it.
+acceptedOneUseHelpers.set(
+  "programs/dusk/src/transitions/amm/oracle.rs",
+  new Set(["quote_oracle_integrated", "oracle_endpoint_within_certificate"]),
+);
 // Authenticate the immutable oracle policy before the atomic operator update.
 acceptedOneUseHelpers.get("programs/dusk/src/transitions/market_config.rs").add("execute_parameter_updates_authenticated");
 // Historical marks measure volatility only. The repayment boundary explicitly

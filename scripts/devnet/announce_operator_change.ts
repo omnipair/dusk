@@ -11,7 +11,7 @@ import { createHash } from "crypto";
 import { readFileSync } from "fs";
 import { homedir } from "os";
 import { join } from "path";
-import { Dusk, dailyBorrowLimitParameterUpdate } from "../../packages/dusk-sdk/dist/index.js";
+import { Dusk, dailyHlpFundingLimitParameterUpdate } from "../../packages/dusk-sdk/dist/index.js";
 
 const API = process.env.DUSK_API_URL ?? "https://dusk-api-production-291f.up.railway.app";
 const RPC = process.env.DUSK_RPC_URL ?? "https://api.devnet.solana.com";
@@ -41,18 +41,18 @@ async function main() {
 
   // The description is content-addressed: the chain stores the hash and length,
   // and the URI is where a reader fetches the text. Nothing fetches it here.
-  const description = "Raise the daily borrow limit so the devnet acceptance matrix can exercise operator changes end to end.";
+  const description = "Change the daily hLP funding limit so the devnet acceptance matrix can exercise operator changes end to end.";
   const bytes = Buffer.from(description, "utf8");
 
   const created = await dusk.operator.announce({
     market,
     operator: owner,
     payer: owner,
-    updates: [dailyBorrowLimitParameterUpdate(Number(process.env.MAX_DAILY_BORROW_BPS ?? "2500"))],
+    updates: [dailyHlpFundingLimitParameterUpdate(Number(process.env.MAX_DAILY_HLP_FUNDING_BPS ?? "2500"))],
     metadata: {
       version: 1,
-      title: "Devnet: raise the daily borrow limit",
-      descriptionUri: "https://omnipair.fi/proposals/devnet-daily-borrow-limit.md",
+      title: "Devnet: change the daily hLP funding limit",
+      descriptionUri: "https://omnipair.fi/proposals/devnet-daily-hlp-funding-limit.md",
       descriptionSha256: Array.from(createHash("sha256").update(bytes).digest()),
       descriptionLen: bytes.length,
     },

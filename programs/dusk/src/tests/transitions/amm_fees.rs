@@ -622,23 +622,21 @@ fn split_child_swaps_still_pay_the_base_fee() {
 }
 
 #[test]
-fn volatility_fee_rounds_up_on_both_fee_sides_within_the_gross_caps() {
+fn volatility_fee_rounds_up_within_the_gross_caps() {
     let mut config = default_config();
     config.base_fee_bps = 0;
     config.divergence_fee_share_cap_bps = 0;
-    let charges = |gross| {
+    let charge = |gross| {
         let one = price(1);
-        let input = quote_dynamic_fee(config, pre(one, NAD / 10, 0), path(gross, one, one, 0, 0)).unwrap();
-        let output = super::super::output_denominated_dynamic_fee(gross, gross, 0, NAD / 10, 0, config).unwrap();
-        [input.volatility_surcharge_amount, output.volatility_surcharge_amount]
+        quote_dynamic_fee(config, pre(one, NAD / 10, 0), path(gross, one, one, 0, 0))
+            .unwrap()
+            .volatility_surcharge_amount
     };
-    assert_eq!(charges(1), [0, 0]);
-    assert_eq!(charges(10), [1, 1]);
-    let bulk = charges(1_000);
-    for side in 0..2 {
-        assert!(bulk[side] > 1);
-        assert!(100 * charges(10)[side] >= bulk[side]);
-    }
+    assert_eq!(charge(1), 0);
+    assert_eq!(charge(10), 1);
+    let bulk = charge(1_000);
+    assert!(bulk > 1);
+    assert!(100 * charge(10) >= bulk);
 }
 
 /// The threshold as a binary search over the displacement itself, on the rate

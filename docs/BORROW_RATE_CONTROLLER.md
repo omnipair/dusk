@@ -57,7 +57,7 @@ is not a per-market parameter.
 ## Liquidity admission
 
 New borrowing is bounded by executable cash, collateral and aggregate market
-health, and the conservative-depth daily public-borrow bucket. There is no
+health, and the outflow circuit breaker. There is no
 utilization admission cap: utilization above its target raises the market rate
 over the configured half-life instead of rejecting an otherwise valid loan.
 

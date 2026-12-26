@@ -17,7 +17,6 @@ struct Shape {
     /// Each vault's deposit as a fraction of its reserve; zero for no vault.
     vaults: [u64; 2],
     fee_bps: u16,
-    compounding_bps: u16,
     amplification: u64,
     junior_bps: u16,
     /// How many times the reserves behind each srLP share have grown.
@@ -34,7 +33,6 @@ const BTC: Shape = Shape {
     index: 1_037_000_000,
     vaults: [23, 200],
     fee_bps: 25,
-    compounding_bps: 2_500,
     amplification: 1,
     junior_bps: 5_000,
     grown: 1,
@@ -64,7 +62,7 @@ fn build(shape: &Shape) -> Market {
     }
     assert!(market.tranches.junior_reserve_shares > 0);
     market.config.swap_fee_bps = shape.fee_bps;
-    market.config.amm = AmmConfig { compounding_fee_bps: shape.compounding_bps, ..AmmConfig::default() };
+    market.config.amm = AmmConfig::default();
     if shape.amplification > 1 {
         market.config.amm.peak_amplification_nad = shape.amplification * NAD;
         market.config.amm.core_half_width_bps = 150;
@@ -310,11 +308,8 @@ impl Mark {
 
     fn holdings(&self, market: &Market, owner: Owner) -> f64 {
         // The srLP outside the vaults, which senior and junior hold together.
-        // Junior also owns the part of a share its compounded fees have not
-        // completed yet.
-        let part = market.tranches.junior_compound_carry_q64 as f64 / 18_446_744_073_709_551_616.0;
-        let shares = shares_outside_vaults(market) as f64 + part;
-        let junior = market.tranches.junior_reserve_shares as f64 + part;
+        let shares = shares_outside_vaults(market) as f64;
+        let junior = market.tranches.junior_reserve_shares as f64;
         let principal = |part: f64| {
             // Funding a vault owes is the LPs' already, as interest.
             let backed = |asset| market.curve_reserve(asset).unwrap() as f64 - market.hlp_funding_debt(asset).unwrap() as f64;
@@ -398,7 +393,7 @@ fn round_trip(market: &Market, kind: u64, asset: MarketAsset, amount: u64, part:
 /// collect that part again and again: with the payments off, markets below pay
 /// such a caller. With them, no single round trip leaves any group of owners
 /// ahead, so no number of them does. Nothing makes the part larger: not an srLP
-/// share worth thousands of atoms, as compounded fees can make it, nor a trade
+/// share worth thousands of atoms, nor a trade
 /// many times the pool, after which one atom of debt is worth as many of the
 /// target.
 #[test]
@@ -413,22 +408,22 @@ fn no_round_trip_earns_the_settlement_rounding() {
     let shapes = [
         BTC,
         Shape { vaults: [0, 200], amplification: 10, ..BTC },
-        // One vault, a fee that compounds in full, and a doubled index.
-        Shape { vaults: [23, 0], compounding_bps: 10_000, index: 3_300_000_000, ..BTC },
+        // One vault and a doubled index.
+        Shape { vaults: [23, 0], index: 3_300_000_000, ..BTC },
         // A whole token worth a thousand dollars, on both sides.
         Shape { decimals: [0, 0], pool: [100_013, 100_007], fee_bps: 1, ..BTC },
         Shape { decimals: [2, 2], pool: [100_137_123, 100_137_077], vaults: [200, 0], ..BTC },
-        Shape { decimals: [6, 6], pool: [1_001_371_000_033, 1_001_370_000_077], fee_bps: 0, compounding_bps: 0, ..BTC },
+        Shape { decimals: [6, 6], pool: [1_001_371_000_033, 1_001_370_000_077], fee_bps: 0, ..BTC },
         // Large vaults, with junior taking most of every fee, and little of it.
         Shape { vaults: [4, 4], junior_bps: 9_000, ..BTC },
         Shape { vaults: [2, 2], junior_bps: 1_000, amplification: 10, ..BTC },
-        Shape { decimals: [2, 2], pool: [100_137_123, 100_137_077], vaults: [4, 4], junior_bps: 9_000, compounding_bps: 0, ..BTC },
+        Shape { decimals: [2, 2], pool: [100_137_123, 100_137_077], vaults: [4, 4], junior_bps: 9_000, ..BTC },
         // An srLP share worth 40, 3,000 and 250,000 atoms of each token.
         Shape { decimals: [6, 6], pool: [1_001_371_033, 1_001_370_077], vaults: [23, 5], grown: 40, ..BTC },
-        Shape { decimals: [6, 6], pool: [10_013_713, 10_013_707], vaults: [4, 0], grown: 3_000, fee_bps: 1, compounding_bps: 10_000, ..BTC },
-        Shape { decimals: [6, 6], pool: [100_137, 100_139], vaults: [10, 40], grown: 250_000, fee_bps: 1, compounding_bps: 10_000, amplification: 10, ..BTC },
+        Shape { decimals: [6, 6], pool: [10_013_713, 10_013_707], vaults: [4, 0], grown: 3_000, fee_bps: 1, ..BTC },
+        Shape { decimals: [6, 6], pool: [100_137, 100_139], vaults: [10, 40], grown: 250_000, fee_bps: 1, amplification: 10, ..BTC },
         // Market units no finer than the atoms.
-        Shape { decimals: [12, 12], pool: [1_001_371_033, 1_001_370_077], fee_bps: 0, compounding_bps: 0, vaults: [4, 5], ..BTC },
+        Shape { decimals: [12, 12], pool: [1_001_371_033, 1_001_370_077], fee_bps: 0, vaults: [4, 5], ..BTC },
         Shape { decimals: [12, 9], pool: [1_001_371_000_033, 1_001_370_077], vaults: [23, 23], ..BTC },
         Shape { decimals: [9, 12], pool: [17_115_769_600_567, 8_242_311], index: 41_000_000_007, vaults: [0, 5], amplification: 10, fee_bps: 1, ..BTC },
         // Spot far from the price EMA, either way.
@@ -523,8 +518,8 @@ fn an_entry_never_costs_the_holders_it_joins() {
 fn positions_opened_before_a_vault_close_at_its_cost_by_atoms_only() {
     for shape in [
         Shape { vaults: [0, 0], ..BTC },
-        Shape { decimals: [6, 6], pool: [10_013_713, 10_013_707], grown: 3_000, fee_bps: 1, compounding_bps: 10_000, vaults: [0, 0], ..BTC },
-        Shape { decimals: [6, 6], pool: [100_137, 100_139], grown: 250_000, fee_bps: 1, compounding_bps: 10_000, vaults: [0, 0], ..BTC },
+        Shape { decimals: [6, 6], pool: [10_013_713, 10_013_707], grown: 3_000, fee_bps: 1, vaults: [0, 0], ..BTC },
+        Shape { decimals: [6, 6], pool: [100_137, 100_139], grown: 250_000, fee_bps: 1, vaults: [0, 0], ..BTC },
     ] {
         let mut market = build(&shape);
         let mut positions = Vec::new();
@@ -581,13 +576,13 @@ fn an_entry_fits_the_largest_amounts_of_far_apart_mints() {
 /// the point where the fee covers it alone.
 #[test]
 fn every_trade_gives_each_vault_an_atom_of_its_target() {
-    for (junior_bps, vaults, fee_bps, compounding_bps, grown) in
-        [(1_000, [4, 4], 25, 0), (5_000, [23, 200], 25, 2_500), (9_000, [4, 4], 25, 0), (9_000, [3, 40], 100, 2_500), (5_000, [8, 0], 5, 0)]
+    for (junior_bps, vaults, fee_bps, grown) in
+        [(1_000, [4, 4], 25), (5_000, [23, 200], 25), (9_000, [4, 4], 25), (9_000, [3, 40], 100), (5_000, [8, 0], 5)]
         .into_iter()
         .flat_map(|shape| [(1, shape), (50, shape)])
-        .map(|(grown, shape)| (shape.0, shape.1, shape.2, shape.3, grown))
+        .map(|(grown, shape)| (shape.0, shape.1, shape.2, grown))
     {
-        let market = ready(&build(&Shape { junior_bps, vaults, fee_bps, compounding_bps, grown, ..BTC }));
+        let market = ready(&build(&Shape { junior_bps, vaults, fee_bps, grown, ..BTC }));
         let prices = current_hlp_curve_prices(&market).unwrap();
         let mut covered = [0, 0];
         for asset in [Base, Quote] {
@@ -651,7 +646,7 @@ fn only_dust_trades_pay_settlement_rounding() {
     assert!(market.base_hlp_vault.quote_swap_fee_growth_index_q64 > index);
 
     // No live vault, nothing to round: even one atom trades whole.
-    let mut plain = build(&Shape { vaults: [0, 0], fee_bps: 0, compounding_bps: 0, ..BTC });
+    let mut plain = build(&Shape { vaults: [0, 0], fee_bps: 0, ..BTC });
     let quote = prepare(&mut plain, Base, 1, SwapCashPolicy::Spot).unwrap().quote;
     assert_eq!(quote.settlement_rounding, SettlementRounding::default());
 }
@@ -660,7 +655,7 @@ fn only_dust_trades_pay_settlement_rounding() {
 /// cheaper: they are valued at the price EMA, which a transaction cannot move.
 #[test]
 fn a_push_does_not_cheapen_the_payment() {
-    let start = build(&Shape { fee_bps: 0, compounding_bps: 0, ..BTC });
+    let start = build(&Shape { fee_bps: 0, ..BTC });
     for (vault, input) in [(Base, Quote), (Quote, Base)] {
         let owed = |market: &Market| {
             let paid = prepare(&mut market.clone(), input, 5_000_000, SwapCashPolicy::Spot).unwrap().quote.settlement_rounding;
@@ -704,7 +699,7 @@ fn a_full_close_and_a_liquidation_never_pay_settlement_rounding() {
     // An opening pays twice what a swap of the same size does.
     let borrow = SwapCashPolicy::Borrow { asset: Quote, amount: 1 };
     let pays = |policy| {
-        let quote = prepare(&mut build(&Shape { fee_bps: 0, compounding_bps: 0, ..BTC }), Quote, 100_000, policy).unwrap().quote;
+        let quote = prepare(&mut build(&Shape { fee_bps: 0, ..BTC }), Quote, 100_000, policy).unwrap().quote;
         quote.settlement_rounding.total()
     };
     assert_eq!(pays(borrow), 2 * pays(SwapCashPolicy::Spot));

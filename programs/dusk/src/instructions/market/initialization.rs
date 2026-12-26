@@ -263,6 +263,13 @@ impl<'info> InitializeMarket<'info> {
         validate_lp_metadata_args(&args.quote_hlp_metadata)?;
 
         args.config.validate()?;
+        // Reserved configuration bytes start at zero, so a later field placed
+        // there starts unset.
+        require!(
+            args.config.reserved == [0; crate::state::MARKET_CONFIG_RESERVED_BYTES]
+                && args.config.amm.reserved == [0; crate::state::AMM_CONFIG_RESERVED_BYTES],
+            ErrorCode::InvalidMarketConfig
+        );
         require!(
             args.operator_interest_share_bps <= crate::state::MAX_OPERATOR_INTEREST_SHARE_BPS,
             ErrorCode::OperatorPolicyExceeded
@@ -416,9 +423,9 @@ impl<'info> InitializeMarket<'info> {
             ctx.accounts.market.quote_side.asset_mint,
         )?
         .0;
-        // Vault deposits get a day's funding of their own, as large as the
-        // public borrowers'.
-        ctx.accounts.market.hlp_funding_limit.max_daily_bps = ctx.accounts.market.config.max_daily_borrow_bps;
+        // Vault deposits start at the largest daily funding share; the
+        // operator can lower it.
+        ctx.accounts.market.hlp_funding_limit.max_daily_bps = crate::state::MAX_DAILY_HLP_FUNDING_BPS;
         *ctx.accounts.market.outflow = crate::state::OutflowState {
             cap_bps: ctx.accounts.futarchy_authority.outflow_cap_bps,
             sides: [

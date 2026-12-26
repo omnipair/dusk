@@ -48,8 +48,8 @@ impl Market {
         reference.amm.initialized = true;
         reference.amm.center_price_e18 = price;
         reference.amm.concentrated_curve_cache = cache;
-        // These shares only affect the discarded virtual fee-compounding end.
-        // The real prepared swap separately captures all fee/yield ownership.
+        // The reference only values a sale. The real prepared swap captures
+        // all fee and yield ownership.
         reference.base_hlp_vault.srlp_shares = 0;
         reference.quote_hlp_vault.srlp_shares = 0;
         let state = IntegratedCurveState {

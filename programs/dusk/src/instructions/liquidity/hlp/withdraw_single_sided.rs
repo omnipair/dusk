@@ -393,8 +393,6 @@ impl<'info> WithdrawSingleSided<'info> {
             ctx.accounts.market.side_mut(target_asset).record_swap_fee_allocation(
                 protocol_revenue,
                 0,
-                0,
-                0,
                 BPS_DENOMINATOR,
                 ctx.accounts.futarchy_authority.protocol_auction_split,
                 srlp_supply,

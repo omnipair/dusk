@@ -716,7 +716,7 @@ export function defaultMarketConfig() {
     emaHalfLifeMs: new anchor.BN(duskEnv("EMA_HALF_LIFE_MS", "600000")),
     directionalEmaHalfLifeMs: new anchor.BN(duskEnv("DIRECTIONAL_EMA_HALF_LIFE_MS", "600000")),
     curveDepthEmaHalfLifeMs: new anchor.BN(duskEnv("CURVE_DEPTH_EMA_HALF_LIFE_MS", "600000")),
-    maxDailyBorrowBps: Number(duskEnv("MAX_DAILY_BORROW_BPS", "2000")),
+    reserved: [0, 0],
     globalHealthContributionCapBps: Number(
       duskEnv("GLOBAL_HEALTH_CONTRIBUTION_CAP_BPS", "15000")
     ),
@@ -745,8 +745,7 @@ export function defaultAmmConfig() {
     volatilityCapNad: new anchor.BN(duskEnv("AMM_VOLATILITY_CAP_NAD", "0")),
     divergenceFeeCoefficientNad: new anchor.BN(duskEnv("AMM_DIVERGENCE_FEE_COEFFICIENT_NAD", "0")),
     volatilityFeeCoefficientNad: new anchor.BN(duskEnv("AMM_VOLATILITY_FEE_COEFFICIENT_NAD", "0")),
-    swapFeeCollectMode: Number(duskEnv("AMM_SWAP_FEE_COLLECT_MODE", "0")),
-    compoundingFeeBps: Number(duskEnv("AMM_COMPOUNDING_FEE_BPS", "0")),
+    reserved: [0, 0, 0],
     launchFeeStartBps: Number(duskEnv("AMM_LAUNCH_FEE_START_BPS", "0")),
     launchFeeDurationSeconds: new anchor.BN(duskEnv("AMM_LAUNCH_FEE_DURATION_SECONDS", "0")),
     launchFeeDecayMode: Number(duskEnv("AMM_LAUNCH_FEE_DECAY_MODE", "0")),

@@ -24,8 +24,6 @@ pub(crate) struct LendingSidePreview {
     pub isolated_debt: u128,
     pub hlp_funding_debt: u128,
     pub total_debt: u128,
-    pub daily_borrow_limit: u64,
-    pub daily_borrow_remaining: u64,
 }
 
 /// One side's executable marginal price and symmetric risk EMA, quoted in the
@@ -41,7 +39,6 @@ pub(crate) struct BorrowCapacityQuote {
     pub collateral_value_nad: u128,
     pub max_debt_by_health: u64,
     pub max_debt_by_cash: u64,
-    pub max_debt_by_daily_limit: u64,
     pub max_debt: u64,
     pub projected_debt_amount: u64,
     /// Debt the projected borrow records after share rounding, which can be
@@ -73,7 +70,7 @@ pub(crate) struct PositionDebtSideQuote {
 }
 
 impl Market {
-    pub(crate) fn lending_side_preview(&self, asset: MarketAsset, slot: u64) -> Result<LendingSidePreview> {
+    pub(crate) fn lending_side_preview(&self, asset: MarketAsset) -> Result<LendingSidePreview> {
         let side = self.side(asset);
         let (base_depth, quote_depth) = self.pessimistic_borrow_reserve_depths(&self.risk)?;
         let conservative_depth_nad = match asset {
@@ -98,11 +95,6 @@ impl Market {
             .checked_add(hlp_funding_debt)
             .ok_or(ErrorCode::MarketMathOverflow)?;
         let utilization_bps = utilization_bps(public_debt, side.reserves.cash_reserve as u128)?;
-        let daily_borrow_limit = self.daily_limit_for_side(asset, self.config.max_daily_borrow_bps)?;
-        let daily_borrow_remaining = self
-            .side(asset)
-            .daily_borrow_bucket
-            .remaining(daily_borrow_limit, slot)?;
 
         Ok(LendingSidePreview {
             conservative_depth_nad,
@@ -113,8 +105,6 @@ impl Market {
             isolated_debt,
             hlp_funding_debt,
             total_debt,
-            daily_borrow_limit,
-            daily_borrow_remaining,
         })
     }
 
@@ -143,7 +133,6 @@ impl Market {
         collateral_amount: u64,
         fees: LendingCollateralFees,
         projected_borrow_amount: Option<u64>,
-        slot: u64,
     ) -> Result<BorrowCapacityQuote> {
         let collateral_fee = fees.for_asset(collateral_asset);
         let collateral_exit_credit = collateral_fee.unwind_credit(collateral_amount)?;
@@ -153,14 +142,11 @@ impl Market {
         let risk = self.current_risk()?;
         let collateral_value_nad = self.collateral_value_nad(collateral_asset, collateral_exit_credit, &risk)?;
         let max_debt_by_cash = self.borrow_cash_headroom(debt_asset)?;
-        let daily_limit = self.daily_limit_for_side(debt_asset, self.config.max_daily_borrow_bps)?;
-        let max_debt_by_daily_limit = debt_side.daily_borrow_bucket.remaining(daily_limit, slot)?;
         if collateral_exit_credit == 0 {
             return Ok(BorrowCapacityQuote {
                 collateral_value_nad: 0,
                 max_debt_by_health: 0,
                 max_debt_by_cash,
-                max_debt_by_daily_limit,
                 max_debt: 0,
                 projected_debt_amount: projected_borrow_amount.unwrap_or(0),
                 projected_debt: u64::try_from(Debt::shares_to_debt(
@@ -213,7 +199,7 @@ impl Market {
                 low
             }
         };
-        let max_debt = max_debt_by_terms.min(max_debt_by_cash).min(max_debt_by_daily_limit);
+        let max_debt = max_debt_by_terms.min(max_debt_by_cash);
         let projected_debt_amount = projected_borrow_amount.unwrap_or(max_debt);
         let (projected_terms, projected_contribution, projected_debt) = context.terms(projected_debt_amount)?;
         let projected_debt_nad = self.normalize_amount(projected_debt, debt_side.asset_decimals)?;
@@ -245,7 +231,7 @@ impl Market {
             collateral_value_nad,
             max_debt_by_health: max_debt_by_terms,
             max_debt_by_cash,
-            max_debt_by_daily_limit,
+
             max_debt,
             projected_debt_amount,
             projected_debt: u64::try_from(projected_debt).map_err(|_| ErrorCode::MarketMathOverflow)?,
@@ -570,7 +556,6 @@ impl Market {
         collateral_asset: MarketAsset,
         projected_borrow_amount: Option<u64>,
         borrow_capacity: bool,
-        slot: u64,
         fees: LendingCollateralFees,
     ) -> Result<PositionCapacityQuote> {
         let collateral_fee = fees.for_asset(collateral_asset);
@@ -663,9 +648,7 @@ impl Market {
             collateral_reserve_nad,
             debt_reserve_nad,
         };
-        let daily_limit = self.daily_limit_for_side(debt_asset, self.config.max_daily_borrow_bps)?;
         let cash_limit = self.borrow_cash_headroom(debt_asset)?;
-        let daily_remaining = self.side(debt_asset).daily_borrow_bucket.remaining(daily_limit, slot)?;
         let collateral_value_nad = borrow_context.impact_value_nad;
         let max_debt_nad_by_collateral = collateral_value_nad
             .checked_mul(max_cf_bps_from_liquidation_cf(MAX_COLLATERAL_FACTOR_BPS) as u128)
@@ -675,10 +658,7 @@ impl Market {
             self.denormalize_amount_floor(max_debt_nad_by_collateral, self.side(debt_asset).asset_decimals)?;
         let existing_debt_u64 = u64::try_from(existing_debt).unwrap_or(u64::MAX);
         let collateral_limited_headroom = max_debt_by_collateral.saturating_sub(existing_debt_u64);
-        let upper = cash_limit
-            .min(daily_remaining)
-            .min(collateral_limited_headroom)
-            .min(i64::MAX as u64);
+        let upper = cash_limit.min(collateral_limited_headroom).min(i64::MAX as u64);
         let mut low = 0;
         let mut high = if borrow_capacity && !wiped && collateral_exit_credit > 0 {
             upper

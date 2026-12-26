@@ -11,7 +11,7 @@ use anchor_lang::prelude::*;
 use crate::errors::ErrorCode;
 
 use crate::{
-    math::{mul_div_u128, Price, Rounding},
+    math::mul_div_u128,
     transitions::amm::{
         ConcentratedCurveDirection, ConcentratedCurveGeometry, ConcentratedCurvePoint, ConcentratedCurveQuote,
     },
@@ -39,10 +39,7 @@ pub(crate) struct IntegratedCurveState {
     // are frozen for one quote, so trader cash moves both ledgers equally.
     pub ordinary_base_book_offset: i128,
     pub ordinary_quote_book_offset: i128,
-    /// Compounded revenue changes junior common units, never senior wallet units.
-    pub junior_compound: Option<(u64, u64, u8, u16, u64)>,
-    /// Rebuild income remains seed-only custody until the wiped cohort is archived.
-    pub junior_seed_compound: u64,
+
     pub base_atom_nad: u128,
     pub quote_atom_nad: u128,
     /// Frozen vaults retain their actual LP shares and indexed debt. Their
@@ -213,16 +210,6 @@ pub(crate) struct IntegratedFrozenFeeQuote {
     pub executable: IntegratedExactInQuote,
 }
 
-impl IntegratedFrozenFeeQuote {
-    pub(crate) fn refresh_hlp_endpoint(&mut self, start: &IntegratedCurveState) -> Result<()> {
-        let end = &self.executable.end;
-        self.executable.hlp = materialized_hlp_endpoint(*end)?;
-        self.executable.base_hlp_quote_debt_delta = signed_delta(end.base_hlp_quote_debt, start.base_hlp_quote_debt)?;
-        self.executable.quote_hlp_base_debt_delta = signed_delta(end.quote_hlp_base_debt, start.quote_hlp_base_debt)?;
-        Ok(())
-    }
-}
-
 fn signed_delta(end: u128, start: u128) -> Result<i128> {
     if end >= start {
         i128::try_from(end - start).map_err(|_| ErrorCode::MarketMathOverflow.into())
@@ -281,117 +268,6 @@ pub(crate) fn apply_hlp_recovery_bonus(
         .amount_out
         .checked_add(bonus_output_nad)
         .ok_or(ErrorCode::MarketMathOverflow)?;
-    Ok(())
-}
-
-/// Adds one already-priced LP fee to total reserves and attributes its value
-/// to the srLP owners which existed before the swap. Ordinary srLP supply stays
-/// fixed; each hLP's pro-rata fee gain is converted into its target-asset
-/// equity at the frozen concentrated curve endpoint price, then the one-sided
-/// claims and debts are reconstructed algebraically.
-pub(crate) fn apply_compounded_srlp_fee_to_end(
-    start: IntegratedCurveState,
-    end: &mut IntegratedCurveState,
-    fee_is_base: bool,
-    compounded_fee_nad: u128,
-    endpoint_price_e18: u128,
-    eligible_srlp_supply: u64,
-    base_hlp_srlp_shares: u64,
-    quote_hlp_srlp_shares: u64,
-    senior_fee_nad: u128,
-) -> Result<()> {
-    if compounded_fee_nad == 0 {
-        return Ok(());
-    }
-    require!(eligible_srlp_supply > 0, ErrorCode::SupplyUnderflow);
-    require!(endpoint_price_e18 > 0, ErrorCode::InvalidSettlementPrice);
-    require_gte!(
-        eligible_srlp_supply,
-        base_hlp_srlp_shares
-            .checked_add(quote_hlp_srlp_shares)
-            .ok_or(ErrorCode::SupplyOverflow)?,
-        ErrorCode::SupplyUnderflow
-    );
-
-    let base_hlp_fee = mul_div_u128(
-        senior_fee_nad,
-        base_hlp_srlp_shares as u128,
-        eligible_srlp_supply as u128,
-    )?;
-    let quote_hlp_fee = mul_div_u128(
-        senior_fee_nad,
-        quote_hlp_srlp_shares as u128,
-        eligible_srlp_supply as u128,
-    )?;
-    // Compounding is an internal, endpoint-priced ownership transition. A
-    // fee already denominated in an hLP's target asset grows that equity
-    // directly. The opposite-target hLP exchanges its pro-rata fee against
-    // the ordinary tranche at the frozen trader endpoint: its fee asset stays
-    // in ordinary reserves and the equal target value moves from ordinary
-    // reserves into hLP equity. Thus the only external reserve addition is
-    // exactly `compounded_fee_nad`; the matching hedge debt remains the sole
-    // additional funded reserve movement.
-    // A frozen cohort still earns its proportional fee through fixed srLP
-    // ownership. Keep that fee in the static tranche instead of turning it
-    // into a new positive hLP equity and silently unfreezing its hedge.
-    let base_hlp_fee = if start.frozen_hlp_mask & 1 != 0 {
-        0
-    } else {
-        base_hlp_fee
-    };
-    let quote_hlp_fee = if start.frozen_hlp_mask & 2 != 0 {
-        0
-    } else {
-        quote_hlp_fee
-    };
-    if fee_is_base {
-        let quote_equity_gain = Price::value_at(quote_hlp_fee, endpoint_price_e18, Rounding::Down)?;
-        end.ordinary_base = end
-            .ordinary_base
-            .checked_add(
-                compounded_fee_nad
-                    .checked_sub(base_hlp_fee)
-                    .ok_or(ErrorCode::MarketMathOverflow)?,
-            )
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-        end.ordinary_quote = end
-            .ordinary_quote
-            .checked_sub(quote_equity_gain)
-            .ok_or(ErrorCode::InsufficientLiquidity)?;
-        end.base_hlp_equity = end
-            .base_hlp_equity
-            .checked_add(base_hlp_fee)
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-        end.quote_hlp_equity = end
-            .quote_hlp_equity
-            .checked_add(quote_equity_gain)
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-    } else {
-        let base_equity_gain = Price::amount_for(base_hlp_fee, endpoint_price_e18, Rounding::Down)?;
-        end.ordinary_quote = end
-            .ordinary_quote
-            .checked_add(
-                compounded_fee_nad
-                    .checked_sub(quote_hlp_fee)
-                    .ok_or(ErrorCode::MarketMathOverflow)?,
-            )
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-        end.ordinary_base = end
-            .ordinary_base
-            .checked_sub(base_equity_gain)
-            .ok_or(ErrorCode::InsufficientLiquidity)?;
-        end.quote_hlp_equity = end
-            .quote_hlp_equity
-            .checked_add(quote_hlp_fee)
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-        end.base_hlp_equity = end
-            .base_hlp_equity
-            .checked_add(base_equity_gain)
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-    }
-    let hlp = reconstruct_hlp_endpoint(*end)?;
-    end.base_hlp_quote_debt = hlp.base_hlp_quote_debt;
-    end.quote_hlp_base_debt = hlp.quote_hlp_base_debt;
     Ok(())
 }
 

@@ -1,7 +1,7 @@
 // The daily limit on hLP deposit funding, exits that settle funding first, and
 // the account extension that adds the limit to an older market.
 use super::*;
-use crate::state::MAX_DAILY_BORROW_BPS;
+use crate::state::MAX_DAILY_HLP_FUNDING_BPS;
 use crate::transitions::amm::SwapRequest;
 use MarketAsset::{Base, Quote};
 
@@ -13,7 +13,6 @@ fn market(limit_bps: u16) -> Market {
     [m.base_side.asset_decimals, m.quote_side.asset_decimals] = [6, 6];
     m.debt.base_borrow_index_nad = NAD as u128;
     m.debt.quote_borrow_index_nad = NAD as u128;
-    m.config.max_daily_borrow_bps = MAX_DAILY_BORROW_BPS;
     m.add_liquidity(1_000_000 * T, 1_000_000 * T).unwrap();
     m.finalize_amm_transition_and_observe_risk(1).unwrap();
     m.hlp_funding_limit.max_daily_bps = limit_bps;
@@ -74,8 +73,6 @@ fn hlp_deposits_add_at_most_a_day_of_funding_on_their_own_limit() {
             deposit(&mut m.clone(), target, 2 * T, 2).unwrap_err(),
             ErrorCode::HlpDailyLimitExceeded.into()
         );
-        // Public borrowing keeps its own day.
-        assert_eq!(m.side(borrowed).daily_borrow_bucket.borrowed_bucket, 0);
         // A swap re-hedges the vault and meters nothing.
         let filled = m.hlp_funding_limit.bucket_mut(borrowed).borrowed_bucket;
         swap(&mut m, borrowed, 10_000 * T, 2);
@@ -147,15 +144,14 @@ fn a_push_around_a_deposit_neither_widens_nor_uses_up_the_day() {
 
 #[test]
 fn an_older_market_account_is_extended_once() {
-    let mut m = market(0);
-    m.config.max_daily_borrow_bps = 1_234;
+    let m = market(0);
     let mut bytes = Vec::new();
     m.try_serialize(&mut bytes).unwrap();
     assert_eq!(bytes.len(), 8 + Market::INIT_SPACE);
     let old = bytes[..bytes.len() - Market::APPENDED_SPACE].to_vec();
     assert!(Market::try_deserialize(&mut old.as_slice()).is_err());
     let appended = Market::appended_fields(&old).unwrap();
-    assert_eq!(appended.max_daily_bps, 1_234);
+    assert_eq!(appended.max_daily_bps, MAX_DAILY_HLP_FUNDING_BPS);
     assert_eq!(appended.base.borrowed_bucket + appended.quote.borrowed_bucket, 0);
     assert_eq!(
         Market::appended_fields(&bytes).err().unwrap(),
@@ -168,9 +164,8 @@ fn an_older_market_account_is_extended_once() {
     extended.extend(appended.try_to_vec().unwrap());
     extended.extend([0_u8; 16]);
     let back = Market::try_deserialize(&mut extended.as_slice()).unwrap();
-    assert_eq!(back.hlp_funding_limit.max_daily_bps, 1_234);
+    assert_eq!(back.hlp_funding_limit.max_daily_bps, MAX_DAILY_HLP_FUNDING_BPS);
     assert_eq!(back.oracle_ceiling_loss, 0);
-    assert_eq!(back.config.max_daily_borrow_bps, 1_234);
 }
 
 /// Unpaid interest of a fifth to nine tenths of a vault's debt, in pools where

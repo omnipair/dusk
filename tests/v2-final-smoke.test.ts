@@ -111,7 +111,7 @@ import { DuskTranches } from "../packages/dusk-sdk/src/tranche-client.js";
 import { DuskYield } from "../packages/dusk-sdk/src/yield-client.js";
 import { DuskLiquidations } from "../packages/dusk-sdk/src/liquidation-client.js";
 import { DuskOperator } from "../packages/dusk-sdk/src/operator-client.js";
-import { dailyBorrowLimitParameterUpdate, feeParameterUpdate, irmParameterUpdate, concentrationParameterUpdate, emaHalfLivesParameterUpdate, centerControllerParameterUpdate, trancheParameterUpdate } from "../packages/dusk-sdk/src/parameters.js";
+import { dailyHlpFundingLimitParameterUpdate, feeParameterUpdate, irmParameterUpdate, concentrationParameterUpdate, emaHalfLivesParameterUpdate, centerControllerParameterUpdate, trancheParameterUpdate } from "../packages/dusk-sdk/src/parameters.js";
 import { DuskWrite } from "../packages/dusk-sdk/src/write.js";
 import { marketParamsHash } from "../packages/dusk-sdk/src/market-bootstrap.js";
 import { marketCreationLookupTablePlan, marketCreationV0Transaction, operatorChangeV0Transaction } from "../packages/dusk-sdk/src/market-launch.js";
@@ -282,7 +282,7 @@ function marketConfig() {
     emaHalfLifeMs: new BN(60_000),
     directionalEmaHalfLifeMs: new BN(60_000),
     curveDepthEmaHalfLifeMs: new BN(60_000),
-    maxDailyBorrowBps: 2_000,
+    reserved: [0, 0],
     globalHealthContributionCapBps: 15_000,
     amm: {
       peakAmplificationNad: new BN("1000000000"),
@@ -295,8 +295,7 @@ function marketConfig() {
       volatilityCapNad: new BN(0),
       divergenceFeeCoefficientNad: new BN(0),
       volatilityFeeCoefficientNad: new BN(0),
-      swapFeeCollectMode: 0,
-      compoundingFeeBps: 0,
+      reserved: [0, 0, 0],
       launchFeeStartBps: 0,
       launchFeeDurationSeconds: new BN(0),
       launchFeeDecayMode: 0,
@@ -308,7 +307,6 @@ function marketConfig() {
       launchRateLimitIncrementBps: 0,
       launchRateLimitMaxFeeBps: 0,
       launchRateLimitDurationSeconds: new BN(0),
-      reserved: [],
     },
     irm: {
       lowerSignalNad: new BN(50_000_000),
@@ -2522,7 +2520,6 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         if (highDecimalConcentrated)
           config.amm.divergenceFeeCoefficientNad = new BN("10000000000");
       }
-      config.amm.compoundingFeeBps = 5_000;
       const fixture = await addBalancedLiquidity(181, {
         ...config,
         swapFeeBps: 30,
@@ -5106,7 +5103,6 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     config.amm.peakAmplificationNad = new BN(3_000_000_000);
     config.amm.coreHalfWidthBps = 250;
     config.amm.fadeWidthBps = 500;
-    config.amm.compoundingFeeBps = 0;
     const f = await addBalancedLiquidity(301, config, {
       baseDeposit: 1_000 * unit, quoteDeposit: 1_000 * unit,
       minSrlp: 1, baseMint: 5_000 * unit, quoteMint: 5_000 * unit,
@@ -5653,8 +5649,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     await expectSwapMarketState(cpiEvent(ethSwap.transaction, "swapExecuted"), ethUsdc.market);
   });
 
-  // The first mainnet market's settings: 10x with a base hLP vault, both
-  // dynamic fees and compounding. Each quote prices the divergence surcharge
+  // The first mainnet market's settings: 10x with a base hLP vault and both
+  // dynamic fees. Each quote prices the divergence surcharge
   // along its path, and an opening quotes the curve four times, so this costs
   // far more than the same trades on the static-fee fixtures.
   it("measures a swap and a leverage opening with every dynamic fee on", async function () {
@@ -5667,7 +5663,6 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       centerEmaHalfLifeMs: new BN(600_000), volatilityHalfLifeMs: new BN(600_000),
       volatilityShockCapNad: new BN(1_000_000_000), volatilityCapNad: new BN(1_000_000_000),
       divergenceFeeCoefficientNad: new BN(3_000_000), volatilityFeeCoefficientNad: new BN(2_000_000),
-      compoundingFeeBps: 2_500,
     });
     const label = "dynamic_fees_hlp";
     const fixture = await addBalancedLiquidity(930, config, {
@@ -6780,7 +6775,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     }
   });
 
-  it("measures O(1) concentrated hLP swap with fee compounding", async function () {
+  it("measures O(1) concentrated hLP swap", async function () {
     this.timeout(120_000);
 
     const config = marketConfig();
@@ -6790,7 +6785,6 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     config.amm.fadeWidthBps = 400;
     config.amm.adjustmentStepNad = new BN("1000000");
     config.amm.divergenceFeeCoefficientNad = new BN("10000000000");
-    config.amm.compoundingFeeBps = 4_000;
     const fixture = await addBalancedLiquidity(99, config, {
       // Match the locked native six-decimal Spot fixture exactly: 1m/2m
       // ordinary depth, 100k/200k hLP deposits, and a 350k base input.
@@ -7203,8 +7197,6 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       config.amm.peakAmplificationNad = new BN("4000000000");
       config.amm.coreHalfWidthBps = 100;
       config.amm.fadeWidthBps = 400;
-      // Every fee is paid in base, the token the funding leaves idle.
-      config.amm.swapFeeCollectMode = 1;
       // Leverage is measured on this market, so every key its address and the
       // position's depend on is fixed.
       const fixedLabel = `depth_refill_${kind}${scale === 1 ? "" : "_deep"}`;
@@ -7263,12 +7255,16 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         })
         .remainingAccounts(remaining)
         .transaction();
-      const measure = async (scenario: DepthRefillComputeScenario, tx: Transaction, instruction: string) => {
+      // Fees are paid in the input asset, and only a fee paid in base funds a
+      // step on the base remainder: trades that sell base take one. Trades
+      // that buy it take none; the funding they settle can only add to it.
+      const measure = async (scenario: DepthRefillComputeScenario, tx: Transaction, instruction: string, paysBase = true) => {
         const before = baseRemainder();
         const measurement = await connection.sendTransactionMeasured(prepared(tx), [payer]);
         const after = baseRemainder();
         // The step moves the remainder toward zero and never past it.
-        expect(after > before && after <= 0n, `${scenario}: base remainder ${before} -> ${after}`).to.equal(true);
+        if (paysBase) expect(after > before && after <= 0n, `${scenario}: base remainder ${before} -> ${after}`).to.equal(true);
+        else expect(after <= before, `${scenario}: base remainder ${before} -> ${after}`).to.equal(true);
         if (scale === 1) recordDepthRefillComputeScenario(scenario, measurement);
         trackV2Instruction(instruction, this.test?.title);
         console.log(`    ${scenario}${scale === 1 ? "" : " (deep)"}: ${measurement.computeUnits.toLocaleString()} CU`);
@@ -7297,11 +7293,11 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         positionId, debtAsset, marginAmount: new BN(1_000_000 * scale), multiplierBps: new BN(20_000),
         minCollateralOut: new BN(1), referrer: null, positionOwner: null, limitPriceE18: new BN(0),
       }).accounts({ ...common, owner: payer.publicKey, payer: payer.publicKey, ownerDebtAccount: fixture.ownerQuoteAccount })
-        .remainingAccounts(remaining).transaction(), "openLeverage");
+        .remainingAccounts(remaining).transaction(), "openLeverage", false);
       await measure(`refill_increase_leverage_${kind}`, await program.methods.increaseLeverage({
         debtAsset, debtAmount: new BN(500_000 * scale), marginAmount: new BN(500_000 * scale), minCollateralOut: new BN(1),
       }).accounts({ ...common, owner: payer.publicKey, positionOwner: payer.publicKey, ownerDebtAccount: fixture.ownerQuoteAccount })
-        .remainingAccounts(remaining).transaction(), "increaseLeverage");
+        .remainingAccounts(remaining).transaction(), "increaseLeverage", false);
       const position = () => accountCoder.decode("LeveragePosition", Buffer.from(svm.getAccount(leveragePosition)!.data)) as any;
       // A fifth of the collateral repays part of the debt.
       await measure(`refill_decrease_leverage_${kind}`, await program.methods.decreaseLeverage({
@@ -10712,7 +10708,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(after.data.length).to.equal(full);
     expect(BigInt(after.lamports)).to.equal(svm.minimumBalanceForRentExemption(BigInt(full)));
     const decoded = accountCoder.decode("Market", Buffer.from(after.data)) as any;
-    expect(decoded.hlp_funding_limit.max_daily_bps).to.equal(before.config.max_daily_borrow_bps);
+    expect(decoded.hlp_funding_limit.max_daily_bps).to.equal(3_000);
     expect(decoded.hlp_funding_limit.base.borrowed_bucket.toString()).to.equal("0");
     expect(decoded.oracle_ceiling_loss.toString()).to.equal("0");
     // Once only, and the market trades again.
@@ -10728,7 +10724,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       minSrlp: 1, baseMint: 3_000_000 * unit, quoteMint: 3_000_000 * unit,
     });
     const decode = () => accountCoder.decode("Market", Buffer.from(svm.getAccount(f.market)!.data)) as any;
-    expect(decode().hlp_funding_limit.max_daily_bps).to.equal(decode().config.max_daily_borrow_bps);
+    expect(decode().hlp_funding_limit.max_daily_bps).to.equal(3_000);
     // One percent of the borrow depth a day.
     rewriteMarket(f.market, (market) => { market.hlp_funding_limit.max_daily_bps = 100; });
     let refusal = "";
@@ -10738,7 +10734,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const after = decode();
     const filled = BigInt(after.hlp_funding_limit.quote.borrowed_bucket.toString());
     expect(filled > 4_000n * BigInt(unit) && filled <= 5_000n * BigInt(unit)).to.equal(true);
-    expect(after.quote_side.daily_borrow_bucket.borrowed_bucket.toString()).to.equal("0");
+
     // The deposit preview quotes what the day has left, in a fraction of the
     // compute limit, and a deposit of its ceiling goes through.
     const capacityTx = async () => {
@@ -14016,7 +14012,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect((await getAccount(connection as any, f.ownerSrlpAccount, undefined, TOKEN_2022_PROGRAM_ID)).amount).to.equal(balance);
     operatorAtSlot(sealed.announcedAtSlot.addn(100));
     const second = await operator.announce({market: f.market, payer: owner, operator: owner, metadata,
-      updates: [fee(75), dailyBorrowLimitParameterUpdate(1_900)]});
+      updates: [fee(75), dailyHlpFundingLimitParameterUpdate(1_900)]});
     await send(second);
     const replacement = await operator.proposal(second.proposal);
     expect(replacement.executeAfterSlot.sub(sealed.executeAfterSlot).toString()).to.equal("100");
@@ -14037,7 +14033,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     trackV2Instruction("executeOperatorChange", this.test?.title);
     const applied = await operator.market(f.market);
     expect(applied.config.swapFeeBps).to.equal(75);
-    expect(applied.config.maxDailyBorrowBps).to.equal(1_900);
+    expect(applied.hlpFundingLimit.maxDailyBps).to.equal(1_900);
     expect(await operator.pending(f.market)).to.equal(null);
     await send(await operator.resolve({market: f.market, proposal: second.proposal}));
     const cancelled = await operator.announce({market: f.market, payer: owner, operator: owner, metadata, updates: [fee(80)]});
@@ -15341,10 +15337,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const sdkProgram = createDuskProgram({provider: program.provider});
     const sdk = new DuskWrite(sdkProgram);
     for (const lambda of [0,2500,5000,9999]) {
-      for (const [amp, compound] of [[1,0],[4,0],[32,0],[2000,0],[4,10_000]]) {
+      for (const amp of [1,4,32,2000]) {
         const config=marketConfig();
         config.amm.peakAmplificationNad=new BN(amp*1_000_000_000);
-        config.amm.compoundingFeeBps = compound;
         config.amm.coreHalfWidthBps=amp===1?0:amp===4?1000:amp===32?100:1;
         config.amm.fadeWidthBps=amp===4?4000:0;
         const oracle=normalizedTestOracle(lambda);
@@ -15387,7 +15382,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
             ComputeBudgetProgram.setComputeUnitLimit({units:1_400_000}),reverse),[payer]);
           expect((await getAccount(connection as any,fixture.ownerBaseAccount)).amount<=before).to.equal(true);
         }
-        if (lambda===2500 && amp===4 && compound===0) {
+        if (lambda===2500 && amp===4) {
           const operator=new DuskOperator(sdkProgram);
           const bundle=await operator.announce({market:fixture.market,payer:payer.publicKey,operator:payer.publicKey,
             metadata:{version:1,title:"Curve ramp",descriptionUri:"ipfs://curve-ramp",descriptionSha256:Array(32).fill(4),descriptionLen:1},

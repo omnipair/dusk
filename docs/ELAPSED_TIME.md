@@ -32,7 +32,7 @@ target as the multiplier.
 - Price, directional-price, curve-depth, AMM-center, volatility and hLP funding
   averages retain millisecond-denominated half-life parameters, but their
   elapsed input is derived from slots.
-- The public borrow bucket refills over a nominal 86,400,000 ms day. No separate coverage draw window remains; credit losses are allocated to
+- The daily hLP funding bucket refills over a nominal 86,400,000 ms day. No separate coverage draw window remains; credit losses are allocated to
   junior and then senior in the settlement itself.
 - Controller cooldowns and protocol auctions use slot-duration parameters.
   Their one-day cap/default is 432,000 slots. Reference freshness, observation

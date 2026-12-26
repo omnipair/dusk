@@ -221,6 +221,70 @@ fn distressed_hlp_does_not_block_spot_swap() {
     market.assert_market_invariants().unwrap();
 }
 
+/// A market created before the fee-token setting, fee compounding and the
+/// daily borrow limit were removed still stores their values in the reserved
+/// bytes. Nothing reads them: it trades exactly as a market storing zeros.
+#[test]
+fn reserved_bytes_left_by_removed_settings_change_nothing() {
+    use crate::transitions::amm::SwapRequest;
+
+    let swap = |market: &mut Market, asset_in: MarketAsset| {
+        let mut prepared = SwapRequest {
+            current_slot: 2,
+            current_unix_timestamp: 0,
+            asset_in,
+            reserve_credit: 1_000 * NAD,
+            protocol_fee_bps: 2_000,
+        }
+        .prepare(market)
+        .unwrap();
+        let credit = crate::transitions::LeverageSwapFeeCredit::from_total_actual_credit(
+            &prepared.leverage_quote(),
+            prepared.quote.fee.claimable_fee_debit,
+        )
+        .unwrap();
+        let amount_out = prepared.quote.amount_out;
+        prepared
+            .apply(
+                market,
+                crate::transitions::liquidity::SwapCashPolicy::Spot,
+                credit,
+                2,
+                2_000,
+                crate::state::ProtocolAuctionSplit::default(),
+                None,
+            )
+            .unwrap();
+        amount_out
+    };
+    let concentrated = AmmConfig {
+        peak_amplification_nad: 4 * NAD,
+        core_half_width_bps: 100,
+        fade_width_bps: 400,
+        ..AmmConfig::default()
+    };
+    for config in [AmmConfig::default(), concentrated] {
+        let mut clean = market_with_liquidity(config);
+        let mut stored = clean.clone();
+        // As META/USDC stores them: input-asset fees, 25% compounding, a 30%
+        // daily borrow limit, a used quote bucket and a junior carry.
+        stored.config.amm.reserved = [0, 0xC4, 0x09];
+        stored.config.reserved = 3_000_u16.to_le_bytes();
+        stored.quote_side.reserved = [8_297_137, 1, 2];
+        stored.tranches.reserved = 14_979_065_451_552_570_544;
+        for asset_in in [MarketAsset::Quote, MarketAsset::Base] {
+            assert_eq!(swap(&mut stored, asset_in), swap(&mut clean, asset_in));
+        }
+        assert_eq!(stored.config.amm.reserved, [0, 0xC4, 0x09]);
+        assert_eq!(stored.config.reserved, 3_000_u16.to_le_bytes());
+        stored.config.amm.reserved = [0; 3];
+        stored.config.reserved = [0; 2];
+        stored.quote_side.reserved = [0; 3];
+        stored.tranches.reserved = 0;
+        assert_eq!(stored.try_to_vec().unwrap(), clean.try_to_vec().unwrap());
+    }
+}
+
 #[test]
 fn frozen_hlp_keeps_opposite_hedge_and_cannot_reset_the_swap_price() {
     use crate::transitions::{amm::SwapRequest, liquidity::SwapCashPolicy, LeverageSwapFeeCredit};
@@ -586,40 +650,6 @@ fn concentrated_curve_initializes_and_quotes_the_integrated_ordinary_tranche() {
         fee_quote.amount_out,
         market
             .denormalize_amount_floor(fee_quote.integrated.executable.amount_out, market.quote_side.asset_decimals)
-            .unwrap()
-    );
-}
-
-#[test]
-fn quote_only_fee_is_withheld_from_base_sell_output() {
-    let mut config = concentrated_config();
-    config.swap_fee_collect_mode = crate::state::SWAP_FEE_COLLECT_QUOTE_ONLY;
-    let mut market = market_with_liquidity(config);
-    market.config.swap_fee_bps = 100;
-    market.ensure_amm_initialized(10).unwrap();
-
-    let reserve_credit = 10_000 * NAD;
-    let pre_state = market.dynamic_fee_pre_state(10).unwrap();
-    let preliminary = market
-        .preliminary_swap_inputs_for_state(MarketAsset::Base, reserve_credit, 10, pre_state)
-        .unwrap();
-    let quote = market
-        .quote_concentrated_integrated_with_fee(MarketAsset::Base, reserve_credit, preliminary, 0)
-        .unwrap()
-        .unwrap();
-
-    assert_eq!(quote.fee.fee_asset, MarketAsset::Quote.code());
-    assert_eq!(quote.fee.amount_in_for_quote, reserve_credit);
-    assert_eq!(quote.fee.reserve_input_credit, reserve_credit);
-    assert_eq!(quote.fee.retained_surcharge, 0);
-    assert_eq!(
-        quote.amount_out + quote.fee.claimable_fee_debit,
-        quote.gross_amount_out
-    );
-    assert_eq!(
-        quote.gross_amount_out,
-        market
-            .denormalize_amount_floor(quote.integrated.executable.amount_out, market.quote_side.asset_decimals)
             .unwrap()
     );
 }
@@ -1174,27 +1204,6 @@ fn concentrated_proportional_liquidity_scales_and_restores_both_tranches() {
     market.assert_market_invariants().unwrap();
 }
 
-#[test]
-fn lp_fee_compounding_percentage_excludes_protocol_revenue() {
-    let disabled = split_compounded_swap_fee(1_000, 500, 2_500, 0).unwrap();
-    assert_eq!(disabled.claimable_base_fee, 1_000);
-    assert_eq!(disabled.claimable_dynamic_surcharge, 500);
-    assert_eq!(disabled.compounded_base_fee, 0);
-    assert_eq!(disabled.compounded_dynamic_surcharge, 0);
-
-    let forty_percent = split_compounded_swap_fee(1_000, 500, 2_500, 4_000).unwrap();
-    assert_eq!(forty_percent.claimable_base_fee, 700);
-    assert_eq!(forty_percent.claimable_dynamic_surcharge, 300);
-    assert_eq!(forty_percent.compounded_base_fee, 300);
-    assert_eq!(forty_percent.compounded_dynamic_surcharge, 200);
-
-    let complete = split_compounded_swap_fee(1_000, 500, 2_500, BPS_DENOMINATOR).unwrap();
-    assert_eq!(complete.claimable_base_fee, 250);
-    assert_eq!(complete.claimable_dynamic_surcharge, 0);
-    assert_eq!(complete.compounded_base_fee, 750);
-    assert_eq!(complete.compounded_dynamic_surcharge, 500);
-}
-
 fn bind_test_oracle(market: &mut Market, lambda: u16, reference_e18: u128) {
     market.oracle.policy = OraclePolicy {lambda_bps:lambda,adjustment_cap_nad:2*NAD,..OraclePolicy::default()};
     market.oracle.runtime = RuntimePricing::bind(market.oracle.policy, OracleObservation {
@@ -1218,8 +1227,8 @@ fn oracle_test_trade(market: &mut Market, asset: MarketAsset, input: u64) -> Res
     if let Some(curve) = curve {
         let after = market.ordinary_curve_point_nad()?;
         let delta = curve.invariant_delta_bounds(before,after)?;
-        assert!(delta.1>=0,"materialized invariant decreased: asset={asset:?} lambda={} compounding={} frozen={} before={before:?} after={after:?} delta={delta:?} after_state={:?}",
-            market.oracle.policy.lambda_bps, market.config.amm.compounding_fee_bps,
+        assert!(delta.1>=0,"materialized invariant decreased: asset={asset:?} lambda={} frozen={} before={before:?} after={after:?} delta={delta:?} after_state={:?}",
+            market.oracle.policy.lambda_bps,
             market.amm.frozen_hlp_mask, market.integrated_curve_state_nad()?);
     }
     Ok(output)
@@ -1290,30 +1299,27 @@ fn bounded_oracle_funding_is_charged_once_by_repeated_materialization() {
 }
 
 #[test]
-fn bounded_oracle_fee_compounding_and_frozen_cohorts_preserve_cycles() {
+fn bounded_oracle_fees_and_frozen_cohorts_preserve_cycles() {
     for lambda in [2500,5000,9999] {
-        for compound in [0,10_000] {
-            for frozen in [0,1,2,3] {
-                let mut market=market_with_liquidity(concentrated_config());
+        for frozen in [0,1,2,3] {
+            let mut market=market_with_liquidity(concentrated_config());
 
-                market.config.swap_fee_bps=100;
-                market.config.amm.compounding_fee_bps=compound;
-                market.prepare_amm_for_swap(1).unwrap();
-                market.deposit_single_sided(MarketAsset::Base,20_000*NAD,1).unwrap();
-                market.deposit_single_sided(MarketAsset::Quote,20_000*NAD,1).unwrap();
-                if frozen&1!=0 {market.debt.quote_borrow_index_nad=3*NAD as u128;}
-                if frozen&2!=0 {market.debt.base_borrow_index_nad=3*NAD as u128;}
-                bind_test_oracle(&mut market,lambda,3*PRICE_SCALE/2);
-                let mut previous_depth=market.oracle.recognized_tail_liquidity;
-                for cycle in 0..8 {
-                    for asset in [MarketAsset::Base,MarketAsset::Quote] {
-                        let input=1000*NAD;
-                        let out=oracle_test_trade(&mut market,asset,input).unwrap_or_else(|e|panic!("lambda={lambda} compound={compound} frozen={frozen} cycle={cycle} asset={asset:?}: {e}"));
-                        let returned=oracle_test_trade(&mut market,asset.opposite(),out).unwrap();
-                        assert!(returned<=input,"fee/frozen round-trip profit");
-                        assert!(market.oracle.recognized_tail_liquidity<=previous_depth);
-                        previous_depth=market.oracle.recognized_tail_liquidity;
-                    }
+            market.config.swap_fee_bps=100;
+            market.prepare_amm_for_swap(1).unwrap();
+            market.deposit_single_sided(MarketAsset::Base,20_000*NAD,1).unwrap();
+            market.deposit_single_sided(MarketAsset::Quote,20_000*NAD,1).unwrap();
+            if frozen&1!=0 {market.debt.quote_borrow_index_nad=3*NAD as u128;}
+            if frozen&2!=0 {market.debt.base_borrow_index_nad=3*NAD as u128;}
+            bind_test_oracle(&mut market,lambda,3*PRICE_SCALE/2);
+            let mut previous_depth=market.oracle.recognized_tail_liquidity;
+            for cycle in 0..8 {
+                for asset in [MarketAsset::Base,MarketAsset::Quote] {
+                    let input=1000*NAD;
+                    let out=oracle_test_trade(&mut market,asset,input).unwrap_or_else(|e|panic!("lambda={lambda} frozen={frozen} cycle={cycle} asset={asset:?}: {e}"));
+                    let returned=oracle_test_trade(&mut market,asset.opposite(),out).unwrap();
+                    assert!(returned<=input,"fee/frozen round-trip profit");
+                    assert!(market.oracle.recognized_tail_liquidity<=previous_depth);
+                    previous_depth=market.oracle.recognized_tail_liquidity;
                 }
             }
         }
@@ -1380,7 +1386,7 @@ fn bounded_oracle_exit_loans_cannot_outpay_own_pool_acquisition() {
                             market.risk.directional_quote_price_ema_e18=Price::invert(price,Rounding::Down).unwrap();
                             market.risk.curve_depth_ema_nad=market.risk.observed_curve_depth_nad;
                             let capacity=market.borrow_capacity_quote(asset.opposite(),collateral,
-                                LeverageCollateralFee::default(),None,2).unwrap();
+                                LeverageCollateralFee::default(),None).unwrap();
                             assert!(capacity.max_debt<=input,
                                 "exit loan: lambda={lambda} reference={reference} hlp={with_hlp} direction={asset:?} input={input} debt={}",capacity.max_debt);
                             // Splitting the purchase must consume shared debt capacity.
@@ -1388,7 +1394,7 @@ fn bounded_oracle_exit_loans_cannot_outpay_own_pool_acquisition() {
                             for _ in 0..8 {
                                 let amount=collateral/8;
                                 let capacity=market.borrow_capacity_quote(asset.opposite(),amount,
-                                    LeverageCollateralFee::default(),None,2).unwrap();
+                                    LeverageCollateralFee::default(),None).unwrap();
                                 if capacity.max_debt==0 {break;}
                                 let mut position=BorrowPosition::default();
                                 match asset {MarketAsset::Base=>position.quote_collateral=amount,
@@ -1739,14 +1745,14 @@ fn relaunched_oracle_market_starts_at_its_live_tail() {
     let mut market = market_with_liquidity(AmmConfig::default());
     market.amm.launch_reference_price_e18 = 3 * PRICE_SCALE / 2;
     market.config.swap_fee_bps = 100;
-    market.config.amm.compounding_fee_bps = 10_000;
     market.prepare_amm_for_swap(1).unwrap();
     bind_test_oracle(&mut market, 5_000, PRICE_SCALE);
-    // Ordinary fee compounding: the documented, accepted lag.
-    for _ in 0..10 {
-        let out = oracle_test_trade(&mut market, MarketAsset::Base, 300_000 * NAD).unwrap();
-        oracle_test_trade(&mut market, MarketAsset::Quote, out).unwrap();
+    // Reserves behind the old LPs' shares grow without new shares, so their
+    // ceiling lags the live tail.
+    for asset in [MarketAsset::Base, MarketAsset::Quote] {
+        market.side_mut(asset).credit_reserve(30_000 * NAD, true).unwrap();
     }
+    market.checkpoint_amm_neutral_inventory_raw(2, None).unwrap();
     let tail = market.amm.concentrated_curve_cache.tail_liquidity;
     assert!(market.oracle.recognized_tail_liquidity < tail, "the old market carries a lag");
     // Every LP leaves: the reset path.

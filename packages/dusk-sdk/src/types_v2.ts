@@ -13726,22 +13726,17 @@ export type Dusk = {
             "type": "u64"
           },
           {
-            "name": "swapFeeCollectMode",
+            "name": "reserved",
             "docs": [
-              "Asset in which swap, toxicity, volatility, and retained-recenter fees",
-              "are denominated. Lending and hLP funding interest remain in the",
-              "borrowed asset and are not affected by this setting."
+              "Swap fees are paid in the asset a trade pays in, and the LPs' share",
+              "is a claimable fee, never reserve principal."
             ],
-            "type": "u8"
-          },
-          {
-            "name": "compoundingFeeBps",
-            "docs": [
-              "Share of the LP-owned swap fee which becomes ordinary reserve",
-              "principal instead of a claimable fee liability. Zero disables native",
-              "compounding; `BPS_DENOMINATOR` compounds the complete LP share."
-            ],
-            "type": "u16"
+            "type": {
+              "array": [
+                "u8",
+                3
+              ]
+            }
           },
           {
             "name": "launchFeeStartBps",
@@ -13764,7 +13759,8 @@ export type Dusk = {
             "docs": [
               "When all three values are zero, the launch fee follows the time",
               "schedule above. A fully nonzero tuple selects a price-milestone",
-              "scheduler whose reference price is bound by the first liquidity seed."
+              "scheduler whose reference price is bound by the first liquidity seed.",
+              "Base is the launch asset: the fee steps down as its price rises."
             ],
             "type": "u16"
           },
@@ -13801,15 +13797,6 @@ export type Dusk = {
           {
             "name": "launchRateLimitDurationSeconds",
             "type": "u64"
-          },
-          {
-            "name": "reserved",
-            "type": {
-              "array": [
-                "u8",
-                0
-              ]
-            }
           }
         ]
       }
@@ -14242,6 +14229,10 @@ export type Dusk = {
           },
           {
             "name": "maxDebtByDailyLimit",
+            "docs": [
+              "Always `u64::MAX`: borrows have no daily limit. Kept so the preview",
+              "layout does not change."
+            ],
             "type": "u64"
           },
           {
@@ -15337,11 +15328,9 @@ export type Dusk = {
           {
             "name": "borrowedBucket",
             "docs": [
-              "Principal lent out through the public borrow path, net of principal",
-              "repaid through the public repay path. Internal hLP funding and isolated",
-              "leverage do not consume this capacity. This is a 24-hour leaky/token",
-              "bucket, not an exact trailing-window sum: it permits a full burst after",
-              "idle and then refills at the configured daily rate."
+              "Funding hLP deposits added, net of what was repaid. This is a 24-hour",
+              "leaky/token bucket, not an exact trailing-window sum: it permits a",
+              "full burst after idle and then refills at the configured daily rate."
             ],
             "type": "u64"
           },
@@ -15978,12 +15967,17 @@ export type Dusk = {
             "type": "u64"
           },
           {
-            "name": "swapFeeCollectMode",
-            "type": "u8"
-          },
-          {
-            "name": "compoundingFeeBps",
-            "type": "u16"
+            "name": "reserved",
+            "docs": [
+              "Where the fee-token setting and the compounding share were, kept so",
+              "the fields after it keep their encoding. Must be zero."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                3
+              ]
+            }
           },
           {
             "name": "launchFeeStartBps",
@@ -17030,9 +17024,7 @@ export type Dusk = {
     {
       "name": "hlpFundingLimit",
       "docs": [
-        "Daily limits on the funding hLP deposits add, one bucket per borrowed asset.",
-        "Kept apart from the public borrow buckets, so vault deposits and borrowers",
-        "never compete for one day's capacity."
+        "Daily limits on the funding hLP deposits add, one bucket per borrowed asset."
       ],
       "type": {
         "kind": "struct",
@@ -17041,7 +17033,7 @@ export type Dusk = {
             "name": "maxDailyBps",
             "docs": [
               "Share of the borrowed asset's borrow depth that hLP deposits may add as",
-              "funding per 24 hours. It starts at the market's daily borrow limit."
+              "funding per 24 hours. It starts at `MAX_DAILY_HLP_FUNDING_BPS`."
             ],
             "type": "u16"
           },
@@ -18807,6 +18799,10 @@ export type Dusk = {
           },
           {
             "name": "compoundedFee",
+            "docs": [
+              "Always zero: swap fees no longer compound. Kept so the event layout",
+              "does not change."
+            ],
             "type": "u64"
           },
           {
@@ -19738,8 +19734,13 @@ export type Dusk = {
             "type": "u64"
           },
           {
-            "name": "maxDailyBorrowBps",
-            "type": "u16"
+            "name": "reserved",
+            "type": {
+              "array": [
+                "u8",
+                2
+              ]
+            }
           },
           {
             "name": "globalHealthContributionCapBps",
@@ -20199,10 +20200,10 @@ export type Dusk = {
             ]
           },
           {
-            "name": "dailyBorrowLimit",
+            "name": "reserved",
             "fields": [
               {
-                "name": "maxDailyBorrowBps",
+                "name": "reserved",
                 "type": "u16"
               }
             ]
@@ -20384,11 +20385,16 @@ export type Dusk = {
             }
           },
           {
-            "name": "dailyBorrowBucket",
+            "name": "reserved",
+            "docs": [
+              "Where the daily borrow bucket was. Nothing reads it; new markets store",
+              "zeros. The outflow breaker limits borrows."
+            ],
             "type": {
-              "defined": {
-                "name": "dailyBorrowBucket"
-              }
+              "array": [
+                "u64",
+                3
+              ]
             }
           }
         ]
@@ -20481,7 +20487,8 @@ export type Dusk = {
             "name": "limitPriceE18",
             "docs": [
               "All-in average execution limit in Quote per Base at `PRICE_SCALE`. Zero disables the",
-              "limit. Long Base requires price <= limit; long Quote requires >= limit."
+              "limit, then `min_collateral_out` must be above zero. Long Base requires price <= limit;",
+              "long Quote requires >= limit."
             ],
             "type": "u128"
           }
@@ -21908,10 +21915,17 @@ export type Dusk = {
           },
           {
             "name": "dailyBorrowLimit",
+            "docs": [
+              "Always `u64::MAX`: borrows have no daily limit (the outflow breaker",
+              "limits them). Kept so the preview layout does not change."
+            ],
             "type": "u64"
           },
           {
             "name": "dailyBorrowRemaining",
+            "docs": [
+              "Always `u64::MAX`, as `daily_borrow_limit`."
+            ],
             "type": "u64"
           }
         ]
@@ -23346,7 +23360,8 @@ export type Dusk = {
           {
             "name": "grossAmountOut",
             "docs": [
-              "Curve output before an output-denominated fee and transfer fee."
+              "Curve output before any output transfer fee. Fees are paid in the",
+              "input, so this equals `amount_out`."
             ],
             "type": "u64"
           },
@@ -23387,7 +23402,8 @@ export type Dusk = {
           {
             "name": "compoundedFee",
             "docs": [
-              "LP-owned fee compounded into reserve principal."
+              "Always zero: swap fees no longer compound. Kept so the event layout",
+              "does not change."
             ],
             "type": "u64"
           },
@@ -23599,12 +23615,16 @@ export type Dusk = {
           {
             "name": "compoundedFeeDebit",
             "docs": [
-              "LP-owned fee converted into reserve principal at the configured rate."
+              "Always zero: swap fees no longer compound. Kept, with the field after",
+              "it, so the preview layout does not change."
             ],
             "type": "u64"
           },
           {
             "name": "compoundingFeeBps",
+            "docs": [
+              "Always zero."
+            ],
             "type": "u16"
           },
           {
@@ -23886,12 +23906,10 @@ export type Dusk = {
             "type": "u128"
           },
           {
-            "name": "juniorCompoundCarryQ64",
+            "name": "reserved",
             "docs": [
-              "Fraction of one reserve share (Q64) that compounded swap fees owe",
-              "junior beyond `junior_reserve_shares`. Compounding floors junior's",
-              "whole shares and settles the carry once it crosses a share, so how a",
-              "fee stream is split across swaps cannot move senior principal."
+              "Where the compounding carry was. Nothing reads it; it is written as",
+              "zero."
             ],
             "type": "u64"
           },

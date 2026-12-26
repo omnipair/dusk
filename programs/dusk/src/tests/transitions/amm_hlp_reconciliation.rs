@@ -40,14 +40,12 @@ fn native_hlp_first_deposit_prices_backing_before_receipt_mint() {
     }
 }
 
-/// Once a recenter bucket reaches its cap (the side's live LP reserve), a
-/// swap's surcharge that does not fit is paid to LPs as fee income, and an
-/// hLP deposit locks its whole bucket premium past the cap. Neither enters
-/// one side's reserve, so neither moves the price.
+/// Once a recenter bucket reaches its cap (the side's live LP reserve), an
+/// hLP deposit locks its whole bucket premium past the cap. It does not enter
+/// one side's reserve, so it does not move the price.
 #[test]
 fn native_hlp_operations_past_a_full_bucket_keep_the_price() {
     let mut market = hlp_market();
-    market.config.amm.swap_fee_collect_mode = crate::state::SWAP_FEE_COLLECT_QUOTE_ONLY;
     // Leave room under the aggregate fee cap for the divergence share.
     market.config.divergence_fee_share_cap_bps =
         crate::constants::MAX_PARAMETER_FEE_BPS - market.config.swap_fee_bps - market.config.volatility_fee_share_cap_bps;
@@ -73,32 +71,6 @@ fn native_hlp_operations_past_a_full_bucket_keep_the_price() {
     }
     let full = market.clone();
 
-    // Same slot, so the controller does not act on the full bucket first.
-    // Selling base with quote-only fee collection takes the fee from the
-    // output side, whose reserve the trade shrinks, so the surcharge overflows.
-    let mut probe = full.clone();
-    let quote = SwapRequest {
-        current_slot: 3,
-        current_unix_timestamp: (3 * crate::constants::TARGET_MS_PER_SLOT / 1_000) as i64,
-        asset_in: MarketAsset::Base,
-        reserve_credit: 10 * CALIBRATION_UNIT,
-        protocol_fee_bps: 0,
-    }
-    .prepare(&mut probe)
-    .unwrap()
-    .quote;
-    assert_eq!(quote.fee.fee_asset, MarketAsset::Quote.code());
-    assert!(quote.fee.dynamic_surcharge_debit > 0);
-    assert_eq!(quote.fee.retained_surcharge, 0);
-    assert_eq!(quote.fee.distributed_surcharge_debit, quote.fee.dynamic_surcharge_debit);
-    let (swapped, _) = sale(&full, MarketAsset::Base, 10 * CALIBRATION_UNIT, 3).unwrap();
-    swapped.assert_market_invariants().unwrap();
-    for asset in [MarketAsset::Base, MarketAsset::Quote] {
-        assert_eq!(
-            swapped.side(asset).reserves.protected_recenter_reserve,
-            full.side(asset).reserves.protected_recenter_reserve
-        );
-    }
     let spot = full.current_concentrated_spot_price_e18().unwrap().unwrap();
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
         let mut deposited = full.clone();
@@ -242,10 +214,10 @@ fn native_hlp_start_and_settlement_conserve_recorded_debt_and_funding() {
                     .unwrap();
                 assert_eq!(finalized.base_rebalance.interest_paid, base_interest);
                 assert_eq!(finalized.quote_rebalance.interest_paid, quote_interest);
-                // Physical cash moves once for trader input/output, fee
-                // compounding and the protocol share of each hLP's funding
-                // payment; paid funding stays in reserve cash. Refinancing
-                // synthetic debt cannot manufacture spendable tokens.
+                // Physical cash moves once for trader input/output and the
+                // protocol share of each hLP's funding payment; paid funding
+                // stays in reserve cash. Refinancing synthetic debt cannot
+                // manufacture spendable tokens.
                 for side in [MarketAsset::Base, MarketAsset::Quote] {
                     let protocol = if side == MarketAsset::Base {
                         finalized.quote_rebalance.protocol_paid
@@ -257,11 +229,6 @@ fn native_hlp_start_and_settlement_conserve_recorded_debt_and_funding() {
                             quote.fee.amount_in_for_quote as i128
                         } else {
                             -(quote.gross_amount_out as i128)
-                        }
-                        + if side.code() == quote.fee.fee_asset {
-                            quote.fee.compounded_fee_debit as i128
-                        } else {
-                            0
                         }
                         - protocol as i128;
                     assert_eq!(market.side(side).reserves.cash_reserve as i128, expected);

@@ -56,7 +56,7 @@ with both vaults. The harness compute ceiling was not increased.
 Native regressions compare cached and canonical integer quotes across curve
 regions and exact small-reserve boundaries. A separate matrix enumerates all
 permitted partial sizes across both debt assets, constant-product and
-concentrated curves, fee-collection modes, capped transfer fees and fractional
+concentrated curves, capped transfer fees and fractional
 interest indexes. A full-close certificate must never override a real
 fee-bearing recovery witness.
 

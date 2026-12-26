@@ -11,7 +11,7 @@ fn valid_config() -> MarketConfig {
         ema_half_life_ms: 60_000,
         directional_ema_half_life_ms: 60_000,
         curve_depth_ema_half_life_ms: 60_000,
-        max_daily_borrow_bps: 2_000,
+        reserved: Default::default(),
         global_health_contribution_cap_bps: 15_000,
         amm: Default::default(),
         irm: IrmConfig::default(),
@@ -218,19 +218,6 @@ fn market_config_rejects_invalid_hlp_leverage() {
 }
 
 #[test]
-fn market_config_caps_daily_borrow_at_3000_bps() {
-    let mut config = valid_config();
-    config.max_daily_borrow_bps = MAX_DAILY_BORROW_BPS;
-    config.validate().unwrap();
-
-    config.max_daily_borrow_bps += 1;
-    assert_eq!(
-        config.validate().unwrap_err(),
-        anchor_lang::prelude::error!(ErrorCode::InvalidMarketConfig)
-    );
-}
-
-#[test]
 fn market_config_validates_embedded_amm_config() {
     let mut config = valid_config();
     config.amm.peak_amplification_nad = 2 * NAD;
@@ -249,7 +236,6 @@ fn launch_fee_schedule_is_bounded_and_reaches_the_normal_fee_exactly() {
     config.amm.launch_fee_start_bps = 1_000;
     config.amm.launch_fee_duration_seconds = 100;
     config.amm.launch_fee_decay_mode = LAUNCH_FEE_DECAY_LINEAR;
-    config.amm.swap_fee_collect_mode = SWAP_FEE_COLLECT_QUOTE_ONLY;
     config.validate().unwrap();
 
     assert_eq!(config.effective_base_fee_bps_at(999).unwrap(), 1_000);
@@ -355,7 +341,6 @@ fn launch_buy_size_limiter_rejects_partial_or_over_budget_configuration() {
 fn launch_market_cap_fee_scheduler_uses_bound_price_and_imported_progress() {
     let mut config = valid_config();
     config.start_time = 1_000;
-    config.amm.swap_fee_collect_mode = SWAP_FEE_COLLECT_QUOTE_ONLY;
     config.amm.launch_fee_start_bps = 1_000;
     config.amm.launch_fee_duration_seconds = 1_000;
     config.amm.launch_fee_decay_mode = LAUNCH_FEE_DECAY_LINEAR;
@@ -396,7 +381,6 @@ fn an_unset_or_passed_start_opens_trading_at_creation() {
     config.amm.launch_fee_start_bps = 1_000;
     config.amm.launch_fee_duration_seconds = 100;
     config.amm.launch_fee_decay_mode = LAUNCH_FEE_DECAY_LINEAR;
-    config.amm.swap_fee_collect_mode = SWAP_FEE_COLLECT_QUOTE_ONLY;
     config.validate().unwrap();
     let created_at = 1_762_700_000;
 

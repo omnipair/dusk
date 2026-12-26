@@ -855,6 +855,50 @@ worth all the curve holds instead of failing. That takes over a million times th
 reference reserve near a price of one, and at least 170 times at the most extreme
 prices a market can have.
 
+### Removed features (2026-12-26)
+
+The owner removed three features from the core: swap-fee compounding, the
+one-token fee setting, and the daily borrow limit. Reinvesting fees and choosing
+the token to hold them in move to keeper orders, where each LP sets its own rule.
+The outflow breaker limits borrows. Every swap fee is now paid in the asset the
+trade pays in, and the LPs' whole share is a claimable fee. The milestone launch
+fee keeps working with Base as the launch token, and a new market's hLP daily
+funding limit starts at 30%, the most it can be.
+
+The removed fields stay in the market account as reserved bytes, so the layout
+does not change; nothing reads them, and a new market must store zeros there.
+Events keep `compounded_fee`, always zero, and the previews keep their removed
+fields at zero or `u64::MAX`, so older clients decode the new program's output.
+The fee update keeps the removed settings' bytes and the parameter-update list
+keeps the daily borrow limit's slot, both refused unless zero or unused, so an
+update built for the earlier program cannot decode as a different one. The
+junior compounding carry (under one reserve share) is dropped.
+
+Results: on markets with compounding off and fees in the input asset, the old and
+the new program leave identical markets, positions and token balances: 72 of 72
+states on the oracle-guided ladder (five pool sizes, both debt directions, every
+leverage action) and every trade on a copy of the live market. On the live market
+as stored (25% compounding), a swap costs 35k to 36k less and a leverage open or
+close 43k to 45k less. At the largest guided pools the heaviest action, a
+base-debt decrease, takes at most 1.29M units with a refill step and 1.22M
+without it, under the 1.4M limit (1.49M before).
+
+What this retires:
+
+| ID | Was | Now |
+| --- | --- | --- |
+| VB-04 | Open | Cause removed: the refusals came from settling the compounded part of a fee; random guided swaps without compounding are still to be re-measured. |
+| VJ-03 | Open | Closed: the decrease fits the transaction limit at every pool size measured (1 to 1e9 times the test pool). |
+| VB-02, H-1, UV-01, P162-02 | Fixed | The mechanism is gone: no fee is compounded and no fee is taken from the output. |
+| N120-LEND-01 | Fixed | The mechanism is gone: there is no daily borrow bucket. |
+
+The tests that covered only the removed features are deleted; tests that set them
+in passing keep their assertions with the features off. One test changed its
+check: a borrower who re-enters after an exit is priced on the admission depth
+that recovered, gaining under 2% of the capacity the restored depth would add.
+The daily limit had made this look like a 20x gap, because the bucket was
+already used.
+
 ## Validation
 
 The 2026-10-16 closeout passed the complete mandatory local CI sequence:

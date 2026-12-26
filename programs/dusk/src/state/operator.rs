@@ -32,7 +32,7 @@ pub enum ParameterFamily {
     Concentration,
     Irm,
     EmaHalfLives,
-    DailyBorrowLimit,
+    DailyLimits,
     CenterController,
     Tranche,
 }
@@ -43,7 +43,7 @@ impl ParameterFamily {
         Self::Concentration,
         Self::Irm,
         Self::EmaHalfLives,
-        Self::DailyBorrowLimit,
+        Self::DailyLimits,
         Self::CenterController,
         Self::Tranche,
     ];
@@ -54,7 +54,7 @@ impl ParameterFamily {
             Self::Concentration => 1,
             Self::Irm => 2,
             Self::EmaHalfLives => 3,
-            Self::DailyBorrowLimit => 4,
+            Self::DailyLimits => 4,
             Self::CenterController => 5,
             Self::Tranche => 6,
         }
@@ -77,9 +77,10 @@ pub enum MarketParameterUpdate {
         curve_depth_ms: u64,
         center_price_ms: u64,
     },
-    /// Rolling limit for principal lent out through the public borrow path.
-    DailyBorrowLimit {
-        max_daily_borrow_bps: u16,
+    /// The removed daily borrow limit's slot, kept so the variants after it
+    /// keep their encoding. Always refused.
+    Reserved {
+        reserved: u16,
     },
     /// Minimum adaptive centering step. Concentrated markets always retain
     /// the EMA controller and its funded-profit admission check.
@@ -102,8 +103,7 @@ pub enum MarketParameterUpdate {
         quote_amount: u64,
     },
     /// Rolling limit on the funding hLP deposits add, as a share of the
-    /// borrowed asset's borrow depth: `DailyBorrowLimit`'s rule with its own
-    /// buckets. Shares the daily-limit family.
+    /// borrowed asset's borrow depth. Shares the daily-limit family.
     DailyHlpFundingLimit {
         max_daily_hlp_funding_bps: u16,
     },
@@ -132,8 +132,8 @@ impl MarketParameterUpdate {
             Self::Concentration { .. } => ParameterFamily::Concentration,
             Self::Irm(_) => ParameterFamily::Irm,
             Self::EmaHalfLives { .. } => ParameterFamily::EmaHalfLives,
-            Self::DailyBorrowLimit { .. } | Self::OutflowCap { .. } | Self::DailyHlpFundingLimit { .. } => {
-                ParameterFamily::DailyBorrowLimit
+            Self::Reserved { .. } | Self::OutflowCap { .. } | Self::DailyHlpFundingLimit { .. } => {
+                ParameterFamily::DailyLimits
             }
             Self::CenterController { .. } => ParameterFamily::CenterController,
             Self::Tranche { .. } => ParameterFamily::Tranche,

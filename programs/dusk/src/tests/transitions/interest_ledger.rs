@@ -264,7 +264,7 @@ impl Model {
                 let curve = self.curve(code);
                 let ledger_before = self.market.side(a).fees.ledger;
                 let aggregate = self.market.debt.fixed_debt_reduction_for_shares(a, quote.shares_to_burn).unwrap();
-                let (interest_paid, _) = self
+                let interest_paid = self
                     .market
                     .clear_fixed_position_principal(&mut p, a, quote.cash_repaid, quote.shares_to_burn, aggregate)
                     .unwrap();

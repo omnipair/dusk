@@ -96,7 +96,7 @@ fn valid_config() -> MarketConfig {
         ema_half_life_ms: MIN_HALF_LIFE_MS,
         directional_ema_half_life_ms: MIN_HALF_LIFE_MS,
         curve_depth_ema_half_life_ms: MIN_HALF_LIFE_MS,
-        max_daily_borrow_bps: 2_000,
+        reserved: Default::default(),
         global_health_contribution_cap_bps: 15_000,
         amm: Default::default(),
         irm: Default::default(),

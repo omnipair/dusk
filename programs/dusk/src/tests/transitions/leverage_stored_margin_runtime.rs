@@ -300,7 +300,6 @@ fn flash_liquidity_cannot_admit_leverage_that_is_insolvent_after_its_exit() {
 #[test]
 fn same_slot_liquidity_does_not_raise_the_leverage_reference() {
     let mut market = calibration_market(100_000, 1);
-    market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
     let mut borrower = crate::state::BorrowPosition::default();
     borrower.clear_liquidation_auction();
     market
@@ -325,7 +324,6 @@ fn same_slot_liquidity_does_not_raise_the_leverage_reference() {
 #[test]
 fn a_same_slot_repayment_does_not_raise_the_stored_leverage_reference() {
     let mut market = calibration_market(100_000, 1);
-    market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
     let mut borrower = crate::state::BorrowPosition::default();
     borrower.clear_liquidation_auction();
     market
@@ -366,7 +364,6 @@ fn a_same_slot_repayment_does_not_raise_the_stored_leverage_reference() {
 
 fn borrowed_calibration_market(amp: u64) -> Market {
     let mut market = calibration_market(100_000, amp);
-    market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
     let mut borrower = crate::state::BorrowPosition::default();
     borrower.clear_liquidation_auction();
     market

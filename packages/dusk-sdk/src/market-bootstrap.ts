@@ -128,7 +128,6 @@ export interface MarketLaunchConfig {
   emaHalfLifeMs: bigint | number | string;
   directionalEmaHalfLifeMs: bigint | number | string;
   curveDepthEmaHalfLifeMs: bigint | number | string;
-  maxDailyBorrowBps: number;
   globalHealthContributionCapBps: number;
   amm: Record<string, unknown>;
   irm: Record<string, unknown>;
@@ -153,7 +152,6 @@ export function defaultMarketLaunchConfig(
     emaHalfLifeMs: 600_000,
     directionalEmaHalfLifeMs: 600_000,
     curveDepthEmaHalfLifeMs: 600_000,
-    maxDailyBorrowBps: 2_000,
     globalHealthContributionCapBps: 15_000,
     amm: {
       peakAmplificationNad: 1_000_000_000,
@@ -166,8 +164,7 @@ export function defaultMarketLaunchConfig(
       volatilityCapNad: 0,
       divergenceFeeCoefficientNad: 0,
       volatilityFeeCoefficientNad: 0,
-      swapFeeCollectMode: 0,
-      compoundingFeeBps: 0,
+      reserved: [0, 0, 0],
       launchFeeStartBps: 0,
       launchFeeDurationSeconds: 0,
       launchFeeDecayMode: 0,
@@ -179,7 +176,6 @@ export function defaultMarketLaunchConfig(
       launchRateLimitIncrementBps: 0,
       launchRateLimitMaxFeeBps: 0,
       launchRateLimitDurationSeconds: 0,
-      reserved: [],
     },
     startTime: 0,
     ...overrides,

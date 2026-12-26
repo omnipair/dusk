@@ -371,14 +371,7 @@ pub(crate) fn quote_dynamic_fee(
     } else {
         path.divergence_surcharge_amount
     };
-    let mut quote = super::output_denominated_dynamic_fee(
-        path.amount_in,
-        path.amount_in,
-        divergence_signal,
-        decayed_volatility_nad,
-        config.base_fee_bps,
-        config,
-    )?;
+    let mut quote = composed_dynamic_fee(path.amount_in, divergence_signal, decayed_volatility_nad, config)?;
     quote.post_success_volatility_nad = volatility_after_success_nad(
         decayed_volatility_nad,
         path.start_price_e18,
@@ -387,6 +380,88 @@ pub(crate) fn quote_dynamic_fee(
         config.volatility_accumulator_cap_nad,
     )?;
     Ok(quote)
+}
+
+/// The composed fee on one gross amount, in its own token: the base fee
+/// rounded up, then the volatility surcharge on what is left, rounded up,
+/// then the divergence surcharge on what is left after that, each within its
+/// share of the gross and all within half of it. The base and volatility
+/// steps are the program's input-side fee (`preliminary_swap_inputs_*`).
+fn composed_dynamic_fee(
+    gross: u64,
+    divergence_signal: u64,
+    decayed_volatility_nad: u64,
+    config: DynamicFeeConfig,
+) -> Result<DynamicFeeQuote> {
+    let hard_total_budget = hard_total_fee_budget_floor(gross);
+    let base_fee_amount = base_fee_amount_ceil(gross, config.base_fee_bps)?;
+    let after_base = gross.checked_sub(base_fee_amount).ok_or(ErrorCode::FeeMathOverflow)?;
+    require!(after_base > 0, ErrorCode::InsufficientOutputAmount);
+
+    let volatility_signal_rate_nad =
+        asymptotic_scaled_rate_nad(u128::from(decayed_volatility_nad), config.volatility_coefficient_nad)?;
+    let uncapped_volatility = u64::try_from(
+        u128::from(after_base)
+            .checked_mul(u128::from(volatility_signal_rate_nad))
+            .ok_or(ErrorCode::MarketMathOverflow)?
+            .div_ceil(u128::from(NAD)),
+    )
+    .map_err(|_| ErrorCode::MarketMathOverflow)?;
+    let volatility_surcharge_amount = uncapped_volatility
+        .min(gross_fee_budget_floor(gross, config.volatility_fee_share_cap_bps)?)
+        .min(
+            hard_total_budget
+                .checked_sub(base_fee_amount)
+                .ok_or(ErrorCode::FeeMathOverflow)?,
+        );
+    let after_volatility = after_base
+        .checked_sub(volatility_surcharge_amount)
+        .ok_or(ErrorCode::FeeMathOverflow)?;
+    require!(after_volatility > 0, ErrorCode::InsufficientOutputAmount);
+
+    let divergence_signal_rate_nad = effective_rate_floor_nad(divergence_signal, gross)?;
+    let uncapped_divergence = u64::try_from(
+        u128::from(after_volatility)
+            .checked_mul(u128::from(divergence_signal_rate_nad))
+            .ok_or(ErrorCode::MarketMathOverflow)?
+            / u128::from(NAD),
+    )
+    .map_err(|_| ErrorCode::MarketMathOverflow)?;
+    let divergence_surcharge_amount = uncapped_divergence
+        .min(gross_fee_budget_floor(gross, config.divergence_fee_share_cap_bps)?)
+        .min(
+            hard_total_budget
+                .checked_sub(base_fee_amount)
+                .and_then(|value| value.checked_sub(volatility_surcharge_amount))
+                .ok_or(ErrorCode::FeeMathOverflow)?,
+        );
+    let dynamic_surcharge_amount = volatility_surcharge_amount
+        .checked_add(divergence_surcharge_amount)
+        .ok_or(ErrorCode::FeeMathOverflow)?;
+    let total_fee_amount = base_fee_amount
+        .checked_add(dynamic_surcharge_amount)
+        .ok_or(ErrorCode::FeeMathOverflow)?;
+    require!(total_fee_amount < gross, ErrorCode::InvalidSwapFeeBps);
+    let base_rate_nad = effective_rate_floor_nad(base_fee_amount, gross)?;
+    let volatility_rate_nad = effective_rate_floor_nad(volatility_surcharge_amount, gross)?;
+    let divergence_rate_nad = effective_rate_floor_nad(divergence_surcharge_amount, gross)?;
+    let total_rate_nad = base_rate_nad
+        .checked_add(volatility_rate_nad)
+        .and_then(|value| value.checked_add(divergence_rate_nad))
+        .ok_or(ErrorCode::FeeMathOverflow)?;
+    Ok(DynamicFeeQuote {
+        base_rate_nad,
+        divergence_rate_nad,
+        volatility_rate_nad,
+        total_rate_nad,
+        base_fee_amount,
+        divergence_surcharge_amount,
+        volatility_surcharge_amount,
+        dynamic_surcharge_amount,
+        total_fee_amount,
+        decayed_volatility_nad,
+        post_success_volatility_nad: decayed_volatility_nad,
+    })
 }
 
 pub(crate) fn fee_amount_ceil(amount: u64, fee_rate_nad: u64) -> Result<u64> {

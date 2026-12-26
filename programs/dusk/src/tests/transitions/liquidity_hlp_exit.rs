@@ -138,7 +138,6 @@ fn hlp_entry_then_exit_returns_at_most_the_deposit() {
 #[test]
 fn hlp_exit_is_not_gated_on_market_health() {
     let mut market = hlp_market(EXIT_PAIRS[1], 50_000_000.0, false);
-    market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
     market.config.global_health_contribution_cap_bps = 15_000;
     market.observe_current_risk(1).unwrap();
     let mut position = BorrowPosition::default();

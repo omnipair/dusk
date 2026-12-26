@@ -161,7 +161,8 @@ pub struct LeverageSwapQuote {
     pub reserve_input_credit: u64,
     /// Net output credited to collateral, repayment, or the trader.
     pub amount_out: u64,
-    /// Curve reserve debit before an output-denominated fee is withheld.
+    /// Curve reserve debit. Fees are paid in the input, so this equals
+    /// `amount_out`.
     pub gross_amount_out: u64,
     pub start_price_e18: u128,
     /// Invariant-preserving trade endpoint; retained principal is excluded.
@@ -1058,7 +1059,6 @@ impl Market {
         quote: LeverageSwapQuote,
         asset_in: MarketAsset,
         current_slot: u64,
-        recovery_bonus: u64,
     ) -> Result<()> {
         let fee = quote.fee_breakdown;
         require!(quote.asset_in == asset_in.code(), ErrorCode::BrokenInvariant);
@@ -1085,30 +1085,8 @@ impl Market {
         require_eq!(fee.gross_amount_out, quote.gross_amount_out, ErrorCode::BrokenInvariant);
         require_gte!(BPS_DENOMINATOR, fee.protocol_fee_bps, ErrorCode::BrokenInvariant);
         require_eq!(
-            fee.compounded_base_fee_debit
-                .checked_add(fee.compounded_dynamic_surcharge_debit)
-                .ok_or(ErrorCode::FeeMathOverflow)?,
-            fee.compounded_fee_debit,
-            ErrorCode::BrokenInvariant
-        );
-        require_gte!(
-            fee.base_fee_debit,
-            fee.compounded_base_fee_debit,
-            ErrorCode::BrokenInvariant
-        );
-        require_gte!(
-            fee.distributed_surcharge_debit,
-            fee.compounded_dynamic_surcharge_debit,
-            ErrorCode::BrokenInvariant
-        );
-        require_eq!(
             fee.base_fee_debit
-                .checked_sub(fee.compounded_base_fee_debit)
-                .and_then(|value| {
-                    fee.distributed_surcharge_debit
-                        .checked_sub(fee.compounded_dynamic_surcharge_debit)
-                        .and_then(|dynamic| value.checked_add(dynamic))
-                })
+                .checked_add(fee.distributed_surcharge_debit)
                 .ok_or(ErrorCode::FeeMathOverflow)?,
             fee.claimable_fee_debit,
             ErrorCode::BrokenInvariant
@@ -1127,53 +1105,30 @@ impl Market {
             fee.dynamic_surcharge_debit,
             ErrorCode::BrokenInvariant
         );
-        let fee_asset = MarketAsset::try_from_code(fee.fee_asset)?;
         require!(
-            (fee.retained_surcharge, fee.distributed_surcharge_debit)
-                == self.split_dynamic_surcharge(
-                    asset_in,
-                    fee_asset,
-                    fee.dynamic_surcharge_debit,
-                    fee.amount_in_for_quote,
-                    // The quote split the surcharge before a recovery bonus
-                    // added to the output.
-                    fee.gross_amount_out
-                        .checked_sub(recovery_bonus)
-                        .ok_or(ErrorCode::BrokenInvariant)?,
-                )?,
+            MarketAsset::try_from_code(fee.fee_asset)? == asset_in,
             ErrorCode::BrokenInvariant
         );
-        if fee_asset == asset_in {
-            require_eq!(quote.amount_out, quote.gross_amount_out, ErrorCode::BrokenInvariant);
-            require_eq!(
-                fee.amount_in_for_quote
-                    .checked_add(fee.total_fee_debit)
-                    .ok_or(ErrorCode::FeeMathOverflow)?,
-                fee.reserve_credit,
-                ErrorCode::BrokenInvariant
-            );
-            require_eq!(
-                fee.reserve_input_credit
-                    .checked_add(fee.claimable_fee_debit)
-                    .ok_or(ErrorCode::FeeMathOverflow)?,
-                fee.reserve_credit,
-                ErrorCode::BrokenInvariant
-            );
-        } else {
-            require!(fee_asset == asset_in.opposite(), ErrorCode::BrokenInvariant);
-            require_eq!(fee.amount_in_for_quote, fee.reserve_credit, ErrorCode::BrokenInvariant);
-            require_eq!(fee.reserve_input_credit, fee.reserve_credit, ErrorCode::BrokenInvariant);
-            require_eq!(
-                quote
-                    .amount_out
-                    .checked_add(fee.claimable_fee_debit)
-                    .and_then(|value| value.checked_add(fee.retained_surcharge))
-                    .and_then(|value| value.checked_add(fee.compounded_fee_debit))
-                    .ok_or(ErrorCode::FeeMathOverflow)?,
-                quote.gross_amount_out,
-                ErrorCode::BrokenInvariant
-            );
-        }
+        require!(
+            (fee.retained_surcharge, fee.distributed_surcharge_debit)
+                == self.split_dynamic_surcharge(asset_in, fee.dynamic_surcharge_debit, fee.amount_in_for_quote)?,
+            ErrorCode::BrokenInvariant
+        );
+        require_eq!(quote.amount_out, quote.gross_amount_out, ErrorCode::BrokenInvariant);
+        require_eq!(
+            fee.amount_in_for_quote
+                .checked_add(fee.total_fee_debit)
+                .ok_or(ErrorCode::FeeMathOverflow)?,
+            fee.reserve_credit,
+            ErrorCode::BrokenInvariant
+        );
+        require_eq!(
+            fee.reserve_input_credit
+                .checked_add(fee.claimable_fee_debit)
+                .ok_or(ErrorCode::FeeMathOverflow)?,
+            fee.reserve_credit,
+            ErrorCode::BrokenInvariant
+        );
         Ok(())
     }
 
@@ -2100,40 +2055,16 @@ impl Market {
         current_unix_timestamp: i64,
     ) -> Result<u64> {
         let mut state = self.integrated_curve_state_nad()?;
-        let fee_asset = MarketAsset::try_from_code(swap.fee_breakdown.fee_asset)?;
-        if fee_asset == asset_in {
-            require_eq!(
-                swap.fee_breakdown.reserve_input_credit,
-                swap.fee_breakdown
-                    .amount_in_for_quote
-                    .checked_add(swap.fee_breakdown.retained_surcharge)
-                    .and_then(|value| value.checked_add(swap.fee_breakdown.compounded_fee_debit))
-                    .ok_or(ErrorCode::ReserveOverflow)?,
-                ErrorCode::BrokenInvariant
-            );
-        } else {
-            require_eq!(
-                swap.fee_breakdown.reserve_input_credit,
-                swap.fee_breakdown.amount_in_for_quote,
-                ErrorCode::BrokenInvariant
-            );
-        }
-        let input_principal = swap
-            .amount_in_after_fee
-            .checked_add(if fee_asset == asset_in {
-                swap.fee_breakdown.compounded_fee_debit
-            } else {
-                0
-            })
-            .ok_or(ErrorCode::ReserveOverflow)?;
-        let output_principal = swap
-            .gross_amount_out
-            .checked_sub(if fee_asset == asset_in.opposite() {
-                swap.fee_breakdown.compounded_fee_debit
-            } else {
-                0
-            })
-            .ok_or(ErrorCode::ReserveUnderflow)?;
+        require_eq!(
+            swap.fee_breakdown.reserve_input_credit,
+            swap.fee_breakdown
+                .amount_in_for_quote
+                .checked_add(swap.fee_breakdown.retained_surcharge)
+                .ok_or(ErrorCode::ReserveOverflow)?,
+            ErrorCode::BrokenInvariant
+        );
+        let input_principal = swap.amount_in_after_fee;
+        let output_principal = swap.gross_amount_out;
         let input_nad = self.normalize_amount(input_principal as u128, self.side(asset_in).asset_decimals)?;
         let output_nad =
             self.normalize_amount(output_principal as u128, self.side(asset_in.opposite()).asset_decimals)?;

@@ -110,10 +110,7 @@ impl Market {
             base_vault: owed(MarketAsset::Base)?,
             quote_vault: owed(MarketAsset::Quote)?,
         };
-        if owed == SettlementRounding::default()
-            || self.config.swap_fee_asset(asset_in)? != asset_in
-            || eligible.srlp_supply == 0
-        {
+        if owed == SettlementRounding::default() || eligible.srlp_supply == 0 {
             return Ok(owed);
         }
         let kept_fee = self.kept_lp_fee(

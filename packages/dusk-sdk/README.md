@@ -194,8 +194,7 @@ zero. The FutarchyAuthority signer can subsequently change swap share or interes
 The swap share stays below half: at most 4,999 bps (`MAX_PROTOCOL_SWAP_SHARE_BPS`
 in the program). Initialization and `updateProtocolRevenue` refuse 5,000 or more
 with `InvalidSwapFeeBps`. The depth refill needs it: a swap's step gives away at
-most half its base fee and never more than the LPs' share less its compounded
-part, so with the protocol
+most half its base fee and never more than the LPs' share, so with the protocol
 under half the LPs keep more of every fee than its step can cost them. The
 interest markup has no such cap. Before upgrading a deployment whose authority
 holds 5,000 bps or more, lower it with `updateProtocolRevenue`: the program now
@@ -745,11 +744,10 @@ signer's domain: the owner's `nextNonce`, or `MANAGER_NONCE_FLAG |
 nextManagerNonce` when the market manager signs.
 
 Use `feeParameterUpdate`, `concentrationParameterUpdate`, `irmParameterUpdate`,
-`emaHalfLivesParameterUpdate`, `dailyBorrowLimitParameterUpdate`,
-`dailyHlpFundingLimitParameterUpdate`, `outflowCapParameterUpdate`,
+`emaHalfLivesParameterUpdate`, `dailyHlpFundingLimitParameterUpdate`, `outflowCapParameterUpdate`,
 `centerControllerParameterUpdate` and
-`trancheParameterUpdate` for the seven mutable families; the three daily limits (borrowing, hLP funding
-and the outflow cap) share one family, so a proposal carries one of them. Updates are canonicalized and execute atomically. The oracle
+`trancheParameterUpdate` for the seven mutable families; the two daily limits (hLP funding
+and the outflow cap) share one family (`DailyLimits`), so a proposal carries one of them. Updates are canonicalized and execute atomically. The oracle
 policy and initial APR cannot appear in an operator update. APR has a fixed 1%
 floor, no selectable ceiling, and a 12-hour–30-day half-life. The centering update
 contains only the adaptive minimum step; concentration always retains the
@@ -921,13 +919,18 @@ Available typed previews:
   Its `amountOut` is the output vault debit after Dusk trading fees.
   `outputTransferFee` is the fee withheld by the output mint at the simulated
   epoch, and `netAmountOut` is the recipient credit used by the swap's
-  `minAssetOut` check. `grossAmountOut` is before Dusk trading fees.
+  `minAssetOut` check. `grossAmountOut` equals `amountOut`: Dusk trading fees
+  are paid in the input asset.
 - `previewBorrowCapacity({ market, collateralAssetMint, debtAssetMint, collateralAmount, projectedBorrowAmount })`.
 - `previewBorrowPosition({ market, borrowPosition, baseMint, quoteMint })`.
 - `previewBorrowPositionCapacity({ capacityKind, market, borrowPosition, collateralAssetMint, debtAssetMint, collateralChange, projectedBorrowAmount })`.
 
 `previewBorrowCapacity` exposes both the health-limited result of the on-chain
-binary search and the final limit after cash and daily-borrow constraints:
+binary search and the final limit after the cash constraint. Borrows have no
+daily limit, so `maxDebtByDailyLimit`, `dailyBorrowLimit` and
+`dailyBorrowRemaining` are always `u64::MAX`, and a swap preview's
+`compoundedFeeDebit` and `compoundingFeeBps` are always zero; the fields stay so
+the preview layouts do not change:
 
 ```typescript
 const capacity = await dusk.get.previewBorrowCapacity({
@@ -941,7 +944,6 @@ const capacity = await dusk.get.previewBorrowCapacity({
 
 capacity.maxDebtByHealth;
 capacity.maxDebtByCash;
-capacity.maxDebtByDailyLimit;
 capacity.maxDebt;
 capacity.maxBorrowAmount;
 capacity.maxCfBps;

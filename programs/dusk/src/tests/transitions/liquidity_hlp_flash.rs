@@ -441,9 +441,7 @@ fn a_spot_swap_settles_hlp_funding_when_cash_only_covers_its_output() {
 
     for amp in [1, 4] {
         for target in [MarketAsset::Base, MarketAsset::Quote] {
-            for compounding_bps in [0, 10_000] {
             let mut market = market_for_flash_with_markup(amp, target, 100, 10_000);
-            market.config.amm.compounding_fee_bps = compounding_bps;
             let borrowed = target.opposite();
             let principal = 1_019_050_000_000_u64;
             match borrowed {
@@ -519,7 +517,7 @@ fn a_spot_swap_settles_hlp_funding_when_cash_only_covers_its_output() {
             reverse.apply(&mut reversed, SwapCashPolicy::Spot, reverse_credit, 1, 0,
                 ProtocolAuctionSplit::default(), None).unwrap();
             assert!(reverse_user_output <= 900_000_000,
-                "amp={amp} target={target:?} compounding={compounding_bps} round trip output={reverse_user_output}");
+                "amp={amp} target={target:?} round trip output={reverse_user_output}");
             reversed.assert_market_invariants().unwrap();
 
             // A later trade replenishes the borrowed asset.
@@ -549,8 +547,6 @@ fn a_spot_swap_settles_hlp_funding_when_cash_only_covers_its_output() {
             current.consume(&mut rebuilt, crate::transitions::ProtocolCash::Required)
                 .unwrap_or_else(|e| panic!("amp={amp} target={target:?} rebuild consume: {e}"));
             rebuilt.assert_market_invariants().unwrap();
-
-            }
         }
     }
 }
@@ -2270,7 +2266,7 @@ fn admission_ignores_a_push_that_undoes_a_report() {
                 let report = (GuidedFeed::price(&start) as i128 * (1_000_000 + move_ppm) / 1_000_000) as u128;
                 let admission = |m: &Market| {
                     let capacity = m
-                        .borrow_capacity_quote(collateral, 50_000_000_000, fee, None, slot)
+                        .borrow_capacity_quote(collateral, 50_000_000_000, fee, None)
                         .unwrap()
                         .max_debt_by_health;
                     let price = match collateral {
@@ -2540,7 +2536,7 @@ fn a_push_before_the_report_never_beats_a_stale_report_borrow() {
                     let slot = 2;
                     let report = (GuidedFeed::price(&start) as i128 * (1_000_000 + move_ppm) / 1_000_000) as u128;
                     let capacity = |m: &Market| {
-                        m.borrow_capacity_quote(collateral, collateral_atoms, fee, None, slot)
+                        m.borrow_capacity_quote(collateral, collateral_atoms, fee, None)
                             .unwrap()
                             .max_debt_by_health
                     };

@@ -180,12 +180,12 @@ clock: its discount depends on health alone.
 Native (`programs/dusk/src/tests/transitions`):
 
 - `full_close_is_allowed_exactly_when_the_close_factor_partial_cannot_help`:
-  flash and emergency, across scales, swap fees, fee modes, a token transfer fee
+  flash and emergency, across scales, swap fees, a token transfer fee
   and maintenance bands; every accepted partial lowers debt per collateral.
 - `partials_stay_within_the_close_factor_at_the_ramp_discount`: exhaustive over
   60–120-atom positions.
 - `concentrated_emergency_write_off_opens_at_ema_insolvency`: amplified curves,
-  fee modes, taxed collateral and a fractional borrow index.
+  taxed collateral and a fractional borrow index.
 - `tiered_maintenance_drop_does_not_count_as_improvement`: a 1M-collateral
   position at 4% equity and 13.67% tiered maintenance closes in full at once
   through flash; emergency settlement refuses it while solvent.

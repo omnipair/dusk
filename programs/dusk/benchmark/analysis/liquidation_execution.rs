@@ -213,7 +213,7 @@ impl Liquidation {
         // Track the principal/interest split for cash-backed repayment without
         // treating socialized loss or share-rounding writeoff as received
         // interest.
-        let (interest_paid, _) = market.clear_fixed_position_principal(
+        let interest_paid = market.clear_fixed_position_principal(
             borrow_position,
             self.debt_asset,
             cash_repaid,

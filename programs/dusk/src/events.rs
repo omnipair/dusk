@@ -444,7 +444,8 @@ pub struct SwapExecuted {
     pub amount_in: u64,
     /// AMM output after trading fees, before any output transfer fee.
     pub amount_out: u64,
-    /// Curve output before an output-denominated fee and transfer fee.
+    /// Curve output before any output transfer fee. Fees are paid in the
+    /// input, so this equals `amount_out`.
     pub gross_amount_out: u64,
     /// `0` for Base and `1` for Quote.
     pub fee_asset_side: u8,
@@ -456,7 +457,8 @@ pub struct SwapExecuted {
     /// Dynamic surcharge retained outside executable/srLP inventory until an
     /// admitted center move deploys it.
     pub retained_fee: u64,
-    /// LP-owned fee compounded into reserve principal.
+    /// Always zero: swap fees no longer compound. Kept so the event layout
+    /// does not change.
     pub compounded_fee: u64,
     /// Extra output funded by deleveraging the stressed hLP.
     pub hlp_recovery_target_asset: u8,
@@ -546,7 +548,7 @@ impl SwapExecuted {
             divergence_fee: swap.fee.divergence_surcharge_debit,
             volatility_fee: swap.fee.volatility_surcharge_debit,
             retained_fee: swap.fee.retained_surcharge,
-            compounded_fee: swap.fee.compounded_fee_debit,
+            compounded_fee: 0,
             hlp_recovery_target_asset: swap.recovery.target_asset,
             hlp_recovery_funding_gap: swap.recovery.funding_gap,
             hlp_recovery_matched_input: swap.recovery.matched_input,
@@ -677,6 +679,8 @@ pub struct LeverageSwapReceipt {
     pub divergence_fee: u64,
     pub volatility_fee: u64,
     pub retained_fee: u64,
+    /// Always zero: swap fees no longer compound. Kept so the event layout
+    /// does not change.
     pub compounded_fee: u64,
     /// Actual reserve-vault credit after any Token-2022 transfer fee.
     pub claimable_fee_credit: u64,
@@ -703,7 +707,7 @@ impl LeverageSwapReceipt {
             divergence_fee: quote.fee_breakdown.divergence_surcharge_debit,
             volatility_fee: quote.fee_breakdown.volatility_surcharge_debit,
             retained_fee: quote.fee_breakdown.retained_surcharge,
-            compounded_fee: quote.fee_breakdown.compounded_fee_debit,
+            compounded_fee: 0,
             claimable_fee_credit: credit
                 .base
                 .checked_add(credit.distributed_surcharge)

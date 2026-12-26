@@ -23,7 +23,8 @@ export const MAX_PARAMETER_FEE_BPS = 5_000;
 export const MAX_CONCENTRATION_AMPLIFICATION_NAD = 2_000n * NAD;
 export const MAX_FEE_COEFFICIENT_NAD = 100n * NAD;
 export const MAX_VOLATILITY_ACCUMULATOR_NAD = 10n * NAD;
-export const MAX_DAILY_BORROW_BPS = 3_000;
+/** Largest daily share of borrow depth hLP deposits may add as funding. */
+export const MAX_DAILY_HLP_FUNDING_BPS = 3_000;
 export const MIN_CENTER_ADJUSTMENT_NAD = NAD / 1_000_000n;
 export const MAX_CENTER_ADJUSTMENT_NAD = NAD / 10n;
 export const MAX_LAUNCH_FEE_DURATION_SECONDS = 30n * 24n * 60n * 60n;
@@ -33,9 +34,7 @@ export const LAUNCH_FEE_DECAY_EXPONENTIAL = 2;
 export const LAUNCH_RATE_LIMIT_ASSET_DISABLED = 0;
 export const LAUNCH_RATE_LIMIT_ASSET_BASE = 1;
 export const LAUNCH_RATE_LIMIT_ASSET_QUOTE = 2;
-export const SWAP_FEE_COLLECT_INPUT_ASSET = 0;
-export const SWAP_FEE_COLLECT_BASE_ONLY = 1;
-export const SWAP_FEE_COLLECT_QUOTE_ONLY = 2;
+
 export const MAX_LAUNCH_MARKET_FEE_PERIODS = 64;
 export const MIN_JUNIOR_INCOME_SHARE_BPS = 1_000;
 export const MAX_JUNIOR_INCOME_SHARE_BPS = 9_000;
@@ -69,9 +68,6 @@ export interface FeeProfileInput {
   volatilityHalfLifeMs: IntegerLike;
   volatilityShockCapNad: IntegerLike;
   volatilityAccumulatorCapNad: IntegerLike;
-  swapFeeCollectMode?: number;
-  /** LP-owned swap-fee share compounded into reserve principal, in bps. */
-  compoundingFeeBps?: number;
   launchFeeStartBps?: number;
   launchFeeDurationSeconds?: IntegerLike;
   launchFeeDecayMode?: number;
@@ -94,8 +90,8 @@ export interface FeeProfile {
   volatilityHalfLifeMs: BN;
   volatilityShockCapNad: BN;
   volatilityAccumulatorCapNad: BN;
-  swapFeeCollectMode: number;
-  compoundingFeeBps: number;
+  /** Where two removed settings were; always zero. */
+  reserved: number[];
   launchFeeStartBps: number;
   launchFeeDurationSeconds: BN;
   launchFeeDecayMode: number;
@@ -142,7 +138,7 @@ export type ParameterUpdate =
       curveDepthMs: BN;
       centerPriceMs: BN;
     }
-  | { kind: "dailyBorrowLimit"; maxDailyBorrowBps: number }
+
   | { kind: "dailyHlpFundingLimit"; maxDailyHlpFundingBps: number }
   | { kind: "outflowCap"; baseAmount: BN; quoteAmount: BN }
   | {
@@ -285,23 +281,6 @@ export function feeParameterUpdate(input: FeeProfileInput): ParameterUpdate {
     throw new Error("a nonzero volatility fee coefficient requires an enabled volatility signal");
   }
 
-  const swapFeeCollectMode =
-    input.swapFeeCollectMode ?? SWAP_FEE_COLLECT_INPUT_ASSET;
-  if (
-    ![
-      SWAP_FEE_COLLECT_INPUT_ASSET,
-      SWAP_FEE_COLLECT_BASE_ONLY,
-      SWAP_FEE_COLLECT_QUOTE_ONLY,
-    ].includes(swapFeeCollectMode)
-  ) {
-    throw new Error("invalid swap fee collection mode");
-  }
-  const compoundingFeeBps = input.compoundingFeeBps ?? 0;
-  assertBps(
-    compoundingFeeBps,
-    "compoundingFeeBps",
-    BPS_DENOMINATOR
-  );
 
   const launchFeeStartBps = input.launchFeeStartBps ?? 0;
   const launchFeeDurationSeconds = toU64BigInt(
@@ -342,14 +321,7 @@ export function feeParameterUpdate(input: FeeProfileInput): ParameterUpdate {
   if (!launchFeeDisabled && !marketScheduleDisabled && !marketScheduleEnabled) {
     throw new Error("invalid launch market-cap fee schedule");
   }
-  if (
-    marketScheduleEnabled &&
-    ![SWAP_FEE_COLLECT_BASE_ONLY, SWAP_FEE_COLLECT_QUOTE_ONLY].includes(
-      swapFeeCollectMode
-    )
-  ) {
-    throw new Error("a market-cap fee schedule requires a fixed fee asset");
-  }
+
   if (
     !launchFeeDisabled &&
     launchFeeStartBps + input.divergenceFeeShareCapBps + input.volatilityFeeShareCapBps >
@@ -427,8 +399,7 @@ export function feeParameterUpdate(input: FeeProfileInput): ParameterUpdate {
       volatilityHalfLifeMs: toBN(volatilityHalfLifeMs),
       volatilityShockCapNad: toBN(volatilityShockCapNad),
       volatilityAccumulatorCapNad: toBN(volatilityAccumulatorCapNad),
-      swapFeeCollectMode,
-      compoundingFeeBps,
+      reserved: [0, 0, 0],
       launchFeeStartBps,
       launchFeeDurationSeconds: toBN(launchFeeDurationSeconds),
       launchFeeDecayMode,
@@ -444,13 +415,13 @@ export function feeParameterUpdate(input: FeeProfileInput): ParameterUpdate {
   };
 }
 
-/** Standard launch-token fee template: Base is sold and all swap revenue is Quote. */
+/** Standard launch-token fee template: Base is the launch token, and the
+ * buy-size limiter watches buys of it. */
 export function standardLaunchFeeParameterUpdate(
-  input: Omit<FeeProfileInput, "swapFeeCollectMode" | "launchRateLimitAsset">
+  input: Omit<FeeProfileInput, "launchRateLimitAsset">
 ): ParameterUpdate {
   return feeParameterUpdate({
     ...input,
-    swapFeeCollectMode: SWAP_FEE_COLLECT_QUOTE_ONLY,
     launchRateLimitAsset: LAUNCH_RATE_LIMIT_ASSET_BASE,
   });
 }
@@ -529,14 +500,9 @@ export function emaHalfLivesParameterUpdate(input: {
   };
 }
 
-export function dailyBorrowLimitParameterUpdate(maxDailyBorrowBps: number): ParameterUpdate {
-  assertBps(maxDailyBorrowBps, "maxDailyBorrowBps", MAX_DAILY_BORROW_BPS);
-  return { kind: "dailyBorrowLimit", maxDailyBorrowBps };
-}
-
-/** The daily limit on the funding hLP deposits add, like the borrow limit but its own. */
+/** The daily limit on the funding hLP deposits add. */
 export function dailyHlpFundingLimitParameterUpdate(maxDailyHlpFundingBps: number): ParameterUpdate {
-  assertBps(maxDailyHlpFundingBps, "maxDailyHlpFundingBps", MAX_DAILY_BORROW_BPS);
+  assertBps(maxDailyHlpFundingBps, "maxDailyHlpFundingBps", MAX_DAILY_HLP_FUNDING_BPS);
   return { kind: "dailyHlpFundingLimit", maxDailyHlpFundingBps };
 }
 
@@ -580,7 +546,7 @@ export const parameterUpdate = {
   concentration: concentrationParameterUpdate,
   irm: irmParameterUpdate,
   emaHalfLives: emaHalfLivesParameterUpdate,
-  dailyBorrowLimit: dailyBorrowLimitParameterUpdate,
+
   dailyHlpFundingLimit: dailyHlpFundingLimitParameterUpdate,
   outflowCap: outflowCapParameterUpdate,
   centerController: centerControllerParameterUpdate,
@@ -601,9 +567,7 @@ export function assertParameterUpdate(update: ParameterUpdate): void {
     case "emaHalfLives":
       emaHalfLivesParameterUpdate(update);
       return;
-    case "dailyBorrowLimit":
-      dailyBorrowLimitParameterUpdate(update.maxDailyBorrowBps);
-      return;
+
     case "dailyHlpFundingLimit":
       dailyHlpFundingLimitParameterUpdate(update.maxDailyHlpFundingBps);
       return;
@@ -629,7 +593,6 @@ export function parameterFamilyCode(update: ParameterUpdate): ParameterFamilyCod
       return 2;
     case "emaHalfLives":
       return 3;
-    case "dailyBorrowLimit":
     case "dailyHlpFundingLimit":
     case "outflowCap":
       return 4;
@@ -690,8 +653,7 @@ export function anchorParameterUpdate(update: ParameterUpdate): DuskDefinedInput
           centerPriceMs: update.centerPriceMs,
         },
       };
-    case "dailyBorrowLimit":
-      return { dailyBorrowLimit: { maxDailyBorrowBps: update.maxDailyBorrowBps } };
+
     case "dailyHlpFundingLimit":
       return { dailyHlpFundingLimit: { maxDailyHlpFundingBps: update.maxDailyHlpFundingBps } };
     case "outflowCap":
@@ -746,10 +708,7 @@ export function parameterUpdateFromAnchor(value: unknown): ParameterUpdate {
       centerPriceMs: integerField(fields, "centerPriceMs"),
     });
   }
-  if (update.dailyBorrowLimit !== undefined) {
-    const fields = objectValue(update.dailyBorrowLimit, "daily borrow-limit update");
-    return dailyBorrowLimitParameterUpdate(numberField(fields, "maxDailyBorrowBps"));
-  }
+
   if (update.dailyHlpFundingLimit !== undefined) {
     const fields = objectValue(update.dailyHlpFundingLimit, "daily hLP funding-limit update");
     return dailyHlpFundingLimitParameterUpdate(numberField(fields, "maxDailyHlpFundingBps"));

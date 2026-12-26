@@ -2382,7 +2382,8 @@ function anchorMarketConfig(config: MarketLaunchConfig): DuskDefinedInput<"marke
       "directionalEmaHalfLifeMs"
     ),
     curveDepthEmaHalfLifeMs: bn(config.curveDepthEmaHalfLifeMs, "curveDepthEmaHalfLifeMs"),
-    maxDailyBorrowBps: config.maxDailyBorrowBps,
+    // Reserved configuration bytes; a new market stores zeros.
+    reserved: [0, 0],
     globalHealthContributionCapBps: config.globalHealthContributionCapBps,
     // `MarketLaunchConfig` keeps these two loosely typed, so the IDL check
     // validates their fields at run time instead.

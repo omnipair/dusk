@@ -50,10 +50,7 @@ fn ema_emergency_quote_ignores_same_slot_spot_and_observed_depth_in_both_directi
 fn ema_emergency_concentration_hlp_fees_and_real_cash_settle_without_virtual_reserves() {
     let mut count = 0;
     for amp in [1, 4, 10] { for hlp in [false, true] { for asset in [MarketAsset::Base, MarketAsset::Quote] {
-    for fee_mode in [0, 1, 2] { for compounded in [0, 5_000] {
         let mut m = market(amp, hlp);
-        m.config.amm.swap_fee_collect_mode = fee_mode;
-        m.config.amm.compounding_fee_bps = compounded;
         // Emergency settlement writes off an insolvent position whole.
         let mut p = seeded_position(&mut m, asset, 1_100_000, 1_000_000);
         let token_fee = LeverageCollateralFee::new(Some(TransferFee {
@@ -94,8 +91,8 @@ fn ema_emergency_concentration_hlp_fees_and_real_cash_settle_without_virtual_res
         // A prepared reference plan is consumable exactly once.
         assert!(m.apply_emergency_liquidation(&mut Mut::Leverage(&mut p), asset, &mut prepared, 1, 2_000, ProtocolAuctionSplit::default()).is_err());
         count += 1;
-    } } } } }
-    assert_eq!(count, 72);
+    } } }
+    assert_eq!(count, 12);
 }
 
 /// Emergency settlement output for selling `amount` base at `slot`.

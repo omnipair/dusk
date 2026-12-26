@@ -193,8 +193,6 @@ impl Default for HlpRebalanceReceipt {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ConcentratedHlpTransition {
     frozen_hlp_mask: u8,
-    junior_compound: Option<(u64, u64, u8, u16, u64)>,
-    junior_seed_compound: u64,
     expected_curve_revision: u64,
     expected_srlp_supply: u64,
     expected_base_srlp_shares: u64,
@@ -311,7 +309,7 @@ impl Market {
     /// vault never owes more than it holds.
     ///
     /// Shares are whole too. One is worth about an atom of each token at launch
-    /// and more, without limit, as fees compound. The part of a share left over
+    /// and can be worth more later. The part of a share left over
     /// goes to the vault's holders, all but the part of an atom. Receipts burned
     /// directly leave their part in the pool.
     ///
@@ -1032,7 +1030,6 @@ pub(crate) fn prepare_concentrated_hlp_transition_from_end(
     // receipt and reserve-identity validation without solving zero ownership
     // ratios and zero debts for both hLP vaults.
     if !market.has_active_hlp()
-        && end.junior_compound.is_none()
         && market.base_hlp_vault.srlp_shares == 0
         && market.quote_hlp_vault.srlp_shares == 0
         && market.base_hlp_vault.debt_shares == 0
@@ -1064,8 +1061,7 @@ pub(crate) fn prepare_concentrated_hlp_transition_from_end(
         };
         let transition = ConcentratedHlpTransition {
             frozen_hlp_mask: 0,
-            junior_compound: None,
-            junior_seed_compound: 0,
+
             expected_curve_revision: market.curve_revision,
             expected_srlp_supply: start_supply,
             expected_base_srlp_shares: 0,
@@ -1130,15 +1126,6 @@ pub(crate) fn prepare_concentrated_hlp_transition_from_end(
         })
         .ok_or(ErrorCode::SupplyOverflow)?;
     let (book_base, book_quote) = end.book_ordinary()?;
-    let static_supply = if let Some((old, new, _, _, _)) = end.junior_compound {
-        require_eq!(market.tranches.junior_reserve_shares, old, ErrorCode::BrokenInvariant);
-        static_supply
-            .checked_sub(old)
-            .and_then(|v| v.checked_add(new))
-            .ok_or(ErrorCode::SupplyOverflow)?
-    } else {
-        static_supply
-    };
     let (ownership_base, ownership_quote) = end.ownership_basis()?;
     let prices = hlp_curve_prices_from_base_price_e18(end_price_e18)?;
     let settle = |target, equity| {
@@ -1302,8 +1289,7 @@ pub(crate) fn prepare_concentrated_hlp_transition_from_end(
 
     let transition = ConcentratedHlpTransition {
         frozen_hlp_mask: frozen_mask,
-        junior_compound: end.junior_compound,
-        junior_seed_compound: end.junior_seed_compound,
+
         expected_curve_revision: market.curve_revision,
         expected_srlp_supply: start_supply,
         expected_base_srlp_shares: market.base_hlp_vault.srlp_shares,
@@ -1575,35 +1561,6 @@ impl ConcentratedHlpTransition {
             self.expected_quote_debt_principal,
             ErrorCode::BrokenInvariant
         );
-
-        if let Some((old, new, asset, carry, compound_carry_q64)) = self.junior_compound {
-            require_eq!(market.tranches.junior_reserve_shares, old, ErrorCode::BrokenInvariant);
-            market.tranches.junior_reserve_shares = new;
-            market.tranches.junior_compound_carry_q64 = compound_carry_q64;
-            let side = market.side_mut(MarketAsset::try_from_code(asset)?);
-            side.fees.junior.carry.swap_remainder_bps = carry;
-            let seed = self.junior_seed_compound;
-            if seed > 0 {
-                side.debit_reserve(seed, true)?;
-                side.fees.junior.seed_swap_amount = side
-                    .fees
-                    .junior
-                    .seed_swap_amount
-                    .checked_add(seed)
-                    .ok_or(ErrorCode::MarketMathOverflow)?;
-                side.fees.swap_fee_liability = side
-                    .fees
-                    .swap_fee_liability
-                    .checked_add(seed)
-                    .ok_or(ErrorCode::MarketMathOverflow)?;
-                side.fees.swap_fee_custody_balance = side
-                    .fees
-                    .swap_fee_custody_balance
-                    .checked_add(seed)
-                    .ok_or(ErrorCode::MarketMathOverflow)?;
-            }
-            market.synchronize_tranche_income();
-        }
 
         let mut base_receipt = self.base_receipt;
         let mut quote_receipt = self.quote_receipt;

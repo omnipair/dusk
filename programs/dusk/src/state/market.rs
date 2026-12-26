@@ -20,19 +20,16 @@ pub const MAX_AMM_VOLATILITY_NAD: u64 = 10 * NAD;
 /// Protocol/arithmetic bound on signal sensitivity. Separate fee-share caps
 /// bound the Huberized divergence marginal and the volatility debit.
 pub const MAX_AMM_FEE_COEFFICIENT_NAD: u64 = 100 * NAD;
-/// Fixed configuration extension room retained for future typed AMM controls.
-///
-/// Keep this wire-carried reserve compact: the complete `MarketConfig` is also
-/// an initialize/update instruction argument, and 64 bytes made the
-/// initialize transaction exceed Solana's 1,232-byte limit. Layout v1 keeps
-/// this wire reserve for future configuration fields. Launch-fee configuration
-/// consumes eleven bytes from the original 33-byte reserve and the launch
-/// buy-size limiter consumes another twenty-one. The remaining byte is used
-/// by the fee-denomination mode.
-pub const AMM_CONFIG_RESERVED_BYTES: usize = 0;
-pub const SWAP_FEE_COLLECT_INPUT_ASSET: u8 = 0;
-pub const SWAP_FEE_COLLECT_BASE_ONLY: u8 = 1;
-pub const SWAP_FEE_COLLECT_QUOTE_ONLY: u8 = 2;
+/// Configuration room for future typed AMM controls, where the fee-token
+/// setting (one byte) and the compounding share (two) were. Nothing reads it;
+/// new markets store zeros. Keep this wire-carried reserve compact: the
+/// complete `MarketConfig` is also an initialize/update instruction argument,
+/// and 64 bytes made the initialize transaction exceed Solana's 1,232-byte
+/// limit.
+pub const AMM_CONFIG_RESERVED_BYTES: usize = 3;
+/// Market configuration room where the daily borrow limit was. Nothing reads
+/// it; new markets store zeros.
+pub const MARKET_CONFIG_RESERVED_BYTES: usize = 2;
 pub const LAUNCH_FEE_DECAY_DISABLED: u8 = 0;
 pub const LAUNCH_FEE_DECAY_LINEAR: u8 = 1;
 pub const LAUNCH_FEE_DECAY_EXPONENTIAL: u8 = 2;
@@ -81,14 +78,9 @@ pub struct AmmConfig {
     pub volatility_cap_nad: u64,
     pub divergence_fee_coefficient_nad: u64,
     pub volatility_fee_coefficient_nad: u64,
-    /// Asset in which swap, toxicity, volatility, and retained-recenter fees
-    /// are denominated. Lending and hLP funding interest remain in the
-    /// borrowed asset and are not affected by this setting.
-    pub swap_fee_collect_mode: u8,
-    /// Share of the LP-owned swap fee which becomes ordinary reserve
-    /// principal instead of a claimable fee liability. Zero disables native
-    /// compounding; `BPS_DENOMINATOR` compounds the complete LP share.
-    pub compounding_fee_bps: u16,
+    /// Swap fees are paid in the asset a trade pays in, and the LPs' share
+    /// is a claimable fee, never reserve principal.
+    pub reserved: [u8; AMM_CONFIG_RESERVED_BYTES],
     /// Optional launch-only base fee. The premium above `swap_fee_bps`
     /// decays from `start_time` and is zero after the configured duration.
     pub launch_fee_start_bps: u16,
@@ -97,6 +89,7 @@ pub struct AmmConfig {
     /// When all three values are zero, the launch fee follows the time
     /// schedule above. A fully nonzero tuple selects a price-milestone
     /// scheduler whose reference price is bound by the first liquidity seed.
+    /// Base is the launch asset: the fee steps down as its price rises.
     pub launch_market_price_step_bps: u16,
     pub launch_market_number_of_periods: u16,
     pub launch_market_reduction_factor_bps: u16,
@@ -109,7 +102,6 @@ pub struct AmmConfig {
     pub launch_rate_limit_increment_bps: u16,
     pub launch_rate_limit_max_fee_bps: u16,
     pub launch_rate_limit_duration_seconds: u64,
-    pub reserved: [u8; AMM_CONFIG_RESERVED_BYTES],
 }
 
 /// Operator configuration surface for the concentrated curve.
@@ -226,11 +218,9 @@ pub struct TrancheCapital {
     /// loss burns exceeded the losses they covered. It offsets later losses
     /// so partitioning one loss into many events cannot over-burn junior.
     pub overburned_loss_value: u128,
-    /// Fraction of one reserve share (Q64) that compounded swap fees owe
-    /// junior beyond `junior_reserve_shares`. Compounding floors junior's
-    /// whole shares and settles the carry once it crosses a share, so how a
-    /// fee stream is split across swaps cannot move senior principal.
-    pub junior_compound_carry_q64: u64,
+    /// Where the compounding carry was. Nothing reads it; it is written as
+    /// zero.
+    pub reserved: u64,
     /// Slots, summed over closed intervals, during which a pending hLP loss
     /// restricted queued junior exits. Junior exit conversion is
     /// blocked then, and a ticket's exercise window does not run.
@@ -325,8 +315,7 @@ impl Default for AmmConfig {
             volatility_cap_nad: 0,
             divergence_fee_coefficient_nad: 0,
             volatility_fee_coefficient_nad: 0,
-            swap_fee_collect_mode: SWAP_FEE_COLLECT_INPUT_ASSET,
-            compounding_fee_bps: 0,
+            reserved: [0; AMM_CONFIG_RESERVED_BYTES],
             launch_fee_start_bps: 0,
             launch_fee_duration_seconds: 0,
             launch_fee_decay_mode: LAUNCH_FEE_DECAY_DISABLED,
@@ -338,7 +327,6 @@ impl Default for AmmConfig {
             launch_rate_limit_increment_bps: 0,
             launch_rate_limit_max_fee_bps: 0,
             launch_rate_limit_duration_seconds: 0,
-            reserved: [0; AMM_CONFIG_RESERVED_BYTES],
         }
     }
 }
@@ -484,8 +472,9 @@ impl Default for AmmState {
     }
 }
 
-pub const DEFAULT_DAILY_BORROW_BPS: u16 = 2_000;
-pub const MAX_DAILY_BORROW_BPS: u16 = 3_000;
+/// Largest daily share of a borrowed asset's borrow depth that hLP deposits
+/// may add as funding, and the share a new market starts at.
+pub const MAX_DAILY_HLP_FUNDING_BPS: u16 = 3_000;
 
 /// Complete mutable fee surface. The fields remain embedded in their existing
 /// `MarketConfig`/`AmmConfig` locations so this view can be used by typed
@@ -500,8 +489,9 @@ pub struct FeeProfile {
     pub volatility_half_life_ms: u64,
     pub volatility_shock_cap_nad: u64,
     pub volatility_accumulator_cap_nad: u64,
-    pub swap_fee_collect_mode: u8,
-    pub compounding_fee_bps: u16,
+    /// Where the fee-token setting and the compounding share were, kept so
+    /// the fields after it keep their encoding. Must be zero.
+    pub reserved: [u8; AMM_CONFIG_RESERVED_BYTES],
     pub launch_fee_start_bps: u16,
     pub launch_fee_duration_seconds: u64,
     pub launch_fee_decay_mode: u8,
@@ -528,7 +518,7 @@ pub struct MarketConfig {
     pub ema_half_life_ms: u64,
     pub directional_ema_half_life_ms: u64,
     pub curve_depth_ema_half_life_ms: u64,
-    pub max_daily_borrow_bps: u16,
+    pub reserved: [u8; MARKET_CONFIG_RESERVED_BYTES],
     pub global_health_contribution_cap_bps: u16,
     pub amm: AmmConfig,
     pub irm: IrmConfig,
@@ -723,12 +713,10 @@ pub struct HlpVault {
 }
 
 /// Daily limits on the funding hLP deposits add, one bucket per borrowed asset.
-/// Kept apart from the public borrow buckets, so vault deposits and borrowers
-/// never compete for one day's capacity.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]
 pub struct HlpFundingLimit {
     /// Share of the borrowed asset's borrow depth that hLP deposits may add as
-    /// funding per 24 hours. It starts at the market's daily borrow limit.
+    /// funding per 24 hours. It starts at `MAX_DAILY_HLP_FUNDING_BPS`.
     pub max_daily_bps: u16,
     /// Base funding added by the quote vault's deposits.
     pub base: DailyBorrowBucket,
@@ -749,11 +737,9 @@ impl HlpFundingLimit {
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]
 pub struct DailyBorrowBucket {
-    /// Principal lent out through the public borrow path, net of principal
-    /// repaid through the public repay path. Internal hLP funding and isolated
-    /// leverage do not consume this capacity. This is a 24-hour leaky/token
-    /// bucket, not an exact trailing-window sum: it permits a full burst after
-    /// idle and then refills at the configured daily rate.
+    /// Funding hLP deposits added, net of what was repaid. This is a 24-hour
+    /// leaky/token bucket, not an exact trailing-window sum: it permits a
+    /// full burst after idle and then refills at the configured daily rate.
     pub borrowed_bucket: u64,
     pub last_decay_slot: u64,
     /// Numerator remainder from `limit * elapsed_ms / MS_PER_DAY`. For a fixed
@@ -884,10 +870,8 @@ impl Market {
     }
 
     /// The fields `extend_market` appends to an account laid out before them:
-    /// the hLP funding limit, at the market's daily borrow limit, and the
-    /// oracle ceiling's loss record, at zero. That limit is
-    /// read without decoding the whole market: the fields before it are
-    /// skipped one at a time, each in its own frame.
+    /// the hLP funding limit, at `MAX_DAILY_HLP_FUNDING_BPS`, and the oracle
+    /// ceiling's loss record, at zero.
     /// Bytes `extend_market` appends.
     pub const APPENDED_SPACE: usize = HlpFundingLimit::INIT_SPACE + core::mem::size_of::<u128>();
 
@@ -903,14 +887,8 @@ impl Market {
             8 + Self::INIT_SPACE - Self::APPENDED_SPACE,
             ErrorCode::MarketAlreadyExtended
         );
-        let mut cursor = &data[Self::DISCRIMINATOR.len()..];
-        skip_field::<super::OracleState>(&mut cursor)?;
-        skip_field::<u8>(&mut cursor)?;
-        skip_field::<Pubkey>(&mut cursor)?;
-        skip_field::<MarketSide>(&mut cursor)?;
-        skip_field::<MarketSide>(&mut cursor)?;
         Ok(HlpFundingLimit {
-            max_daily_bps: MarketConfig::deserialize(&mut cursor)?.max_daily_borrow_bps,
+            max_daily_bps: MAX_DAILY_HLP_FUNDING_BPS,
             ..HlpFundingLimit::default()
         })
     }
@@ -1117,7 +1095,9 @@ pub struct MarketSide {
     pub reserves: Reserves,
     pub shares: ReserveShares,
     pub fees: Fees,
-    pub daily_borrow_bucket: DailyBorrowBucket,
+    /// Where the daily borrow bucket was. Nothing reads it; new markets store
+    /// zeros. The outflow breaker limits borrows.
+    pub reserved: [u64; 3],
 }
 
 // Boxing changes only in-memory placement; Borsh retains the same wire layout.

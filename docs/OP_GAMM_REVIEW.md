@@ -16,4 +16,4 @@ Every default native market can activate an oracle through governance; no immuta
 
 ## Remaining design limitations
 
-Wrong but authenticated reports can cause economic losses. λ/source changes can transfer value through repricing. A feed read does not rehedge an idle hLP. Fixed-point/nonlinear work limits can reject transactions. Recognized credit depth does not yet grow from compounded fees without new shares. These are disclosed in [implementation status](OP_GAMM_IMPLEMENTATION_STATUS.md); finite tests do not establish universal solvency or replace an independent audit.
+Wrong but authenticated reports can cause economic losses. λ/source changes can transfer value through repricing. A feed read does not rehedge an idle hLP. Fixed-point/nonlinear work limits can reject transactions. Recognized credit depth does not yet grow from a deployed retained bucket without new shares. These are disclosed in [implementation status](OP_GAMM_IMPLEMENTATION_STATUS.md); finite tests do not establish universal solvency or replace an independent audit.

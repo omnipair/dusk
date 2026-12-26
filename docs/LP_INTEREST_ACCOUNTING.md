@@ -200,7 +200,7 @@ both interest assets, 1x/4x concentration, 20k/200k hLP deposits, 25k/250k
 receivables and 1k/10k/100k trades. It requires no positive trader return,
 including with zero swap fees. Separate tests verify full NAV, cash
 conservation, repayment/writeoff accounting and the quoted final price after
-compounding and recovery incentives.
+recovery incentives.
 
 The reserve/debt identity retains its existing atom-sized reconciliation
 bound. Final cache, price and volatility observations come from the
@@ -321,8 +321,7 @@ cannot recover only their own receipt's hedge or assign the cost to new holders.
    Settle resumes the vault at the equity the quote judged, so no principal
    enters the pool until then. Begin takes the slot's center-move and ramp
    decisions before it prices the rescue, so neither acts inside it or waits
-   until after it; LP fees are paid out instead of compounded; srLP deposits
-   and bucket releases are refused. srLP exits stay open.
+   until after it; srLP deposits and bucket releases are refused. srLP exits stay open.
 3. **Route:** the buyer may supply their own inventory or sell the collateral
    through another venue or Dusk. Swaps and independent market actions compose
    with the actual state. An active flash cohort does not also pay a native swap
