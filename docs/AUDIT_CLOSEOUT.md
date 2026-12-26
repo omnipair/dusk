@@ -932,6 +932,14 @@ Nemesis audit of the fee orders at 6cca9378 (2026-12-27, report kept with the pr
 | NM-FO-05 | Low | A reinvest has no fallback when Dusk refuses deposits (frozen vault, wiped curve, reduce-only, a bucket beyond the owner's slippage). | Accepted, documented: the execution waits and the fees stay claimable in Dusk; the owner can switch to convert or cancel. |
 | FO-03 | Low (liveness) | Found by the Lean proofs of the fee-order arithmetic: the swap rounding allowance of eight coarse units fell short where a token has the market's full amount precision (12 or more decimals): Dusk then charges up to four atoms of settlement rounding per vault, not two. Proved case: two 18-decimal tokens at price 0.99 with both vaults active; the swap misses its minimum by one atom and the execution reverts. | Fixed: twelve units. Lean `FeeOrder.allowance_twelve` proves the allowance covers the fee, both vaults' settlement and the output floor at every price (with `allowance_covers`, generic in the unit count). |
 
+Nemesis delta audit of the night's fixes (6cca9378..49262462, 2026-12-27): no Critical, High or Medium; F8, F5, NM-02 and the fee-order fixes confirmed complete, NM-01 complete except below.
+
+| ID | Severity | Finding | Outcome |
+| --- | --- | --- | --- |
+| NM-D-01 | Low | A ramp step that reaches CPMM releases the recenter bucket before the shape change, so the oracle ceiling and its loss record are scaled by a ratio that includes the bucket: ceiling plus record ends up to +1.29% above the clean ceiling with a bucket of 30% of the quote reserve (guided markets, an operator-scheduled ramp, a held bucket). | Open with the owner question on the same line (a CPMM step releases the bucket at a price jump): the fix follows that decision. |
+| NM-D-02 | Info | Any instruction touching the market earlier in the slot defers a fee order, price-free ones included, so at most one order runs per market per slot and a one-atom collateral donation can push an execution to the next slot. | Accepted, documented (liveness only). |
+| NM-D-03 | Info | The fee-order doc said only a leader can hold a push across a slot boundary. | Fixed: any trader willing to carry one slot of arbitrage risk. |
+
 ### Formal verification findings (2026-12-27)
 
 Findings of the formal verification package (checked against `6cca9378`),
