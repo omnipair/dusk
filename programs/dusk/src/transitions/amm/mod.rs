@@ -99,6 +99,15 @@ impl Market {
             self.curve_policy()?,
         )?;
         self.oracle.runtime.remember_geometry(cache, geometry);
+        // On an oracle-guided market, the curve already built in this
+        // invocation keeps the fit for its own book reads. None is built here:
+        // a fit never needs the oracle. A native-priced copy (a liquidation's
+        // reference curve) shares the runtime but leaves the memo alone.
+        if self.oracle.policy.lambda_bps > 0 {
+            if let Some(curve) = self.oracle.runtime.built_curve() {
+                curve.remember_native_geometry(point, center_price_e18, self.curve_policy()?, cache, geometry);
+            }
+        }
         Ok((cache, geometry))
     }
 
@@ -2188,7 +2197,7 @@ impl Market {
             )
         } else {
             match self.bounded_curve()? {
-                Some(curve) => curve.native_geometry_at(point)?,
+                Some(curve) => curve.native_geometry_at(point, solver)?,
                 None => self.fit_curve_with(solver, point, self.current_curve_center_price_e18()?)?,
             }
         };
@@ -2456,9 +2465,11 @@ impl Market {
         } else {
             self.config.amm.compounding_fee_bps
         })?;
-        // The oracle endpoint certified with the compounded fee in it.
+        // The oracle endpoint certified with the compounded fee in it. A
+        // valuation's output is fixed above and its quote is discarded, so
+        // only an executed trade compounds its fee into the curve.
         let mut compounded_point = None;
-        if fee_allocation.compounded()? > 0 {
+        if materialize_transition && fee_allocation.compounded()? > 0 {
             let mut fee = compounding::CompoundedTrancheFee {
                 asset: fee_asset,
                 amount: fee_allocation.compounded()?,
@@ -2568,13 +2579,12 @@ impl Market {
                 critical: false,
             },
         });
-        // Without compounding, the solver's already certified ownership
-        // endpoint is unchanged. A value-only caller needs no second copy of
-        // that same certificate. Claimable/retained fees are not curve cash.
-        // Execution still builds its final cache; compounded value-only quotes
-        // must certify the altered endpoint before exposing a closeout value.
-        // On an oracle market `compound_quoted_fee` already certified it.
-        if materialize_transition || compounded_fee_debit > 0 {
+        // Execution builds its final cache on the certified endpoint: the
+        // solver's own without compounding, the one `compound_quoted_fee`
+        // certified with it. A valuation keeps only its output, fixed before
+        // any fee is compounded, so it needs neither. Claimable/retained fees
+        // are not curve cash.
+        if materialize_transition {
             let certified_point = match (self.oracle.policy.lambda_bps > 0, compounded_fee_debit) {
                 (false, _) => None,
                 (true, 0) => Some(quote.integrated.executable.pricing_end),

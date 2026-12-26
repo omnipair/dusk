@@ -208,9 +208,13 @@ impl BoundedOracleCurve {
 
     /// Pure native geometry for a book point. Shape and center are immutable
     /// in this authenticated curve; the point is the only varying cache key.
+    /// A fit builds the native solver into the caller's slot, which reuses a
+    /// solver only at its own center and policy, so sharing it changes no
+    /// result.
     pub(crate) fn native_geometry_at(
         &self,
         point: ConcentratedCurvePoint,
+        solver: &mut Option<crate::transitions::amm::ConcentratedCurveSolver>,
     ) -> Result<(
         crate::state::ConcentratedCurveCache,
         crate::transitions::amm::ConcentratedCurveGeometry,
@@ -219,7 +223,7 @@ impl BoundedOracleCurve {
             return Ok((*cache, *geometry));
         }
         let value = crate::transitions::amm::curve::fit_concentrated_curve(
-            &mut None,
+            solver,
             point.base_reserve,
             point.quote_reserve,
             self.center,
@@ -233,6 +237,26 @@ impl BoundedOracleCurve {
             memo.push((point, value.0, value.1));
         }
         Ok(value)
+    }
+
+    /// Puts a native fit of `point` in the book memo's one entry, when it was
+    /// made at this curve's center and policy: a fit depends on nothing else,
+    /// so the entry equals a fresh fit. Only an entry a book read already made
+    /// is replaced; this never allocates, so no instruction's heap grows.
+    pub(crate) fn remember_native_geometry(
+        &self,
+        point: ConcentratedCurvePoint,
+        center: u128,
+        policy: ConcentratedCurvePolicy,
+        cache: crate::state::ConcentratedCurveCache,
+        geometry: crate::transitions::amm::ConcentratedCurveGeometry,
+    ) {
+        if (center, policy) != (self.center, self.policy) {
+            return;
+        }
+        if let Some(entry) = self.book_geometry.borrow_mut().first_mut() {
+            *entry = (point, cache, geometry);
+        }
     }
 
     // X=A/u+B, Y=A*u+D on each native band. All coefficients share

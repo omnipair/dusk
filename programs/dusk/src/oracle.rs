@@ -598,6 +598,13 @@ impl RuntimePricing {
             .map(|bound| bound.observation)
             .ok_or_else(|| ErrorCode::OracleAccountMissing.into())
     }
+    /// The oracle curve this invocation last built, if any, without building
+    /// one or reading the oracle.
+    pub(crate) fn built_curve(&self) -> Option<std::rc::Rc<crate::math::op_gamm::BoundedOracleCurve>> {
+        let bound = self.bound.as_ref()?;
+        let memo = bound.curve.borrow();
+        memo.as_ref().map(|cached| cached.curve.clone())
+    }
     pub(crate) fn curve(
         &self,
         parameters: crate::transitions::amm::ConcentratedCurveParameters,

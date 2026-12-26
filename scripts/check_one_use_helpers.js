@@ -688,6 +688,9 @@ acceptedOneUseHelpers.set("programs/dusk/src/math/op_gamm.rs", new Set([
   // private coordinate, primitive and integral; tested against the swap
   // engine's endpoint.
   "invariant_point_at_price_e18",
+  // The book memo is a private field: a native fit made outside the curve
+  // (the trade's final cache) reaches it only through this write.
+  "remember_native_geometry",
 ]));
 // Keep the rare four-limb path out of inlined Q56 arithmetic (the combined
 // SBF body exceeded LLVM branch range). Log range reduction owns its series
@@ -732,6 +735,9 @@ for (const [file, names] of [
 acceptedOneUseHelpers.get("programs/dusk/src/oracle.rs").add("require_launch_resolution");
 // A reference market keeps the checked curve policy, a private runtime field.
 acceptedOneUseHelpers.get("programs/dusk/src/oracle.rs").add("native_reference");
+// A native fit outside the oracle module reaches the curve this invocation
+// already built only through this read of the private runtime context.
+acceptedOneUseHelpers.get("programs/dusk/src/oracle.rs").add("built_curve");
 // The full quote a value-only liquidation sale is tested against.
 acceptedOneUseHelpers.get("programs/dusk/src/transitions/amm/liquidation.rs").add("quote_ema_liquidation");
 // The quote finisher owns fees and final ownership certification in a separate
