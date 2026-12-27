@@ -1,6 +1,6 @@
 # Formal verification
 
-Proofs and checks of Dusk's arithmetic: prices, rounding, units, debt, fees and the two curves. They cover `programs/dusk` and the order program `programs/leverage_delegate`. The suite was written against commit `89e25446` and brought to the upgrade's program code at `f55fc7fd` (the same program code as `49262462` and `424cb397`); [`docs/FORMAL_VERIFICATION.md`](../docs/FORMAL_VERIFICATION.md) reports every result on that code, what is not covered, and how to reproduce it.
+Proofs and checks of Dusk's arithmetic: prices, rounding, units, debt, fees and the two curves. They cover `programs/dusk` and the order program `programs/leverage_delegate`. The suite was written against commit `89e25446`, brought to the upgrade's program code at `f55fc7fd` (the same program code as `49262462` and `424cb397`) and run again on the 2.1.0 program code at `8ef241e4`; [`docs/FORMAL_VERIFICATION.md`](../docs/FORMAL_VERIFICATION.md) reports every result on that code, what is not covered, and how to reproduce it.
 
 | Where | The question it answers | Size |
 |---|---|---|
@@ -8,7 +8,7 @@ Proofs and checks of Dusk's arithmetic: prices, rounding, units, debt, fees and 
 | `programs/*/src/tests/formal/` | Do the Lean models compute what the program computes? | 33 recorders |
 | `programs/dusk/src/tests/kani/` | Can the Rust code itself panic or break its contract? | 77 Kani harnesses |
 | `formal/z3/` | Can a value change without an error? | 355 places in 139 functions; 2,370 width claims in 85 functions |
-| `formal/coverage.py` | Does anything round that none of the above covers? | 311 functions; its table still describes `89e25446` (see the report) |
+| `formal/coverage.py` | Does anything round that none of the above covers? | 309 functions: 258 with a Lean model, 3 with Kani alone, 37 that need neither, 11 that nothing covers; 29 stated gaps (`--gaps`) |
 
 [`CLAIMS.md`](CLAIMS.md) goes the other way: from the statements in the documentation and in source comments to the theorem behind each. [`SPEC-hlp.md`](SPEC-hlp.md) is the written hLP specification the vault models are derived from, and [`CLAIMS-hlp.md`](CLAIMS-hlp.md) lists which hLP theorems were added, restated or retired when the models were brought to the redesigned settlement.
 
@@ -51,7 +51,7 @@ python3 formal/z3/sites.py
 # Kani. Setup: cargo install --locked kani-verifier && cargo kani setup
 scripts/kani/run_harnesses.sh
 
-# Is everything that rounds covered, and does every theorem named here exist?
+# Is everything that rounds covered, and does every theorem named here exist? `--gaps` lists what isn't.
 python3 formal/coverage.py
 ```
 
@@ -138,6 +138,6 @@ These models have the program's integer sizes, wrapping operations and panics.
 
 ## When the program changes
 
-1. `python3 formal/coverage.py` and `python3 formal/z3/sites.py` name every function whose code changed, every new one, and every one without an entry.
+1. `python3 formal/coverage.py` and `python3 formal/z3/sites.py` name every function whose code changed, every new one, and every one without an entry. In `coverage.toml`, cite a theorem or harness only where it covers the function's current code; write what nothing covers in `gap`.
 2. Read the change, correct the model, and run the recordings and the comparison again. A proof that no longer fits its model fails to compile.
 3. Store the new fingerprints with `--record`. `coverage.py --measure` also measures again how much of each function's rounding the recorders run; it needs `rustup component add llvm-tools`.
