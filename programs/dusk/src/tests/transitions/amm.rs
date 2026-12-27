@@ -1854,3 +1854,13 @@ fn the_hlp_limit_counts_what_a_vault_borrows_beside_a_frozen_vault() {
         }
     }
 }
+
+mod formal {
+    include!("../formal/swap_fee.rs");
+    mod history {
+        include!("../formal/history.rs");
+        mod center {
+            include!("../formal/center.rs");
+        }
+    }
+}

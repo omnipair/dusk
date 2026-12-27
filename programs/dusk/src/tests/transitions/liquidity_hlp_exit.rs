@@ -188,3 +188,13 @@ proptest! {
         }
     }
 }
+
+mod formal {
+    include!("../formal/hlp.rs");
+    mod positions {
+        include!("../formal/positions.rs");
+    }
+    mod terminal {
+        include!("../formal/terminal.rs");
+    }
+}

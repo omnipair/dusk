@@ -1,0 +1,15 @@
+name = "dusk"
+defaultTargets = ["Dusk"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+maxHeartbeats = 400000
+
+[[require]]
+name = "mathlib"
+scope = "leanprover-community"
+rev = "v4.35.0"
+
+[[lean_lib]]
+name = "Dusk"

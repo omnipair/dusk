@@ -232,3 +232,7 @@ fn a_seed_padded_generation_is_not_hollow_without_a_loss() {
     capital.junior_reserve_shares /= 2_000;
     assert!(capital.archivable(total).unwrap());
 }
+
+mod formal {
+    include!("../../formal/tranches.rs");
+}

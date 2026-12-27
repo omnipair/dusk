@@ -355,3 +355,8 @@ impl TrancheCapital {
 mod tests {
     include!("../../tests/transitions/tranches/tranche_capital.rs");
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    include!("../../tests/kani/tranche_capital.rs");
+}

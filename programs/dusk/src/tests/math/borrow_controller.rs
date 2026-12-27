@@ -325,3 +325,7 @@ proptest! {
         assert_crossing((low * times / 1_000_000).max(low), low, half_life, elapsed);
     }
 }
+
+mod formal {
+    include!("../formal/borrow_controller.rs");
+}

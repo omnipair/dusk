@@ -1004,3 +1004,9 @@ pub mod dusk {
         retirement::handle_finish(ctx)
     }
 }
+
+// Kani model-checking support; compiled only by `cargo kani`.
+#[cfg(all(kani, not(feature = "legacy-retirement")))]
+pub(crate) mod kani_stubs {
+    include!("tests/kani/stubs.rs");
+}

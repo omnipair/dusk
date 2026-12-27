@@ -1,0 +1,698 @@
+# Formal verification
+
+What Dusk's formal verification proves about the upgrade's program code, what it only tests or assumes,
+what it does not cover, what it found, and how to reproduce every number below.
+
+**Code described.** The program code at `f55fc7fd`, which is the same program code as `49262462` and
+`424cb397` (the commits between them change tests and documents only). Program changes made later in this
+pull request are not covered by these runs until they are run again; `formal/coverage.py` and
+`formal/z3/sites.py` list every function whose code changed since.
+
+**Where the suite lives.**
+
+| Part | Path |
+|---|---|
+| Lean models and theorems (104 modules), the comparison runners and the axiom audit | `formal/lean/` |
+| Recorders: ignored unit tests that call the shipped functions and write what they return | `programs/dusk/src/tests/formal/`, `programs/leverage_delegate/src/tests/formal/` |
+| Kani harnesses and their stubs | `programs/dusk/src/tests/kani/`, `scripts/kani/run_harnesses.sh` |
+| Z3 proofs of integer widths, and the list of every place a value can change without an error | `formal/z3/` |
+| Coverage check of every rounding function | `formal/coverage.py`, `formal/coverage.toml` |
+| Overview, documented claims, hLP specification, hLP theorem changes | `formal/README.md`, `formal/CLAIMS.md`, `formal/SPEC-hlp.md`, `formal/CLAIMS-hlp.md` |
+
+Every hook in the program crates is test-only or Kani-only: an `include!` inside a `#[cfg(test)]` test module,
+or a `#[cfg(kani)]` module appended to a source file. A release build compiles none of it (section 11).
+
+## Summary
+
+| Layer | What it shows | Result on this code | Evidence |
+|---|---|---|---|
+| Lean | The math of each model is right for every input that meets the theorem's conditions | 2,279 theorems, no `sorry`, no axiom beyond Lean's three standard ones, no native evaluation | proved, of the models |
+| Model vs code | The models compute what the shipped Rust computes | 224 kinds, 741,035 recorded calls, 0 different (seed 1); seeds 1-4: 2,959,174 calls, 0 different; the newest models: 19 kinds, 120,087 calls, 0 different | tested |
+| Kani | The compiled Rust can't panic, overflow or break its contract | 77 of 77 harnesses verified: 50 over the full range of their types (20 of them with no contract stub), 27 on narrowed operands | proved (full range) or bounded |
+| Z3 | No value changes without an error where it matters | 2,370 width claims in 85 functions, 0 failed; all 355 value-changing sites in 139 functions have a proof or a written reason | proved |
+| Price integrity | No instruction moves the executable price or depth except as specified | components proved (above); the whole-instruction property tested over random markets, see [PRICE_INTEGRITY.md](PRICE_INTEGRITY.md) | tested |
+
+## 1. Lean
+
+### 1.1 Size
+
+Lean 4.35.0 with Mathlib (`v4.35.0`). `lake build` builds all 104 modules without an error, and
+`lake env lean Audit.lean` checks every theorem in the `Dusk` namespace for `sorry`, extra axioms and native
+evaluation: **2,279 theorems checked**, each resting only on `propext`, `Classical.choice` and `Quot.sound`.
+
+| Area | Modules | Lean's count | Written | Covers |
+|---|---|---|---|---|
+| `Accounting/` | 42 | 1,143 | 774 | debt, interest, accrual, fees, lending, liquidation, leverage, positions, limits, orders, LP shares, junior tranche, hLP settlement, entry, exit, rescue, fee orders, clamps |
+| `Curve/` | 29 | 528 | 382 | the native curve: fit, quotes, swaps over time, center, shape and ramp, depth refill, reference curve, divergence fee search |
+| `Oracle/` | 15 | 353 | 232 | the oracle-guided curve: certificates, cells, solver, marks, coordinates |
+| `Arithmetic/` | 9 | 106 | 98 | multiply-and-divide, the limb division, square root, prices, decay factors |
+| `Interval/` | 4 | 58 | 48 | interval arithmetic, logarithm and exponential enclosures |
+| `Wide/` | 3 | 40 | 31 | the 512-bit product, quotient and root |
+| `Machine.lean`, `Units.lean` | 2 | 51 | 36 | the machine-integer model (widths, panics, wrapping) and typed units |
+| **Total** | **104** | **2,279** | **1,601** | |
+
+"Lean's count" is what `Audit.lean` counts: every theorem in the namespace, including the ones Lean generates
+for definitions and structures. "Written" counts the `theorem` and `lemma` declarations in the sources.
+
+### 1.2 What is proved
+
+Each module starts with a summary of its theorems and their conditions; `formal/README.md` ("What is proved",
+"Conditions to know before you quote a result") lists the main results with their names. In short:
+
+- **Arithmetic** (models with the program's integer widths, wrapping operations and panics). Multiply-and-divide
+  is the exact floor or ceiling or an error, never a panic; the square root is the exact floor root of every
+  `u128`; the 512-bit product, quotient and root of the curve are exact on every branch; every price, value and
+  amount is one exact floor or ceiling. The division on `u64` limbs that replaced the software division is
+  modelled step by step: each digit loop corrects at most twice, nothing underflows, the final `wrapping_sub`
+  drops only cancelling bits, the results are exact, and the new models equal the earlier ones on every input
+  (`Limb.divRemNative_eq_old`, `Limb.mulDivRem_eq_old`), so every theorem stated over the earlier models holds
+  for the new code.
+- **Native curve.** The solver returns the largest whole scale the reserves reach; each quote segment rounds for
+  the pool by under one unit and five segments always suffice; over any sequence of swaps the curve's scale and
+  value at the starting price fall by at most a fixed rounding per swap and refit; recenters, ramps and depth
+  refill can't be farmed up to rounding; the divergence fee's capped displacement is the largest within the cap,
+  found in at most 48 halvings.
+- **Oracle-guided curve.** Every interval operation encloses the real result; no sequence of accepted swaps takes
+  a reserve out for free (with the same center and report, and under four checks the model makes of each
+  certificate); marks enclose the exact price; a coordinate encloses its point or is refused.
+- **Debt, interest, fees.** Debt shares never owe less than borrowed and never sum above the pool's count;
+  interest splits are exact and leave LP principal unchanged; accrual always completes; fee growth never pays out
+  more than was funded; swap fees take at most half the input; launch fees stay within their settings.
+- **Positions and limits.** Debt within the limit isn't liquidatable at the same prices; an eligible position
+  always has a helpful partial or an open full close; leverage steps keep reserves equal to cash plus debt but
+  for a write-off; the outflow breaker lets out at most `cap · (1 + T / day)`; the program's own breaker decay is
+  within 115 billionths of the exact one; protection-order payouts conserve every atom.
+- **hLP vaults** (derived from the written specification `formal/SPEC-hlp.md`, not from the Rust). A rebuild keeps
+  each vault's equity whole at the end price to within one market unit; its debt is the largest whole debt within
+  its claim, at most one debt step below it; the part of a share a vault can't hold goes to its holders in whole
+  atoms, and under one atom and one unit stays in the pool; every reserve atom is counted once; existing holders
+  keep their value and waiting fees on an entry, and an entrant gets at least what its entry added less one
+  receipt; an exit costs those who stay at most one swap's curve rounding; the rescue quote meets all seven rules
+  of its documentation and keeps the priced point on its ray.
+- **Fee orders** (the order program's `fee/math.rs`). Values are single exact floors or errors on the stated
+  overflows; the rebalancing sale never sells more than is held and lands within one atom of the exact solution;
+  the proportional srLP amount never exceeds what Dusk mints; the twelve-unit swap allowance covers the fee, both
+  vaults' settlement rounding and the output floor at every price.
+- **Clamps.** The saturating steps that Z3 covers only by a written reason (`split_dynamic_surcharge`,
+  `amount_in`, the refill step, the checkpoint clamp, `decay_nad`) are modelled line by line and shown not to
+  saturate on an accepted operation, or to err only on the safe side.
+
+"Proved" means proved of the model. Section 2 says how each model is tied to the Rust.
+
+## 2. Model against code
+
+### 2.1 Method
+
+A Lean theorem is about a model: a function written by hand. The recorders (33 ignored unit tests) call the
+shipped functions on random and borderline inputs, private steps included, and write every input and output,
+refusals and panics included. `formal/lean/Differential.lean` and `formal/lean/DifferentialNew.lean` compute
+every recorded line again with the models the theorems are about and compare. A line is *equal* when both give
+the same outputs, *refused by both* when both refuse, *refused by the program only* when the model accepts what
+the program refuses, and *different* otherwise (a model refusing what the program accepts counts as different).
+This is testing, not proof.
+
+The models use unbounded integers where the program checks overflow (`overflow-checks = true` in the release
+profile): the program then stops with an error where the model goes on, and what it does return is what the model
+returns. Operations that change a value without an error (narrowing casts, shifts, wrapping and saturating calls)
+break that argument; section 4 covers them.
+
+### 2.2 Results
+
+| Run | Code | Kinds | Calls | Equal | Refused by both | Program only | Equal, outside conditions | Different |
+|---|---|---|---|---|---|---|---|---|
+| Seed 1 | `f55fc7fd` | 224 | 741,035 | 648,728 | 91,417 | 764 | 126 | **0** |
+| Seed 1 | `424cb397` | 224 | 741,035 | 648,728 | 91,417 | 764 | 126 | **0** |
+| Seed 2 | `424cb397` | 225 | 739,063 | 647,378 | 90,764 | 812 | 109 | **0** |
+| Seed 3 | `424cb397` | 225 | 739,317 | 647,226 | 91,184 | 799 | 108 | **0** |
+| Seed 4 | `424cb397` | 224 | 739,759 | 647,626 | 91,200 | 813 | 120 | **0** |
+| Newest models, seed 1 | `f55fc7fd` | 19 | 120,087 | 120,087 | 0 | 0 | 0 | **0** |
+| Newest models, seeds 1-3 (see below) | `6cca9378` | 19 + 9 | 1,237,087 | 1,237,087 | 0 | 0 | 0 | **0** |
+
+- The first two rows agree in every count of every kind, as the two commits have the same program code. The
+  recordings made from this repository's copy of the suite are byte-identical to the ones compared (all 33
+  files), so the comparison holds for the suite as committed.
+- "Newest models" are the recordings `limb.txt` (the limb division, its private digit steps included, every
+  division by zero and every `Err`), `divergence.txt` (the divergence rate and capped search) and `fee_math.txt`
+  (the six fee-order math functions, their recorded panics included), compared by `DifferentialNew.lean`. The run on `6cca9378` covered `limb.txt` on seeds 1-3 and
+  `fee_math.txt` on seeds 1-2 (seeds 2 and 3 with ten times the lines per kind), `divergence.txt` on seed 1, and
+  the 9 kinds of `arithmetic.txt` and `outflow.txt` these models also cover (`breaker_decay` against the machine
+  model of `decay_nad`). The fee-order fixes after `6cca9378` changed `execute.rs` and the allowance constant,
+  not the recorded math; the seed-1 run on `f55fc7fd` repeats all 19 kinds on the final code.
+- A kind is one function or one composed operation. Seeds 2 and 3 record one kind that seeds 1 and 4 never reach.
+- **Equal, outside conditions** (all in `reference`): the model and program agree, but the inputs lie outside the
+  conditions of the reference-curve theorems (bands too thin), so those lines support no theorem.
+- **Refused by the program only.** Every line on seeds 1-4 is classified (seed 1: 759 limits, 1 owner question,
+  4 finding; seed 2: 805, 4, 3; seed 3: 794, 4, 1; seed 4: 811, 1, 1). Limits: `u128`/`i128` overflows at
+  magnitudes no market reaches (`retention_target`, `hlp_exit`, `hedge`, `entry_limit`, `interest_split`,
+  `kept_point`, `reference`), the 1,000 locked LP shares (`withdraw_liquidity`), the solver's 12-step limit, the
+  documented EMA band of a frozen-vault rescue, zero prices, and three gaps of the models (an admission charges
+  one transfer fee in the model, interval arithmetic is bounded at 2^128 rather than `i128`, credited interest is
+  not a model input). The owner question is F9 and the finding is TF1 (section 8).
+- An earlier run on `89e25446` changed 6,720 recorded outputs by one, across all 224 kinds then recorded, and the
+  comparison flagged every one. That sensitivity check was not repeated on this code.
+
+<details>
+<summary>Every kind, seed 1, on <code>f55fc7fd</code></summary>
+
+| Recording | Kind | Equal | Refused by both | Refused by the program only | Equal, outside a theorem's conditions | Different |
+|---|---|---|---|---|---|---|
+| accrual | `accrue_index` | 2,592 | 408 | 0 | 0 | 0 |
+| accrual | `accrue_part` | 2,813 | 61 | 0 | 0 | 0 |
+| accrual | `accrue_side` | 2,796 | 118 | 0 | 0 | 0 |
+| accrual | `debt_domain` | 969 | 2,031 | 0 | 0 | 0 |
+| arithmetic | `accrue_growth` | 1,000 | 0 | 0 | 0 | 0 |
+| arithmetic | `decay` | 1,000 | 0 | 0 | 0 | 0 |
+| arithmetic | `distribute` | 984 | 16 | 0 | 0 | 0 |
+| arithmetic | `div_rem` | 1,996 | 4 | 0 | 0 | 0 |
+| arithmetic | `isqrt` | 4,000 | 0 | 0 | 0 | 0 |
+| arithmetic | `mul_div` | 1,818 | 182 | 0 | 0 | 0 |
+| arithmetic | `mul_div_ceil` | 1,818 | 182 | 0 | 0 | 0 |
+| arithmetic | `mul_div_rem` | 1,818 | 182 | 0 | 0 | 0 |
+| arithmetic | `ratio_lte` | 6,249 | 751 | 0 | 0 | 0 |
+| arithmetic | `rescale` | 802 | 198 | 0 | 0 | 0 |
+| arithmetic | `widening_mul` | 1,000 | 0 | 0 | 0 | 0 |
+| borrow_controller | `coverage` | 998 | 2 | 0 | 0 | 0 |
+| borrow_controller | `crossing` | 483 | 517 | 0 | 0 | 0 |
+| borrow_controller | `evolve` | 1,847 | 153 | 0 | 0 | 0 |
+| borrow_controller | `growth_factor` | 1,000 | 0 | 0 | 0 | 0 |
+| borrow_controller | `risk_rate` | 848 | 152 | 0 | 0 | 0 |
+| center | `depth_budget` | 4,000 | 0 | 0 | 0 | 0 |
+| center | `guided_reshape` | 998 | 0 | 2 | 0 | 0 |
+| center | `recenter` | 8,000 | 0 | 0 | 0 | 0 |
+| center | `reshape` | 1,000 | 0 | 0 | 0 | 0 |
+| center | `retention_target` | 3,424 | 15 | 561 | 0 | 0 |
+| curve | `compatible` | 282 | 61 | 0 | 0 | 0 |
+| curve | `cpmm_in` | 289 | 311 | 0 | 0 | 0 |
+| curve | `cpmm_out` | 599 | 1 | 0 | 0 | 0 |
+| curve | `div_u512` | 1,587 | 213 | 0 | 0 | 0 |
+| curve | `geometric_mean` | 1,200 | 0 | 0 | 0 | 0 |
+| curve | `mul_u512` | 600 | 0 | 0 | 0 | 0 |
+| curve | `point_at` | 479 | 10 | 0 | 0 | 0 |
+| curve | `quadratic_root` | 2,059 | 0 | 0 | 0 | 0 |
+| curve | `quote_in` | 5,677 | 2,753 | 0 | 0 | 0 |
+| curve | `quote_out` | 2,555 | 255 | 0 | 0 | 0 |
+| curve | `ramp` | 3,491 | 5 | 0 | 0 | 0 |
+| curve | `rebuild` | 5,563 | 216 | 0 | 0 | 0 |
+| curve | `reference` | 301 | 167 | 2 | 126 | 0 |
+| curve | `shape` | 592 | 8 | 0 | 0 | 0 |
+| curve | `signed` | 600 | 0 | 0 | 0 | 0 |
+| curve | `spot` | 928 | 50 | 0 | 0 | 0 |
+| curve | `sqrt_u512` | 1,800 | 0 | 0 | 0 | 0 |
+| curve | `valid` | 2,058 | 0 | 0 | 0 | 0 |
+| curve | `wide_product` | 600 | 0 | 0 | 0 | 0 |
+| curve | `note` | 0 | 0 | 0 | 0 | 0 |
+| debt | `debt_reduction` | 1,991 | 1,009 | 0 | 0 | 0 |
+| debt | `debt_to_shares` | 2,949 | 51 | 0 | 0 | 0 |
+| debt | `repayment` | 5,691 | 3,309 | 0 | 0 | 0 |
+| debt | `shares_to_debt` | 2,108 | 892 | 0 | 0 | 0 |
+| deposit | `archive_residual` | 365 | 660 | 0 | 0 | 0 |
+| deposit | `carve_out` | 4,138 | 1,230 | 0 | 0 | 0 |
+| deposit | `deposit` | 1,021 | 975 | 0 | 0 | 0 |
+| deposit | `direct_burn` | 2,000 | 0 | 0 | 0 | 0 |
+| deposit | `first_deposit` | 975 | 1,025 | 0 | 0 | 0 |
+| deposit | `seed_compound` | 1,160 | 836 | 0 | 0 | 0 |
+| deposit | `withdraw_liquidity` | 1,232 | 644 | 120 | 0 | 0 |
+| fees | `asymptotic` | 1,600 | 0 | 0 | 0 | 0 |
+| fees | `base_fee` | 800 | 0 | 0 | 0 | 0 |
+| fees | `decay_volatility` | 722 | 78 | 0 | 0 | 0 |
+| fees | `effective_rate` | 408 | 392 | 0 | 0 | 0 |
+| fees | `fee_budget` | 800 | 0 | 0 | 0 | 0 |
+| fees | `huber_threshold` | 791 | 9 | 0 | 0 | 0 |
+| fees | `marginal_cap` | 398 | 402 | 0 | 0 | 0 |
+| fees | `marginal_rate` | 1,594 | 6 | 0 | 0 | 0 |
+| fees | `path_fee` | 800 | 0 | 0 | 0 | 0 |
+| fees | `potential` | 1,576 | 24 | 0 | 0 | 0 |
+| fees | `volatility_after` | 396 | 404 | 0 | 0 | 0 |
+| history | `trade` | 5,284 | 0 | 0 | 0 | 0 |
+| hlp | `bound_rest` | 1,883 | 0 | 0 | 0 | 0 |
+| hlp | `entry` | 1,485 | 0 | 0 | 0 | 0 |
+| hlp | `exit` | 1,082 | 605 | 0 | 0 | 0 |
+| hlp | `guided_exit` | 1,072 | 605 | 0 | 0 | 0 |
+| hlp | `headroom` | 1,982 | 18 | 0 | 0 | 0 |
+| hlp | `hedge` | 1,998 | 0 | 2 | 0 | 0 |
+| hlp | `hedged_trade` | 1,468 | 0 | 0 | 0 | 0 |
+| hlp | `hlp_exit` | 3,292 | 676 | 32 | 0 | 0 |
+| hlp | `hlp_exit_repaid` | 1,161 | 839 | 0 | 0 | 0 |
+| hlp | `kept_point` | 1,271 | 728 | 1 | 0 | 0 |
+| hlp | `premium` | 709 | 0 | 0 | 0 | 0 |
+| hlp | `receipt_value` | 1,082 | 0 | 0 | 0 | 0 |
+| hlp | `refill` | 1,139 | 0 | 0 | 0 | 0 |
+| hlp | `rests` | 520 | 1,480 | 0 | 0 | 0 |
+| hlp | `settled` | 2,960 | 0 | 0 | 0 | 0 |
+| hlp | `start_state` | 3,653 | 547 | 0 | 0 | 0 |
+| interval | `interval_add` | 1,500 | 0 | 0 | 0 | 0 |
+| interval | `interval_div` | 919 | 581 | 0 | 0 | 0 |
+| interval | `interval_divide` | 727 | 773 | 0 | 0 | 0 |
+| interval | `interval_exp` | 2,687 | 313 | 0 | 0 | 0 |
+| interval | `interval_ln` | 530 | 970 | 0 | 0 | 0 |
+| interval | `interval_mul` | 1,472 | 28 | 0 | 0 | 0 |
+| interval | `interval_ratio` | 1,331 | 169 | 0 | 0 | 0 |
+| interval | `interval_scale` | 1,372 | 128 | 0 | 0 | 0 |
+| interval | `interval_sqrt` | 802 | 698 | 0 | 0 | 0 |
+| interval | `interval_sub` | 1,499 | 1 | 0 | 0 | 0 |
+| interval | `interval_widen` | 749 | 751 | 0 | 0 | 0 |
+| interval | `rounded_ratio` | 8,198 | 802 | 0 | 0 | 0 |
+| launch | `launch_fee` | 20,000 | 0 | 0 | 0 | 0 |
+| ledger | `protocol_bound` | 6,000 | 0 | 0 | 0 | 0 |
+| ledger | `protocol_shares` | 11,241 | 759 | 0 | 0 | 0 |
+| ledger | `split` | 7,358 | 1,642 | 0 | 0 | 0 |
+| ledger | `step_claim` | 2,608 | 392 | 0 | 0 | 0 |
+| ledger | `step_credit` | 6,000 | 0 | 0 | 0 | 0 |
+| ledger | `step_funding` | 11,704 | 296 | 0 | 0 | 0 |
+| ledger | `step_net` | 3,000 | 0 | 0 | 0 | 0 |
+| ledger | `step_public` | 2,367 | 633 | 0 | 0 | 0 |
+| lending | `borrow` | 15,184 | 784 | 0 | 0 | 0 |
+| lending | `contribution` | 11,976 | 0 | 0 | 0 | 0 |
+| lending | `daily_borrow` | 499 | 0 | 0 | 0 | 0 |
+| lending | `emergency` | 967 | 0 | 0 | 0 | 0 |
+| lending | `flash` | 3,500 | 12,468 | 0 | 0 | 0 |
+| lending | `flash_settled` | 3,500 | 0 | 0 | 0 | 0 |
+| lending | `liquidatable` | 3,992 | 0 | 0 | 0 | 0 |
+| lending | `protection` | 7,984 | 0 | 0 | 0 | 0 |
+| lending | `shadow` | 998 | 0 | 0 | 0 | 0 |
+| lending | `side_health` | 7,984 | 0 | 0 | 0 | 0 |
+| lending | `withdraw` | 12,744 | 3,224 | 0 | 0 | 0 |
+| leverage | `admission` | 1,262 | 732 | 6 | 0 | 0 |
+| leverage | `at_depth` | 4,000 | 0 | 0 | 0 | 0 |
+| leverage | `close_slice` | 3,750 | 250 | 0 | 0 | 0 |
+| leverage | `debt_from_margin` | 3,731 | 269 | 0 | 0 | 0 |
+| leverage | `entry_limit` | 2,354 | 1,639 | 7 | 0 | 0 |
+| leverage | `equity_bps` | 4,000 | 0 | 0 | 0 | 0 |
+| leverage | `held_basis` | 4,000 | 0 | 0 | 0 | 0 |
+| leverage | `lifecycle` | 8,987 | 3,013 | 0 | 0 | 0 |
+| leverage | `reduce_collateral` | 1,511 | 489 | 0 | 0 | 0 |
+| leverage | `reference_depth` | 1,104 | 2,896 | 0 | 0 | 0 |
+| liquidation | `close_factor` | 2,000 | 0 | 0 | 0 | 0 |
+| liquidation | `debit` | 1,542 | 458 | 0 | 0 | 0 |
+| liquidation | `distress` | 1,999 | 1 | 0 | 0 | 0 |
+| liquidation | `eligible` | 1,999 | 1 | 0 | 0 | 0 |
+| liquidation | `improves` | 3,997 | 3 | 0 | 0 | 0 |
+| liquidation | `liquidation_fee` | 4,000 | 0 | 0 | 0 | 0 |
+| liquidation | `liquidation_rates` | 1,503 | 497 | 0 | 0 | 0 |
+| liquidation | `loss_allocation` | 4,000 | 0 | 0 | 0 | 0 |
+| margin | `ceil_div` | 2,968 | 32 | 0 | 0 | 0 |
+| margin | `crowding` | 2,947 | 53 | 0 | 0 | 0 |
+| margin | `equity_potential` | 2,910 | 90 | 0 | 0 | 0 |
+| margin | `initial` | 1,992 | 1,008 | 0 | 0 | 0 |
+| margin | `maintenance` | 2,598 | 402 | 0 | 0 | 0 |
+| margin | `own_equity` | 2,741 | 259 | 0 | 0 | 0 |
+| margin | `weighted` | 2,741 | 259 | 0 | 0 | 0 |
+| observed | `ceiling` | 1,945 | 55 | 0 | 0 | 0 |
+| observed | `feed_ratio` | 1,547 | 453 | 0 | 0 | 0 |
+| observed | `observe` | 689 | 1,311 | 0 | 0 | 0 |
+| observed | `recognized` | 1,993 | 7 | 0 | 0 | 0 |
+| observed | `risk_refresh` | 8,000 | 0 | 0 | 0 | 0 |
+| op_gamm | `analytic` | 1,546 | 0 | 0 | 0 | 0 |
+| op_gamm | `coordinate` | 1,546 | 0 | 0 | 0 | 0 |
+| op_gamm | `curve` | 200 | 0 | 0 | 0 | 0 |
+| op_gamm | `delta` | 1,528 | 16 | 2 | 0 | 0 |
+| op_gamm | `mark` | 1,481 | 65 | 0 | 0 | 0 |
+| op_gamm | `past_mark` | 1,545 | 1 | 0 | 0 | 0 |
+| op_gamm | `point_at` | 1,381 | 165 | 0 | 0 | 0 |
+| op_gamm | `price` | 1,546 | 0 | 0 | 0 | 0 |
+| op_gamm | `primitive` | 1,546 | 0 | 0 | 0 | 0 |
+| op_gamm | `solve` | 1,143 | 398 | 5 | 0 | 0 |
+| op_gamm | `taylor` | 1,519 | 27 | 0 | 0 | 0 |
+| op_gamm | `note` | 0 | 0 | 0 | 0 | 0 |
+| op_gamm | `note` | 0 | 0 | 0 | 0 | 0 |
+| op_gamm | `note` | 0 | 0 | 0 | 0 | 0 |
+| op_gamm | `note` | 0 | 0 | 0 | 0 | 0 |
+| op_gamm | `note` | 0 | 0 | 0 | 0 | 0 |
+| op_gamm | `note` | 0 | 0 | 0 | 0 | 0 |
+| op_gamm | `note` | 0 | 0 | 0 | 0 | 0 |
+| op_gamm | `note` | 0 | 0 | 0 | 0 | 0 |
+| orders | `accepts_health` | 5,000 | 0 | 0 | 0 | 0 |
+| orders | `entry_margin` | 3,695 | 1,305 | 0 | 0 | 0 |
+| orders | `entry_refund` | 5,000 | 0 | 0 | 0 | 0 |
+| orders | `order_debit` | 4,971 | 29 | 0 | 0 | 0 |
+| orders | `order_fee` | 5,000 | 0 | 0 | 0 | 0 |
+| outflow | `breaker` | 24,000 | 0 | 0 | 0 | 0 |
+| outflow | `breaker_decay` | 4,000 | 0 | 0 | 0 | 0 |
+| payout | `close_payout` | 7,997 | 3 | 0 | 0 | 0 |
+| positions | `position_trade` | 4,911 | 13 | 1 | 0 | 0 |
+| positions | `rebuilt` | 7,508 | 0 | 0 | 0 | 0 |
+| price | `amount_for` | 1,759 | 241 | 0 | 0 | 0 |
+| price | `invert` | 1,985 | 15 | 0 | 0 | 0 |
+| price | `price_of` | 3,728 | 272 | 0 | 0 | 0 |
+| price | `price_sqrt` | 8,000 | 0 | 0 | 0 | 0 |
+| price | `value_at` | 1,721 | 279 | 0 | 0 | 0 |
+| rescue | `fee_credit` | 4,000 | 0 | 0 | 0 | 0 |
+| rescue | `fee_gross` | 3,986 | 14 | 0 | 0 | 0 |
+| rescue | `recovery` | 5,837 | 163 | 0 | 0 | 0 |
+| rescue | `rescue` | 699 | 33 | 18 | 0 | 0 |
+| rescue | `rescue_settled` | 120 | 0 | 0 | 0 | 0 |
+| rescue | `rescue_terminal` | 102 | 48 | 0 | 0 | 0 |
+| revenue | `auction` | 4,179 | 1,821 | 0 | 0 | 0 |
+| revenue | `bps_share` | 3,000 | 0 | 0 | 0 | 0 |
+| revenue | `limit_borrow` | 3,813 | 8,187 | 0 | 0 | 0 |
+| revenue | `limit_drain` | 3,000 | 0 | 0 | 0 | 0 |
+| revenue | `limit_left` | 3,000 | 0 | 0 | 0 | 0 |
+| revenue | `limit_repay` | 12,000 | 0 | 0 | 0 | 0 |
+| revenue | `referral` | 3,000 | 0 | 0 | 0 | 0 |
+| revenue | `referral_issue` | 1,943 | 1,057 | 0 | 0 | 0 |
+| revenue | `referral_realize` | 1,549 | 1,451 | 0 | 0 | 0 |
+| risk | `ema` | 4,000 | 0 | 0 | 0 | 0 |
+| risk | `ema_decay` | 2,000 | 0 | 0 | 0 | 0 |
+| risk | `health` | 4,000 | 0 | 0 | 0 | 0 |
+| risk | `interest_split` | 2,286 | 1,713 | 1 | 0 | 0 |
+| risk | `price_ema` | 8,000 | 0 | 0 | 0 | 0 |
+| risk | `utilization` | 3,571 | 429 | 0 | 0 | 0 |
+| swap_fee | `inventory` | 3,777 | 223 | 0 | 0 | 0 |
+| terminal | `held_interest` | 5,313 | 3 | 0 | 0 | 0 |
+| terminal | `rebuilt` | 196 | 0 | 0 | 0 | 0 |
+| terminal | `recovery_settled` | 1,228 | 0 | 0 | 0 | 0 |
+| terminal | `start_state` | 196 | 76 | 0 | 0 | 0 |
+| terminal | `surplus_credit` | 5,962 | 38 | 0 | 0 | 0 |
+| terminal | `terminal_close` | 789 | 0 | 0 | 0 | 0 |
+| terminal | `terminal_flash` | 786 | 0 | 4 | 0 | 0 |
+| terminal | `vault_checkpoint` | 23,928 | 30 | 0 | 0 | 0 |
+| terminal | `wind_down_remainder` | 2,431 | 725 | 0 | 0 | 0 |
+| terminal | `write_off_exempt` | 1,032 | 0 | 0 | 0 | 0 |
+| tranches | `absorb_loss` | 5,702 | 298 | 0 | 0 | 0 |
+| tranches | `archivable` | 2,000 | 0 | 0 | 0 | 0 |
+| tranches | `credit_loss` | 2,000 | 0 | 0 | 0 | 0 |
+| tranches | `exit_converts` | 1,207 | 793 | 0 | 0 | 0 |
+| tranches | `exit_request` | 660 | 1,340 | 0 | 0 | 0 |
+| tranches | `junior_burn` | 1,824 | 176 | 0 | 0 | 0 |
+| tranches | `junior_enter` | 1,442 | 558 | 0 | 0 | 0 |
+| tranches | `junior_exit` | 1,314 | 686 | 0 | 0 | 0 |
+| tranches | `junior_first_entry` | 846 | 1,154 | 0 | 0 | 0 |
+| tranches | `rate_inputs` | 2,000 | 0 | 0 | 0 | 0 |
+| tranches | `restriction` | 2,000 | 0 | 0 | 0 | 0 |
+| tranches | `seed_entry` | 2,483 | 1,517 | 0 | 0 | 0 |
+
+</details>
+
+## 3. Kani
+
+Kani 0.68.0 with CBMC 6.11.0, on Linux. `scripts/kani/run_harnesses.sh` runs every harness in one
+`cargo kani` run (by default two at a time, with 900 s and 6 GiB per harness): **77 verified of 77**, 27 minutes of wall time,
+1,893 s of harness time in total. "Verified" means: for every input within the harness's bounds the property
+holds and the code does not panic, overflow, divide by zero or index out of bounds. Every `kani::cover!` was
+reached, so no harness is vacuous. The run used the harness sources committed here, plus one file holding only the two retired
+compounding harnesses behind `#[cfg(any())]` (never compiled), which this commit leaves out.
+
+| | Harnesses |
+|---|---|
+| Full range of their types, or every valid state, no contract stub | 20 |
+| Full range, with at least one contract stub | 30 |
+| Narrowed operands (each states its bounds) | 27 |
+| **Total** | **77** |
+
+A contract stub replaces a function the solver can't handle by any result its specification allows; the harness
+is then a proof about the caller, not about the stubbed function. What stands behind each contract:
+
+| Stub | Stands for | Backed by |
+|---|---|---|
+| `mul_div_rem_contract` (range facts), `mul_div_rem_exact`, `equal_ratio` | `mul_div_rem_u128` | Lean `Dusk.mulDivRem_eq`, `Dusk.mulDivRem_contract`, `Limb.mulDivRem_eq`; Kani `mul_div_rem_u128_meets_its_contract` on the shipped code for operands below 2^5 |
+| `div_rem_exact` (`q·d + r = n`, `r < d`), `div_rem_contract` (range facts) | `div_rem_native` | Z3: `div_rem_u64`, `div_rem_digit`, `div_rem_native` exact over the full `u128` domain (`formal/z3/widths.py`); Lean `Limb.divRemNative_eq`; Kani `div_rem_native_never_panics` for every input |
+| `widening_mul_contract` | `widening_mul_u64` | Lean `Dusk.wideningMul_eq`; Kani `widening_mul_u64_never_overflows` |
+| `taylor_exp_contract` | `taylor_exp` (a factor of at most one) | Lean `Risk.decay_bounds`; Kani `taylor_exp_is_a_bounded_decay_factor` on the shipped code for every exponent callers pass |
+| `any_factor` | `fractional_factor` | Lean `Rate.growthFactor_bounds` |
+| `any_progress` | `distress_progress_bps` | Lean `Liquidation.progress_le`; Kani `liquidation_progress_is_at_most_the_whole` |
+| `any_rate`, `any_potential`, `any_outward` | the divergence fee's uncapped rate, potential and capped search | any result at all; the search's result is proved in Lean (`Divergence.cappedOutward_spec`) and Z3 |
+| `any_evolution`, `any_crossing`, `any_verdict`, `any_widths`, `any_wide_ratio`, `small_div_rem` | helpers proved by other harnesses here | the comment at each stub |
+
+Error stubs (in every harness) drop only the message text of an Anchor error: an `Err` is still returned exactly
+where the program returns one.
+
+<details>
+<summary>All 77 harnesses</summary>
+
+| Harness | Code | Range | Contract stubs (besides the error stubs) | Seconds |
+|---|---|---|---|---|
+| `asymptotic_rate_is_always_below_one` | `transitions/amm/fees.rs` | full | none | 1.2 |
+| `fee_share_cap_rate_is_at_most_one` | `transitions/amm/fees.rs` | full | none | 0.7 |
+| `volatility_after_success_stays_capped` | `transitions/amm/fees.rs` | full | `mul_div_rem_u128` → `mul_div_rem_contract` | 1.5 |
+| `volatility_decay_never_panics` | `transitions/amm/fees.rs` | full | `taylor_exp` → `taylor_exp_contract`, `div_rem_native` → `div_rem_exact` | 2.0 |
+| `volatility_decay_never_grows` | `transitions/amm/fees.rs` | narrowed | `taylor_exp` → `taylor_exp_contract`, `div_rem_native` → `div_rem_exact` | 1.5 |
+| `effective_rate_exists_below_the_total` | `transitions/amm/fees.rs` | narrowed | none | 0.9 |
+| `effective_rate_never_panics` | `transitions/amm/fees.rs` | full | none | 0.7 |
+| `base_fee_never_exceeds_half_the_input` | `transitions/amm/fees.rs` | full | none | 0.6 |
+| `gross_fee_budget_is_at_most_the_input` | `transitions/amm/fees.rs` | narrowed | none | 21.9 |
+| `divergence_marginal_rate_never_fails` | `transitions/amm/fees.rs` | full | `div_rem_native` → `div_rem_exact` | 4.9 |
+| `divergence_potential_never_fails` | `transitions/amm/fees.rs` | full | `div_rem_native` → `div_rem_exact` | 43.4 |
+| `divergence_threshold_preparation_never_fails` | `transitions/amm/fees.rs` | full | `uncapped_divergence_marginal_rate_raw_nad` → `any_rate`, `uncapped_divergence_state_potential_raw_saturating` → `any_potential`, `capped_divergence_outward_raw` → `any_outward`, `div_rem_native` → `div_rem_exact` | 1.5 |
+| `widening_mul_u64_never_overflows` | `math/arithmetic.rs` | full | none | 0.1 |
+| `widening_mul_u64_is_the_exact_product` | `math/arithmetic.rs` | narrowed | none | 3.0 |
+| `div_rem_native_never_panics` | `math/arithmetic.rs` | full | none | 15.2 |
+| `mul_div_rem_u128_meets_its_contract` | `math/arithmetic.rs` | narrowed | none | 36.1 |
+| `mul_div_rem_u128_is_exact_beyond_u128` | `math/arithmetic.rs` | narrowed | `div_rem_native` → `div_rem_exact` | 6.3 |
+| `ratio_comparison_matches_cross_products` | `math/arithmetic.rs` | narrowed | none | 1.5 |
+| `ratio_comparison_fallback_matches_cross_products` | `math/arithmetic.rs` | narrowed | none | 2.4 |
+| `rescale_amount_never_panics` | `math/arithmetic.rs` | full | `div_rem_native` → `div_rem_exact` | 2.0 |
+| `rescale_amount_rounds_exactly` | `math/arithmetic.rs` | narrowed | none | 0.2 |
+| `growth_distribution_never_fails` | `math/arithmetic.rs` | full | `div_rem_native` → `div_rem_exact` | 0.4 |
+| `holder_accrual_never_fails` | `math/arithmetic.rs` | full | none | 1.0 |
+| `holder_accrual_is_exact` | `math/arithmetic.rs` | narrowed | none | 0.8 |
+| `isqrt_is_the_floor_root` | `math/arithmetic.rs` | narrowed | `div_rem_native` → `div_rem_exact` | 14.2 |
+| `taylor_exp_is_a_bounded_decay_factor` | `math/arithmetic.rs` | full | `div_rem_native` → `div_rem_exact` | 995.1 |
+| `ceil_div_never_panics` | `math/arithmetic.rs` | full | `div_rem_native` → `div_rem_exact` | 0.4 |
+| `rate_evolution_moves_one_way` | `math/borrow_controller.rs` | full | `fractional_factor` → `any_factor`, `mul_div_rem_u128` → `mul_div_rem_contract` | 5.9 |
+| `rate_accrual_never_panics` | `math/borrow_controller.rs` | full | `evolve` → `any_evolution`, `half_life_crossing_ms` → `any_crossing`, `mul_div_rem_u128` → `mul_div_rem_contract` | 8.5 |
+| `coverage_signal_never_panics` | `math/borrow_controller.rs` | full | `mul_div_rem_u128` → `mul_div_rem_contract` | 1.7 |
+| `half_life_crossing_counts_whole_doublings` | `math/borrow_controller.rs` | full | `mul_div_rem_u128` → `equal_ratio` | 333.7 |
+| `liquidation_close_factor_cap_always_leaves_something` | `state/borrow_position.rs` | full | none | 0.4 |
+| `liquidation_close_factor_cap_is_half` | `state/borrow_position.rs` | narrowed | none | 2.5 |
+| `liquidation_eligibility_never_panics` | `state/borrow_position.rs` | full | none | 0.2 |
+| `liquidation_improvement_is_antisymmetric` | `state/borrow_position.rs` | narrowed | none | 1.8 |
+| `liquidation_progress_never_panics` | `state/borrow_position.rs` | full | none | 1.3 |
+| `liquidation_progress_is_at_most_the_whole` | `state/borrow_position.rs` | narrowed | none | 2.0 |
+| `liquidation_rates_stay_within_their_bands` | `state/borrow_position.rs` | full | `distress_progress_bps` → `any_progress` | 0.5 |
+| `liquidation_fee_is_capped_and_never_free` | `state/borrow_position.rs` | full | none | 0.5 |
+| `liquidation_fee_cannot_be_split_away` | `state/borrow_position.rs` | narrowed | none | 0.5 |
+| `liquidation_loss_allocation_accounts_for_every_atom` | `state/borrow_position.rs` | full | none | 0.8 |
+| `health_contribution_replacement_is_exact` | `state/borrow_position.rs` | full | none | 0.7 |
+| `interest_settlement_never_underflows` | `transitions/interest_ledger.rs` | full | `mul_div_rem_u128` → `mul_div_rem_contract` | 14.6 |
+| `interest_settlement_keeps_the_share_within_interest` | `transitions/interest_ledger.rs` | narrowed | `mul_div_rem_u128` → `mul_div_rem_exact` | 4.5 |
+| `protocol_share_bound_covers_the_share` | `transitions/interest_ledger.rs` | narrowed | `mul_div_rem_u128` → `mul_div_rem_exact` | 10.1 |
+| `protocol_share_bound_never_exceeds_the_unpaid_share` | `transitions/interest_ledger.rs` | full | `mul_div_rem_u128` → `mul_div_rem_contract` | 1.1 |
+| `split_with_fraction_never_fails_at_bps_rates` | `transitions/interest_ledger.rs` | full | none | 4.0 |
+| `split_with_fraction_never_exceeds_the_amount` | `transitions/interest_ledger.rs` | narrowed | `div_rem_native` → `div_rem_exact` | 8.8 |
+| `interval_sums_enclose_every_member` | `math/op_gamm/interval.rs` | full | none | 4.8 |
+| `interval_scale_and_widen_never_panic` | `math/op_gamm/interval.rs` | full | none | 7.3 |
+| `interval_product_never_panics` | `math/op_gamm/interval.rs` | full | `unsigned_ratio_wide` → `any_wide_ratio` | 89.1 |
+| `interval_ratio_rounds_as_asked` | `math/op_gamm/interval.rs` | narrowed | `unsigned_ratio_wide` → `any_wide_ratio`, `div_rem_native` → `div_rem_contract` | 0.3 |
+| `interval_product_encloses_every_corner` | `math/op_gamm/interval.rs` | narrowed | `unsigned_div_rem` → `small_div_rem` | 19.7 |
+| `interval_integer_division_never_panics` | `math/op_gamm/interval.rs` | full | none | 2.7 |
+| `ramp_meets_both_announced_curves` | `state/operator.rs` | full | `validate` → `any_verdict`, `sqrt_widths_nad` → `any_widths`, `mul_div_rem_u128` → `mul_div_rem_contract` | 32.8 |
+| `ramp_candidate_stays_between_its_endpoints` | `state/operator.rs` | narrowed | `validate` → `any_verdict`, `sqrt_widths_nad` → `any_widths`, `mul_div_rem_u128` → `mul_div_rem_contract` | 46.8 |
+| `price_conversions_never_panic` | `math/price.rs` | full | `mul_div_rem_u128` → `mul_div_rem_contract`, `div_rem_native` → `div_rem_contract` | 2.9 |
+| `price_reciprocal_always_exists` | `math/price.rs` | full | `mul_div_rem_u128` → `mul_div_rem_exact`, `div_rem_native` → `div_rem_contract` | 2.1 |
+| `price_value_never_exceeds_the_amount_below_par` | `math/price.rs` | full | `mul_div_rem_u128` → `mul_div_rem_contract` | 0.8 |
+| `price_from_reserves_is_exact` | `math/price.rs` | narrowed | `widening_mul_u64` → `widening_mul_contract`, `mul_div_rem_u128` → `mul_div_rem_exact`, `div_rem_native` → `div_rem_exact` | 3.1 |
+| `protocol_auction_split_conserves_every_atom` | `transitions/revenue.rs` | narrowed | none | 8.3 |
+| `carried_bps_share_is_exact` | `transitions/revenue.rs` | narrowed | none | 1.4 |
+| `auction_settlement_conserves_the_payment` | `transitions/revenue.rs` | full | `mul_div_rem_u128` → `mul_div_rem_contract` | 26.2 |
+| `ema_stays_between_its_value_and_the_input` | `math/risk.rs` | full | `mul_div_rem_u128` → `mul_div_rem_contract`, `taylor_exp` → `taylor_exp_contract`, `div_rem_native` → `div_rem_exact` | 9.4 |
+| `health_never_fails` | `math/risk.rs` | full | `mul_div_rem_u128` → `mul_div_rem_contract` | 1.3 |
+| `utilization_is_at_most_the_whole` | `math/risk.rs` | full | none | 0.8 |
+| `realized_interest_split_never_panics` | `math/risk.rs` | full | none | 0.9 |
+| `realized_interest_split_stays_within_each_part` | `math/risk.rs` | narrowed | none | 4.9 |
+| `claimable_fee_credit_split_conserves_every_atom` | `transitions/amm/swap.rs` | full | none | 2.3 |
+| `claimable_fee_credit_split_stays_within_each_source` | `transitions/amm/swap.rs` | narrowed | none | 8.5 |
+| `tranche_loss_burns_junior_shares_only` | `transitions/tranches/tranche_capital.rs` | full | `mul_div_rem_u128` → `mul_div_rem_contract` | 9.9 |
+| `tranche_exit_conversion_never_underflows` | `transitions/tranches/tranche_capital.rs` | full | `mul_div_rem_u128` → `mul_div_rem_contract` | 4.6 |
+| `tranche_entry_conserves_reserve_shares` | `transitions/tranches/tranche_capital.rs` | full | `mul_div_rem_u128` → `mul_div_rem_contract` | 10.7 |
+| `tranche_permanent_entry_conserves_reserve_shares` | `transitions/tranches/tranche_capital.rs` | full | `mul_div_rem_u128` → `mul_div_rem_contract` | 7.5 |
+| `tranche_creator_seed_never_fails` | `transitions/tranches/tranche_capital.rs` | full | `mul_div_rem_u128` → `mul_div_rem_contract` | 2.3 |
+| `tranche_archive_test_and_seed_fee_never_fail` | `transitions/tranches/tranche_capital.rs` | full | `mul_div_rem_u128` → `mul_div_rem_contract` | 8.8 |
+| `tranche_revenue_split_conserves_every_atom` | `transitions/tranches/tranche_revenue.rs` | narrowed | none | 9.6 |
+
+</details>
+
+## 4. Z3
+
+`formal/z3/widths.py` (Z3 5.5.0): **2,370 claims in 85 functions, 0 failed** (13 s). Each claim is a cast, shift
+or wrapping step of the shipped code whose operands Z3 bounds from the code's own guards; it proves the step drops
+nothing. Facts these proofs assume are named in the script: an interval's `lo <= hi`, the Lean digit and product
+theorems used by the division proofs, the srLP partition, and the stored EMA remainder's range.
+
+`formal/z3/sites.py` finds every place in `programs/dusk` where a value can change without an error (narrowing
+and sign casts, which clippy reports with their types; left shifts; `wrapping_*`, `overflowing_*`, `unchecked_*`;
+saturating calls; and a largest or zero value used in place of a result that does not fit), for the default,
+production and retirement builds, and compares them with `sites.toml`: **355 sites in 139 functions, each with a
+proof or a written reason**. A reason traces every caller: the value never saturates, or a saturated value gives
+the same result, or it errs only on the safe side. The check fails on a new site, a changed function or a cited
+proof that does not exist.
+
+Not detected by the tool: fallbacks other than zero or the largest value (`checkpoint_oracle_risk_depth`'s
+`rescale(..).unwrap_or(current)`, conservative as its comment says), and constants, which carry no fingerprint and
+are caught only through their count.
+
+## 5. Coverage check
+
+`formal/coverage.py` lists every function of the three programs that rounds (divides, takes a remainder or a root,
+or calls a helper that does) and compares it with `coverage.toml`, which names the theorems, harnesses or reason
+covering each, and checks that every theorem named in `formal/*.md` exists. On this code it finds 311 rounding
+functions. **Its table still describes `89e25446`**: it reports 35 new functions, 65 whose code changed, 19 that no
+longer round, and 10 entries naming theorems retired with the hLP port. Every document in `formal/` names only
+existing theorems. The new and changed functions are covered by the recorders and theorems above wherever a
+recorder calls them (section 2), but their entries have not been re-checked and re-recorded one by one.
+
+## 6. Evidence register
+
+| Evidence | Meaning | What has it |
+|---|---|---|
+| **Proved** (Lean) | for every input meeting the theorem's conditions, of the model | the 2,279 theorems; the model's tie to the Rust is the differential (tested) |
+| **Proved** (Kani, full range) | of the compiled Rust, for every value of the types or every valid state | 20 harnesses without stubs; 30 more given their contracts, each contract backed by Lean or Z3 |
+| **Proved** (Z3) | of the Rust as transcribed into each Z3 model, under the facts the script names | 2,370 width claims; 355 sites by proof or written reason |
+| **Bounded** (Kani, narrowed) | of the compiled Rust, within the stated operand bounds only | 27 harnesses |
+| **Tested** | on the recorded or generated inputs only | model against code (2.9 million calls on four seeds, 0 different); the whole-instruction price-integrity property ([PRICE_INTEGRITY.md](PRICE_INTEGRITY.md)); the unit suites |
+| **Assumed** | stated, not checked by any tool here | the models of code no recorder can call (the arithmetic inside the order program's handlers, `realized_referral_protocol`) follow the code by reading; the clamp models other than `decay_nad` are line-by-line transcriptions, not recorded; the Z3 facts named in `widths.py`; spot elasticity at most one (argued in PRICE_INTEGRITY.md) |
+
+## 7. What is not covered
+
+- **Account, signer and owner checks, PDAs, CPI, token-program behaviour** (Token and Token-2022 transfers, fees,
+  hooks), and the instruction handlers around the arithmetic.
+- **Compute.** Nothing here bounds compute units; compute is measured by the LiteSVM suite and its baselines.
+- **Economic design.** The theorems show the code does what its documents say, not that what they say is wise.
+  The hLP specification records where documents disagree or are silent (`SPEC-hlp.md`, section 7).
+- **Oracle truth.** If reports lie, nothing here helps; `Feed.observe_covers` assumes the true price is within the
+  report's own band.
+- **Whole instructions.** The price-integrity property across whole instructions is tested, not proved: its
+  components are proved of models, and their composition over real handlers is tested on random markets
+  ([PRICE_INTEGRITY.md](PRICE_INTEGRITY.md), section 7).
+- **Model gaps.** The rescue's EMA band and an admission's second transfer fee are not in the models; the trade
+  model takes each vault's settlement rounding as an input rather than computing it from prices and the EMA;
+  `Hedge.State` keeps carry and cover fields that the program now always holds at zero.
+- **Open theorems.** No theorem yet says that an entry's post-check never refuses a vault the settlement left
+  (`hlp_settlement_rounding_nad`), or ties the exact NAV to the settlement's valuation (which would turn H-1's
+  measured bound into a proof). Whether a trade's settlement payment, valued at its start price or the EMA, covers
+  what the rebuild leaves after a large move is open (`SPEC-hlp.md`, S-3).
+- **Kani** says nothing outside a narrowed harness's bounds, and a stubbed harness says nothing about the stubbed
+  function. `price_ema` and `Price::sqrt` have no Kani harness (their Lean models are proved).
+- **The coverage table** is not re-recorded for this code (section 5).
+
+## 8. Findings
+
+Findings from the formal verification, and their status on this code. IDs match
+[AUDIT_CLOSEOUT.md](AUDIT_CLOSEOUT.md) where a finding is recorded there.
+
+| ID | Severity | Finding | Status |
+|---|---|---|---|
+| F1 | Low | The hLP debt certificate could fail after interest accrued. | Fixed before this upgrade (live). |
+| F2 | None | `taylor_exp` panics for `i64::MIN`; every caller clamps first. | No action. |
+| F3 | None | `ceil_div` returns no result when `a + b - 1` overflows, at the top of `u128`. | No action. |
+| F4 | Info | Comments said the 1 bps minimum fee covers every round trip; true only within the sampled band widths. | Corrected (AUDIT_CLOSEOUT). |
+| F5 | Low | The oracle-guided curve could skip the band holding a point at extreme prices and accept a losing swap. | Fixed (AUDIT_CLOSEOUT); the model ports the fix (`Interval.ratioOfProducts`, `Oracle.Stored.coordinate`), 0 differences. |
+| F6 | Low | Settling the hedge moved up to about an atom per token per swap from ordinary LPs to the vaults. | Replaced by the redesigned settlement: trades and entries pay the settlement rounding, proved booked once (`Trade.run_accounts`); open points S-3 and H-3 below. |
+| F7 | Low | hLP deposits refused with `HlpSettlementUnavailable`. | The code it described is removed; the residual test it was built on is retired (`CLAIMS-hlp.md`). |
+| F8 | Low | Some hLP exits reverted when the borrowed token was very cheap. | Fixed (AUDIT_CLOSEOUT); modelled in `Exit.sell`, 0 differences. |
+| F9 | Low | A large write-off or liquidation is refused (`InsufficientLiquidity`) when its loss would leave no ordinary inventory or a negative vault equity, for example while a vault borrows the same token; nothing is lost, the last insolvent position waits. Also seen as program-only refusals in the differential. | Open: owner decision. |
+| F10 | Low | Oracle-guided swaps could run out of compute when the cash was gone. | The funding carry it depended on is removed; not re-measured here. |
+| Bucket, vault D and E | Low | A deposit into a full recenter bucket got too little; full buckets and loss-making liquidations cost vaults more than their share. | Fixed before this verification (`3445040f`); the promise test re-run on the upgrade branch traced every remaining row (AUDIT_CLOSEOUT: PT-3 and PT-4 are test-model artefacts, PT-4E is open). |
+| DOC-1, DOC-2, DOC-3 | Info | Documents disagree on what one operation may cost a vault, on whether a failed vault's loss can reach LP principal, and on statements that don't always hold with vaults. | Open: owner decision. |
+| FO-03 | Low (liveness) | The fee order's swap rounding allowance of eight units fell short where a token has the market's full amount precision (proved counterexample `FeeOrder.allowance_short`). | Fixed: twelve units, proved sufficient (`FeeOrder.allowance_twelve`; AUDIT_CLOSEOUT). |
+| H-1 | Low | An hLP entry's own rebuild keeps the equity whose opposite claim is floored to a market unit, and drops the forfeited receipts' share of the leftover, so the entrant is credited slightly less than its backing; ordinary LPs gain it, holders keep exactly theirs. Worst seed-1 case 1.7e-6 of a deposit; 5e-4 with an eighth of receipts forfeited. | Open: owner decision (`SPEC-hlp.md`, section 8). |
+| TF1 | Low (liveness) | A solvent vault's terminal flash wind-down requires borrowed-side cash of at least its surplus, though nothing spends it. | Open: owner decision. |
+| H-2 | Info | A vault may keep a debt above its shares' claim by less than the claim of the shares it gave up; "never owes more than it holds" holds in value. | Proved bound (`Settlement.Input.settle_debt_le`); documented in `SPEC-hlp.md`. |
+| H-3 | To measure | `VALUATION_UNITS` counts the opposite claim's lost unit as a target unit; where an opposite unit is worth more than a target atom, a trade's rounding payment may not cover its rebuild. | Open: not yet measured. |
+| R-4 | Info | The executable spot moves by the curve fit's rounding (at most 2.6e-15 relative observed) across a rescue settle. | Documented in `SPEC-hlp.md`. |
+| E-4 | Info | With forfeited receipts, an entrant gets back less of the waiting fees than it paid for; the holders keep it. | Documented in `SPEC-hlp.md`. |
+| — | Info | `less_bps` in the order program is documented as "rounded down", but the minimum it gives rounds up (`FeeOrder.lessBps_bounds`), so it can be one atom higher than the comment says. | Open: comment to correct. |
+| — | Info | The breaker's cap check on the 75% lane may accept a level one unit (a billionth of an atom) above the limit users are shown. | Proved and documented (`Outflow.over_of_limit`); the claim was restated. |
+
+The whole-instruction price-integrity tests found two known violations (a ramp step to CPMM releasing the recenter
+bucket at a price jump, and an hLP exit before the rebuilding swap); they are described with their status in
+[PRICE_INTEGRITY.md](PRICE_INTEGRITY.md), section 8. Z3 and Kani found no defect in the program on this code;
+the Z3 site finder's own detection of a trailing `.unwrap_or(0);` was fixed, and the two sites it then found are
+reasoned.
+
+## 9. Retired and restated results
+
+- **hLP settlement** (redesigned in `3b83a06e` and later: exact NAV, settlement rounding paid by trades and
+  entries, equity-first settlement, leftovers as holders' interest). 54 statements about removed code were retired
+  or replaced and 46 added (`formal/CLAIMS-hlp.md` names each): the canonical-debt settlement and its "ordinary LPs
+  lose less than `1 + d` atoms" bounds, the debt-step choice and `Ownership` reconstruction, the entry residual test
+  with one debt step, and the compounded and one-token fee paths of the trade model. Restated, each with its reason
+  in the module summary: the rescue quote (the payment clears a shortfall at the reference and buys collateral at
+  the higher release price, so it is credited at most at its reference worth), `Hedge.rescue_fair`,
+  `Hedge.rescue_settles`, the trade theorems, the oracle coordinate theorems (stronger: enclose or refuse), and
+  `Exit.settle_swap`.
+- **Compounding** was removed from the program: `Native.Compounded` and `Accounting/Compound.lean` remain as true
+  theorems about a path that no longer ships; the two Kani compounding harnesses were removed.
+- **Division.** The earlier models of the software division (`Dusk.divRemNative`, `Dusk.mulDivRem`) stay, as the
+  specification the new limb division is proved equal to.
+- **Kani.** Ten harnesses that timed out on the rewritten long division now use the exact-division contract,
+  which Z3 proves the shipped division meets; full-width Kani equivalence harnesses for the division did not
+  finish within 30 minutes and were replaced by that proof. `divergence_threshold_search_terminates` became
+  `divergence_threshold_preparation_never_fails`: the search's range grew from 2^16 to 2^48, so its result is
+  abstracted (its 48 halvings and result are proved in Lean and Z3).
+- **Z3.** Four listed functions no longer exist (compounding fee, recenter credit, canonical debt, the old flash
+  quote) and their three proofs were removed; the flash proof moved to `price_hlp_flash_recovery`.
+- **Outflow.** `Outflow.over_iff` was restated for exits only, since it is false on the 75% lane (above).
+
+## 10. Reproducing
+
+Tools: Lean 4.35.0 and Mathlib `v4.35.0` (through `elan`; `formal/lean/lean-toolchain`), Kani 0.68.0 (Linux or
+macOS), Python 3.11 or later with `z3-solver` 5.5.0, and the Rust toolchain the repository builds with. All
+commands run from the repository root unless they `cd`.
+
+```bash
+# Lean: build, then audit every theorem. `lake exe cache get` fetches Mathlib's prebuilt files
+# (several GB); without it the first build takes hours.
+cd formal/lean
+lake exe cache get
+lake build
+lake env lean Audit.lean            # prints "2279 theorems checked"; fails on sorry, an extra axiom or native evaluation
+cd ../..
+
+# Recorders: 33 ignored tests write one file each (33 files, about 100 MB).
+mkdir -p target/formal && export DUSK_VECTOR_DIR=$PWD/target/formal DUSK_VECTOR_SEED=1
+export RUST_MIN_STACK=67108864
+cargo test -p dusk -p leverage_delegate --lib formal -- --ignored
+
+# Compare with the models. Differential.lean counts a line it has no model for as a failure, so the three
+# newest recordings go to DifferentialNew.lean. Both exit with 1 if anything differs.
+cd formal/lean
+lake env lean --run Differential.lean $(ls "$DUSK_VECTOR_DIR"/*.txt | grep -vE '/(limb|divergence|fee_math)\.txt$')
+lake env lean --run DifferentialNew.lean "$DUSK_VECTOR_DIR"/{limb,divergence,fee_math}.txt
+cd ../..
+
+# Z3 and the site and coverage checks (sites.py runs clippy three times).
+pip install z3-solver==5.5.0
+python3 formal/z3/widths.py         # 2370 claims in 85 functions proved, 0 failed
+python3 formal/z3/sites.py          # 355 sites in 139 functions, each with a proof or a reason
+python3 formal/coverage.py          # reports the stale table entries of section 5
+
+# Kani (Linux or macOS): cargo install --locked kani-verifier && cargo kani setup
+JOBS=2 LIMIT=900 scripts/kani/run_harnesses.sh    # writes target/kani/harnesses.tsv; 77 verified
+```
+
+- `DUSK_VECTOR_SEED` (2, 3, 4) records the other seeds of section 2.2, and `DUSK_VECTOR_SCALE` records more lines
+  per kind. `Differential.lean --rejections` prints examples of the lines only the program refuses.
+- The recordings are deterministic: the same seed on the same code gives the same bytes.
+- `scripts/kani/run_harnesses.sh <harness>...` runs single harnesses; `MEMORY` sets the per-process limit in KiB.
+
+### Windows
+
+- **Lean:** use `elan` for Windows and keep the Lean project on a short path (copy `formal/lean` to, say,
+  `C:/lean`): Mathlib's build paths are long and break under a deep checkout path. The runners take absolute paths
+  to the recordings.
+- **Kani** does not run on Windows; run it in WSL (Ubuntu) on a copy of the repository on the Linux file system.
+- **Python:** set `PYTHONUTF8=1`. `sites.py --record` and `coverage.py --record` write CRLF on Windows; convert
+  the tables back to LF before committing.
+- **Recorders:** set `RUST_MIN_STACK=67108864`, as the repository's other test commands do.
+
+## 11. Release binaries and checks on this commit
+
+Every hook is `#[cfg(test)]` or `#[cfg(kani)]`, and `Cargo.toml` gains only Kani metadata and a `check-cfg` entry
+for `cfg(kani)`. Checked by building `dusk` for SBF (`anchor build -p dusk --no-idl -- --arch v3`, default
+features, a fixed `GIT_REV`) in one checkout of `f55fc7fd` without the suite and then with it: the two `dusk.so`
+files are byte-identical. (Builds in different checkouts differ in the panic-location paths rustc embeds, so the
+comparison is made in one checkout.)
+
+Repository checks with the suite in place, on `f55fc7fd`:
+
+| Check | Result |
+|---|---|
+| Recorders (`cargo test -p dusk -p leverage_delegate --lib formal -- --ignored`, seed 1) | 33 passed; the 33 recordings are byte-identical to the ones compared in section 2 |
+| `cargo test -p dusk --lib`, default and `production` features | 1,092 passed each; 37 ignored (the 31 recorders and 6 others) |
+| `cargo test -p leverage_delegate` | 29 passed; 2 ignored (the recorders) |
+| `cargo fmt --all -- --check`, `yarn check:code-shape`, `yarn check:hygiene`, `yarn check:clippy` | pass |
+| `lake build`, `lake env lean Audit.lean` | 104 modules built; 2,279 theorems checked |
+| `DifferentialNew.lean` on this commit's three newest recordings | 120,087 equal, 0 different |
+| `formal/z3/widths.py`, `formal/z3/sites.py` | 2,370 claims proved, 0 failed; 355 sites in 139 functions, each with a proof or a reason |
+| `formal/coverage.py` | fails on the stale table (section 5): 35 new, 65 changed, 19 no longer rounding, 10 entries citing retired theorems; no document names a missing theorem |
+| `scripts/kani/run_harnesses.sh` (Linux) | 77 verified of 77 |

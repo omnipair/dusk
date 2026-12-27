@@ -380,7 +380,7 @@ movers with their own rows (M-ramp, M-recenter); they decide once per slot.
 
 A statement of the obligation in Lean syntax; it is not compiled, and
 `trace`, `curveTrade`, `stepToward`, `funded` and `scheduled` name the models
-it would need (most exist in `formal/lean` under other names, section 7.2).
+it would need (most exist in `formal/lean/` under other names, section 7.2).
 
 ```lean
 /-- Executable curve state: priced point (nad), center, shape, guided report. -/
@@ -438,9 +438,9 @@ of models, and the composition is tested.
 
 ### 7.2 What is proved, bounded, tested or assumed
 
-Proved items are proved of the Lean models in `formal/lean`, which the formal
-package wrote against `89e25446`; 70 of its 328 described functions have
-changed since (package notes). The correspondence of a model to the current
+Proved items are proved of the Lean models in `formal/lean/`, written against
+`89e25446` and brought to this code
+([FORMAL_VERIFICATION.md](FORMAL_VERIFICATION.md)). The correspondence of a model to the current
 Rust is itself only tested (differential recorders), so "proved" below means
 proved of the model.
 

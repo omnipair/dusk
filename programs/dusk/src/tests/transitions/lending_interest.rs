@@ -742,3 +742,7 @@ fn fee_token_repayment_pays_only_its_own_transfer_fee() {
         market.assert_market_invariants().unwrap();
     }
 }
+
+mod formal {
+    include!("../formal/accrual.rs");
+}

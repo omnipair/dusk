@@ -770,3 +770,7 @@ fn both_hlp_vaults_receive_their_quarter_of_one_atom_accruals() {
     }
     assert_eq!((base, quote), (100, 100));
 }
+
+mod formal {
+    include!("../formal/ledger.rs");
+}

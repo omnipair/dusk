@@ -175,3 +175,7 @@ fn large_balanced_health_keeps_fractional_ratio() {
     let unit = u128::MAX / 4;
     assert_eq!(crate::math::health_bps(3 * unit, 2 * unit).unwrap(), 15_000);
 }
+
+mod formal {
+    include!("../formal/risk.rs");
+}

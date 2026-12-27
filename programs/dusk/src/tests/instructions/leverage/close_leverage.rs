@@ -129,3 +129,7 @@ fn a_close_pays_fees_then_the_owner_within_the_room_and_parks_the_rest() {
     assert_eq!(none.parked, 1_000);
     assert_eq!(none.owner_realized_credit, 1_000);
 }
+
+mod formal {
+    include!("../../formal/payout.rs");
+}

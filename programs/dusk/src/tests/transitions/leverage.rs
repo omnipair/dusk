@@ -3048,3 +3048,7 @@ fn depth_the_admission_ema_has_not_admitted_cannot_underwrite_entry() {
         ErrorCode::LeverageInitialMarginTooLow.into()
     );
 }
+
+mod formal {
+    include!("../formal/leverage.rs");
+}

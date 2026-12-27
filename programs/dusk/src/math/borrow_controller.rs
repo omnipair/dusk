@@ -207,3 +207,8 @@ fn half_life_crossing_ms(high: u128, low: u128, half_life_ms: u64, elapsed_ms: u
 mod tests {
     include!("../tests/math/borrow_controller.rs");
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    include!("../tests/kani/borrow_controller.rs");
+}

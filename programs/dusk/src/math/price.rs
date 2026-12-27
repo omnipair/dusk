@@ -149,3 +149,8 @@ const _: () = assert!(PRICE_SCALE.is_multiple_of(NAD as u128));
 mod tests {
     include!("../tests/math/price.rs");
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    include!("../tests/kani/price.rs");
+}

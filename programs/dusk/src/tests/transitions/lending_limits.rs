@@ -65,3 +65,7 @@ fn a_base_mark_above_price_scale_squared_keeps_a_positive_quote_price() {
     assert_eq!(invert(u128::MAX).unwrap(), 1);
     assert!(invert(0).is_err());
 }
+
+mod formal {
+    include!("../formal/lending.rs");
+}

@@ -3160,3 +3160,7 @@ fn a_frozen_rescue_with_an_unpriced_remainder_never_deepens() {
 }
 
 include!("hlp_vault_settlement.rs");
+
+mod formal {
+    include!("../formal/rescue.rs");
+}

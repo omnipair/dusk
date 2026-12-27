@@ -406,3 +406,8 @@ impl ConcentrationRamp {
         Ok(candidate)
     }
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    include!("../tests/kani/operator.rs");
+}

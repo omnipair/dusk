@@ -506,6 +506,8 @@ For a Dusk or leverage-delegate interface change, run
 commit the regenerated SDK IDL and type files after `npm run check:dusk-sdk`
 passes.
 
+Formal verification (Lean proofs of the arithmetic and the hLP settlement, recorded comparisons of the models with the shipped Rust, Kani harnesses and Z3 width proofs) lives in `formal/`; [the formal verification report](docs/FORMAL_VERIFICATION.md) gives every result, what is proved, bounded, tested or assumed, what is not covered, and how to reproduce it.
+
 On a clean checkout, run `node scripts/prepare_build.js` before any Anchor command. [Anchor 0.31.1's configuration discovery](https://github.com/coral-xyz/anchor/blob/47284f8f/cli/src/config.rs#L543) otherwise creates new program keys and rewrites the declared IDs when `target/deploy` is absent. The `yarn build:litesvm` and `yarn v2:build-*-devnet` commands include this preparation. `yarn check:build-identity` exercises Anchor in a disposable fresh workspace and verifies that the source declarations and devnet configuration stay unchanged. No local RPC or validator is required.
 
 ## Security And Status

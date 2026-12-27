@@ -364,3 +364,7 @@ fn normalized_reports_under_one_millionth_do_not_launch_a_market() {
     b.data=quote.try_to_vec().unwrap();
     policy.require_launch_resolution(&[a.info(),b.info()]).unwrap();
 }
+
+mod formal {
+    include!("../formal/observed.rs");
+}
