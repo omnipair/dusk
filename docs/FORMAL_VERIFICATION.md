@@ -32,7 +32,7 @@ or a `#[cfg(kani)]` module appended to a source file. A release build compiles n
 | Model vs code | The models compute what the shipped Rust computes | 224 kinds, 741,035 recorded calls, 0 different (seed 1); seeds 1-4: 2,959,174 calls, 0 different; the newest models: 19 kinds, 120,087 calls, 0 different | tested |
 | Kani | The compiled Rust can't panic, overflow or break its contract | 77 of 77 harnesses verified: 50 over the full range of their types (20 of them with no contract stub), 27 on narrowed operands | proved (full range) or bounded |
 | Z3 | No value changes without an error where it matters | 2,370 width claims in 85 functions, 0 failed; all 355 value-changing sites in 139 functions have a proof or a written reason | proved |
-| Coverage | What covers each function that rounds | 311 functions: 260 with a Lean model, 3 with Kani alone, 37 that need neither, 11 that nothing covers; 32 entries state a gap (section 5) | listed |
+| Coverage | What covers each function that rounds | 313 functions: 260 with a Lean model, 3 with Kani alone, 37 that need neither, 13 that nothing covers; 35 entries state a gap (section 5) | listed |
 | Price integrity | No instruction moves the executable price or depth except as specified | components proved (above); the whole-instruction property tested over random markets, see [PRICE_INTEGRITY.md](PRICE_INTEGRITY.md) | tested |
 
 ## 1. Lean
@@ -382,7 +382,7 @@ break that argument; section 4 covers them.
 | terminal | `recovery_settled` | 1,228 | 0 | 0 | 0 | 0 |
 | terminal | `start_state` | 196 | 76 | 0 | 0 | 0 |
 | terminal | `surplus_credit` | 5,962 | 38 | 0 | 0 | 0 |
-| terminal | `terminal_close` | 789 | 0 | 0 | 0 | 0 |
+| terminal | `terminal_close` | 724 | 0 | 0 | 0 | 0 |
 | terminal | `terminal_flash` | 786 | 0 | 4 | 0 | 0 |
 | terminal | `vault_checkpoint` | 23,928 | 30 | 0 | 0 | 0 |
 | terminal | `wind_down_remainder` | 2,431 | 725 | 0 | 0 | 0 |
@@ -574,6 +574,18 @@ The 10 that nothing covers:
 | `liquidity/mod.rs` `scale_hlp_pricing_point` | no model, and no recorder reaches its rounding (recorded deposits and exits price the whole inventory) |
 | `tranche_income.rs` `sure_senior_swap_fee` | no model or harness; the bound it relies on follows from `Revenue.bpsShare_exact` but is not stated |
 | `fee/execute.rs` `pay_shares` (order program) | no model of the executor's share; needs instruction accounts, so no recorder can call it |
+| `liquidity/mod.rs` `hlp_residual_pending` | a gate, not a value: no model of its tolerance (one share's claim, rounded up, and an atom); tested: unprefixed srLP moves are refused exactly while a rebuild is pending, and a rebuild leaves none pending |
+| `liquidity/mod.rs` `srlp_exchange_rate_nad` | a preview of the ordinary book per share; no model; tested against what an exit given the hLP prefix pays |
+
+**Liveness round (2026-12-27).** srLP moves beside a pending vault residual now rebuild the vaults first (given
+the hLP prefix) or are refused, and a terminal close rebuilds the surviving vault or leaves the close to a flash
+close (AUDIT_CLOSEOUT LV-02, LV-05, NM-R1). The rebuild is the swap's (`prepare_concentrated_hlp_transition_at_current_state`,
+modelled); the gate and the close's refusal add no rounding of their own. `Dusk.Terminal.close` models the close
+up to its loss, so the `terminal_close` recordings leave out closes that go on to rebuild a survivor or are
+refused for a flash close (724 of the 789 recorded before); those are tested in the price-integrity suite. The
+renamed entries (`preview_add_liquidity_with`, `remove_liquidity_with`, `compound_junior_seed_with`,
+`settle_junior_archive_residual_with`) keep their theorems: test helpers under the old names call them with the
+prefix off, and the recorders reach them through those.
 
 The two 2.1.0 fixes (`release_protected_recenter_reserves`, `keep_hlp_exit_pricing_point`) do not round
 themselves: they keep the priced point through `preserve_hlp_pricing_point`, whose only rounding is
@@ -646,7 +658,7 @@ otherwise. "The recorders run all the rounding of 249 of the 259" rests on that.
 - **Kani** says nothing outside a narrowed harness's bounds, and a stubbed harness says nothing about the stubbed
   function. `price_ema` and `Price::sqrt` have no Kani harness (their Lean models are proved; two steps of
   `price_ema` are tied to its model only by the recorders, section 5).
-- **Rounding functions nothing covers.** The coverage table names 10, and 19 more covered only in part
+- **Rounding functions nothing covers.** The coverage table names 12, and 19 more covered only in part
   (section 5); its `run` field is not measured again on this code.
 
 ## 8. Findings
@@ -752,7 +764,7 @@ cd ../..
 pip install z3-solver==5.5.0
 python3 formal/z3/widths.py         # 2370 claims in 85 functions proved, 0 failed
 python3 formal/z3/sites.py          # 355 sites in 139 functions, each with a proof or a reason
-python3 formal/coverage.py          # 311 functions: 260 with a Lean model, ... 11 not covered; 32 entries state a gap
+python3 formal/coverage.py          # 313 functions: 260 with a Lean model, ... 13 not covered; 35 entries state a gap
 python3 formal/coverage.py --gaps   # lists the 29 gaps of section 5
 
 # Kani (Linux or macOS): cargo install --locked kani-verifier && cargo kani setup
@@ -782,6 +794,11 @@ default features, a fixed `GIT_REV`) in one checkout without the suite and then 
 are byte-identical. (Builds in different checkouts differ in the panic-location paths rustc embeds, so the
 comparison is made in one checkout.) The hooks are unchanged since; this comparison was not repeated on
 `8ef241e4`.
+
+On the liveness round (uncommitted on `0827da58`, then committed): recorders 33 passed (`hlp`, `rescue` and
+`terminal` recordings change with the rebuilds); Lean 2,285 theorems checked; differentials 740,970 and 120,087
+calls, 0 different; Z3 2,370 claims proved, 355 sites in 139 functions each with a proof or a reason; coverage
+313 functions, 13 not covered, 35 gaps. Kani was not run again (no harnessed function changed).
 
 Repository checks with the suite in place, on `8ef241e4`:
 

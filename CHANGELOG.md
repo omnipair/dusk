@@ -88,14 +88,29 @@ Full notes: [docs/releases/2.1.0.md](docs/releases/2.1.0.md).
   srLP deposit. The last ordinary exit after an external flash close beside
   both vaults no longer waits for a swap. An hLP exit is paid what a dust swap
   first would pay it (it was underpaid up to 195 bps).
+- srLP moves beside hLP vaults settle a pending vault residual first: given the
+  srLP mint and both vaults' srLP accounts first in the remaining accounts,
+  `add_liquidity`, `remove_liquidity`, `compound_junior_seed` (then the
+  Token-2022 program) and the junior archive rebuild the vaults at the mark
+  before they move, and an entry beside a held bucket after itself; without
+  them they are refused (`HlpRebuildAccountsRequired`) until any swap
+  rebuilds. `preview_add_liquidity` given them quotes the rebuilt entry, and
+  `previewMarket`'s `srlp_exchange_rate_nad` quotes the book's rate. The
+  forced rebuild clears a write-off's recovery-bonus exemption and the bucket
+  anchor as a swap's does. Exits beside two vaults in a thin pool no longer
+  wait for a swap (LV-02).
+- `close_insolvent_hlp` rebuilds the surviving vault (it then takes the hLP
+  prefix), and refuses (`HlpCloseNeedsFlash`) where it would halt swaps or
+  leave an interest deficit while a flash close could run on cash; otherwise it
+  closes as before, so some close always runs (LV-05, present since 2.0.0).
 
 ### Security
 
 - Fixes recorded in [docs/AUDIT_CLOSEOUT.md](docs/AUDIT_CLOSEOUT.md) for this
   upgrade line, including VJ-01, VB-01, VB-02, VB-03, VI-01, VT-02, the hLP
   settlement-rounding findings (UH, UT, UV, VP), NM-MAIN-AMM-01, W-M1, R-F1,
-  U-L1, CF-01, F5, F8 and the wide-math compute report. See the release notes
-  for each.
+  U-L1, CF-01, F5, F8, NM-R1, NM-R2, LV-05 and the wide-math compute report.
+  See the release notes for each.
 
 ### Known limitations
 
@@ -105,11 +120,9 @@ Full notes: [docs/releases/2.1.0.md](docs/releases/2.1.0.md).
   an srLP deposit of about the owed funding per side (accepted with the owner,
   LV-04). Anyone can make it; the holder can deposit, exit and withdraw in one
   transaction and gets the deposit back at the mark (measured exactly).
-- Beside two vaults in a thin pool, an srLP or hLP exit that would leave the
-  pricing inventory negative on an axis waits for any swap (LV-02).
-- A terminal close beside a surviving vault in a market whose ordinary srLP is
-  under about 30% of the pool can leave swaps refused, and under about 14% the
-  close itself is refused (pre-existing, open: LV-05).
+- Right after a loss event beside hLP vaults, srLP moves that do not pass the
+  vaults' srLP accounts wait for any swap (owner decision, NM-R1). SDK 4.1.0
+  passes them everywhere; integrations building these instructions must too.
 - Front ends that set srLP exit minimums from pro-rata reserves should allow
   for the ordinary book's token mix after such events.
 

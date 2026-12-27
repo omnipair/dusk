@@ -141,12 +141,13 @@ reserve ratio, off the owners' ray (8.3). The premium and the charge's
 rounding then stay unpriced remainder until the depth refill returns them. An
 exit can leave the scaled point short of the inventory when an hLP vault's
 borrowed leg, which does not scale with the owners, holds part of an axis;
-the point then shrinks down its own ray (price kept, depth lower). Priced
-against the book, which values a vault's residual at the mark while that
-inventory values it at the reserve ratio, a move can leave the inventory
-short of the owner-scaled point where the two differ (at most 0.92% of the
-point in the stale-hedge tests; 8.5), and a move that would leave it
-negative on an axis is refused until a swap rebuilds the vaults.
+the point then shrinks down its own ray (price kept, depth lower). The book
+values a vault's residual at the mark while that inventory values it at the
+reserve ratio; a move beside a pending residual rebuilds the vaults first
+(given the hLP prefix; without it the move is refused until a swap), so the
+two agree when it moves. An entry beside a held bucket, which leaves a
+residual and rebuilds after itself, can still end short of the owner-scaled
+point (at most 1.19% in the stale-hedge tests; 8.5).
 
 The first deposit and the `MIN_LIQUIDITY` reset have no price before or after
 respectively (section 6).
@@ -699,19 +700,38 @@ the bounded and the native mark. Over the 96 states: no market stranded
 (0 of 120 exits that pass), every swap and hLP exit after them passes, and
 the token mix of a 10% exit differs from pro rata by up to 12.9% after a
 terminal close (2.5% after a write-off and a bucket entry, 1.0% after a flash
-close, none in a market a swap has rebuilt). Two limits remain: an exit that
-would leave the pricing inventory, which values the residual at the reserve
-ratio, negative on an axis waits for any swap (12 of 132 recipe exits, the
-remaining exit in 24, all beside two vaults; a dust swap clears each), and
-depth can fall below the owners' share where the book and that inventory
-disagree (2.2).
+close, none in a market a swap has rebuilt).
+
+Priced against the book at each move's own mark, though, a residual became a
+value a mover could re-mark: an srLP round trip across a mark move (a guided
+report, a recenter or a ramp step bound by the next instruction) gained up to
++3.56 bps of the pool after a terminal close (NM-R1), and an entry beside a
+write-off's gap grew it past its recovery-bonus exemption (NM-R2). Now no
+move prices a residual: while one is pending, an srLP entry or exit (and the
+junior seed compound and archive) takes the srLP mint and both vaults' srLP
+accounts first and rebuilds the vaults at the mark before it moves, as the
+next swap would (clearing the write-off exemption and the bucket anchor as a
+swap does); an entry that leaves a residual beside a held bucket rebuilds
+after itself; without those accounts the move is refused until any swap
+rebuilds. After the rebuild the pricing inventory and the book agree, so the
+exits that waited for a swap pass (72 of 72, spot unchanged, LV-02), and an
+entry keeps the owners' share of depth after terminal and flash closes (it
+could end 3.5% below; beside a held bucket at most 1.19% below remains,
+NM-I2). A terminal close beside a surviving vault rebuilds the survivor the
+same way; where that rebuild or the loss would halt swaps or leave a deficit,
+the cash-free close waits for a flash close while one could run on cash, and
+closes as on 2.0.0 otherwise (LV-05).
 Tests: `share_moves_beside_a_stale_hedge_never_strand_the_market`,
 `the_last_ordinary_exit_after_an_external_flash_close_passes`,
 `srlp_moves_beside_vaults_pay_what_a_dust_swap_first_pays`,
 `srlp_round_trips_beside_vaults_never_return_more_of_either_token`,
 `ordinary_exits_beside_unpaid_funding_pass_and_keep_their_depth`,
-`hlp_exits_beside_a_stale_hedge_pay_what_a_dust_swap_first_pays`; each fails
-with its part of the change switched off.
+`hlp_exits_beside_a_stale_hedge_pay_what_a_dust_swap_first_pays`,
+`srlp_round_trips_across_a_report_never_gain`,
+`an_entry_beside_a_write_off_gap_earns_the_next_swap_no_recovery_bonus`,
+`the_terminal_close_rebuilds_the_survivor_or_leaves_the_close_to_a_flash_close`,
+`a_close_always_runs_when_borrowers_hold_the_target_cash`; each fails with its
+part of the change switched off.
 
 ## 9. Gaps
 

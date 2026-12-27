@@ -8,7 +8,7 @@ Proofs and checks of Dusk's arithmetic: prices, rounding, units, debt, fees and 
 | `programs/*/src/tests/formal/` | Do the Lean models compute what the program computes? | 33 recorders |
 | `programs/dusk/src/tests/kani/` | Can the Rust code itself panic or break its contract? | 77 Kani harnesses |
 | `formal/z3/` | Can a value change without an error? | 355 places in 139 functions; 2,370 width claims in 85 functions |
-| `formal/coverage.py` | Does anything round that none of the above covers? | 311 functions: 260 with a Lean model, 3 with Kani alone, 37 that need neither, 11 that nothing covers; 32 stated gaps (`--gaps`) |
+| `formal/coverage.py` | Does anything round that none of the above covers? | 313 functions: 260 with a Lean model, 3 with Kani alone, 37 that need neither, 13 that nothing covers; 35 stated gaps (`--gaps`) |
 
 [`CLAIMS.md`](CLAIMS.md) goes the other way: from the statements in the documentation and in source comments to the theorem behind each. [`SPEC-hlp.md`](SPEC-hlp.md) is the written hLP specification the vault models are derived from, and [`CLAIMS-hlp.md`](CLAIMS-hlp.md) lists which hLP theorems were added, restated or retired when the models were brought to the redesigned settlement.
 
