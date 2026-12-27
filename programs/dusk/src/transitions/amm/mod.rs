@@ -1252,7 +1252,7 @@ pub(crate) struct CurveReservesNad {
 // Curve extraction must not value hLP receivables at the marginal price:
 // that price is itself derived from these coordinates. Full book valuation
 // is added only when constructing an integrated settlement state.
-type IntegratedCurveMark = Option<(ConcentratedCurveGeometry, u128)>;
+pub(crate) type IntegratedCurveMark = Option<(ConcentratedCurveGeometry, u128)>;
 
 pub(crate) struct HlpCurveBasis {
     // Pricing decomposes recorded reserve backing, not indexed liabilities.
@@ -1704,7 +1704,7 @@ impl Market {
     }
 
     #[inline(never)]
-    fn integrated_curve_state_with_mark_nad(&self) -> Result<(IntegratedCurveState, IntegratedCurveMark)> {
+    pub(crate) fn integrated_curve_state_with_mark_nad(&self) -> Result<(IntegratedCurveState, IntegratedCurveMark)> {
         let reserves = self.curve_reserves_nad()?;
         if !self.has_active_hlp()
             && self.base_hlp_vault.srlp_shares == 0

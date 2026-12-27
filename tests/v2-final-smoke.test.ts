@@ -10776,14 +10776,17 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       BigInt(vault.debt_shares.toString()) * BigInt(index.toString()) / 1_000_000_000n - BigInt(vault.debt_principal.toString());
     const hlp = (await getAccount(connection as any, hedge.ownerBaseHlpAccount, undefined, TOKEN_2022_PROGRAM_ID)).amount;
     // An hLP order's trigger reads the exit the order then makes with the same
-    // accounts: with both vaults' accounts, the one that settles first.
+    // accounts: with both vaults' accounts, the one that settles first. Without
+    // them the exit exchanges its funding shortfall at the mark, as settling
+    // does, instead of buying it on the curve: the two agree within a unit (a
+    // settling rebuild pays its leftover to the holders' interest lane).
     const trigger = async (accounts: ReturnType<typeof hlpSwapAccounts>) => BigInt((decodePreviewHlpOrderTriggerReturnData(await simulateReturnData(
       await program.methods.previewHlpOrderTrigger({ targetAsset: 0, hlpAmount: new BN((hlp / 2n).toString()) })
         .accounts({ market: f.market }).remainingAccounts(accounts).transaction())) as any).principalNavPerTokenNad.toString());
     const settledNav = await trigger(hlpSwapAccounts(f));
     const saleNav = await trigger([]);
     trackV2Instruction("previewHlpOrderTrigger", this.test?.title);
-    expect(saleNav < settledNav, `${saleNav} < ${settledNav}`).to.equal(true);
+    expect(saleNav >= settledNav - 1n && saleNav <= settledNav + 1n, `${saleNav} vs ${settledNav}`).to.equal(true);
     const baseBefore = (await getAccount(connection as any, f.ownerBaseAccount)).amount;
     const exit = await program.methods
       .withdrawSingleSided({ hlpAmount: new BN((hlp / 2n).toString()), minTargetAmountOut: new BN(1) })

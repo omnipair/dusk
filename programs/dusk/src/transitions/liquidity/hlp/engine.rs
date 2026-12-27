@@ -2517,20 +2517,62 @@ fn settled_close_target_amount(
     if borrowed_redeemed == debt_repaid {
         return Ok(target_redeemed);
     }
-
     let start = market.ordinary_curve_point_nad()?;
     let geometry = market
         .current_concentrated_curve_geometry()?
         .ok_or(ErrorCode::BrokenInvariant)?;
     // On a positive-weight market the executable price is the oracle-bounded
-    // mark, not the native curve's. The native quote keeps its price impact;
-    // the bounded mark caps it in the pool's favour, so an exit never converts
-    // its imbalance at a better price than either one.
+    // mark, not the native curve's. The native price caps it in the pool's
+    // favour, so an exit never converts its imbalance at a better price than
+    // either one.
     let bounds = match market.bounded_curve()? {
         Some(curve) => Some(curve.price_bounds_e18(start)?),
         None => None,
     };
     let borrowed_asset = target_asset.opposite();
+    let (borrowed_decimals, target_decimals) = (
+        market.side(borrowed_asset).asset_decimals,
+        market.side(target_asset).asset_decimals,
+    );
+    // The claim differs from the debt by the exit's part of its vault's
+    // residual: what a write-off, close, share move or funding left since the
+    // last rebuild. The next swap settles that residual with the other srLP
+    // at the mark, with no price impact, so the exit settles its part the same
+    // way and is paid what a dust swap first would pay it; the exchange leaves
+    // the ordinary book as it was (the vault's equity at the mark leaves with
+    // its part of the debt). Without an ordinary book (it would be negative on
+    // an axis, and no rebuild could settle there either) the exit trades on
+    // the curve, with its price impact.
+    if market
+        .integrated_curve_state_nad()
+        .and_then(|state| state.book_ordinary())
+        .is_ok()
+    {
+        let native = geometry.spot_price_e18_prevalidated(start)?;
+        // The lower and the higher mark, each in the pool's favour where used.
+        let (low, high) = bounds.map_or((native, native), |(low, high)| (low.min(native), high.max(native)));
+        if borrowed_redeemed > debt_repaid {
+            let surplus_nad =
+                market.normalize_amount(u128::from(borrowed_redeemed - debt_repaid), borrowed_decimals)?;
+            // Selling the surplus: the mark that yields less target.
+            let target_nad = match borrowed_asset {
+                MarketAsset::Base => Price::value_at(surplus_nad, low, Rounding::Down)?,
+                MarketAsset::Quote => Price::amount_for(surplus_nad, high, Rounding::Down)?,
+            };
+            return target_redeemed
+                .checked_add(market.denormalize_amount_floor(target_nad, target_decimals)?)
+                .ok_or_else(|| ErrorCode::MarketMathOverflow.into());
+        }
+        let shortfall_nad = market.normalize_amount(u128::from(debt_repaid - borrowed_redeemed), borrowed_decimals)?;
+        // Covering the shortfall: the mark that retains more target.
+        let target_nad = match target_asset {
+            MarketAsset::Base => Price::amount_for(shortfall_nad, low, Rounding::Up)?,
+            MarketAsset::Quote => Price::value_at(shortfall_nad, high, Rounding::Up)?,
+        };
+        let target_retained = market.denormalize_amount_ceil(target_nad, target_decimals)?;
+        require_gte!(target_redeemed, target_retained, ErrorCode::HlpSettlementUnavailable);
+        return Ok(target_redeemed - target_retained);
+    }
     if borrowed_redeemed > debt_repaid {
         let surplus_borrowed = borrowed_redeemed
             .checked_sub(debt_repaid)

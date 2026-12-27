@@ -111,7 +111,124 @@ pub(crate) fn reserve_for_srlp_mint_ceil(
     u64::try_from(reserve_amount).map_err(|_| ErrorCode::MarketMathOverflow.into())
 }
 
+/// What the srLP outside the active hLP vaults owns, at the mark: the
+/// reserves less each active vault's equity valued at the mark and less its
+/// recorded borrowed leg (`IntegratedCurveState::ownership_basis`, with each
+/// vault's unpaid funding left with it), in market units, and the shares that
+/// own it, a frozen vault's among them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OrdinaryBook {
+    pub(crate) owners: u64,
+    pub(crate) base_nad: u128,
+    pub(crate) quote_nad: u128,
+}
+
 impl Market {
+    /// The book an srLP entry or exit is priced against beside active hLP
+    /// vaults. A vault's srLP claim follows the reserves on both axes while its
+    /// debt does not, so between rebuilds a vault holds more or less of its
+    /// borrowed asset than it owes, and the next swap settles the difference
+    /// with the other srLP at the mark (`prepare_concentrated_hlp_transition_from_end`
+    /// settles the active vaults against this book). Pro-rata reserves would
+    /// hand an exit the part of the reserves that settlement owes the vault,
+    /// and leave the rebuild under every later swap nothing to settle with.
+    /// Priced against the book, an exit or entry is paid or charged what it
+    /// would be right after a dust swap, but for funding a vault owes, which
+    /// stays with it until a rebuild pays it; the book scales with its owners,
+    /// so it never runs out under them; and the vaults' value at the mark is
+    /// unchanged. A frozen vault is not rebuilt: its shares own the book with
+    /// the ordinary ones, as they do in the rebuild.
+    ///
+    /// `None` prices the move against the reserves: with no active vault
+    /// holding srLP, a dust swap settles nothing and the book is the reserves;
+    /// and where the book has no positive amount of each asset there is no book
+    /// to price against (an exit stays open).
+    pub(crate) fn ordinary_book(&self) -> Result<Option<OrdinaryBook>> {
+        let active = |target: MarketAsset| {
+            let shares = match target {
+                MarketAsset::Base => self.base_hlp_vault.srlp_shares,
+                MarketAsset::Quote => self.quote_hlp_vault.srlp_shares,
+            };
+            if self.hlp_frozen(target) {
+                0
+            } else {
+                shares
+            }
+        };
+        let (base_active, quote_active) = (active(MarketAsset::Base), active(MarketAsset::Quote));
+        if !self.amm.initialized || self.curve_wiped() || (base_active == 0 && quote_active == 0) {
+            return Ok(None);
+        }
+        let Ok((state, mark)) = self.integrated_curve_state_with_mark_nad() else {
+            return Ok(None);
+        };
+        let Ok((mut base_nad, mut quote_nad)) = state.ownership_basis() else {
+            return Ok(None);
+        };
+        // Funding a vault owes stays with it until a rebuild pays it, as the
+        // pricing inventory keeps it (`HlpCurveBasis`): the book carries each
+        // active vault's recorded borrowed leg rather than its indexed debt,
+        // at the mark (the state values that difference at the mark).
+        let price = mark.map_or(PRICE_SCALE, |(_, price)| price);
+        for (target, debt, leg) in [
+            (
+                MarketAsset::Base,
+                state.base_hlp_quote_debt,
+                self.base_hlp_vault.hlp_live_reserve(MarketAsset::Quote),
+            ),
+            (
+                MarketAsset::Quote,
+                state.quote_hlp_base_debt,
+                self.quote_hlp_vault.hlp_live_reserve(MarketAsset::Base),
+            ),
+        ] {
+            if active(target) == 0 {
+                continue;
+            }
+            let borrowed = target.opposite();
+            let leg = self.normalize_amount(u128::from(leg), self.side(borrowed).asset_decimals)?;
+            let Some(funding) = debt.checked_sub(leg).filter(|funding| *funding > 0) else {
+                continue;
+            };
+            // Valued up, so the book never claims more of the target.
+            let (book_target, book_borrowed, value) = match target {
+                MarketAsset::Base => (
+                    &mut base_nad,
+                    &mut quote_nad,
+                    mul_div_ceil_u128(funding, PRICE_SCALE, price)?,
+                ),
+                MarketAsset::Quote => (
+                    &mut quote_nad,
+                    &mut base_nad,
+                    mul_div_ceil_u128(funding, price, PRICE_SCALE)?,
+                ),
+            };
+            let Some(target_left) = book_target.checked_sub(value) else {
+                return Ok(None);
+            };
+            *book_target = target_left;
+            *book_borrowed = book_borrowed
+                .checked_add(funding)
+                .ok_or(ErrorCode::MarketMathOverflow)?;
+        }
+        if base_nad == 0 || quote_nad == 0 {
+            return Ok(None);
+        }
+        let owners = self
+            .base_side
+            .shares
+            .srlp_supply
+            .checked_sub(base_active)
+            .and_then(|value| value.checked_sub(quote_active))
+            .ok_or(ErrorCode::SupplyUnderflow)?;
+        require!(owners > 0, ErrorCode::SupplyUnderflow);
+        Ok(Some(OrdinaryBook {
+            owners,
+            base_nad,
+            quote_nad,
+        }))
+    }
+
     /// No LP capital is in the pool: before the first deposit, or after the
     /// last LP left and the reset emptied the pool beside the locked minimum.
     /// The next deposit is a first deposit, priced by the launch rule.
@@ -276,12 +393,35 @@ impl Market {
                 max_quote_reserve_credit.min(self.first_deposit_quote_credit(max_base_reserve_credit)?);
         }
 
-        let srlp_amount = self.srlp_for_deposit(
-            base_reserve_before,
-            quote_reserve_before,
-            max_base_reserve_credit,
-            max_quote_reserve_credit,
-        )?;
+        // Beside active vaults an entry buys a share of the ordinary book, as an
+        // exit is paid one (`ordinary_book`): the shares round down and the
+        // credits up.
+        let book = if first { None } else { self.ordinary_book()? };
+        let srlp_amount = match book {
+            Some(book) => {
+                let shares = |amount: u64, decimals: u8, owned: u128| -> Result<u128> {
+                    mul_div_u128(
+                        self.normalize_amount(u128::from(amount), decimals)?,
+                        u128::from(book.owners),
+                        owned,
+                    )
+                };
+                u64::try_from(
+                    shares(max_base_reserve_credit, self.base_side.asset_decimals, book.base_nad)?.min(shares(
+                        max_quote_reserve_credit,
+                        self.quote_side.asset_decimals,
+                        book.quote_nad,
+                    )?),
+                )
+                .map_err(|_| ErrorCode::SupplyOverflow)?
+            }
+            None => self.srlp_for_deposit(
+                base_reserve_before,
+                quote_reserve_before,
+                max_base_reserve_credit,
+                max_quote_reserve_credit,
+            )?,
+        };
         require!(srlp_amount > 0, ErrorCode::SlippageExceeded);
 
         let (base_reserve_credit, quote_reserve_credit) = if first {
@@ -289,8 +429,24 @@ impl Market {
             (max_base_reserve_credit, max_quote_reserve_credit)
         } else {
             let supply_before = self.base_side.shares.srlp_supply;
-            let base_reserve_credit = reserve_for_srlp_mint_ceil(base_reserve_before, supply_before, srlp_amount)?;
-            let quote_reserve_credit = reserve_for_srlp_mint_ceil(quote_reserve_before, supply_before, srlp_amount)?;
+            let (base_reserve_credit, quote_reserve_credit) = match book {
+                Some(book) => {
+                    let credit = |owned: u128, decimals: u8| -> Result<u64> {
+                        self.denormalize_amount_ceil(
+                            mul_div_ceil_u128(owned, u128::from(srlp_amount), u128::from(book.owners))?,
+                            decimals,
+                        )
+                    };
+                    (
+                        credit(book.base_nad, self.base_side.asset_decimals)?,
+                        credit(book.quote_nad, self.quote_side.asset_decimals)?,
+                    )
+                }
+                None => (
+                    reserve_for_srlp_mint_ceil(base_reserve_before, supply_before, srlp_amount)?,
+                    reserve_for_srlp_mint_ceil(quote_reserve_before, supply_before, srlp_amount)?,
+                ),
+            };
             require_gte!(
                 max_base_reserve_credit,
                 base_reserve_credit,
@@ -460,14 +616,31 @@ impl Market {
             ErrorCode::BrokenInvariant
         );
 
-        let base_amount_out = self
-            .base_side
-            .shares
-            .reserve_for_burn(self.curve_reserve(MarketAsset::Base)?, srlp_amount)?;
-        let quote_amount_out = self
-            .quote_side
-            .shares
-            .reserve_for_burn(self.curve_reserve(MarketAsset::Quote)?, srlp_amount)?;
+        // Its share of the ordinary book beside active vaults, else of the
+        // reserves (`ordinary_book`); either rounds down.
+        let (base_amount_out, quote_amount_out) = match self.ordinary_book()? {
+            Some(book) => {
+                require_gte!(book.owners, srlp_amount, ErrorCode::InsufficientBalance);
+                let share = |amount: u128, decimals: u8| -> Result<u64> {
+                    self.denormalize_amount_floor(
+                        mul_div_u128(amount, u128::from(srlp_amount), u128::from(book.owners))?,
+                        decimals,
+                    )
+                };
+                (
+                    share(book.base_nad, self.base_side.asset_decimals)?,
+                    share(book.quote_nad, self.quote_side.asset_decimals)?,
+                )
+            }
+            None => (
+                self.base_side
+                    .shares
+                    .reserve_for_burn(self.curve_reserve(MarketAsset::Base)?, srlp_amount)?,
+                self.quote_side
+                    .shares
+                    .reserve_for_burn(self.curve_reserve(MarketAsset::Quote)?, srlp_amount)?,
+            ),
+        };
         require_gte!(
             self.base_side.reserves.cash_reserve,
             base_amount_out,

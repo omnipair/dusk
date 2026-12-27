@@ -654,6 +654,25 @@ fn a_push_that_drains_the_cash_never_costs_a_vault_its_funding() {
                     MarketAsset::Quote => m.quote_hlp_vault.hlp_supply,
                 };
                 let leaves = |m: &Market| m.clone().withdraw_single_sided(target, receipts(m)).unwrap().target_amount_out;
+                // A rebuild leaves the vault whole srLP shares and pays the part
+                // of a share left over to its holders' interest lane
+                // (`Market::settle_hlp_equity`); after a push a share claims
+                // many target atoms. That lane is the holders' too.
+                let leftovers = |m: &Market| {
+                    let (vault, index, held) = match target {
+                        MarketAsset::Base => (
+                            m.base_hlp_vault,
+                            m.base_hlp_vault.base_interest_growth_index_q64,
+                            m.base_hlp_vault.unallocated_base_interest_amount,
+                        ),
+                        MarketAsset::Quote => (
+                            m.quote_hlp_vault,
+                            m.quote_hlp_vault.quote_interest_growth_index_q64,
+                            m.quote_hlp_vault.unallocated_quote_interest_amount,
+                        ),
+                    };
+                    (index * u128::from(vault.hlp_supply) >> 64) as u64 + held
+                };
                 let before = leaves(&market);
                 for keep in [0_u64, 1, 2] {
                     // The least input that leaves no more than `keep` atoms.
@@ -671,8 +690,13 @@ fn a_push_that_drains_the_cash_never_costs_a_vault_its_funding() {
                     let Some((back, _)) = trade(&pushed, borrowed, out) else {
                         panic!("amp={amp} target={target:?} lent={lent_bps} keep={keep}: no way back")
                     };
-                    let after = leaves(&back);
-                    assert!(after + 2 >= before,
+                    // The exit is paid the vault's equity at the mark, before
+                    // and after. Between them the push and the push back each
+                    // rebuild the vault (a leftover each) and the two exits and
+                    // two rebuilds each round under an atom in the pool's
+                    // favour, as does reading the lane.
+                    let after = leaves(&back) + (leftovers(&back) - leftovers(&market));
+                    assert!(after + 4 >= before,
                         "amp={amp} target={target:?} lent={lent_bps} keep={keep}: {before} -> {after}");
                 }
             }
