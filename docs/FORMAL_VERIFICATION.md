@@ -7,8 +7,8 @@ what it does not cover, what it found, and how to reproduce every number below.
 (the same program code as `49262462` and `424cb397`), plus two price-integrity fixes (a recenter bucket
 release and every hLP exit keep the priced point) and the crate version 2.1.0. Every layer below was run
 again on `8ef241e4`; a result measured only on an earlier commit names that commit. Later commits change
-documents and the coverage table only. `formal/coverage.py` and `formal/z3/sites.py` list every function
-whose code changes after this.
+documents, the coverage table and the Lean model of the full-close rescue (section 8) only.
+`formal/coverage.py` and `formal/z3/sites.py` list every function whose code changes after this.
 
 **Where the suite lives.**
 
@@ -28,11 +28,11 @@ or a `#[cfg(kani)]` module appended to a source file. A release build compiles n
 
 | Layer | What it shows | Result on `8ef241e4` | Evidence |
 |---|---|---|---|
-| Lean | The math of each model is right for every input that meets the theorem's conditions | 2,279 theorems, no `sorry`, no axiom beyond Lean's three standard ones, no native evaluation | proved, of the models |
+| Lean | The math of each model is right for every input that meets the theorem's conditions | 2,284 theorems, no `sorry`, no axiom beyond Lean's three standard ones, no native evaluation | proved, of the models |
 | Model vs code | The models compute what the shipped Rust computes | 224 kinds, 741,035 recorded calls, 0 different (seed 1); seeds 1-4: 2,959,174 calls, 0 different; the newest models: 19 kinds, 120,087 calls, 0 different | tested |
 | Kani | The compiled Rust can't panic, overflow or break its contract | 77 of 77 harnesses verified: 50 over the full range of their types (20 of them with no contract stub), 27 on narrowed operands | proved (full range) or bounded |
 | Z3 | No value changes without an error where it matters | 2,370 width claims in 85 functions, 0 failed; all 355 value-changing sites in 139 functions have a proof or a written reason | proved |
-| Coverage | What covers each function that rounds | 309 functions: 258 with a Lean model, 3 with Kani alone, 37 that need neither, 11 that nothing covers; 29 entries state a gap (section 5) | listed |
+| Coverage | What covers each function that rounds | 309 functions: 259 with a Lean model, 3 with Kani alone, 37 that need neither, 10 that nothing covers; 29 entries state a gap (section 5) | listed |
 | Price integrity | No instruction moves the executable price or depth except as specified | components proved (above); the whole-instruction property tested over random markets, see [PRICE_INTEGRITY.md](PRICE_INTEGRITY.md) | tested |
 
 ## 1. Lean
@@ -41,21 +41,23 @@ or a `#[cfg(kani)]` module appended to a source file. A release build compiles n
 
 Lean 4.35.0 with Mathlib (`v4.35.0`). `lake build` builds all 104 modules without an error, and
 `lake env lean Audit.lean` checks every theorem in the `Dusk` namespace for `sorry`, extra axioms and native
-evaluation: **2,279 theorems checked**, each resting only on `propext`, `Classical.choice` and `Quot.sound`.
+evaluation: **2,284 theorems checked**, each resting only on `propext`, `Classical.choice` and `Quot.sound`.
 On `8ef241e4` the Lean sources are the ones checked on `f55fc7fd`, byte for byte but for line endings; the
 build was run again on them (every module up to date) and the audit and count repeated, with the same
-counts in every area.
+counts in every area (2,279). Since then the full-close rescue model takes off the rounding allowance as the
+program does (`Accounting/Recovery.lean`, section 8), which adds five theorems; the build and the audit were
+run again on it.
 
 | Area | Modules | Lean's count | Written | Covers |
 |---|---|---|---|---|
-| `Accounting/` | 42 | 1,143 | 774 | debt, interest, accrual, fees, lending, liquidation, leverage, positions, limits, orders, LP shares, junior tranche, hLP settlement, entry, exit, rescue, fee orders, clamps |
+| `Accounting/` | 42 | 1,148 | 779 | debt, interest, accrual, fees, lending, liquidation, leverage, positions, limits, orders, LP shares, junior tranche, hLP settlement, entry, exit, rescue, fee orders, clamps |
 | `Curve/` | 29 | 528 | 382 | the native curve: fit, quotes, swaps over time, center, shape and ramp, depth refill, reference curve, divergence fee search |
 | `Oracle/` | 15 | 353 | 232 | the oracle-guided curve: certificates, cells, solver, marks, coordinates |
 | `Arithmetic/` | 9 | 106 | 98 | multiply-and-divide, the limb division, square root, prices, decay factors |
 | `Interval/` | 4 | 58 | 48 | interval arithmetic, logarithm and exponential enclosures |
 | `Wide/` | 3 | 40 | 31 | the 512-bit product, quotient and root |
 | `Machine.lean`, `Units.lean` | 2 | 51 | 36 | the machine-integer model (widths, panics, wrapping) and typed units |
-| **Total** | **104** | **2,279** | **1,601** | |
+| **Total** | **104** | **2,284** | **1,606** | |
 
 "Lean's count" is what `Audit.lean` counts: every theorem in the namespace, including the ones Lean generates
 for definitions and structures. "Written" counts the `theorem` and `lemma` declarations in the sources.
@@ -159,6 +161,11 @@ break that argument; section 4 covers them.
   documented EMA band of a frozen-vault rescue, zero prices, and three gaps of the models (an admission charges
   one transfer fee in the model, interval arithmetic is bounded at 2^128 rather than `i128`, credited interest is
   not a model input). The owner question is F9 and the finding is TF1 (section 8).
+- **Full closes recorded without the rounding allowance.** The `rescue_terminal` recorder does not write the
+  allowance the program takes off the gap before the discount (`hlp_rounding_atoms`). `Differential.lean`
+  compares such a line at an allowance of 0 and counts it in a note (seed 1: all 150; seeds 2-4: 144, 90, 102),
+  and compares a line that carries the allowance (an eleventh field, after `exempt`) exactly. Every recorded
+  close is equal at 0: each gets the 500 bps discount, so the allowance changed none of them (section 8).
 - An earlier run on `89e25446` changed 6,720 recorded outputs by one, across all 224 kinds then recorded, and the
   comparison flagged every one. That sensitivity check was not repeated on `f55fc7fd` or `8ef241e4`.
 
@@ -548,18 +555,17 @@ runs the function's rounding without stubbing it. What nothing covers is written
 than behind a reason. The pattern that finds rounding steps now matches `Rounding::` only as a whole word: the
 type `SettlementRounding` had been counted as three rounding steps, in two functions that have no other.
 
-**Result on `8ef241e4`: the check passes. 309 rounding functions: 258 with a Lean model, 3 with Kani alone, 37
-that need neither (previews, constants, values nothing reads back), and 11 that nothing covers. 29 entries state
+**Result on `8ef241e4`: the check passes. 309 rounding functions: 259 with a Lean model, 3 with Kani alone, 37
+that need neither (previews, constants, values nothing reads back), and 10 that nothing covers. 29 entries state
 a gap** (`coverage.py --gaps` lists them); every document in `formal/` names only existing theorems.
 
-The 11 that nothing covers:
+The 10 that nothing covers:
 
 | Function | What is missing |
 |---|---|
 | `interval.rs` `ratio` | its model calls the model of the replaced `unsigned_ratio`; no theorem ties `unsigned_div_rem` to it (tested by the `interval_ratio` recordings) |
 | `engine.rs` `hlp_exact_nav` | no model; the entry model takes the exact values as inputs, computed by the recorder with this function |
 | `engine.rs` `hlp_funding_on_basis` | no model; only instruction handlers and a preview call it, so no recorder runs it |
-| `engine.rs` `hlp_rounding_atoms` | no theorem that a rebuild leaves a vault's gap within this allowance; the rescue model takes it as an input |
 | `engine.rs` `prepare_concentrated_hlp_transition` | no theorem for the output's one-atom rounding carry (the rebuild it hands on is modelled) |
 | `engine.rs` `recognized_hlp_residual_exposure` | no theorem for its tolerance (the open entry post-check theorem, section 7) |
 | `flash.rs` `hlp_flash_claims_nad` | no model; the rescue model takes the claims as inputs (a frozen vault's EMA point, the pro-rata floor) |
@@ -576,7 +582,7 @@ covered by the native-curve models). That those instructions keep the price is t
 ([PRICE_INTEGRITY.md](PRICE_INTEGRITY.md)), not proved. `scale_hlp_pricing_point`, in the table above, is the
 scaling of the point on an LP deposit or withdrawal.
 
-The 18 covered in part, each with its gap in the table:
+The 19 covered in part, each with its gap in the table:
 
 - **Steps of the limb-era helpers without a model of their own.** `div_floor_ceil_i64`, `unsigned_div_rem` and
   `rounded_ratio` have Kani harnesses (no panic; the Q56 path on small operands) but no theorem for their result;
@@ -591,8 +597,10 @@ The 18 covered in part, each with its gap in the table:
   of a swap fee (`record_swap_fee_allocation`), and the floor of the protocol's part in `kept_lp_fee`.
 - **hLP.** `deposit_single_sided` (the entry's own rebuild and its post-check, section 7), `settle_hlp_equity`
   (whether the recorders reach a short vault's `equity / 2` test is unmeasured; with forfeited receipts their part
-  of the leftover is not bounded by `Settlement.outside_lt`), `price_hlp_flash_recovery` (the full-close model
-  leaves out the rounding allowance, section 8; the frozen vault's price band) and `settlement_rounding_atoms` (the
+  of the leftover is not bounded by `Settlement.outside_lt`), `price_hlp_flash_recovery` (the frozen vault's price
+  band; the full-close recordings do not write the rounding allowance, section 2.2), `hlp_rounding_atoms` (modelled
+  by `Recovery.roundingAtoms`, which rounds up, `Recovery.roundingAtoms_covers`, but no recording compares the two,
+  and no theorem says a rebuild leaves a vault's gap within the allowance) and `settlement_rounding_atoms` (the
   case paid in the other token).
 - **Known model gaps.** `require_position_initial_leverage_health` charges a transfer fee per credit where the
   model charges one; `preview_add_liquidity` on a pool reset to its locked shares is neither modelled nor recorded.
@@ -600,19 +608,19 @@ The 18 covered in part, each with its gap in the table:
 `run` (how much of a function's rounding the recorders run) was measured with `coverage.py --measure` on
 `89e25446` and is not measured again here: the Windows toolchain used has no `llvm-tools`. For the new functions it
 is set by reading which recorders call them, and `settle_hlp_equity` is marked `partly` until a measurement shows
-otherwise. "The recorders run all the rounding of 248 of the 258" rests on that.
+otherwise. "The recorders run all the rounding of 249 of the 259" rests on that.
 
 ## 6. Evidence register
 
 | Evidence | Meaning | What has it |
 |---|---|---|
-| **Proved** (Lean) | for every input meeting the theorem's conditions, of the model | the 2,279 theorems; the model's tie to the Rust is the differential (tested) |
+| **Proved** (Lean) | for every input meeting the theorem's conditions, of the model | the 2,284 theorems; the model's tie to the Rust is the differential (tested) |
 | **Proved** (Kani, full range) | of the compiled Rust, for every value of the types or every valid state | 20 harnesses without stubs; 30 more given their contracts, each contract backed by Lean or Z3 |
 | **Proved** (Z3) | of the Rust as transcribed into each Z3 model, under the facts the script names | 2,370 width claims; 355 sites by proof or written reason |
 | **Bounded** (Kani, narrowed) | of the compiled Rust, within the stated operand bounds only | 27 harnesses |
 | **Tested** | on the recorded or generated inputs only | model against code (2.9 million calls on four seeds and the newest models on four seeds, 0 different); the whole-instruction price-integrity property ([PRICE_INTEGRITY.md](PRICE_INTEGRITY.md)); the unit suites |
-| **Assumed** | stated, not checked by any tool here | the models of code no recorder can call (the arithmetic inside the order program's handlers, `realized_referral_protocol`) follow the code by reading; the clamp models other than `decay_nad` are line-by-line transcriptions, not recorded; the Z3 facts named in `widths.py`; spot elasticity at most one (argued in PRICE_INTEGRITY.md) |
-| **Not covered** | no theorem, harness or reason | the 11 rounding functions and 18 partial gaps the coverage table states (section 5) |
+| **Assumed** | stated, not checked by any tool here | the models of code no recorder can call (the arithmetic inside the order program's handlers, `realized_referral_protocol`) follow the code by reading; the clamp models other than `decay_nad` and the rounding allowance's model (`Recovery.roundingAtoms`) are line-by-line transcriptions, not recorded; the Z3 facts named in `widths.py`; spot elasticity at most one (argued in PRICE_INTEGRITY.md) |
+| **Not covered** | no theorem, harness or reason | the 10 rounding functions and 19 partial gaps the coverage table states (section 5) |
 
 ## 7. What is not covered
 
@@ -629,8 +637,7 @@ otherwise. "The recorders run all the rounding of 248 of the 258" rests on that.
 - **Model gaps.** The rescue's EMA band and an admission's second transfer fee are not in the models; the trade
   model takes each vault's settlement rounding as an input rather than computing it from prices and the EMA;
   `Hedge.State` keeps carry and cover fields that the program now always holds at zero. The full-close rescue
-  model (`Recovery.terminalQuote`) leaves out the rounding allowance the program takes off the gap before the
-  discount (section 8).
+  recordings do not write the rounding allowance, so the comparison runs at an allowance of 0 (section 2.2).
 - **Open theorems.** No theorem yet says that an entry's post-check never refuses a vault the settlement left
   (`hlp_settlement_rounding_nad`), or ties the exact NAV to the settlement's valuation (which would turn H-1's
   measured bound into a proof). Whether a trade's settlement payment, valued at its start price or the EMA, covers
@@ -638,7 +645,7 @@ otherwise. "The recorders run all the rounding of 248 of the 258" rests on that.
 - **Kani** says nothing outside a narrowed harness's bounds, and a stubbed harness says nothing about the stubbed
   function. `price_ema` and `Price::sqrt` have no Kani harness (their Lean models are proved; two steps of
   `price_ema` are tied to its model only by the recorders, section 5).
-- **Rounding functions nothing covers.** The coverage table names 11, and 18 more covered only in part
+- **Rounding functions nothing covers.** The coverage table names 10, and 19 more covered only in part
   (section 5); its `run` field is not measured again on this code.
 
 ## 8. Findings
@@ -669,7 +676,7 @@ Findings from the formal verification, and their status on this code. IDs match
 | E-4 | Info | With forfeited receipts, an entrant gets back less of the waiting fees than it paid for; the holders keep it. | Documented in `SPEC-hlp.md`. |
 | — | Info | `less_bps` in the order program is documented as "rounded down", but the minimum it gives rounds up (`FeeOrder.lessBps_bounds`), so it can be one atom higher than the comment says. | Open: comment to correct. |
 | — | Info | The breaker's cap check on the 75% lane may accept a level one unit (a billionth of an atom) above the limit users are shown. | Proved and documented (`Outflow.over_of_limit`); the claim was restated. |
-| — | Info (model) | The full-close rescue model `Recovery.terminalQuote` takes the discount on the gap less the write-off exemption; the program (`price_hlp_flash_recovery`) also takes off the rounding allowance first, so its discount is at most the model's. No recorded close showed the difference. `Recovery.terminalQuote_pays` (a close pays at least 95% of the collateral's reference value) uses only a discount of at most 500 bps, so it holds for the program. Found by the coverage re-check on `8ef241e4`. | Open: model to correct. |
+| — | Info (model) | The full-close rescue model `Recovery.terminalQuote` takes the discount on the gap less the write-off exemption; the program (`price_hlp_flash_recovery`) also takes off the rounding allowance first, so its discount is at most the model's. No recorded close showed the difference. `Recovery.terminalQuote_pays` (a close pays at least 95% of the collateral's reference value) uses only a discount of at most 500 bps, so it holds for the program. Found by the coverage re-check on `8ef241e4`. | Fixed: the model takes `exempt + rounding` off the gap, as the program does, with the allowance modelled as `Recovery.roundingAtoms` (rounded up); `terminalQuote_pays` restated and proved; added `terminalQuote_within` (a gap within the exemption and the allowance earns no discount) and `terminalQuote_allowance` (a larger allowance never raises the discount nor lowers the payment). The recorder does not write the allowance yet (section 2.2). |
 
 The whole-instruction price-integrity tests found two violations (a ramp step to CPMM releasing the recenter
 bucket at a price jump, and an hLP exit before the rebuilding swap); both are fixed in 2.1.0 and described in
@@ -705,6 +712,12 @@ reasoned.
   theorems (`Entry` residual and settled reads, the carry and `Hedge.End` loss bounds), the compounding and
   remainder-scaling models (`Compound.settle`, `Refill.kept_claimable`, `Refill.scaleRest`), and the model of the
   replaced `unsigned_ratio` where the code no longer calls it.
+- **Full-close rescue.** `Recovery.terminalQuote` takes the rounding allowance as an argument and off the gap
+  before the discount, as the program does (section 8). `Recovery.terminalQuote_pays` is restated with that
+  argument, its statement otherwise unchanged; `roundingAtoms_covers`, `terminal_anti`,
+  `terminalQuote_discount_le`, `terminalQuote_within` and `terminalQuote_allowance` are added (2,279 theorems
+  before, 2,284 after). The coverage table now cites them for `price_hlp_flash_recovery` and
+  `hlp_rounding_atoms`.
 
 ## 10. Reproducing
 
@@ -718,7 +731,7 @@ commands run from the repository root unless they `cd`.
 cd formal/lean
 lake exe cache get
 lake build
-lake env lean Audit.lean            # prints "2279 theorems checked"; fails on sorry, an extra axiom or native evaluation
+lake env lean Audit.lean            # prints "2284 theorems checked"; fails on sorry, an extra axiom or native evaluation
 cd ../..
 
 # Recorders: 33 ignored tests write one file each (33 files, about 100 MB).
@@ -737,7 +750,7 @@ cd ../..
 pip install z3-solver==5.5.0
 python3 formal/z3/widths.py         # 2370 claims in 85 functions proved, 0 failed
 python3 formal/z3/sites.py          # 355 sites in 139 functions, each with a proof or a reason
-python3 formal/coverage.py          # 309 functions: 258 with a Lean model, ... 11 not covered; 29 entries state a gap
+python3 formal/coverage.py          # 309 functions: 259 with a Lean model, ... 10 not covered; 29 entries state a gap
 python3 formal/coverage.py --gaps   # lists the 29 gaps of section 5
 
 # Kani (Linux or macOS): cargo install --locked kani-verifier && cargo kani setup
@@ -780,8 +793,8 @@ Repository checks with the suite in place, on `8ef241e4`:
 | LiteSVM suite (`tests/v2-final-smoke.test.ts`, complete compute baselines required) | 224 passing |
 | `yarn check:release` | 31 passed |
 | `npm run check-idl-current --prefix packages/dusk-sdk`, SDK typecheck and `test:previews` | pass (after rebuilding the IDL at 2.1.0); 179 passed |
-| `lake build`, `lake env lean Audit.lean` | 104 modules built; 2,279 theorems checked |
-| `Differential.lean`, `DifferentialNew.lean` (seed 1) | 741,035 and 120,087 calls, 0 different |
+| `lake build`, `lake env lean Audit.lean` | 104 modules built; 2,284 theorems checked (after the full-close model fix, section 8; 2,279 before) |
+| `Differential.lean`, `DifferentialNew.lean` (seed 1) | 741,035 and 120,087 calls, 0 different (the same when run again after the full-close model fix) |
 | `formal/z3/widths.py`, `formal/z3/sites.py` | 2,370 claims proved, 0 failed; 355 sites in 139 functions, each with a proof or a reason |
-| `formal/coverage.py` | passes: 309 functions, 11 not covered, 29 entries state a gap (section 5); no document names a missing theorem |
+| `formal/coverage.py` | passes: 309 functions, 10 not covered, 29 entries state a gap (section 5); no document names a missing theorem |
 | `scripts/kani/run_harnesses.sh` (Linux) | 77 verified of 77 |

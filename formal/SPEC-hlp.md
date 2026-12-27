@@ -132,6 +132,16 @@ Quote (partial rescue; amounts in market units, `atom`/`pay` units per target/bo
 `quote_discount_le`, `nav_floor`, `value_le` (a payment is credited at no more than its worth at the
 reference); **tested** `rescue` (0 mismatches; every program-only line is the documented EMA band).
 
+Full close (a wind down, or a vault whose collateral at the EMA is worth no more than its debt;
+`flash.rs:128-171`): the same ramp (2) on the vault's EMA-point claims, so neither the exempt part nor the
+rounding allowance earns a discount; the reserve is credited `⌈(F - ⌈V·d/10^4⌉)/pay⌉` atoms (the payment adds
+the transfer fee), where `F` is what arrives of the collateral and `V` no more of it than the vault's point
+claim, both valued at the reference and rounded down.
+**proved** `Recovery.terminalQuote_pays` (at least 95% of `F`, less a unit), `terminalQuote_within` (a gap
+within the exemption and the allowance earns no discount), `terminalQuote_allowance`; **tested**
+`rescue_terminal` (0 mismatches; the recordings do not write the allowance and are compared at an allowance of
+0, where every recorded close gets 500 bps).
+
 Settle: the vault resumes with that equity; "the ordinary book takes the difference and the repayment, so
 book plus equity plus the released collateral is conserved exactly" (`flash.rs:515-519`); both vaults are then
 rebuilt (section 1) and the priced point before is kept (`flash.rs:499-510, 561-563`). A rescue pays no

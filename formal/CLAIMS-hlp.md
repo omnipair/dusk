@@ -7,7 +7,8 @@ leftovers as claimable interest; funding carry, `hlp_debt_step_atoms`,
 `reconstruct_hlp_ownership` removed). Models are now derived from `SPEC-hlp.md`. Theorem count: 2,223 before,
 2,204 after (54 statements retired or replaced, 46 added, by source count). The modules added afterwards
 (`Arithmetic/Limb.lean`, `Arithmetic/LimbWide.lean`, `Accounting/FeeOrder.lean`, `Accounting/Clamps.lean`,
-`Curve/Divergence.lean`) bring Lean's count to 2,279.
+`Curve/Divergence.lean`) bring Lean's count to 2,279, and the full-close rescue's rounding allowance (below) to
+2,284.
 
 Names are inside the `Dusk` namespace. Retired names are written without code formatting: they no longer exist.
 
@@ -61,6 +62,15 @@ Names are inside the `Dusk` namespace. Retired names are written without code fo
 * Added: `amount_mono`, `cdiv_mul_lt'`, `Recovery.Rescue.nav_floor`, `shortfall_le`, `value_of_covers`, `value_mono`,
   `clears`, `quote_covers`, `quote_discount_le`.
 * Restated: `Recovery.Rescue.quote_spec` (the old conjunct valued the whole payment at the reference).
+
+## Recovery.lean (full close)
+
+* Model: `Recovery.terminalQuote` gains `rounding` and takes `exempt + rounding` off the gap before the discount,
+  as `price_hlp_flash_recovery` does (the old model took off `exempt` only, so its discount could exceed the
+  program's); new `Recovery.roundingAtoms` (`hlp_rounding_atoms`, both parts rounded up).
+* Restated: `Recovery.terminalQuote_pays` (the new argument; the statement is otherwise the same).
+* Added: `Recovery.roundingAtoms_covers`, `Recovery.terminal_anti`, `Recovery.terminalQuote_discount_le`,
+  `Recovery.terminalQuote_within`, `Recovery.terminalQuote_allowance`.
 
 ## Rescue.lean
 

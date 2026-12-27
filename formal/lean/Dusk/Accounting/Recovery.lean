@@ -19,6 +19,11 @@ discount on the vault's own token. `hlp/recovery.rs` prices the bonus of an ordi
   ramp, and has the payer cover the rounding of the release. `Rescue.quote_covers`: the whole shortfall is
   cleared at the reference. `Rescue.nav_floor`, `Rescue.clears`: the judged equity rounds against the vault
   by less than a unit, and clearing the shortfall gives back the claim to within that unit.
+* `roundingAtoms_covers`: the rounding allowance (`hlp_rounding_atoms`) rounds up, covering a whole debt
+  step and a whole share's claim.
+* `terminalQuote_pays`: a terminal close pays at least 95% of the received collateral's reference value,
+  less a unit. `terminalQuote_within`: a gap within the write-off exemption and the rounding allowance earns
+  no discount. `terminalQuote_allowance`: a larger allowance never raises the discount nor lowers the payment.
 -/
 
 namespace Dusk
@@ -586,29 +591,107 @@ theorem quote_discount_le {f g : Fees} (hf : f.effective.rate ≤ 10000) (hp : 0
 
 end Rescue
 
+/-! ## The rounding allowance -/
+
+/-- `hlp_rounding_atoms`: the gap, in borrowed atoms, that rounding alone can open; it opens no rescue and
+earns no discount. One debt step at the borrow index `index` (in billionths), `⌈index / 10⁹⌉` atoms held at
+`2⁶⁴ - 1`, plus one srLP share's claim on the borrowed curve reserve, `⌈reserve / max supply 1⌉`, the sum
+held at `2⁶⁴ - 1`. Both parts round up. -/
+def roundingAtoms (index reserve supply : ℕ) : ℕ :=
+  min (min (cdiv index (10 ^ 9)) (2 ^ 64 - 1) + cdiv reserve (max supply 1)) (2 ^ 64 - 1)
+
+/-- **The allowance rounds up**: it covers a whole debt step and a whole share's claim, unless it is held
+at `2⁶⁴ - 1`, which no gap in a `u64` exceeds. -/
+theorem roundingAtoms_covers {index reserve supply : ℕ} :
+    roundingAtoms index reserve supply = 2 ^ 64 - 1 ∨
+      (index ≤ roundingAtoms index reserve supply * 10 ^ 9 ∧
+        reserve ≤ roundingAtoms index reserve supply * max supply 1) := by
+  unfold roundingAtoms
+  have h1 := (cdiv_le_iff (p := index) (d := 10 ^ 9) (by norm_num)).1 le_rfl
+  have h2 := (cdiv_le_iff (p := reserve) (d := max supply 1) (lt_of_lt_of_le Nat.one_pos (le_max_right _ _))).1
+    le_rfl
+  generalize cdiv index (10 ^ 9) = s at *
+  generalize cdiv reserve (max supply 1) = c at *
+  generalize 2 ^ 64 - 1 = M
+  by_cases h : min s M + c < M
+  · right
+    have hs : min s M = s := min_eq_left (by omega)
+    rw [hs] at h ⊢
+    rw [min_eq_left h.le]
+    exact ⟨h1.trans (Nat.mul_le_mul_right _ (Nat.le_add_right _ _)),
+      h2.trans (Nat.mul_le_mul_right _ (Nat.le_add_left _ _))⟩
+  · left
+    exact min_eq_right (by omega)
+
 /-! ## The terminal close -/
 
-/-- The payment and the discount when a vault worth no more than its debt is closed. `point` and
-`opposite` are its claims at the reference price, `received` what arrives of its collateral. -/
-def terminalQuote (received atom pay reference point opposite debt exempt : ℕ) : ℕ × ℕ :=
-  let d := if opposite = 0 then 500 else discount (debt - opposite - exempt) opposite
+/-- The payment and the discount when a vault worth no more than its debt is closed (the `full` quote of
+`price_hlp_flash_recovery`). `point` and `opposite` are its claims at the reference price, in units of its
+own token and in atoms of the borrowed one, `received` what arrives of its collateral. As in a partial
+rescue (`Rescue.most`), neither the `exempt` part of the gap that an outside write-off left nor the
+`rounding` allowance (`roundingAtoms`) earns a discount: the ramp runs on `debt - opposite - (exempt +
+rounding)`, and gives 500 without a claim. The program holds `exempt + rounding` at `2⁶⁴ - 1`; the gap fits
+a `u64`, so that changes nothing. -/
+def terminalQuote (received atom pay reference point opposite debt exempt rounding : ℕ) : ℕ × ℕ :=
+  let d := if opposite = 0 then 500 else discount (debt - opposite - (exempt + rounding)) opposite
   (terminal (received * atom * reference / 10 ^ 18) (min point (received * atom) * reference / 10 ^ 18) pay d, d)
 
-/-- **A terminal close pays at least 95% of the received collateral's reference value**, less a unit. -/
-theorem terminalQuote_pays {received atom pay reference point opposite debt exempt : ℕ} (hp : 0 < pay) :
-    received * atom * reference / 10 ^ 18 * 9500 <
-      (terminalQuote received atom pay reference point opposite debt exempt).1 * pay * 10000 + 10000 := by
+/-- A larger discount never raises the payment. -/
+theorem terminal_anti {fair pointValue pay d' : ℕ} (h : d ≤ d') :
+    terminal fair pointValue pay d' ≤ terminal fair pointValue pay d :=
+  cdiv_mono_left (Nat.sub_le_sub_left (cdiv_mono_left (Nat.mul_le_mul_left _ h)) _)
+
+/-- The discount of a terminal close never exceeds 5%. -/
+theorem terminalQuote_discount_le {received atom pay reference point opposite debt exempt rounding : ℕ} :
+    (terminalQuote received atom pay reference point opposite debt exempt rounding).2 ≤ 500 := by
   unfold terminalQuote
   dsimp only
-  have hd : (if opposite = 0 then 500 else discount (debt - opposite - exempt) opposite) ≤ 500 := by
-    split
-    · exact le_rfl
-    · exact discount_le
-  generalize (if opposite = 0 then 500 else discount (debt - opposite - exempt) opposite) = d at *
+  split
+  · exact le_rfl
+  · exact discount_le
+
+/-- **A terminal close pays at least 95% of the received collateral's reference value**, less a unit. -/
+theorem terminalQuote_pays {received atom pay reference point opposite debt exempt rounding : ℕ} (hp : 0 < pay) :
+    received * atom * reference / 10 ^ 18 * 9500 <
+      (terminalQuote received atom pay reference point opposite debt exempt rounding).1 * pay * 10000 + 10000 := by
+  have hd := terminalQuote_discount_le (received := received) (atom := atom) (pay := pay) (reference := reference)
+    (point := point) (opposite := opposite) (debt := debt) (exempt := exempt) (rounding := rounding)
+  unfold terminalQuote at hd ⊢
+  dsimp only at hd ⊢
+  generalize (if opposite = 0 then 500 else discount (debt - opposite - (exempt + rounding)) opposite) = d at *
   have h := terminal_pays (fair := received * atom * reference / 10 ^ 18)
     (pointValue := min point (received * atom) * reference / 10 ^ 18) hp
     (Nat.div_le_div_right (Nat.mul_le_mul_right _ (min_le_right _ _))) hd
   exact lt_of_le_of_lt (Nat.mul_le_mul_left _ (by omega)) h
+
+/-- **Rounding earns no discount**: a vault with a claim whose gap is within the write-off exemption and
+the rounding allowance gets none, and the payer pays the received collateral's whole reference value,
+rounded up. -/
+theorem terminalQuote_within {received atom pay reference point opposite debt exempt rounding : ℕ}
+    (ho : 0 < opposite) (h : debt ≤ opposite + exempt + rounding) :
+    terminalQuote received atom pay reference point opposite debt exempt rounding =
+      (cdiv (received * atom * reference / 10 ^ 18) pay, 0) := by
+  have h0 : opposite ≠ 0 := by omega
+  have h1 : debt - opposite - (exempt + rounding) = 0 := by omega
+  unfold terminalQuote terminal discount
+  simp [h0, h1, cdiv]
+
+/-- **A larger allowance never raises the discount, nor lowers the payment**: with `rounding = 0` this is
+the close without the allowance. -/
+theorem terminalQuote_allowance {received atom pay reference point opposite debt exempt rounding rounding' : ℕ}
+    (h : rounding ≤ rounding') :
+    (terminalQuote received atom pay reference point opposite debt exempt rounding').2 ≤
+        (terminalQuote received atom pay reference point opposite debt exempt rounding).2 ∧
+      (terminalQuote received atom pay reference point opposite debt exempt rounding).1 ≤
+        (terminalQuote received atom pay reference point opposite debt exempt rounding').1 := by
+  unfold terminalQuote
+  dsimp only
+  have hd : (if opposite = 0 then 500 else discount (debt - opposite - (exempt + rounding')) opposite) ≤
+      (if opposite = 0 then 500 else discount (debt - opposite - (exempt + rounding)) opposite) := by
+    split
+    · exact le_rfl
+    · exact discount_mono (by omega)
+  exact ⟨hd, terminal_anti hd⟩
 
 end Recovery
 
