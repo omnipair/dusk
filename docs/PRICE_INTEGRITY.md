@@ -120,7 +120,11 @@ a fresh runtime (8.4).
 ### 2.2 Share moves (S)
 
 An srLP entry charges `ceil(R·Δs/S)` of each side (`reserve_for_srlp_mint_ceil`)
-and an exit pays `floor(R·Δs/S)` (`ReserveShares::reserve_for_burn`). With no
+and an exit pays `floor(R·Δs/S)` (`ReserveShares::reserve_for_burn`). Beside a
+vault that is not frozen and holds srLP, both are priced against the ordinary
+book `B` at the mark instead (`Market::ordinary_book`; 8.5): an entry charges
+`ceil(B·Δs/n)` and an exit pays `floor(B·Δs/n)`, `n` the shares that own the
+book. With no
 hLP vault and no unpriced remainder `P` is the reserves, which a share move
 scales on their own ray to within one atom per axis: by the owners, and on an
 entry while a recenter bucket is held by the reserves it charges, which
@@ -137,7 +141,12 @@ reserve ratio, off the owners' ray (8.3). The premium and the charge's
 rounding then stay unpriced remainder until the depth refill returns them. An
 exit can leave the scaled point short of the inventory when an hLP vault's
 borrowed leg, which does not scale with the owners, holds part of an axis;
-the point then shrinks down its own ray (price kept, depth lower).
+the point then shrinks down its own ray (price kept, depth lower). Priced
+against the book, which values a vault's residual at the mark while that
+inventory values it at the reserve ratio, a move can leave the inventory
+short of the owner-scaled point where the two differ (at most 0.92% of the
+point in the stale-hedge tests; 8.5), and a move that would leave it
+negative on an axis is refused until a swap rebuilds the vaults.
 
 The first deposit and the `MIN_LIQUIDITY` reset have no price before or after
 respectively (section 6).
@@ -175,7 +184,9 @@ leaves. Measured: an hLP entry that settled about two days of funding shrank
 the ordinary point by 1e-6 and left 66 quote atoms unpriced, price
 unchanged. An exit keeps the point whether or not it pays funding, so an
 exit while an external write-off's vault rebuild is still pending keeps the
-price too (8.2, fixed).
+price too (8.2, fixed). Since 2.1.0 an exit also exchanges its part of its vault's residual
+with the other srLP at the mark, as the rebuild would, instead of selling it
+on the curve (8.5).
 
 ### 2.4 Authorized movers (M)
 
@@ -294,9 +305,9 @@ movers with their own rows (M-ramp, M-recenter); they decide once per slot.
 | 28 | remove_market_manager | operator.rs | N | — | — | — | — | code reading |
 | 29 | initialize_operator_revenue | operator_revenue.rs | N | — | — | — | — | code reading |
 | 30 | claim_operator_revenue | AMI-data, `pay_interest` | A | kept | credited interest leaves cash | — | operator (its claim) | `ClaimInterest` family |
-| 31 | add_liquidity | BIND, reconcile direct burns, UPD-LC, `Market::add_liquidity`, `finalize_amm_transition_and_observe_risk` | S | price kept; beside hLP vaults or a remainder `P·n'/n` within the inventory, else the reserves (2.2) | cash and srLP in | depth observation rises (admission recovers slowly by design) | — | `AddLiquidity` family, interleavings, `srlp_share_moves_beside_hlp_vaults_keep_the_price_while_a_bucket_is_held`, `srlp_share_moves_keep_the_price_while_a_bucket_is_held` (8.3) |
+| 31 | add_liquidity | BIND, reconcile direct burns, UPD-LC, `Market::add_liquidity`, `finalize_amm_transition_and_observe_risk` | S | price kept; beside hLP vaults or a remainder `P·n'/n` within the inventory, else the reserves (2.2) | cash and srLP in; beside a vault, charged a share of the ordinary book at the mark (8.5) | depth observation rises (admission recovers slowly by design) | — | `AddLiquidity` family, interleavings, `srlp_share_moves_beside_hlp_vaults_keep_the_price_while_a_bucket_is_held`, `srlp_share_moves_keep_the_price_while_a_bucket_is_held` (8.3), `srlp_moves_beside_vaults_pay_what_a_dust_swap_first_pays`, `srlp_round_trips_beside_vaults_never_return_more_of_either_token` (8.5) |
 | 32 | open_liquidity_gates | as 31 with supply 0: first deposit | first price (6) | sets the price by the launch rule | — | first observation | — | `an_emptied_pool_has_no_price_until_a_first_deposit_sets_one` (relaunch) |
-| 33 | remove_liquidity | BIND, reconcile, UPD-LC, `Market::remove_liquidity`, finalize (last LP: `MIN_LIQUIDITY` reset) | S | price kept; `P·n'/n`, within the inventory left | pro-rata payout | depth falls at once | — | `RemoveLiquidity` family, interleavings, emptied pool, the bucket tests of row 31, `the_last_ordinary_srlp_exit_beside_hlp_vaults_is_never_refused` (8.3) |
+| 33 | remove_liquidity | BIND, reconcile, UPD-LC, `Market::remove_liquidity`, finalize (last LP: `MIN_LIQUIDITY` reset) | S | price kept; `P·n'/n`, within the inventory left | pro-rata payout; beside a vault, a share of the ordinary book at the mark (8.5) | depth falls at once | — | `RemoveLiquidity` family, interleavings, emptied pool, the bucket tests of row 31, `the_last_ordinary_srlp_exit_beside_hlp_vaults_is_never_refused` (8.3), `share_moves_beside_a_stale_hedge_never_strand_the_market`, `the_last_ordinary_exit_after_an_external_flash_close_passes`, `srlp_moves_beside_vaults_pay_what_a_dust_swap_first_pays`, `ordinary_exits_beside_unpaid_funding_pass_and_keep_their_depth` (8.5) |
 | 34–35 | set_yield_recipient, set_harvest_authority | liquidity/*.rs | N | — | yield account | — | — | code reading |
 | 36 | harvest | BIND-R, AMI, UPD-DR, `settle_yield_claim` → `pay_interest` | A | kept | credited interest leaves cash | — | holder (its yield) | `ClaimInterest` family |
 | 37 | initialize_yield_accounts | AMI (new ledger only) | A | kept | — | — | — | `Accrue` family |
@@ -330,7 +341,7 @@ movers with their own rows (M-ramp, M-recenter); they decide once per slot.
 | 78 | rotate_hlp_cohort | `retire_hlp_cohort` (a terminally closed vault only) | N | — | vault bookkeeping; its srLP and live legs are already zero | — | — | code reading |
 | 79 | burn_retired_hlp_receipt | yield accrual, burn | N | — | — | — | — | code reading |
 | 80 | deposit_single_sided | BIND, AMI, ramp + controller, `checkpoint_hlp_vaults`, `deposit_single_sided` (funding settled, re-hedge, `install`), finalize | K | price kept; ordinary point never grows | srLP minted to the vault, borrowed leg | depth observation | entrant pays NAV incl. waiting fees and bucket premium | `HlpDeposit` family |
-| 81 | withdraw_single_sided | terminal vault: burn only (N). Otherwise BIND, reconcile, AMI, UPD-LC, `settle_hlp_funding`, `withdraw_single_sided`, finalize | K | price kept; ordinary point never grows | srLP burned, debt repaid, payout | depth observation | — | `HlpWithdraw` family (with and without the funding settle first), `an_hlp_exit_with_an_unpriced_remainder_keeps_the_price`, `an_hlp_exit_after_interleaved_losses_keeps_the_price`, `hlp_exits_before_the_rebuilding_swap_keep_the_price` (8.2) |
+| 81 | withdraw_single_sided | terminal vault: burn only (N). Otherwise BIND, reconcile, AMI, UPD-LC, `settle_hlp_funding`, `withdraw_single_sided`, finalize | K | price kept; ordinary point never grows | srLP burned, debt repaid, payout; the residual exchanged at the mark (8.5) | depth observation | — | `HlpWithdraw` family (with and without the funding settle first), `an_hlp_exit_with_an_unpriced_remainder_keeps_the_price`, `an_hlp_exit_after_interleaved_losses_keeps_the_price`, `hlp_exits_before_the_rebuilding_swap_keep_the_price` (8.2), `hlp_exits_beside_a_stale_hedge_pay_what_a_dust_swap_first_pays` (8.5) |
 | 82 | fallback (transfer hook) | AMI-data, protocol booking, `reconcile_live_hlp_supply`, fee carry | A | kept | accrual, lanes | — | — | `Accrue`, `BookProtocol` families |
 | 83–90 | legacy retirement (`legacy-retirement` build only; no `transitions` module) | retirement/*.rs | N | — | legacy accounts and custody | — | reviewed owners | code reading |
 
@@ -478,6 +489,7 @@ proved of the model.
 | Swaps that pay hLP funding end at their quoted end | tested (up to a year of funding) | `a_swap_that_pays_hlp_funding_ends_at_its_quoted_price` |
 | hLP exits with a remainder, or before the rebuilding swap, keep the price; a same-slot hLP round trip never pays | tested | `an_hlp_exit_with_an_unpriced_remainder_keeps_the_price`, `an_hlp_exit_after_interleaved_losses_keeps_the_price`, `hlp_exits_before_the_rebuilding_swap_keep_the_price`, `an_hlp_round_trip_never_pays_with_or_without_a_remainder` |
 | A bucket release keeps the price; the shape change after it rescales depth records by the shape alone | tested | `a_ramp_step_that_releases_the_bucket_keeps_the_price`, `ramp_steps_that_release_a_held_bucket_keep_the_price`, `a_release_beside_hlp_vaults_keeps_the_price`, `a_controller_update_that_releases_the_bucket_keeps_the_price`, `a_ramp_step_that_releases_a_bucket_rescales_depth_records_by_the_shape_alone` |
+| srLP moves beside a stale hedge never strand the market, keep the price and pay what a dust swap first pays; round trips never return more of a token; exits beside unpaid funding pass and keep their depth; hLP exits pay what a dust swap first pays | tested | `share_moves_beside_a_stale_hedge_never_strand_the_market`, `the_last_ordinary_exit_after_an_external_flash_close_passes`, `srlp_moves_beside_vaults_pay_what_a_dust_swap_first_pays`, `srlp_round_trips_beside_vaults_never_return_more_of_either_token`, `ordinary_exits_beside_unpaid_funding_pass_and_keep_their_depth`, `hlp_exits_beside_a_stale_hedge_pay_what_a_dust_swap_first_pays` |
 | Operator bundles keep the price | tested | `operator_bundles_keep_the_price` |
 | Random interleavings keep every frame | tested | `random_interleavings_keep_every_frame` |
 | Spot elasticity at most one at fixed center and shape | argued (2.3); assumed by the price allowance | — |
@@ -558,8 +570,11 @@ slot as the flash close), and the `HlpWithdraw` family of the random
 interleavings, which now includes this state and exits with and without the
 funding settle first.
 
-Because every exit keeps the point, an exit's sale of its vault's surplus of
-the borrowed asset (`settled_close_target_amount`) is a sale at the kept spot
+Superseded in 2.1.0 (8.5): an exit now exchanges its part of the vault's
+residual with the other srLP at the mark, as the next swap's rebuild would,
+and sells on the curve only where no ordinary book exists. Before that,
+because every exit keeps the point, an exit's sale of its vault's surplus of
+the borrowed asset (`settled_close_target_amount`) was a sale at the kept spot
 that moves no price: the next exit sells at the same spot again, through a
 curve the previous exit's scale-down made shallower. Splitting an exit
 therefore avoids the impact one large exit pays, but lowers depth until the
@@ -635,7 +650,68 @@ checks that keeping the point refuses no exit.
   a price.
 - **An srLP exit can shrink the priced point below its owner share** when an
   hLP vault's borrowed leg, which does not scale with the owners, holds part
-  of an axis: the point is kept within the inventory left, on its ray (2.2).
+  of an axis, or where the ordinary book (8.5) and the inventory value a
+  vault's residual differently: the point is kept within the inventory left,
+  on its ray (2.2).
+
+### 8.5 Pro-rata srLP exits beside a stale hedge halted swaps (fixed in 2.1.0)
+
+Not a price move but a liveness one, found while checking 2.1.0 against the
+live 2.0.0 code. A vault's srLP claim follows the reserves on both axes while
+its debt does not, so after a write-off, a flash close, a terminal close of
+the other vault, an srLP entry beside a held bucket or a bucket release the
+vault holds more or less of its borrowed asset than it owes (its residual)
+until the next swap rebuilds it at the mark. The integrated curve state every
+swap reads values that residual at the mark and sets it against the ordinary
+book (`book_ordinary`): the reserves less each vault's equity at the mark and
+less the other vault's leg. Exits paid pro rata of the reserves took the part
+of the book the rebuild owed the vault; once the ordinary srLP left held less
+of the vault's target than its residual was worth, the book went negative on
+that axis and the state refused (`InsufficientLiquidity`). Every swap, the
+rebuild under it and the remaining exit were refused; time, swaps and hLP
+deposits did not unblock it, an srLP deposit of 15–20% of the pool did. 48 of
+96 states built from a terminal close and exits of 87.5–94% of ordinary srLP,
+or a write-off, a bucket of 10% of a side, a half-pool entry and exits of
+98–99.9%, at 1x, 4x and 50x. Anyone holding that much ordinary srLP could
+halt a market for the swap fees.
+
+The live 2.0.0 code (`4956e99c`) had the same check but scaled the unpriced
+remainder with the exiting owners, which moved the price toward the reserve
+ratio (1.00 to 0.30 after 87.5% exits on a CPMM, 1.07 to 5.68 after 99%) and
+so shrank the residual's value at the mark; only the concentrated curves it
+barely moved (0.96 at 50x) stranded, 8 of 96. Commit `3b83a06e` kept the price
+on every share move, which uncovered the coupling: with only the exit
+scaling of 2.0.0 restored, 8 of 96 strand again and spot moves up to 46x.
+
+Now srLP exits and entries beside a vault that is not frozen are priced
+against that book (`Market::ordinary_book`): an exit is paid, and an entry
+charged, what it would be right after a dust swap (within 0.06 ppm), worth
+at the mark what its pro-rata share is worth; the book shrinks with its
+owners, so it never runs out under them. Funding a vault owes stays with it
+until a rebuild pays it, as the pricing inventory keeps it, so where only
+funding has accrued exits are paid as before (pricing that funding into the
+book refused the last exit beside 33 minutes of funding and cut depth by up
+to 14.8% at a 99% exit). An hLP exit settles its part of the residual at the
+mark in the same way instead of selling it on the curve (half of the vault
+that survives a terminal close was underpaid 195 bps; flash, write-off and
+release states 1.6 to 8.5 bps); on an oracle-guided market at the worse of
+the bounded and the native mark. Over the 96 states: no market stranded
+(0 of 120 exits that pass), every swap and hLP exit after them passes, and
+the token mix of a 10% exit differs from pro rata by up to 12.9% after a
+terminal close (2.5% after a write-off and a bucket entry, 1.0% after a flash
+close, none in a market a swap has rebuilt). Two limits remain: an exit that
+would leave the pricing inventory, which values the residual at the reserve
+ratio, negative on an axis waits for any swap (12 of 132 recipe exits, the
+remaining exit in 24, all beside two vaults; a dust swap clears each), and
+depth can fall below the owners' share where the book and that inventory
+disagree (2.2).
+Tests: `share_moves_beside_a_stale_hedge_never_strand_the_market`,
+`the_last_ordinary_exit_after_an_external_flash_close_passes`,
+`srlp_moves_beside_vaults_pay_what_a_dust_swap_first_pays`,
+`srlp_round_trips_beside_vaults_never_return_more_of_either_token`,
+`ordinary_exits_beside_unpaid_funding_pass_and_keep_their_depth`,
+`hlp_exits_beside_a_stale_hedge_pay_what_a_dust_swap_first_pays`; each fails
+with its part of the change switched off.
 
 ## 9. Gaps
 

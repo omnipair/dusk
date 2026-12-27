@@ -199,6 +199,21 @@ it first. hLP deposits have a daily funding limit (30% of the borrowed asset's
 borrow depth). See `programs/dusk/README.md`, "Exact settlement", "Settlement
 rounding" and "Daily hLP funding limit".
 
+Between rebuilds a vault's srLP claim follows the reserves while its debt does
+not, so after a write-off, a flash close, a terminal close or a bucket entry it
+holds more or less of its borrowed token than it owes until the next swap. srLP
+entries and exits beside a vault are therefore priced against the ordinary
+srLP's book at the mark, and an hLP exit settles its part of that difference
+at the mark instead of selling it on the curve: each is paid what it would be
+after a dust swap, and no exit leaves a vault's residual without the tokens to
+settle it. Pro-rata exits could halt swaps (`programs/dusk/README.md`,
+"srLP Liquidity"). Two limits remain: an exit that would leave the pricing
+inventory negative on an axis waits for any swap; and where the funding a vault
+owes exceeds what ordinary srLP holds of its borrowed token, swaps and that
+vault's exits wait for an srLP deposit of about the owed funding per side
+(accepted; anyone can make it, and the holder can deposit, exit and withdraw in
+one transaction).
+
 A direct Token-2022 hLP burn forfeits the principal backing those receipts. Dusk checkpoints holder yield, reconciles the live mint supply and counts the forfeited units separately when pricing deposits and redemptions. On the last withdrawal it closes the hedge, pays the holder their share of principal and books the forfeited share as protocol revenue. A terminal liquidation credits live holders only their fraction of any surplus. Forfeited surplus that cannot be collected in cash stays in the pool. If all receipts are burned directly, anyone can settle the orphaned vault for protocol revenue. Use Dusk's withdrawal instruction to redeem principal.
 
 ## Risk Model

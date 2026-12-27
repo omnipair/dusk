@@ -42,6 +42,15 @@ Full notes: [docs/releases/2.1.0.md](docs/releases/2.1.0.md).
   accounts settles it first. hLP orders and hLP protection exits require those
   accounts.
 - srLP deposits wait while an hLP vault is frozen; exits never wait.
+- Beside an hLP vault that is not frozen, srLP exits are paid and entries
+  charged a share of the ordinary srLP's book at the mark (what they would get
+  after a dust swap) instead of a pro-rata share of the reserves; the same value
+  at the mark, a different token mix after a write-off, a close, a bucket entry
+  or a release (up to 12.9% per token for a 10% exit after a terminal close).
+- An hLP exit exchanges its part of its vault's residual with the other srLP at
+  the mark instead of selling it on the curve (oracle-guided markets: the worse
+  of the bounded and native marks), and sells on the curve only where no
+  ordinary book exists.
 - The outflow breaker meters borrows. Borrows and payouts may fill a meter to
   75% of the daily cap (was 50%); the floors follow a higher balance with a
   one-day half-life (was 2.4 days).
@@ -72,6 +81,13 @@ Full notes: [docs/releases/2.1.0.md](docs/releases/2.1.0.md).
   bucket is held (present since 2.0.0): the entrant's bucket premium stays
   unpriced remainder until the depth refill returns it. Beside vaults
   `add_liquidity` and `remove_liquidity` cost about 4k compute units more.
+- srLP exits no longer halt swaps beside an hLP vault holding a residual (from
+  2.1.0 candidates; live 2.0.0 in 8 of the 96 states tested): pro-rata exits of
+  87.5% to 99.9% of ordinary srLP after a terminal close, or a write-off and a
+  bucket entry, left every swap and the remaining exit refused until a large
+  srLP deposit. The last ordinary exit after an external flash close beside
+  both vaults no longer waits for a swap. An hLP exit is paid what a dust swap
+  first would pay it (it was underpaid up to 195 bps).
 
 ### Security
 
@@ -80,6 +96,22 @@ Full notes: [docs/releases/2.1.0.md](docs/releases/2.1.0.md).
   settlement-rounding findings (UH, UT, UV, VP), NM-MAIN-AMM-01, W-M1, R-F1,
   U-L1, CF-01, F5, F8 and the wide-math compute report. See the release notes
   for each.
+
+### Known limitations
+
+- Where the funding an hLP vault owes exceeds the ordinary srLP's holding of
+  its borrowed token (ordinary srLP at the locked minimum, or after exits of
+  99% with 5% of the debt owed), swaps and that vault's exits are refused until
+  an srLP deposit of about the owed funding per side (accepted with the owner,
+  LV-04). Anyone can make it; the holder can deposit, exit and withdraw in one
+  transaction and gets the deposit back at the mark (measured exactly).
+- Beside two vaults in a thin pool, an srLP or hLP exit that would leave the
+  pricing inventory negative on an axis waits for any swap (LV-02).
+- A terminal close beside a surviving vault in a market whose ordinary srLP is
+  under about 30% of the pool can leave swaps refused, and under about 14% the
+  close itself is refused (pre-existing, open: LV-05).
+- Front ends that set srLP exit minimums from pro-rata reserves should allow
+  for the ordinary book's token mix after such events.
 
 ## [2.0.0] - 2026-12-23
 
