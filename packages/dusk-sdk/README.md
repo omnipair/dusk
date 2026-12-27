@@ -1302,6 +1302,47 @@ Simulate the completed deposit transaction to check rounding, cash custody,
 transfer fees and slippage. Under concentration, an opposite-token-neutral
 hLP need not have a literal 2x gross-value/equity ratio.
 
+### hLP exits beside an emptied pool
+
+When ordinary srLP is down to the locked minimum beside the hLP vaults and
+funding has accrued, the funding settlement an exit runs first has no ordinary
+inventory to take the funding from. `withdrawSingleSided` then fails with
+`InsufficientLiquidity` (`DenominatorOverflow` without the vaults' srLP
+accounts). The program keeps this rule. An srLP deposit of about the funding
+owed in each asset lets the exit through, and the holder takes the deposit back
+in the same transaction, at the mark.
+
+`dusk.hlpExits.buildExit(params, options)` builds that transaction. It takes
+`withdrawSingleSided`'s arguments plus `recentBlockhash`, reads the market and
+`previewMarket`, and plans with `planHlpExitUnblock`: the deposit is needed when
+either asset's ordinary inventory is below `marginBps` (default
+`HLP_EXIT_UNBLOCK_MARGIN_BPS`, two times) of the funding the vaults owe in it.
+The transaction is then `addLiquidity` of the planned deposit (paired at the
+curve reserves, checked with `previewAddLiquidity`), the exit, and
+`removeLiquidity` of exactly the srLP the deposit was quoted to mint, under a
+1.4M compute-unit limit and a 256 KiB heap; the owner's srLP account is created
+if missing. When the deposit is not needed, it is the plain `withdrawSingleSided`
+exit, unchanged. The result has `plan`, `exit`, `unblock` (the deposit quote,
+the srLP burned, the withdrawal floors) and a `VersionedTransaction`: legacy
+when it fits, else v0 over `lookupTables` (`hlpExitLookupTablePlan` makes one
+from `buildExitInstructions`). It never signs or sends.
+
+- The owner must hold the deposit in both tokens (`unblock.deposit` transfer
+  amounts). It comes back tilted toward the exit's target by the funding the
+  exit settled. At the mark it loses only the rounding: at most an atom of each
+  token on the deposit and on the withdrawal (two quote atoms measured).
+- Withdrawal floors: each side's credit less the funding owed in it, with 10%
+  accrual headroom, less `slippageBps` (default 1%). `minBaseOut` and
+  `minQuoteOut` replace them.
+- `srlpSlippageBps` (default 0) lowers the deposit's srLP floor. The withdrawal
+  burns that floor, so up to the difference can stay with the owner.
+- A reduce-only market or a frozen vault refuses srLP deposits
+  (`plan.unavailable`); the builder throws there.
+- The withdrawal counts against the outflow breaker like any exit.
+- Measured in LiteSVM: 0.63–0.67M compute units on a CPMM market and
+  0.87–0.90M on a concentrated one (a first-time srLP holder included), 1,113
+  bytes as a legacy message.
+
 ### Interest accounting and claims
 
 Borrower interest is credited to holders when it accrues, through per-lane
