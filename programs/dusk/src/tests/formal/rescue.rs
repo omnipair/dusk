@@ -431,7 +431,7 @@ fn rescue_line(
         let received = own.unwind_credit(claim).unwrap();
         let point_opposite = market.denormalize_amount_floor(borrowed_nad, 6).unwrap();
         let mut input: Vec<u128> = vec![received.into(), atom, atom, reference, own_nad, point_opposite.into()];
-        input.extend([u128::from(debt), vault.write_off_recovery_exempt.into()]);
+        input.extend([u128::from(debt), vault.write_off_recovery_exempt.into(), rounding.into()]);
         input.extend(other_input);
         v.line("rescue_terminal", &input, || {
             let (quote, equity) = result()?;
