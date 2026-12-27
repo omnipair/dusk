@@ -312,6 +312,17 @@ share, leave the other credits in place and take the rest from LP principal,
 junior first and then senior srLP, by then nearly all the vault's own; and the
 exit would still be refused (measured). Accepted with the owner, 2026-12-27. No funds are lost.
 
+Beside a pool emptied to the locked minimum the settlement itself is refused
+once funding has accrued: it takes each vault's funding in its borrowed asset
+from the ordinary inventory, which the locked minimum and junior cannot supply,
+so the exit fails with `InsufficientLiquidity` (`DenominatorOverflow` without
+the prefix). The rule stays (decided with the user, 2026-12-27). An srLP deposit
+of about the funding owed in each asset supplies it: the holder deposits, exits
+and withdraws that srLP in one transaction and gets the deposit back at the
+mark, less at most an atom of each token each way. The SDK builds that
+transaction (`DuskHlpExits.buildExit`; SDK README, "hLP exits beside an
+emptied pool").
+
 An hLP order's trigger (`preview_hlp_order_trigger`) reads the exit the order
 then makes with the same accounts: given the prefix, both settle the funding
 first; without it, both exchange the vault's shortfall at the mark (2.1.0), or

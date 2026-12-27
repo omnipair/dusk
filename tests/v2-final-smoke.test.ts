@@ -59,6 +59,7 @@ import {
   ComputeBudgetProgram,
   Keypair,
   LAMPORTS_PER_SOL,
+  PACKET_DATA_SIZE,
   PublicKey,
   SystemProgram,
   SYSVAR_INSTRUCTIONS_PUBKEY,
@@ -105,6 +106,7 @@ import {
 } from "../packages/dusk-sdk/src/preview.js";
 import { createDuskProgram } from "../packages/dusk-sdk/src/program.js";
 import { DuskHlpLiquidations } from "../packages/dusk-sdk/src/hlp-liquidation-client.js";
+import { DuskHlpExits } from "../packages/dusk-sdk/src/hlp-exit-unblock.js";
 import { createLeverageDelegateProgram } from "../packages/dusk-sdk/src/delegate.js";
 import { DuskProtectionOrders } from "../packages/dusk-sdk/src/protection.js";
 import { DuskFeeOrders, FEE_ORDER_ACTION, deriveFeeOrderAddress, feeOrderLookupTablePlan } from "../packages/dusk-sdk/src/fee-orders.js";
@@ -10817,6 +10819,153 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     for (const [vault, account] of [[after.base_hlp_vault, after.base_hlp_vault.srlp_vault], [after.quote_hlp_vault, after.quote_hlp_vault.srlp_vault]] as const) {
       const held = (await getAccount(connection as any, account, undefined, TOKEN_2022_PROGRAM_ID)).amount;
       expect(held.toString()).to.equal(vault.srlp_shares.toString());
+    }
+  });
+
+  it("bundles the srLP deposit an hLP exit needs beside a pool emptied to the locked minimum", async function () {
+    const unit = 1_000_000;
+    const write = new DuskWrite(createDuskProgram({ provider: program.provider }));
+    const sdk = new DuskHlpExits(createDuskProgram({ provider: program.provider }));
+    const balance = async (account: PublicKey, tokenProgram = TOKEN_PROGRAM_ID) =>
+      (await getAccount(connection as any, account, undefined, tokenProgram)).amount;
+    const refused = async (transaction: Transaction) => {
+      try { await connection.sendTransaction(transaction, [payer]); } catch (error) { svm.expireBlockhash(); return String(error); }
+      return "";
+    };
+    const concentrated = marketConfig();
+    concentrated.amm.peakAmplificationNad = new BN("4000000000");
+    concentrated.amm.coreHalfWidthBps = 100;
+    concentrated.amm.fadeWidthBps = 400;
+    for (const [seed, config, name] of [[4404, marketConfig(), "CPMM"], [4405, concentrated, "concentrated"]] as const) {
+      // A small first deposit seeds a small junior tranche. The depth comes
+      // from a later deposit, which leaves with the creator's srLP once both
+      // vaults are open, so only the locked minimum and junior stay beside them.
+      const f = await addBalancedLiquidity(seed, config, {
+        baseDeposit: 10 * unit, quoteDeposit: 10 * unit,
+        minSrlp: 1, baseMint: 3_000_000 * unit, quoteMint: 3_000_000 * unit,
+      });
+      const lp = { market: f.market, owner: payer.publicKey, baseMint: f.baseMint, quoteMint: f.quoteMint, srlpMint: f.srlpMint,
+        ownerBaseAccount: f.ownerBaseAccount, ownerQuoteAccount: f.ownerQuoteAccount, ownerSrlpAccount: f.ownerSrlpAccount };
+      await connection.sendTransaction(await write.addLiquidityTransaction({ ...lp,
+        baseDepositAmount: 1_000_000 * unit, quoteDepositAmount: 1_000_000 * unit, minSrlpAmount: 1 }), [payer]);
+      // The risk depths that size the day's hLP funding catch up with the deposit.
+      svm.warpToSlot(svm.getClock().slot + 5_000n);
+      svm.expireBlockhash();
+      await swapBaseForQuote(f, [], 1_000, 1);
+      standOutflowBalances(f.market);
+      const hedge = await openBaseHedge(f, 5_000 * unit);
+      await openQuoteHedge(f, 500 * unit);
+      standOutflowBalances(f.market);
+      await connection.sendTransaction(await write.removeLiquidityTransaction({ ...lp,
+        srlpAmount: await balance(f.ownerSrlpAccount, TOKEN_2022_PROGRAM_ID), minBaseAmountOut: 0, minQuoteAmountOut: 0 }), [payer]);
+      // About two days of funding accrue with no trade. The breaker would
+      // spread a whole-vault exit over days, so half the vault leaves.
+      svm.warpToSlot(svm.getClock().slot + 400_000n);
+      svm.expireBlockhash();
+      standOutflowBalances(f.market);
+      const fresh = name === "concentrated";
+      if (fresh) {
+        // Here the holder has never held srLP: no srLP account and no srLP
+        // yield accounts, which the bundle creates.
+        await connection.sendTransaction(new Transaction().add(createCloseAccountInstruction(
+          f.ownerSrlpAccount, payer.publicKey, payer.publicKey, [], TOKEN_2022_PROGRAM_ID)), [payer]);
+        for (const mint of [f.baseMint, f.quoteMint]) {
+          svm.setAccount(deriveYieldAccountAddress(f.market, payer.publicKey, f.srlpMint, mint, "srlp")[0],
+            { lamports: 0, data: new Uint8Array(0), owner: SystemProgram.programId, executable: false });
+        }
+      }
+      const hlpAmount = await balance(hedge.ownerBaseHlpAccount, TOKEN_2022_PROGRAM_ID) / 2n;
+      const exit = { hlpAmount, minTargetAmountOut: 1n };
+      const options = {
+        payer: payer.publicKey, owner: payer.publicKey, market: f.market, targetHlpMint: f.baseHlpMint,
+        baseMint: f.baseMint, quoteMint: f.quoteMint,
+        accounts: {
+          futarchyAuthority, srlpMint: f.srlpMint, baseReserveVault: f.baseReserveVault, quoteReserveVault: f.quoteReserveVault,
+          ownerTargetAccount: f.ownerBaseAccount, ownerHlpAccount: hedge.ownerBaseHlpAccount, hlpSrlpAccount: hedge.hlpSrlpAccount,
+          tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
+          eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+        },
+        ownerBaseAccount: f.ownerBaseAccount, ownerQuoteAccount: f.ownerQuoteAccount,
+      } as any;
+
+      // The plain exit is refused. With the vaults' srLP accounts its funding
+      // settlement has no ordinary inventory to take the funding from; without
+      // them the sale for it has no curve.
+      const plain = await sdk.write.withdrawSingleSided(exit, options);
+      expect(await refused(plain.transaction)).to.contain("InsufficientLiquidity");
+      const bare = await program.methods
+        .withdrawSingleSided({ hlpAmount: new BN(hlpAmount.toString()), minTargetAmountOut: new BN(1) })
+        .accounts({ ...options.accounts, market: f.market, owner: payer.publicKey, baseMint: f.baseMint, quoteMint: f.quoteMint,
+          targetHlpMint: f.baseHlpMint, baseYieldAccount: hedge.baseYieldAccount, quoteYieldAccount: hedge.quoteYieldAccount })
+        .transaction();
+      bare.instructions.unshift(ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }));
+      expect(await refused(bare)).to.contain("DenominatorOverflow");
+
+      const before = await sdk.plan(f.market);
+      trackV2Instruction("previewMarket", this.test?.title);
+      expect(before.plan.required).to.equal(true);
+      expect(before.plan.ordinarySrlp).to.equal(0n);
+      expect(before.plan.owedFunding.base > before.plan.ordinaryInventory.base).to.equal(true);
+      expect(before.plan.owedFunding.quote > before.plan.ordinaryInventory.quote).to.equal(true);
+      const built = await sdk.buildExit(exit, { ...options, recentBlockhash: (await connection.getLatestBlockhash()).blockhash });
+      trackV2Instruction("previewAddLiquidity", this.test?.title);
+      const unblock = built.unblock!;
+      // Each side of the deposit carries twice the funding owed in it.
+      expect(BigInt(unblock.deposit.baseReserveCredit.toString()) >= 2n * before.plan.owedFunding.base).to.equal(true);
+      expect(BigInt(unblock.deposit.quoteReserveCredit.toString()) >= 2n * before.plan.owedFunding.quote).to.equal(true);
+      expect(svm.getAccount(f.ownerSrlpAccount) === null).to.equal(fresh);
+      const [base0, quote0, srlp0] = [await balance(f.ownerBaseAccount), await balance(f.ownerQuoteAccount),
+        fresh ? 0n : await balance(f.ownerSrlpAccount, TOKEN_2022_PROGRAM_ID)];
+      const measured = await connection.sendTransactionMeasured(built.transaction, [payer]);
+      for (const instruction of ["addLiquidity", "withdrawSingleSided", "removeLiquidity"]) trackV2Instruction(instruction, this.test?.title);
+      const bytes = built.transaction.serialize().length;
+      console.log(`      ${name}${fresh ? ", new srLP holder" : ""}: unblocked hLP exit (deposit, exit, withdrawal) ${measured.computeUnits.toLocaleString()} CU, ${bytes} bytes, ${built.transaction.version} message`);
+      expect(built.transaction.version).to.equal("legacy");
+      expect(bytes).to.be.at.most(PACKET_DATA_SIZE);
+      expect(measured.computeUnits < 1_400_000n).to.equal(true);
+
+      const added = cpiEvent(built.transaction, "liquidityAdded");
+      const closed = cpiEvent(built.transaction, "hlpClosed");
+      const removed = cpiEvent(built.transaction, "liquidityRemoved");
+      // The withdrawal burns exactly the srLP the deposit minted.
+      expect(added.srlpAmount.toString()).to.equal(unblock.srlpAmount.toString());
+      expect(removed.srlpAmount.toString()).to.equal(added.srlpAmount.toString());
+      expect(await balance(f.ownerSrlpAccount, TOKEN_2022_PROGRAM_ID)).to.equal(srlp0);
+      // The holder keeps the exit's payout and gets the deposit back, tilted
+      // toward base by the quote funding the exit settled.
+      const baseBack = BigInt(removed.baseOwnerCredit.toString()) - BigInt(added.baseReserveCredit.toString());
+      const quoteBack = BigInt(removed.quoteOwnerCredit.toString()) - BigInt(added.quoteReserveCredit.toString());
+      expect(await balance(f.ownerBaseAccount) - base0).to.equal(BigInt(closed.amountOut.toString()) + baseBack);
+      expect(await balance(f.ownerQuoteAccount) - quote0).to.equal(quoteBack);
+      expect(baseBack > 0n && quoteBack < 0n).to.equal(true);
+      expect(BigInt(removed.baseOwnerCredit.toString()) >= unblock.minOut.base).to.equal(true);
+      expect(BigInt(removed.quoteOwnerCredit.toString()) >= unblock.minOut.quote).to.equal(true);
+      // At the mark the round trip loses at most the charge's ceiling and the
+      // payout's floor: an atom of each asset each way (two measured).
+      const mark = BigInt(before.preview.base.spotPriceE18.toString());
+      const roundTrip = baseBack * mark / PRICE_SCALE + quoteBack;
+      expect(roundTrip <= 0n && roundTrip >= -(2n + 2n * mark / PRICE_SCALE), `${roundTrip}`).to.equal(true);
+
+      // Both vaults' funding is settled and the price is kept within an
+      // exit's allowance: 3 atoms of each axis and 2 of the other on the
+      // priced point, read through the refit (1e-8).
+      const after = await sdk.plan(f.market);
+      expect(after.plan.required).to.equal(false);
+      expect(after.plan.owedFunding).to.deep.equal({ base: 0n, quote: 0n });
+      const [spot0, spot1] = [mark, BigInt(after.preview.base.spotPriceE18.toString())];
+      const allowance = 5n * PRICE_SCALE / after.plan.ordinaryInventory.base
+        + 5n * PRICE_SCALE / after.plan.ordinaryInventory.quote + PRICE_SCALE / 100_000_000n;
+      const drift = (spot1 > spot0 ? spot1 - spot0 : spot0 - spot1) * PRICE_SCALE / spot0;
+      expect(drift <= allowance, `${drift} > ${allowance}`).to.equal(true);
+
+      // With the funding paid, the rest of the vault exits plainly: the build
+      // is exactly the plain exit.
+      standOutflowBalances(f.market);
+      const rest = await sdk.buildExit(exit, { ...options, recentBlockhash: (await connection.getLatestBlockhash()).blockhash });
+      expect(rest.unblock).to.equal(undefined);
+      expect(rest.instructions).to.deep.equal(rest.exit.transaction.instructions);
+      await connection.sendTransactionMeasured(rest.transaction, [payer]);
+      expect(await balance(hedge.ownerBaseHlpAccount, TOKEN_2022_PROGRAM_ID)).to.equal(0n);
     }
   });
 
