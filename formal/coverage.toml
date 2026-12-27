@@ -5,6 +5,7 @@
 #   kani   Kani harnesses that cover its rounding
 #   run    how much of its rounding the recorders run, stored with --measure. Without it, all of it.
 #   why    the reason that nothing more is needed
+#   gap    what no theorem, harness or reason covers
 
 [[function]]
 file = "dusk/src/events.rs"
@@ -44,27 +45,63 @@ why = "a preview; the instruction computes everything again"
 [[function]]
 file = "dusk/src/instructions/preview.rs"
 name = "preview_hlp_funding_limit"
-code = "37df3fa638f528bb"
+code = "050bccbacf357baf"
 run = "never"
 why = "a preview; the instruction computes everything again"
 
 [[function]]
 file = "dusk/src/math/arithmetic.rs"
 name = "ceil_div"
-code = "f88c002d80ce03eb"
-lean = ["Dusk.cdiv", "Dusk.cdiv_le_iff"]
+code = "34dc534e9c92ed6c"
+lean = ["Dusk.cdiv", "Dusk.cdiv_le_iff", "Dusk.Limb.divRemNative_eq"]
+gap = "no theorem says that the floor of (a + b - 1) / b, which div_rem_native returns exactly, is cdiv a b; the recorder compares the two."
+
+[[function]]
+file = "dusk/src/math/arithmetic.rs"
+name = "checked_mul_div"
+code = "c5de9c5d4098bec5"
+lean = ["Dusk.Limb.checkedMulDiv", "Dusk.Limb.checkedMulDiv_eq"]
 
 [[function]]
 file = "dusk/src/math/arithmetic.rs"
 name = "distribute_growth_q64"
-code = "2b26ac7c1a42de27"
-lean = ["Dusk.Growth.distribute", "Dusk.Growth.distribute_exact"]
+code = "953fda0aa046b7ee"
+lean = ["Dusk.Limb.distributeGrowth", "Dusk.Limb.distributeGrowth_eq", "Dusk.Growth.distribute", "Dusk.Growth.distribute_exact"]
+
+[[function]]
+file = "dusk/src/math/arithmetic.rs"
+name = "div_floor_ceil_i64"
+code = "3c08d7f425bb406e"
+kani = ["interval_integer_division_never_panics"]
+gap = "no Lean model. That it returns the floor and the ceiling of value / divisor is tested by the recorders (through divide_integer and price_ema), not proved; Kani shows only that it never panics, and Z3 assumes the floor."
+
+[[function]]
+file = "dusk/src/math/arithmetic.rs"
+name = "div_rem_digit"
+code = "d63e3caca61bf976"
+lean = ["Dusk.Limb.divRemDigit", "Dusk.Limb.divRemDigit_eq"]
+kani = ["div_rem_native_never_panics"]
 
 [[function]]
 file = "dusk/src/math/arithmetic.rs"
 name = "div_rem_native"
-code = "522f9089d3ac2c40"
-lean = ["Dusk.divRemNative_eq"]
+code = "5be82a46a15b7b3d"
+lean = ["Dusk.Limb.divRemNative", "Dusk.Limb.divRemNative_eq", "Dusk.Limb.divRemNative_zero", "Dusk.Limb.divRemNative_eq_old"]
+kani = ["div_rem_native_never_panics"]
+
+[[function]]
+file = "dusk/src/math/arithmetic.rs"
+name = "div_rem_u64"
+code = "31c9b6ca82cb9863"
+lean = ["Dusk.Limb.divRemU64", "Dusk.Limb.divRemU64_eq", "Dusk.Limb.digit2_eq"]
+kani = ["div_rem_native_never_panics"]
+
+[[function]]
+file = "dusk/src/math/arithmetic.rs"
+name = "div_rem_wide"
+code = "29044bd3cdd28df3"
+lean = ["Dusk.Limb.divRemWide", "Dusk.Limb.divRemWide_eq"]
+kani = ["mul_div_rem_u128_is_exact_beyond_u128"]
 
 [[function]]
 file = "dusk/src/math/arithmetic.rs"
@@ -81,8 +118,9 @@ lean = ["Dusk.mulDivCeil_eq"]
 [[function]]
 file = "dusk/src/math/arithmetic.rs"
 name = "mul_div_rem_u128"
-code = "e3b82dcb616b39ab"
-lean = ["Dusk.mulDivRem_eq"]
+code = "dc5af4a92d0f0d77"
+lean = ["Dusk.Limb.mulDivRem", "Dusk.Limb.mulDivRem_eq", "Dusk.Limb.mulDivRem_eq_old"]
+kani = ["mul_div_rem_u128_meets_its_contract", "mul_div_rem_u128_is_exact_beyond_u128"]
 
 [[function]]
 file = "dusk/src/math/arithmetic.rs"
@@ -92,15 +130,10 @@ lean = ["Dusk.mulDiv_eq"]
 
 [[function]]
 file = "dusk/src/math/arithmetic.rs"
-name = "ratio_lte_full_width"
-code = "9cc378809a14ba45"
-lean = ["Dusk.ratioLte_eq"]
-
-[[function]]
-file = "dusk/src/math/arithmetic.rs"
 name = "rescale_amount"
-code = "77287ad5cf4d5475"
-lean = ["Dusk.Price.rescale", "Dusk.Price.rescale_roundTrip", "Dusk.Price.rescale_down"]
+code = "f4e04b9fabcb882d"
+lean = ["Dusk.Limb.rescaleAmount", "Dusk.Limb.rescaleAmount_eq", "Dusk.Price.rescale", "Dusk.Price.rescale_roundTrip", "Dusk.Price.rescale_down"]
+kani = ["rescale_amount_rounds_exactly"]
 
 [[function]]
 file = "dusk/src/math/arithmetic.rs"
@@ -117,14 +150,16 @@ lean = ["Dusk.Native.Parameters.width", "Dusk.Native.width_bounds"]
 [[function]]
 file = "dusk/src/math/arithmetic.rs"
 name = "taylor_exp"
-code = "d8c69deb3548e520"
-lean = ["Dusk.Risk.decay", "Dusk.Risk.decay_bounds"]
+code = "36e85b15f6365813"
+lean = ["Dusk.Risk.decay", "Dusk.Risk.decay_bounds", "Dusk.Limb.checkedMulDiv_eq", "Dusk.Limb.divRemNative_eq"]
+kani = ["taylor_exp_is_a_bounded_decay_factor"]
 
 [[function]]
 file = "dusk/src/math/borrow_controller.rs"
 name = "accrue_risk_rate"
-code = "b29f15f8b2913d33"
+code = "f151569c7f9107e4"
 lean = ["Dusk.Rate.accrueRes_eq", "Dusk.Rate.accrue_rate", "Dusk.Rate.accrue_direction", "Dusk.Rate.accrue_area"]
+gap = "the models compute the crossing without the elapsed time, so they lack its early stop, where the code takes elapsed + 1 in place of a crossing past the interval. That this changes no result is tested by the recorders, not proved."
 
 [[function]]
 file = "dusk/src/math/borrow_controller.rs"
@@ -141,14 +176,16 @@ lean = ["Dusk.Rate.evolveRes", "Dusk.Rate.growthFactor_bounds"]
 [[function]]
 file = "dusk/src/math/borrow_controller.rs"
 name = "fractional_factor"
-code = "595664593564204f"
-lean = ["Dusk.Rate.factorRes", "Dusk.Rate.growthFactor_bounds"]
+code = "35c4026a058c0953"
+lean = ["Dusk.Rate.factorRes", "Dusk.Rate.factorRes_eq", "Dusk.Rate.growthFactor_bounds", "Dusk.Limb.mulDivRem_eq"]
 
 [[function]]
 file = "dusk/src/math/borrow_controller.rs"
 name = "half_life_crossing_ms"
-code = "b60be3f730c0ca8a"
-lean = ["Dusk.Rate.crossingRes", "Dusk.Rate.crossing_le"]
+code = "84eab077b6ae025b"
+lean = ["Dusk.Rate.crossing", "Dusk.Rate.crossing_le", "Dusk.Rate.crossingRes", "Dusk.Rate.crossingRes_eq", "Dusk.Limb.divRemNative_eq"]
+kani = ["half_life_crossing_counts_whole_doublings"]
+gap = "no model has the early stop: once the half-lives counted reach the ceiling of (elapsed + 1) * 2^32 / half-life, the code returns elapsed + 1, and no theorem bounds that result. The crossing recorder passes elapsed = u64::MAX, where the stop never fires; only the risk_rate recordings run it."
 
 [[function]]
 file = "dusk/src/math/op_gamm.rs"
@@ -165,8 +202,8 @@ lean = ["Dusk.Oracle.buildBands", "Dusk.Oracle.Stored.coefficients_has"]
 [[function]]
 file = "dusk/src/math/op_gamm.rs"
 name = "coordinate_uncached"
-code = "9bb12ae141dbe50f"
-lean = ["Dusk.Oracle.Stored.coordinate_has"]
+code = "71dd0eba60204567"
+lean = ["Dusk.Oracle.Stored.coordinate", "Dusk.Oracle.Stored.coordinate_has", "Dusk.Oracle.reserveRatio_has"]
 
 [[function]]
 file = "dusk/src/math/op_gamm.rs"
@@ -213,7 +250,7 @@ lean = ["Dusk.Oracle.Stored.priceBounds_has"]
 [[function]]
 file = "dusk/src/math/op_gamm.rs"
 name = "reconfigure"
-code = "be5a24b4ccfef43b"
+code = "bf716f3df0d2f7bf"
 lean = ["Dusk.Oracle.Stored.configure", "Dusk.Oracle.Stored.coefficients_has"]
 
 [[function]]
@@ -243,8 +280,10 @@ lean = ["Dusk.Oracle.quotientIntegral", "Dusk.Oracle.quotientIntegral_has"]
 [[function]]
 file = "dusk/src/math/op_gamm/interval.rs"
 name = "divide_integer"
-code = "fd76fc16b859081c"
+code = "abf21f54cb71163c"
 lean = ["Dusk.Interval.divideInteger", "Dusk.Interval.divideInteger_has"]
+kani = ["interval_integer_division_never_panics"]
+gap = "on the i64 path the ends come from div_floor_ceil_i64, which no theorem shows to be the Euclidean floor and ceiling the model takes, so the model covers that path only through that unproved step."
 
 [[function]]
 file = "dusk/src/math/op_gamm/interval.rs"
@@ -266,27 +305,41 @@ lean = ["Dusk.Interval.lnPoint_has", "Dusk.Interval.lnPoint_width"]
 
 [[function]]
 file = "dusk/src/math/op_gamm/interval.rs"
+name = "ratio"
+code = "b903d5a1a1ec5211"
+gap = "no model of this code: Interval.ratio and ratio_has take two calls of Interval.unsignedRatio, a model of the replaced unsigned_ratio, and no theorem ties unsigned_div_rem to it. That the ends are the floor and the ceiling of n * 2^56 / d is tested (interval_ratio), not proved."
+
+[[function]]
+file = "dusk/src/math/op_gamm/interval.rs"
+name = "rounded_ratio"
+code = "3c5f40a18e60ed22"
+kani = ["interval_product_never_panics"]
+gap = "no model of this code: Interval.roundedRatio and roundedRatio_bound call Interval.unsignedRatio, a model of the replaced unsigned_ratio, and no theorem ties unsigned_div_rem to it. Its rounding direction is tested (rounded_ratio), not proved; Kani shows only that the Q56 product path never panics."
+
+[[function]]
+file = "dusk/src/math/op_gamm/interval.rs"
 name = "sqrt"
-code = "98fcf7ee5cc3de05"
-lean = ["Dusk.Interval.sqrt", "Dusk.Interval.sqrt_has"]
+code = "97a03350210cfebe"
+lean = ["Dusk.Interval.sqrt", "Dusk.Interval.upperRoot", "Dusk.Interval.sqrt_has", "Dusk.wideningMul_eq", "Dusk.Limb.divRemNative_eq"]
 
 [[function]]
 file = "dusk/src/math/op_gamm/interval.rs"
 name = "sqrt_q56"
-code = "79f31bef22cd2829"
-lean = ["Dusk.Interval.sqrtQ56", "Dusk.Interval.sqrt_has"]
+code = "0bceced3064216f2"
+lean = ["Dusk.Interval.sqrtQ56", "Dusk.Interval.sqrtQ56_eq", "Dusk.isqrt_eq"]
 
 [[function]]
 file = "dusk/src/math/op_gamm/interval.rs"
-name = "unsigned_ratio"
-code = "0bf76644ab42db38"
-lean = ["Dusk.Interval.unsignedRatio", "Dusk.Interval.unsignedRatio_eq", "Dusk.Interval.ratio_has"]
+name = "unsigned_div_rem"
+code = "56d10e02ba192866"
+kani = ["interval_ratio_rounds_as_asked", "interval_product_never_panics"]
+gap = "no Lean model: Interval.unsignedRatio models the replaced unsigned_ratio, with a rounding flag and a wide path by truncated inverse, and no theorem ties it to this code. Its steps are exact (Limb.checkedProduct_eq, Limb.divRemNative_eq, and Limb.mulDivRem_eq through unsigned_ratio_wide), but no theorem states the floor and remainder flag it returns; Kani checks the Q56 path's result on small operands only."
 
 [[function]]
 file = "dusk/src/math/op_gamm/interval.rs"
 name = "unsigned_ratio_wide"
-code = "e45b0d98929b4f8b"
-lean = ["Dusk.Interval.unsignedRatioWide", "Dusk.Interval.unsignedRatioWide_eq", "Dusk.Interval.ratio_has"]
+code = "fdb26fb03625f369"
+lean = ["Dusk.Limb.mulDivRem", "Dusk.Limb.mulDivRem_eq"]
 
 [[function]]
 file = "dusk/src/math/price.rs"
@@ -315,8 +368,8 @@ lean = ["Dusk.Price.price_eq", "Dusk.Price.value_amount_le"]
 [[function]]
 file = "dusk/src/math/risk.rs"
 name = "ema_decay_nad"
-code = "5c3aae9dea9723fe"
-lean = ["Dusk.Observed.weight", "Dusk.Risk.decay_bounds"]
+code = "cf163fd67960d2be"
+lean = ["Dusk.Observed.weight", "Dusk.Risk.decay_bounds", "Dusk.wideningMul_eq", "Dusk.Limb.divRemNative_eq"]
 
 [[function]]
 file = "dusk/src/math/risk.rs"
@@ -333,8 +386,9 @@ lean = ["Dusk.Risk.health_eq"]
 [[function]]
 file = "dusk/src/math/risk.rs"
 name = "price_ema"
-code = "64a578c4bbdc9baa"
-lean = ["Dusk.Risk.priceEma_between", "Dusk.Risk.priceEma_remainder", "Dusk.Observed.track_between"]
+code = "c57e691b88878443"
+lean = ["Dusk.Risk.priceEma", "Dusk.Risk.priceEma_between", "Dusk.Risk.priceEma_remainder", "Dusk.Observed.track_between"]
+gap = "two lines differ from the model: the floor of the whole step comes from div_floor_ceil_i64, which no theorem shows to be the floor the model takes (Z3 assumes it), and the remainder is rounded as sign * ((|w| + N/2) / N), equal to the model's truncated (w + sign * N/2) / N but not proved equal."
 
 [[function]]
 file = "dusk/src/math/risk.rs"
@@ -462,7 +516,7 @@ lean = ["Dusk.Leverage.heldBasis"]
 [[function]]
 file = "dusk/src/state/market.rs"
 name = "default"
-code = "1b2cf05785ddb7be"
+code = "339ee1194c8135a6"
 why = "constants"
 
 [[function]]
@@ -491,12 +545,6 @@ code = "72fe8d3cf74dad87"
 lean = ["Dusk.Referral.pay_exact", "Dusk.Referral.pay_le"]
 
 [[function]]
-file = "dusk/src/transitions/amm/compounding.rs"
-name = "apply_compounded_tranche_fee"
-code = "e45d4674458748c2"
-lean = ["Dusk.Compound.settle", "Dusk.Compound.credit_conserved", "Dusk.Compound.settle_some"]
-
-[[function]]
 file = "dusk/src/transitions/amm/curve.rs"
 name = "approximate_quotient"
 code = "7cf682283ca3cd5e"
@@ -505,7 +553,7 @@ why = "proposes a root that exact arithmetic confirms"
 [[function]]
 file = "dusk/src/transitions/amm/curve.rs"
 name = "build_in"
-code = "a4c0399cd5415798"
+code = "5ecaa9f8fa5a6a4f"
 lean = ["Dusk.Native.Parameters.frame", "Dusk.Native.Parameters.bounds_apart"]
 
 [[function]]
@@ -540,6 +588,18 @@ lean = ["Dusk.divFloorU512_eq"]
 
 [[function]]
 file = "dusk/src/transitions/amm/curve.rs"
+name = "fit_concentrated_curve"
+code = "250207e295f5192c"
+lean = ["Dusk.Native.rebuild", "Dusk.Native.rebuild_rounds", "Dusk.Native.rebuild_valid"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "fit_concentrated_curve_at_depth"
+code = "89af7d26c87e79db"
+lean = ["Dusk.Native.reference", "Dusk.Native.reference_kept", "Dusk.Native.reference_sells_base", "Dusk.Native.reference_sells_quote", "Dusk.Native.reference_deeper"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
 name = "from_base_mark"
 code = "e9d4f5e7bf00b6a5"
 lean = ["Dusk.Price.price_eq"]
@@ -564,39 +624,27 @@ lean = ["Dusk.Native.Frame.geometry", "Dusk.Native.Frame.start_backed"]
 
 [[function]]
 file = "dusk/src/transitions/amm/curve.rs"
-name = "liquidity_shares_nad"
-code = "d87f747e70043a80"
-lean = ["Dusk.Native.Parameters.share", "Dusk.Native.share_near", "Dusk.Native.peak_amplification"]
-
-[[function]]
-file = "dusk/src/transitions/amm/curve.rs"
 name = "nested_point_at_sqrt_price"
 code = "d5b88cbfa9780ac0"
 lean = ["Dusk.Native.Geometry.pointIn"]
 
 [[function]]
 file = "dusk/src/transitions/amm/curve.rs"
-name = "point_at_price_e18"
-code = "ef50f290e81bdfbd"
+name = "point_at_price_e18_prevalidated"
+code = "34982f0522cb6d0f"
 lean = ["Dusk.Native.Geometry.pointAt", "Dusk.Rounded.start"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "policy"
+code = "473f7b3bac9ee525"
+lean = ["Dusk.Native.Parameters.share", "Dusk.Native.Parameters.Valid", "Dusk.Native.share_near", "Dusk.Native.peak_amplification"]
 
 [[function]]
 file = "dusk/src/transitions/amm/curve.rs"
 name = "prepare"
 code = "ff1aa3e692cedc45"
 lean = ["Dusk.Native.Frame.geometry"]
-
-[[function]]
-file = "dusk/src/transitions/amm/curve.rs"
-name = "prepare_concentrated_cache_and_geometry_at_depth"
-code = "e025e4065c333e01"
-lean = ["Dusk.Native.reference", "Dusk.Native.reference_kept", "Dusk.Native.reference_sells_base", "Dusk.Native.reference_sells_quote", "Dusk.Native.reference_deeper"]
-
-[[function]]
-file = "dusk/src/transitions/amm/curve.rs"
-name = "prepare_concentrated_cache_and_geometry_at_point"
-code = "ecb778f4410a0520"
-lean = ["Dusk.Native.rebuild_rounds", "Dusk.Native.rebuild_valid"]
 
 [[function]]
 file = "dusk/src/transitions/amm/curve.rs"
@@ -679,9 +727,15 @@ lean = ["Dusk.Fees.components_le", "Dusk.Fees.base_split"]
 
 [[function]]
 file = "dusk/src/transitions/amm/fees.rs"
+name = "capped_divergence_outward_raw"
+code = "5fc6dd1358482d46"
+lean = ["Dusk.Divergence.cappedOutward", "Dusk.Divergence.cappedOutward_spec", "Dusk.Divergence.search_spec", "Dusk.Divergence.within_iff"]
+
+[[function]]
+file = "dusk/src/transitions/amm/fees.rs"
 name = "decay_volatility_nad"
-code = "33941eeae4278c3b"
-lean = ["Dusk.Risk.decay_bounds"]
+code = "1c7fe6c396a241ad"
+lean = ["Dusk.Risk.decay", "Dusk.Risk.decay_bounds", "Dusk.wideningMul_eq", "Dusk.Limb.divRemNative_eq", "Dusk.Limb.checkedMulDiv_eq"]
 
 [[function]]
 file = "dusk/src/transitions/amm/fees.rs"
@@ -709,12 +763,6 @@ lean = ["Dusk.Fees.components_le"]
 
 [[function]]
 file = "dusk/src/transitions/amm/fees.rs"
-name = "new"
-code = "c26acc08a823d2ad"
-lean = ["Dusk.Fees.search_spec"]
-
-[[function]]
-file = "dusk/src/transitions/amm/fees.rs"
 name = "state_potential"
 code = "d925136791117624"
 lean = ["Dusk.Fees.huber_mono"]
@@ -722,14 +770,14 @@ lean = ["Dusk.Fees.huber_mono"]
 [[function]]
 file = "dusk/src/transitions/amm/fees.rs"
 name = "uncapped_divergence_marginal_rate_raw_nad"
-code = "bd5d02595a83a4d1"
-lean = ["Dusk.Fees.marginalRate_mono"]
+code = "0236430043b6135c"
+lean = ["Dusk.Divergence.rate", "Dusk.Divergence.rate_eq", "Dusk.Fees.marginalRate", "Dusk.Fees.marginalRate_mono"]
 
 [[function]]
 file = "dusk/src/transitions/amm/fees.rs"
 name = "uncapped_divergence_state_potential_raw_saturating"
-code = "66296ad7f9253de0"
-lean = ["Dusk.Fees.potential_eq"]
+code = "f8e07d6f712f5330"
+lean = ["Dusk.Fees.potential", "Dusk.Fees.potential_eq", "Dusk.Limb.divRemNative_eq"]
 
 [[function]]
 file = "dusk/src/transitions/amm/fees.rs"
@@ -740,14 +788,15 @@ lean = ["Dusk.Fees.volatilityAfter_bounds"]
 [[function]]
 file = "dusk/src/transitions/amm/mod.rs"
 name = "advance_one_concentrated_controller_target"
-code = "66d7606c845278af"
+code = "17540a82ca4838db"
 lean = ["Dusk.Center.State.advance_between", "Dusk.Center.State.advance_kept", "Dusk.Center.State.advance_paid", "Dusk.Center.State.advance_once"]
 
 [[function]]
 file = "dusk/src/transitions/amm/mod.rs"
 name = "apply_concentrated_curve_parameter_update"
-code = "77f834605804d6db"
+code = "1eb0026b7ee0fe15"
 lean = ["Dusk.Center.Budget.reshaped", "Dusk.Observed.Ceiling.reshape_share", "Dusk.Observed.Depths.rescale_share"]
+gap = "the ceiling's loss record (`oracle_ceiling_loss`) is now rescaled with the recognized tail, rounded down the same way, but no model holds the record and no recording reads it."
 
 [[function]]
 file = "dusk/src/transitions/amm/mod.rs"
@@ -770,7 +819,7 @@ lean = ["Dusk.Center.aim_between"]
 [[function]]
 file = "dusk/src/transitions/amm/mod.rs"
 name = "current_concentrated_spot_price_e18"
-code = "eac85b97623f9302"
+code = "6e2ba37307f80a21"
 lean = ["Dusk.Price.price_eq", "Dusk.Oracle.Stored.spotPrice"]
 
 [[function]]
@@ -788,20 +837,14 @@ lean = ["Dusk.Native.scale_of_record"]
 [[function]]
 file = "dusk/src/transitions/amm/mod.rs"
 name = "evaluate_concentrated_swap_with_mark"
-code = "5d7fcdbcdb373cd9"
+code = "984a3fd3d4401a41"
 lean = ["Dusk.Fees.components_le", "Dusk.Native.Quoted.value_kept"]
 
 [[function]]
 file = "dusk/src/transitions/amm/mod.rs"
-name = "fee_bps_floor"
-code = "5bf3387955c957f0"
-kani = ["compounded_fee_split_spares_the_protocol_share"]
-
-[[function]]
-file = "dusk/src/transitions/amm/mod.rs"
 name = "finish_concentrated_swap"
-code = "381c981896656a99"
-lean = ["Dusk.Fees.claimable_split", "Dusk.Compound.settle"]
+code = "1aec2b9806e1c9b9"
+lean = ["Dusk.Native.Quoted.mono", "Dusk.Native.Quoted.value_kept"]
 
 [[function]]
 file = "dusk/src/transitions/amm/mod.rs"
@@ -818,8 +861,15 @@ why = "a comparison; Debt.ofShares gives the debt"
 [[function]]
 file = "dusk/src/transitions/amm/mod.rs"
 name = "integrated_hlp_curve_state_with_mark_nad"
-code = "16d1b65c23149216"
+code = "142f77091954d1c1"
 lean = ["Dusk.Hedge.Recorded.start_worth", "Dusk.Hedge.Recorded.start_kept"]
+
+[[function]]
+file = "dusk/src/transitions/amm/mod.rs"
+name = "kept_lp_fee"
+code = "8a6e17b18c88969e"
+lean = ["Dusk.Refill.kept", "Dusk.Refill.kept_zero"]
+gap = "no recording shows the floor of the protocol's part: at the protocol shares the `refill` recording samples, half the fee is always the smaller bound, or the kept fee is zero."
 
 [[function]]
 file = "dusk/src/transitions/amm/mod.rs"
@@ -829,27 +879,15 @@ lean = ["Dusk.Center.part", "Dusk.Center.part_pos"]
 
 [[function]]
 file = "dusk/src/transitions/amm/mod.rs"
-name = "output_denominated_dynamic_fee"
-code = "ee174b16f16957c4"
-lean = ["Dusk.Fees.components_le"]
-
-[[function]]
-file = "dusk/src/transitions/amm/mod.rs"
 name = "preliminary_swap_inputs_at_reference_price"
 code = "c53cc23114a33f23"
 lean = ["Dusk.Fees.components_le", "Dusk.Fees.base_split", "Dusk.Launch.sized_bounds"]
 
 [[function]]
 file = "dusk/src/transitions/amm/mod.rs"
-name = "prepare_current_hlp_quote"
-code = "c65eb61d5ffa9c7e"
-lean = ["Dusk.Hedge.carried_worth"]
-
-[[function]]
-file = "dusk/src/transitions/amm/mod.rs"
 name = "refill_depth_from_fee"
-code = "80ef2313115c0ea6"
-lean = ["Dusk.Refill.two_step_le", "Dusk.Refill.kept_claimable", "Dusk.Refill.Traded.lp_kept"]
+code = "a0e13ce43ca17d6a"
+lean = ["Dusk.Refill.step", "Dusk.Refill.two_step_le", "Dusk.Refill.Traded.lp_kept", "Dusk.Clamps.refillStep_spec"]
 
 [[function]]
 file = "dusk/src/transitions/amm/mod.rs"
@@ -860,14 +898,15 @@ lean = ["Dusk.Deposit.carve_priced"]
 [[function]]
 file = "dusk/src/transitions/amm/mod.rs"
 name = "sync_stale_retention_cap"
-code = "33b98009aa78a37a"
-lean = ["Dusk.Center.syncCap"]
+code = "5fca6e20378ee04f"
+lean = ["Dusk.Center.syncCap", "Dusk.Center.syncCap_eq"]
 
 [[function]]
 file = "dusk/src/transitions/amm/swap.rs"
 name = "split_claimable_fee_credit"
-code = "4958b4e4d9719b26"
+code = "e213b7a54a2cd521"
 lean = ["Dusk.Fees.claimable_split"]
+kani = ["claimable_fee_credit_split_conserves_every_atom", "claimable_fee_credit_split_stays_within_each_source"]
 
 [[function]]
 file = "dusk/src/transitions/amm_liquidation.rs"
@@ -926,7 +965,7 @@ lean = ["Dusk.Liquidation.partialOffer_spec", "Dusk.Liquidation.always_liquidata
 [[function]]
 file = "dusk/src/transitions/flash_settlement.rs"
 name = "apply_liquidation_position"
-code = "a93774b790e07f86"
+code = "19d8f07baf6fbd50"
 lean = ["Dusk.Debt.ofShares"]
 run = "never"
 why = "its only step is an argument of `require_eq!`, which the compiler counts by its failure; the recorders do run it"
@@ -964,14 +1003,16 @@ lean = ["Dusk.Interest.shares_spec", "Dusk.Interest.shares_drain"]
 [[function]]
 file = "dusk/src/transitions/interest_ledger.rs"
 name = "split_with_fraction"
-code = "a6875aa17f58f577"
+code = "48322f6c6c5ec56a"
 lean = ["Dusk.Interest.split_exact", "Dusk.Interest.split_le"]
+kani = ["split_with_fraction_never_fails_at_bps_rates"]
 
 [[function]]
 file = "dusk/src/transitions/ledger.rs"
 name = "record_swap_fee_allocation"
-code = "07a93364512ae122"
+code = "f12982227e950c14"
 lean = ["Dusk.Revenue.swapFee_conserved"]
+gap = "no recording reads the protocol's and the LPs' parts, only the custody total, so the floor of the protocol's share is tied to the model by reading."
 
 [[function]]
 file = "dusk/src/transitions/ledger.rs"
@@ -995,8 +1036,8 @@ why = "a view; no instruction reads it"
 [[function]]
 file = "dusk/src/transitions/lending/accrual.rs"
 name = "bounded_accrual_index"
-code = "9879bfc7f572035c"
-lean = ["Dusk.Debt.index_ceiling_iff", "Dusk.Accrual.step_total"]
+code = "b04160e4125f4d76"
+lean = ["Dusk.Debt.boundedRes", "Dusk.Debt.index_ceiling_iff", "Dusk.Accrual.step_total"]
 
 [[function]]
 file = "dusk/src/transitions/lending/accrual.rs"
@@ -1007,8 +1048,8 @@ lean = ["Dusk.Debt.ofShares"]
 [[function]]
 file = "dusk/src/transitions/lending/accrual.rs"
 name = "unbounded_accrual_index"
-code = "219608217149bd8d"
-lean = ["Dusk.Debt.accrue", "Dusk.Accrual.step_total"]
+code = "c0d1fc5ac4f24943"
+lean = ["Dusk.Debt.accrue", "Dusk.Debt.accrue_exact", "Dusk.Accrual.step_total"]
 
 [[function]]
 file = "dusk/src/transitions/lending/debt.rs"
@@ -1069,7 +1110,7 @@ lean = ["Dusk.Debt.burnFor_cash_le", "Dusk.Debt.burnFor_max"]
 [[function]]
 file = "dusk/src/transitions/lending/debt.rs"
 name = "shares_to_debt"
-code = "f354ec73c43ed1b1"
+code = "6ea9ad3c52baf817"
 lean = ["Dusk.Debt.ofShares", "Dusk.Debt.sum_ofShares_le"]
 
 [[function]]
@@ -1182,13 +1223,13 @@ lean = ["Dusk.Lending.crowding", "Dusk.Lending.reissue_le"]
 [[function]]
 file = "dusk/src/transitions/lending/mod.rs"
 name = "pessimistic_borrow_cpmm"
-code = "6b60f9695be01869"
-lean = ["Dusk.Lending.Shadow.Priced", "Dusk.Lending.atPrice_base", "Dusk.Lending.atPrice_quote"]
+code = "300ff7a09b044d86"
+lean = ["Dusk.Lending.Shadow.Priced", "Dusk.Lending.atPrice_base", "Dusk.Lending.atPrice_quote", "Dusk.Lending.tailAt_le"]
 
 [[function]]
 file = "dusk/src/transitions/lending/mod.rs"
 name = "pessimistic_concentrated_curve"
-code = "be5ddcf6a3be1295"
+code = "ba028d410dc16dbb"
 run = "never"
 why = "a preview; no instruction calls it"
 
@@ -1219,14 +1260,14 @@ lean = ["Dusk.Leverage.run_kept", "Dusk.Junior.Owed.lent"]
 [[function]]
 file = "dusk/src/transitions/lending/preview.rs"
 name = "borrow_capacity_quote_with_market_fees"
-code = "19b8acd220d34b60"
+code = "853a62a4f364fa88"
 run = "never"
 why = "a preview; it returns the last amount that borrow's own checks accept"
 
 [[function]]
 file = "dusk/src/transitions/lending/preview.rs"
 name = "position_capacity_quote_with_market_fees"
-code = "693a7a45671ddc44"
+code = "38ec6a334e46fe04"
 run = "never"
 why = "a preview; the instruction computes everything again"
 
@@ -1284,8 +1325,9 @@ lean = ["Dusk.Leverage.entryLimit"]
 [[function]]
 file = "dusk/src/transitions/leverage.rs"
 name = "require_position_initial_leverage_health"
-code = "a0c66ba4ae94dfb9"
+code = "e47f05ba179a2c6c"
 lean = ["Dusk.Leverage.admits_spec", "Dusk.Leverage.symmetric_follows", "Dusk.Leverage.covered_sum"]
+gap = "the emergency sale is now checked on this position's credit added to the others' credit, each after its own transfer fee. The `admission` recording and its model sell the side's whole exposure after one fee, so with a transfer fee the program's sale can be lower than the model's, and the comparison shows that only as refusals by the program alone."
 
 [[function]]
 file = "dusk/src/transitions/leverage_margins.rs"
@@ -1314,34 +1356,33 @@ lean = ["Dusk.Margin.reduce_equity"]
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "apply_concentrated_hlp_recovery"
-code = "417648240795744d"
+code = "85290ff7982e5b8e"
 lean = ["Dusk.Recovery.bonus_le", "Dusk.Recovery.bonus_fair"]
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "asset_value_in_target_nad_with_prices"
-code = "1de0af265e7f17b4"
+code = "9d02c840b4cd8870"
 lean = ["Dusk.Entry.value"]
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
-name = "canonical_debt_for_proportional_claim_with_carry"
-code = "63f293bc233a4143"
-lean = ["Dusk.HlpDebt.canonical_spec", "Dusk.HlpDebt.canonical_isSome", "Dusk.HlpDebt.canonical_young"]
-run = "partly"
-why = "the step left out takes over from a product of 2^128; Dusk.mulDivRem_eq covers it"
+name = "consume"
+code = "7c4c3fcf4901fc4a"
+lean = ["Dusk.Terminal.close", "Dusk.Terminal.Close.conserved"]
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
-name = "consume"
-code = "aa3904d3963c0aaa"
-lean = ["Dusk.Trade.run_spec", "Dusk.Terminal.Close.conserved"]
+name = "convert"
+code = "bf252099492e0c39"
+lean = ["Dusk.Settlement.conv", "Dusk.Settlement.conv_mono", "Dusk.Settlement.conv_part"]
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "current_hlp_entry_state_with_prices"
-code = "6b276e7b5bde254c"
-lean = ["Dusk.Entry.settled_reads"]
+code = "7a02e8770df816e3"
+lean = ["Dusk.Debt.ofShares"]
+why = "only sorts a vault into a disposition, which decides whether an entry is refused; Debt.ofShares gives the debt"
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
@@ -1352,14 +1393,15 @@ lean = ["Dusk.Entry.value"]
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "deposit_single_sided"
-code = "a18b6b4431e3690f"
-lean = ["Dusk.Entry.mint", "Dusk.Entry.holders_keep", "Dusk.Entry.entrant_le", "Dusk.Entry.premium_covers"]
+code = "755bf6cf841349cb"
+lean = ["Dusk.Entry.mint", "Dusk.Entry.holders_keep", "Dusk.Entry.holders_keep_total", "Dusk.Entry.entrant_total", "Dusk.Entry.entrant_ge", "Dusk.Entry.premium_covers"]
+gap = "no theorem that the entry's own rebuild adds the whole backing to the vault's exact value; where it adds less, the entrant bears it. No theorem that its check after the rebuild never refuses a vault the settlement left."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
-name = "hlp_debt_step_atoms"
-code = "df7d691e3c7267fb"
-lean = ["Dusk.HlpDebt.step"]
+name = "hlp_debt_within"
+code = "ace0952e930c69af"
+lean = ["Dusk.Settlement.within", "Dusk.Settlement.within_le", "Dusk.Settlement.within_ge"]
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
@@ -1369,9 +1411,22 @@ lean = ["Dusk.Terminal.mark"]
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "hlp_exact_nav"
+code = "59fa9b0780db6f1e"
+gap = "no model: the entry model takes the exact values before and after as inputs, which the recorder computes with this function, and no theorem ties them to the value the settlement keeps"
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "hlp_exit_debt_shares"
 code = "0bef38a772960e66"
 lean = ["Dusk.HlpDebt.exitShares"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "hlp_funding_on_basis"
+code = "985c3d637b4a6d53"
+run = "never"
+gap = "only the deposit and exit instructions and a preview call it, so no recorder can; no model of the funding it counts against the daily limit, rounded down to whole atoms"
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
@@ -1387,6 +1442,12 @@ lean = ["Dusk.Recovery.gap"]
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "hlp_rounding_atoms"
+code = "7813d0744b7cbe22"
+gap = "an allowance, rounded up; no theorem says a rebuild leaves a vault's gap within it, and the rescue model takes it as an input"
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "hlp_terminal_marks"
 code = "3834d37900b0c971"
 lean = ["Dusk.Terminal.mark"]
@@ -1395,19 +1456,19 @@ lean = ["Dusk.Terminal.mark"]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "hlp_valuation_from_values"
 code = "79f1bc9520555d39"
-lean = ["Dusk.Entry.residual_le"]
+why = "only sorts a vault: the trade that would close its exposure is compared with tolerances and stored, never paid out"
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "prepare_concentrated_hlp_transition"
-code = "9e2b391ac2d26f25"
-lean = ["Dusk.Hedge.carry_exact", "Dusk.Hedge.End.ordinary_loss"]
+code = "d3b15ad42fd1fc2e"
+gap = "no theorem for its own step, the output's rounding carry (one atom when the output's fraction of an atom exceeds the start's); the rebuild it hands on is Settlement.lean's"
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "prepare_concentrated_hlp_transition_from_end"
-code = "afca98299a77927f"
-lean = ["Dusk.Hedge.End.settle_isSome", "Dusk.Hedge.End.ordinary_loss", "Dusk.Hedge.End.ordinary_loss_young", "Dusk.Hedge.End.value_loss"]
+code = "665f354961c9f479"
+lean = ["Dusk.Settlement.Start.reserves", "Dusk.Settlement.Start.ownAfterTrade", "Dusk.Settlement.Start.ownInPlace", "Dusk.Settlement.Start.reserves_accounts", "Dusk.Settlement.Start.frozen_kept"]
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
@@ -1430,8 +1491,8 @@ why = "only sorts a refused deposit into its reason"
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "recognized_hlp_residual_exposure"
-code = "4e7723d16ab706bb"
-lean = ["Dusk.Entry.settled_reads", "Dusk.Entry.one_step_refused"]
+code = "996380e8c043ea8f"
+gap = "no theorem for its tolerance, the settlement's rounding (hlp_settlement_rounding_nad): that a vault the settlement left reads zero, so an entry's check accepts it, is open"
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
@@ -1441,9 +1502,17 @@ lean = ["Dusk.Terminal.returned_covers", "Dusk.Terminal.returned_near"]
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "settle_hlp_equity"
+code = "4134f27b23249fc6"
+lean = ["Dusk.Settlement.Input.settle", "Dusk.Settlement.leftover", "Dusk.Settlement.Input.settle_accounts", "Dusk.Settlement.outside_lt", "Dusk.Settlement.Input.settle_debt_le", "Dusk.Settlement.Input.settle_claim_le", "Dusk.Settlement.leftover_le"]
+run = "partly"
+gap = "not measured on this code: the recorders may not reach a short vault whose rest can't pay for the smaller debt (its `equity / 2` test there). With forfeited receipts their part of the leftover stays in the pool, which no theorem limits to an atom (outside_lt assumes every receipt live)."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "settled_close_target_amount"
-code = "2b156f0ed9673675"
-lean = ["Dusk.Exit.settle", "Dusk.Exit.caps_fair", "Dusk.Exit.exit_kept"]
+code = "1f94d72102ec3f22"
+lean = ["Dusk.Exit.settle", "Dusk.Exit.sell", "Dusk.Exit.settle_swap", "Dusk.Exit.caps_fair", "Dusk.Exit.exit_kept"]
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
@@ -1454,14 +1523,15 @@ lean = ["Dusk.Exit.claim"]
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/flash.rs"
 name = "hlp_flash_claims_nad"
-code = "d5c2581f82296814"
-lean = ["Dusk.Recovery.Rescue"]
+code = "02f7ad4201146955"
+gap = "no model: the rescue model takes these claims as inputs; a frozen vault's point at the EMA and the pro-rata floor are not modelled"
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/flash.rs"
-name = "quote_hlp_flash_recovery"
-code = "3ff1d8b78ffb8146"
-lean = ["Dusk.Recovery.Rescue.quote_spec", "Dusk.Recovery.rescue_pays", "Dusk.Recovery.rescue_keeps", "Dusk.Recovery.terminal_pays"]
+name = "price_hlp_flash_recovery"
+code = "aaa0f68297b7d994"
+lean = ["Dusk.Recovery.Rescue.quote", "Dusk.Recovery.Rescue.quote_spec", "Dusk.Recovery.Rescue.quote_covers", "Dusk.Recovery.Rescue.nav_floor", "Dusk.Recovery.terminalQuote", "Dusk.Recovery.terminalQuote_pays"]
+gap = "the model of a full close (Recovery.terminalQuote) leaves out the rounding allowance the program also takes off the gap before the discount, and the price band a frozen vault's rescue must meet is not modelled"
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/flash.rs"
@@ -1470,15 +1540,9 @@ code = "34eb7e6a73cef7ef"
 lean = ["Dusk.Observed.Side.refresh_same_slot", "Dusk.Observed.capStart_le"]
 
 [[function]]
-file = "dusk/src/transitions/liquidity/hlp/flash.rs"
-name = "settle_hlp_flash_recovery"
-code = "cec38316f436f066"
-lean = ["Dusk.Hedge.rescue_total", "Dusk.Hedge.rescue_fair", "Dusk.Hedge.rescue_settles"]
-
-[[function]]
 file = "dusk/src/transitions/liquidity/hlp/flash_terminal.rs"
 name = "settle_terminal_hlp_flash"
-code = "fbf66c3b2d31a5dd"
+code = "b4d2b4933535de22"
 lean = ["Dusk.Terminal.flash_conserved"]
 
 [[function]]
@@ -1489,41 +1553,23 @@ lean = ["Dusk.Terminal.credit_split"]
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/integrated.rs"
-name = "apply_compounded_srlp_fee_to_end"
-code = "678a0410c3534790"
-lean = ["Dusk.Native.Compounded.product", "Dusk.Rounded.compounded"]
-
-[[function]]
-file = "dusk/src/transitions/liquidity/hlp/integrated.rs"
 name = "quote_integrated_exact_in"
-code = "0bec6b57f9dca1ae"
-lean = ["Dusk.Hedge.State.anchored"]
+code = "2152c7db44c0e629"
+lean = ["Dusk.Hedge.State.anchored", "Dusk.Hedge.State.Ready.point_eq"]
 run = "partly"
-why = "the steps left out belong to a search that never has to start, which Dusk.Hedge.State.anchored shows"
+why = "the steps left out belong to a search whose first try, the curve's own quote, is accepted: the point moves one for one with the traded reserves (Dusk.Hedge.State.Ready.point_eq, Dusk.Hedge.State.anchored)"
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/integrated.rs"
 name = "reconstruct_hlp_endpoint"
-code = "5a863e33d7514551"
+code = "ad0afe3a1a6e69cb"
 lean = ["Dusk.Hedge.State.baseDebt", "Dusk.Hedge.Book.price_kept"]
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/integrated.rs"
-name = "reconstruct_hlp_ownership"
-code = "25f028300ec08f95"
-lean = ["Dusk.HlpDebt.Ownership", "Dusk.Hedge.Book.vault_kept", "Dusk.Hedge.Book.ordinary_kept"]
-
-[[function]]
-file = "dusk/src/transitions/liquidity/hlp/integrated.rs"
 name = "reconstructed_curve_point"
-code = "5ed281d2e5dcaf50"
+code = "7df5219c3c7ab537"
 lean = ["Dusk.Hedge.State.pointBase", "Dusk.Hedge.State.Ready.point_eq"]
-
-[[function]]
-file = "dusk/src/transitions/liquidity/hlp/integrated.rs"
-name = "with_funding_carry_cover"
-code = "598105a399dc7567"
-lean = ["Dusk.Hedge.baseCover", "Dusk.Hedge.quoteCover", "Dusk.Hedge.carried_worth"]
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/mod.rs"
@@ -1556,6 +1602,19 @@ code = "0231459c4682c82b"
 lean = ["Dusk.Recovery.bonus_le", "Dusk.Recovery.bonus_fair", "Dusk.Recovery.bonus_split"]
 
 [[function]]
+file = "dusk/src/transitions/liquidity/hlp/rounding.rs"
+name = "settlement_rounding_atoms"
+code = "9f2c1093c7b82d77"
+lean = ["Dusk.FeeOrder.selfRounding_eq", "Dusk.Settlement.rounding_covers"]
+gap = "the case paid in the other token, valued at the higher of price and EMA and rounded up, has no model, and whether it covers the rebuild after the price moves is open"
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/rounding.rs"
+name = "trade_rounding"
+code = "65f179c58962caa0"
+gap = "no model computes it: the trade model takes each vault's rounding as an input. Its one step floors what a vault is sure to earn from the trade's fee."
+
+[[function]]
 file = "dusk/src/transitions/liquidity/mod.rs"
 name = "first_deposit_quote_credit"
 code = "eda6ccc87e9db99c"
@@ -1570,8 +1629,9 @@ lean = ["Dusk.Deposit.Launch.start_price", "Dusk.Deposit.Launch.bootstrap_accept
 [[function]]
 file = "dusk/src/transitions/liquidity/mod.rs"
 name = "preview_add_liquidity"
-code = "49f458a44d10cc95"
-lean = ["Dusk.Deposit.Pool.add_spec", "Dusk.Deposit.Pool.add_kept", "Dusk.Deposit.Pool.add_again", "Dusk.Deposit.Moves.kept"]
+code = "25f66ab9ab08def0"
+lean = ["Dusk.Deposit.Pool.add_spec", "Dusk.Deposit.Pool.add_kept", "Dusk.Deposit.Pool.add_again", "Dusk.Deposit.Moves.kept", "Dusk.Deposit.Launch.amounts_within", "Dusk.Deposit.Launch.start_again"]
+gap = "A first deposit into a pool reset to its 1,000 locked shares (`awaits_first_liquidity` with shares outstanding) mints no new lock and takes no junior seed. Launch.start models only a pool without shares, and no recording reaches the reset case."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/mod.rs"
@@ -1589,15 +1649,16 @@ lean = ["Dusk.Shares.mint_price"]
 
 [[function]]
 file = "dusk/src/transitions/liquidity/mod.rs"
-name = "scale_hlp_pricing_offsets"
-code = "cfd0d54da0003847"
-lean = ["Dusk.Refill.scaleRest"]
+name = "scale_hlp_pricing_point"
+code = "c26b350b44b4f29e"
+run = "never"
+gap = "no recorder reaches its rounding: LP deposits and exits are recorded only where the curve prices the whole inventory, and then it returns first. No model: Refill.scaleRest described the remainder that scale_hlp_pricing_offsets scaled; this scales the priced point instead."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/mod.rs"
 name = "srlp_for_deposit"
-code = "443de2b5497f4745"
-lean = ["Dusk.Deposit.Pool.paid", "Dusk.Deposit.Pool.paid_again"]
+code = "8f68645aa2fa38eb"
+lean = ["Dusk.Deposit.Pool.paid", "Dusk.Deposit.Pool.paid_again", "Dusk.Deposit.Launch.start", "Dusk.Deposit.Launch.start_supply"]
 
 [[function]]
 file = "dusk/src/transitions/market_config.rs"
@@ -1614,14 +1675,15 @@ lean = ["Dusk.Launch.Limits.fee_bounds", "Dusk.Launch.sized_next"]
 [[function]]
 file = "dusk/src/transitions/market_config.rs"
 name = "effective_market_cap_fee_bps_at"
-code = "b4cb1c65e21c0c1a"
-lean = ["Dusk.Launch.Schedule.priced_antitone"]
+code = "2ad90462ad8363d0"
+lean = ["Dusk.Launch.Schedule.priced_antitone", "Dusk.Launch.Schedule.priced_bounds"]
 
 [[function]]
 file = "dusk/src/transitions/oracle.rs"
 name = "checkpoint_oracle_risk_depth"
-code = "98c1e6f29281a199"
-lean = ["Dusk.Observed.Ceiling.run_share", "Dusk.Observed.Ceiling.checkpoint_same"]
+code = "83f313868cc607ac"
+lean = ["Dusk.Observed.Ceiling.run_share", "Dusk.Observed.Ceiling.checkpoint_same", "Dusk.Clamps.checkpoint_spec"]
+gap = "the loss record (`oracle_ceiling_loss`) is only in Clamps.checkpoint, a transcription that no recording compares: the `ceiling` recording starts with no record and does not read it."
 
 [[function]]
 file = "dusk/src/transitions/oracle.rs"
@@ -1650,8 +1712,8 @@ lean = ["Dusk.Outflow.over_iff", "Dusk.Outflow.outflow_le"]
 [[function]]
 file = "dusk/src/transitions/outflow.rs"
 name = "decay_nad"
-code = "8543ed5b7e5bc087"
-lean = ["Dusk.Outflow.decay_near"]
+code = "8fc83e3983321411"
+lean = ["Dusk.Outflow.decay_near", "Dusk.Clamps.decayNad_eq", "Dusk.Clamps.decayNad_near"]
 
 [[function]]
 file = "dusk/src/transitions/outflow.rs"
@@ -1742,7 +1804,7 @@ why = "constants"
 [[function]]
 file = "dusk/src/transitions/tranches/seed.rs"
 name = "compound_junior_seed"
-code = "f60a33cd43b14617"
+code = "c005777d53a32b14"
 lean = ["Dusk.Junior.Tranche.seed_valid", "Dusk.Junior.Tranche.seed_opening", "Dusk.Junior.Tranche.seed_price"]
 
 [[function]]
@@ -1783,10 +1845,17 @@ lean = ["Dusk.Junior.Tranche.opened"]
 kani = ["tranche_creator_seed_never_fails"]
 
 [[function]]
+file = "dusk/src/transitions/tranches/tranche_income.rs"
+name = "sure_senior_swap_fee"
+code = "fca8c0069f5d81ec"
+gap = "no model or harness. Its claim, that `allocate` gives senior at least this much of a swap fee of at least `credit` whatever the carry, holds because the carry is below 10,000 (Revenue.bpsShare_exact), but no theorem states it, and the trade model takes the settlement rounding it lowers as an input."
+
+[[function]]
 file = "dusk/src/transitions/tranches/tranche_revenue.rs"
 name = "allocate"
-code = "dc91adb47ce79c84"
+code = "bca6689b6a9c3f91"
 lean = ["Dusk.Revenue.bpsShare_exact"]
+kani = ["tranche_revenue_split_conserves_every_atom"]
 
 [[function]]
 file = "leverage_delegate/src/instructions/entry/create.rs"
@@ -1797,6 +1866,56 @@ run = "never"
 why = "the handler moves tokens, so no recorder can call it; the model follows its code"
 
 [[function]]
+file = "leverage_delegate/src/instructions/fee/execute.rs"
+name = "pay_shares"
+code = "884bf18043593f8e"
+run = "never"
+gap = "needs the instruction's accounts, so no recorder can call it, and no model has the executor's share, floor(claimed * keeper_fee_bps / 10,000), or the protocol fee capped at what that leaves. By reading, the share rounds down and the two never pay out more than the claim."
+
+[[function]]
+file = "leverage_delegate/src/instructions/fee/execute.rs"
+name = "price_in_band"
+code = "33109e5ed491528b"
+run = "never"
+why = "needs the instruction's accounts, so no recorder can call it; its one step is mul_div_floor (FeeOrder.mulDivFloor_eq), and rounding the gap down only narrows the owner's band"
+
+[[function]]
+file = "leverage_delegate/src/instructions/fee/math.rs"
+name = "base_value"
+code = "5d73fe0aef1281ec"
+lean = ["Dusk.FeeOrder.baseValue_eq"]
+
+[[function]]
+file = "leverage_delegate/src/instructions/fee/math.rs"
+name = "less_bps"
+code = "18dad8c325b8dd5f"
+lean = ["Dusk.FeeOrder.lessBps_eq", "Dusk.FeeOrder.lessBps_bounds", "Dusk.FeeOrder.lessBps_panic"]
+
+[[function]]
+file = "leverage_delegate/src/instructions/fee/math.rs"
+name = "mul_div_floor"
+code = "93d1ab2f915df133"
+lean = ["Dusk.FeeOrder.mulDivFloor_eq"]
+
+[[function]]
+file = "leverage_delegate/src/instructions/fee/math.rs"
+name = "proportional_srlp"
+code = "7be836ad8dd1ac6b"
+lean = ["Dusk.FeeOrder.proportionalSrlp_eq", "Dusk.FeeOrder.proportionalSrlp_le_dusk"]
+
+[[function]]
+file = "leverage_delegate/src/instructions/fee/math.rs"
+name = "quote_value"
+code = "606b4c7d20cba14b"
+lean = ["Dusk.FeeOrder.quoteValue_eq"]
+
+[[function]]
+file = "leverage_delegate/src/instructions/fee/math.rs"
+name = "rebalancing_swap"
+code = "43e6bbc5588f3008"
+lean = ["Dusk.FeeOrder.rebalancingSwap_base", "Dusk.FeeOrder.rebalancingSwap_quote", "Dusk.FeeOrder.rebalancingSwap_none", "Dusk.FeeOrder.base_residual", "Dusk.FeeOrder.quote_residual"]
+
+[[function]]
 file = "leverage_delegate/src/instructions/fees.rs"
 name = "order_protocol_fee"
 code = "e6def81a4c475d5b"
@@ -1805,7 +1924,7 @@ lean = ["Dusk.Orders.part_bounds", "Dusk.Orders.part_add"]
 [[function]]
 file = "leverage_delegate/src/instructions/hlp/execute.rs"
 name = "handle_execute"
-code = "28557e393cc645a3"
+code = "9cf4263f91b14c01"
 lean = ["Dusk.Orders.exit_spec", "Dusk.Orders.exit_isSome"]
 run = "never"
 why = "the handler moves tokens, so no recorder can call it; the model follows its code"
