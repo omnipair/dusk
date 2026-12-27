@@ -146,7 +146,8 @@ Every loss path keeps one point (README, "Losses never move the price"):
 | Full hLP flash close | the point at entry | `settle_terminal_hlp_flash` |
 | Partial flash rescue of a frozen vault | the point at settle | `settle_hlp_flash_recovery` (`preserve_hlp_pricing_point(pre)`) |
 | Freezing a negative vault | the price (`freeze_hlp_vault_from_basis`) | `freeze_negative_hlp_vaults` |
-| hLP entry, exit and funding settlement | the point before | `ConcentratedHlpTransition::install` (`with_pricing_point`), `withdraw_single_sided` (`preserve_hlp_pricing_point`), `settle_hlp_funding` |
+| hLP entry, exit and funding settlement | the point before | `ConcentratedHlpTransition::install` (`with_pricing_point`), `withdraw_single_sided` (`keep_hlp_exit_pricing_point`, on every exit), `settle_hlp_funding` |
+| Recenter bucket release (ramp step to CPMM, controller update of a CPMM market) | the point before | `release_protected_recenter_reserves` (`preserve_hlp_pricing_point`) |
 
 `ConcentratedCurvePoint::within_inventory` returns the point if the inventory
 backs it, else the point on its own ray where the inventory runs out (the
@@ -163,8 +164,9 @@ zero-slippage exchange between the vaults and the ordinary inventory) and pay
 accrued funding, and the priced point is kept within the inventory that
 leaves. Measured: an hLP entry that settled about two days of funding shrank
 the ordinary point by 1e-6 and left 66 quote atoms unpriced, price
-unchanged. One state breaks this: an exit while an external write-off's
-vault rebuild is still pending (8.2).
+unchanged. An exit keeps the point whether or not it pays funding, so an
+exit while an external write-off's vault rebuild is still pending keeps the
+price too (8.2, fixed).
 
 ### 2.4 Authorized movers (M)
 
@@ -278,7 +280,7 @@ movers with their own rows (M-ramp, M-recenter); they decide once per slot.
 | 23 | set_market_reduce_only | market/set_reduce_only.rs | A | kept | outflow meter advance | — | — | `Outflow` family |
 | 24 | lower_outflow_cap | market/set_reduce_only.rs → `lower_outflow_operator_caps` | A | kept | caps | — | — | code reading |
 | 25 | announce_operator_change | operator.rs | N | — | proposal | — | — | code reading |
-| 26 | execute_operator_change | AMI, `execute_parameter_updates_authenticated` → BIND → `execute_parameter_updates_inner` → `finalize_amm_transition` | A (+ schedules a ramp) | kept exactly; a shape change is only scheduled (old shape kept until the first ramp step); a fee change changes what trades pay, not `p` | accrual; bucket released on a controller update of a CPMM market | risk refreshed at the unchanged spot | — | tested exact (outflow cap, tranche, hLP limit, scheduling); fee and tranche: point, curve and price exact, quotes within the trade's fee | 
+| 26 | execute_operator_change | AMI, `execute_parameter_updates_authenticated` → BIND → `execute_parameter_updates_inner` → `finalize_amm_transition` | A (+ schedules a ramp) | kept exactly; a shape change is only scheduled (old shape kept until the first ramp step); a fee change changes what trades pay, not `p` | accrual; a bucket released on a controller update of a CPMM market joins the unpriced remainder (8.1) | risk refreshed at the unchanged spot | — | tested exact (outflow cap, tranche, hLP limit, scheduling, controller update releasing a bucket); fee and tranche: point, curve and price exact, quotes within the trade's fee | 
 | 27 | resolve_operator_change | operator.rs | N | — | — | — | — | code reading |
 | 28 | remove_market_manager | operator.rs | N | — | — | — | — | code reading |
 | 29 | initialize_operator_revenue | operator_revenue.rs | N | — | — | — | — | code reading |
@@ -319,7 +321,7 @@ movers with their own rows (M-ramp, M-recenter); they decide once per slot.
 | 78 | rotate_hlp_cohort | `retire_hlp_cohort` (a terminally closed vault only) | N | — | vault bookkeeping; its srLP and live legs are already zero | — | — | code reading |
 | 79 | burn_retired_hlp_receipt | yield accrual, burn | N | — | — | — | — | code reading |
 | 80 | deposit_single_sided | BIND, AMI, ramp + controller, `checkpoint_hlp_vaults`, `deposit_single_sided` (funding settled, re-hedge, `install`), finalize | K | price kept; ordinary point never grows | srLP minted to the vault, borrowed leg | depth observation | entrant pays NAV incl. waiting fees and bucket premium | `HlpDeposit` family |
-| 81 | withdraw_single_sided | terminal vault: burn only (N). Otherwise BIND, reconcile, AMI, UPD-LC, `settle_hlp_funding`, `withdraw_single_sided`, finalize | K | price kept; ordinary point never grows | srLP burned, debt repaid, payout | depth observation | — | `HlpWithdraw` family, `an_hlp_exit_with_an_unpriced_remainder_keeps_the_price`; violated after an external write-off before the rebuilding swap (8.2) |
+| 81 | withdraw_single_sided | terminal vault: burn only (N). Otherwise BIND, reconcile, AMI, UPD-LC, `settle_hlp_funding`, `withdraw_single_sided`, finalize | K | price kept; ordinary point never grows | srLP burned, debt repaid, payout | depth observation | — | `HlpWithdraw` family (with and without the funding settle first), `an_hlp_exit_with_an_unpriced_remainder_keeps_the_price`, `an_hlp_exit_after_interleaved_losses_keeps_the_price`, `hlp_exits_before_the_rebuilding_swap_keep_the_price` (8.2) |
 | 82 | fallback (transfer hook) | AMI-data, protocol booking, `reconcile_live_hlp_supply`, fee carry | A | kept | accrual, lanes | — | — | `Accrue`, `BookProtocol` families |
 | 83–90 | legacy retirement (`legacy-retirement` build only; no `transitions` module) | retirement/*.rs | N | — | legacy accounts and custody | — | reviewed owners | code reading |
 
@@ -344,8 +346,8 @@ movers with their own rows (M-ramp, M-recenter); they decide once per slot.
 | `PreparedSwap::finalize_state`/`apply`, `apply_leverage_lifecycle_transition` | M-swap (+ A for the lending legs) | quoted endpoint | swap and sale tests |
 | `refill_depth_from_fee`, `refill_depth_after_trade` | M-refill | funded step | swap test, `depth_refill.rs` |
 | `advance_one_amm_controller_target`, `commit_concentrated_recenter` | M-recenter | 2.4 | `recenters_move_only_the_center_as_the_controller_models` |
-| `advance_concentration_ramp`, `apply_concentrated_curve_parameter_update` | M-ramp | 2.4, except the bucket release (8.1) | `ramp_steps_reshape_unchanged_inventory_on_schedule`, `a_ramp_step_that_releases_the_bucket_keeps_the_price` (ignored, known violation) |
-| `release_protected_recenter_reserves` | — | credits the bucket to reserves and lets the next refit price it (8.1) | same |
+| `advance_concentration_ramp`, `apply_concentrated_curve_parameter_update` | M-ramp | 2.4; the step that reaches CPMM releases the bucket first, at the kept point (8.1) | `ramp_steps_reshape_unchanged_inventory_on_schedule`, `a_ramp_step_that_releases_the_bucket_keeps_the_price`, `ramp_steps_that_release_a_held_bucket_keep_the_price`, `a_release_beside_hlp_vaults_keeps_the_price`, `a_ramp_step_that_releases_a_bucket_rescales_depth_records_by_the_shape_alone` |
+| `release_protected_recenter_reserves` | K | credits the bucket to reserves as unpriced remainder; the point before is kept within the inventory (8.1) | same, `a_controller_update_that_releases_the_bucket_keeps_the_price` |
 | `lock_protected_recenter_reserve` | A | the bucket is outside `curve_reserve` | swap families |
 | `bind_oracle` | M-report | 2.4 | `oracle_reports_move_the_guided_mark_as_modeled` |
 | `checkpoint_oracle_risk_depth` | O only | the recognized-depth ceiling, not reserves | refill tests |
@@ -378,7 +380,7 @@ movers with their own rows (M-ramp, M-recenter); they decide once per slot.
 
 A statement of the obligation in Lean syntax; it is not compiled, and
 `trace`, `curveTrade`, `stepToward`, `funded` and `scheduled` name the models
-it would need (most exist in `C:/fvl` under other names, section 7.2).
+it would need (most exist in `formal/lean` under other names, section 7.2).
 
 ```lean
 /-- Executable curve state: priced point (nad), center, shape, guided report. -/
@@ -436,7 +438,7 @@ of models, and the composition is tested.
 
 ### 7.2 What is proved, bounded, tested or assumed
 
-Proved items are proved of the Lean models in `C:/fvl`, which the formal
+Proved items are proved of the Lean models in `formal/lean`, which the formal
 package wrote against `89e25446`; 70 of its 328 described functions have
 changed since (package notes). The correspondence of a model to the current
 Rust is itself only tested (differential recorders), so "proved" below means
@@ -465,7 +467,8 @@ proved of the model.
 | Ramp steps reshape unchanged inventory on schedule | tested | `ramp_steps_reshape_unchanged_inventory_on_schedule` |
 | Reports move the guided mark by `(O'/O)^λ` | tested | `oracle_reports_move_the_guided_mark_as_modeled` |
 | Swaps that pay hLP funding end at their quoted end | tested (up to a year of funding) | `a_swap_that_pays_hlp_funding_ends_at_its_quoted_price` |
-| hLP exits with a remainder keep the price; a same-slot hLP round trip never pays | tested | `an_hlp_exit_with_an_unpriced_remainder_keeps_the_price`, `an_hlp_round_trip_never_pays_with_or_without_a_remainder` |
+| hLP exits with a remainder, or before the rebuilding swap, keep the price; a same-slot hLP round trip never pays | tested | `an_hlp_exit_with_an_unpriced_remainder_keeps_the_price`, `an_hlp_exit_after_interleaved_losses_keeps_the_price`, `hlp_exits_before_the_rebuilding_swap_keep_the_price`, `an_hlp_round_trip_never_pays_with_or_without_a_remainder` |
+| A bucket release keeps the price; the shape change after it rescales depth records by the shape alone | tested | `a_ramp_step_that_releases_the_bucket_keeps_the_price`, `ramp_steps_that_release_a_held_bucket_keep_the_price`, `a_release_beside_hlp_vaults_keeps_the_price`, `a_controller_update_that_releases_the_bucket_keeps_the_price`, `a_ramp_step_that_releases_a_bucket_rescales_depth_records_by_the_shape_alone` |
 | Operator bundles keep the price | tested | `operator_bundles_keep_the_price` |
 | Random interleavings keep every frame | tested | `random_interleavings_keep_every_frame` |
 | Spot elasticity at most one at fixed center and shape | argued (2.3); assumed by the price allowance | — |
@@ -475,46 +478,68 @@ proved of the model.
 
 ## 8. Findings
 
-### 8.1 A ramp step to CPMM releases the recenter bucket at a price jump (known violation)
+### 8.1 A ramp step to CPMM released the recenter bucket at a price jump (fixed, `5eb00162`)
 
 `advance_concentration_ramp` releases the protected recenter bucket into the
-curve reserves when the step reaches CPMM (`release_protected_recenter_reserves`)
-and refits there. The bucket is retained surcharge in whichever asset traders
-paid it in, so unless it is in price proportion the executable price jumps at
-the scheduled slot by the bucket's imbalance. Measured on a 1M-a-side 4x pool
-against the same schedule without a bucket: a one-sided bucket of 1% of a side
-moves spot 99 bps, 0.1% moves it 10 bps, 0.01% 1 bp; a balanced one only adds
-depth. The README's core invariants say retained surcharge becomes srLP
-principal "only in the center move it funds", and the ramp's permission is to
-reprice unchanged inventory. The release is value-neutral for LPs (the bucket
-is theirs), but the jump is a non-trade price move at a public slot that
-arbitrage collects from the LPs, second order in its size (about `x·ε²/8` for
-a jump `ε` on a CPMM side `x`; 12.5 base tokens on the 1% case). The same
-release runs in `execute_parameter_updates_inner` on a `CenterController`
-update of a CPMM market, which only a bucket left from before a ramp could
-reach. Test: `a_ramp_step_that_releases_the_bucket_keeps_the_price`
-(`#[ignore = "known violation: ..."]`). Owner question in DECISIONS.md.
+curve reserves when the step reaches CPMM (`release_protected_recenter_reserves`).
+The bucket is retained surcharge in whichever asset traders paid it in, and
+the release used to price it at once: unless it was in price proportion, the
+executable price jumped at the scheduled slot by the bucket's imbalance.
+Measured on a 1M-a-side 4x pool against the same schedule without a bucket: a
+one-sided bucket of 1% of a side moved spot 99 bps, 0.1% 10 bps, 0.01% 1 bp;
+a balanced one only added depth. Arbitrage collected the jump from the LPs,
+second order in its size (about `x·ε²/8` for a jump `ε` on a CPMM side `x`;
+12.5 base tokens on the 1% case). Because the release ran before the shape
+change, `apply_concentrated_curve_parameter_update` also rescaled the oracle
+ceiling, its loss record, the risk depths and the protected floor by a tail
+ratio that included the bucket: after a write-off, ceiling plus record ended
+0.056% above the same pool's ceiling without the loss at a bucket of 1% of the
+quote reserve, 1.29% at 30%.
 
-### 8.2 An hLP exit before the rebuilding swap moves the price (known violation)
+Now the release keeps the priced point: the bucket becomes LP principal as
+unpriced remainder, and the depth refill prices it with trading fees, the
+losses rule (2.3) applied to the release. Retained surcharge becomes priced
+depth only in the center move it funds. Beside hLP vaults a one-sided release
+revalues a vault's opposite claim at the new reserve ratio and can leave less
+ordinary inventory on the other axis; the point is then scaled down its ray,
+so the price stays and the bucket adds no depth. The shape change refits the
+point the old shape priced, so every depth record it rescales ends where the
+same schedule leaves it without the bucket. The same rule covers the release
+on a `CenterController` update of a CPMM market. Tests:
+`a_ramp_step_that_releases_the_bucket_keeps_the_price` (exact against the
+schedule without the bucket), `ramp_steps_that_release_a_held_bucket_keep_the_price`
+(random markets), `a_release_beside_hlp_vaults_keeps_the_price`,
+`a_controller_update_that_releases_the_bucket_keeps_the_price`,
+`a_ramp_step_that_releases_a_bucket_rescales_depth_records_by_the_shape_alone`.
+
+### 8.2 An hLP exit before the rebuilding swap moved the price (fixed, `9c8b1b7d`)
 
 After an external flash close with a shortfall (or a no-swap emergency
 write-off, or a terminal close of the other vault) the hLP vaults are rebuilt
 only at the next swap (`write_off_recovery_exempt`; AGENTS.md calls that
 swap "a neutral checkpoint"). An hLP exit in between settles against the
-stale hedge and changes the ordinary inventory off the priced point's ray, and
-`withdraw_single_sided` keeps `pricing_point_before` only when the exit pays
-funding interest (`if interest_paid > 0`), so the change passes into the
-priced point. Reached by the random interleavings (50x curve, quote vault,
-remainders on both axes): a quarter of the vault exits, spot moves -3.85e-7
-(0.004 bps), the priced point's base coordinate grows (+51,981 atoms, the
-quote coordinate -13,672 atoms), and the ordinary inventory loses 6.9e-6 of
-its value at spot to the exiting holder. From a freshly rebuilt hedge the same
-exits move six-decimal pools by rounding only. It can move funds, in small
-amounts: an hLP holder who is also the flash keeper can order the write-off
-and the exit in one transaction before any swap. Test:
+stale hedge and changes the ordinary inventory off the priced point's ray.
+`withdraw_single_sided` used to keep `pricing_point_before` only when the
+exit paid funding interest, so the change passed into the priced point.
+Reached by the random interleavings (50x curve, quote vault, remainders on
+both axes): a quarter of the vault exits, spot moved -3.85e-7 (0.004 bps),
+the priced point's base coordinate grew (+51,981 atoms, the quote coordinate
+-13,672 atoms). An hLP holder who is also the flash keeper could order the
+write-off and the exit in one transaction before any swap.
+
+Now every exit keeps the priced point (`keep_hlp_exit_pricing_point`), like
+every LP exit: the off-ray change stays unpriced remainder, and a point the
+inventory no longer covers is scaled down its ray and refitted before the
+vault records its NAV. The value the stale settlement itself moves (6.9e-6
+of the ordinary inventory at spot, to the exiting holder, in the state
+above) is not a price effect and stays as it is; rebuilding the vaults first
+would remove it at more compute per exit. Tests:
 `an_hlp_exit_after_interleaved_losses_keeps_the_price` (fixture
-`tests/fixtures/price-integrity-hlp-exit.bin`, ignored as a known
-violation). Owner question in DECISIONS.md.
+`tests/fixtures/price-integrity-hlp-exit.bin`),
+`hlp_exits_before_the_rebuilding_swap_keep_the_price` (both vaults, same
+slot as the flash close), and the `HlpWithdraw` family of the random
+interleavings, which now includes this state and exits with and without the
+funding settle first.
 
 ### 8.3 Clarified, not violations
 

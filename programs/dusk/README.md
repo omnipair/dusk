@@ -430,11 +430,15 @@ payment stay on the live claims.
 `AmmState::hlp_funding_base_pricing_offset_nad` and
 `hlp_funding_quote_pricing_offset_nad` hold the unpriced remainder: ordinary
 inventory the curve does not price, as a non-positive offset from the ordinary
-inventory to the priced point. Funding payment and every kept loss leave one.
-Depth refill steps move it back toward zero ("Depth refill" below). An LP
-deposit or exit scales the priced point with the shares that own it, on its price
-ray, and the remainder is what is left (`scale_hlp_pricing_point`), so neither
-moves the price. The names predate the losses rule and are kept, so the account layout and IDL
+inventory to the priced point. Funding payment, every kept loss and a
+recenter bucket's release leave one. Depth refill steps move it back toward
+zero ("Depth refill" below). An LP deposit or exit scales the priced point with
+the shares that own it, on its price ray, and the remainder is what is left
+(`scale_hlp_pricing_point`), so neither moves the price. An hLP exit changes no
+ordinary owners and keeps the priced point, whether or not it pays funding
+(`keep_hlp_exit_pricing_point`): against a hedge a write-off left stale until
+the next swap's rebuild, its change to the ordinary inventory is off the
+point's ray, and it stays unpriced remainder. The names predate the losses rule and are kept, so the account layout and IDL
 do not change.
 
 **Rounded dust cohorts.** A vault worth less than its shares can express is
@@ -845,7 +849,7 @@ different.
 
 - srLP supply is backed by paired base/quote principal accounting.
 - No operation mints srLP without corresponding reserve value.
-- srLP principal reserves (`curve_reserve`) exclude reserve-custodied swap-fee liabilities, protected recenter reserves, credited interest and the protocol's unpaid interest share. Retained surcharge becomes srLP principal only in the center move it funds.
+- srLP principal reserves (`curve_reserve`) exclude reserve-custodied swap-fee liabilities, protected recenter reserves, credited interest and the protocol's unpaid interest share. Retained surcharge becomes priced depth only in the center move it funds. A bucket released when the operator removes its controller, or by the ramp step that reaches CPMM, becomes srLP principal as unpriced remainder at the price before it (`release_protected_recenter_reserves`), and the depth refill prices it with trading fees.
 - A physical reserve vault must contain at least executable `cash_reserve + swap_fee_custody_balance + base_hlp_backing_inventory + quote_hlp_backing_inventory + protected_recenter_reserve` (the two backing-inventory terms are reserved and always zero; see above) plus the protocol's booked and pending interest liabilities; protocol transitions conserve that accounted total exactly, while unsolicited token donations are tolerated but remain non-executable. Credited interest is paid from `cash_reserve` as it allows.
 - Base fees and lending interest never fund concentration recentering.
 - A normal trade checkpoints the current curve as economically neutral; retained dynamic surcharge is the only swap path that creates protected recentering budget.

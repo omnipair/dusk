@@ -181,11 +181,17 @@ the reset can take most of it (about 99% in the audit's example). Accepted:
 no holder loses anything, and the exiting LP has already
 forfeited its claim. Entrants pay for the bucket as reserve principal held pro
 rata by srLP share, and a bucket released when the operator removes its
-controller, or by a ramp to CPMM, goes to cash on the same terms rather than
-through the swap-fee lanes. That release is one-sided, so it moves the price
-and arbitrage takes a small part of the bucket: about 0.1% of it at 1% of
-reserves, 1.1% at 5% and 4.4% at 20%; on a ramp to CPMM the swap that triggers
-the step takes it. Accepted.
+controller, or by the ramp step that reaches CPMM, goes to cash on the same
+terms rather than through the swap-fee lanes. The release keeps the priced
+point: the bucket becomes unpriced remainder, which the depth refill prices
+with trading fees, so a one-sided bucket moves no price and adds no depth at
+the scheduled slot (before 27 Dec 2026 it was priced at once, moving spot 99
+bps for a bucket of 1% of a side, and arbitrage took about 0.1% of it at 1% of
+reserves, 1.1% at 5% and 4.4% at 20%). Beside hLP vaults a one-sided release
+revalues a vault's opposite claim at the new reserve ratio and can leave less
+ordinary inventory on the other axis; the point is then scaled down its price
+ray (a 30% base vault and a 1% quote bucket: 0.23% less depth until trading
+returns it), and the price still stays.
 A bucket the hLP split cannot place cannot fund a move: when ordinary srLP
 is too thin to carry the hLP vaults' pro-rata share of the bucket, the
 re-split fails, and the controller then values the move without the bucket
