@@ -190,8 +190,14 @@ bps for a bucket of 1% of a side, and arbitrage took about 0.1% of it at 1% of
 reserves, 1.1% at 5% and 4.4% at 20%). Beside hLP vaults a one-sided release
 revalues a vault's opposite claim at the new reserve ratio and can leave less
 ordinary inventory on the other axis; the point is then scaled down its price
-ray (a 30% base vault and a 1% quote bucket: 0.23% less depth until trading
-returns it), and the price still stays.
+ray, and the price still stays. The depth this costs, until trading returns
+it, grows with the bucket and the vaults: against the same ramp without the
+bucket on a 1M-a-side pool, a bucket on a vault's opposite asset of 1%, 10%,
+50% and 100% of that side's live reserve leaves x0.997, x0.973, x0.90 and
+x0.85 of the priced depth beside a 300k vault (23% of srLP), and x0.994,
+x0.945, x0.80 and x0.70 beside 600k (37.5%). A bucket on a vault's own asset
+costs none. An entrant's bucket premium beside an hLP vault likewise stays
+unpriced remainder, so the entry keeps the price.
 A bucket the hLP split cannot place cannot fund a move: when ordinary srLP
 is too thin to carry the hLP vaults' pro-rata share of the bucket, the
 re-split fails, and the controller then values the move without the bucket

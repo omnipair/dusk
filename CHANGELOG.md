@@ -68,6 +68,10 @@ Full notes: [docs/releases/2.1.0.md](docs/releases/2.1.0.md).
   the risk depths rescale by the shape change alone.
 - Every hLP exit keeps the priced point, including exits taken before the swap
   that rebuilds the vaults after an external write-off.
+- srLP entries and exits beside an hLP vault keep the price while a recenter
+  bucket is held (present since 2.0.0): the entrant's bucket premium stays
+  unpriced remainder until the depth refill returns it. Beside vaults
+  `add_liquidity` and `remove_liquidity` cost about 4k compute units more.
 
 ### Security
 

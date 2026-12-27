@@ -63,7 +63,7 @@ internal transition.
 | Class | Name | `P` | `c, θ, R` | `p` | `Q` (depth) |
 |---|---|---|---|---|---|
 | A | Accounting only | kept exactly, except interest-recognition drift of an atom or two written off (3) | kept | kept exactly; a transition that refits reads another fit of the same point (within `REFIT_E18`, 3) | kept exactly, or within the refit read; a trade larger than the output side's cash stops quoting (cash is not depth) |
-| S | Share move (srLP entry/exit) | scaled by the ordinary owners, `P·n'/n`, within the inventory left (`scale_hlp_pricing_point`) | kept | kept within the rounding allowance | grows on entry, shrinks on exit |
+| S | Share move (srLP entry/exit) | scaled by the ordinary owners, `P·n'/n`, within the inventory left (`scale_hlp_pricing_point`); with no hLP vault and no remainder, the reserves on their own ray (2.2) | kept | kept within the rounding allowance | grows on entry, shrinks on exit |
 | K | Kept point (losses, rescues, hLP accounting) | the point at entry, shrunk down its own ray only as far as the inventory left requires (`within_inventory`); never up | kept | kept within the rounding allowance | never grows (guided markets: the exact curve output never grows; the certified quote within its certification slack) |
 | M | Authorized mover | the modeled endpoint of the event (section 2.5) | as modeled | as modeled | as modeled |
 | N | No market price state | not written | not written | not written | not written |
@@ -115,20 +115,29 @@ atoms on a repayment); the spot and every probe quote exactly where
 the transition keeps the stored curve, and within the refit read where it
 refits a curve a swap left (a swap stores its quote's own cache, a later
 refit at the same point reads within `REFIT_E18`); guided quotes start from
-a fresh runtime (8.3).
+a fresh runtime (8.4).
 
 ### 2.2 Share moves (S)
 
 An srLP entry charges `ceil(R·Δs/S)` of each side (`reserve_for_srlp_mint_ceil`)
-and an exit pays `floor(R·Δs/S)` (`ReserveShares::reserve_for_burn`). Without
-an unpriced remainder `P` is the inventory, which therefore scales with the
-ordinary owners to within one atom per axis. With a remainder,
-`scale_hlp_pricing_point` scales the priced point by the ordinary owners
-(`n'/n`, one floored nad) and keeps it within the inventory left
-(`within_inventory`): never above `P·n'/n`, and on its ray. An exit can leave
-the scaled point short of the inventory when an hLP vault's borrowed leg,
-which does not scale with the owners, holds part of an axis; the point then
-shrinks down its own ray (price kept, depth lower).
+and an exit pays `floor(R·Δs/S)` (`ReserveShares::reserve_for_burn`). With no
+hLP vault and no unpriced remainder `P` is the reserves, which a share move
+scales on their own ray to within one atom per axis: by the owners, and on an
+entry while a recenter bucket is held by the reserves it charges, which
+include the entrant's bucket premium, so depth grows by the premium too.
+Beside an hLP vault, or with a remainder, `scale_hlp_pricing_point` scales
+the priced point by the ordinary owners (`n'/n`, one floored nad) and keeps it
+within the inventory left (`within_inventory`): never above `P·n'/n`, and on
+its ray (`share_move_pricing_point`). Beside a vault the ordinary inventory
+does not follow the owners: the vault's claims follow the reserves on both
+axes while its borrowed leg does not, and the hLP split books what the move
+adds to or leaves in the vault's opposite claim (its slice of an entrant's
+bucket premium, or a hedge a write-off left stale) as vault equity at the
+reserve ratio, off the owners' ray (8.3). The premium and the charge's
+rounding then stay unpriced remainder until the depth refill returns them. An
+exit can leave the scaled point short of the inventory when an hLP vault's
+borrowed leg, which does not scale with the owners, holds part of an axis;
+the point then shrinks down its own ray (price kept, depth lower).
 
 The first deposit and the `MIN_LIQUIDITY` reset have no price before or after
 respectively (section 6).
@@ -266,7 +275,7 @@ movers with their own rows (M-ramp, M-recenter); they decide once per slot.
 | 1 | update_lp_metadata | market/update_lp_metadata.rs | N | — | — | — | — | code reading |
 | 2 | burn_retired_junior | liquidity/tranches/burn_retired.rs | N | — | retired cohort's yield account only | — | — | code reading |
 | 3 | fund_junior_seed | tranches/seed.rs → `Market::fund_junior_seed` → `pay_interest` | A | kept exactly | credited seed interest leaves cash | — | — | tested exact (`FundSeed`) |
-| 4 | compound_junior_seed | BIND, AMI, `compound_junior_seed` → `add_liquidity` → finalize | S | price kept, depth scales with owners | srLP mint, cash in | depth observation rises | — | `AddLiquidity` family |
+| 4 | compound_junior_seed | BIND, AMI, `compound_junior_seed` → `add_liquidity` → finalize | S | price kept, depth scales with owners | srLP mint, cash in | depth observation rises | — | `AddLiquidity` family, `a_junior_seed_compound_beside_an_hlp_vault_keeps_the_price_while_a_bucket_is_held` |
 | 5 | initialize_junior | AMI, BIND, `settle_junior_archive_residual` → `remove_liquidity` → finalize | S | as an exit | residual redeemed | depth falls | archived holders get their residual | `RemoveLiquidity` family |
 | 6 | convert_tranche | AMI, junior lanes, `sync_junior_restriction` | A | kept | lane reclassification | — | — | code reading (no reserve write) |
 | 7–13 | init/update futarchy authority, protocol revenue, recipients, auction config/recipients, configure_protocol_auction | futarchy/*.rs | N | — | authority account only | — | governance sets fee shares (fees, not price) | code reading |
@@ -285,9 +294,9 @@ movers with their own rows (M-ramp, M-recenter); they decide once per slot.
 | 28 | remove_market_manager | operator.rs | N | — | — | — | — | code reading |
 | 29 | initialize_operator_revenue | operator_revenue.rs | N | — | — | — | — | code reading |
 | 30 | claim_operator_revenue | AMI-data, `pay_interest` | A | kept | credited interest leaves cash | — | operator (its claim) | `ClaimInterest` family |
-| 31 | add_liquidity | BIND, reconcile direct burns, UPD-LC, `Market::add_liquidity`, `finalize_amm_transition_and_observe_risk` | S | price kept within 1 atom per axis; `P·n'/n` | cash and srLP in | depth observation rises (admission recovers slowly by design) | — | `AddLiquidity` family, interleavings |
+| 31 | add_liquidity | BIND, reconcile direct burns, UPD-LC, `Market::add_liquidity`, `finalize_amm_transition_and_observe_risk` | S | price kept; beside hLP vaults or a remainder `P·n'/n` within the inventory, else the reserves (2.2) | cash and srLP in | depth observation rises (admission recovers slowly by design) | — | `AddLiquidity` family, interleavings, `srlp_share_moves_beside_hlp_vaults_keep_the_price_while_a_bucket_is_held`, `srlp_share_moves_keep_the_price_while_a_bucket_is_held` (8.3) |
 | 32 | open_liquidity_gates | as 31 with supply 0: first deposit | first price (6) | sets the price by the launch rule | — | first observation | — | `an_emptied_pool_has_no_price_until_a_first_deposit_sets_one` (relaunch) |
-| 33 | remove_liquidity | BIND, reconcile, UPD-LC, `Market::remove_liquidity`, finalize (last LP: `MIN_LIQUIDITY` reset) | S | price kept; `P·n'/n`, within the inventory left | pro-rata payout | depth falls at once | — | `RemoveLiquidity` family, interleavings, emptied pool |
+| 33 | remove_liquidity | BIND, reconcile, UPD-LC, `Market::remove_liquidity`, finalize (last LP: `MIN_LIQUIDITY` reset) | S | price kept; `P·n'/n`, within the inventory left | pro-rata payout | depth falls at once | — | `RemoveLiquidity` family, interleavings, emptied pool, the bucket tests of row 31, `the_last_ordinary_srlp_exit_beside_hlp_vaults_is_never_refused` (8.3) |
 | 34–35 | set_yield_recipient, set_harvest_authority | liquidity/*.rs | N | — | yield account | — | — | code reading |
 | 36 | harvest | BIND-R, AMI, UPD-DR, `settle_yield_claim` → `pay_interest` | A | kept | credited interest leaves cash | — | holder (its yield) | `ClaimInterest` family |
 | 37 | initialize_yield_accounts | AMI (new ledger only) | A | kept | — | — | — | `Accrue` family |
@@ -341,7 +350,7 @@ movers with their own rows (M-ramp, M-recenter); they decide once per slot.
 | `freeze_negative_hlp_vaults`, `freeze_hlp_vault_from_basis`, `clear_frozen_hlp`, `scale_frozen_hlp_carve_out` | K | price kept | hLP distress (`freeze`) |
 | `ConcentratedHlpTransition::consume`, `install`, `with_pricing_point`, `settle_hlp_funding` | K | the pre-payment point within the inventory left | hLP families, swaps |
 | `begin_hlp_flash_recovery`, `settle_hlp_flash_recovery`, `settle_terminal_hlp_flash`, `HlpTerminalWaterfallPlan::consume` | K | point at entry | hLP distress |
-| `Market::add_liquidity`, `remove_liquidity`, `scale_hlp_pricing_point` | S | 2.2 | share families |
+| `Market::add_liquidity`, `remove_liquidity`, `share_move_pricing_point`, `scale_hlp_pricing_point` | S | 2.2 | share families, 8.3 tests |
 | `deposit_single_sided`, `withdraw_single_sided` | K | 2.3 | hLP families |
 | `PreparedSwap::finalize_state`/`apply`, `apply_leverage_lifecycle_transition` | M-swap (+ A for the lending legs) | quoted endpoint | swap and sale tests |
 | `refill_depth_from_fee`, `refill_depth_after_trade` | M-refill | funded step | swap test, `depth_refill.rs` |
@@ -458,7 +467,7 @@ proved of the model.
 | A ramp candidate lies between start and target | proved (model) | `candidate_between`, `steps_valid` (Curve/Ramp.lean) |
 | CPMM quote rounding; a trade moves along its curve | proved (model) | `cpmmOut_rounding`, `cpmm_roundTrip`, `trade_move` (Curve/Quote.lean) |
 | Every accounting family keeps `P`, `p` and every probe quote exactly | tested (random markets, 6 seeds × 120) | `accounting_transitions_keep_price_and_quotes`, interleavings |
-| Share moves keep `p`; `P` scales with the owners | tested | `share_moves_keep_the_price` |
+| Share moves keep `p`; `P` scales with the owners, also beside hLP vaults with a held bucket | tested | `share_moves_keep_the_price`, `srlp_share_moves_beside_hlp_vaults_keep_the_price_while_a_bucket_is_held`, `srlp_share_moves_keep_the_price_while_a_bucket_is_held`, `a_junior_seed_compound_beside_an_hlp_vault_keeps_the_price_while_a_bucket_is_held` |
 | Every loss and rescue keeps the point at entry, on its ray, no quote growth | tested | `losses_keep_the_price_and_never_add_depth`, `hlp_freeze_close_and_rescue_keep_the_point_at_entry`, `losses_keep_price.rs` |
 | Guided losses never raise the exact output | tested against the closed form | `guided_losses_never_raise_the_exact_output` |
 | Swaps end at their quoted end; refill steps match their funding | tested | `swaps_end_at_their_quoted_endpoint_and_refill_only_by_their_fee`, `a_swap_moves_along_its_own_curve`, `depth_refill.rs` |
@@ -502,7 +511,15 @@ losses rule (2.3) applied to the release. Retained surcharge becomes priced
 depth only in the center move it funds. Beside hLP vaults a one-sided release
 revalues a vault's opposite claim at the new reserve ratio and can leave less
 ordinary inventory on the other axis; the point is then scaled down its ray,
-so the price stays and the bucket adds no depth. The shape change refits the
+so the price stays and the bucket adds no depth. The depth this costs grows
+with the bucket and the vaults. Measured against the same ramp to CPMM
+without the bucket, on a 1M-a-side pool, a bucket on a vault's opposite asset
+of 1%, 10%, 50% and 100% of that side's live reserve leaves x0.997, x0.973,
+x0.90 and x0.85 of the priced depth beside a 300k vault (23% of srLP), and
+x0.994, x0.945, x0.80 and x0.70 beside 600k (37.5%); a bucket on a vault's
+own asset costs none. The spot is exact against the twin, ordinary srLP gets
+exactly its share of the bucket, and depth returns through the refill; until
+then the risk depths are lower too, which is conservative. The shape change refits the
 point the old shape priced, so every depth record it rescales ends where the
 same schedule leaves it without the bucket. The same rule covers the release
 on a `CenterController` update of a CPMM market. Tests:
@@ -541,7 +558,61 @@ slot as the flash close), and the `HlpWithdraw` family of the random
 interleavings, which now includes this state and exits with and without the
 funding settle first.
 
-### 8.3 Clarified, not violations
+Because every exit keeps the point, an exit's sale of its vault's surplus of
+the borrowed asset (`settled_close_target_amount`) is a sale at the kept spot
+that moves no price: the next exit sells at the same spot again, through a
+curve the previous exit's scale-down made shallower. Splitting an exit
+therefore avoids the impact one large exit pays, but lowers depth until the
+refill returns it. After a release of a quote bucket beside a base vault, one
+full exit gets 0.970, 0.739 and 0.539 of the vault's bucket share (300k vault
+and a bucket of 10% of the side, 300k and 100%, 600k and 100%), and twenty
+exits get 0.998, 0.979 and 0.939; spot is unchanged in every case, and depth
+after the twenty exits is x0.997, x0.831 and x0.624 (x0.998, x0.916 and
+x0.967 after one). The conversion is fair at the kept spot, and each holder's
+slippage limit protects it; if that spot is stale against the market, small
+exits convert the surplus at the stale price without moving it, where an
+arbitrageur's trades would. The amount is bounded by the vault's surplus of
+its borrowed asset, which only a release on that asset, a hedge a write-off
+left stale (the residual above) or its slice of an entrant's bucket premium
+(8.3) creates, and the next swap's rebuild exchanges at the mark.
+
+### 8.3 An srLP entry beside an hLP vault with a held bucket moved the price (fixed, `41297b6f`)
+
+An srLP entry pays for its slice of a held recenter bucket by taking fewer
+shares for the reserves it is charged (`preview_add_liquidity`), so the
+existing holders, the hLP vaults among them, own the difference on both axes.
+A vault's slice on its borrowed asset is not hedged: `HlpCurveBasis::from_inventory`
+books it as vault equity at the reserve ratio, so the ordinary inventory
+gains the whole premium on one axis and less on the other and leaves its ray.
+`add_liquidity` kept the priced point only when an unpriced remainder existed,
+and otherwise priced that inventory as it was. With a bucket held, an hLP
+vault on one side only and no remainder, the entry moved spot: on a
+1M-a-side CPMM pool beside a 300k base vault, +2.4 and +6.0 bps for entries of
+10% and 50% of the pool at a bucket of 1% of a side, +23 and +59 bps at 10%,
+and a quarter of that at 4x. The exit after it moved spot further in the
+same direction (+0.3 to +36 bps), since the vault's surplus stayed while the
+ordinary side shrank. Anyone could enter; the entrant lost on every round
+trip, and a third party's arbitrage leg paid only at buckets of 10% of a side
+or more with entries the size of the pool. Vaults on both sides cancel; the
+random interleavings never held a bucket.
+
+Now every srLP entry and exit beside an hLP vault keeps the priced point and
+scales it by the ordinary owners (`share_move_pricing_point`), as it already
+did with a remainder: the price stays, and the premium, with the charge's
+rounding, stays unpriced remainder until the depth refill returns it. Without
+vaults and without a remainder nothing changes. What an entrant pays and
+receives is unchanged. Tests:
+`srlp_share_moves_beside_hlp_vaults_keep_the_price_while_a_bucket_is_held`
+(1x, 4x and 50x, vaults on either side or both, buckets of 1% and 10%,
+entries of 10% and 50% of the pool, the exit after each, and the exit from the
+state the earlier entry left),
+`srlp_share_moves_keep_the_price_while_a_bucket_is_held` (random markets), and
+`a_junior_seed_compound_beside_an_hlp_vault_keeps_the_price_while_a_bucket_is_held`
+(the seed compound enters through the same transition); each fails on the
+earlier code (the seed compound by +23.1 bps). `the_last_ordinary_srlp_exit_beside_hlp_vaults_is_never_refused`
+checks that keeping the point refuses no exit.
+
+### 8.4 Clarified, not violations
 
 - **Guided certificate slack.** A loss on a strongly guided market can raise
   a certified quote by up to its certification slack (1.5e-6 of a mid-size
