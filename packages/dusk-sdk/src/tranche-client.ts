@@ -59,9 +59,16 @@ export class DuskTranches {
     const market = address(params.market);
     const state = await this.marketState(market);
     const policy = state.oracle.policy;
+    // Beside hLP vaults the compound takes the hLP prefix and then the
+    // Token-2022 program, so it settles a pending vault residual before and
+    // after itself; without them the program refuses it until a swap.
+    const prefix = await this.write.hlpRemainingAccounts(market, state);
+    const token2022: AccountMeta[] = prefix.length > 0
+      ? [{ pubkey: TOKEN_2022_PROGRAM_ID, isSigner: false, isWritable: false }]
+      : [];
     const instruction = await this.write.instruction("compoundJuniorSeed", undefined, {
       accounts: { market, juniorMint: state.juniorMint },
-      remainingAccounts: oracleReadAccounts(policy),
+      remainingAccounts: [...prefix, ...token2022, ...oracleReadAccounts(policy)],
     });
     return {
       instruction,
@@ -102,9 +109,16 @@ export class DuskTranches {
       srlpTokenMetadata: deriveTokenMetadataAddress(state.srlpMint)[0], sysvarInstructions: SYSVAR_INSTRUCTIONS_PUBKEY, tokenMetadataProgram: TOKEN_METADATA_PROGRAM_ID,
       previousCohort: first ? null : deriveJuniorCohortAddress(market, state.juniorMint, this.program.programId)[0],
       token2022Program: TOKEN_2022_PROGRAM_ID, systemProgram: SystemProgram.programId,
-    }, oraclePolicy: policy });
+    },
+    // The archive redeems junior's srLP; beside hLP vaults it takes the hLP
+    // prefix to settle a pending vault residual first.
+    remainingAccounts: first ? undefined : await this.write.hlpRemainingAccounts(market, state),
+    oraclePolicy: policy });
     const hook = await this.write.initializeLpTransferHookInstruction({ payer, market, lpMint: juniorMint, tokenKind: "junior" });
-    const instructions = [...oracleComputeBudgetInstructions(policy), initialize, hook];
+    // The archive's redemption is an srLP exit (and may rebuild the vaults
+    // twice): it takes an exit's budget.
+    const budget = first ? [] : computeBudgetInstructions("liquidity", state);
+    const instructions = [...budget, initialize, hook];
     return { juniorMint, cohort, generation, instructions, transaction: new Transaction().add(...instructions) };
   }
 

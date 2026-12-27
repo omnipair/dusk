@@ -142,12 +142,11 @@ export class DuskProtectionOrders {
       tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
     });
     const write = new DuskWrite(createDuskProgram({ connection: this.program.provider.connection, programId: this.duskProgramId }));
-    const order = await this.program.account.protectionOrder.fetch(checked.order);
-    // An hLP order's exit takes both vaults' srLP accounts first and settles
-    // the vaults' funding with them; a collateral payment needs them for nothing else.
-    const redeemsHlp = !new PublicKey(checked.lpMint).equals(new PublicKey(checked.srlpMint));
-    const prefix = order.action === PROTECTION_ACTION.borrowCollateral && !redeemsHlp
-      ? [] : await write.hlpRemainingAccounts(new PublicKey(checked.market));
+    // Every order redeems LP first: an hLP exit takes both vaults' srLP
+    // accounts first and settles the vaults' funding with them, and an srLP
+    // exit settles a pending vault residual with them (without them Dusk
+    // refuses it right after a loss event, until a swap).
+    const prefix = await write.hlpRemainingAccounts(new PublicKey(checked.market));
     // Keep the canonical prefix first even when callers supply transfer-hook
     // accounts. Existing callers may already provide that same prefix.
     const hasPrefix = prefix.length > 0 && prefix.every((meta, i) =>

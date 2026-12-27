@@ -107,3 +107,37 @@ test("junior generations cannot share addresses", () => {
   assert(!first.equals(second));
   assert(!deriveJuniorExitAddress(market, owner, first)[0].equals(deriveJuniorExitAddress(market, owner, second)[0]));
 });
+
+test("beside hLP vaults the seed compound and the junior archive take the vaults' srLP accounts first", async () => {
+  const key = byte => new PublicKey(new Uint8Array(32).fill(byte));
+  const program = new anchor.Program(IDL, { publicKey: key(1), connection: {}, wallet: { publicKey: key(1) } });
+  const vault = (supply, srlpVault) => ({ hlpSupply: new anchor.BN(supply), residualExposure: new anchor.BN(0), srlpVault });
+  const market = (hlp) => ({
+    version: MARKET_LAYOUT_VERSION, srlpMint: key(2), juniorMint: key(3),
+    baseSide: { assetMint: key(4), shares: { srlpSupply: new anchor.BN(1_000_000) } },
+    quoteSide: { assetMint: key(5) },
+    baseHlpVault: vault(hlp ? 10 : 0, key(7)), quoteHlpVault: vault(0, key(8)),
+    tranches: { juniorReserveShares: new anchor.BN(1_000), juniorReceiptSupply: new anchor.BN(1_000_000_000), openingReceiptPadding: 0, generation: new anchor.BN(0) },
+    config: { amm: { peakAmplificationNad: new anchor.BN(1_000_000_000) } },
+    oracle: { policy: { lambdaBps: 0 } },
+  });
+  const tranches = new DuskTranches(program);
+  const prefix = [key(2), key(7), key(8)];
+  for (const hlp of [true, false]) {
+    program.account.market.fetch = async () => market(hlp);
+    const compound = await tranches.compoundSeed({ market: key(6) });
+    const remaining = compound.instruction.keys.slice(-(hlp ? 4 : 0) || compound.instruction.keys.length).map(meta => meta.pubkey);
+    if (hlp) {
+      // The prefix, then the Token-2022 program the rebuild's mints and burns use.
+      assert.deepEqual(remaining.slice(0, 3).map(String), prefix.map(String));
+      assert.equal(remaining[3].toBase58(), "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
+    } else {
+      assert.ok(!compound.instruction.keys.some(meta => meta.pubkey.equals(key(7))));
+    }
+    const archive = await tranches.initialize({ market: key(6), payer: key(1) });
+    const initialize = archive.instructions.find(ix => ix.programId.equals(program.programId) && ix.keys.some(meta => meta.pubkey.equals(key(6))));
+    assert.equal(initialize.keys.slice(-3).every((meta, i) => meta.pubkey.equals(prefix[i])), hlp);
+    // The archive takes an exit's compute budget.
+    assert.equal(archive.instructions[0].programId.toBase58(), "ComputeBudget111111111111111111111111111111");
+  }
+});

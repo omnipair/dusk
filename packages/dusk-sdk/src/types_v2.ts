@@ -13573,6 +13573,16 @@ export type Dusk = {
       "code": 6158,
       "name": "marketAlreadyExtended",
       "msg": "This market account already has every field"
+    },
+    {
+      "code": 6159,
+      "name": "hlpRebuildAccountsRequired",
+      "msg": "An hLP vault holds a residual until the next swap: pass the srLP mint and both vaults' srLP accounts first in the remaining accounts, or swap first"
+    },
+    {
+      "code": 6160,
+      "name": "hlpCloseNeedsFlash",
+      "msg": "This close would halt swaps or leave an interest deficit: close the vault by flash close"
     }
   ],
   "types": [

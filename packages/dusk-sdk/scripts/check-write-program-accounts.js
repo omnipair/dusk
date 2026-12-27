@@ -189,6 +189,34 @@ test("Token-2022 write helpers keep the fixed legacy Token account", async () =>
   }
 });
 
+test("beside hLP vaults srLP entries, exits and their preview take the vaults' srLP accounts first", async () => {
+  const srlp = {
+    market, owner, baseMint, quoteMint, srlpMint: key(7),
+    ownerBaseAccount: key(8), ownerQuoteAccount: key(9), ownerSrlpAccount: key(10),
+  };
+  const hookAccount = { pubkey: key(20), isSigner: false, isWritable: false };
+  const fetch = program.account.market.fetch;
+  const vaults = await fetch();
+  try {
+    for (const live of [false, true]) {
+      program.account.market.fetch = async () => ({ ...vaults, baseHlpVault: { ...vaults.baseHlpVault, hlpSupply: new anchor.BN(live ? 5 : 0) } });
+      const prefix = live ? [key(7), key(13), key(14)] : [];
+      const builds = [
+        await write.addLiquidityInstruction({ ...srlp, baseDepositAmount: 100n, quoteDepositAmount: 100n, minSrlpAmount: 0n, remainingAccounts: [hookAccount] }),
+        await write.removeLiquidityInstruction({ ...srlp, srlpAmount: 1n, minBaseAmountOut: 0n, minQuoteAmountOut: 0n, remainingAccounts: [hookAccount] }),
+      ];
+      for (const instruction of builds) {
+        const name = program.coder.instruction.decode(instruction.data).name;
+        const fixed = program.idl.instructions.find((candidate) => candidate.name === name).accounts.length;
+        const remaining = instruction.keys.slice(fixed).map((meta) => meta.pubkey.toBase58());
+        assert.deepEqual(remaining, [...prefix, key(20)].map((k) => k.toBase58()), name);
+      }
+    }
+  } finally {
+    program.account.market.fetch = fetch;
+  }
+});
+
 test("operator execution needs no LP governance, balance or voting accounts", async () => {
   const {DuskOperator}=await import("../dist/operator-client.js");
   const result=await new DuskOperator(program).execute({market,proposal:key(12)});

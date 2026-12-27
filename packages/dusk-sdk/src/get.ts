@@ -348,7 +348,10 @@ export class DuskGet {
           market: params.market,
           baseMint: params.baseMint,
           quoteMint: params.quoteMint,
-      }) }
+      }),
+      // The deposit's hLP prefix: the preview then settles a pending vault
+      // residual first, as the deposit does.
+      remainingAccounts: await new DuskWrite(this.program).hlpRemainingAccounts(params.market) }
     );
 
     return decodePreviewAddLiquidityReturnData(

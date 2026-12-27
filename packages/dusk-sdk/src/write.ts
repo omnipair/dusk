@@ -1735,7 +1735,10 @@ export class DuskWrite {
 
   /**
    * Add balanced srLP liquidity. `minSrlpAmount` is the caller's slippage floor;
-   * the program rejects the deposit rather than minting fewer shares.
+   * the program rejects the deposit rather than minting fewer shares. Beside
+   * hLP vaults the srLP mint and both vaults' srLP accounts lead the remaining
+   * accounts: with them a deposit right after a loss event settles the vaults'
+   * residual first; without them the program refuses it until a swap.
    */
   async addLiquidityInstruction(
     params: AddLiquidityParams
@@ -1759,7 +1762,7 @@ export class DuskWrite {
           ...common,
           futarchyAuthority: deriveFutarchyAuthorityAddress(this.program.programId)[0],
         },
-        remainingAccounts: params.remainingAccounts,
+        remainingAccounts: withLeadingAccounts(await this.hlpRemainingAccounts(params.market), params.remainingAccounts ?? []),
       }
     );
   }
@@ -1773,7 +1776,8 @@ export class DuskWrite {
   /**
    * Burn srLP for the underlying pair. Both minimums are enforced by the
    * program, so a partially-filled withdrawal fails instead of silently
-   * returning less of one side.
+   * returning less of one side. Beside hLP vaults the hLP prefix leads the
+   * remaining accounts, as for `addLiquidityInstruction`.
    */
   async removeLiquidityInstruction(
     params: RemoveLiquidityParams
@@ -1792,7 +1796,10 @@ export class DuskWrite {
           "minQuoteAmountOut"
         ),
       },
-      { accounts: common, remainingAccounts: params.remainingAccounts }
+      {
+        accounts: common,
+        remainingAccounts: withLeadingAccounts(await this.hlpRemainingAccounts(params.market), params.remainingAccounts ?? []),
+      }
     );
   }
 

@@ -1332,8 +1332,9 @@ from `buildExitInstructions`). It never signs or sends.
   exit settled. At the mark it loses only the rounding: at most an atom of each
   token on the deposit and on the withdrawal (two quote atoms measured).
 - Withdrawal floors: each side's credit less the funding owed in it, with 10%
-  accrual headroom, less `slippageBps` (default 1%). `minBaseOut` and
-  `minQuoteOut` replace them.
+  accrual headroom, less the deposit's share of any vault residual the exit's
+  rebuild settles (`hlpExitResidualAllowance`), less `slippageBps` (default
+  1%). `minBaseOut` and `minQuoteOut` replace them.
 - `srlpSlippageBps` (default 0) lowers the deposit's srLP floor. The withdrawal
   burns that floor, so up to the difference can stay with the owner.
 - A reduce-only market or a frozen vault refuses srLP deposits
@@ -1503,6 +1504,20 @@ burn old receipts with `write.burnRetiredHlpReceiptInstruction`. If the asset
 has a Token-2022 transfer hook, pass its extra accounts as
 `transferHookAccounts` to the harvest builder. Burning never forfeits yield
 already checkpointed in the holder's yield accounts.
+
+### srLP moves right after a loss event
+
+After a write-off, a flash or terminal close, a bucket entry or a release, an
+hLP vault holds a residual until a rebuild. While it does, Dusk refuses an srLP
+entry or exit (and the junior seed compound and archive) that does not pass the
+srLP mint and both vaults' srLP accounts first in its remaining accounts
+(`HlpRebuildAccountsRequired`), until any swap rebuilds; with them the move
+rebuilds the vaults first. `addLiquidityInstruction`,
+`removeLiquidityInstruction`, `previewAddLiquidity`, protection order
+executions, `DuskHlpLiquidations`' close and `dusk.tranches.compoundSeed` /
+`initialize` add them whenever a vault is live (`write.hlpRemainingAccounts`),
+ahead of any transfer-hook accounts you pass. Build these instructions through
+the SDK, or pass the same prefix yourself.
 
 ## srLP, jrLP and hLP
 

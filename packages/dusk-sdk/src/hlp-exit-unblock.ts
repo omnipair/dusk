@@ -209,6 +209,68 @@ export function hlpExitUnblockMinOut(input: {
   };
 }
 
+/** The market fields `hlpExitResidualAllowance` reads; a fetched `Market` has them. */
+export interface HlpExitResidualMarket {
+  baseSide: { assetDecimals: number; shares: { srlpSupply: Integer } };
+  quoteSide: { assetDecimals: number };
+  baseHlpVault: { srlpShares: Integer; quoteHlpLiveReserve: Integer };
+  quoteHlpVault: { srlpShares: Integer; baseHlpLiveReserve: Integer };
+  amm: { frozenHlpMask: number };
+}
+
+/** The `previewMarket` fields it reads: the curve reserves and the base spot. */
+export interface HlpExitResidualPreview {
+  base: { spotPriceE18: Integer };
+  amm: { executableBaseReserve: Integer; executableQuoteReserve: Integer };
+}
+
+/**
+ * What a vault residual can take from each side of the withdrawal, raw atoms.
+ * Between rebuilds a vault's srLP claim on its borrowed asset can differ from
+ * its recorded leg (after a write-off, a close, a bucket entry or a release).
+ * Where the pool cannot pay the vaults' funding, the deposit cannot settle that
+ * residual first (no ordinary book prices it), so the exit's own rebuild
+ * settles it at the mark, with the deposit as one of the ordinary owners: the
+ * withdrawal then gets its share of the vault's borrowed asset in place of the
+ * vault's target asset, or the reverse. Valued at the spot, with the
+ * funding's accrual headroom and two atoms of rounding a side.
+ */
+export function hlpExitResidualAllowance(input: {
+  market: HlpExitResidualMarket;
+  preview: HlpExitResidualPreview;
+  srlpAmount: bigint;
+}): { base: bigint; quote: bigint } {
+  const { market, preview, srlpAmount } = input;
+  const supply = big(market.baseSide.shares.srlpSupply);
+  const allowance = { base: 0n, quote: 0n };
+  if (supply === 0n || srlpAmount <= 0n) return allowance;
+  const frozen = market.amm.frozenHlpMask;
+  const baseShares = (frozen & 1) !== 0 ? 0n : big(market.baseHlpVault.srlpShares);
+  const quoteShares = (frozen & 2) !== 0 ? 0n : big(market.quoteHlpVault.srlpShares);
+  const owners = supply - big(market.baseHlpVault.srlpShares) - big(market.quoteHlpVault.srlpShares) + srlpAmount;
+  if (owners <= 0n) return allowance;
+  const reserves = { base: big(preview.amm.executableBaseReserve), quote: big(preview.amm.executableQuoteReserve) };
+  // Base atoms to quote atoms at the spot (quote per base at 1e18, in amounts
+  // scaled to the market's amount decimals), and back.
+  const scale = BigInt(Math.max(MIN_AMOUNT_DECIMALS, market.baseSide.assetDecimals, market.quoteSide.assetDecimals));
+  const baseScale = 10n ** (scale - BigInt(market.baseSide.assetDecimals));
+  const quoteScale = 10n ** (scale - BigInt(market.quoteSide.assetDecimals));
+  const price = big(preview.base.spotPriceE18);
+  const E18 = 10n ** 18n;
+  const toQuote = (base: bigint) => ceilDiv(base * baseScale * price, E18 * quoteScale);
+  const toBase = (quote: bigint) => (price === 0n ? 0n : ceilDiv(quote * quoteScale * E18, price * baseScale));
+  const share = (amount: bigint) => ceilDiv(amount * srlpAmount * (BPS + FUNDING_DRIFT_BPS), owners * BPS) + ROUNDING_ATOMS;
+  // The base vault's quote claim beyond its leg: the rebuild hands the owners
+  // that quote and takes its value in base; a shortfall the reverse.
+  const baseVault = reserves.quote * baseShares / supply - big(market.baseHlpVault.quoteHlpLiveReserve);
+  if (baseShares > 0n && baseVault > 0n) allowance.base += share(toBase(baseVault));
+  if (baseShares > 0n && baseVault < 0n) allowance.quote += share(-baseVault);
+  const quoteVault = reserves.base * quoteShares / supply - big(market.quoteHlpVault.baseHlpLiveReserve);
+  if (quoteShares > 0n && quoteVault > 0n) allowance.quote += share(toQuote(quoteVault));
+  if (quoteShares > 0n && quoteVault < 0n) allowance.base += share(-quoteVault);
+  return allowance;
+}
+
 /** A lookup table holding the accounts of `instructions` but their signers,
  * for a bundled exit too large for a legacy transaction. Submit the create and
  * extend instructions, pay the table's rent, and wait one slot before use. */
@@ -342,7 +404,7 @@ export class DuskHlpExits {
    */
   async buildExitInstructions(params: WithdrawSingleSidedParams, options: HlpExitInstructionOptions): Promise<HlpExitInstructions> {
     const marketAddress = address(options.market);
-    const { market, plan } = await this.plan(marketAddress, {
+    const { market, preview, plan } = await this.plan(marketAddress, {
       marginBps: options.marginBps,
       marketSnapshot: options.marketSnapshot,
     });
@@ -379,7 +441,12 @@ export class DuskHlpExits {
     const srlpSlippage = assertBps(options.srlpSlippageBps ?? 0, "srlpSlippageBps", 0, 10_000);
     const srlpAmount = minted * (BPS - srlpSlippage) / BPS;
     if (srlpAmount === 0n) throw new Error("The unblocking deposit mints no srLP; raise marginBps");
-    const computed = hlpExitUnblockMinOut({ plan, deposit, srlpAmount, slippageBps: options.slippageBps });
+    const floors = hlpExitUnblockMinOut({ plan, deposit, srlpAmount, slippageBps: options.slippageBps });
+    const residual = hlpExitResidualAllowance({ market, preview, srlpAmount });
+    const computed = {
+      base: floors.base > residual.base ? floors.base - residual.base : 0n,
+      quote: floors.quote > residual.quote ? floors.quote - residual.quote : 0n,
+    };
     const minOut = {
       base: options.minBaseOut === undefined ? computed.base : BigInt(integerBN(options.minBaseOut, "minBaseOut").toString()),
       quote: options.minQuoteOut === undefined ? computed.quote : BigInt(integerBN(options.minQuoteOut, "minQuoteOut").toString()),

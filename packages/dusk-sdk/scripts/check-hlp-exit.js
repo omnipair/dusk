@@ -12,6 +12,7 @@ import {
   SRLP_LOCKED_MINIMUM,
   hlpExitLookupTablePlan,
   hlpExitUnblockMinOut,
+  hlpExitResidualAllowance,
   planHlpExitUnblock,
 } from "../dist/hlp-exit-unblock.js";
 import { DuskTransactionSizeError } from "../dist/transaction-size.js";
@@ -153,8 +154,11 @@ function emptiedPool(overrides = {}) {
     quoteSide: { assetDecimals: 6 },
     // The stored indexes are stale; the preview's accrued ones are read.
     debt: { baseBorrowIndexNad: new BN(1_000_000_000), quoteBorrowIndexNad: new BN(1_000_000_000) },
-    baseHlpVault: { debtShares: new BN(1_000_000), debtPrincipal: new BN(1_000_000), srlpShares: new BN(6_000_000_000) },
-    quoteHlpVault: { debtShares: new BN(100_000), debtPrincipal: new BN(100_000), srlpShares: new BN(1_000_000_000) },
+    // Legs equal to the vaults' claims at the preview's reserves: no residual.
+    baseHlpVault: { debtShares: new BN(1_000_000), debtPrincipal: new BN(1_000_000), srlpShares: new BN(6_000_000_000),
+      quoteHlpLiveReserve: new BN((10_000_000_000n * 6_000_000_000n / 7_000_011_000n).toString()) },
+    quoteHlpVault: { debtShares: new BN(100_000), debtPrincipal: new BN(100_000), srlpShares: new BN(1_000_000_000),
+      baseHlpLiveReserve: new BN((5_000_000_000n * 1_000_000_000n / 7_000_011_000n).toString()) },
     amm: { frozenHlpMask: 0 },
     tranches: { juniorReserveShares: new BN(10_000) },
     ...overrides.market,
@@ -234,6 +238,23 @@ test("the withdrawal floors subtract each side's funding with accrual headroom a
     { base: 0n, quote: 999_998n });
   assert.throws(() => hlpExitUnblockMinOut({ plan, deposit, srlpAmount: 701n }), /srlpAmount/);
   assert.throws(() => hlpExitUnblockMinOut({ plan, deposit, srlpAmount: 700n, slippageBps: 10_001 }), /slippageBps/);
+});
+
+test("the withdrawal floors make room for the deposit's share of a vault residual the exit settles", () => {
+  const { market, preview } = emptiedPool();
+  assert.deepEqual(hlpExitResidualAllowance({ market, preview, srlpAmount: 50_000n }), { base: 0n, quote: 0n });
+  // The base vault holds a million quote atoms beyond its leg: the exit's
+  // rebuild hands the owners that quote for its value in base, at the spot of
+  // 2 quote per base, and the deposit owns 50,000 of 61,000 owner shares.
+  const claim = 10_000_000_000n * 6_000_000_000n / 7_000_011_000n;
+  const surplus = { ...market, baseHlpVault: { ...market.baseHlpVault, quoteHlpLiveReserve: new BN((claim - 1_000_000n).toString()) } };
+  // ceil(500,000 * 50,000 / 61,000 * 1.1) + 2.
+  assert.deepEqual(hlpExitResidualAllowance({ market: surplus, preview, srlpAmount: 50_000n }), { base: 450_822n, quote: 0n });
+  // A shortfall instead takes quote from the withdrawal.
+  const short = { ...market, baseHlpVault: { ...market.baseHlpVault, quoteHlpLiveReserve: new BN((claim + 1_000_000n).toString()) } };
+  assert.deepEqual(hlpExitResidualAllowance({ market: short, preview, srlpAmount: 50_000n }), { base: 0n, quote: 901_642n });
+  // A frozen vault is not rebuilt.
+  assert.deepEqual(hlpExitResidualAllowance({ market: { ...surplus, amm: { frozenHlpMask: 1 } }, preview, srlpAmount: 50_000n }), { base: 0n, quote: 0n });
 });
 
 test("the lookup table holds every account of the bundle but its signers", () => {
