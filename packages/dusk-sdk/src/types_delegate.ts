@@ -8,7 +8,7 @@ export type LeverageDelegate = {
   "address": "DeLeg2Ls6rAdG8z3tgt8u8XKJh3La96zVFX2GFYaRsim",
   "metadata": {
     "name": "leverageDelegate",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "spec": "0.1.0",
     "description": "Permissionless leverage delegation strategies for Omnipair V2 (Dusk)"
   },
