@@ -197,7 +197,14 @@ fn native(v: &mut Vectors, market: &Market, target: MarketAsset, slot: u64, term
         ],
     ]
     .concat();
-    v.line("terminal_close", &input, || {
+    // `Dusk.Terminal.close` models the close up to its loss. The survivor's
+    // rebuild after it, and the refusal while a flash close could run, are
+    // outside the model (tested in the price-integrity suite).
+    let outside_model = match &receipt {
+        Ok(receipt) => receipt.rebuild.is_some(),
+        Err(error) => format!("{error:?}").contains("HlpCloseNeedsFlash"),
+    };
+    if !outside_model { v.line("terminal_close", &input, || {
         let receipt = receipt?;
         // The reported loss is the tightest limit a caller can set.
         let limit = receipt.socialized_loss;
@@ -233,7 +240,7 @@ fn native(v: &mut Vectors, market: &Market, target: MarketAsset, slot: u64, term
             .chain(protocol)
             .map(|x| x.to_string())
             .collect())
-    });
+    }); }
 
     // Any split of a claim at any price, on the same vault.
     for _ in 0..4 {

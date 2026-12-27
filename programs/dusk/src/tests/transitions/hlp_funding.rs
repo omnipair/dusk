@@ -764,8 +764,8 @@ fn retained_surcharge_entry_pricing_holds_with_paid_funding_offsets() {
 
         // An entry and an immediate exit around a bucket cannot gain.
         let mut round_trip = market.clone();
-        let entry = round_trip.add_liquidity(base_in, quote_in).unwrap();
-        let exit = round_trip.remove_liquidity(entry.srlp_amount).unwrap();
+        let entry = round_trip.add_liquidity_with_prefix(base_in, quote_in).unwrap();
+        let exit = round_trip.remove_liquidity_with_prefix(entry.srlp_amount).unwrap();
         let paid = value(&round_trip, entry.base_reserve_credit, entry.quote_reserve_credit);
         let received = value(&round_trip, exit.base_amount_out, exit.quote_amount_out);
         assert!(received <= paid, "above={above} paid={paid} received={received}");

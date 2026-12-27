@@ -582,6 +582,10 @@ const acceptedOneUseHelpers = new Map([
   [
     "programs/dusk/src/transitions/liquidity/hlp/engine.rs",
     new Set([
+      // The terminal close's settlement after its loss (refusal for a flash
+      // close, the survivor's freeze and rebuild) keeps its own SBF frame
+      // out of the close's.
+      "settle_after_terminal_close",
       "apply_concentrated_hlp_recovery",
       "target_asset",
       "prepare_terminal_hlp_waterfall",

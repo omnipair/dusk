@@ -2007,8 +2007,13 @@ fn exhausted_hlp_waterfall_cancels_unpaid_interest_and_keeps_zero_value_receipts
     assert_eq!(market.base_hlp_vault.srlp_shares, 0);
     assert_eq!(market.base_hlp_vault.debt_shares, 0);
     assert_eq!(market.base_hlp_vault.debt_principal, 0);
-    assert_eq!(market.base_side.shares.srlp_supply, srlp_supply_before - vault_shares);
-    assert_eq!(market.quote_side.shares.srlp_supply, srlp_supply_before - vault_shares);
+    // The close rebuilt the surviving vault at the mark, minting or burning its srLP.
+    let rebuilt: i128 = receipt
+        .rebuild
+        .map_or(0, |r| r.iter().map(|x| x.srlp_mint_amount as i128 - x.srlp_burn_amount as i128).sum());
+    let expected_supply = u64::try_from(i128::from(srlp_supply_before - vault_shares) + rebuilt).unwrap();
+    assert_eq!(market.base_side.shares.srlp_supply, expected_supply);
+    assert_eq!(market.quote_side.shares.srlp_supply, expected_supply);
     market.assert_virtual_reserve_invariant(MarketAsset::Base).unwrap();
     market.assert_virtual_reserve_invariant(MarketAsset::Quote).unwrap();
 

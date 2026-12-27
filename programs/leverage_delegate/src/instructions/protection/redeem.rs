@@ -11,6 +11,10 @@ impl<'info> ExecuteProtectionOrder<'info> {
         remaining: &[AccountInfo<'info>],
     ) -> Result<()> {
         if self.lp_mint.key() == self.market.srlp_mint {
+            // The remaining accounts pass through whole: with the hLP prefix
+            // first (the SDK passes it) the exit settles a vault residual
+            // before it pays; without it Dusk refuses the exit while one is
+            // pending, until a swap.
             dusk::cpi::remove_liquidity(
                 CpiContext::new_with_signer(
                     self.dusk_program.to_account_info(),

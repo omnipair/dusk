@@ -1368,8 +1368,9 @@ lean = ["Dusk.Entry.value"]
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "consume"
-code = "7c4c3fcf4901fc4a"
+code = "ae4097ec0ec5a518"
 lean = ["Dusk.Terminal.close", "Dusk.Terminal.Close.conserved"]
+gap = "After the close, the survivor's rebuild (`rebuild_hlp_vaults`, the swap's rebuild) and the refusal while a flash close could run on cash (`settle_after_terminal_close`) add no rounding of their own and are not modelled; tested: with a flash close able to run, no close leaves swaps refused or a deficit, some close always runs, and the close leaves no residual pending."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
@@ -1630,16 +1631,22 @@ lean = ["Dusk.Deposit.Launch.start_price", "Dusk.Deposit.Launch.bootstrap_accept
 
 [[function]]
 file = "dusk/src/transitions/liquidity/mod.rs"
-name = "ordinary_book"
-code = "f6f783859b58bd52"
-gap = "No Lean model of the ordinary book: it is read from the integrated curve state, and its two roundings (an active vault's unpaid funding valued at the mark, rounded up so the book never claims more of the vault's token) are tested, not proved: srLP exits and entries priced on it match the same move after a dust swap within 0.06 ppm, round trips never return more of a token, and exits beside unpaid funding are paid as before."
+name = "hlp_residual_pending"
+code = "01afec72bc23143d"
+gap = "A gate, not a value: a vault's claim (floored) against its leg, within one share's claim (rounded up) and one atom. Not modelled; tested: unprefixed srLP moves are refused exactly while a rebuild is pending, and the rebuild a prefixed move runs leaves none pending (204 states, worst 0.56 of the tolerance)."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/mod.rs"
-name = "preview_add_liquidity"
-code = "473e863473b99430"
+name = "ordinary_book"
+code = "4cdad614f3106ae2"
+gap = "No Lean model of the ordinary book: it is read from the integrated curve state, and its two roundings (an active vault's unpaid funding valued at the mark, rounded up so the book never claims more of the vault's token; the mark is read from the curve where the state carries none) are tested, not proved: srLP exits and entries priced on it match the same move after a dust swap within 0.06 ppm, round trips never return more of a token, exits beside unpaid funding are paid as before, and funding is valued at the mark where the state reads none."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/mod.rs"
+name = "preview_add_liquidity_with"
+code = "6d1f5a0619ed3979"
 lean = ["Dusk.Deposit.Pool.add_spec", "Dusk.Deposit.Pool.add_kept", "Dusk.Deposit.Pool.add_again", "Dusk.Deposit.Moves.kept", "Dusk.Deposit.Launch.amounts_within", "Dusk.Deposit.Launch.start_again"]
-gap = "A first deposit into a pool reset to its 1,000 locked shares (`awaits_first_liquidity` with shares outstanding) mints no new lock and takes no junior seed. Launch.start models only a pool without shares, and no recording reaches the reset case. Beside a vault that is not frozen an entry is priced against the ordinary book (`ordinary_book`), which no Lean theorem models; it is tested against the entry after a dust swap and in round trips that never return more of a token."
+gap = "A first deposit into a pool reset to its 1,000 locked shares (`awaits_first_liquidity` with shares outstanding) mints no new lock and takes no junior seed. Launch.start models only a pool without shares, and no recording reaches the reset case. Beside a vault that is not frozen an entry is priced against the ordinary book (`ordinary_book`), which no Lean theorem models; without the hLP prefix it is refused while a vault residual is pending (with it the handler rebuilds first). Tested against the entry after a dust swap and in round trips across mark moves that never gain."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/mod.rs"
@@ -1651,10 +1658,10 @@ why = "the step left out prices the surcharge of a pool whose curve has no price
 
 [[function]]
 file = "dusk/src/transitions/liquidity/mod.rs"
-name = "remove_liquidity"
-code = "2dab5cfd1cefa762"
+name = "remove_liquidity_with"
+code = "e8063c628335446d"
 lean = ["Dusk.Shares.burn_price"]
-gap = "Beside a vault that is not frozen the exit is paid its share of the ordinary book (`ordinary_book`), floored per token, which no Lean theorem models; Dusk.Shares.burn_price covers the pro-rata path. Tested against the exit after a dust swap and in round trips."
+gap = "Beside a vault that is not frozen the exit is paid its share of the ordinary book (`ordinary_book`), floored per token, which no Lean theorem models; Dusk.Shares.burn_price covers the pro-rata path. Without the hLP prefix it is refused while a vault residual is pending (with it the handler rebuilds first). Tested against the exit after a dust swap and in round trips across mark moves that never gain."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/mod.rs"
@@ -1668,6 +1675,12 @@ name = "scale_hlp_pricing_point"
 code = "c26b350b44b4f29e"
 run = "never"
 gap = "no recorder reaches its rounding: LP deposits and exits are recorded only where the curve prices the whole inventory, and then it returns first. No model: Refill.scaleRest described the remainder that scale_hlp_pricing_offsets scaled; this scales the priced point instead."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/mod.rs"
+name = "srlp_exchange_rate_nad"
+code = "21b8d493a8cadd09"
+gap = "A preview: the ordinary book per owner share, floored to the nad. Not modelled; tested against what an exit given the hLP prefix pays, within two atoms."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/mod.rs"
@@ -1786,8 +1799,8 @@ lean = ["Dusk.Price.value_amount_le"]
 
 [[function]]
 file = "dusk/src/transitions/tranches/market.rs"
-name = "settle_junior_archive_residual"
-code = "02f076649d9093ca"
+name = "settle_junior_archive_residual_with"
+code = "3f4d9406717622f3"
 lean = ["Dusk.Junior.archive_fair"]
 
 [[function]]
@@ -1818,8 +1831,8 @@ why = "constants"
 
 [[function]]
 file = "dusk/src/transitions/tranches/seed.rs"
-name = "compound_junior_seed"
-code = "c005777d53a32b14"
+name = "compound_junior_seed_with"
+code = "db000baa77487a4c"
 lean = ["Dusk.Junior.Tranche.seed_valid", "Dusk.Junior.Tranche.seed_opening", "Dusk.Junior.Tranche.seed_price"]
 
 [[function]]

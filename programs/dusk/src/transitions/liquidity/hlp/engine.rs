@@ -619,6 +619,46 @@ pub(crate) struct HlpTerminalWaterfallReceipt {
     pub socialized_loss: u64,
     pub interest_canceled: u64,
     pub remaining_hlp_supply: u64,
+    /// The surviving vault's rebuild, for the handler to apply to the vaults'
+    /// srLP accounts.
+    pub rebuild: Option<[HlpRebalanceReceipt; 2]>,
+}
+
+/// Burning the closed vault's srLP spreads its claims over the remaining srLP,
+/// the surviving vault's included, while its borrowed leg and the loss leave
+/// the pool in the survivor's own asset; the survivor is rebuilt here at the
+/// mark, as the next swap would. Where the other srLP cannot pay that
+/// rebuild, swaps could no longer price the market; where the loss leaves an
+/// interest deficit, the curve winds down. The cash-free close is then refused
+/// while a flash close could run on cash (`flash_can_run`), so the vault closes
+/// by flash, where a buyer pays the borrowed asset; otherwise it closes as it
+/// always did, so some close always runs. A survivor the close leaves with
+/// negative equity freezes, as a swap would freeze it. A market already in a
+/// deficit winds down as before.
+#[inline(never)]
+fn settle_after_terminal_close(
+    market: &mut Market,
+    wiped_before: bool,
+    flash_can_run: bool,
+) -> Result<Option<[HlpRebalanceReceipt; 2]>> {
+    if wiped_before {
+        return Ok(None);
+    }
+    if market.curve_wiped() {
+        require!(!flash_can_run, ErrorCode::HlpCloseNeedsFlash);
+        return Ok(None);
+    }
+    if market.integrated_curve_state_nad().is_err() {
+        market.freeze_negative_hlp_vaults()?;
+        if market.integrated_curve_state_nad().is_err() {
+            require!(!flash_can_run, ErrorCode::HlpCloseNeedsFlash);
+            return Ok(None);
+        }
+    }
+    if !market.hlp_residual_pending()? {
+        return Ok(None);
+    }
+    market.rebuild_hlp_vaults().map(Some)
 }
 
 impl HlpTerminalWaterfallPlan {
@@ -667,6 +707,9 @@ impl HlpTerminalWaterfallPlan {
     /// bounty paid from pool cash, absorbed junior first.
     pub(crate) fn consume(self, market: &mut Market, max_socialized_loss: u64) -> Result<HlpTerminalWaterfallReceipt> {
         let pricing_point = market.pricing_point_before_loss()?;
+        let wiped_before = market.curve_wiped();
+        // The flash close's own cash test, on the same claims.
+        let flash_can_run = market.side(self.target_asset).reserves.cash_reserve >= self.target_claim;
         require_eq!(
             market.curve_revision,
             self.expected_curve_revision,
@@ -798,9 +841,11 @@ impl HlpTerminalWaterfallPlan {
         market.require_no_loss_in_hlp_flash(socialized_loss)?;
         market.absorb_funded_credit_loss(borrowed_asset, socialized_loss)?;
         market.rebase_concentrated_curve_after_terminal_hlp_loss(pricing_point)?;
+        let rebuild = settle_after_terminal_close(market, wiped_before, flash_can_run)?;
         market.assert_virtual_reserve_invariant(MarketAsset::Base)?;
         market.assert_virtual_reserve_invariant(MarketAsset::Quote)?;
         Ok(HlpTerminalWaterfallReceipt {
+            rebuild,
             target_asset: self.target_asset,
             srlp_burn_amount: self.expected_srlp_shares,
             debt_closed: self.debt,
@@ -2153,10 +2198,44 @@ impl Market {
         if !self.hlp_funding_accrued()? {
             return Ok(None);
         }
+        self.rebuild_hlp_vaults().map(Some)
+    }
+
+    /// An srLP entry or exit given the vaults' srLP accounts (`prefix`)
+    /// settles a pending vault residual first, as the next swap would, so the
+    /// move is priced pro rata and leaves no residual to settle at a later
+    /// mark; a move that leaves one (an entry beside a held bucket) settles it
+    /// after itself too. Without the accounts the move itself is refused while
+    /// such a rebuild is needed (`ordinary_book_for_share_move`). Returns the
+    /// rebuild for the handler to apply to the vaults' srLP accounts.
+    pub(crate) fn rebuild_for_share_move(&mut self, prefix: bool) -> Result<Option<[HlpRebalanceReceipt; 2]>> {
+        // A pending residual the next swap could settle: the move must not
+        // price it. Where swaps cannot price the market (no book) there is no
+        // rebuild to wait for, and moves are paid pro rata.
+        if !prefix || !self.hlp_residual_pending()? || self.ordinary_book()?.is_none() {
+            return Ok(None);
+        }
+        self.rebuild_hlp_vaults().map(Some)
+    }
+
+    /// Rebuilds the active vaults at the mark, as every swap does, with no
+    /// trade: settles the funding they owe and any residual a write-off,
+    /// close, bucket entry or release left. No tokens move and the price
+    /// stays; the vaults' srLP mints and burns are the caller's to apply.
+    pub(crate) fn rebuild_hlp_vaults(&mut self) -> Result<[HlpRebalanceReceipt; 2]> {
         checkpoint_hlp_yield_from_srlp(self, MarketAsset::Base)?;
         checkpoint_hlp_yield_from_srlp(self, MarketAsset::Quote)?;
         let (base, quote) = prepare_concentrated_hlp_transition_at_current_state(self)?
             .consume(self, crate::transitions::ProtocolCash::IfCashAllows)?;
+        // As after a swap's rebuild: the gap an external write-off opened is
+        // closed, and a held bucket's pricing re-anchors.
+        if !self.hlp_frozen(MarketAsset::Base) {
+            self.base_hlp_vault.write_off_recovery_exempt = 0;
+        }
+        if !self.hlp_frozen(MarketAsset::Quote) {
+            self.quote_hlp_vault.write_off_recovery_exempt = 0;
+        }
+        self.amm.bucket_price_anchor = false;
         if (base.interest_paid > 0 || quote.interest_paid > 0) && !self.curve_wiped() {
             // Paid funding kept the priced point, which can scale it down
             // after the curve was last fitted. Refit, so what follows (the
@@ -2164,7 +2243,7 @@ impl Market {
             let slot = Clock::get().map(|clock| clock.slot).unwrap_or(self.last_update_slot);
             self.checkpoint_amm_neutral_inventory_raw(slot, None)?;
         }
-        Ok(Some([base, quote]))
+        Ok([base, quote])
     }
 
     /// An hLP exit keeps the price, like every LP exit: the priced point is

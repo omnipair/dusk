@@ -220,6 +220,37 @@ pub(crate) fn settle_inline_hlp_accounts<'info>(
     Ok(())
 }
 
+/// Applies an hLP vault rebuild an instruction ran outside a swap (an srLP
+/// move's, or the terminal close's): the vaults' srLP mints and burns, the
+/// protocol's share of the funding it paid (left pending for the next booking
+/// where the instruction has no futarchy authority), and the rebalance event.
+/// The mints and burns need the hLP prefix; without it the instruction is
+/// refused.
+pub(crate) fn apply_hlp_rebuild<'info>(
+    market: &mut Account<'info, Market>,
+    token_2022_program: &Program<'info, Token2022>,
+    remaining_accounts: &[AccountInfo<'info>],
+    layout: Option<HlpSwapAccountLayout>,
+    [base, quote]: [HlpRebalanceReceipt; 2],
+    protocol_auction_split: Option<crate::state::ProtocolAuctionSplit>,
+    event_authority: AccountInfo<'info>,
+) -> Result<()> {
+    let layout = layout.ok_or(ErrorCode::HlpRebuildAccountsRequired)?;
+    settle_inline_hlp_accounts(
+        market,
+        token_2022_program,
+        remaining_accounts,
+        layout,
+        base,
+        quote,
+        event_authority.clone(),
+    )?;
+    if let Some(split) = protocol_auction_split {
+        market.book_protocol_interest(split)?;
+    }
+    crate::instructions::accounting::emit_hlp_rebalanced(market, base, quote, Clock::get()?.slot, event_authority)
+}
+
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Default)]
 pub struct DelegatedCpiArgs {
     pub before_ix_data: Vec<u8>,

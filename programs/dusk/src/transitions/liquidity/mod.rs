@@ -169,7 +169,7 @@ impl Market {
         // pricing inventory keeps it (`HlpCurveBasis`): the book carries each
         // active vault's recorded borrowed leg rather than its indexed debt,
         // at the mark (the state values that difference at the mark).
-        let price = mark.map_or(PRICE_SCALE, |(_, price)| price);
+        let mut price = mark.map(|(_, price)| price);
         for (target, debt, leg) in [
             (
                 MarketAsset::Base,
@@ -189,6 +189,16 @@ impl Market {
             let leg = self.normalize_amount(u128::from(leg), self.side(borrowed).asset_decimals)?;
             let Some(funding) = debt.checked_sub(leg).filter(|funding| *funding > 0) else {
                 continue;
+            };
+            // The state reads the mark only where a vault's claim differs from
+            // its indexed debt; funding is valued at the mark either way.
+            let price = match price {
+                Some(price) => price,
+                None => {
+                    let geometry = self.oracle.runtime.geometry(self.amm.concentrated_curve_cache)?;
+                    let mark = self.execution_spot_at(&geometry, self.ordinary_curve_point_nad()?)?;
+                    *price.insert(mark)
+                }
             };
             // Valued up, so the book never claims more of the target.
             let (book_target, book_borrowed, value) = match target {
@@ -227,6 +237,81 @@ impl Market {
             base_nad,
             quote_nad,
         }))
+    }
+
+    /// The book an srLP move is priced against, refused while a vault residual
+    /// is pending and a swap could settle it (`share_move_needs_rebuild`).
+    /// Priced against the book, a move would settle its slice of the residual
+    /// at the current mark, which a report, a recenter or a ramp step can move
+    /// before the next rebuild: a round trip across that move would take value
+    /// from the other LPs and the vaults. A move given the vaults' srLP
+    /// accounts rebuilds them first (`rebuild_for_share_move`) and passes
+    /// `prefix`; without them it waits for any swap. With no residual the book
+    /// is the reserves' share.
+    pub(crate) fn ordinary_book_for_share_move(&self, prefix: bool) -> Result<Option<OrdinaryBook>> {
+        let book = self.ordinary_book()?;
+        require!(
+            prefix || book.is_none() || !self.hlp_residual_pending()?,
+            ErrorCode::HlpRebuildAccountsRequired
+        );
+        Ok(book)
+    }
+
+    /// An active vault's srLP claim on its borrowed asset differs from its
+    /// recorded borrowed leg by more than one srLP share's claim and one atom,
+    /// the resolution a rebuild leaves. A write-off, a close, an srLP entry
+    /// beside a held bucket or a bucket release leaves such a residual until
+    /// the next swap settles it at the mark; funding owed alone does not.
+    pub(crate) fn hlp_residual_pending(&self) -> Result<bool> {
+        let supply = u128::from(self.base_side.shares.srlp_supply);
+        if supply == 0 {
+            return Ok(false);
+        }
+        let reserves = self.curve_reserves_nad()?;
+        for (target, vault) in [
+            (MarketAsset::Base, self.base_hlp_vault),
+            (MarketAsset::Quote, self.quote_hlp_vault),
+        ] {
+            if vault.srlp_shares == 0 || self.hlp_frozen(target) {
+                continue;
+            }
+            let borrowed = target.opposite();
+            let decimals = self.side(borrowed).asset_decimals;
+            let reserve = match borrowed {
+                MarketAsset::Base => reserves.base,
+                MarketAsset::Quote => reserves.quote,
+            };
+            let claim = mul_div_u128(reserve, u128::from(vault.srlp_shares), supply)?;
+            let leg = self.normalize_amount(u128::from(vault.hlp_live_reserve(borrowed)), decimals)?;
+            let resolution = mul_div_ceil_u128(reserve, 1, supply)?
+                .checked_add(self.normalize_amount(1, decimals)?)
+                .ok_or(ErrorCode::MarketMathOverflow)?;
+            if claim.abs_diff(leg) > resolution {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Reserve atoms an srLP share is paid on exit, times `NAD`: its share of
+    /// the ordinary book beside active vaults (what an exit given the hLP
+    /// prefix is paid after it settles a pending residual), else of the
+    /// reserves.
+    pub(crate) fn srlp_exchange_rate_nad(&self, asset: MarketAsset) -> Result<u128> {
+        let Some(book) = self.ordinary_book()? else {
+            return self.side(asset).srlp_exchange_rate_nad();
+        };
+        let owned = match asset {
+            MarketAsset::Base => book.base_nad,
+            MarketAsset::Quote => book.quote_nad,
+        };
+        mul_div_u128(
+            owned,
+            crate::constants::NAD as u128,
+            u128::from(book.owners)
+                .checked_mul(self.normalize_amount(1, self.side(asset).asset_decimals)?)
+                .ok_or(ErrorCode::MarketMathOverflow)?,
+        )
     }
 
     /// No LP capital is in the pool: before the first deposit, or after the
@@ -293,9 +378,22 @@ impl Market {
         max_base_reserve_credit: u64,
         max_quote_reserve_credit: u64,
     ) -> Result<AddLiquidityReceipt> {
+        self.add_liquidity_with(max_base_reserve_credit, max_quote_reserve_credit, false)
+    }
+
+    /// `add_liquidity`, where `prefix` says the instruction has the hLP
+    /// prefix and has already rebuilt the vaults if a residual was pending
+    /// (`rebuild_for_share_move`): what a rebuild leaves is rounding it cannot
+    /// remove, priced as it is.
+    pub(crate) fn add_liquidity_with(
+        &mut self,
+        max_base_reserve_credit: u64,
+        max_quote_reserve_credit: u64,
+        prefix: bool,
+    ) -> Result<AddLiquidityReceipt> {
         // Principal added while a flash rescue is open would pass its vault by.
         require!(!self.hlp_flash_open(), ErrorCode::LiquidationSessionActive);
-        let receipt = self.preview_add_liquidity(max_base_reserve_credit, max_quote_reserve_credit)?;
+        let receipt = self.preview_add_liquidity_with(max_base_reserve_credit, max_quote_reserve_credit, prefix)?;
         let supply_before = self.base_side.shares.srlp_supply;
         let internal_mint_amount = receipt
             .srlp_supply
@@ -335,10 +433,11 @@ impl Market {
         Ok(receipt)
     }
 
-    pub fn preview_add_liquidity(
+    pub(crate) fn preview_add_liquidity_with(
         &self,
         mut max_base_reserve_credit: u64,
         mut max_quote_reserve_credit: u64,
+        prefix: bool,
     ) -> Result<AddLiquidityReceipt> {
         self.require_no_interest_deficit()?;
         // The curve prices a frozen vault as the reserves it held at freeze,
@@ -396,7 +495,11 @@ impl Market {
         // Beside active vaults an entry buys a share of the ordinary book, as an
         // exit is paid one (`ordinary_book`): the shares round down and the
         // credits up.
-        let book = if first { None } else { self.ordinary_book()? };
+        let book = if first {
+            None
+        } else {
+            self.ordinary_book_for_share_move(prefix)?
+        };
         let srlp_amount = match book {
             Some(book) => {
                 let shares = |amount: u64, decimals: u8, owned: u128| -> Result<u128> {
@@ -608,6 +711,11 @@ impl Market {
     }
 
     pub fn remove_liquidity(&mut self, srlp_amount: u64) -> Result<RemoveLiquidityReceipt> {
+        self.remove_liquidity_with(srlp_amount, false)
+    }
+
+    /// `remove_liquidity`, with `prefix` as in `add_liquidity_with`.
+    pub(crate) fn remove_liquidity_with(&mut self, srlp_amount: u64, prefix: bool) -> Result<RemoveLiquidityReceipt> {
         let supply_before = self.base_side.shares.srlp_supply;
         require!(srlp_amount > 0, ErrorCode::AmountZero);
         require_eq!(
@@ -618,7 +726,7 @@ impl Market {
 
         // Its share of the ordinary book beside active vaults, else of the
         // reserves (`ordinary_book`); either rounds down.
-        let (base_amount_out, quote_amount_out) = match self.ordinary_book()? {
+        let (base_amount_out, quote_amount_out) = match self.ordinary_book_for_share_move(prefix)? {
             Some(book) => {
                 require_gte!(book.owners, srlp_amount, ErrorCode::InsufficientBalance);
                 let share = |amount: u128, decimals: u8| -> Result<u64> {

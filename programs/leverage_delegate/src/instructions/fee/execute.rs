@@ -93,8 +93,7 @@ impl<'info> ExecuteFeeOrder<'info> {
             swap_count + oracle_count,
             LeverageDelegateError::InvalidOrder
         );
-        let (oracle_accounts, hook_accounts) =
-            ctx.remaining_accounts[swap_count..].split_at(oracle_count);
+        let hook_accounts = &ctx.remaining_accounts[swap_count + oracle_count..];
         // A swap takes its hLP prefix first and finds oracle accounts by key.
         let swap_accounts = &ctx.remaining_accounts[..swap_count + oracle_count];
         let a = ctx.accounts;
@@ -128,9 +127,7 @@ impl<'info> ExecuteFeeOrder<'info> {
         a.pay_shares(false, quote, signer)?;
 
         match a.order.action {
-            FEE_ORDER_ACTION_REINVEST => {
-                a.reinvest(price, signer, swap_accounts, oracle_accounts, hook_accounts)?
-            }
+            FEE_ORDER_ACTION_REINVEST => a.reinvest(price, signer, swap_accounts, hook_accounts)?,
             FEE_ORDER_ACTION_CONVERT_TO_BASE => a.convert(false, price, signer, swap_accounts)?,
             FEE_ORDER_ACTION_CONVERT_TO_QUOTE => a.convert(true, price, signer, swap_accounts)?,
             _ => return err!(LeverageDelegateError::InvalidFeeOrder),
@@ -364,7 +361,6 @@ impl<'info> ExecuteFeeOrder<'info> {
         price: u128,
         signer: &[&[&[u8]]],
         swap_accounts: &[AccountInfo<'info>],
-        oracle_accounts: &[AccountInfo<'info>],
         hook_accounts: &[AccountInfo<'info>],
     ) -> Result<()> {
         self.agent_base_account.reload()?;
@@ -424,7 +420,10 @@ impl<'info> ExecuteFeeOrder<'info> {
                 },
                 signer,
             )
-            .with_remaining_accounts(oracle_accounts.to_vec()),
+            // The swap accounts: the hLP prefix first, then the oracle
+            // accounts. With the prefix the deposit settles a vault residual
+            // first; without it Dusk refuses the deposit while one is pending.
+            .with_remaining_accounts(swap_accounts.to_vec()),
             AddLiquidityArgs {
                 base_deposit_amount: base,
                 quote_deposit_amount: quote,

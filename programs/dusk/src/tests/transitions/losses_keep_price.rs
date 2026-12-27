@@ -908,7 +908,8 @@ fn a_write_off_at_a_deep_dip_with_hlp_vaults_stays_live() {
                                 - m.base_hlp_vault.srlp_shares
                                 - m.quote_hlp_vault.srlp_shares;
                             let mut t = m.clone();
-                            t.remove_liquidity(ordinary / 2).unwrap_or_else(|e| panic!("{label}: LP exit {e:?}"));
+                            // A client passes the hLP prefix: the exit settles the residual the write-off left.
+                            t.remove_liquidity_with_prefix(ordinary / 2).unwrap_or_else(|e| panic!("{label}: LP exit {e:?}"));
                             t.finalize_amm_transition_and_observe_risk(DIP_SLOT).unwrap_or_else(|e| panic!("{label}: LP exit {e:?}"));
                             for (target, supply) in [(MarketAsset::Base, m.base_hlp_vault.hlp_supply), (MarketAsset::Quote, m.quote_hlp_vault.hlp_supply)] {
                                 if supply > 0 {
@@ -972,13 +973,13 @@ fn an_lp_exit_or_deposit_keeps_the_price_after_a_loss() {
                 - m.quote_hlp_vault.srlp_shares;
             for percent in [1, 10, 33, 50, 67, 90, 99] {
                 let mut t = m.clone();
-                t.remove_liquidity(ordinary / 100 * percent).unwrap();
+                t.remove_liquidity_with_prefix(ordinary / 100 * percent).unwrap();
                 settle(t, format!("an exit of {percent}%"));
             }
             for divisor in [1_000_000, 10_000, 100] {
                 let mut t = m.clone();
                 let part = |asset| u64::try_from(m.curve_reserve(asset).unwrap()).unwrap() / divisor + 2;
-                t.add_liquidity(part(MarketAsset::Base), part(MarketAsset::Quote)).unwrap();
+                t.add_liquidity_with_prefix(part(MarketAsset::Base), part(MarketAsset::Quote)).unwrap();
                 settle(t, format!("a deposit of 1/{divisor}"));
             }
         }

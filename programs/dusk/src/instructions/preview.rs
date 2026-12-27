@@ -802,6 +802,14 @@ impl<'info> PreviewAddLiquidity<'info> {
         require_supported_asset_mint(&ctx.accounts.quote_mint)?;
 
         ctx.accounts.market.update_for_liquidity_change()?;
+        // Given the hLP prefix, the deposit settles a pending vault residual
+        // first; so does its preview.
+        let prefix = crate::instructions::accounts::HlpSwapAccountLayout::exit_prefix(
+            &ctx.accounts.market,
+            ctx.remaining_accounts,
+        )?
+        .is_some();
+        ctx.accounts.market.rebuild_for_share_move(prefix)?;
         let market: &Market = &ctx.accounts.market;
         require_keys_eq!(
             market.base_side.asset_mint,
@@ -829,7 +837,7 @@ impl<'info> PreviewAddLiquidity<'info> {
         // execution. Only the clock update above may persist: hypothetical
         // deposits, LP supply, and first-liquidity authority stay on this copy.
         let mut projected = Box::new(market.clone());
-        let receipt = projected.add_liquidity(max_base_reserve_credit, max_quote_reserve_credit)?;
+        let receipt = projected.add_liquidity_with(max_base_reserve_credit, max_quote_reserve_credit, prefix)?;
         projected.finalize_amm_transition_and_observe_risk(Clock::get()?.slot)?;
         let base_transfer_fee =
             get_transfer_inverse_fee(&ctx.accounts.base_mint.to_account_info(), receipt.base_reserve_credit)?;
@@ -1144,7 +1152,7 @@ fn preview_side(market: &Market, asset: MarketAsset) -> Result<PreviewSide> {
         base_hlp_backing_inventory: side.reserves.base_hlp_backing_inventory,
         quote_hlp_backing_inventory: side.reserves.quote_hlp_backing_inventory,
         srlp_supply: side.shares.srlp_supply,
-        srlp_exchange_rate_nad: side.srlp_exchange_rate_nad()?,
+        srlp_exchange_rate_nad: market.srlp_exchange_rate_nad(asset)?,
         spot_price_e18: prices.spot_price_e18,
         price_ema_e18: prices.price_ema_e18,
         directional_price_ema_e18,

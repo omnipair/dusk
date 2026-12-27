@@ -449,4 +449,8 @@ pub enum ErrorCode {
     HlpDailyLimitExceeded,
     #[msg("This market account already has every field")]
     MarketAlreadyExtended,
+    #[msg("An hLP vault holds a residual until the next swap: pass the srLP mint and both vaults' srLP accounts first in the remaining accounts, or swap first")]
+    HlpRebuildAccountsRequired,
+    #[msg("This close would halt swaps or leave an interest deficit: close the vault by flash close")]
+    HlpCloseNeedsFlash,
 }

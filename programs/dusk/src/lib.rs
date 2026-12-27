@@ -166,12 +166,15 @@ pub mod dusk {
         FundJuniorSeed::handle_fund(ctx)
     }
 
-    pub fn compound_junior_seed<'info>(ctx: Context<'_, '_, '_, 'info, CompoundJuniorSeed<'info>>) -> Result<()> {
+    pub fn compound_junior_seed<'info>(ctx: Context<'_, '_, 'info, 'info, CompoundJuniorSeed<'info>>) -> Result<()> {
         ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
         CompoundJuniorSeed::handle_compound(ctx)
     }
 
-    pub fn initialize_junior(ctx: Context<InitializeJunior>, args: InitializeJuniorArgs) -> Result<()> {
+    pub fn initialize_junior<'info>(
+        ctx: Context<'_, '_, '_, 'info, InitializeJunior<'info>>,
+        args: InitializeJuniorArgs,
+    ) -> Result<()> {
         InitializeJunior::handle_initialize(ctx, args)
     }
 
@@ -348,7 +351,7 @@ pub mod dusk {
     ) -> Result<()> {
         ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
         ctx.accounts.reconcile_direct_srlp_burns()?;
-        ctx.accounts.update_and_validate(&args)?;
+        ctx.accounts.update_and_validate(&args, ctx.remaining_accounts)?;
         ledger_checked!(
             ctx,
             market,
@@ -365,7 +368,7 @@ pub mod dusk {
         args: AddLiquidityArgs,
     ) -> Result<()> {
         ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
-        ctx.accounts.update_and_validate(&args)?;
+        ctx.accounts.update_and_validate(&args, ctx.remaining_accounts)?;
         require_eq!(
             ctx.accounts.market.base_side.shares.srlp_supply,
             0,
@@ -385,7 +388,7 @@ pub mod dusk {
     ) -> Result<()> {
         ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
         ctx.accounts.reconcile_direct_srlp_burns()?;
-        ctx.accounts.update_and_validate(&args)?;
+        ctx.accounts.update_and_validate(&args, ctx.remaining_accounts)?;
         ledger_checked!(
             ctx,
             market,

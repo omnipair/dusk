@@ -176,4 +176,41 @@ impl Market {
         let rounding = self.entry_rounding(target_asset, current_hlp_curve_prices(self)?)?.total();
         self.deposit_single_sided(target_asset, backing + rounding, 1)
     }
+
+    /// A vault residual is pending and the next swap could settle it.
+    pub(crate) fn share_move_needs_rebuild(&self) -> Result<bool> {
+        Ok(self.hlp_residual_pending()? && self.ordinary_book()?.is_some())
+    }
+
+    /// The entry preview without the hLP prefix.
+    pub(crate) fn preview_add_liquidity(&self, base: u64, quote: u64) -> Result<crate::transitions::AddLiquidityReceipt> {
+        self.preview_add_liquidity_with(base, quote, false)
+    }
+
+    /// The seed compound without the hLP prefix.
+    pub(crate) fn compound_junior_seed(&mut self) -> Result<crate::transitions::AddLiquidityReceipt> {
+        self.compound_junior_seed_with(false)
+    }
+
+    /// The junior archive's redemption without the hLP prefix.
+    pub(crate) fn settle_junior_archive_residual(&mut self, observation: Option<(u64, &[AccountInfo])>) -> Result<u64> {
+        self.settle_junior_archive_residual_with(observation, false)
+    }
+
+    /// An srLP entry as the handler runs it given the hLP prefix: a pending
+    /// vault residual settles before the entry and after it.
+    pub(crate) fn add_liquidity_with_prefix(&mut self, base: u64, quote: u64) -> Result<crate::transitions::AddLiquidityReceipt> {
+        self.rebuild_for_share_move(true)?;
+        let receipt = self.add_liquidity_with(base, quote, true)?;
+        self.rebuild_for_share_move(true)?;
+        Ok(receipt)
+    }
+
+    /// An srLP exit as the handler runs it given the hLP prefix.
+    pub(crate) fn remove_liquidity_with_prefix(&mut self, srlp_amount: u64) -> Result<crate::transitions::RemoveLiquidityReceipt> {
+        self.rebuild_for_share_move(true)?;
+        let receipt = self.remove_liquidity_with(srlp_amount, true)?;
+        self.rebuild_for_share_move(true)?;
+        Ok(receipt)
+    }
 }

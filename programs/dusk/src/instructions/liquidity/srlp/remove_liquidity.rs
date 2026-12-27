@@ -152,7 +152,29 @@ impl<'info> RemoveLiquidity<'info> {
         Ok(())
     }
 
-    crate::instructions::accounts::market_update_and_validate!(RemoveLiquidityArgs, liquidity_change);
+    /// The liquidity update, then (with the hLP prefix) the rebuild of a
+    /// pending vault residual, then validation, which previews the move.
+    pub fn update_and_validate(
+        &mut self,
+        args: &RemoveLiquidityArgs,
+        remaining_accounts: &[AccountInfo<'info>],
+    ) -> Result<()> {
+        crate::instructions::accounting::accrue_market_interest(
+            &mut self.market,
+            Clock::get()?.slot,
+            self.event_authority.to_account_info(),
+            &self.futarchy_authority,
+        )?;
+        self.market.update_for_liquidity_change()?;
+        super::rebuild_for_share_move(
+            &mut self.market,
+            &self.token_2022_program,
+            remaining_accounts,
+            self.futarchy_authority.protocol_auction_split,
+            self.event_authority.to_account_info(),
+        )?;
+        self.validate(args)
+    }
 
     pub fn handle_remove_liquidity(ctx: Context<'_, '_, '_, 'info, Self>, args: RemoveLiquidityArgs) -> Result<()> {
         let market_key = ctx.accounts.market.key();
@@ -194,7 +216,24 @@ impl<'info> RemoveLiquidity<'info> {
         // An exit is cash-gated, not health-gated: the depth it removes is a
         // risk the remaining LPs carry, junior first (README, "LP exits and
         // market health").
-        let receipt = ctx.accounts.market.remove_liquidity(args.srlp_amount)?;
+        let layout = crate::instructions::accounts::HlpSwapAccountLayout::exit_prefix(
+            &ctx.accounts.market,
+            ctx.remaining_accounts,
+        )?;
+        let receipt = ctx
+            .accounts
+            .market
+            .remove_liquidity_with(args.srlp_amount, layout.is_some())?;
+        super::rebuild_for_share_move(
+            &mut ctx.accounts.market,
+            &ctx.accounts.token_2022_program,
+            ctx.remaining_accounts,
+            ctx.accounts.futarchy_authority.protocol_auction_split,
+            ctx.accounts.event_authority.to_account_info(),
+        )?;
+        let hook_accounts = layout.map_or(ctx.remaining_accounts, |layout| {
+            layout.hook_accounts(ctx.remaining_accounts)
+        });
         let current_slot = Clock::get()?.slot;
         ctx.accounts
             .market
@@ -224,7 +263,7 @@ impl<'info> RemoveLiquidity<'info> {
             receipt.base_amount_out,
             ctx.accounts.base_mint.decimals,
             &[&generate_market_seeds!(ctx.accounts.market)[..]],
-            ctx.remaining_accounts,
+            hook_accounts,
         )?;
         transfer_checked_with_remaining_accounts(
             ctx.accounts.market.to_account_info(),
@@ -235,7 +274,7 @@ impl<'info> RemoveLiquidity<'info> {
             receipt.quote_amount_out,
             ctx.accounts.quote_mint.decimals,
             &[&generate_market_seeds!(ctx.accounts.market)[..]],
-            ctx.remaining_accounts,
+            hook_accounts,
         )?;
         ctx.accounts.base_reserve_vault.reload()?;
         ctx.accounts.quote_reserve_vault.reload()?;

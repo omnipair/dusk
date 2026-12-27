@@ -6383,6 +6383,100 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(recentered.curve_revision.gt(recentered.risk_revision)).to.equal(true);
   });
 
+  // An srLP entry beside a held recenter bucket pays the bucket's premium to
+  // every holder of record, the vaults included, so it leaves each vault a
+  // residual until a rebuild. A move without the vaults' srLP accounts is then
+  // refused; with them it rebuilds first, and an entry rebuilds after itself.
+  it("refuses an srLP move beside a vault residual without the hLP prefix, and rebuilds first with it", async function () {
+    const config = marketConfig();
+    config.swapFeeBps = MIN_CONCENTRATED_SWAP_FEE_BPS;
+    config.divergenceFeeShareCapBps = 5_000 - MIN_CONCENTRATED_SWAP_FEE_BPS;
+    config.amm.peakAmplificationNad = new BN("4000000000");
+    config.amm.coreHalfWidthBps = 100;
+    config.amm.fadeWidthBps = 400;
+    config.amm.adjustmentStepNad = new BN("1000");
+    config.amm.divergenceFeeCoefficientNad = new BN("100000000000");
+    const f = await addBalancedLiquidity(83, config, {
+      baseDeposit: 100_000_000,
+      quoteDeposit: 200_000_000,
+      minSrlp: 1,
+      baseMint: 900_000_000,
+      quoteMint: 900_000_000,
+    });
+    await openBaseHedge(f, 10_000_000);
+    await openQuoteHedge(f, 20_000_000);
+    const prefix = hlpSwapAccounts(f);
+    await swapBaseForQuote(f, prefix, 35_000_001, 1);
+    letPriceEmaFollowLastTrade(f);
+    await swapBaseForQuote(f, prefix, 35_000_000, 1);
+    const decode = () => accountCoder.decode("Market", Buffer.from(svm.getAccount(f.market)!.data)) as any;
+    expect(decode().base_side.reserves.protected_recenter_reserve.gt(new BN(0))).to.equal(true);
+    // Each vault's claim on its borrowed asset less its recorded leg, atoms.
+    const residuals = () => {
+      const m = decode();
+      const supply = BigInt(m.base_side.shares.srlp_supply.toString());
+      const claim = (reserve: any, shares: any) => BigInt(reserve.toString()) * BigInt(shares.toString()) / supply;
+      return [
+        claim(m.quote_side.reserves.live_reserve, m.base_hlp_vault.srlp_shares) - BigInt(m.base_hlp_vault.quote_hlp_live_reserve.toString()),
+        claim(m.base_side.reserves.live_reserve, m.quote_hlp_vault.srlp_shares) - BigInt(m.quote_hlp_vault.base_hlp_live_reserve.toString()),
+      ];
+    };
+    const common = {
+      market: f.market, owner: payer.publicKey, baseMint: f.baseMint, quoteMint: f.quoteMint, srlpMint: f.srlpMint,
+      baseReserveVault: f.baseReserveVault, quoteReserveVault: f.quoteReserveVault, ownerBaseAccount: f.ownerBaseAccount,
+      ownerQuoteAccount: f.ownerQuoteAccount, ownerSrlpAccount: f.ownerSrlpAccount,
+      baseYieldAccount: deriveYieldAccountAddress(f.market, payer.publicKey, f.srlpMint, f.baseMint, "srlp")[0],
+      quoteYieldAccount: deriveYieldAccountAddress(f.market, payer.publicKey, f.srlpMint, f.quoteMint, "srlp")[0],
+      tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID, eventAuthority: eventAuthority(), program: DUSK_PROGRAM_ID,
+    };
+    const deposit = { baseDepositAmount: new BN(60_000_000), quoteDepositAmount: new BN(120_000_000) };
+    const add = () => program.methods.addLiquidity({ ...deposit, minSrlpAmount: new BN(1) })
+      .accounts({ ...common, futarchyAuthority, systemProgram: SystemProgram.programId });
+    const remove = (srlpAmount: bigint) => program.methods.removeLiquidity({
+      srlpAmount: new BN(srlpAmount.toString()), minBaseAmountOut: new BN(0), minQuoteAmountOut: new BN(0),
+    }).accounts(common);
+    const refused = async (transaction: Transaction) => {
+      try { await connection.sendTransaction(transaction, [payer]); } catch (error) { svm.expireBlockhash(); return String(error); }
+      return "";
+    };
+    const srlpBalance = async () => (await getAccount(connection as any, f.ownerSrlpAccount, undefined, TOKEN_2022_PROGRAM_ID)).amount;
+
+    // No residual is pending after the swap, so a bare entry passes; beside
+    // the bucket it leaves one.
+    svm.expireBlockhash();
+    const before = await srlpBalance();
+    const bareEntry = await connection.sendTransactionMeasured(await add().transaction(), [payer]);
+    trackV2Instruction("addLiquidity", this.test?.title);
+    const entered = (await srlpBalance()) - before;
+    const left = residuals();
+    expect(left.some((r) => r > 3n || r < -3n), left.join(",")).to.equal(true);
+    expect(await refused(await remove(entered / 2n).transaction())).to.contain("HlpRebuildAccountsRequired");
+    expect(await refused(await add().transaction())).to.contain("HlpRebuildAccountsRequired");
+
+    // With the prefix the exit rebuilds the vaults first.
+    svm.expireBlockhash();
+    const exit = await connection.sendTransactionMeasured(await remove(entered / 2n).remainingAccounts(prefix).transaction(), [payer]);
+    trackV2Instruction("removeLiquidity", this.test?.title);
+    expect(cpiEvents(exit.transaction).map((event) => event.name)).to.include("hlpRebalanced");
+    expect(residuals().every((r) => r >= -3n && r <= 3n), residuals().join(",")).to.equal(true);
+
+    // A prefixed entry beside the bucket rebuilds after itself, and the
+    // preview given the prefix quotes it.
+    const quoted = decodePreviewAddLiquidityReturnData(await simulateReturnData(await program.methods
+      .previewAddLiquidity(deposit)
+      .accounts({ market: f.market, baseMint: f.baseMint, quoteMint: f.quoteMint })
+      .remainingAccounts(prefix)
+      .transaction())) as any;
+    svm.expireBlockhash();
+    const beforePrefixed = await srlpBalance();
+    const entry = await connection.sendTransactionMeasured(await add().remainingAccounts(prefix).transaction(), [payer]);
+    trackV2Instruction("addLiquidity", this.test?.title);
+    expect(((await srlpBalance()) - beforePrefixed).toString()).to.equal(quoted.srlpAmount.toString());
+    expect(cpiEvents(entry.transaction).map((event) => event.name)).to.include("hlpRebalanced");
+    expect(residuals().every((r) => r >= -3n && r <= 3n), residuals().join(",")).to.equal(true);
+    console.log(`    srLP moves beside a residual: bare entry ${bareEntry.computeUnits.toLocaleString()} CU; exit rebuilding first ${exit.computeUnits.toLocaleString()} CU; entry rebuilding after ${entry.computeUnits.toLocaleString()} CU`);
+  });
+
   // With a funded recenter due, an exit applies it first; an hLP order's
   // trigger makes the same update, so it reads what the exit pays.
   it("prices an hLP order trigger after the recenter its exit applies", async function () {
@@ -8440,7 +8534,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     });
 
     const callerBefore = await getAccount(connection as any, fixture.ownerQuoteAccount);
-    const tx = await program.methods
+    const close = () => program.methods
       .closeInsolventHlp({
         targetAsset: 0,
 
@@ -8461,10 +8555,17 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         token2022Program: TOKEN_2022_PROGRAM_ID,
         eventAuthority: eventAuthority(),
         program: DUSK_PROGRAM_ID,
-      })
-      .transaction();
-    await connection.sendTransaction(tx, [payer]);
+      });
+    // The close rebuilds the surviving quote vault at the mark, as the next
+    // swap would; its srLP mints and burns need the vaults' srLP accounts.
+    let bare = "";
+    try { await connection.sendTransaction(await close().transaction(), [payer]); } catch (error) { svm.expireBlockhash(); bare = String(error); }
+    expect(bare).to.contain("HlpRebuildAccountsRequired");
+    const tx = await close().remainingAccounts(hlpSwapAccounts(fixture)).transaction();
+    const closeTx = await connection.sendTransactionMeasured(tx, [payer]);
     trackV2Instruction("closeInsolventHlp", this.test?.title);
+    expect(cpiEvents(closeTx.transaction).map((event) => event.name)).to.include("hlpRebalanced");
+    console.log(`    Terminal close with the survivor rebuilt: ${closeTx.computeUnits.toLocaleString()} CU`);
 
     const callerAfter = await getAccount(connection as any, fixture.ownerQuoteAccount);
     expect(callerAfter.amount > callerBefore.amount).to.equal(true);

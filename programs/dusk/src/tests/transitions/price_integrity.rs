@@ -3038,12 +3038,12 @@ fn srlp_share_moves_beside_hlp_vaults_keep_the_price_while_a_bucket_is_held() {
                     let (b, q) = (m.curve_reserve(MarketAsset::Base).unwrap() / part, m.curve_reserve(MarketAsset::Quote).unwrap() / part);
                     let mut shares = 0;
                     let (t, entered, row) = srlp_share_move(&format!("{label}, entry"), &m, SLOT, |t| {
-                        shares = t.add_liquidity(b, q)?.srlp_amount;
+                        shares = t.add_liquidity_with_prefix(b, q)?.srlp_amount;
                         Ok(())
                     })
                     .unwrap_or_else(|| panic!("{label}: entry refused"));
                     failures.extend(row);
-                    let (u, exited, row) = srlp_share_move(&format!("{label}, exit"), &t, SLOT, |u| u.remove_liquidity(shares).map(|_| ()))
+                    let (u, exited, row) = srlp_share_move(&format!("{label}, exit"), &t, SLOT, |u| u.remove_liquidity_with_prefix(shares).map(|_| ()))
                         .unwrap_or_else(|| panic!("{label}: exit refused"));
                     failures.extend(row);
                     // Beside a vault the round trip leaves the point where it
@@ -3062,11 +3062,11 @@ fn srlp_share_moves_beside_hlp_vaults_keep_the_price_while_a_bucket_is_held() {
                     let mut earlier = String::new();
                     if vaults && m.amm.hlp_funding_base_pricing_offset_nad == 0 && m.amm.hlp_funding_quote_pricing_offset_nad == 0 {
                         let mut d = m.clone();
-                        d.add_liquidity(b, q).unwrap();
+                        d.add_liquidity_with_prefix(b, q).unwrap();
                         d.amm.hlp_funding_base_pricing_offset_nad = 0;
                         d.amm.hlp_funding_quote_pricing_offset_nad = 0;
                         d.finalize_amm_transition_and_observe_risk(SLOT).unwrap();
-                        let (_, moved, row) = srlp_share_move(&format!("{label}, exit after an entry that priced the inventory"), &d, SLOT, |d| d.remove_liquidity(shares).map(|_| ()))
+                        let (_, moved, row) = srlp_share_move(&format!("{label}, exit after an entry that priced the inventory"), &d, SLOT, |d| d.remove_liquidity_with_prefix(shares).map(|_| ()))
                             .unwrap_or_else(|| panic!("{label}: exit after an entry that priced the inventory refused"));
                         failures.extend(row);
                         earlier = format!("; after an entry that priced the inventory, exit {moved:+.4} bps");
@@ -3354,6 +3354,28 @@ fn srlp_exit(m: &Market, shares: u64) -> Result<(Market, (u64, u64))> {
     Ok((t, (receipt.base_amount_out, receipt.quote_amount_out)))
 }
 
+/// An srLP exit as its handler runs it given the hLP prefix: a pending vault
+/// residual settles first (and after, if the exit left one).
+fn srlp_exit_with_prefix(m: &Market, shares: u64) -> Result<(Market, (u64, u64))> {
+    let mut t = m.clone();
+    let receipt = t.remove_liquidity_with_prefix(shares)?;
+    t.finalize_amm_transition_and_observe_risk(SLOT)?;
+    t.assert_market_invariants()?;
+    Ok((t, (receipt.base_amount_out, receipt.quote_amount_out)))
+}
+
+/// The market an srLP move given the hLP prefix starts from: its rebuild of a
+/// pending vault residual applied, if one was needed.
+fn rebuilt_for_share_move(m: &Market) -> (Market, bool) {
+    let mut r = m.clone();
+    let rebuilt = r.rebuild_for_share_move(true).unwrap().is_some();
+    (r, rebuilt)
+}
+
+fn refused_for_the_prefix<T>(result: &Result<T>) -> bool {
+    matches!(result, Err(e) if format!("{e:?}").contains("HlpRebuildAccountsRequired"))
+}
+
 /// An hLP exit as its handler runs it, with both vaults' srLP accounts
 /// (`settle_first`: funding settled first) or without.
 fn hlp_exit(m: &Market, target: MarketAsset, receipts: u64, settle_first: bool) -> Result<(Market, u64)> {
@@ -3371,15 +3393,18 @@ fn hlp_exit(m: &Market, target: MarketAsset, receipts: u64, settle_first: bool) 
     Ok((t, receipt.target_amount_out))
 }
 
-/// Ordinary srLP exits of up to 99.9% beside a vault holding a residual (the
-/// part of the reserves the next swap's rebuild owes it, at the mark) never
-/// leave swaps or hLP exits refused. Paid pro rata of the reserves, an exit
-/// took that part and the rebuild could not settle any more: from a terminal
-/// close and 87.5% exits, or a write-off, a bucket entry and 98% exits, every
-/// swap and the remaining exit were refused.
+/// Beside a vault holding a residual (the part of the reserves the next swap's
+/// rebuild owes it, at the mark) an srLP exit without the hLP prefix is
+/// refused, and one with it settles the residual first, as a swap would, and
+/// is then paid pro rata. Ordinary exits of up to 99.9% that way never leave
+/// swaps or hLP exits refused, and the rest of the ordinary srLP leaves at
+/// once. Paid pro rata of the stale reserves, an exit took that part and the
+/// rebuild could not settle any more: from a terminal close and 87.5% exits,
+/// or a write-off, a bucket entry and 98% exits, every swap and the remaining
+/// exit were refused.
 #[test]
 fn share_moves_beside_a_stale_hedge_never_strand_the_market() {
-    let (mut exits, mut refused, mut rest_refused) = (0, 0, 0);
+    let (mut exits, mut rebuilt_first, mut refused_without) = (0, 0, 0);
     let (mut worst_spot_ppm, mut worst_depth_ppm) = (0.0_f64, 0.0_f64);
     let mut failures = Vec::new();
     for amplification in [1_u64, 4, 50] {
@@ -3388,22 +3413,37 @@ fn share_moves_beside_a_stale_hedge_never_strand_the_market() {
                 continue;
             }
             let ordinary = ordinary_srlp(&m);
+            let (r, rebuilt) = rebuilt_for_share_move(&m);
+            let spot = |x: &Market| x.current_concentrated_spot_price_e18().unwrap().unwrap() as f64;
+            worst_spot_ppm = worst_spot_ppm.max((spot(&r) / spot(&m) - 1.0).abs() * 1e6);
             for per_mille in [500_u64, 875, 940, 980, 990, 999] {
                 let label = format!("amp {amplification}, {state}, {per_mille}/1000 of ordinary srLP leaves");
-                let Ok((t, _)) = srlp_exit(&m, ordinary / 1000 * per_mille) else {
-                    refused += 1;
-                    continue;
+                let shares = ordinary / 1000 * per_mille;
+                // Without the prefix: refused exactly while a rebuild is needed.
+                let plain = srlp_exit(&m, shares);
+                if rebuilt != refused_for_the_prefix(&plain) {
+                    failures.push(format!("{label}: rebuild needed {rebuilt}, exit without the prefix {:?}", plain.as_ref().err()));
+                }
+                refused_without += usize::from(refused_for_the_prefix(&plain));
+                rebuilt_first += usize::from(rebuilt);
+                let t = match srlp_exit_with_prefix(&m, shares) {
+                    Ok((t, _)) => t,
+                    Err(e) => {
+                        failures.push(format!("{label}: exit with the prefix {e:?}"));
+                        continue;
+                    }
                 };
                 exits += 1;
-                // The price stays; the point is the owners' share of it, scaled
-                // down its ray only as far as the inventory left requires.
-                let (before, after) = (view(&m), view(&t));
+                // The rebuild keeps the price; the exit then keeps it with the
+                // point the owners' share of it, down its ray only as far as
+                // the inventory left requires.
+                let (before, after) = (view(&r), view(&t));
                 let (b, a) = (before.spot.unwrap().base_e18 as f64, after.spot.unwrap().base_e18 as f64);
                 worst_spot_ppm = worst_spot_ppm.max((a / b - 1.0).abs() * 1e6);
                 let scale = |value: u128| crate::math::mul_div_u128(value, u128::from(after.owners), u128::from(before.owners)).unwrap();
                 let expected = ConcentratedCurvePoint { base_reserve: scale(before.point.base_reserve), quote_reserve: scale(before.point.quote_reserve) };
                 let fitted = expected.within_inventory(after.inventory).unwrap_or_default();
-                let slack = point_slack(&m, &before);
+                let slack = point_slack(&r, &before);
                 if after.point.base_reserve + slack.base_nad < fitted.base_reserve || after.point.quote_reserve + slack.quote_nad < fitted.quote_reserve || !on_ray(&expected, &after.point, slack) {
                     failures.push(format!("{label}: point {:?}, owner-scaled {expected:?} fitted to the inventory {fitted:?}", after.point));
                 }
@@ -3422,28 +3462,26 @@ fn share_moves_beside_a_stale_hedge_never_strand_the_market() {
                         }
                     }
                 }
-                // The remaining ordinary srLP leaves, at once or after any swap.
+                // The remaining ordinary srLP leaves at once.
                 let rest = ordinary_srlp(&t);
-                if rest > 0 && srlp_exit(&t, rest).is_err() {
-                    rest_refused += 1;
-                    let after_swap = settle_swap(&t, SLOT, MarketAsset::Base, (t.curve_reserve(MarketAsset::Base).unwrap() / 1_000_000).max(10), false)
-                        .map(|(s, _)| srlp_exit(&s, ordinary_srlp(&s)).is_ok());
-                    if after_swap != Some(true) {
-                        failures.push(format!("{label}: the remaining ordinary exit is refused even after a swap"));
+                if rest > 0 {
+                    if let Err(e) = srlp_exit_with_prefix(&t, rest) {
+                        failures.push(format!("{label}: the remaining ordinary exit {e:?}"));
                     }
                 }
             }
         }
     }
-    println!("stale-hedge exits: {exits} ran, {refused} refused; {rest_refused} remaining exits waited for a swap; spot moved at most {worst_spot_ppm:.4} ppm; point at most {worst_depth_ppm:.1} ppm below the owners' share");
+    println!("stale-hedge exits: {exits} ran with the prefix ({rebuilt_first} rebuilt first), {refused_without} refused without it; spot moved at most {worst_spot_ppm:.4} ppm; point at most {worst_depth_ppm:.1} ppm below the owners' share");
     assert!(worst_spot_ppm < 0.01, "spot moved {worst_spot_ppm} ppm");
-    assert!(exits >= 300, "only {exits} exits ran");
+    assert!(exits >= 800 && rebuilt_first >= 300, "only {exits} exits ran, {rebuilt_first} rebuilt first");
     assert!(failures.is_empty(), "exits stranded the market:\n{}", failures.join("\n"));
 }
 
 /// After an external flash close beside both vaults, the whole remaining
-/// ordinary srLP leaves without waiting for a swap. Paid pro rata it took the
-/// part of the reserves the vaults' rebuild owed them, and was refused.
+/// ordinary srLP leaves without waiting for a swap, given the hLP prefix (and
+/// is refused without it). Paid pro rata of the stale reserves it took the
+/// part the vaults' rebuild owed them, and was refused.
 #[test]
 fn the_last_ordinary_exit_after_an_external_flash_close_passes() {
     let mut ran = 0;
@@ -3457,7 +3495,8 @@ fn the_last_ordinary_exit_after_an_external_flash_close_passes() {
             flash_external_at(&mut t, &mut position, debt_asset, SLOT).unwrap();
             t.finalize_amm_transition_and_observe_risk(SLOT).unwrap();
             assert!(t.base_hlp_vault.write_off_recovery_exempt > 0 || t.quote_hlp_vault.write_off_recovery_exempt > 0);
-            let (after, _) = srlp_exit(&t, ordinary_srlp(&t)).unwrap_or_else(|e| panic!("amp {amplification}, {debt_asset:?} debt: last exit {e:?}"));
+            assert!(refused_for_the_prefix(&srlp_exit(&t, ordinary_srlp(&t))), "amp {amplification}, {debt_asset:?} debt: last exit without the prefix");
+            let (after, _) = srlp_exit_with_prefix(&t, ordinary_srlp(&t)).unwrap_or_else(|e| panic!("amp {amplification}, {debt_asset:?} debt: last exit {e:?}"));
             assert!(dust_swaps_pass(&after), "amp {amplification}, {debt_asset:?} debt: swaps refused after the last exit");
             ran += 1;
         }
@@ -3465,10 +3504,9 @@ fn the_last_ordinary_exit_after_an_external_flash_close_passes() {
     assert_eq!(ran, 6);
 }
 
-/// An srLP exit or entry beside vaults is paid or charged what it would be
-/// right after a dust swap, which rebuilds the vaults at the mark: the same
-/// tokens, within the dust swap's own effect (measured at most 0.06 ppm of a
-/// payout). Its value at the mark is what a pro-rata share of the reserves is
+/// An srLP exit or entry beside vaults, given the hLP prefix, is paid or
+/// charged what it would be right after a dust swap, which rebuilds the
+/// vaults at the mark: the same tokens, within the dust swap's own effect. Its value at the mark is what a pro-rata share of the reserves is
 /// worth there. Entries are compared without a held bucket: a swap re-anchors
 /// a held bucket's pricing.
 #[test]
@@ -3483,7 +3521,7 @@ fn srlp_moves_beside_vaults_pay_what_a_dust_swap_first_pays() {
                 let Some((d, _)) = settle_swap(&m, SLOT, MarketAsset::Base, dust, false) else { continue };
                 let ppm = |a: u64, b: u64| (a as f64 - b as f64).abs() / b.max(1) as f64 * 1e6;
                 let n = ordinary_srlp(&m) / 10;
-                let mut exit = |x: &Market| x.clone().remove_liquidity(n).map(|r| (r.base_amount_out, r.quote_amount_out));
+                let mut exit = |x: &Market| x.clone().remove_liquidity_with_prefix(n).map(|r| (r.base_amount_out, r.quote_amount_out));
                 if let (Ok(now), Ok(after)) = (exit(&m), exit(&d)) {
                     exits += 1;
                     let off = ppm(now.0, after.0).max(ppm(now.1, after.1));
@@ -3510,7 +3548,7 @@ fn srlp_moves_beside_vaults_pay_what_a_dust_swap_first_pays() {
                     continue;
                 }
                 let (b, q) = (m.curve_reserve(MarketAsset::Base).unwrap() / 10, m.curve_reserve(MarketAsset::Quote).unwrap() / 10);
-                let entry = |x: &Market| x.clone().add_liquidity(b, q).map(|r| (r.base_reserve_credit as f64 / r.srlp_amount as f64, r.quote_reserve_credit as f64 / r.srlp_amount as f64));
+                let entry = |x: &Market| x.clone().add_liquidity_with_prefix(b, q).map(|r| (r.base_reserve_credit as f64 / r.srlp_amount as f64, r.quote_reserve_credit as f64 / r.srlp_amount as f64));
                 if let (Ok(now), Ok(after)) = (entry(&m), entry(&d)) {
                     entries += 1;
                     let off = ((now.0 / after.0 - 1.0).abs()).max((now.1 / after.1 - 1.0).abs()) * 1e6;
@@ -3587,9 +3625,9 @@ fn srlp_round_trips_beside_vaults_never_return_more_of_either_token() {
                 for divisor in [1_000_000_u64, 1_000, 10, 2] {
                     let (b, q) = (m.curve_reserve(MarketAsset::Base).unwrap() / divisor + 1, m.curve_reserve(MarketAsset::Quote).unwrap() / divisor + 1);
                     let mut t = m.clone();
-                    let entry = t.add_liquidity(b, q).unwrap_or_else(|e| panic!("{state}: entry {e:?}"));
+                    let entry = t.add_liquidity_with_prefix(b, q).unwrap_or_else(|e| panic!("{state}: entry {e:?}"));
                     t.finalize_amm_transition_and_observe_risk(SLOT).unwrap();
-                    let exit = t.remove_liquidity(entry.srlp_amount).unwrap_or_else(|e| panic!("{state}: exit {e:?}"));
+                    let exit = t.remove_liquidity_with_prefix(entry.srlp_amount).unwrap_or_else(|e| panic!("{state}: exit {e:?}"));
                     ran += 1;
                     let gain = (exit.base_amount_out as i128 - entry.base_reserve_credit as i128).max(exit.quote_amount_out as i128 - entry.quote_reserve_credit as i128);
                     worst = worst.max(gain);
@@ -3653,4 +3691,496 @@ fn ordinary_exits_beside_unpaid_funding_pass_and_keep_their_depth() {
     }
     assert!(ran >= 60, "only {ran} exits ran");
     assert!(failures.is_empty(), "exits beside unpaid funding:\n{}", failures.join("\n"));
+}
+
+// Residual settlement beside hLP vaults. A vault's srLP claim on its borrowed
+// asset follows the reserves while its recorded leg does not, so after a
+// write-off, a close, a bucket entry or a release a vault holds a residual
+// until a rebuild settles it at the mark. srLP moves never price that residual
+// at a mark the mover picks: without the hLP prefix they are refused while one
+// is pending, and with it they rebuild first.
+
+fn residual_value(m: &Market, price: u128, base_atoms: i128, quote_atoms: i128) -> f64 {
+    base_atoms as f64 * atom_nad(m, MarketAsset::Base) as f64 * price as f64 / PRICE_SCALE as f64 + quote_atoms as f64 * atom_nad(m, MarketAsset::Quote) as f64
+}
+
+fn residual_spot(m: &Market) -> u128 {
+    m.current_concentrated_spot_price_e18().unwrap().unwrap()
+}
+
+/// A fresh authenticated report bound by the next instruction, as `bind_oracle`
+/// applies it (point, center and shape kept, guided mark moved by
+/// `(O'/O)^λ`), then that instruction's liquidity update.
+fn guided_report(m: &Market, num: u128, den: u128, slot: u64) -> Option<Market> {
+    let mut t = m.clone();
+    let o = t.oracle.runtime.observation().ok()?;
+    let observation = OracleObservation { price_e18: o.price_e18 * num / den, ..o };
+    t.oracle.runtime = RuntimePricing::bind(t.oracle.policy, observation);
+    t.oracle.last_observation = observation;
+    t.curve_revision += 1;
+    t.accrue_interest_to_slot(slot).ok()?;
+    let _ = t.prepare_amm_for_swap(slot);
+    let _ = t.advance_one_amm_controller_target(slot);
+    t.update_at_slot(slot).ok()?;
+    Some(t)
+}
+
+/// An srLP round trip across a mark move (a guided report the caller binds in
+/// its next instruction) never gains, whatever mix of prefixed and unprefixed
+/// legs the caller picks. Priced against the book at each leg's mark, an entry
+/// paid for its slice of the residual's settlement at one mark and the exit
+/// was paid it at the next: +1.91 bps of the pool for a 1x-pool round trip
+/// across a 100 bps report after a terminal close, +3.56 for 10x. Unprefixed
+/// moves are refused exactly while a rebuild is pending.
+#[test]
+fn srlp_round_trips_across_a_report_never_gain() {
+    let mut states = Vec::new();
+    for amplification in [1_u64, 4, 50] {
+        states.extend(stale_hedge_markets(amplification, 5_000).into_iter().map(|(s, m)| (format!("amp {amplification}, {s}"), m)));
+        for (base_hlp, quote_hlp) in [(300_000_u64, 300_000_u64), (300_000, 0), (0, 300_000)] {
+            for asset in [MarketAsset::Base, MarketAsset::Quote] {
+                let mut m = hlp_pool_6(amplification, base_hlp, quote_hlp);
+                guide(&mut m, 5_000);
+                let bucket = u64::try_from(m.side(asset).reserves.live_reserve / 10).unwrap();
+                if m.credit_protected_recenter_reserve(asset, bucket).is_ok() && m.finalize_amm_transition_and_observe_risk(SLOT).is_ok() {
+                    states.push((format!("amp {amplification}, vaults ({base_hlp},{quote_hlp}), {asset:?} bucket held"), m));
+                }
+            }
+        }
+    }
+    let (mut ran, mut refused, mut worst) = (0, 0, f64::MIN);
+    let mut failures = Vec::new();
+    for (state, m) in states {
+        if m.amm.frozen_hlp_mask != 0 || m.ordinary_book().unwrap().is_none() {
+            continue;
+        }
+        let pool = {
+            let r = m.curve_reserves_nad().unwrap();
+            r.base as f64 * residual_spot(&m) as f64 / PRICE_SCALE as f64 + r.quote as f64
+        };
+        let pending = m.share_move_needs_rebuild().unwrap();
+        for mult in [1_u64, 10] {
+            let (b, q) = (m.curve_reserve(MarketAsset::Base).unwrap() * mult, m.curve_reserve(MarketAsset::Quote).unwrap() * mult);
+            if pending {
+                if !refused_for_the_prefix(&m.clone().add_liquidity(b, q)) || !refused_for_the_prefix(&m.clone().remove_liquidity(ordinary_srlp(&m) / 10)) {
+                    failures.push(format!("{state}: an unprefixed move passed beside a pending residual"));
+                }
+                refused += 1;
+            }
+            for move_bps in [-200_i128, -50, 50, 200] {
+                for (entry_prefix, exit_prefix) in [(true, true), (true, false), (false, true), (false, false)] {
+                    let mut t = m.clone();
+                    let entered = if entry_prefix { t.add_liquidity_with_prefix(b, q) } else { t.add_liquidity(b, q) };
+                    let Ok(entry) = entered else { continue };
+                    t.finalize_amm_transition_and_observe_risk(SLOT).unwrap();
+                    let Some(mut u) = guided_report(&t, (10_000 + move_bps) as u128, 10_000, SLOT) else { continue };
+                    let p1 = residual_spot(&u);
+                    let exited = if exit_prefix { u.remove_liquidity_with_prefix(entry.srlp_amount) } else { u.remove_liquidity(entry.srlp_amount) };
+                    let Ok(exit) = exited else { continue };
+                    ran += 1;
+                    let gain = residual_value(&m, p1, i128::from(exit.base_amount_out) - i128::from(entry.base_reserve_credit), i128::from(exit.quote_amount_out) - i128::from(entry.quote_reserve_credit));
+                    worst = worst.max(gain / pool * 1e4);
+                    // Two atoms of each token cover the rounding of both legs.
+                    if gain > residual_value(&m, p1, 2, 2) {
+                        failures.push(format!("{state}, entry {mult}x (prefix {entry_prefix}), report {move_bps:+} bps, exit (prefix {exit_prefix}): gained {:.6} bps of the pool", gain / pool * 1e4));
+                    }
+                }
+            }
+        }
+    }
+    println!("{ran} round trips across a report; {refused} unprefixed entries and exits refused beside a pending residual; best {worst:+.6} bps of the pool");
+    assert!(ran >= 1_000 && refused >= 100, "{ran} round trips, {refused} refusals");
+    assert!(failures.is_empty(), "round trips gained:\n{}", failures.join("\n"));
+}
+
+/// After an external write-off or flash close, the gap it opened is exempt
+/// from the swap recovery bonus. An srLP entry (with the prefix it settles the
+/// residual first; without it it is refused) never grows that gap, so the next
+/// swap supplying the vault's borrowed asset pays no bonus from the vault.
+/// Priced against the book, an entry grew the gap 15% (1x the pool) to 27%
+/// (10x) past the exemption, and the next swap was paid up to 0.065 bps of the
+/// pool from the vault.
+#[test]
+fn an_entry_beside_a_write_off_gap_earns_the_next_swap_no_recovery_bonus() {
+    let (mut ran, mut failures) = (0, Vec::new());
+    for amplification in [1_u64, 4, 50] {
+        for lambda in [0_u16, 5_000] {
+            for (base_hlp, quote_hlp) in [(300_000_u64, 300_000_u64), (300_000, 0), (0, 300_000)] {
+                let mut pool = hlp_pool_6(amplification, base_hlp, quote_hlp);
+                if lambda > 0 {
+                    guide(&mut pool, lambda);
+                }
+                for debt_asset in [MarketAsset::Base, MarketAsset::Quote] {
+                    for flash in [true, false] {
+                        let mut t = pool.clone();
+                        let debt = pool.side(debt_asset).reserves.cash_reserve / 100 * 40;
+                        let Some(mut position) = try_seed_position(&mut t, debt_asset, debt, debt * 95 / 100) else { continue };
+                        next_slot_principal(&mut t);
+                        if t.refresh_risk_at_slot(SLOT).is_err() {
+                            continue;
+                        }
+                        let closed = if flash {
+                            flash_external_at(&mut t, &mut position, debt_asset, SLOT).is_ok() && t.finalize_amm_transition_and_observe_risk(SLOT).is_ok()
+                        } else {
+                            emergency_at(&mut t, &mut position, debt_asset, SLOT).is_ok()
+                        };
+                        if !closed || (t.base_hlp_vault.write_off_recovery_exempt == 0 && t.quote_hlp_vault.write_off_recovery_exempt == 0) {
+                            continue;
+                        }
+                        for target in [MarketAsset::Base, MarketAsset::Quote] {
+                            let v = vault(&t, target);
+                            if v.srlp_shares == 0 || v.write_off_recovery_exempt == 0 {
+                                continue;
+                            }
+                            let borrowed = target.opposite();
+                            let size = (crate::transitions::liquidity::hlp_recovery_gaps(&t).unwrap()[target.code() as usize] * 4).max(t.curve_reserve(borrowed).unwrap() / 100);
+                            let bonus = |x: &Market| settle_swap(x, SLOT, borrowed, size, false).map(|(_, q)| q.recovery.bonus_output).unwrap_or(0);
+                            let before = bonus(&t);
+                            for mult in [1_u64, 10] {
+                                let (b, q) = (t.curve_reserve(MarketAsset::Base).unwrap() * mult, t.curve_reserve(MarketAsset::Quote).unwrap() * mult);
+                                if t.share_move_needs_rebuild().unwrap() && !refused_for_the_prefix(&t.clone().add_liquidity(b, q)) {
+                                    failures.push(format!("amp {amplification}, lambda {lambda}, {target:?} vault: an unprefixed entry passed beside the gap"));
+                                }
+                                let mut u = t.clone();
+                                if u.add_liquidity_with_prefix(b, q).is_err() {
+                                    continue;
+                                }
+                                u.finalize_amm_transition_and_observe_risk(SLOT).unwrap();
+                                ran += 1;
+                                // The rebuild closed the gap, as a swap's does.
+                                if vault(&u, target).write_off_recovery_exempt != 0 {
+                                    failures.push(format!("amp {amplification}, lambda {lambda}, {target:?} vault: the rebuild kept the exemption"));
+                                }
+                                let after = bonus(&u);
+                                if after > before {
+                                    failures.push(format!("amp {amplification}, lambda {lambda}, vaults ({base_hlp},{quote_hlp}), {target:?} vault, {mult}x entry: next swap bonus {before} -> {after}"));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("{ran} prefixed entries beside an exempt write-off gap");
+    assert!(ran >= 40, "only {ran} entries ran");
+    assert!(failures.is_empty(), "entries made the next swap pay a bonus:\n{}", failures.join("\n"));
+}
+
+fn native_terminal_close(m: &Market, target: MarketAsset, slot: u64) -> Result<(Market, bool)> {
+    let mut t = m.clone();
+    let start = t.operation_start_mark_e18()?;
+    let plan = t.prepare_terminal_hlp_waterfall(target, slot, 0, 0)?;
+    let receipt = plan.consume(&mut t, u64::MAX)?;
+    let point = t.pricing_point_before_loss()?;
+    t.book_protocol_interest(ProtocolAuctionSplit::default())?;
+    t.finalize_amm_socialized_loss_and_observe_risk(slot, point)?;
+    t.cap_risk_at_operation_start(start)?;
+    Ok((t, receipt.rebuild.is_some()))
+}
+
+fn flash_terminal_close(m: &Market, target: MarketAsset, slot: u64) -> Result<Market> {
+    let (quote, _) = m.price_hlp_flash_recovery(target, fee(), fee())?;
+    require!(quote.full, ErrorCode::InvalidLiquidationSession);
+    let mut f = m.clone();
+    f.begin_hlp_flash_recovery(quote)?;
+    f.settle_terminal_hlp_flash(quote, u64::MAX, slot)?;
+    Ok(f)
+}
+
+/// Whether the flash close could run on cash, as it checks it.
+fn flash_close_has_cash(m: &Market, target: MarketAsset) -> bool {
+    let supply = u128::from(m.base_side.shares.srlp_supply);
+    let claim = crate::math::mul_div_u128(u128::from(m.curve_reserve(target).unwrap()), u128::from(vault(m, target).srlp_shares), supply).unwrap();
+    u128::from(m.side(target).reserves.cash_reserve) >= claim
+}
+
+/// A terminal close beside a surviving vault: burning the closed vault's srLP
+/// spreads its claims over the remaining srLP, the survivor's included, while
+/// its borrowed leg and the loss leave the pool in the survivor's own asset.
+/// The cash-free close rebuilds the survivor at the mark, as the next swap
+/// would, and leaves swaps live; where the other srLP cannot pay that rebuild,
+/// or the loss would leave an interest deficit, it is refused while a flash
+/// close could run on cash, and the flash close then runs. Before, the close
+/// passed and every swap was refused (ordinary srLP at 0.368 of supply or less
+/// at funding of 150% of the debt, 0.333 at 100%). Ordinary srLP leaves before
+/// the freeze or during it.
+#[test]
+fn the_terminal_close_rebuilds_the_survivor_or_leaves_the_close_to_a_flash_close() {
+    let (mut native, mut rebuilt, mut refused, mut basis_refused, mut failures) = (0, 0, 0, 0, Vec::new());
+    for exit_after_freeze in [false, true] {
+        for amplification in [1_u64, 4, 50] {
+            for target in [MarketAsset::Base, MarketAsset::Quote] {
+                for keep in [1000_u64, 700, 500, 450, 400, 350, 300, 250, 150, 125, 100, 50] {
+                    let label = format!("amp {amplification}, close of the {target:?} vault, {keep}/1000 of ordinary srLP kept (exits {} the freeze)", if exit_after_freeze { "after" } else { "before" });
+                    let mut s = hlp_pool_6(amplification, 300_000, 300_000);
+                    let thin = |s: &mut Market| {
+                        if keep < 1000 {
+                            let ordinary = ordinary_srlp(s);
+                            s.remove_liquidity(ordinary - ordinary / 1000 * keep).unwrap();
+                            s.finalize_amm_transition_and_observe_risk(SLOT).unwrap();
+                        }
+                    };
+                    if !exit_after_freeze {
+                        thin(&mut s);
+                    }
+                    let mut frozen = None;
+                    for lift in [10_000_u128, 15_000, 20_000] {
+                        let mut t = s.clone();
+                        if lift_funding(&mut t, target, lift).is_some() && t.prepare_amm_for_swap(SLOT).is_ok() && t.freeze_negative_hlp_vaults().is_ok() && t.hlp_frozen(target) && !t.hlp_frozen(target.opposite()) {
+                            let _ = t.finalize_amm_transition_and_observe_risk(SLOT);
+                            frozen = Some(t);
+                            break;
+                        }
+                    }
+                    let Some(mut p) = frozen else { continue };
+                    if exit_after_freeze {
+                        thin(&mut p);
+                    }
+                    let cash = flash_close_has_cash(&p, target);
+                    match native_terminal_close(&p, target, SLOT) {
+                        Ok((c, survivor_rebuilt)) => {
+                            native += 1;
+                            rebuilt += usize::from(survivor_rebuilt);
+                            if cash && (c.curve_wiped() || !dust_swaps_pass(&c)) {
+                                failures.push(format!("{label}: the close passed beside a flash close that could run, and left the market wiped {} or swaps refused", c.curve_wiped()));
+                            }
+                            if !c.curve_wiped() && c.share_move_needs_rebuild().unwrap() {
+                                failures.push(format!("{label}: the close left a residual pending"));
+                            }
+                        }
+                        Err(e) => {
+                            // Refused by the rule only while a flash close has the cash. A
+                            // close whose burn leaves no ordinary inventory at the reserve
+                            // ratio could not complete before either.
+                            let error = format!("{e:?}");
+                            if error.contains("HlpCloseNeedsFlash") {
+                                refused += 1;
+                                if !cash {
+                                    failures.push(format!("{label}: refused while the flash close has no cash"));
+                                }
+                            } else if error.contains("InsufficientLiquidity") {
+                                basis_refused += 1;
+                            } else {
+                                failures.push(format!("{label}: the close {e:?}"));
+                            }
+                            match flash_terminal_close(&p, target, SLOT) {
+                                Ok(f) if f.curve_wiped() || dust_swaps_pass(&f) => {}
+                                Ok(_) => failures.push(format!("{label}: the flash close left swaps refused")),
+                                Err(e) => failures.push(format!("{label}: the flash close {e:?}")),
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("terminal closes: {native} ran ({rebuilt} rebuilt the survivor), {refused} left to a flash close, {basis_refused} could not complete (left to the flash close as before)");
+    assert!(native >= 50 && rebuilt >= 20 && refused >= 20, "{native} ran, {rebuilt} rebuilt, {refused} refused");
+    assert!(failures.is_empty(), "terminal closes:\n{}", failures.join("\n"));
+}
+
+/// Borrowers hold the closed vault's target asset and ordinary srLP leaves
+/// during the freeze: whenever the flash close cannot run on cash the
+/// cash-free close runs, so some close always books the loss. Refused on the
+/// deficit it would leave, it left the vault to a flash close that the cash
+/// could no longer pay once 60% of ordinary srLP had left, while every exit in
+/// between was paid the value before the loss.
+#[test]
+fn a_close_always_runs_when_borrowers_hold_the_target_cash() {
+    let (mut steps, mut failures) = (0, Vec::new());
+    for amplification in [1_u64, 4] {
+        for (base_hlp, quote_hlp) in [(300_000_u64, 300_000_u64), (300_000, 0)] {
+            let target = MarketAsset::Base;
+            let mut start = hlp_pool_6(amplification, base_hlp, quote_hlp);
+            start.config.ema_half_life_ms = MIN_HALF_LIFE_MS;
+            start.config.directional_ema_half_life_ms = MIN_HALF_LIFE_MS;
+            start.config.curve_depth_ema_half_life_ms = MIN_HALF_LIFE_MS;
+            start.config.global_health_contribution_cap_bps = 15_000;
+            // Public borrows of the target asset, up to what market health allows.
+            for _ in 0..40 {
+                let cash = start.side(target).reserves.cash_reserve;
+                let mut borrowed = false;
+                for pct in [50_u64, 20, 10, 5, 2, 1] {
+                    let amount = cash / 100 * pct;
+                    let collateral = other_side_atoms(&start, target, amount).saturating_mul(4).max(1);
+                    let mut trial = start.clone();
+                    let mut position = BorrowPosition::default();
+                    position.clear_liquidation_auction();
+                    if amount > 0
+                        && trial.deposit_collateral(&mut position, target.opposite(), collateral).is_ok()
+                        && trial.borrow(&mut position, target, amount, 0, SLOT).is_ok()
+                        && trial.finalize_amm_transition(SLOT).is_ok()
+                        && trial.refresh_risk_at_slot(SLOT).is_ok()
+                    {
+                        start = trial;
+                        borrowed = true;
+                        break;
+                    }
+                }
+                if !borrowed {
+                    break;
+                }
+            }
+            for lift in [40_000_u128, 60_000, 100_000, 300_000] {
+                let mut m = start.clone();
+                let slot = SLOT + 1;
+                touch(&mut m, slot);
+                if lift_funding(&mut m, target, lift).is_none() || m.update_at_slot(slot).is_err() {
+                    continue;
+                }
+                let _ = m.prepare_amm_for_swap(slot);
+                if m.freeze_negative_hlp_vaults().is_err() || !m.hlp_frozen(target) {
+                    continue;
+                }
+                let ordinary = ordinary_srlp(&m);
+                // What an srLP share is paid during the freeze, and after the
+                // close books the loss (whichever close runs), at the mark.
+                let price = residual_spot(&m);
+                let per_share = |x: &Market| {
+                    let n = ordinary_srlp(x) / 100;
+                    srlp_exit_with_prefix(x, n).ok().map(|(_, (b, q))| residual_value(x, price, b as i128, q as i128) / n as f64)
+                };
+                let closed = native_terminal_close(&m, target, slot).map(|(c, _)| c).or_else(|_| flash_terminal_close(&m, target, slot));
+                println!(
+                    "amp {amplification}, vaults ({base_hlp},{quote_hlp}), lift {lift}: an srLP share is paid {:?} during the freeze and {:?} after the close",
+                    per_share(&m),
+                    closed.ok().and_then(|c| per_share(&c))
+                );
+                let mut t = m.clone();
+                for step in 0..10 {
+                    steps += 1;
+                    let native = native_terminal_close(&t, target, slot);
+                    let flash = flash_terminal_close(&t, target, slot);
+                    if native.is_err() && flash.is_err() {
+                        failures.push(format!(
+                            "amp {amplification}, vaults ({base_hlp},{quote_hlp}), lift {lift}, {}0% of ordinary srLP out: no close runs (native {:?}, flash {:?})",
+                            step,
+                            native.err().map(|e| format!("{e:?}").chars().take(60).collect::<String>()),
+                            flash.err().map(|e| format!("{e:?}").chars().take(60).collect::<String>())
+                        ));
+                        break;
+                    }
+                    let shares = (ordinary / 10).min(ordinary_srlp(&t));
+                    let mut u = t.clone();
+                    if shares == 0 || u.remove_liquidity_with_prefix(shares).and_then(|_| u.finalize_amm_transition_and_observe_risk(slot)).is_err() {
+                        break;
+                    }
+                    t = u;
+                }
+            }
+        }
+    }
+    println!("{steps} freeze states checked for a close that runs");
+    assert!(steps >= 40, "only {steps} states");
+    assert!(failures.is_empty(), "no close ran:\n{}", failures.join("\n"));
+}
+
+/// `ordinary_book` values a vault's unpaid funding at the mark even where the
+/// integrated state reads none (every vault's claim on its borrowed asset
+/// equal to its indexed debt). At one quote unit per base unit, on a pool
+/// priced at 150, the book took 150 times the funding's value off its base.
+#[test]
+fn unpaid_funding_is_valued_at_the_mark_where_the_state_reads_none() {
+    let mut m = hlp_pool_6(1, 300_000, 0);
+    // A pool priced at 150 quote per base.
+    m.quote_side.reserves.live_reserve *= 150;
+    m.quote_side.reserves.cash_reserve *= 150;
+    m.amm.initialized = false;
+    m.prepare_amm_for_swap(SLOT).unwrap();
+    // Shares that claim 100 whole quote atoms each, a base vault whose quote
+    // claim equals its indexed debt to the nad, and funding owed on top of
+    // its recorded leg.
+    let atom = m.normalize_amount(1, m.quote_side.asset_decimals).unwrap();
+    let quote_atoms = m.curve_reserve(MarketAsset::Quote).unwrap();
+    assert_eq!(quote_atoms % 100, 0);
+    let supply = quote_atoms / 100;
+    m.base_side.shares.srlp_supply = supply;
+    m.quote_side.shares.srlp_supply = supply;
+    let shares = supply / 10 * 3;
+    m.base_hlp_vault.srlp_shares = shares;
+    let debt_atoms = u128::from(shares) * 100;
+    m.debt.quote_borrow_index_nad = NAD as u128;
+    m.base_hlp_vault.debt_shares = debt_atoms;
+    let funding_atoms = 1_000_000_u64;
+    m.base_hlp_vault.quote_hlp_live_reserve = u64::try_from(debt_atoms).unwrap() - funding_atoms;
+    let (state, mark) = m.integrated_curve_state_with_mark_nad().unwrap();
+    assert!(mark.is_none(), "the state read a mark");
+    let (basis_base, basis_quote) = state.ownership_basis().unwrap();
+    let funding = u128::from(funding_atoms) * atom;
+    let geometry = m.oracle.runtime.geometry(m.amm.concentrated_curve_cache).unwrap();
+    let price = m.execution_spot_at(&geometry, m.ordinary_curve_point_nad().unwrap()).unwrap();
+    let book = m.ordinary_book().unwrap().unwrap();
+    let expected_base = basis_base - crate::math::mul_div_ceil_u128(funding, PRICE_SCALE, price).unwrap();
+    println!("price {price}; funding {funding} nad; book base {} vs valued at the mark {expected_base}", book.base_nad);
+    assert_eq!(book.quote_nad, basis_quote + funding);
+    assert_eq!(book.base_nad, expected_base);
+}
+
+/// The preview's srLP exchange rate is what an exit given the hLP prefix pays
+/// per share, residual or not: beside a pending residual the exit settles it
+/// first and pays the book's mix, not the reserves'.
+#[test]
+fn the_srlp_exchange_rate_is_what_a_prefixed_exit_pays() {
+    let (mut compared, mut failures) = (0, Vec::new());
+    for amplification in [1_u64, 4, 50] {
+        for (state, m) in stale_hedge_markets(amplification, 0) {
+            let n = ordinary_srlp(&m) / 10;
+            let Ok((_, (base, quote))) = srlp_exit_with_prefix(&m, n) else { continue };
+            compared += 1;
+            for (asset, paid) in [(MarketAsset::Base, base), (MarketAsset::Quote, quote)] {
+                let rate = m.srlp_exchange_rate_nad(asset).unwrap();
+                let quoted = crate::math::mul_div_u128(rate, u128::from(n), NAD as u128).unwrap();
+                // The rate floors to a billionth of an atom per share.
+                if quoted.abs_diff(u128::from(paid)) > 2 + u128::from(n) / NAD as u128 {
+                    failures.push(format!("amp {amplification}, {state}, {asset:?}: rate quotes {quoted}, the exit paid {paid}"));
+                }
+            }
+        }
+    }
+    assert!(compared >= 100, "only {compared} exits");
+    assert!(failures.is_empty(), "preview rate off:\n{}", failures.join("\n"));
+}
+
+/// The junior seed compound is an srLP entry like any other: refused while a
+/// vault residual is pending and the hLP prefix is missing; with the prefix it
+/// settles the residual first and after itself (beside a held bucket the
+/// compound leaves one), so no residual stays pending.
+#[test]
+fn the_junior_seed_compound_settles_a_residual_with_the_prefix() {
+    let (mut refused, mut ran, mut failures) = (0, 0, Vec::new());
+    for amplification in [1_u64, 4, 50] {
+        for (state, m) in stale_hedge_markets(amplification, 0) {
+            if m.amm.frozen_hlp_mask != 0 {
+                continue;
+            }
+            let mut t = m.clone();
+            for side in [&mut t.base_side, &mut t.quote_side] {
+                let amount = u64::try_from(side.reserves.live_reserve / 10).unwrap();
+                side.fees.junior.seed_swap_amount = amount;
+                side.fees.swap_fee_liability = amount;
+                side.fees.swap_fee_custody_balance = amount;
+            }
+            if t.share_move_needs_rebuild().unwrap() {
+                refused += usize::from(refused_for_the_prefix(&t.clone().compound_junior_seed()));
+            }
+            let mut u = t.clone();
+            let compounded = u
+                .rebuild_for_share_move(true)
+                .and_then(|_| u.compound_junior_seed_with(true))
+                .and_then(|_| u.rebuild_for_share_move(true));
+            match compounded {
+                Ok(_) => {
+                    ran += 1;
+                    if u.share_move_needs_rebuild().unwrap() {
+                        failures.push(format!("amp {amplification}, {state}: the compound left a residual pending"));
+                    }
+                }
+                Err(e) => failures.push(format!("amp {amplification}, {state}: compound with the prefix {e:?}")),
+            }
+        }
+    }
+    println!("junior seed compounds: {ran} with the prefix, {refused} refused without it beside a residual");
+    assert!(ran >= 100 && refused >= 50, "{ran} ran, {refused} refused");
+    assert!(failures.is_empty(), "junior compounds:\n{}", failures.join("\n"));
 }
