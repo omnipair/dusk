@@ -35,7 +35,7 @@ in the PR before the build. The workflow:
    `B8JJXCy5amZyWG9r7EnUYLwzXSXTxG7GZ1qZ1qggo83g`, active since epoch 1111);
    the loader rejects a v0, v1 or v2 binary at the deploy instruction. Programs
    already deployed as v0 keep running.
-3. Records the source commit, SDK version, build arguments and SHA-256 of both
+3. Records the source commit, SDK version, program version, build arguments and SHA-256 of both
    binaries, IDLs and TypeScript interfaces in `manifest.json`.
 4. Runs the complete LiteSVM suite with the compute baseline against those exact
    production binaries. A successful build job alone is insufficient.
@@ -57,8 +57,9 @@ node scripts/release/local.mjs plan target/mainnet-release
 ```
 
 The local build requires a clean committed checkout. It writes no chain data.
-The manifest pins Dusk's `GIT_REV` to that commit and `GIT_RELEASE` to the stable
-SDK release version. Source verification must use its exact recorded arguments.
+The manifest pins Dusk's `GIT_REV` to that commit and `GIT_RELEASE` to `v` plus the
+program crates' version (both crates must carry the same one); the SDK keeps its
+own version, which the publish gate checks. Source verification must use its exact recorded arguments.
 Do not replace release binaries with regular `anchor build` output.
 
 ## Read-only deployment preflight
