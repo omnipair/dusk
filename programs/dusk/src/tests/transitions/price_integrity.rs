@@ -2147,20 +2147,15 @@ fn operator_bundles_keep_the_price() {
 }
 
 /// A ramp step's reprice is authorized at unchanged inventory
-/// (`apply_concentrated_curve_parameter_update`), and the README's core
-/// invariants say retained surcharge becomes srLP principal "only in the
-/// center move it funds". The step that reaches CPMM instead releases the
-/// protected recenter bucket into the curve reserves
-/// (`advance_concentration_ramp` -> `release_protected_recenter_reserves`)
-/// and refits there, so the executable price jumps by the bucket's
-/// imbalance at a scheduled slot: a one-sided bucket of 1% of a side moves
-/// spot 99 bps, 0.1% moves it 10 bps; a balanced bucket only adds depth.
-/// The release itself is value-neutral for LPs (the bucket is theirs), but the
-/// jump is a non-trade price move that arbitrage collects, second order in
-/// its size, from the LPs. Owner question in DECISIONS.md ("Bucket
-/// release").
+/// (`apply_concentrated_curve_parameter_update`), and retained surcharge
+/// becomes priced depth only in the center move it funds. The step that
+/// reaches CPMM releases the protected recenter bucket
+/// (`release_protected_recenter_reserves`) into the unpriced remainder, so it
+/// ends at the price the same schedule reaches on the same pool without the
+/// bucket, within one fit's rounding. Priced at once, a one-sided bucket of
+/// 1% of a side moved spot 99 bps and 0.1% moved it 10 bps at a scheduled
+/// slot, a jump arbitrage collected from the LPs.
 #[test]
-#[ignore = "known violation: a ramp step to CPMM releases the protected recenter bucket and moves the executable price by its imbalance (DECISIONS.md, Bucket release)"]
 fn a_ramp_step_that_releases_the_bucket_keeps_the_price() {
     let market = |bucket_base: u64, bucket_quote: u64| {
         let mut m = test_market(1_000_000_000_000, 1_000_000_000_000);
@@ -2198,6 +2193,7 @@ fn a_ramp_step_that_releases_the_bucket_keeps_the_price() {
         ramp_duration_slots: crate::state::MIN_CONCENTRATION_RAMP_SLOTS,
     };
     let mut failures = Vec::new();
+    let mut released = 0;
     // Buckets of 1%, 0.1% and 0.01% of one side of a 1M-a-side pool, and a
     // balanced one.
     for (bucket_base, bucket_quote) in [(10_000_000_000_u64, 0_u64), (0, 1_000_000_000), (100_000_000, 0), (10_000_000_000, 10_000_000_000)] {
@@ -2217,7 +2213,13 @@ fn a_ramp_step_that_releases_the_bucket_keeps_the_price() {
                 continue;
             }
             if t.base_side.reserves.protected_recenter_reserve + t.quote_side.reserves.protected_recenter_reserve == 0 {
+                released += 1;
                 let (after, authorized) = (view(&t), view(&twin));
+                // Without hLP vaults the inventory still covers the point:
+                // the step prices exactly what the twin's step prices.
+                assert_eq!(after.point, authorized.point, "bucket ({bucket_base}, {bucket_quote}): the release changed the priced point");
+                assert_eq!(after.cache, authorized.cache, "bucket ({bucket_base}, {bucket_quote}): not the twin's curve");
+                assert_eq!(after.point, before.point, "bucket ({bucket_base}, {bucket_quote}): the release moved the point");
                 let (b, a, w) = (before.spot.unwrap().base_e18, after.spot.unwrap().base_e18, authorized.spot.unwrap().base_e18);
                 let moved_bps = (a as f64 / w as f64 - 1.0) * 1e4;
                 println!(
@@ -2231,6 +2233,181 @@ fn a_ramp_step_that_releases_the_bucket_keeps_the_price() {
         }
     }
     assert!(failures.is_empty(), "the release moved the price: {}", failures.join("; "));
+    assert_eq!(released, 4, "every bucket is released by the step that reaches CPMM");
+}
+
+/// Random markets (decimals, prices, oracle weights, hLP vaults, unpriced
+/// remainders, loans) holding a bucket of 0.1% to 5% of a side, on one side
+/// or both, ramped to CPMM: the step that releases the bucket fits the CPMM
+/// curve at the point before it, scaled down its price ray only where the
+/// inventory left no longer covers it (a one-sided release revalues the hLP
+/// vaults' opposite claims), so the bucket moves no price and adds no depth.
+#[test]
+fn ramp_steps_that_release_a_held_bucket_keep_the_price() {
+    let mut rng = StdRng::seed_from_u64(seed() ^ 12);
+    let (mut released, mut scaled) = (0, 0);
+    for case in random_cases(12) {
+        let mut m = case.m.clone();
+        if m.config.amm.concentrated_curve_parameters().unwrap().is_cpmm() {
+            continue;
+        }
+        let slot = case.slot + 1;
+        touch(&mut m, slot);
+        let share_bps = [10_u128, 100, 500][rng.gen_range(0..3)];
+        let sides = rng.gen_range(0..3);
+        for (asset, held) in [(MarketAsset::Base, sides != 1), (MarketAsset::Quote, sides != 0)] {
+            if held {
+                let amount = u64::try_from(m.side(asset).reserves.live_reserve / 10_000 * share_bps).unwrap();
+                m.credit_protected_recenter_reserve(asset, amount).unwrap();
+            }
+        }
+        let to_cpmm = MarketParameterUpdate::Concentration {
+            peak_amplification_nad: NAD,
+            core_half_width_bps: 0,
+            fade_width_bps: 0,
+            ramp_duration_slots: crate::state::MIN_CONCENTRATION_RAMP_SLOTS,
+        };
+        let mut t = m.clone();
+        if let Err(e) = t.execute_parameter_updates(&[to_cpmm], slot) {
+            println!("{} schedule ramp: refused {e:?}", case.label);
+            continue;
+        }
+        let mut slot = slot;
+        while t.amm.concentration_ramp.active {
+            slot += crate::state::MAX_CONCENTRATION_RAMP_STEP_SLOTS;
+            let before = t.clone();
+            let vb = view(&before);
+            let held = before.base_side.reserves.protected_recenter_reserve + before.quote_side.reserves.protected_recenter_reserve;
+            let Ok(stepped) = t.advance_concentration_ramp(slot) else { break };
+            if !stepped || held == 0 || t.base_side.reserves.protected_recenter_reserve + t.quote_side.reserves.protected_recenter_reserve > 0 {
+                continue;
+            }
+            released += 1;
+            let va = view(&t);
+            let label = format!("{} bucket {share_bps} bps sides {sides}: release step at {slot}", case.label);
+            assert!(va.params.is_cpmm(), "{label}: released before CPMM");
+            assert_eq!(va.center, vb.center, "{label}: the step moved the center");
+            let kept = vb.point.within_inventory(va.inventory).unwrap();
+            scaled += usize::from(kept != vb.point);
+            assert_eq!(va.point, kept, "{label}: priced {:?}, not the point before {:?} within the inventory {:?}", va.point, vb.point, va.inventory);
+            let mut fitted = before.clone();
+            fitted.config.amm.set_concentrated_curve_parameters(va.params).unwrap();
+            assert_eq!(t.amm.concentrated_curve_cache, fitted.fit_curve(kept, vb.center).unwrap(), "{label}: not the CPMM curve at the kept point");
+            t.assert_market_invariants().unwrap();
+        }
+    }
+    println!("bucket releases {released}, scaled down by the inventory {scaled}");
+    assert!(released > 0, "no ramp step released a bucket");
+}
+
+/// Beside hLP vaults a one-sided release revalues a vault's opposite claim at
+/// the new reserve ratio, which can leave less ordinary inventory on the
+/// other axis than the priced point holds. The step then prices the point
+/// before it, scaled down its ray to that inventory: the price stays, and
+/// the bucket adds no depth.
+#[test]
+fn a_release_beside_hlp_vaults_keeps_the_price() {
+    let to_cpmm = MarketParameterUpdate::Concentration {
+        peak_amplification_nad: NAD,
+        core_half_width_bps: 0,
+        fade_width_bps: 0,
+        ramp_duration_slots: crate::state::MIN_CONCENTRATION_RAMP_SLOTS,
+    };
+    let (mut released, mut scaled) = (0, 0);
+    for (base_hlp, quote_hlp) in [(300_000_u64, 0_u64), (0, 300_000), (300_000, 300_000)] {
+        // 1% of a side, on one side or both.
+        for (bucket_base, bucket_quote) in [(10_000_000_000_u64, 0_u64), (0, 10_000_000_000), (10_000_000_000, 10_000_000_000)] {
+            let label = format!("hLP ({base_hlp}, {quote_hlp}), bucket ({bucket_base}, {bucket_quote})");
+            let mut t = hlp_pool_6(4, base_hlp, quote_hlp);
+            t.config.ema_half_life_ms = MIN_HALF_LIFE_MS;
+            t.config.directional_ema_half_life_ms = MIN_HALF_LIFE_MS;
+            t.config.curve_depth_ema_half_life_ms = MIN_HALF_LIFE_MS;
+            t.config.global_health_contribution_cap_bps = 15_000;
+            t.config.validate().unwrap();
+            t.credit_protected_recenter_reserve(MarketAsset::Base, bucket_base).unwrap();
+            t.credit_protected_recenter_reserve(MarketAsset::Quote, bucket_quote).unwrap();
+            t.execute_parameter_updates(&[to_cpmm.clone()], 1).unwrap();
+            let mut slot = 1;
+            while t.amm.concentration_ramp.active {
+                slot += crate::state::MAX_CONCENTRATION_RAMP_STEP_SLOTS;
+                let before = t.clone();
+                let vb = view(&before);
+                let held = before.base_side.reserves.protected_recenter_reserve + before.quote_side.reserves.protected_recenter_reserve;
+                let stepped = t.advance_concentration_ramp(slot).unwrap();
+                if !stepped || held == 0 || t.base_side.reserves.protected_recenter_reserve + t.quote_side.reserves.protected_recenter_reserve > 0 {
+                    continue;
+                }
+                released += 1;
+                let va = view(&t);
+                let kept = vb.point.within_inventory(va.inventory).unwrap();
+                scaled += usize::from(kept != vb.point);
+                println!("{label}: point {:?} -> {:?}, inventory {:?}", vb.point, va.point, va.inventory);
+                assert_eq!(va.point, kept, "{label}: not the point before within the inventory");
+                let mut fitted = before.clone();
+                fitted.config.amm.set_concentrated_curve_parameters(va.params).unwrap();
+                assert_eq!(t.amm.concentrated_curve_cache, fitted.fit_curve(kept, vb.center).unwrap(), "{label}: not the CPMM curve at the kept point");
+                // The CPMM price at the point before, which the kept point's
+                // ray carries up to its floored coordinate.
+                let authorized = SpotPrices::from_reserves(vb.point.base_reserve, vb.point.quote_reserve).unwrap().base_e18;
+                let spot = va.spot.unwrap().base_e18;
+                assert!(
+                    spot.abs_diff(authorized) <= price_tolerance(authorized, &va.point, Allowance { base_nad: 1, quote_nad: 1 }),
+                    "{label}: spot {spot} vs {authorized} at the point before"
+                );
+                t.assert_market_invariants().unwrap();
+            }
+        }
+    }
+    println!("releases {released}, scaled down by the hLP split {scaled}");
+    assert_eq!(released, 9, "every bucket is released by the step that reaches CPMM");
+    assert!(scaled > 0, "no release was scaled down by the hLP split");
+}
+
+/// The operator's controller update on a CPMM market releases a held bucket
+/// by the same rule: into the unpriced remainder, so the executed bundle
+/// keeps the priced point, the curve and the price exactly, and the bucket
+/// becomes LP principal that the depth refill prices with trading fees.
+#[test]
+fn a_controller_update_that_releases_the_bucket_keeps_the_price() {
+    for (bucket_base, bucket_quote) in [(10_000_000_000_u64, 0_u64), (0, 10_000_000_000), (10_000_000_000, 10_000_000_000)] {
+        let mut m = test_market(1_000_000_000_000, 1_000_000_000_000);
+        m.base_side.asset_decimals = 6;
+        m.quote_side.asset_decimals = 6;
+        m.config.swap_fee_bps = 30;
+        m.config.target_hlp_leverage_bps = 20_000;
+        m.config.settlement_divergence_bps = 10_000;
+        m.config.ema_half_life_ms = MIN_HALF_LIFE_MS;
+        m.config.directional_ema_half_life_ms = MIN_HALF_LIFE_MS;
+        m.config.curve_depth_ema_half_life_ms = MIN_HALF_LIFE_MS;
+        m.config.global_health_contribution_cap_bps = 15_000;
+        m.config.amm = AmmConfig {
+            center_ema_half_life_ms: MIN_HALF_LIFE_MS,
+            volatility_half_life_ms: MIN_HALF_LIFE_MS,
+            adjustment_step_nad: NAD / 100,
+            ..AmmConfig::default()
+        };
+        m.config.validate().unwrap();
+        assert!(m.config.amm.concentrated_curve_parameters().unwrap().is_cpmm());
+        *m.amm = AmmState::default();
+        m.risk = Risk::default();
+        m.prepare_amm_for_swap(0).unwrap();
+        m.refresh_risk().unwrap();
+        m.credit_protected_recenter_reserve(MarketAsset::Base, bucket_base).unwrap();
+        m.credit_protected_recenter_reserve(MarketAsset::Quote, bucket_quote).unwrap();
+        let before = view(&m);
+        let mut t = m.clone();
+        t.execute_parameter_updates(&[MarketParameterUpdate::CenterController { adjustment_step_nad: NAD / 1_000 }], 1).unwrap();
+        t.assert_market_invariants().unwrap();
+        let after = view(&t);
+        let label = format!("bucket ({bucket_base}, {bucket_quote})");
+        assert_eq!(t.base_side.reserves.protected_recenter_reserve + t.quote_side.reserves.protected_recenter_reserve, 0, "{label}: not released");
+        assert_eq!(t.curve_reserve(MarketAsset::Base).unwrap(), m.curve_reserve(MarketAsset::Base).unwrap() + bucket_base, "{label}");
+        assert_eq!(t.curve_reserve(MarketAsset::Quote).unwrap(), m.curve_reserve(MarketAsset::Quote).unwrap() + bucket_quote, "{label}");
+        assert_eq!(after.point, before.point, "{label}: the release changed the priced point");
+        assert_eq!(after.cache, before.cache, "{label}: the release changed the curve");
+        let (b, a) = (before.spot.unwrap(), after.spot.unwrap());
+        assert_eq!((a.base_e18, a.quote_e18), (b.base_e18, b.quote_e18), "{label}: the release moved the price");
+    }
 }
 
 // ---------------------------------------------------------------------------

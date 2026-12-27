@@ -776,6 +776,11 @@ fn flash_collateral_quotes_at_low_prices_round_only_the_final_raw_atom() {
     }
 }
 
+/// A bucket release keeps the priced point (the bucket joins the unpriced
+/// remainder, `release_protected_recenter_reserves`), scaled down its price
+/// ray only where the hLP split leaves less ordinary inventory. A same-slot
+/// quote starts at the published price, with or without the bucket anchor:
+/// the remainder anchors it there too.
 #[test]
 fn same_slot_hlp_quote_uses_published_price_after_bucket_release() {
     let mut market = active_concentrated_hlp_market();
@@ -783,14 +788,19 @@ fn same_slot_hlp_quote_uses_published_price_after_bucket_release() {
     market.credit_protected_recenter_reserve(MarketAsset::Base, 25_000).unwrap();
     assert!(market.amm.bucket_price_anchor);
     assert_eq!(crate::transitions::liquidity::hlp_recovery_gaps(&market).unwrap(), initial_gap);
+    let point = market.ordinary_curve_point_nad().unwrap();
     market.release_protected_recenter_reserves().unwrap();
     assert_eq!(market.base_side.reserves.protected_recenter_reserve, 0);
+    assert_eq!(
+        market.ordinary_curve_point_nad().unwrap(),
+        point.within_inventory(market.ordinary_inventory_point_nad().unwrap()).unwrap()
+    );
     let published = market.current_concentrated_spot_price_e18().unwrap().unwrap();
     let quote = market.quote_leverage_swap(MarketAsset::Base, 1_000, 1).unwrap();
     assert_eq!(quote.start_price_e18, published);
     market.amm.bucket_price_anchor = false;
     let without_anchor = market.quote_leverage_swap(MarketAsset::Base, 1_000, 1).unwrap();
-    assert_ne!(without_anchor.start_price_e18, published);
+    assert_eq!(without_anchor.start_price_e18, published);
 }
 
 /// A write-off that opens an hLP funding gap without rebuilding the vault

@@ -40,6 +40,10 @@ impl Market {
             self.config.amm.set_concentrated_curve_parameters(candidate)?;
             self.config.validate()?;
             if self.config.amm.is_cpmm() {
+                // The release keeps the priced point, so the shape change
+                // below refits at that point, and the depth records it
+                // rescales (the oracle ceiling and its loss record, the risk
+                // depths, the protected floor) never grow with the bucket.
                 self.release_protected_recenter_reserves()?;
             }
             self.apply_concentrated_curve_parameter_update(slot)?;

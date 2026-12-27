@@ -165,11 +165,34 @@ impl Market {
     }
 
     /// Release unused recenter custody when the operator removes its
-    /// controller. Entrants pay for the bucket as reserve principal held pro
-    /// rata by srLP share, so it is released the same way: into cash, owned
-    /// by every srLP share, not through the swap-fee lanes.
+    /// controller or a ramp step reaches CPMM. Entrants pay for the bucket as
+    /// reserve principal held pro rata by srLP share, so it is released the
+    /// same way: into cash, owned by every srLP share, not through the
+    /// swap-fee lanes.
+    ///
+    /// Retained surcharge becomes priced depth only in the center move it
+    /// funds, so the release keeps the priced point: the bucket joins the
+    /// unpriced remainder (`hlp_funding_*_pricing_offset_nad`), and the depth
+    /// refill returns it with trading fees. Priced at once, a one-sided bucket
+    /// would move the price by its imbalance at a scheduled slot, and
+    /// arbitrage would collect the jump from the LPs. The point is scaled down
+    /// its price ray only where the hLP split leaves less ordinary inventory
+    /// (a one-sided release revalues the vaults' opposite claims), so a shape
+    /// change that follows the release reshapes the point the old shape
+    /// priced, never one grown by the bucket.
     pub(crate) fn release_protected_recenter_reserves(&mut self) -> Result<()> {
         require!(!self.hlp_flash_open(), ErrorCode::LiquidationSessionActive);
+        let held = self.base_side.reserves.protected_recenter_reserve > 0
+            || self.quote_side.reserves.protected_recenter_reserve > 0;
+        // Without a curve there is no price to keep; a pool of only the
+        // locked minimum is reset by its checkpoint.
+        let priced =
+            if held && self.amm.initialized && !self.curve_wiped() && self.base_side.shares.srlp_supply > MIN_LIQUIDITY
+            {
+                Some(self.ordinary_curve_point_nad()?)
+            } else {
+                None
+            };
         for asset in [MarketAsset::Base, MarketAsset::Quote] {
             let side = self.side_mut(asset);
             let amount = side.reserves.protected_recenter_reserve;
@@ -179,6 +202,9 @@ impl Market {
             side.reserves.protected_recenter_reserve = 0;
             side.credit_reserve(amount, true)?;
             self.amm.bucket_price_anchor = true;
+        }
+        if let Some(point) = priced {
+            self.preserve_hlp_pricing_point(point)?;
         }
         Ok(())
     }

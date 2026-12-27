@@ -2182,3 +2182,113 @@ fn a_shape_change_rescales_the_ceiling_loss_record_with_the_ceiling() {
     }
     assert!(steps > 1);
 }
+
+/// The ramp step that reaches CPMM releases a held recenter bucket into the
+/// unpriced remainder, so the shape change refits the point the old shape
+/// priced, and the records it rescales by the new tail over the old (the
+/// ceiling and its loss record, the risk depths, the protected floor) end
+/// exactly where the same schedule leaves them on the same pool without the
+/// bucket. After a write-off, ceiling plus record stays the same pool's
+/// ceiling without the loss whatever the bucket's size. Rescaled by a ratio
+/// that included the bucket, ceiling plus record passed that ceiling by
+/// 0.056% with a bucket of 1% of the quote reserve and by 1.29% at 30%.
+#[test]
+fn a_ramp_step_that_releases_a_bucket_rescales_depth_records_by_the_shape_alone() {
+    let ramp_to = |t: &mut Market, (peak, core, fade): (u64, u16, u16), slot: u64| {
+        let update = crate::state::MarketParameterUpdate::Concentration {
+            peak_amplification_nad: peak,
+            core_half_width_bps: core,
+            fade_width_bps: fade,
+            ramp_duration_slots: crate::state::MIN_CONCENTRATION_RAMP_SLOTS,
+        };
+        t.execute_parameter_updates(&[update], slot).unwrap();
+    };
+    let records = |t: &Market| {
+        [
+            t.oracle.recognized_tail_liquidity,
+            t.oracle_ceiling_loss,
+            t.risk.observed_curve_depth_nad,
+            t.risk.curve_depth_ema_nad,
+            t.risk.admission_curve_depth_nad,
+            t.amm.protected_floor_per_share_nad,
+            t.amm.curve_depth_per_share_nad,
+        ]
+    };
+    let mut failures = Vec::new();
+    for bucket_share_bps in [100_u64, 1_000, 3_000] {
+        let clean = guided_pool();
+        let (loss, _, _) = guided_after_loss();
+        // Each pool with the bucket, and its twin without one.
+        let mut pools = [clean.clone(), loss.clone(), clean, loss];
+        for t in pools.iter_mut() {
+            // A configuration the ramp step validates.
+            t.config.amm.adjustment_step_nad = NAD / 1_000;
+            t.config.target_hlp_leverage_bps = 20_000;
+            t.config.settlement_divergence_bps = 10_000;
+            t.config.ema_half_life_ms = crate::constants::MIN_HALF_LIFE_MS;
+            t.config.directional_ema_half_life_ms = crate::constants::MIN_HALF_LIFE_MS;
+            t.config.global_health_contribution_cap_bps = 15_000;
+            t.config.validate().unwrap();
+        }
+        // CPMM to 4x by a ramp, with no bucket in play.
+        let mut slot = SLOT;
+        for t in pools.iter_mut() {
+            ramp_to(t, (4 * NAD, 100, 400), slot);
+        }
+        while pools[0].amm.concentration_ramp.active {
+            slot += crate::state::MAX_CONCENTRATION_RAMP_STEP_SLOTS;
+            for t in pools.iter_mut() {
+                assert!(t.advance_concentration_ramp(slot).unwrap());
+            }
+        }
+        // The same bucket atoms in both bucket pools: retained surcharge is
+        // paid by traders, not LPs.
+        let bucket = u64::try_from(pools[0].quote_side.reserves.live_reserve).unwrap() / 10_000 * bucket_share_bps;
+        for t in pools[..2].iter_mut() {
+            assert_eq!(t.credit_protected_recenter_reserve(MarketAsset::Quote, bucket).unwrap(), 0);
+        }
+        // 4x back to CPMM by a ramp whose last step releases the bucket.
+        slot += 1;
+        for t in pools.iter_mut() {
+            ramp_to(t, (NAD, 0, 0), slot);
+        }
+        while pools[0].amm.concentration_ramp.active {
+            slot += crate::state::MAX_CONCENTRATION_RAMP_STEP_SLOTS;
+            for t in pools.iter_mut() {
+                assert!(t.advance_concentration_ramp(slot).unwrap());
+            }
+        }
+        let [clean, loss, clean_twin, loss_twin] = &pools;
+        let label = format!("bucket of {bucket_share_bps} bps ({bucket} atoms)");
+        let (sum, ceiling_without_loss) = (ceiling(loss).0 + loss.oracle_ceiling_loss, ceiling(clean).0);
+        println!(
+            "{label}: loss pool ceiling {} + record {} = {sum} vs {ceiling_without_loss} without the loss",
+            ceiling(loss).0,
+            loss.oracle_ceiling_loss
+        );
+        if sum > ceiling_without_loss || ceiling_without_loss - sum >= 1_000 {
+            failures.push(format!(
+                "{label}: ceiling plus record {sum} vs {ceiling_without_loss} ({:+.4}%)",
+                (sum as f64 / ceiling_without_loss as f64 - 1.0) * 100.0
+            ));
+        }
+        for (pool, twin) in [(clean, clean_twin), (loss, loss_twin)] {
+            assert_eq!(pool.quote_side.reserves.protected_recenter_reserve, 0, "{label}: not released");
+            assert_eq!(
+                pool.curve_reserve(MarketAsset::Quote).unwrap(),
+                twin.curve_reserve(MarketAsset::Quote).unwrap() + bucket,
+                "{label}: the bucket is not LP principal"
+            );
+            if pool.ordinary_curve_point_nad().unwrap() != twin.ordinary_curve_point_nad().unwrap() {
+                failures.push(format!("{label}: the release changed the priced point"));
+            }
+            if pool.amm.concentrated_curve_cache != twin.amm.concentrated_curve_cache {
+                failures.push(format!("{label}: not the twin's curve"));
+            }
+            if records(pool) != records(twin) {
+                failures.push(format!("{label}: depth records {:?} vs {:?} without the bucket", records(pool), records(twin)));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
