@@ -1,5 +1,11 @@
 # Implementation sources for the whitepapers
 
+> **2026-12-27 release 2.1.0 update:** the table below maps the October 23
+> snapshot. Release 2.1.0 anchors are in the second table, and the expanded
+> paper's Appendix I repeats them. Rows for fee compounding, input/output fee
+> collection, spot-swap cash carry and the public daily bucket describe
+> mechanisms that release 2.1.0 removes.
+
 > **2026-11-08 borrow-controller update:** the controller rows below map the
 > October 23 snapshot, not the active program. See
 > [the current controller specification](../docs/BORROW_RATE_CONTROLLER.md) for
@@ -38,6 +44,25 @@ Reviewed source: integration candidate of PR #45 at `04941f19` and PR #52 at `2f
 | Stored margin terms, aggregate entry charge and position actions | `programs/dusk/src/transitions/leverage_margins.rs`; `programs/dusk/src/state/leverage_position.rs`; `docs/STORED_LEVERAGE_MARGINS.md`, `docs/LEVERAGE_POSITION_ACTIONS.md` |
 | Seven governance families | `programs/dusk/src/state/parameter_proposal.rs`: `ParameterFamily`, `MarketParameterUpdate` |
 
+## Release 2.1.0 anchors
+
+| Paper claim (Section 8) | Implementation source and semantic anchor |
+| --- | --- |
+| Fees paid in the input asset; removed settings kept as reserved bytes | `programs/dusk/src/state/market.rs`: `FeeProfile`, `AmmConfig`, `MarketConfig`; `programs/dusk/src/instructions/market/initialization.rs` (reserved bytes must be zero) |
+| Exact hLP settlement: debt first, equity conserved | `programs/dusk/src/transitions/liquidity/hlp/engine.rs`: `settle_hlp_equity`, `hlp_debt_within` |
+| Settlement rounding paid by the trade that causes it | `programs/dusk/src/transitions/liquidity/hlp/rounding.rs`: `SettlementRounding` |
+| hLP entries at exact NAV | `programs/dusk/src/transitions/liquidity/hlp/engine.rs`: `hlp_exact_nav` |
+| Funding settled on every swap and before a prefixed exit | `programs/dusk/src/transitions/liquidity/hlp/engine.rs`: `settle_hlp_funding` |
+| Daily hLP funding limit | `programs/dusk/src/state/market.rs`: `HlpFundingLimit`; `engine.rs`: `hlp_funding_at_ema` |
+| Kept point and unpriced remainder | `programs/dusk/src/transitions/amm/curve.rs`: `within_inventory`; `programs/dusk/src/transitions/amm/mod.rs`: `pricing_point_before_loss`; `programs/dusk/src/transitions/liquidity/mod.rs`: `scale_hlp_pricing_point` |
+| Depth refill | `programs/dusk/src/transitions/amm/mod.rs`: `refill_depth_from_fee`, `refill_depth_after_trade` |
+| Oracle ceiling loss record | `programs/dusk/src/state/market.rs`: `oracle_ceiling_loss`; `programs/dusk/src/transitions/oracle.rs`: `checkpoint_oracle_risk_depth` |
+| Outflow circuit breaker | `programs/dusk/src/transitions/outflow.rs`; `programs/dusk/src/state/market.rs`: `OutflowState`; `docs/OUTFLOW_BREAKER.md` |
+| Market extension | `programs/dusk/src/instructions/market/extend.rs` |
+| Fee orders | `programs/leverage_delegate/src/state/fee_order.rs`; `programs/leverage_delegate/src/instructions/fee/`; `docs/fee-orders.md` |
+| Price integrity | `docs/PRICE_INTEGRITY.md`; `programs/dusk/src/tests/transitions/price_integrity.rs` |
+| Formal verification | `docs/FORMAL_VERIFICATION.md` |
+
 ## Derivations and numerical evidence
 
 [HLP_DERIVATION.md](HLP_DERIVATION.md) is the GitHub-readable walkthrough. The same derivation appears in `main.tex`, under **From Yield Basis's square-root intuition to Dusk's hedge**. The expanded appendix contains the complete native trade and reconstruction trace.
@@ -58,4 +83,4 @@ Primary sources include Omnipair's GAMM documentation, Curve's StableSwap/Crypto
 
 ## Verification
 
-`source-manifest.json` hashes the mapped source files. `verification.json` records illustration checks, PDF compilation, page counts, hashes and visual review. `precommit-verification.json` records the historical whitepaper update's CI and must not be read as a new combined-branch receipt. None of these documents authorizes deployment or declares the final audit complete.
+`source-manifest.json` hashes the mapped source files at the reviewed commit. `verification.json` records illustration checks, PDF compilation, page counts, hashes and visual review. `precommit-verification.json` records the checks run for the latest paper update; the program's own test and audit evidence is in `docs/AUDIT_CLOSEOUT.md` and `docs/FORMAL_VERIFICATION.md`. None of these documents authorizes deployment or declares the final audit complete.

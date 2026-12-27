@@ -1,157 +1,239 @@
 {
-  "reviewed_commit": "integration candidate: 04941f1934cb8dd1a73ac877c6d00cafcae82435 + 2f46e0e7db6bb5458af8f9602daea1f7344fa894",
-  "updated_at": "2026-10-23",
+  "reviewed_commit": "f55fc7fdca732c8ca9290c45e1b4c4303f4788a7",
+  "reviewed_branch_note": "Release 2.1.0 upgrade branch head reviewed for the 2026-12-27 paper revision; the two price-integrity fixes are applied after this commit and are not reflected in these hashes.",
+  "updated_at": "2026-12-27",
+  "hash_note": "SHA-256 of each file's bytes at the reviewed commit.",
   "source_files": [
     {
       "path": "programs/dusk/src/transitions/ledger.rs",
-      "sha256": "829e0508fb75b8ed59ada463f8f8e29511f933b514ff9f0f8b1640321681bd7d"
+      "sha256": "3b2867982fc7bd1420b64d09c011c1ddb7c047bea30594e56531ff3d2b60175e"
     },
     {
       "path": "programs/dusk/src/state/market.rs",
-      "sha256": "078efae54335c26de7b1319f4c9963acc35753f3d438407e6367bee587545c0b"
+      "sha256": "af0df0c2301731f4910f32bf0c82bfd39f26413ce1c16e9e6e8470f4086a1f66"
     },
     {
       "path": "programs/dusk/src/transitions/amm/mod.rs",
-      "sha256": "7eda6f1293e97bd5a9b3c8ad0ea05f51a4eed4088a95de01a7c3669fb9d8a50b"
+      "sha256": "89ba142721a0ef80baa72b3ed63385f114904d2c88b9c848c661e61f743f7ce3"
     },
     {
       "path": "programs/dusk/src/instructions/accounts.rs",
-      "sha256": "535e6258df92a7de5e6ff5acdb8a2cb3d254d64aec87a9795b6a641779beb56b"
+      "sha256": "5a935d2c129fad5ac8a908c563d8fffe84285c2ce27a2f02a217e6e492bf9386"
     },
     {
       "path": "programs/dusk/src/transitions/amm/curve.rs",
-      "sha256": "bc8e74d06da75befde264a49357a772e47b313008692347bac695153b7131b83"
+      "sha256": "eaabe6f48a2932ff6fccdb4fe059ee9d21af49b17f1ca83519928d49253215b3"
     },
     {
       "path": "programs/dusk/src/instructions/prepare_swap.rs",
-      "sha256": "b9464dfe4f87a5bb9647eac5cc109ad0208384c5b4f5260fb0619ee26407fd35"
+      "sha256": "931d3115157cda8ba494220599dcbf0870b24b8456766d548c35cc360c6653c4"
     },
     {
       "path": "programs/dusk/src/transitions/amm/fees.rs",
-      "sha256": "75a9302855059538618813cb37be24ec3fd3733888fdf2a0dcc46450e34b674e"
+      "sha256": "0355a70d02d8062c7fa27d60d18c422740a32dd4de6ed59d9845bd12a2e45905"
     },
     {
       "path": "programs/dusk/src/transitions/liquidity/hlp/integrated.rs",
-      "sha256": "bc91addd8b6df357cc240c86ebd4edeccb64fb35c1e14a02c8fad8ad3ece6288"
+      "sha256": "1c10adf0e281e579fdef99d5abc47b115fd65340e83073faca056637589eb54c"
     },
     {
       "path": "programs/dusk/src/transitions/liquidity/hlp/engine.rs",
-      "sha256": "45f36c68f4379ad82af6352eeef31a3811ba0755d016006f26e35f820c1c9e3a"
+      "sha256": "4965b0b79c9a0336dea8510cc0d3d1db3c0c0b8fa651c0f147e33bee05f219c6"
     },
     {
       "path": "programs/dusk/src/transitions/liquidity/hlp/recovery.rs",
-      "sha256": "0200ef3e1cd8a8f65d8987b786855294de26b96877c39a2f4695e1f1ce4849a9"
+      "sha256": "1f9def7bebde244bb1c43e84bfe8c2f959d1b1749e020b86a93cf13e2333a2d0"
     },
     {
       "path": "programs/dusk/src/instructions/spot/close_insolvent_hlp.rs",
-      "sha256": "2ea102dbfaf21480855ed1ff62034c25135f441c75a934d1f68bd40ff8890a55"
+      "sha256": "9d8e2753670a56989839b109e508379207a45ff334cd74800c67da4ad28c55ae"
     },
     {
       "path": "programs/dusk/src/transitions/lending/mod.rs",
-      "sha256": "23676469c3b2a95a120bc432368d751d76395f4574b3a12b40cd18013cd3594d"
+      "sha256": "ad68fec97ff92b138d1126f53d049b086f2fc151d533502f36f6d06a334a9e31"
     },
     {
       "path": "programs/dusk/src/math/risk.rs",
-      "sha256": "937f09406c871652e9da550b5d85379c5eaca9ecb02248681b73c2c6e9018961"
+      "sha256": "48cfac1df723130e1da39201c58b3fea787388438f1b07ecbba33ef8a8432de5"
     },
     {
       "path": "programs/dusk/src/constants.rs",
-      "sha256": "9524c94e038f6e4ba0daf0b5e4d9408c08dcd7dcb0f14eaae660129481a9da55"
+      "sha256": "b9b31e082409d25536dbbb8c12bd8e3ab9369c814029b62ae82336f3bd528839"
     },
     {
       "path": "programs/dusk/src/transitions/lending/liquidation.rs",
-      "sha256": "37442d8978f556639cbd71b80c631a48cfc2adeb0294c491cd3ee0d2cc00d7b0"
+      "sha256": "9ac32afaaab6f6baacfd0a34cd5fff90b4c2b12e028606743b55ed1940bde1bb"
     },
     {
       "path": "programs/dusk/src/transitions/leverage.rs",
-      "sha256": "b517b8a51a8704e6ead25b4da045fba2f829e74c9083a52d7bd021f48cf5925b"
+      "sha256": "f4b7c087ba968a0dc61da2a986d065807a2b85ec0bdabfaef6e60b7008de73da"
     },
     {
       "path": "programs/leverage_delegate/src/lib.rs",
-      "sha256": "9ac9afbd5864a35c9417126408389a15ca5dfb5a8e6e8cddfc98681e48c4e11a"
+      "sha256": "1b08c69cbbc60601842ad5ec73e102bad96307cf3de231b2c79dce603071ccc0"
     },
     {
       "path": "programs/dusk/src/state/yield_account.rs",
-      "sha256": "b121193dd331263411269b616d63c70a4f33aa822a9b6ee52e1c01ed8a6665c6"
+      "sha256": "3793587c25c0d75b3d5cedaf27f59253c00667ee0b743745413fa98877067ac8"
     },
     {
       "path": "programs/dusk/src/instructions/liquidity/harvest.rs",
-      "sha256": "b75dc9fb488fad94d4430301ab3e8526335e9646b69e451547a068e6df31d965"
-    },
-    {
-      "path": "programs/dusk/src/state/parameter_proposal.rs",
-      "sha256": "7b89e59f902fac198b818593984617bfb4113113befc3728c1b01c268286382d"
-    },
-    {
-      "path": "programs/dusk/src/transitions/liquidation_policy.rs",
-      "sha256": "5f4da2cfbcb7e8e62dd829f65c25be8f90147eacdd64087788b055e92dfad48e"
+      "sha256": "766592cceb9f53cd547d51bf47c7eed5b136361d1577364111408e9137bb2bc0"
     },
     {
       "path": "programs/dusk/src/transitions/amm/liquidation.rs",
-      "sha256": "824c10b7041ef4723f5f29945ce2b58486e9696d0e38c84add26a900bfbd1307"
+      "sha256": "48c9ec635c76253b279f32ac3d87413334cb7ac3f2a1485a9f89c81b7ca4d70b"
     },
     {
       "path": "programs/dusk/src/instructions/flash_liquidation.rs",
-      "sha256": "289f2bd82b735da4ddc84de9a2b30a06ab63b67b6cce00a56b1bf5e840034df9"
+      "sha256": "7b96181834433b228e4e3dd76b3fd7823fce3937697dd5cea3865e53a8ca1f04"
     },
     {
       "path": "programs/dusk/src/instructions/flash_amm_settlement.rs",
-      "sha256": "6f0a76dbe5b33fdbb1d227c5047bc3b5a3693bbcce0554ceb2cf2d7bd0152739"
+      "sha256": "79c0370af31d57792dc6cbdafcba8c367fbafacf842348842f70c7a2d8a169a7"
     },
     {
       "path": "programs/dusk/src/instructions/emergency_liquidation.rs",
-      "sha256": "8b2ecf248bbbb53aa5a1dd9a49091a9bd4918ad82f9808e652774380e229faf3"
+      "sha256": "d0fce17e193ca6fa4e6b9a9fe182ead5a49adddd84e38f2fb9f6837481ba9dcf"
     },
     {
       "path": "programs/dusk/src/state/leverage_position.rs",
-      "sha256": "561be10d5e6a3ba38b210ae0525226b2016d86a440df8819bdfad36a06252db6"
+      "sha256": "fc9a57924198b5f80ee2ef467c13ffa64d6d999823bbad095848c33b320e4b68"
     },
     {
       "path": "programs/dusk/src/transitions/leverage_margins.rs",
-      "sha256": "6b21c72fe9dca21eae6cbf861dccead5591f063f01e118986c913ffc59c1e78c"
-    },
-    {
-      "path": "programs/dusk/src/state/governance_balance.rs",
-      "sha256": "0043f7bb95203262604d4459e355a88d9bc016a97fb0e063e53e38b702244092"
-    },
-    {
-      "path": "programs/dusk/src/instructions/governance/balance.rs",
-      "sha256": "0c78147daf0d826a1e6107fbf7c84e0170750181562d00bbeccb99a1470a02a5"
-    },
-    {
-      "path": "programs/dusk/src/instructions/governance/delegated.rs",
-      "sha256": "495b03c183c04e0f166d68da4e5f88667ecfaf7ca11c2b095700e4f876d7c894"
+      "sha256": "62686a861d2d76744f7929bb3d625a0090c78021a86920d9ff98608454713219"
     },
     {
       "path": "programs/dusk/src/instructions/market/initialization.rs",
-      "sha256": "43284c5242a0b912ed5e8b2ab2e1f600efef87eae6f31e021cb4a8dcdee25d55"
+      "sha256": "021fb1b8885b788f192e2b29008da1984f0b3a796c45dc92832da935549da0e5"
     },
     {
       "path": "programs/dusk/src/token.rs",
-      "sha256": "354d289a4372f588da585322ef4c74c8c0cbcccfd22ce43290e970246d01eb37"
+      "sha256": "fdf707421781bec270a754484cfe53eac403ee78771a9de231f97eb38fb4b042"
     },
     {
       "path": "docs/STORED_LEVERAGE_MARGINS.md",
-      "sha256": "89ce1d281468c5f33531b29580ce9769930e503718e6dc3c1d6f360174139e84"
+      "sha256": "a6ea144f91b3fc928ea6e43621afe3f87f87a79c6db20cac9b3d77e1dbfa9c3c"
     },
     {
       "path": "docs/LEVERAGE_POSITION_ACTIONS.md",
-      "sha256": "2cfc740043adc66813e8e1326887e6b02077cfb82fce66eeedea0fa3186a1a3a"
+      "sha256": "e6d942780d70b63f3c53a4af1044f84cf3a271fdf9b31eed73d6f689dce63051"
     },
     {
       "path": "docs/FLASH_LIQUIDATION_CONTRACT.md",
-      "sha256": "4234f16de41f1b532b995b153d964703709b44ab955764b406684ddccaf90e88"
+      "sha256": "79f2df3b9b18148c36718e313fdadac3d6a66eb2e4b645995ae9005f8f6d6830"
     },
     {
       "path": "docs/calibration/EMA_SETTLEMENT_CLOSEOUT.md",
-      "sha256": "5884c9fdc913312062ccf1e8f37dbe7598338b4c1f3f8321032f30cd3fb01347"
+      "sha256": "044089a8faa3b40a2f867c5cf86cfad2f36689f9d1bbb1f50a31df209b3904b1"
+    },
+    {
+      "path": "programs/dusk/src/transitions/liquidity/hlp/rounding.rs",
+      "sha256": "44b51e6b2c7192f61854be6f3c6f51c89d158ed594c36c8f8363c52e6757a245"
+    },
+    {
+      "path": "programs/dusk/src/transitions/liquidity/mod.rs",
+      "sha256": "3d19b033775a0859c0d1e78231d11570cbe738e07affa4c7a0e3a5db80aba465"
+    },
+    {
+      "path": "programs/dusk/src/transitions/oracle.rs",
+      "sha256": "fc4d558191de3cfc18835fe1a525eb1f1700b399e678a4c520ffba9a8b632487"
+    },
+    {
+      "path": "programs/dusk/src/transitions/outflow.rs",
+      "sha256": "6ebd95a939251831c93393a244be82e227411331ca9856176237f1f4bfaeae16"
+    },
+    {
+      "path": "programs/dusk/src/instructions/market/extend.rs",
+      "sha256": "42a8f79365841bb6824aa159f353b1a2697c5478580afc0fdfe4c1a18c4d598b"
+    },
+    {
+      "path": "programs/dusk/src/lib.rs",
+      "sha256": "0cc7aac71e04e5e14b7ebd0a1dd16671a5b946e5f8f53573973b3389d69b3387"
+    },
+    {
+      "path": "programs/leverage_delegate/src/state/fee_order.rs",
+      "sha256": "2a964135b1f35ab61e5721a760e423fbb2f6d74f86eaa924b7eb9ffc4d2895e1"
+    },
+    {
+      "path": "programs/dusk/src/tests/transitions/price_integrity.rs",
+      "sha256": "e0fc9f4ecca258400807f829d131a1e5d4db10de87cfda47b5078a13a72e1aa2"
+    },
+    {
+      "path": "programs/dusk/src/tests/transitions/settlement_rounding.rs",
+      "sha256": "4fff0f1f3add0bed2641005e417c7e4533e2a044809d823577ac6639b154eb2a"
+    },
+    {
+      "path": "programs/dusk/src/tests/transitions/hlp_vault_settlement.rs",
+      "sha256": "80eeeaee9e5ef75819e9f6462c4e2afe6977a63929eb8b4fcb247644e9471505"
+    },
+    {
+      "path": "programs/dusk/src/tests/transitions/depth_refill.rs",
+      "sha256": "4f4fb95ec892c2ee87312b21076589260aa2d8e65cf8b5a3ec7c0106015cb1ff"
+    },
+    {
+      "path": "programs/dusk/src/tests/transitions/outflow.rs",
+      "sha256": "b43fb0b24898f983eb8ae5e87187a9f824c05b00d67c060150685659a15ff2eb"
+    },
+    {
+      "path": "docs/PRICE_INTEGRITY.md",
+      "sha256": "a9db648c2d01a79439e270840fcac3d01712e40ca669db78fb729e665499e0b6"
+    },
+    {
+      "path": "docs/OUTFLOW_BREAKER.md",
+      "sha256": "ae503aba8ad9507e2053659e90cce7ebd6c0fad67d85fc62d0c17a68a76c02d8"
+    },
+    {
+      "path": "docs/fee-orders.md",
+      "sha256": "e0013e563e8898b3fff3fed55e3a823d2f99693e1bfc9c89255f9feaa0f6da0d"
+    },
+    {
+      "path": "docs/AUDIT_CLOSEOUT.md",
+      "sha256": "329c56715ff0a796db8d5e3673c50b45cd4eacd3d4f2749eef49b68752ab0d52"
+    },
+    {
+      "path": "programs/leverage_delegate/src/instructions/fee/cancel.rs",
+      "sha256": "fbbe38458541c50c4f6de8f2970fd0ddf7ead6beda297392e3c2a577c7240808"
+    },
+    {
+      "path": "programs/leverage_delegate/src/instructions/fee/create.rs",
+      "sha256": "231efa770b1ee33869dde93d0b2637eef48adb939841413886848ac914189d58"
+    },
+    {
+      "path": "programs/leverage_delegate/src/instructions/fee/execute.rs",
+      "sha256": "eeeb8b5ec385e5428c6a4f96c0937308b78f153863b5a31ac97f8c460edf2f96"
+    },
+    {
+      "path": "programs/leverage_delegate/src/instructions/fee/math.rs",
+      "sha256": "f5dccd421ce43af4240d3e3dfa92a175842fa289a3cb4da104a60d2c57ff6db1"
+    },
+    {
+      "path": "programs/leverage_delegate/src/instructions/fee/mod.rs",
+      "sha256": "dd4a5bd4f6746b35354d32f87c497b917b1336f230932397906a42166719c377"
+    },
+    {
+      "path": "programs/leverage_delegate/src/instructions/fee/update.rs",
+      "sha256": "863508f7464b7c797d1543ef958dc8a3d93ddc48672ce70f4b86b70883584def"
     }
   ],
-  "integration_status": "hLP accounting, cash-funded interest, spot carry and flash recovery implemented; final combined review pending",
-  "terminology_revision": {
-    "date": "2026-11-04",
-    "branch": "feat/rename-senior-lp",
-    "base_commit": "c7db9013b9d751da5a734914e3efae203ccdf59b",
-    "scope": "srLP identifier rename; original mechanism review scope retained"
-  }
+  "removed_since_october_snapshot": [
+    "programs/dusk/src/state/parameter_proposal.rs",
+    "programs/dusk/src/transitions/liquidation_policy.rs",
+    "programs/dusk/src/state/governance_balance.rs",
+    "programs/dusk/src/instructions/governance/balance.rs",
+    "programs/dusk/src/instructions/governance/delegated.rs"
+  ],
+  "historical_snapshot": {
+    "reviewed_commit": "integration candidate: 04941f1934cb8dd1a73ac877c6d00cafcae82435 + 2f46e0e7db6bb5458af8f9602daea1f7344fa894",
+    "updated_at": "2026-10-23",
+    "integration_status": "hLP accounting, cash-funded interest, spot carry and flash recovery implemented; final combined review pending",
+    "terminology_revision": {
+      "date": "2026-11-04",
+      "branch": "feat/rename-senior-lp",
+      "base_commit": "c7db9013b9d751da5a734914e3efae203ccdf59b",
+      "scope": "srLP identifier rename; original mechanism review scope retained"
+    }
+  },
+  "integration_status": "Release 2.1.0 candidate: fees paid in the input asset and claimed, exact hLP settlement, losses keep the price with the depth refill and the oracle ceiling's loss record, outflow breaker, fee orders. Audit record: docs/AUDIT_CLOSEOUT.md; formal verification: docs/FORMAL_VERIFICATION.md."
 }
