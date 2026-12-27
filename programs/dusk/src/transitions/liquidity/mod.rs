@@ -119,13 +119,24 @@ impl Market {
         self.base_side.shares.srlp_supply <= MIN_LIQUIDITY && !self.amm.initialized
     }
 
-    /// The priced point a deposit or exit keeps the price of, where part of the
-    /// inventory is unpriced (`hlp_funding_*_pricing_offset_nad`). Without such
-    /// a remainder the point is the inventory, which reserves already scale.
-    fn unpriced_pricing_point(&self) -> Result<Option<ConcentratedCurvePoint>> {
-        let priced_in_full =
-            self.amm.hlp_funding_base_pricing_offset_nad == 0 && self.amm.hlp_funding_quote_pricing_offset_nad == 0;
-        if priced_in_full || self.curve_wiped() {
+    /// The priced point a deposit or exit keeps the price of, scaled with the
+    /// ordinary owners by `scale_hlp_pricing_point`. With no hLP vault and no
+    /// unpriced remainder (`hlp_funding_*_pricing_offset_nad`) the point is
+    /// the reserves, which every share move scales on their own price ray; an
+    /// entry's bucket premium is on that ray and adds depth. Beside a vault
+    /// the ordinary inventory leaves the ray: the vault's claims follow the
+    /// reserves on both axes while its borrowed leg does not, and the hLP
+    /// split books what a move adds to or leaves in the vault's opposite claim
+    /// (its slice of an entrant's bucket premium, a hedge a write-off left
+    /// stale) as vault equity at the reserve ratio. The point is kept there,
+    /// so the price stays, and inventory beyond the owner-scaled point (the
+    /// whole premium, rounding) stays unpriced remainder for the depth refill.
+    fn share_move_pricing_point(&self) -> Result<Option<ConcentratedCurvePoint>> {
+        let priced_in_full = self.amm.hlp_funding_base_pricing_offset_nad == 0
+            && self.amm.hlp_funding_quote_pricing_offset_nad == 0
+            && self.base_hlp_vault.holds_nothing()
+            && self.quote_hlp_vault.holds_nothing();
+        if priced_in_full || !self.amm.initialized || self.curve_wiped() {
             return Ok(None);
         }
         self.ordinary_curve_point_nad().map(Some)
@@ -179,7 +190,7 @@ impl Market {
             None
         };
 
-        let priced = self.unpriced_pricing_point()?;
+        let priced = self.share_move_pricing_point()?;
         self.base_side.credit_reserve(receipt.base_reserve_credit, true)?;
         self.quote_side.credit_reserve(receipt.quote_reserve_credit, true)?;
         self.base_side.shares.mint(internal_mint_amount)?;
@@ -468,7 +479,7 @@ impl Market {
             ErrorCode::InsufficientLiquidity
         );
 
-        let priced = self.unpriced_pricing_point()?;
+        let priced = self.share_move_pricing_point()?;
         self.base_side.debit_reserve(base_amount_out, true)?;
         self.quote_side.debit_reserve(quote_amount_out, true)?;
         self.base_side.shares.burn(srlp_amount)?;

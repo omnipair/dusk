@@ -2941,3 +2941,273 @@ fn hlp_exits_before_the_rebuilding_swap_keep_the_price() {
     ledger.print("hLP exits before the rebuild");
     assert!(pending > 0, "no flash close left a rebuild pending");
 }
+
+// ---------------------------------------------------------------------------
+// srLP share moves beside hLP vaults and a held recenter bucket
+// ---------------------------------------------------------------------------
+
+/// One srLP entry or exit as its instruction runs it: the share move, then
+/// the refit. Checks the class-S point right after the move: beside an hLP
+/// vault, or with an unpriced remainder, the priced point is the point before
+/// scaled by the ordinary owners and kept within the inventory left
+/// (`scale_hlp_pricing_point`), exactly; otherwise it is the reserves, which
+/// the move scales on their own ray. Then the price after the refit, within
+/// the share-move allowance. Returns the market after it, the spot move in
+/// basis points and what failed. `None`: the move was refused.
+fn srlp_share_move(label: &str, m: &Market, slot: u64, f: impl FnOnce(&mut Market) -> Result<()>) -> Option<(Market, f64, Vec<String>)> {
+    let before = view(m);
+    let mut t = m.clone();
+    f(&mut t).ok()?;
+    let mut failures = Vec::new();
+    let moved = view(&t);
+    let vaults = !(m.base_hlp_vault.holds_nothing() && m.quote_hlp_vault.holds_nothing());
+    let remainder = m.amm.hlp_funding_base_pricing_offset_nad != 0 || m.amm.hlp_funding_quote_pricing_offset_nad != 0;
+    let expected = if vaults || remainder {
+        let scale = |value: u128| crate::math::mul_div_u128(value, u128::from(moved.owners), u128::from(before.owners)).unwrap();
+        ConcentratedCurvePoint { base_reserve: scale(before.point.base_reserve), quote_reserve: scale(before.point.quote_reserve) }
+            .within_inventory(moved.inventory)
+            .unwrap()
+    } else {
+        moved.inventory
+    };
+    if moved.point != expected {
+        failures.push(format!("{label}: priced {:?}, expected {expected:?} (inventory {:?})", moved.point, moved.inventory));
+    }
+    t.finalize_amm_transition_and_observe_risk(slot).unwrap();
+    t.assert_market_invariants().unwrap_or_else(|e| panic!("{label}: invariants {e:?}"));
+    let after = view(&t);
+    let allow = if vaults { point_slack(m, &before) } else { Allowance::steps(m, 1, 1, 4) };
+    // An exit leaves a smaller point, where the same atoms weigh more; the
+    // refit reads the spot of another fit of the same ray (`REFIT_E18`).
+    let smaller = ConcentratedCurvePoint {
+        base_reserve: before.point.base_reserve.min(after.point.base_reserve),
+        quote_reserve: before.point.quote_reserve.min(after.point.quote_reserve),
+    };
+    let (b, a) = (before.spot.unwrap(), after.spot.unwrap());
+    for (x, y) in [(b.base_e18, a.base_e18), (b.quote_e18, a.quote_e18)] {
+        let tol = price_tolerance(x, &smaller, allow).max(crate::math::mul_div_ceil_u128(x, REFIT_E18, PRICE_SCALE).unwrap());
+        if x.abs_diff(y) > tol {
+            failures.push(format!("{label}: spot {x} -> {y} (allowance {tol})"));
+        }
+    }
+    Some((t, (a.base_e18 as f64 / b.base_e18 as f64 - 1.0) * 1e4, failures))
+}
+
+/// An srLP entry pays for its slice of a held recenter bucket by taking fewer
+/// shares (`preview_add_liquidity`), so the existing holders own the
+/// difference on both axes. Beside an hLP vault, the vault's slice of it on
+/// its borrowed asset is not hedged and the hLP split books it as vault
+/// equity at the reserve ratio (`HlpCurveBasis::from_inventory`), so the
+/// ordinary inventory leaves the owners' ray. Priced as it was, a half-pool
+/// entry beside a 300k base vault on a 1M-a-side CPMM pool moved spot +59 bps
+/// with a bucket of 10% of a side (+6 bps with 1%; a quarter of that at 4x),
+/// and the exit of the same shares moved it +36 bps further. Every share move
+/// beside a vault keeps the priced point scaled by the ordinary owners: the
+/// price stays, and the premium is unpriced remainder until the depth refill
+/// returns it. Without a vault the reserves scale on their own ray and the
+/// premium adds depth at once. The exit is also run from the state an entry
+/// left when it priced the inventory as it was, with no remainder, which a
+/// market can carry until a swap re-hedges its vaults.
+#[test]
+fn srlp_share_moves_beside_hlp_vaults_keep_the_price_while_a_bucket_is_held() {
+    let mut failures = Vec::new();
+    for amplification in [1_u64, 4, 50] {
+        for (base_hlp, quote_hlp) in [(0_u64, 0_u64), (300_000, 0), (0, 300_000), (300_000, 300_000)] {
+            for (asset, share_bps) in [(MarketAsset::Base, 0_u128), (MarketAsset::Base, 100), (MarketAsset::Base, 1_000), (MarketAsset::Quote, 1_000)] {
+                let mut m = hlp_pool_6(amplification, base_hlp, quote_hlp);
+                let bucket = u64::try_from(m.side(asset).reserves.live_reserve / 10_000 * share_bps).unwrap();
+                assert_eq!(m.credit_protected_recenter_reserve(asset, bucket).unwrap(), 0);
+                let vaults = base_hlp > 0 || quote_hlp > 0;
+                for part in [10_u64, 2] {
+                    let label = format!("amp {amplification}, vaults ({base_hlp}, {quote_hlp}), bucket {share_bps} bps of {asset:?}, entry 1/{part} of the pool");
+                    let (b, q) = (m.curve_reserve(MarketAsset::Base).unwrap() / part, m.curve_reserve(MarketAsset::Quote).unwrap() / part);
+                    let mut shares = 0;
+                    let (t, entered, row) = srlp_share_move(&format!("{label}, entry"), &m, SLOT, |t| {
+                        shares = t.add_liquidity(b, q)?.srlp_amount;
+                        Ok(())
+                    })
+                    .unwrap_or_else(|| panic!("{label}: entry refused"));
+                    failures.extend(row);
+                    let (u, exited, row) = srlp_share_move(&format!("{label}, exit"), &t, SLOT, |u| u.remove_liquidity(shares).map(|_| ()))
+                        .unwrap_or_else(|| panic!("{label}: exit refused"));
+                    failures.extend(row);
+                    // Beside a vault the round trip leaves the point where it
+                    // was (the two owner scalings floor once each); the
+                    // premium stays unpriced.
+                    let (p, round_trip) = (view(&m).point, view(&u).point);
+                    let slack = point_slack(&m, &view(&m));
+                    if vaults
+                        && !(round_trip.base_reserve <= p.base_reserve
+                            && round_trip.quote_reserve <= p.quote_reserve
+                            && p.base_reserve - round_trip.base_reserve <= slack.base_nad
+                            && p.quote_reserve - round_trip.quote_reserve <= slack.quote_nad)
+                    {
+                        failures.push(format!("{label}: the round trip moved the point {p:?} -> {round_trip:?}"));
+                    }
+                    let mut earlier = String::new();
+                    if vaults && m.amm.hlp_funding_base_pricing_offset_nad == 0 && m.amm.hlp_funding_quote_pricing_offset_nad == 0 {
+                        let mut d = m.clone();
+                        d.add_liquidity(b, q).unwrap();
+                        d.amm.hlp_funding_base_pricing_offset_nad = 0;
+                        d.amm.hlp_funding_quote_pricing_offset_nad = 0;
+                        d.finalize_amm_transition_and_observe_risk(SLOT).unwrap();
+                        let (_, moved, row) = srlp_share_move(&format!("{label}, exit after an entry that priced the inventory"), &d, SLOT, |d| d.remove_liquidity(shares).map(|_| ()))
+                            .unwrap_or_else(|| panic!("{label}: exit after an entry that priced the inventory refused"));
+                        failures.extend(row);
+                        earlier = format!("; after an entry that priced the inventory, exit {moved:+.4} bps");
+                    }
+                    println!(
+                        "{label}: entry {entered:+.4} bps, exit {exited:+.4} bps{earlier}; unpriced after the entry ({}, {}) nad",
+                        t.amm.hlp_funding_base_pricing_offset_nad, t.amm.hlp_funding_quote_pricing_offset_nad
+                    );
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "srLP share moves left their frame:\n{}", failures.join("\n"));
+}
+
+/// Random markets (decimals, prices, oracle weights, shapes, hLP vaults,
+/// unpriced remainders, loans) holding a recenter bucket of 0.1% to 10% of a
+/// side, on one side or both: every srLP entry, from dust to half the pool,
+/// and every exit, from 1% to 90% of the ordinary shares, keeps the price
+/// and the class-S point (`srlp_share_move`).
+#[test]
+fn srlp_share_moves_keep_the_price_while_a_bucket_is_held() {
+    let mut rng = StdRng::seed_from_u64(seed() ^ 13);
+    let mut failures = Vec::new();
+    let (mut entries, mut exits, mut beside_vaults, mut worst) = (0, 0, 0, 0.0_f64);
+    for case in random_cases(13) {
+        let slot = case.slot + 1;
+        let mut m = case.m.clone();
+        touch(&mut m, slot);
+        if m.curve_wiped() || !m.amm.initialized {
+            continue;
+        }
+        let share_bps = [10_u128, 100, 1_000][rng.gen_range(0..3)];
+        let sides = rng.gen_range(0..3);
+        for (asset, held) in [(MarketAsset::Base, sides != 1), (MarketAsset::Quote, sides != 0)] {
+            if held {
+                let amount = u64::try_from(m.side(asset).reserves.live_reserve / 10_000 * share_bps).unwrap();
+                m.credit_protected_recenter_reserve(asset, amount).unwrap();
+            }
+        }
+        // The instructions' liquidity-change update comes first.
+        if m.accrue_interest_to_slot(slot).is_err() || m.update_at_slot(slot).is_err() {
+            continue;
+        }
+        let vaults = !(m.base_hlp_vault.holds_nothing() && m.quote_hlp_vault.holds_nothing());
+        let label = format!("{} bucket {share_bps} bps sides {sides}", case.label);
+        for divisor in [1_000_000_u64, 1_000, 10, 2] {
+            let (b, q) = (m.curve_reserve(MarketAsset::Base).unwrap() / divisor + 2, m.curve_reserve(MarketAsset::Quote).unwrap() / divisor + 2);
+            if let Some((_, moved, row)) = srlp_share_move(&format!("{label}: entry 1/{divisor}"), &m, slot, |t| t.add_liquidity(b, q).map(|_| ())) {
+                entries += 1;
+                beside_vaults += usize::from(vaults);
+                worst = worst.max(moved.abs());
+                failures.extend(row);
+            }
+        }
+        let ordinary = view(&m).owners.saturating_sub(crate::constants::MIN_LIQUIDITY);
+        for percent in [1_u64, 10, 50, 90] {
+            let shares = ordinary / 100 * percent;
+            if shares == 0 {
+                continue;
+            }
+            if let Some((_, moved, row)) = srlp_share_move(&format!("{label}: exit {percent}%"), &m, slot, |t| t.remove_liquidity(shares).map(|_| ())) {
+                exits += 1;
+                beside_vaults += usize::from(vaults);
+                worst = worst.max(moved.abs());
+                failures.extend(row);
+            }
+        }
+    }
+    println!("share moves with a held bucket: {entries} entries, {exits} exits, {beside_vaults} beside hLP vaults, largest spot move {worst:.6} bps");
+    assert!(failures.is_empty(), "srLP share moves left their frame:\n{}", failures.join("\n"));
+    assert!(beside_vaults > 0, "no share move ran beside an hLP vault");
+}
+
+/// The junior seed reinvests through the same srLP entry
+/// (`compound_junior_seed`), so beside an hLP vault with a held bucket it
+/// keeps the price too.
+#[test]
+fn a_junior_seed_compound_beside_an_hlp_vault_keeps_the_price_while_a_bucket_is_held() {
+    let mut failures = Vec::new();
+    for amplification in [1_u64, 4] {
+        for (base_hlp, quote_hlp) in [(300_000_u64, 0_u64), (0, 300_000)] {
+            let mut m = hlp_pool_6(amplification, base_hlp, quote_hlp);
+            let bucket = u64::try_from(m.side(MarketAsset::Base).reserves.live_reserve / 10).unwrap();
+            assert_eq!(m.credit_protected_recenter_reserve(MarketAsset::Base, bucket).unwrap(), 0);
+            // A tenth of each reserve waiting in the seed's swap-fee custody.
+            for side in [&mut m.base_side, &mut m.quote_side] {
+                let amount = u64::try_from(side.reserves.live_reserve / 10).unwrap();
+                side.fees.junior.seed_swap_amount = amount;
+                side.fees.swap_fee_liability = amount;
+                side.fees.swap_fee_custody_balance = amount;
+            }
+            let label = format!("amp {amplification}, vaults ({base_hlp}, {quote_hlp}), bucket 10% of base: seed compound");
+            let (_, moved, row) = srlp_share_move(&label, &m, SLOT, |t| t.compound_junior_seed().map(|_| ())).unwrap_or_else(|| panic!("{label}: refused"));
+            println!("{label}: spot {moved:+.4} bps");
+            failures.extend(row);
+        }
+    }
+    assert!(failures.is_empty(), "seed compounds left their frame:\n{}", failures.join("\n"));
+}
+
+/// Keeping the point beside a vault refuses no srLP exit: the last ordinary
+/// LP leaves, in one exit or in four, while vaults hold srLP, from a fresh
+/// pool, beside a held bucket and after a write-off, and each piece keeps the
+/// price. An exit the reserve cash cannot pay is refused by the cash gate
+/// before any state is written, as every exit is.
+#[test]
+fn the_last_ordinary_srlp_exit_beside_hlp_vaults_is_never_refused() {
+    let mut failures = Vec::new();
+    let (mut ran, mut cash_gated) = (0, 0);
+    for amplification in [1_u64, 4, 50] {
+        for (base_hlp, quote_hlp) in [(300_000_u64, 0_u64), (0, 300_000), (300_000, 300_000)] {
+            let pool = hlp_pool_6(amplification, base_hlp, quote_hlp);
+            let mut states = vec![("fresh".to_string(), pool.clone())];
+            let mut held = pool.clone();
+            let bucket = u64::try_from(held.side(MarketAsset::Quote).reserves.live_reserve / 10).unwrap();
+            held.credit_protected_recenter_reserve(MarketAsset::Quote, bucket).unwrap();
+            states.push(("10% quote bucket".to_string(), held));
+            for debt_asset in [MarketAsset::Quote, MarketAsset::Base] {
+                let debt = pool.side(debt_asset).reserves.cash_reserve * 2 / 5;
+                let mut t = pool.clone();
+                let Some(mut position) = try_seed_position(&mut t, debt_asset, debt, debt * 95 / 100) else { continue };
+                next_slot_principal(&mut t);
+                t.refresh_risk_at_slot(SLOT).unwrap();
+                if emergency_at(&mut t, &mut position, debt_asset, SLOT).is_ok() {
+                    states.push((format!("write-off of a {debt_asset:?} debt"), t));
+                }
+            }
+            for (state, m) in states {
+                let ordinary = view(&m).owners - crate::constants::MIN_LIQUIDITY - m.tranches.junior_reserve_shares - m.base_side.shares.forfeited_srlp_supply;
+                for pieces in [1_u64, 4] {
+                    let label = format!("amp {amplification}, vaults ({base_hlp}, {quote_hlp}), {state}, last ordinary exit in {pieces}");
+                    ran += 1;
+                    let mut t = m.clone();
+                    for i in 0..pieces {
+                        let shares = if i + 1 == pieces { ordinary - ordinary / pieces * (pieces - 1) } else { ordinary / pieces };
+                        let payout = |asset: MarketAsset| t.side(asset).shares.reserve_for_burn(t.curve_reserve(asset).unwrap(), shares).unwrap();
+                        if payout(MarketAsset::Base) > t.base_side.reserves.cash_reserve || payout(MarketAsset::Quote) > t.quote_side.reserves.cash_reserve {
+                            cash_gated += 1;
+                            break;
+                        }
+                        match srlp_share_move(&format!("{label}, piece {i}"), &t, SLOT, |u| u.remove_liquidity(shares).map(|_| ())) {
+                            Some((next, _, row)) => {
+                                failures.extend(row);
+                                t = next;
+                            }
+                            None => {
+                                failures.push(format!("{label}: piece {i} refused"));
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("last ordinary exits beside vaults: {ran} runs, {cash_gated} stopped by the cash gate");
+    assert!(failures.is_empty(), "last ordinary exits failed:\n{}", failures.join("\n"));
+}
