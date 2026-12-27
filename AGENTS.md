@@ -80,6 +80,11 @@ These are product decisions, not oversights. Read them before reporting a findin
   12. `npm run check:dusk-sdk`
   13. `DUSK_REQUIRE_COMPLETE_CU_BASELINE=1 yarn test-litesvm:no-build --forbid-pending`
 
+# Program releases
+
+- The programs' crate version (`programs/dusk` and `programs/leverage_delegate`, kept equal) names a program release; the SDK has its own version. A release bumps both crates and `Cargo.lock`, regenerates the SDK IDL and type files (their `metadata.version` follows the crate), adds an entry to `CHANGELOG.md` and writes `docs/releases/<version>.md`.
+- The release build stamps Dusk's `security.txt` `source_release` with `GIT_RELEASE`, which `scripts/release/artifacts.mjs` (`cargoArgs`) sets to `v<SDK version>`; a build without it uses `v<crate version>` (`programs/dusk/build.rs`). Do not change that rule without the user.
+
 # Publishing the SDK
 
 - `.github/workflows/publish-sdk.yaml` publishes `@omnipair/dusk-sdk`; never run `npm publish` by hand. The commands are in `scripts/v2/README.md` under "Publishing the SDK".

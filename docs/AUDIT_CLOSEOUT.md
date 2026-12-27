@@ -1027,6 +1027,11 @@ The 2026-10-16 review is not relabeled as a new audit.
    eligible residuals, but is not proof of universal or timely cleanup.
 3. **Depth refill oracle ceiling (DR2-06):** deferred to the stored-cap upgrade,
    a market layout change to bundle with the next one.
+   *2026-12-27:* implemented in release 2.1.0: `Market::oracle_ceiling_loss`
+   records what losses took from the ceiling, a refill step raises the ceiling by
+   at most that record, and `extend_market` appends the field at zero (NM-01
+   above covers its shape rescale). Release notes:
+   [docs/releases/2.1.0.md](releases/2.1.0.md).
 
 No merge, program upgrade, live keeper launch or package publication is performed
 by this closeout. No production account migration is assumed.

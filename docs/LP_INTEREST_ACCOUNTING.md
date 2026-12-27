@@ -226,6 +226,12 @@ promise that every smaller deposit passes amount-specific rounding checks.
 
 ## hLP funding and pricing inventory
 
+> **2026-12-27 (release 2.1.0):** a spot swap always settles all the funding its
+> vaults owe; funding is never carried across a trade (audit VI-01), and the code
+> that carried it is removed. Where this section and the full-value section above
+> mention carried funding, read it as removed. Each vault rebuild now conserves
+> the vault's equity exactly (`programs/dusk/README.md`, "Exact settlement").
+
 The ordinary pricing point is reconstructed from recorded hLP reserve backing,
 not from the indexed funding liability. Accrued funding changes neither cash
 nor those recorded reserve legs. Idle accrual therefore leaves the pricing
