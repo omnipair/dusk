@@ -22,6 +22,16 @@ export function cargoArgs(commit, version) {
   // solana-verify 0.4.11 adds --locked itself; Cargo rejects a second copy.
   return ['--features', 'production', '--config', `env.GIT_REV="${commit}"`, '--config', `env.GIT_RELEASE="v${version}"`];
 }
+// The release version Dusk's security.txt carries (source_release) is the program crates' version;
+// both crates ship together and must carry the same one. The SDK keeps its own version.
+export function programVersion() {
+  const read = name => readFileSync(resolve(ROOT, `programs/${name}/Cargo.toml`), 'utf8')
+    .match(/^\[package\][^[]*?^version\s*=\s*"([^"]+)"/m)?.[1];
+  const version = read('dusk');
+  assert.match(version ?? '', /^\d+\.\d+\.\d+$/, 'Program crates must have a stable version');
+  assert.equal(read('leverage_delegate'), version, 'Program crate versions differ');
+  return version;
+}
 export function assertSourceIdentity() {
   const version = JSON.parse(readFileSync(resolve(ROOT, 'packages/dusk-sdk/package.json'))).version;
   assert.match(version, /^\d+\.\d+\.\d+$/, 'Mainnet SDK must have a stable version');
@@ -34,7 +44,7 @@ export function assertSourceIdentity() {
   return version;
 }
 export function createBundle(output, binaryDirectory = resolve(ROOT, 'target/deploy')) {
-  const version = assertSourceIdentity();
+  const version = assertSourceIdentity(), release = programVersion();
   assert.equal(git('status', '--porcelain', '--untracked-files=no'), '', 'Release source has tracked changes');
   const sourceCommit = git('rev-parse', 'HEAD');
   mkdirSync(output, { recursive: true });
@@ -65,20 +75,21 @@ export function createBundle(output, binaryDirectory = resolve(ROOT, 'target/dep
     row.maxLength = row.binary.size;
     programs[name] = row;
   }
-  const manifest = { schema: 1, sourceCommit, version, cluster: CONFIG.cluster, genesisHash: CONFIG.genesisHash,
+  const manifest = { schema: 2, sourceCommit, version, programVersion: release, cluster: CONFIG.cluster, genesisHash: CONFIG.genesisHash,
     repository: CONFIG.repository, builderImage: CONFIG.builderImage, verifierVersion: CONFIG.verifierVersion,
-    arch: 'v3', cargoArgs: cargoArgs(sourceCommit, version), programs };
+    arch: 'v3', cargoArgs: cargoArgs(sourceCommit, release), programs };
   writeFileSync(resolve(output, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
   return readBundle(output);
 }
 export function readBundle(directory, expectedCommit) {
   const manifest = JSON.parse(readFileSync(resolve(directory, 'manifest.json')));
-  assert.equal(manifest.schema, 1);
+  assert.equal(manifest.schema, 2);
+  assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
   assert.match(manifest.sourceCommit, /^[a-f0-9]{40}$/);
   if (expectedCommit) assert.equal(manifest.sourceCommit, expectedCommit, 'Release commit differs');
   for (const key of ['cluster', 'genesisHash', 'repository', 'builderImage', 'verifierVersion']) assert.equal(manifest[key], CONFIG[key], key);
   assert.equal(manifest.arch, 'v3');
-  assert.deepEqual(manifest.cargoArgs, cargoArgs(manifest.sourceCommit, manifest.version));
+  assert.deepEqual(manifest.cargoArgs, cargoArgs(manifest.sourceCommit, manifest.programVersion));
   assert.deepEqual(Object.keys(manifest.programs).sort(), Object.keys(CONFIG.programs).sort());
   for (const [name, id] of Object.entries(CONFIG.programs)) {
     const row = manifest.programs[name];

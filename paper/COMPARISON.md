@@ -1,5 +1,9 @@
 # Whitepaper comparison
 
+> **2026-12-27:** the current papers add the release 2.1.0 mechanisms (Section 8
+> of both, with derivations in the expanded paper's Appendix I) and mark
+> superseded October 23 passages with dated notes. The table's "current" PDFs are those revisions.
+
 The October 23 revision updates the shared mechanism text for the #45 + #52 integration candidate. Both historical July drafts remain unchanged under `previous/`.
 
 | Paper | Previous July draft | Current October paper |

@@ -1,5 +1,23 @@
 # Omnipair Dusk whitepapers
 
+> **2026-12-27 release 2.1.0 update:** both papers add a section on the
+> mechanisms of program release 2.1.0, the next mainnet upgrade (Section 8 of
+> both; the expanded paper adds Appendix I with derivations and source
+> anchors). It covers fees paid in the input asset and claimed rather than
+> compounded (swap-fee compounding, the one-token fee setting and the daily
+> borrow limit are removed); exact hLP settlement (equity kept whole, debt fixed
+> first, settlement rounding paid by the trades that cause it, entries at exact
+> NAV, funding settled on every swap, a daily hLP funding limit); the rule that
+> losses keep the price and never add depth, the fee-funded depth refill and the
+> oracle ceiling's loss record; the per-instruction
+> [price integrity specification](../docs/PRICE_INTEGRITY.md); the
+> [outflow circuit breaker](../docs/OUTFLOW_BREAKER.md); keeper
+> [fee orders](../docs/fee-orders.md) in the leverage delegate; and a summary of
+> the [formal verification](../docs/FORMAL_VERIFICATION.md). Earlier sections
+> keep their October 23 text as a historical record, with dated notes where a
+> later change supersedes them. Release notes:
+> [docs/releases/2.1.0.md](../docs/releases/2.1.0.md).
+
 > **2026-11-08 borrow-controller update:** the 70%-target adaptive utilization
 > controller described in the retained papers is historical. The active program
 > uses junior coverage and per-asset idle liquidity as its pricing signal. See
@@ -22,8 +40,8 @@ These research drafts were revised on October 23, 2026 for the integration candi
 
 ## Read
 
-- [Compact paper](dusk-v2-whitepaper.pdf): shared derivations and current mechanisms.
-- [Expanded paper](dusk-v2-whitepaper-expanded.pdf): additional proofs, complete numerical trade/rebalance trace and source mapping.
+- [Compact paper](dusk-v2-whitepaper.pdf): shared derivations, the October 23 mechanisms as a historical record, and the release 2.1.0 mechanisms (Section 8).
+- [Expanded paper](dusk-v2-whitepaper-expanded.pdf): additional proofs, complete numerical trade/rebalance trace, source mapping, the release 2.1.0 mechanisms (Section 8), and their derivations and anchors (Appendix I).
 - [Source map and validation boundary](SOURCES.md): code anchors, historical replay scope and remaining review.
 - [Verification](verification.json): current PDF and arithmetic checks; [local CI receipt](precommit-verification.json).
 - [Historical comparison](COMPARISON.md): unchanged July drafts and prior revisions.
@@ -46,4 +64,4 @@ tectonic --keep-logs dusk-v2-whitepaper-expanded.tex
 
 The generator writes disclosed mathematical illustrations, not a program emulator. The [native replay](simulations/README.md) separately checks selected program transitions, including concentration and both hLP vaults. Numerical examples do not establish profitability or liquidation liveness in every market.
 
-This update changes documentation and reproducible paper evidence only; program and SDK interfaces are unchanged. The historical `previous/` bundle is unchanged.
+The 2026-12-27 update changes the paper sources, both PDFs and the verification records only; the generated illustrations and the native replay reproduce unchanged. The historical `previous/` bundle is unchanged.

@@ -8,7 +8,7 @@ export type Dusk = {
   "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr",
   "metadata": {
     "name": "dusk",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "spec": "0.1.0",
     "description": "Dusk market architecture program for Omnipair V2"
   },

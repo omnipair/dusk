@@ -140,12 +140,12 @@ Names and symbols use one scheme (`lpTokenNaming` in the SDK), with no brand in 
 
 | Mint | Name | Symbol |
 | --- | --- | --- |
-| srLP | `META/USDC srLP` | `srME/US` |
-| jrLP | `META/USDC jrLP` | `jrME/US` |
+| srLP | `META/USDC Senior LP` | `srME/US` |
+| jrLP | `META/USDC Junior LP` | `jrME/US` |
 | base hLP | `META hLP` | `hMETA` |
 | quote hLP | `USDC hLP` | `hUSDC` |
 
-The hLP symbol leads with the asset the token is exposed to. Names shorten deterministically to Metaplex's 32 bytes; hLP symbols keep `h` plus up to nine asset characters, and srLP/jrLP symbols use two characters from each asset (`cbBTC/USDC` gives `srCB/US`). Metadata JSON and images are pinned to IPFS through Pinata (gateway `ipfs.omnipair.fi`) before the on-chain call: the srLP image is the two asset logos split left/right in a circle, each hLP image is its asset's logo with an `h` badge. `scripts/lp-metadata/` renders and pins them; `scripts/devnet/create_named_market.ts` is the reference flow from seed grinding to a seeded, named market.
+A pair too long for `Senior LP` or `Junior LP` uses `<pair> srLP` and `<pair> jrLP`. The hLP symbol leads with the asset the token is exposed to. Names shorten deterministically to Metaplex's 32 bytes; hLP symbols keep `h` plus up to nine asset characters, and srLP/jrLP symbols use two characters from each asset (`cbBTC/USDC` gives `srCB/US`). Metadata JSON and images are pinned to IPFS through Pinata (gateway `ipfs.omnipair.fi`) before the on-chain call: the srLP image is the two asset logos split left/right in a circle, each hLP image is its asset's logo with an `h` badge. `scripts/lp-metadata/` renders and pins them; `scripts/devnet/create_named_market.ts` is the reference flow from seed grinding to a seeded, named market.
 
 ## srLP Liquidity
 
@@ -178,8 +178,8 @@ LP custody must still preserve an authority that can sign Dusk's withdrawal and 
 
 ## hLP Vaults
 
-**Development status:** Dusk has not been deployed. New hLP deposits are live
-and use the same behavior in development and prospective release builds.
+**Status (2026-12-27):** Dusk runs on mainnet, and new hLP deposits are live
+there. Development and release builds use the same hLP behavior.
 
 Active hLP uses the exact applied CPMM or Dusk Concentrated AMM. On every
 active-hLP swap or swap-like leverage operation, Dusk freezes the ordinary
@@ -361,10 +361,12 @@ vault free nothing; the bucket drains with time. A deposit past the limit fails
 with `HlpDailyLimitExceeded`, and `preview_hlp_deposit_capacity` caps its ceiling
 one count atom inside what the day has left (status `DailyLimitUsed` once none is).
 
-The limit is the last field of the `Market` account. A market created before it
-cannot be read until `extend_market` appends it, which anyone may call once; the
-payer funds the rent for the 114 extra bytes. Run it right after the
-program upgrade.
+The limit and the oracle ceiling's loss record after it (`oracle_ceiling_loss`,
+see "Depth refill") are the last two fields of the `Market` account. A market
+created before them cannot be read until `extend_market` appends both (the limit
+at 30%, the record at zero), which anyone may call once; the payer funds the rent
+for the 130 extra bytes (5,248 to 5,378). Run it right after the program
+upgrade.
 
 hLP funding debt pays the full indexed rate. Its interest never rebates either
 the paying hLP or the opposite hLP: after the protocol split, only non-hLP srLP

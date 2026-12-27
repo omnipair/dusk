@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
-import { CONFIG, ROOT, assertSourceIdentity, cargoArgs, createBundle, git } from './artifacts.mjs';
+import { CONFIG, ROOT, assertSourceIdentity, cargoArgs, createBundle, git, programVersion } from './artifacts.mjs';
 import { prepareBuild } from '../prepare_build.js';
 
 function run(command, args) {
@@ -9,7 +9,8 @@ function run(command, args) {
   if (result.error) throw result.error;
   assert.equal(result.status, 0, `${command} failed`);
 }
-const version = assertSourceIdentity();
+assertSourceIdentity();
+const version = programVersion();
 assert.equal(git('status', '--porcelain', '--untracked-files=no'), '', 'Commit the reviewed release source before building');
 const commit = git('rev-parse', 'HEAD');
 run('docker', ['info']);

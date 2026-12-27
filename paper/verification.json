@@ -1,27 +1,29 @@
 {
-  "reviewed_commit": "integration candidate: 04941f1934cb8dd1a73ac877c6d00cafcae82435 + 2f46e0e7db6bb5458af8f9602daea1f7344fa894",
+  "reviewed_commit": "f55fc7fdca732c8ca9290c45e1b4c4303f4788a7",
   "historical_native_replay_commit": "5c0aca7fcb582418f1c5b99061d4ff7605b6f185",
-  "updated_at": "2026-11-04",
-  "revision": "Reconcile the #45 derivations with #52 hLP accounting, cash carry, harvest and flash recovery; label the retained native replay as historical.",
+  "updated_at": "2026-12-27",
+  "revision": "Add the release 2.1.0 mechanisms (Section 8; expanded Appendix I): fees paid in the input asset and claimed, exact hLP settlement, losses keep the price and the depth refill, the oracle ceiling's loss record, price integrity, the outflow breaker, fee orders and the formal verification summary. Mark superseded October 23 passages with dated notes.",
   "outputs": [
     {
       "path": "paper/dusk-v2-whitepaper.pdf",
-      "pages": 21,
-      "sha256": "3e76867b07e92836b30a004dbb5f868fa2416be7625b135ca24796a18ca4875d",
-      "rendered_pages": 21,
-      "visual_review": "passed; all rendered pages inspected in contact sheets after the srLP rename"
+      "pages": 27,
+      "sha256": "1e21c249fbc87d7c9d70af92848138e47e1f4edb20a74095fad2df3a85252d7c",
+      "rendered_pages": 27,
+      "visual_review": "passed; every page rendered in contact sheets and inspected, release section pages also at reading resolution"
     },
     {
       "path": "paper/dusk-v2-whitepaper-expanded.pdf",
-      "pages": 39,
-      "sha256": "7e0a59269d21d83f7b313520156dbf5194a42a42d845a61a18f740246f8fd09d",
-      "rendered_pages": 39,
-      "visual_review": "passed; all rendered pages inspected in contact sheets after the srLP rename"
+      "pages": 49,
+      "sha256": "8e15b92ac62e00d4c617b0d925b964436566195a7221c8f676236c5b1c4db78d",
+      "rendered_pages": 49,
+      "visual_review": "passed; every page rendered in contact sheets and inspected, release section and Appendix I pages also at reading resolution"
     }
   ],
   "checks": {
     "illustrations": {
       "status": "passed",
+      "reproduction": "python paper/simulations/generate.py re-run on the revised tree: all 12 generated data and figure files identical to the committed files (line endings normalized)",
+      "log_sha256": "4f1bf2626625a88b5e4992ad3bdbb0f1240a40b67cd48741839e9063d79fb919",
       "checks": [
         "range boundary continuity",
         "center inventory",
@@ -46,19 +48,41 @@
       "cases": 8,
       "verification_command": "python3 paper/simulations/verify_native.py",
       "status": "passed",
+      "log_sha256": "813020e4bba5c069cbe59c8b3f8547d79d3e2ac2c8f5d36b7611c1c968df6b0d",
       "execution_scope": "Retained native benchmark results; not token CPIs or elapsed-funding tests"
     },
-    "source_manifest_files_verified": 36,
+    "source_manifest_files_verified": 53,
     "historical_files_unchanged": 19,
     "bibtex_citations_resolved": 7,
-    "tex_builds": "Both passed with Tectonic 0.16.9",
+    "tex_builds": "Both passed with Tectonic 0.16.9 (Python 3.12, ReportLab 5.2.0 for the illustrations)",
     "overfull_boxes": 0,
     "unresolved_references": 0,
     "missing_glyph_warnings": 0,
-    "visual_review": "All 60 pages rendered and reviewed after the srLP rename; existing underfull-paragraph warnings only.",
-    "tex_notes": "Three non-fatal underfull paragraph warnings remain in expanded appendix A; no clipping, overlap or unresolved references.",
-    "full_local_ci": "Passed on the combined candidate: 543 Dusk tests in default and production profiles; 16 delegate tests, 1 faucet test, 1 benchmark invariant, 76 SDK tests, and 140 strict LiteSVM tests with 74/74 instructions exercised. Formatting, hygiene, code shape, Clippy, production check, TypeScript, LiteSVM builds, and clean-build identity also passed. precommit-verification.json is the historical October 19 receipt"
+    "visual_review": "All 76 pages rendered and reviewed after the release 2.1.0 revision.",
+    "tex_notes": "The same three non-fatal underfull paragraph warnings remain in expanded appendix A; no clipping, overlap or unresolved references.",
+    "program_evidence": "Program tests, audits and formal verification for release 2.1.0 are recorded in docs/AUDIT_CLOSEOUT.md, docs/FORMAL_VERIFICATION.md and docs/releases/2.1.0.md, not re-run for this documentation revision. precommit-verification.json records the checks run for this revision."
   },
-  "scope": "Integrated #45/#52 candidate documentation. The hLP program and SDK changes require final combined-branch review; no deployment or main merge is declared.",
-  "terminology_revision": "Replace current senior LP naming with srLP; rebuild both PDFs without changing the historical mechanism or numerical claims."
+  "scope": "Release 2.1.0 documentation revision of both papers. Earlier sections keep the October 23 integration-candidate text as a historical record. No deployment is performed by this revision.",
+  "previous_revision": {
+    "reviewed_commit": "integration candidate: 04941f1934cb8dd1a73ac877c6d00cafcae82435 + 2f46e0e7db6bb5458af8f9602daea1f7344fa894",
+    "updated_at": "2026-11-04",
+    "revision": "Reconcile the #45 derivations with #52 hLP accounting, cash carry, harvest and flash recovery; label the retained native replay as historical.",
+    "outputs": [
+      {
+        "path": "paper/dusk-v2-whitepaper.pdf",
+        "pages": 21,
+        "sha256": "3e76867b07e92836b30a004dbb5f868fa2416be7625b135ca24796a18ca4875d",
+        "rendered_pages": 21,
+        "visual_review": "passed; all rendered pages inspected in contact sheets after the srLP rename"
+      },
+      {
+        "path": "paper/dusk-v2-whitepaper-expanded.pdf",
+        "pages": 39,
+        "sha256": "7e0a59269d21d83f7b313520156dbf5194a42a42d845a61a18f740246f8fd09d",
+        "rendered_pages": 39,
+        "visual_review": "passed; all rendered pages inspected in contact sheets after the srLP rename"
+      }
+    ],
+    "terminology_revision": "Replace current senior LP naming with srLP; rebuild both PDFs without changing the historical mechanism or numerical claims."
+  }
 }
