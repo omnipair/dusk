@@ -8,7 +8,7 @@ leftovers as claimable interest; funding carry, `hlp_debt_step_atoms`,
 2,204 after (54 statements retired or replaced, 46 added, by source count). The modules added afterwards
 (`Arithmetic/Limb.lean`, `Arithmetic/LimbWide.lean`, `Accounting/FeeOrder.lean`, `Accounting/Clamps.lean`,
 `Curve/Divergence.lean`) bring Lean's count to 2,279, and the full-close rescue's rounding allowance (below) to
-2,284.
+2,284, and the hLP exit at the mark (`Exit.settleMark_kept`) to 2,285.
 
 Names are inside the `Dusk` namespace. Retired names are written without code formatting: they no longer exist.
 

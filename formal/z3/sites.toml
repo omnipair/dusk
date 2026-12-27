@@ -906,7 +906,7 @@ clamped = "At u64::MAX the credit already equals the required amount, so the com
 file = "transitions/liquidity/mod.rs"
 function = "preview_add_liquidity"
 clamp = 1
-code = "25f66ab9ab08def0"
+code = "473e863473b99430"
 clamped = "The value goes into a minimum with the base cap, so the result is the same."
 
 [[site]]

@@ -1512,8 +1512,9 @@ gap = "not measured on this code: the recorders may not reach a short vault whos
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "settled_close_target_amount"
-code = "1f94d72102ec3f22"
-lean = ["Dusk.Exit.settle", "Dusk.Exit.sell", "Dusk.Exit.settle_swap", "Dusk.Exit.caps_fair", "Dusk.Exit.exit_kept"]
+code = "7b99fba7719e9495"
+lean = ["Dusk.Exit.settle", "Dusk.Exit.sell", "Dusk.Exit.settle_swap", "Dusk.Exit.caps_fair", "Dusk.Exit.exit_kept", "Dusk.Exit.settleMark", "Dusk.Exit.settleMark_kept"]
+gap = "With an ordinary book the residual is exchanged at the mark (`Exit.settleMark`, recorded with the book flag; the model computes the native spot). Without one it is sold on the curve (`Exit.settle`), but every recorded exit (1,687 native, 1,677 guided) has a book, so that path's tie to its model is no longer recorded. Whether the book exists comes from the integrated curve state, which no theorem models."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
@@ -1629,10 +1630,16 @@ lean = ["Dusk.Deposit.Launch.start_price", "Dusk.Deposit.Launch.bootstrap_accept
 
 [[function]]
 file = "dusk/src/transitions/liquidity/mod.rs"
+name = "ordinary_book"
+code = "f6f783859b58bd52"
+gap = "No Lean model of the ordinary book: it is read from the integrated curve state, and its two roundings (an active vault's unpaid funding valued at the mark, rounded up so the book never claims more of the vault's token) are tested, not proved: srLP exits and entries priced on it match the same move after a dust swap within 0.06 ppm, round trips never return more of a token, and exits beside unpaid funding are paid as before."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/mod.rs"
 name = "preview_add_liquidity"
-code = "25f66ab9ab08def0"
+code = "473e863473b99430"
 lean = ["Dusk.Deposit.Pool.add_spec", "Dusk.Deposit.Pool.add_kept", "Dusk.Deposit.Pool.add_again", "Dusk.Deposit.Moves.kept", "Dusk.Deposit.Launch.amounts_within", "Dusk.Deposit.Launch.start_again"]
-gap = "A first deposit into a pool reset to its 1,000 locked shares (`awaits_first_liquidity` with shares outstanding) mints no new lock and takes no junior seed. Launch.start models only a pool without shares, and no recording reaches the reset case."
+gap = "A first deposit into a pool reset to its 1,000 locked shares (`awaits_first_liquidity` with shares outstanding) mints no new lock and takes no junior seed. Launch.start models only a pool without shares, and no recording reaches the reset case. Beside a vault that is not frozen an entry is priced against the ordinary book (`ordinary_book`), which no Lean theorem models; it is tested against the entry after a dust swap and in round trips that never return more of a token."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/mod.rs"
@@ -1641,6 +1648,13 @@ code = "08934cb05c1c9737"
 lean = ["Dusk.Deposit.waiting", "Dusk.Price.price_eq"]
 run = "partly"
 why = "the step left out prices the surcharge of a pool whose curve has no price; Dusk.Price.price_eq covers it"
+
+[[function]]
+file = "dusk/src/transitions/liquidity/mod.rs"
+name = "remove_liquidity"
+code = "2dab5cfd1cefa762"
+lean = ["Dusk.Shares.burn_price"]
+gap = "Beside a vault that is not frozen the exit is paid its share of the ordinary book (`ordinary_book`), floored per token, which no Lean theorem models; Dusk.Shares.burn_price covers the pro-rata path. Tested against the exit after a dust swap and in round trips."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/mod.rs"

@@ -339,6 +339,85 @@ theorem exit_kept {p : Parameters} {center xf yf : ℕ} {k now : Curve} (hc : re
   have := hv (q ^ 2) 1 (by positivity) (by norm_num)
   linarith
 
+
+/-- `settled_close_target_amount` where the pool has an ordinary book (2.1.0): the redeemed borrowed token's
+surplus over the repaid debt, or its shortfall, is exchanged at the mark, between `low` and `high` in units of
+`1 / S` (`caps`, each rounded in the pool's favour), as the next swap's rebuild would exchange it. On a native
+market both are the curve's spot; on an oracle-guided one, the lower and the higher of the bounded mark's
+bounds and the native spot. -/
+def settleMark (S low high : ℕ) (base : Bool) (atom pay : ℕ) (c : Claim) : Option ℕ :=
+  let k := caps S low high base ((c.borrowed - c.repaid) * pay) ((c.repaid - c.borrowed) * pay)
+  if c.borrowed = c.repaid then some c.own
+  else if c.repaid < c.borrowed then some (c.own + k.1 / atom)
+  else if cdiv k.2 atom ≤ c.own then some (c.own - cdiv k.2 atom) else none
+
+/-- **An exit at the mark is a proportional withdrawal and an exchange no better than the mark.** At any
+price between the bounds, what stays in the pool is worth at least the part of those who stay. -/
+theorem settleMark_kept {S low high atom pay total gross own borrowed : ℕ} {base : Bool} {c : Claim} {P : ℚ}
+    (hS : 0 < S) (hl : 0 < low) (hP1 : (low : ℚ) ≤ P * S) (hP2 : P * S ≤ high) (ha : 0 < atom)
+    (h1 : c.own * total ≤ c.burned * own) (h2 : c.borrowed * total ≤ c.burned * borrowed) (ht : 0 < total)
+    (h : settleMark S low high base atom pay c = some gross) :
+    ((total : ℚ) - c.burned) / total * worth base P 1 (own * atom) (borrowed * pay) ≤
+      worth base P 1 ((own - gross) * atom) ((borrowed - c.repaid) * pay) := by
+  have ht' : (0 : ℚ) < total := by exact_mod_cast ht
+  have hS' : (0 : ℚ) < S := by exact_mod_cast hS
+  have hP : 0 ≤ P := by
+    have h0 : (0 : ℚ) < P * S := lt_of_lt_of_le (by exact_mod_cast hl) hP1
+    exact le_of_lt (pos_of_mul_pos_left h0 hS'.le)
+  have part : ∀ {k r : ℕ}, k * total ≤ c.burned * r → ((total : ℚ) - c.burned) / total * r ≤ r - k := by
+    intro k r hk
+    have hk' : (k : ℚ) * total ≤ c.burned * r := by exact_mod_cast hk
+    rw [div_mul_eq_mul_div, div_le_iff₀ ht']
+    linarith
+  have p1 := mul_le_mul_of_nonneg_right (part h1) (Nat.cast_nonneg (α := ℚ) atom)
+  have p2 := mul_le_mul_of_nonneg_right (part h2) (Nat.cast_nonneg (α := ℚ) pay)
+  obtain ⟨f1, f2⟩ := caps_fair (P := P) hS hl hP1 hP2 base ((c.borrowed - c.repaid) * pay)
+    ((c.repaid - c.borrowed) * pay)
+  generalize hk : caps S low high base ((c.borrowed - c.repaid) * pay) ((c.repaid - c.borrowed) * pay) = k at f1 f2
+  -- What the exchange leaves the pool at the price `P`, never negative: `d` of the vault's token and `e` of the
+  -- borrowed one.
+  obtain ⟨d, e, hd, he, ex⟩ : ∃ d e : ℚ, d = ((c.own : ℚ) - gross) * atom ∧ e = ((c.borrowed : ℚ) - c.repaid) * pay ∧
+      0 ≤ worth base P 1 d e := by
+    refine ⟨_, _, rfl, rfl, ?_⟩
+    unfold settleMark at h
+    rw [hk] at h
+    dsimp only at h
+    split at h
+    · rename_i heq
+      cases h
+      simp [worth, heq]
+    · split at h
+      · rename_i hne hlt
+        cases h
+        have hdiv : ((k.1 / atom : ℕ) : ℚ) * atom ≤ k.1 := by exact_mod_cast Nat.div_mul_le_self k.1 atom
+        have hb : (((c.borrowed - c.repaid) * pay : ℕ) : ℚ) = ((c.borrowed : ℚ) - c.repaid) * pay := by
+          rw [Nat.cast_mul, Nat.cast_sub hlt.le]
+        rw [hb] at f1
+        unfold worth at f1 ⊢
+        push_cast at f1 ⊢
+        cases base <;> simp only [Bool.false_eq_true, ite_false, ite_true] at f1 ⊢ <;> nlinarith
+      · split at h
+        · rename_i hne hlt hc
+          cases h
+          have hgt : c.borrowed < c.repaid := by omega
+          have hup : (k.2 : ℚ) ≤ ((cdiv k.2 atom : ℕ) : ℚ) * atom := by
+            exact_mod_cast (cdiv_le_iff ha).1 le_rfl
+          have hb : (((c.repaid - c.borrowed) * pay : ℕ) : ℚ) = ((c.repaid : ℚ) - c.borrowed) * pay := by
+            rw [Nat.cast_mul, Nat.cast_sub hgt.le]
+          rw [hb] at f2
+          have hcast : ((c.own - cdiv k.2 atom : ℕ) : ℚ) = (c.own : ℚ) - (cdiv k.2 atom : ℕ) := Nat.cast_sub hc
+          rw [hcast]
+          unfold worth at f2 ⊢
+          push_cast at f2 ⊢
+          cases base <;> simp only [Bool.false_eq_true, ite_false, ite_true] at f2 ⊢ <;> nlinarith
+        · cases h
+  have e1 : ((own : ℚ) - gross) * atom = ((own : ℚ) - c.own) * atom + d := by rw [hd]; ring
+  have e2 : ((borrowed : ℚ) - c.repaid) * pay = ((borrowed : ℚ) - c.borrowed) * pay + e := by rw [he]; ring
+  rw [e1, e2]
+  generalize ((total : ℚ) - c.burned) / total = f at *
+  unfold worth at *
+  cases base <;> simp only [Bool.false_eq_true, ite_false, ite_true] at * <;> nlinarith
+
 variable {N shares debt index amount supply : ℕ}
 
 /-- The claims of `claim` are rounded down, as the theorems above ask. -/

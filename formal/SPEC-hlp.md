@@ -107,7 +107,9 @@ Promises (`engine.rs:300-318`, `README:452-476`):
 Unchanged by the redesign except F8 (66c73ccf: a borrowed surplus too small to buy anything sells for
 nothing, the pool keeps it and the exit goes through; modelled in `Exit.sell`). An exit burns at least its fraction of the debt, rounded up ("every rounding falls on the holder who
 leaves"): **proved** `HlpDebt.exit_protects_remaining`, `Exit.cohort_kept`, `Exit.exit_kept`; **tested**
-`exit`, `guided_exit`, `hlp_exit`, `hlp_exit_repaid`. Exits pay no settlement rounding (`README:487`); the
+`exit`, `guided_exit`, `hlp_exit`, `hlp_exit_repaid`. Since 2.1.0 an exit where the pool has an ordinary book
+exchanges its residual at the mark instead of selling it on the curve: **proved** `Exit.settleMark_kept`,
+model `Exit.settleMark`, **tested** by the same `exit` and `guided_exit` records (which now carry the book flag). Exits pay no settlement rounding (`README:487`); the
 `settle_hlp_funding` rebuild before an exit rebuilds both vaults unpaid (open point S-1).
 
 ## 4. Flash rescue (`price_hlp_flash_recovery`, `settle_hlp_flash_recovery`, `flash.rs:58-560`)

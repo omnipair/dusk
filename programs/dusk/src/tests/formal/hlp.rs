@@ -807,6 +807,18 @@ fn exits(v: &mut Vectors, market: &Market, unit: [u128; 2]) {
             curve.tail_liquidity,
             curve.concentrated_liquidity,
         ];
+        // Whether the pool has an ordinary book, where the exit exchanges its
+        // residual at the mark, and the native spot there.
+        let mark = |market: &Market| -> [u128; 2] {
+            let book = market.integrated_curve_state_nad().and_then(|state| state.book_ordinary()).is_ok();
+            let native = market
+                .current_concentrated_curve_geometry()
+                .ok()
+                .flatten()
+                .and_then(|geometry| geometry.spot_price_e18_prevalidated(point).ok())
+                .unwrap_or(0);
+            [u128::from(book), native]
+        };
         let leave = |before: &Market| {
             assert_eq!(before.ordinary_curve_point_nad()?, point);
             assert_eq!(before.amm.concentrated_curve_cache, curve);
@@ -823,7 +835,7 @@ fn exits(v: &mut Vectors, market: &Market, unit: [u128; 2]) {
             ];
             Ok(out.map(|value: u128| value.to_string()).to_vec())
         };
-        v.line("exit", &input, || leave(&before));
+        v.line("exit", &[&input[..], &mark(&before)].concat(), || leave(&before));
         // The value of a receipt, which triggers stop-loss orders.
         if let Ok(value) = before.quote_hlp_withdrawal(target, amount) {
             vector!(v, "receipt_value", [value, amount],
@@ -838,7 +850,7 @@ fn exits(v: &mut Vectors, market: &Market, unit: [u128; 2]) {
             .bounded_curve()
             .and_then(|curve| curve.unwrap().price_bounds_e18(point));
         if let Ok((low, high)) = bounds {
-            v.line("guided_exit", &[&input[..], &[low, high]].concat(), || leave(&before));
+            v.line("guided_exit", &[&input[..], &mark(&before), &[low, high]].concat(), || leave(&before));
         }
     }
 }

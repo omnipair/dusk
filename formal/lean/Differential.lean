@@ -507,6 +507,15 @@ def debtLine (name : String) (input : List ℕ) : Reply :=
 def cached (p : Native.Parameters) (center tail layers : ℕ) : Native.Geometry :=
   if p.amplification = nad then .cpmm tail else (p.frame center).geometry (tail + layers)
 
+/-- The native curve's spot at `(x, y)`, quote per base at `Price.priceScale` (`spot_price_e18_prevalidated`). -/
+def nativeSpot (g : Native.Geometry) (x y : ℕ) : Option ℕ :=
+  match g.effective (g.region x) x y with
+  | some (a, b) =>
+    match Price.scaled Price.priceScale nad b a false with
+    | .ok p => some p
+    | _ => none
+  | none => none
+
 def hlpLine (name : String) (input : List ℕ) : Reply :=
   match name, input with
   | "headroom", [cash, shares, index] => within 64 (0 < index) [Shares.headroom nad cash shares index]
@@ -518,22 +527,29 @@ def hlpLine (name : String) (input : List ℕ) : Reply :=
     if shares = 0 then values [0]
     else within 64 (0 < burned ∧ burned ≤ shares ∧ shares * index < 2 ^ 128) [Debt.reduction nad shares index burned]
   | "premium", [deposit, bucket, reserve] => values [Entry.premium deposit bucket reserve]
+  -- With an ordinary book the residual is exchanged at the mark (`Exit.settleMark`), else sold on the curve.
   | "exit", [shares, debt, index, redeemed, supply, amount, own, borrowed, total, atom, pay, side,
-      amplification, core, fade, center, x, y, tail, layers] =>
+      amplification, core, fade, center, x, y, tail, layers, book, _native] =>
     let c := Exit.claim nad shares debt index redeemed supply own borrowed total
-    match Exit.settle (cached ⟨amplification, core, fade⟩ center tail layers) x y (side == 0) atom pay none none c with
+    let g := cached ⟨amplification, core, fade⟩ center tail layers
+    let settled := if book == 1 then (nativeSpot g x y).bind fun p => Exit.settleMark Price.priceScale p p (side == 0) atom pay c
+      else Exit.settle g x y (side == 0) atom pay none none c
+    match settled with
     | none => .err
     | some gross =>
       let out := gross * amount / redeemed
       values [c.burned, c.repaid, out, gross - out, own - gross, borrowed - c.repaid, total - c.burned]
   | "receipt_value", [value, receipts] => within 64 (0 < receipts) [value * nad / receipts]
   | "guided_exit", [shares, debt, index, redeemed, supply, amount, own, borrowed, total, atom, pay, side,
-      amplification, core, fade, center, x, y, tail, layers, low, high] =>
+      amplification, core, fade, center, x, y, tail, layers, book, _native, low, high] =>
     let c := Exit.claim nad shares debt index redeemed supply own borrowed total
+    let g := cached ⟨amplification, core, fade⟩ center tail layers
     let bounds := Exit.caps Price.priceScale low high (side == 0) ((c.borrowed - c.repaid) * pay)
       ((c.repaid - c.borrowed) * pay)
-    match Exit.settle (cached ⟨amplification, core, fade⟩ center tail layers) x y (side == 0) atom pay
-      (some bounds.1) (some bounds.2) c with
+    let settled := if book == 1 then
+        (nativeSpot g x y).bind fun p => Exit.settleMark Price.priceScale (min low p) (max high p) (side == 0) atom pay c
+      else Exit.settle g x y (side == 0) atom pay (some bounds.1) (some bounds.2) c
+    match settled with
     | none => .err
     | some gross =>
       let out := gross * amount / redeemed
