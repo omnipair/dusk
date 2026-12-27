@@ -422,3 +422,7 @@ fn funding_the_full_charge_clears_every_share() {
         }
     }
 }
+
+mod formal {
+    include!("../formal/debt.rs");
+}

@@ -74,3 +74,7 @@ fn a_whole_allowance_repayment_spends_the_cap_despite_share_rounding() {
     assert!(short > 0);
     assert!(!order.accepts_health(30_000, 35_000, 1_000, max - slack - 1, slack));
 }
+
+mod formal {
+    include!("../formal/orders.rs");
+}

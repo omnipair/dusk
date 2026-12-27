@@ -1,0 +1,1027 @@
+# Every function where a value could change without an error, and why it does not.
+# Checked by sites.py, which explains the four kinds and stores `code` with --record.
+#
+#   z3         a proof in widths.py
+#   Dusk.*     a Lean theorem about the whole function, at machine width
+#   constant   the compiler evaluates it: a power of two, or a named constant that fits
+#   word       u64 and usize, both 64 bits on Solana, in code only Solana compiles
+#   clamped    why the substituted value is the right one
+
+[[site]]
+file = "constants.rs"
+function = "-"
+shift = 1
+proof = ["constant"]
+
+[[site]]
+file = "heap.rs"
+function = "-"
+cast = 1
+proof = ["constant"]
+
+[[site]]
+file = "heap.rs"
+function = "alloc"
+cast = 1
+wrap = 4
+code = "d471288e7fe2cfda"
+proof = ["z3"]
+
+[[site]]
+file = "heap.rs"
+function = "realloc"
+cast = 3
+wrap = 3
+code = "2d2fe7037ac87039"
+proof = ["z3"]
+
+[[site]]
+file = "instructions/leverage/close_leverage.rs"
+function = "quote_delegated_close_payout"
+clamp = 2
+code = "b54c9f06deb4ef9b"
+clamped = "Both sums go straight into a minimum with the u64 residual, so the result is the same."
+
+[[site]]
+file = "instructions/leverage/settlement.rs"
+function = "-"
+shift = 5
+proof = ["constant"]
+
+[[site]]
+file = "instructions/leverage/settlement.rs"
+function = "invoke_delegated_approval_callback"
+cast = 3
+code = "1e337db9052d35f4"
+proof = ["word"]
+
+[[site]]
+file = "instructions/operator_revenue.rs"
+function = "handle"
+cast = 1
+code = "6fc753e303d4daa8"
+proof = ["z3"]
+
+[[site]]
+file = "instructions/preview.rs"
+function = "handle"
+clamp = 1
+code = "b9a6f1da28168369"
+clamped = "Shown in a preview only."
+
+[[site]]
+file = "math/arithmetic.rs"
+function = "-"
+cast = 1
+shift = 1
+proof = ["z3"]
+
+[[site]]
+file = "math/arithmetic.rs"
+function = "checked_product"
+cast = 4
+wrap = 1
+code = "f785e7398c264d52"
+proof = ["z3"]
+
+[[site]]
+file = "math/arithmetic.rs"
+function = "distribute_growth_q64"
+shift = 1
+code = "953fda0aa046b7ee"
+proof = ["z3"]
+
+[[site]]
+file = "math/arithmetic.rs"
+function = "div_rem_digit"
+cast = 2
+shift = 2
+wrap = 1
+code = "d63e3caca61bf976"
+proof = ["z3", "Dusk.wideningMul_eq"]
+
+[[site]]
+file = "math/arithmetic.rs"
+function = "div_rem_native"
+cast = 2
+shift = 4
+code = "5be82a46a15b7b3d"
+proof = ["z3"]
+
+[[site]]
+file = "math/arithmetic.rs"
+function = "div_rem_u64"
+cast = 2
+shift = 7
+wrap = 8
+code = "31c9b6ca82cb9863"
+proof = ["z3", "Dusk.digit_eq"]
+
+[[site]]
+file = "math/arithmetic.rs"
+function = "div_rem_wide"
+cast = 4
+shift = 4
+code = "29044bd3cdd28df3"
+proof = ["z3"]
+
+[[site]]
+file = "math/arithmetic.rs"
+function = "full_product"
+cast = 2
+shift = 1
+code = "22bc1c0969fa87ac"
+proof = ["z3", "Dusk.wideningMul_eq"]
+
+[[site]]
+file = "math/arithmetic.rs"
+function = "isqrt"
+cast = 1
+shift = 1
+code = "4eb2598d32ccf093"
+proof = ["Dusk.isqrt_eq"]
+
+[[site]]
+file = "math/arithmetic.rs"
+function = "mul_div_rem_u128"
+cast = 2
+code = "dc5af4a92d0f0d77"
+proof = ["z3"]
+
+[[site]]
+file = "math/arithmetic.rs"
+function = "ratio_lte_full_width"
+cast = 4
+code = "b9cf1be3c201aec0"
+proof = ["z3"]
+
+[[site]]
+file = "math/arithmetic.rs"
+function = "rescale_amount"
+cast = 2
+wrap = 1
+code = "f4e04b9fabcb882d"
+proof = ["z3"]
+
+[[site]]
+file = "math/arithmetic.rs"
+function = "taylor_exp"
+cast = 3
+clamp = 3
+code = "36e85b15f6365813"
+proof = ["z3", "Dusk.Risk.decay_bounds"]
+clamped = "Dusk.Risk.decay_bounds models all three: a term whose product passes u128 drops to zero, the sum saturates, and the power pins to u128::MAX. The factor stays in 0..=1 and never decays too fast. Its division is exact (div_rem_native, z3)."
+
+[[site]]
+file = "math/arithmetic.rs"
+function = "widening_mul_u64"
+shift = 2
+code = "84e5cc661b42ba24"
+proof = ["Dusk.wideningMul_eq"]
+
+[[site]]
+file = "math/borrow_controller.rs"
+function = "coverage_signal_nad"
+clamp = 1
+code = "2877f438c7378e98"
+clamped = "Only the bands read the signal, and every band is below u128::MAX."
+
+[[site]]
+file = "math/borrow_controller.rs"
+function = "evolve"
+shift = 1
+code = "202f7e458cb50bb7"
+proof = ["z3"]
+
+[[site]]
+file = "math/borrow_controller.rs"
+function = "half_life_crossing_ms"
+shift = 4
+clamp = 1
+code = "84eab077b6ae025b"
+proof = ["z3"]
+clamped = "Never saturates: all three callers pass elapsed_ms = slots_to_ms(..), a multiple of TARGET_MS_PER_SLOT (200 ms), so it is even and never u64::MAX (z3). A saturated u64::MAX would read as a crossing within the interval."
+
+[[site]]
+file = "math/op_gamm.rs"
+function = "historical_mark_nad"
+cast = 1
+code = "92b31fbd18110d5b"
+proof = ["z3"]
+
+[[site]]
+file = "math/op_gamm.rs"
+function = "integral_cached"
+shift = 1
+code = "6c084b9aecefce8d"
+proof = ["z3"]
+
+[[site]]
+file = "math/op_gamm.rs"
+function = "invariant_point_at_price_e18"
+cast = 2
+code = "0e5b8b78ed569f71"
+proof = ["z3"]
+
+[[site]]
+file = "math/op_gamm.rs"
+function = "native_seed"
+cast = 1
+code = "8641ce6953c31e83"
+proof = ["z3"]
+
+[[site]]
+file = "math/op_gamm.rs"
+function = "price_bounds_e18"
+cast = 2
+code = "308bd95e799c3f50"
+proof = ["z3"]
+
+[[site]]
+file = "math/op_gamm.rs"
+function = "solve_output"
+cast = 7
+clamp = 3
+code = "00044d6948dbedcc"
+proof = ["z3"]
+clamped = "These steps only pick the next output to try. An output is accepted only with a certificate."
+
+[[site]]
+file = "math/op_gamm/interval.rs"
+function = "-"
+shift = 1
+proof = ["constant"]
+
+[[site]]
+file = "math/op_gamm/interval.rs"
+function = "divide_integer"
+cast = 3
+code = "abf21f54cb71163c"
+proof = ["z3"]
+
+[[site]]
+file = "math/op_gamm/interval.rs"
+function = "exp_point"
+cast = 4
+shift = 1
+code = "8e28de1c1787beba"
+proof = ["z3"]
+
+[[site]]
+file = "math/op_gamm/interval.rs"
+function = "ln_point"
+cast = 5
+shift = 2
+code = "f880528b170b9c76"
+proof = ["z3"]
+
+[[site]]
+file = "math/op_gamm/interval.rs"
+function = "mul"
+cast = 6
+code = "1b477fb8a7d75567"
+proof = ["z3", "Dusk.wideningMul_eq"]
+
+[[site]]
+file = "math/op_gamm/interval.rs"
+function = "sqrt"
+cast = 5
+shift = 1
+code = "97a03350210cfebe"
+proof = ["z3"]
+
+[[site]]
+file = "math/op_gamm/interval.rs"
+function = "sqrt_q56"
+cast = 2
+shift = 2
+code = "0bceced3064216f2"
+proof = ["z3"]
+
+[[site]]
+file = "math/price.rs"
+function = "scaled_quotient"
+cast = 2
+code = "cad36c1e7e534c36"
+proof = ["z3"]
+
+[[site]]
+file = "math/risk.rs"
+function = "ema_decay_nad"
+cast = 1
+code = "cf163fd67960d2be"
+proof = ["z3"]
+
+[[site]]
+file = "math/risk.rs"
+function = "health_bps"
+clamp = 2
+code = "79480f53418a5fa5"
+clamped = "Dusk.Risk.health_eq: the result is the smaller of the health and u64::MAX, far above every threshold."
+
+[[site]]
+file = "math/risk.rs"
+function = "price_ema"
+cast = 8
+wrap = 2
+code = "c57e691b88878443"
+proof = ["z3"]
+
+[[site]]
+file = "oracle.rs"
+function = "validate_age"
+clamp = 1
+code = "1da3781f585e3558"
+clamped = "No publish time is above i64::MAX, so the comparison is the same."
+
+[[site]]
+file = "retirement/mod.rs"
+function = "-"
+cast = 1
+shift = 1
+proof = ["z3"]
+
+[[site]]
+file = "retirement/mod.rs"
+function = "handle_clear"
+cast = 1
+shift = 2
+code = "094dfc5024e4c3e3"
+proof = ["z3"]
+
+[[site]]
+file = "retirement/mod.rs"
+function = "handle_pay"
+shift = 2
+code = "fddbc00746511499"
+proof = ["z3"]
+
+[[site]]
+file = "retirement/mod.rs"
+function = "minimum_net"
+cast = 1
+code = "cf172be991bbf733"
+proof = ["z3"]
+
+[[site]]
+file = "retirement/mod.rs"
+function = "verify_owner_evidence"
+shift = 1
+code = "9b3d5fe934c78e38"
+proof = ["z3"]
+
+[[site]]
+file = "state/borrow_position.rs"
+function = "distress_progress_bps"
+cast = 1
+code = "f1553e5395000acf"
+proof = ["z3"]
+
+[[site]]
+file = "state/borrow_position.rs"
+function = "liquidation_fee"
+cast = 1
+code = "4de5bc2e4a02ea84"
+proof = ["z3"]
+
+[[site]]
+file = "state/borrow_position.rs"
+function = "rates"
+cast = 2
+code = "15169b754e04b793"
+proof = ["z3"]
+
+[[site]]
+file = "state/futarchy_authority.rs"
+function = "is_valid"
+clamp = 2
+code = "08a1163aeb049ec9+d853d9f2955d540c"
+clamped = "A saturated sum is 65,535, which still differs from 10,000."
+
+[[site]]
+file = "state/leverage_position.rs"
+function = "release_opening_basis"
+cast = 1
+shift = 1
+code = "827fbfded61c9825"
+proof = ["z3"]
+
+[[site]]
+file = "state/operator.rs"
+function = "-"
+shift = 1
+proof = ["constant"]
+
+[[site]]
+file = "state/operator.rs"
+function = "candidate"
+cast = 5
+code = "1ed8d426e86c6515"
+proof = ["z3"]
+
+[[site]]
+file = "state/referral_partner.rs"
+function = "with_protocol_revenue_and_carry"
+cast = 2
+shift = 2
+code = "72fe8d3cf74dad87"
+proof = ["z3"]
+
+[[site]]
+file = "token.rs"
+function = "invoke_signed_reusing_instruction"
+cast = 2
+code = "508cd13850469cc9"
+proof = ["word"]
+
+[[site]]
+file = "transitions/amm/curve.rs"
+function = "-"
+shift = 1
+proof = ["constant"]
+
+[[site]]
+file = "transitions/amm/curve.rs"
+function = "approximate_quotient"
+shift = 1
+code = "7cf682283ca3cd5e"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/amm/curve.rs"
+function = "confirmed_quadratic_root"
+shift = 1
+code = "aae1ecdfa76a8318"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/amm/curve.rs"
+function = "div_floor_u512"
+cast = 8
+shift = 6
+wrap = 3
+code = "fb538403806efa48"
+proof = ["Dusk.divFloorU512_eq"]
+
+[[site]]
+file = "transitions/amm/curve.rs"
+function = "mul_u512"
+cast = 1
+wrap = 2
+code = "389a019ac2632a07"
+proof = ["Dusk.mulU512_eq"]
+
+[[site]]
+file = "transitions/amm/curve.rs"
+function = "shifted_low_u128"
+shift = 2
+code = "4acff381c032f728"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/amm/curve.rs"
+function = "sqrt_floor_u512"
+shift = 1
+code = "5c7866dfc9131697"
+proof = ["Dusk.sqrtFloorU512_eq"]
+
+[[site]]
+file = "transitions/amm/curve.rs"
+function = "wide_product"
+cast = 6
+wrap = 2
+code = "2374e513c9dabd5c"
+proof = ["Dusk.wideProduct_eq"]
+
+[[site]]
+file = "transitions/amm/fees.rs"
+function = "-"
+shift = 2
+proof = ["constant"]
+
+[[site]]
+file = "transitions/amm/fees.rs"
+function = "capped_divergence_outward_raw"
+cast = 1
+clamp = 2
+code = "5fc6dd1358482d46"
+proof = ["z3"]
+clamped = "The limit saturates only past u128::MAX, far above the shape numerator (below 2^98), so `shape_numerator < limit` is the same (z3). The one caller takes .min(u64::MAX - center), so u64::MAX in place of a wider outward gives the same threshold (z3)."
+
+[[site]]
+file = "transitions/amm/fees.rs"
+function = "decay_volatility_nad"
+cast = 1
+code = "1c7fe6c396a241ad"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/amm/fees.rs"
+function = "uncapped_divergence_marginal_rate_raw_nad"
+cast = 1
+shift = 2
+code = "0236430043b6135c"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/amm/fees.rs"
+function = "uncapped_divergence_state_potential_raw_saturating"
+shift = 2
+code = "f8e07d6f712f5330"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/amm/fees.rs"
+function = "volatility_after_success_nad"
+cast = 1
+code = "7ab756a9fb5a1088"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/amm/mod.rs"
+function = "amount_in"
+clamp = 1
+code = "8d9f8cad6390cf29"
+clamped = "Never saturates. The one quote with settlement rounding (swap.rs) requires reserve_credit > rounding and prices reserve_credit - rounding, which becomes fee.reserve_credit, so the sum is the trader's u64 reserve_credit. Every other quote carries no rounding."
+
+[[site]]
+file = "transitions/amm/mod.rs"
+function = "checkpoint_recenter_or_loss"
+clamp = 1
+code = "94194b1149be5a25"
+clamped = "A floor at the maximum leaves no protected profit to spend, which is the safe side."
+
+[[site]]
+file = "transitions/amm/mod.rs"
+function = "from_inventory"
+cast = 4
+code = "4bfe45740dcd3737"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/amm/mod.rs"
+function = "frozen_adjusted_inventory"
+cast = 2
+code = "f32666fff8389713"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/amm/mod.rs"
+function = "integrated_hlp_curve_state_with_mark_nad"
+cast = 2
+code = "142f77091954d1c1"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/amm/mod.rs"
+function = "refill_depth_from_fee"
+clamp = 1
+code = "a0e13ce43ca17d6a"
+clamped = "A ceiling of u128::MAX caps nothing, as a wider one would not: recognized_oracle_depth reads min(ceiling, tail) with a u128 tail, and checkpoint_oracle_risk_depth takes the rescaled ceiling's minimum with the current tail, or the tail itself when rescaling overflows. A shape change that scales it up past u128 fails with MarketMathOverflow."
+
+[[site]]
+file = "transitions/amm/mod.rs"
+function = "retention_target"
+clamp = 1
+code = "ff52d15ae270ff62"
+clamped = "The sum goes straight into a minimum with the hard cap, so the result is the same."
+
+[[site]]
+file = "transitions/amm/mod.rs"
+function = "split_dynamic_surcharge"
+clamp = 1
+code = "872b0d2ec57d2c82"
+clamped = "Past u64::MAX the room is what the u64 bucket can still take: the retained part is added to protected_recenter_reserve (lock_protected_recenter_reserve, a checked u64 add), so a larger room could only make that add fail. What does not fit is paid like any surcharge, as documented."
+
+[[site]]
+file = "transitions/amm_liquidation.rs"
+function = "prepare_emergency_candidate"
+clamp = 1
+code = "3944e4cbe08de74c"
+clamped = "Debt and reward are amounts of one mint. Past u64::MAX the cap only reads low, so junior covers less before the rest is shared."
+
+[[site]]
+file = "transitions/curve_ramp.rs"
+function = "advance_concentration_ramp"
+clamp = 1
+code = "ee0fd6f32bff03e8"
+clamped = "The sum goes straight into a minimum with the current slot, so the result is the same."
+
+[[site]]
+file = "transitions/flash_settlement.rs"
+function = "settle_flash_recovery"
+clamp = 1
+code = "863abb42f71a41d6"
+clamped = "The sum goes straight into a minimum with the new gap, so the result is the same."
+
+[[site]]
+file = "transitions/interest_ledger.rs"
+function = "credit_interest"
+cast = 1
+code = "2c9350b43a9842b0"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/interest_ledger.rs"
+function = "split_with_fraction"
+cast = 1
+shift = 1
+code = "48322f6c6c5ec56a"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/ledger.rs"
+function = "settle_yield_claim"
+clamp = 2
+code = "0a66c1122eed87df"
+clamped = "The request goes into a minimum with a u64, and the remainder is a receipt field."
+
+[[site]]
+file = "transitions/lending/debt.rs"
+function = "note_slot_borrow"
+clamp = 1
+code = "b8176a6538bea3d8"
+clamped = "It counts borrows within one slot. Saturating reads as the most repaid, so leverage gets less depth."
+
+[[site]]
+file = "transitions/lending/debt.rs"
+function = "principal"
+clamp = 2
+code = "2e1e68a58d27d9c2"
+clamped = "Principal is part of a debt that must fit u64. Past that it only feeds the leverage depth, which reads lower."
+
+[[site]]
+file = "transitions/lending/liquidation.rs"
+function = "liquidation_terms_with_pricing_and_credit"
+cast = 2
+clamp = 5
+code = "982b06cc9987b2ea"
+proof = ["z3"]
+clamped = "Preview terms. Each value goes into a minimum with a u64 or smaller amount."
+
+[[site]]
+file = "transitions/lending/liquidation.rs"
+function = "max_cf_bps_from_liquidation_cf"
+cast = 1
+clamp = 1
+code = "81a605164a4ea2e2"
+proof = ["z3"]
+clamped = "The product never saturates."
+
+[[site]]
+file = "transitions/lending/mod.rs"
+function = "accrue_side"
+cast = 2
+shift = 2
+code = "7ac3b2088e2ce0bc"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/lending/mod.rs"
+function = "borrow_protection_health_bps_with_credit"
+cast = 1
+code = "55d745ae07cf4ba0"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/lending/mod.rs"
+function = "debt_capped_global_health_contribution"
+clamp = 1
+code = "2a863ee34b45bb09"
+clamped = "A cap past u128 cannot bind: it goes into a minimum with the position's own collateral."
+
+[[site]]
+file = "transitions/lending/mod.rs"
+function = "dynamic_borrow_terms"
+cast = 2
+clamp = 5
+code = "988067fee3e97565"
+proof = ["z3"]
+clamped = "Saturating lowers the factor or the limit, so it can only allow less debt."
+
+[[site]]
+file = "transitions/lending/mod.rs"
+function = "fee_discounted_contribution"
+cast = 1
+code = "d01adcc3c563d1d1"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/lending/mod.rs"
+function = "global_side_health_with_virtual_reserves"
+clamp = 2
+code = "07e9ee1b62904e58"
+clamped = "The cap goes into a minimum with the stored contribution, and a health past u64 is above every threshold."
+
+[[site]]
+file = "transitions/lending/mod.rs"
+function = "is_position_liquidatable_with_risk_and_credit"
+clamp = 2
+code = "f5940d5c1e8c0fba"
+proof = ["z3"]
+clamped = "Exact while the amount scale exceeds a mint's decimals by at most 15. Past that a huge healthy debt could read as liquidatable, but this only drives a preview flag and the clearing of an old auction marker."
+
+[[site]]
+file = "transitions/lending/mod.rs"
+function = "liquidation_crowding_nad"
+clamp = 1
+code = "d614787522ae85f3"
+clamped = "Documented: past u64 the pool reads as fully crowded."
+
+[[site]]
+file = "transitions/lending/preview.rs"
+function = "-"
+shift = 1
+proof = ["constant"]
+
+[[site]]
+file = "transitions/lending/preview.rs"
+function = "position_capacity_quote_with_market_fees"
+clamp = 1
+code = "38ec6a334e46fe04"
+clamped = "Shown in a preview only."
+
+[[site]]
+file = "transitions/lending/preview.rs"
+function = "projection"
+cast = 1
+clamp = 4
+code = "c8d44f885fab74a1"
+proof = ["z3"]
+clamped = "Saturating lowers the factor or the limit, so it can only allow less debt. Both checked_div calls divide by a nonzero value (impact_value_nad on that branch, and 10,000), so neither zero is used."
+
+[[site]]
+file = "transitions/leverage.rs"
+function = "apply_leverage_socialized_loss"
+clamp = 1
+code = "f4b585ecfc7760b4"
+clamped = "Stands for no cap, in a minimum with a u64 loss."
+
+[[site]]
+file = "transitions/leverage.rs"
+function = "commit_leverage_lifecycle_state"
+clamp = 2
+code = "32b02045936f10ad"
+clamped = "Principal is part of a debt that must fit u64. Past that it only feeds the leverage depth, which reads lower."
+
+[[site]]
+file = "transitions/leverage.rs"
+function = "leverage_closeout_value_with_fee"
+cast = 1
+clamp = 1
+code = "a468bfca742afc6f"
+proof = ["z3"]
+clamped = "A time after every launch window, which i64::MAX is too."
+
+[[site]]
+file = "transitions/leverage_margins.rs"
+function = "leverage_reference_protection_health"
+cast = 1
+code = "97b8a05766fee72b"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/liquidity/hlp/engine.rs"
+function = "apply_concentrated_hlp_recovery"
+clamp = 1
+code = "85290ff7982e5b8e"
+proof = ["z3"]
+clamped = "The sum only enters actual_debt.saturating_sub(..) in quote_hlp_recovery, with a u64 debt: past u64::MAX both give zero (z3)."
+
+[[site]]
+file = "transitions/liquidity/hlp/engine.rs"
+function = "current_hlp_entry_state_with_prices"
+clamp = 1
+code = "7a02e8770df816e3"
+clamped = "The value goes into a minimum with a u64, so the result is the same."
+
+[[site]]
+file = "transitions/liquidity/hlp/engine.rs"
+function = "deposit_single_sided"
+cast = 1
+code = "755bf6cf841349cb"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/liquidity/hlp/engine.rs"
+function = "hlp_exact_nav_precision"
+shift = 1
+code = "b7be0435551c86ff"
+proof = ["constant"]
+
+[[site]]
+file = "transitions/liquidity/hlp/engine.rs"
+function = "hlp_rounding_atoms"
+clamp = 2
+code = "7813d0744b7cbe22"
+clamped = "Saturating lowers an allowance. price_hlp_flash_recovery and apply_concentrated_hlp_recovery subtract it from a u64 gap or debt with saturating_sub, or compare it with a u64 gap, where u64::MAX gives the same result (z3). In hlp_settlement_rounding_nad a smaller allowance only counts less exposure as rounding: an entry can be refused or a settlement price kept, nothing more is accepted. The step passes u64::MAX only with a borrow index above (2^64 - 1) * NAD, which the accrual ceiling floor((2^64 * NAD - 1) / shares) allows only for a single debt share."
+
+[[site]]
+file = "transitions/liquidity/hlp/engine.rs"
+function = "hlp_valuation_from_values"
+shift = 1
+code = "79f1bc9520555d39"
+proof = ["constant"]
+
+[[site]]
+file = "transitions/liquidity/hlp/engine.rs"
+function = "interest_cash_floors"
+clamp = 1
+code = "2d29308b50e33049"
+clamped = "A cash floor at u64::MAX can only reject the swap."
+
+[[site]]
+file = "transitions/liquidity/hlp/engine.rs"
+function = "recognized_hlp_residual_exposure"
+clamp = 2
+code = "996380e8c043ea8f"
+clamped = "The value goes into a minimum with a share of the vault's value, so the result is the same."
+
+[[site]]
+file = "transitions/liquidity/hlp/engine.rs"
+function = "settle_hlp_equity"
+cast = 1
+code = "4134f27b23249fc6"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/liquidity/hlp/flash.rs"
+function = "price_hlp_flash_recovery"
+cast = 1
+clamp = 1
+code = "aaa0f68297b7d994"
+proof = ["z3"]
+clamped = "The sum only enters gap.saturating_sub(..), with a u64 gap: past u64::MAX both give zero (z3)."
+
+[[site]]
+file = "transitions/liquidity/hlp/integrated.rs"
+function = "book_ordinary"
+cast = 1
+code = "68d4b9ff5cf8e4eb"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/liquidity/hlp/integrated.rs"
+function = "quote_integrated_exact_in"
+clamp = 1
+code = "2152c7db44c0e629"
+clamped = "This step only picks the next output to try. Every accepted output is checked."
+
+[[site]]
+file = "transitions/liquidity/hlp/integrated.rs"
+function = "reconstructed_curve_point"
+cast = 2
+code = "7df5219c3c7ab537"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/liquidity/hlp/rounding.rs"
+function = "total"
+clamp = 1
+code = "3913fc049f5bf9ee"
+clamped = "No use depends on a saturated total. swap.rs requires reserve_credit > total, which a saturated total fails as the true sum would; trade_rounding takes credit.saturating_sub(total), zero either way; entry_rounding fills one vault only, so its total is that amount."
+
+[[site]]
+file = "transitions/liquidity/hlp/rounding.rs"
+function = "trade_rounding"
+cast = 1
+code = "65f179c58962caa0"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/liquidity/hlp/solver.rs"
+function = "signed_from_magnitude"
+shift = 2
+code = "c602f734f1848d22"
+proof = ["constant"]
+
+[[site]]
+file = "transitions/liquidity/mod.rs"
+function = "first_deposit_seed_price"
+clamp = 1
+code = "68e9939727c83bf3"
+clamped = "At u64::MAX the credit already equals the required amount, so the comparison is the same."
+
+[[site]]
+file = "transitions/liquidity/mod.rs"
+function = "preview_add_liquidity"
+clamp = 1
+code = "25f66ab9ab08def0"
+clamped = "The value goes into a minimum with the base cap, so the result is the same."
+
+[[site]]
+file = "transitions/market_config.rs"
+function = "assert_launch_settings_unchanged_after_start"
+cast = 1
+clamp = 1
+code = "82a86a6fb3bd48b9"
+proof = ["z3"]
+clamped = "A launch end past i64::MAX is never reached, so the settings stay frozen."
+
+[[site]]
+file = "transitions/market_config.rs"
+function = "effective_base_fee_bps_at"
+cast = 1
+code = "555f7f264389cdf9"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/market_config.rs"
+function = "effective_base_fee_bps_for_swap_at"
+cast = 1
+code = "2b67c11094c330d9"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/market_config.rs"
+function = "effective_market_cap_fee_bps_at"
+cast = 1
+code = "2ad90462ad8363d0"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/market_config.rs"
+function = "launch_rate_limit_active_for_swap"
+cast = 1
+code = "d377ac73219b54bf"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/oracle.rs"
+function = "checkpoint_oracle_risk_depth"
+clamp = 1
+code = "83f313868cc607ac"
+clamped = "Saturating keeps the loss record at or below the true loss, so a later refill (refill_depth_from_fee, raise = min(tail growth, record)) gives back the same or less ceiling, never more: recognized depth only reads lower."
+
+[[site]]
+file = "transitions/outflow.rs"
+function = "advance"
+clamp = 5
+code = "3f04c4708e8fe007"
+proof = ["z3"]
+clamped = "No product saturates, and an age past u64 milliseconds is past the warm-up."
+
+[[site]]
+file = "transitions/outflow.rs"
+function = "cap_scaled"
+clamp = 3
+code = "97f97a2b1ce9cf96"
+proof = ["z3"]
+clamped = "No product saturates."
+
+[[site]]
+file = "transitions/outflow.rs"
+function = "commit_outflows"
+clamp = 4
+code = "9cf49dc5871b490d"
+proof = ["z3"]
+clamped = "The limit never saturates and a saturated level is over it. The wait is only logged."
+
+[[site]]
+file = "transitions/outflow.rs"
+function = "decay_nad"
+wrap = 3
+code = "8fc83e3983321411"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/outflow.rs"
+function = "outflow_available"
+clamp = 1
+code = "5065ef73e29f90c5"
+clamped = "A payout is a u64, so u64::MAX is the same as no cap."
+
+[[site]]
+file = "transitions/revenue.rs"
+function = "carry_bps_share"
+cast = 2
+code = "28ecf8f3e67a6145"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/revenue.rs"
+function = "quote_protocol_auction_settlement"
+cast = 1
+code = "786ae3119e7b1e66"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/tranches/market.rs"
+function = "absorb_funded_credit_loss"
+cast = 1
+code = "fd7112e9695bd539"
+proof = ["z3"]
+
+[[site]]
+file = "transitions/tranches/risk_rate_model.rs"
+function = "default"
+cast = 1
+code = "898dd79843ba905f"
+proof = ["constant"]
+
+[[site]]
+file = "transitions/tranches/seed.rs"
+function = "fund_junior_seed"
+clamp = 1
+code = "d0045d2742582c1c"
+clamped = "One call pays at most u64::MAX, and only the paid part is deducted."

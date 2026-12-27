@@ -735,3 +735,7 @@ fn the_batched_breaker_codec_is_the_derived_borsh_layout() {
     invalid[0] = 2;
     assert!(OutflowState::try_from_slice(&invalid).is_err());
 }
+
+mod formal {
+    include!("../formal/outflow.rs");
+}

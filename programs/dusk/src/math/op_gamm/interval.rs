@@ -427,3 +427,8 @@ mod square_root_enclosure_tests {
 mod exact_fast_path_tests {
     include!("../../tests/math/op_gamm_interval_fast_paths.rs");
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    include!("../../tests/kani/interval.rs");
+}

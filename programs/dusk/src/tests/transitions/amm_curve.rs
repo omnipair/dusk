@@ -1574,3 +1574,7 @@ fn a_point_at_a_sub_unit_band_center_stays_in_the_band() {
     }
     assert!(checked > 5_000, "{checked}");
 }
+
+mod formal {
+    include!("../formal/curve.rs");
+}

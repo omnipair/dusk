@@ -712,3 +712,11 @@ proptest::proptest! {
         );
     }
 }
+
+mod formal {
+    include!("../formal/fees.rs");
+}
+
+mod formal_divergence {
+    include!("../formal/divergence.rs");
+}

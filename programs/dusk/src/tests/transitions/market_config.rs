@@ -400,3 +400,7 @@ fn an_unset_or_passed_start_opens_trading_at_creation() {
     config.start_time = created_at + 3_600;
     assert_eq!(config.opening_no_earlier_than(created_at).start_time, created_at + 3_600);
 }
+
+mod formal {
+    include!("../formal/launch.rs");
+}

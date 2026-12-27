@@ -147,3 +147,7 @@ fn a_rule_outside_its_limits_is_refused() {
         assert!(bad.validate().is_err(), "{bad:?}");
     }
 }
+
+mod formal_fee_math {
+    include!("../formal/fee_math.rs");
+}

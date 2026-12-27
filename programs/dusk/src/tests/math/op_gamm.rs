@@ -263,3 +263,7 @@ fn an_extreme_price_coordinate_holds_the_point_or_is_refused() {
         holds(&curve, point(1_000_000, quote));
     }
 }
+
+mod formal {
+    include!("../formal/op_gamm.rs");
+}

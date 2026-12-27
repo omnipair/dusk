@@ -63,3 +63,8 @@ impl TrancheRevenueCarry {
 mod tests {
     include!("../../tests/transitions/tranches/tranche_revenue.rs");
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    include!("../../tests/kani/tranche_revenue.rs");
+}

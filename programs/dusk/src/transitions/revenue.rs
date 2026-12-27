@@ -224,3 +224,8 @@ include!("../tests/support/revenue.rs");
 mod split_tests {
     include!("../tests/transitions/revenue_split.rs");
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    include!("../tests/kani/revenue.rs");
+}

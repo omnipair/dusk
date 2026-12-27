@@ -24,3 +24,7 @@ fn empty_position_requires_every_terminal_field_to_be_clear() {
 
     assert!(position.is_empty());
 }
+
+mod formal {
+    include!("../formal/liquidation.rs");
+}

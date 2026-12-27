@@ -249,3 +249,11 @@ fn narrow_divisors_and_signed_quotients_are_exact_at_the_edges() {
         }
     }
 }
+
+mod formal {
+    include!("../formal/arithmetic.rs");
+}
+
+mod formal_limb {
+    include!("../formal/limb.rs");
+}

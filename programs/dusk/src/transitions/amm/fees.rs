@@ -544,3 +544,8 @@ include!("../../tests/support/amm_fees.rs");
 mod tests {
     include!("../../tests/transitions/amm_fees.rs");
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    include!("../../tests/kani/amm_fees.rs");
+}
