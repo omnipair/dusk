@@ -10,6 +10,7 @@ import type { Dusk as DuskIdl } from "./types_v2.js";
 import { DuskOperator } from "./operator-client.js";
 import { DuskWrite } from "./write.js";
 import { DuskHlpLiquidations } from "./hlp-liquidation-client.js";
+import { DuskHlpExits } from "./hlp-exit-unblock.js";
 import { DuskYield } from "./yield-client.js";
 import { DuskLiquidations } from "./liquidation-client.js";
 import {
@@ -37,6 +38,8 @@ export class Dusk {
   readonly yield: DuskYield;
   readonly tranches: DuskTranches;
   readonly hlpLiquidations: DuskHlpLiquidations;
+  /** hLP exits, with the srLP deposit an exit beside an emptied pool needs. */
+  readonly hlpExits: DuskHlpExits;
   readonly fetch: DuskIndexerClient;
   /**
    * Orders in the leverage-delegate program: typed conditional-exit builders
@@ -58,6 +61,7 @@ export class Dusk {
     this.operator = new DuskOperator(this.program);
     this.liquidations = new DuskLiquidations(this.program, options.feePayer);
     this.hlpLiquidations = new DuskHlpLiquidations(this.program, options.feePayer);
+    this.hlpExits = new DuskHlpExits(this.program, options.feePayer);
     this.yield = new DuskYield(this.program, options.feePayer);
     this.tranches = new DuskTranches(this.program);
     this.fetch = new DuskIndexerClient({

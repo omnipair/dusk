@@ -47,6 +47,8 @@ export * from "./yield-client.js";
 
 export * from "./hlp-liquidation-client.js";
 
+export * from "./hlp-exit-unblock.js";
+
 export * from "./risk-pricing.js";
 
 export * from "./tranche-client.js";
