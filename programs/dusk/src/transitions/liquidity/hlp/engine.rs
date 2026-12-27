@@ -2167,6 +2167,31 @@ impl Market {
         Ok(Some([base, quote]))
     }
 
+    /// An hLP exit keeps the price, like every LP exit: the priced point is
+    /// `before`, scaled down its price ray only as far as the inventory left
+    /// requires, and the rest of the inventory stays unpriced remainder. The
+    /// exit's change to the ordinary inventory is off that ray whenever the
+    /// vaults' hedge is stale (a write-off, flash close or terminal close left
+    /// the rebuild to the next swap) or the exit pays funding; pricing it
+    /// would move the price by a non-trade event. A scaled point is refitted
+    /// here, so the vault's NAV and settlement price the exit records next
+    /// read the curve the exit leaves.
+    fn keep_hlp_exit_pricing_point(
+        &mut self,
+        before: crate::transitions::amm::ConcentratedCurvePoint,
+        slot: u64,
+    ) -> Result<()> {
+        // A pool left with only the locked minimum is reset by its checkpoint.
+        if self.curve_wiped() || self.base_side.shares.srlp_supply == MIN_LIQUIDITY {
+            return Ok(());
+        }
+        self.preserve_hlp_pricing_point(before)?;
+        if self.ordinary_curve_point_nad()? != before {
+            self.checkpoint_amm_neutral_inventory_raw(slot, None)?;
+        }
+        Ok(())
+    }
+
     pub fn withdraw_single_sided(
         &mut self,
         target_asset: MarketAsset,
@@ -2216,6 +2241,7 @@ impl Market {
         checkpoint_hlp_yield_from_srlp(market, target_asset)?;
         let pricing_point_before = market.ordinary_curve_point_nad()?;
         let mut final_spot = None;
+        let slot = Clock::get().map(|clock| clock.slot).unwrap_or(market.last_update_slot);
         let vault = match target_asset {
             MarketAsset::Base => &market.base_hlp_vault,
             MarketAsset::Quote => &market.quote_hlp_vault,
@@ -2271,9 +2297,7 @@ impl Market {
                     )?
                     .protocol_paid;
                 market.base_hlp_vault.burn_hlp(hlp_amount)?;
-                if interest_paid > 0 {
-                    market.preserve_hlp_pricing_point(pricing_point_before)?;
-                }
+                market.keep_hlp_exit_pricing_point(pricing_point_before, slot)?;
                 if market.base_hlp_vault.hlp_supply == 0 {
                     require_eq!(
                         market.base_side.reserves.base_hlp_backing_inventory,
@@ -2362,9 +2386,7 @@ impl Market {
                     )?
                     .protocol_paid;
                 market.quote_hlp_vault.burn_hlp(hlp_amount)?;
-                if interest_paid > 0 {
-                    market.preserve_hlp_pricing_point(pricing_point_before)?;
-                }
+                market.keep_hlp_exit_pricing_point(pricing_point_before, slot)?;
                 if market.quote_hlp_vault.hlp_supply == 0 {
                     require_eq!(
                         market.base_side.reserves.quote_hlp_backing_inventory,
@@ -2412,14 +2434,6 @@ impl Market {
         // Share-burn rounding in the debt clearance can leave an atom of
         // funding drift; recognition settles it.
         market.recognize_interest(target_asset.opposite())?;
-        let slot = Clock::get().map(|clock| clock.slot).unwrap_or(market.last_update_slot);
-        if receipt.interest_paid > 0 && !market.curve_wiped() {
-            // Paid funding kept the priced point, which can scale it down
-            // after the curve was last fitted. Refit, so risk observes the
-            // final depth rather than the depth before the payment.
-            market.checkpoint_amm_neutral_inventory_raw(slot, None)?;
-            final_spot = None;
-        }
         if let Some(spot) = final_spot {
             // NAV checkpointing changes no curve inputs. Share its exact price
             // with risk rather than evaluating the identical geometry twice.

@@ -946,10 +946,10 @@ fn apply(op: Op, c: &mut Case, m: &mut Market, slot: u64, rng: &mut StdRng) -> O
             Some(Frame::ShareMove { allow: Allowance::steps(m, 1, 1, 4), entry, owners_before })
         }
         Op::HlpDeposit | Op::HlpWithdraw => {
-            // hLP entry and exit settle accrued funding and re-hedge both
-            // vaults at the mark first; that keeps the price and can only
-            // shrink the ordinary point (paid funding), so the frame is the
-            // kept point, not a share scaling: ordinary owners do not change.
+            // hLP entry and exit keep the price and can only shrink the
+            // ordinary point (paid funding, an exit's off-ray change against
+            // a stale hedge), so the frame is the kept point, not a share
+            // scaling: ordinary owners do not change.
             let target = pick(rng);
             let kept = Box::new(m.clone());
             m.accrue_interest_to_slot(slot).ok()?;
@@ -963,16 +963,17 @@ fn apply(op: Op, c: &mut Case, m: &mut Market, slot: u64, rng: &mut StdRng) -> O
                     MarketAsset::Base => m.base_hlp_vault.hlp_supply,
                     MarketAsset::Quote => m.quote_hlp_vault.hlp_supply,
                 };
-                // An exit while an external write-off's vault rebuild is still
-                // pending is the known violation
-                // `an_hlp_exit_after_interleaved_losses_keeps_the_price`; the
-                // random families leave that state to its own test.
-                let pending = m.base_hlp_vault.write_off_recovery_exempt > 0 || m.quote_hlp_vault.write_off_recovery_exempt > 0;
-                if supply == 0 || pending {
+                if supply == 0 {
                     return None;
                 }
                 let receipts = (supply / rng.gen_range(2..10)).max(1);
-                m.settle_hlp_funding().ok()?;
+                // With the vaults' srLP accounts the exit settles their
+                // funding first; without them it pays its own vault's funding.
+                // Either way it may run while an external write-off's vault
+                // rebuild is still pending (the next swap rebuilds them).
+                if rng.gen_bool(0.5) {
+                    m.settle_hlp_funding().ok()?;
+                }
                 m.withdraw_single_sided(target, receipts).ok()?;
             }
             m.finalize_amm_transition_and_observe_risk(slot).ok()?;
@@ -2831,21 +2832,19 @@ fn an_hlp_round_trip_never_pays_with_or_without_a_remainder() {
     assert!(ran > 0);
 }
 
-/// An hLP exit keeps the priced point (class K). In this state, reached by
-/// random interleavings (a 50x curve, a quote vault, remainders on both axes;
-/// `tests/fixtures/README.md`), an external write-off has left the vaults'
-/// rebuild pending (`write_off_recovery_exempt` = 62,898,004 on the quote
-/// vault; the next swap rebuilds them) with the vault's settlement cached at
-/// 1.058 against a spot of 1.0001. The exit changes the ordinary inventory
-/// off the priced point's ray, far beyond its rounding (+51,981 base atoms,
-/// -13,672 quote atoms), and `withdraw_single_sided` keeps
-/// `pricing_point_before` only when the exit pays funding interest (`if
-/// interest_paid > 0`), which this one does not: the change passes into the
-/// priced point with the old offsets. Measured: spot -3.85e-7, and the
-/// ordinary inventory loses 6.9e-6 of its value at spot to the exiting
-/// holder.
+/// Every hLP exit keeps the priced point (class K), whether or not it pays
+/// funding. In this state, reached by random interleavings (a 50x curve, a
+/// quote vault, remainders on both axes; `tests/fixtures/README.md`), an
+/// external write-off has left the vaults' rebuild pending
+/// (`write_off_recovery_exempt` = 62,898,004 on the quote vault; the next
+/// swap rebuilds them) with the vault's settlement cached at 1.058 against a
+/// spot of 1.0001. The exit, which pays no funding, changes the ordinary
+/// inventory off the priced point's ray, far beyond its rounding (+51,981
+/// base atoms, -13,672 quote atoms); the change stays unpriced remainder.
+/// Passed into the priced point, it moved spot -3.85e-7. The value the stale
+/// settlement moves (6.9e-6 of the ordinary inventory at spot, to the exiting
+/// holder) is not a price effect and stays as it is.
 #[test]
-#[ignore = "known violation: an hLP exit that pays no funding passes an off-ray inventory change into the priced point (STATUS.md, price integrity)"]
 fn an_hlp_exit_after_interleaved_losses_keeps_the_price() {
     let bytes = include_bytes!("../fixtures/price-integrity-hlp-exit.bin");
     let m = <Market as AnchorDeserialize>::deserialize(&mut bytes.as_slice()).unwrap();
@@ -2888,4 +2887,57 @@ fn an_hlp_exit_after_interleaved_losses_keeps_the_price() {
     let (qk, qa) = (quotes(&kept, slot, &probes), quotes(&t, slot, &probes));
     let mut ledger = Ledger::default();
     assert_loss("hLP exit after interleaved losses", &mut ledger, "HlpWithdraw", &kept, &t, &before, &after, &probes, &qk, &qa);
+}
+
+/// Both exit paths (a base and a quote vault) keep the priced point while an
+/// external flash close's vault rebuild is still pending: in the same slot as
+/// the close, so no funding is owed and the exit pays none, as when the flash
+/// keeper holds hLP and puts the close and the exit in one transaction. The
+/// exit settles against the hedge the close left stale; what that changes in
+/// the ordinary inventory stays unpriced remainder.
+#[test]
+fn hlp_exits_before_the_rebuilding_swap_keep_the_price() {
+    let mut ledger = Ledger::default();
+    let mut pending = 0;
+    for amplification in [1_u64, 50] {
+        for debt_asset in [MarketAsset::Quote, MarketAsset::Base] {
+            for target in [MarketAsset::Quote, MarketAsset::Base] {
+                let mut m = hlp_pool_6(amplification, 300_000, 300_000);
+                let debt = m.side(debt_asset).reserves.cash_reserve * 2 / 5;
+                let Some(mut position) = try_seed_position(&mut m, debt_asset, debt, debt * 95 / 100) else { continue };
+                next_slot_principal(&mut m);
+                m.refresh_risk_at_slot(SLOT).unwrap();
+                if flash_external_at(&mut m, &mut position, debt_asset, SLOT).is_err() {
+                    continue;
+                }
+                m.finalize_amm_transition_and_observe_risk(SLOT).unwrap();
+                if m.base_hlp_vault.write_off_recovery_exempt == 0 && m.quote_hlp_vault.write_off_recovery_exempt == 0 {
+                    continue;
+                }
+                pending += 1;
+                let before = view(&m);
+                let mut t = m.clone();
+                let receipts = vault(&t, target).hlp_supply / 4;
+                let exit = t.withdraw_single_sided(target, receipts).unwrap();
+                assert_eq!(exit.interest_paid, 0);
+                t.finalize_amm_transition_and_observe_risk(SLOT).unwrap();
+                t.assert_market_invariants().unwrap();
+                let after = view(&t);
+                let label = format!("amp {amplification}, flash close of a {debt_asset:?} debt, {target:?} vault exit of 1/4");
+                println!(
+                    "{label}: spot {:+.3e}, point {:?} -> {:?}, inventory {:?} -> {:?}",
+                    after.spot.unwrap().base_e18 as f64 / before.spot.unwrap().base_e18 as f64 - 1.0,
+                    before.point,
+                    after.point,
+                    before.inventory,
+                    after.inventory
+                );
+                let probes = probes(&m);
+                let (qk, qa) = (quotes(&m, SLOT, &probes), quotes(&t, SLOT, &probes));
+                assert_loss(&label, &mut ledger, "HlpWithdraw", &m, &t, &before, &after, &probes, &qk, &qa);
+            }
+        }
+    }
+    ledger.print("hLP exits before the rebuild");
+    assert!(pending > 0, "no flash close left a rebuild pending");
 }
