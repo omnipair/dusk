@@ -8,12 +8,14 @@ each of them:
   kani   the Kani harnesses that cover its rounding
   run    `partly` or `never`: how much of its rounding the recorders run. Without it, all of it.
   why    the reason that nothing more is needed
+  gap    what no theorem, harness or reason covers. A gap is listed, not hidden: the summary counts it.
 
-The check fails for a new function, for one whose code changed since its entry was written, for one that nothing
-covers, and for a name that doesn't exist, here or in the documents of this folder.
+The check fails for a new function, for one whose code changed since its entry was written, for one that has neither
+coverage nor a stated gap, and for a name that doesn't exist, here or in the documents of this folder.
 
     python3 coverage.py             compare with coverage.toml
     python3 coverage.py --list      print the functions and their rounding steps
+    python3 coverage.py --gaps      print the functions with a stated gap
     python3 coverage.py --record    store the current code; new functions get an empty entry
     python3 coverage.py --measure   run the recorders with the compiler's coverage, and store `run` too
 """
@@ -36,13 +38,14 @@ TABLE = pathlib.Path(__file__).resolve().parent / "coverage.toml"
 PROGRAMS = ("dusk", "leverage_delegate", "faucet")
 # Those with recorders.
 RECORDED = ("dusk", "leverage_delegate")
+# `\bRounding::` so that a type such as `SettlementRounding::default()` is not taken for a rounding step.
 ROUNDS = re.compile(
     r"mul_div\w*|ceil_div\w*|checked_div\w*|checked_rem|div_ceil|div_euclid|div_floor\w*|div_rem\w*"
-    r"|(?<![/*<&:])/(?![/*=>])|/=|%(?!\w)|isqrt\w*|sqrt\w*\(|Rounding::\w+|ratio_\w+\(|value_at|amount_for"
+    r"|(?<![/*<&:])/(?![/*=>])|/=|%(?!\w)|isqrt\w*|sqrt\w*\(|\bRounding::\w+|ratio_\w+\(|value_at|amount_for"
     r"|denormalize_amount\w*|shares_to_debt\w*|debt_to_shares\w*|quote_exact\w*"
 )
 STRING = re.compile(r'"(?:\\.|[^"\\])*"')
-FIELDS = ("lean", "kani", "run", "why")
+FIELDS = ("lean", "kani", "run", "why", "gap")
 
 
 def rounding(source):
@@ -159,6 +162,7 @@ def record(found, recorded, run):
         "#   kani   Kani harnesses that cover its rounding",
         "#   run    how much of its rounding the recorders run, stored with --measure. Without it, all of it.",
         "#   why    the reason that nothing more is needed",
+        "#   gap    what no theorem, harness or reason covers",
     ]
     for key in sorted(found):
         entry = dict(recorded.get(key, {}))
@@ -195,9 +199,9 @@ def check(found, recorded):
         entry = recorded[key]
         if entry.get("code") != found[key]["code"]:
             yield f"{name}: the code changed since its entry was checked"
-        if not any(entry.get(field) for field in ("lean", "kani", "why")):
-            yield f"{name}: nothing covers it"
-        if entry.get("run") and not entry.get("why"):
+        if not any(entry.get(field) for field in ("lean", "kani", "why", "gap")):
+            yield f"{name}: nothing covers it, and no gap says so"
+        if entry.get("run") and not (entry.get("why") or entry.get("gap")):
             yield f"{name}: the recorders run its rounding {entry['run']}, and nothing says why that is enough"
         yield from (f"{name}: there is no {known} in Lean" for known in entry.get("lean", []) if known not in names)
         yield from (f"{name}: there is no harness {test}" for test in entry.get("kani", []) if test not in harnesses)
@@ -217,14 +221,24 @@ def main():
         record(found, recorded, measure(found) if "--measure" in sys.argv else None)
         print(f"recorded {len(found)} functions")
         return
+    if "--gaps" in sys.argv:
+        for (path, name), entry in sorted(recorded.items()):
+            if entry.get("gap"):
+                print(f"{path}\t{name}\t{entry['gap']}")
+        return
     if problems := list(check(found, recorded)):
         print("\n".join(problems))
         sys.exit(f"{len(problems)} problems")
-    by = Counter("lean" if entry.get("lean") else "kani" if entry.get("kani") else "why" for entry in recorded.values())
+    by = Counter(
+        "lean" if entry.get("lean") else "kani" if entry.get("kani") else "why" if entry.get("why") else "gap"
+        for entry in recorded.values()
+    )
     run = Counter(entry.get("run", "all") for entry in recorded.values() if entry.get("lean"))
+    gaps = sum(1 for entry in recorded.values() if entry.get("gap"))
     print(
         f"{len(found)} functions: {by['lean']} with a Lean model, {by['kani']} with Kani alone, {by['why']} that need "
-        f"neither. The recorders run all the rounding of {run['all']} of the {by['lean']}."
+        f"neither, {by['gap']} not covered. The recorders run all the rounding of {run['all']} of the {by['lean']}. "
+        f"{gaps} entries state a gap (--gaps lists them)."
     )
 
 
