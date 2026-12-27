@@ -593,8 +593,8 @@ Findings from the formal verification, and their status on this code. IDs match
 | — | Info | `less_bps` in the order program is documented as "rounded down", but the minimum it gives rounds up (`FeeOrder.lessBps_bounds`), so it can be one atom higher than the comment says. | Open: comment to correct. |
 | — | Info | The breaker's cap check on the 75% lane may accept a level one unit (a billionth of an atom) above the limit users are shown. | Proved and documented (`Outflow.over_of_limit`); the claim was restated. |
 
-The whole-instruction price-integrity tests found two known violations (a ramp step to CPMM releasing the recenter
-bucket at a price jump, and an hLP exit before the rebuilding swap); they are described with their status in
+The whole-instruction price-integrity tests found two violations (a ramp step to CPMM releasing the recenter
+bucket at a price jump, and an hLP exit before the rebuilding swap); both are fixed in 2.1.0 and described in
 [PRICE_INTEGRITY.md](PRICE_INTEGRITY.md), section 8. Z3 and Kani found no defect in the program on this code;
 the Z3 site finder's own detection of a trailing `.unwrap_or(0);` was fixed, and the two sites it then found are
 reasoned.

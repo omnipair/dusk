@@ -62,9 +62,12 @@ Full notes: [docs/releases/2.1.0.md](docs/releases/2.1.0.md).
 
 ### Fixed
 
-- Placeholder, to be completed before release: a concentration ramp step that
-  reaches CPMM keeps the price, and every hLP exit keeps the priced point (see
-  the price-integrity section of the release notes).
+- A recenter bucket release (the ramp step to CPMM, or an operator controller
+  update of a CPMM market) keeps the price: the bucket becomes unpriced
+  remainder instead of moving spot, and the oracle ceiling, its loss record and
+  the risk depths rescale by the shape change alone.
+- Every hLP exit keeps the priced point, including exits taken before the swap
+  that rebuilds the vaults after an external write-off.
 
 ### Security
 
