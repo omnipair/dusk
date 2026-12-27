@@ -1444,7 +1444,8 @@ lean = ["Dusk.Recovery.gap"]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "hlp_rounding_atoms"
 code = "7813d0744b7cbe22"
-gap = "an allowance, rounded up; no theorem says a rebuild leaves a vault's gap within it, and the rescue model takes it as an input"
+lean = ["Dusk.Recovery.roundingAtoms", "Dusk.Recovery.roundingAtoms_covers"]
+gap = "no theorem says a rebuild leaves a vault's gap within the allowance, and no recording compares the model with the code (the rescue models take the allowance as an input)"
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
@@ -1530,8 +1531,8 @@ gap = "no model: the rescue model takes these claims as inputs; a frozen vault's
 file = "dusk/src/transitions/liquidity/hlp/flash.rs"
 name = "price_hlp_flash_recovery"
 code = "aaa0f68297b7d994"
-lean = ["Dusk.Recovery.Rescue.quote", "Dusk.Recovery.Rescue.quote_spec", "Dusk.Recovery.Rescue.quote_covers", "Dusk.Recovery.Rescue.nav_floor", "Dusk.Recovery.terminalQuote", "Dusk.Recovery.terminalQuote_pays"]
-gap = "the model of a full close (Recovery.terminalQuote) leaves out the rounding allowance the program also takes off the gap before the discount, and the price band a frozen vault's rescue must meet is not modelled"
+lean = ["Dusk.Recovery.Rescue.quote", "Dusk.Recovery.Rescue.quote_spec", "Dusk.Recovery.Rescue.quote_covers", "Dusk.Recovery.Rescue.nav_floor", "Dusk.Recovery.terminalQuote", "Dusk.Recovery.terminalQuote_pays", "Dusk.Recovery.terminalQuote_within", "Dusk.Recovery.terminalQuote_allowance"]
+gap = "the price band a frozen vault's rescue must meet is not modelled, and the full-close recordings do not write the rounding allowance, so the differential compares them at an allowance of 0"
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/flash.rs"

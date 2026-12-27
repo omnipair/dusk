@@ -742,8 +742,8 @@ def rescueLine (name : String) (input : List ℕ) : Reply :=
       ⟨⟨r, m⟩, ⟨r', m'⟩⟩ ⟨⟨s, n⟩, ⟨0, 0⟩⟩ with
     | some out => values out
     | none => .err
-  | "rescue_terminal", [received, atom, pay, reference, point, opposite, debt, exempt, r, m] =>
-    let (credit, d) := Recovery.terminalQuote received atom pay reference point opposite debt exempt
+  | "rescue_terminal", [received, atom, pay, reference, point, opposite, debt, exempt, rounding, r, m] =>
+    let (credit, d) := Recovery.terminalQuote received atom pay reference point opposite debt exempt rounding
     if credit = 0 then .err else values [credit, (Fee.mk r m).gross credit, d]
   | _, _ => .unknown
 
@@ -1555,6 +1555,13 @@ def reply (s : State) (name : String) (input : List ℤ) : State × Reply :=
   | "curve", _, _ => curveLine s input
   | "rebuild", _, _ => rebuildLine s (input.map Int.toNat)
   | "reference", _, _ => referenceLine s (input.map Int.toNat)
+  -- A full close recorded without the rounding allowance (ten fields): compared at an allowance of zero,
+  -- which is the program only where the allowance moves neither the discount nor the payment. Counted.
+  | "rescue_terminal", _, _ =>
+    if input.length = 10 then
+      (note s "rescue_terminal recorded without the rounding allowance, compared at 0",
+        stateless name (input.take 8 ++ 0 :: input.drop 8))
+    else (s, stateless name input)
   | _, some S, _ => oracleLine s S name input
   | _, none, some g =>
     match nativeLine g name (input.map Int.toNat) with
