@@ -6,7 +6,7 @@ import Mathlib.Tactic.Ring
 /-!
 # Daily funding bucket and supplied limits
 
-`DailyBorrowBucket` fills with what is borrowed and drains by the limit once per day, evenly and
+`DailyBorrowBucket` fills with what is borrowed and drains by the limit once per refill period, evenly and
 without losing the fraction of an atom between two calls. A borrow has to leave the bucket at or
 below the limit.
 
@@ -26,7 +26,7 @@ structure State where
   remainder : ℕ
   deriving DecidableEq
 
-/-- `decay_to_slot` after `t` milliseconds; `D` is a day. -/
+/-- `decay_to_slot` after `t` milliseconds; `D` is the refill period in milliseconds. -/
 def decay (D limit t : ℕ) (s : State) : State :=
   if s.filled = 0 then ⟨0, 0⟩
   else if t = 0 then s
@@ -347,6 +347,57 @@ theorem capacity_le_of_depth_le {v₀ c₀ v₁ c₁ bps : ℕ}
     (hd : min v₁ c₁ ≤ min v₀ c₀) :
     remaining D (sideLimit v₁ c₁ bps) t s ≤ remaining D (sideLimit v₀ c₀ bps) t s := by
   exact remaining_mono (Nat.div_le_div_right (Nat.mul_le_mul_right bps hd))
+
+/-- On changing periods the stored fraction is rounded down. The reduction
+is less than one tick of the new denominator and cannot create credit. -/
+def rebase (oldPeriod newPeriod remainder : ℕ) : ℕ :=
+  remainder * newPeriod / oldPeriod
+
+theorem rebase_bounds {oldPeriod newPeriod remainder : ℕ}
+    (ho : 0 < oldPeriod) (hn : 0 < newPeriod) (hr : remainder < oldPeriod) :
+    rebase oldPeriod newPeriod remainder < newPeriod ∧
+    rebase oldPeriod newPeriod remainder * oldPeriod ≤ remainder * newPeriod ∧
+    remainder * newPeriod < rebase oldPeriod newPeriod remainder * oldPeriod + oldPeriod := by
+  unfold rebase
+  refine ⟨(Nat.div_lt_iff_lt_mul ho).2 ?_, Nat.div_mul_le_self _ _, Nat.lt_div_mul_add ho⟩
+  rw [Nat.mul_comm newPeriod]
+  exact Nat.mul_lt_mul_of_pos_right hr hn
+
+/-- Changing the period preserves whole atoms of usage. Rescaling the
+fraction can only increase the normalized level, by less than one tick
+of the new period. This includes the empty-bucket case. -/
+def changePeriod (oldPeriod newPeriod : ℕ) (s : State) : State :=
+  { s with remainder := rebase oldPeriod newPeriod s.remainder }
+
+theorem change_level {D' : ℕ} (ho : 0 < D) (hn : 0 < D') (hr : s.remainder < D) :
+    s.level D * D' ≤ (changePeriod D D' s).level D' * D ∧
+    (changePeriod D D' s).level D' * D < s.level D * D' + D := by
+  have ⟨_, lo, hi⟩ := rebase_bounds ho hn hr
+  simp only [State.level, changePeriod, Nat.sub_mul]
+  rw [Nat.mul_right_comm s.filled D' D]
+  omega
+
+/-- Apply elapsed time at the old rate before changing the denominator.
+The new level is no lower than that exact drained level, even if the
+operator shortens the period while some capacity is in use. -/
+theorem checkpoint_bound {D' : ℕ} (ho : 0 < D) (hn : 0 < D') (hr : s.remainder < D) :
+    let next := changePeriod D D' (decay D limit t s)
+    next.remainder < D' ∧
+    (s.level D - limit * t) * D' ≤ next.level D' * D ∧
+    next.level D' * D < (s.level D - limit * t) * D' + D := by
+  have ⟨heq, rem⟩ := decay_level (limit := limit) (t := t) ho hr
+  rw [← heq]
+  exact ⟨(rebase_bounds ho hn rem).1, change_level ho hn rem⟩
+
+/-- Scaling and flooring a supplied depth cannot exceed the configured
+daily release rate. Actual bucket use also depends on earlier fractional
+credit, changing depth and any principal repayments. -/
+theorem funding_rate {v c bps period : ℕ} (valid : bps * 24 ≤ 5000 * period) :
+    sideLimit v c bps * 10000 * 24 ≤ min v c * (5000 * period) := by
+  unfold sideLimit
+  refine (Nat.mul_le_mul_right 24 (Nat.div_mul_le_self _ _)).trans ?_
+  rw [Nat.mul_assoc]
+  exact Nat.mul_le_mul_left _ valid
 
 end Bucket
 

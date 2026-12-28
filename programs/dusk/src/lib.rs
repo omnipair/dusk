@@ -298,7 +298,7 @@ pub mod dusk {
         SetMarketReduceOnly::handle_set(ctx, args)
     }
 
-    /// The operator lowers its absolute daily outflow cap at once.
+    /// The operator lowers its absolute outflow burst cap at once.
     pub fn lower_outflow_cap(ctx: Context<LowerOutflowCap>, args: LowerOutflowCapArgs) -> Result<()> {
         LowerOutflowCap::handle(ctx, args)
     }

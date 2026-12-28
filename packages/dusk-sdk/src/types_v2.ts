@@ -6234,7 +6234,7 @@ export type Dusk = {
     {
       "name": "lowerOutflowCap",
       "docs": [
-        "The operator lowers its absolute daily outflow cap at once."
+        "The operator lowers its absolute outflow burst cap at once."
       ],
       "discriminator": [
         21,
@@ -13557,7 +13557,7 @@ export type Dusk = {
     {
       "code": 6155,
       "name": "invalidOutflowCap",
-      "msg": "Outflow cap share must be between 1 and 10,000 basis points"
+      "msg": "Outflow ceiling must be 0 to 10,000 basis points (0 clears it)"
     },
     {
       "code": 6156,
@@ -15235,6 +15235,9 @@ export type Dusk = {
           },
           {
             "name": "outflowCapBps",
+            "docs": [
+              "Optional emergency ceiling on burst and daily refill. Zero clears it."
+            ],
             "type": "u16"
           }
         ]
@@ -15338,9 +15341,8 @@ export type Dusk = {
           {
             "name": "borrowedBucket",
             "docs": [
-              "Funding hLP deposits added, net of what was repaid. This is a 24-hour",
-              "leaky/token bucket, not an exact trailing-window sum: it permits a",
-              "full burst after idle and then refills at the configured daily rate."
+              "Funding hLP deposits added, net of what was repaid. The bucket permits a",
+              "full burst after idle and then refills over the configured period."
             ],
             "type": "u64"
           },
@@ -15351,7 +15353,7 @@ export type Dusk = {
           {
             "name": "decayRemainderMs",
             "docs": [
-              "Numerator remainder from `limit * elapsed_ms / MS_PER_DAY`. For a fixed",
+              "Numerator remainder from `limit * elapsed_ms / period_ms`. For a fixed",
               "absolute limit, carrying it makes refill independent of how often the",
               "bucket is checkpointed. The bps-derived absolute limit can still move",
               "when conservative market depth changes."
@@ -16475,7 +16477,7 @@ export type Dusk = {
           {
             "name": "outflowCapBps",
             "docs": [
-              "Share of a meter's floor that may leave a market per 24 hours."
+              "Emergency ceiling on burst and 24-hour refill in bps. Zero clears it."
             ],
             "type": "u16"
           }
@@ -17034,7 +17036,7 @@ export type Dusk = {
     {
       "name": "hlpFundingLimit",
       "docs": [
-        "Daily limits on the funding hLP deposits add, one bucket per borrowed asset."
+        "Funding that deposits add, with a separate bucket per borrowed asset."
       ],
       "type": {
         "kind": "struct",
@@ -17043,7 +17045,7 @@ export type Dusk = {
             "name": "maxDailyBps",
             "docs": [
               "Share of the borrowed asset's borrow depth that hLP deposits may add as",
-              "funding per 24 hours. It starts at `MAX_DAILY_HLP_FUNDING_BPS`."
+              "funding per refill period. Zero is an explicit zero allowance."
             ],
             "type": "u16"
           },
@@ -17070,14 +17072,26 @@ export type Dusk = {
             }
           },
           {
-            "name": "reserved",
+            "name": "risk",
             "docs": [
-              "Room for later fields without another resize."
+              "Market overrides occupy 14 previously reserved bytes. All zeroes inherit defaults."
             ],
+            "type": {
+              "defined": {
+                "name": "operatorRiskOverrides"
+              }
+            }
+          },
+          {
+            "name": "padding",
+            "type": "u16"
+          },
+          {
+            "name": "reserved",
             "type": {
               "array": [
                 "u64",
-                8
+                6
               ]
             }
           }
@@ -20257,6 +20271,23 @@ export type Dusk = {
                 "type": "u16"
               }
             ]
+          },
+          {
+            "name": "riskLimits",
+            "fields": [
+              {
+                "name": "overrides",
+                "type": {
+                  "defined": {
+                    "name": "operatorRiskOverrides"
+                  }
+                }
+              },
+              {
+                "name": "maxHlpFundingBps",
+                "type": "u16"
+              }
+            ]
           }
         ]
       }
@@ -20834,6 +20865,46 @@ export type Dusk = {
       }
     },
     {
+      "name": "operatorRiskOverrides",
+      "docs": [
+        "Fixed-width market policy. A zero field inherits its protocol default.",
+        "The hLP percentage is separate because it allows an explicit zero."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "outflowCapBps",
+            "type": "u16"
+          },
+          {
+            "name": "outflowRefillHours",
+            "type": "u16"
+          },
+          {
+            "name": "floorRiseHours",
+            "type": "u16"
+          },
+          {
+            "name": "floorFallHours",
+            "type": "u16"
+          },
+          {
+            "name": "warmupHours",
+            "type": "u16"
+          },
+          {
+            "name": "laneShareBps",
+            "type": "u16"
+          },
+          {
+            "name": "hlpRefillHours",
+            "type": "u16"
+          }
+        ]
+      }
+    },
+    {
       "name": "operatorState",
       "docs": [
         "Operator authority is independent from LP ownership. A governance program",
@@ -21264,7 +21335,7 @@ export type Dusk = {
           {
             "name": "operatorCap",
             "docs": [
-              "Operator's absolute daily cap in raw atoms; zero means none. The",
+              "Operator's absolute burst cap in raw atoms; zero means none. The",
               "effective cap of each meter is the smaller of this and the share cap."
             ],
             "type": "u64"
@@ -21836,7 +21907,7 @@ export type Dusk = {
           {
             "name": "baseDailyCap",
             "docs": [
-              "Each side's cash-meter cap: how much refills per 24 hours."
+              "Each side's cash-meter burst cap. The refill period can vary by market."
             ],
             "type": "u64"
           },

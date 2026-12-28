@@ -114,7 +114,7 @@ import { DuskTranches } from "../packages/dusk-sdk/src/tranche-client.js";
 import { DuskYield } from "../packages/dusk-sdk/src/yield-client.js";
 import { DuskLiquidations } from "../packages/dusk-sdk/src/liquidation-client.js";
 import { DuskOperator } from "../packages/dusk-sdk/src/operator-client.js";
-import { dailyHlpFundingLimitParameterUpdate, feeParameterUpdate, irmParameterUpdate, concentrationParameterUpdate, emaHalfLivesParameterUpdate, centerControllerParameterUpdate, trancheParameterUpdate } from "../packages/dusk-sdk/src/parameters.js";
+import { dailyHlpFundingLimitParameterUpdate, riskLimitsParameterUpdate, feeParameterUpdate, irmParameterUpdate, concentrationParameterUpdate, emaHalfLivesParameterUpdate, centerControllerParameterUpdate, trancheParameterUpdate } from "../packages/dusk-sdk/src/parameters.js";
 import { DuskWrite } from "../packages/dusk-sdk/src/write.js";
 import { marketParamsHash } from "../packages/dusk-sdk/src/market-bootstrap.js";
 import { marketCreationLookupTablePlan, marketCreationV0Transaction, operatorChangeV0Transaction } from "../packages/dusk-sdk/src/market-launch.js";
@@ -365,7 +365,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     // visible in the named measurement instead of being granted globally;
     // `honorHeapFrameRequests` applies each request to its own transaction.
     svm = createLiteSvm(computeBudget);
-    svm.warpToSlot(1n);
+    svm.warpToSlot(432_001n); // Allow mature floor fixtures from the first test.
     const programPath = DUSK_TEST_BINARY;
     if (!fs.existsSync(programPath)) {
       throw new Error(`Program file not found at ${programPath}`);
@@ -466,9 +466,8 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       global_reduce_only: false,
       bump,
       guardians: { keys: [FIRST_GUARDIAN, ...Array(4).fill(PublicKey.default)] },
-      // Scenarios run with the outflow breaker at a 100% daily share so it
-      // binds only where a test sets the production 10% on purpose.
-      outflow_cap_bps: 10_000,
+      // No emergency ceiling. Markets still inherit the 10% burst.
+      outflow_cap_bps: 0,
     });
     svm.setAccount(futarchyAuthority, {
       lamports: Number(svm.minimumBalanceForRentExemption(BigInt(data.length))),
@@ -1369,29 +1368,22 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     };
   }
 
-  // The outflow breaker meters gross outflow against a floor that follows the
-  // vault balances over days, and sets a side's floor only from a balance that
-  // stood across a slot boundary. Scenarios test accounting within one slot or
-  // a few, so where they need it the harness lets the breaker stand on the
-  // balances the last metered instruction recorded, as days without outflow
-  // would: each floor is that balance and every meter has refilled. Market
-  // seeding does this, so exits in the opening slot meet a cap; a scenario
-  // that exits a whole pool calls it again first, as the breaker would spread
-  // that exit over days. The real rules are covered by the program's unit
-  // tests and the outflow scenario.
-  function standOutflowBalances(marketAddress: PublicKey) {
+  // Accounting fixtures sometimes exit an entire pool in a single call.
+  // Simulate a mature, replenished floor from earlier larger balances.
+  // At the inherited 10% burst this gives the same room as the historical
+  // 100% test fixture. No operator or emergency setting can enable a 100%
+  // burst. Breaker and policy tests use the observed balances themselves.
+  function standOutflowBalances(marketAddress: PublicKey, historicalMultiple = 10n) {
     editOutflow(marketAddress, (outflow) => {
-      const slot = BigInt(outflow.last_slot.toString());
       for (const side of outflow.sides) {
         const [reserve, collateral, leverage] = side.observed.map((value: { toString(): string }) => BigInt(value.toString()));
         const cash = reserve + leverage;
         for (const [meter, balance] of [cash, cash + collateral].entries()) {
           side.meters[meter].level_nad = new BN(0);
           if (balance === 0n) continue;
-          side.meters[meter].floor_nad = new BN((balance * 1_000_000_000n).toString());
-          if (side.meters[meter].floor_init_slot.isZero()) {
-            side.meters[meter].floor_init_slot = new BN((slot + 1n).toString());
-          }
+          const prior = balance * historicalMultiple <= (1n << 64n) - 1n ? balance * historicalMultiple : balance;
+          side.meters[meter].floor_nad = new BN((prior * 1_000_000_000n).toString());
+          side.meters[meter].floor_init_slot = new BN(1);
         }
       }
     });
@@ -1403,7 +1395,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
   function squeezeOutflowRoom(marketAddress: PublicKey, side: number, room: bigint) {
     standOutflowBalances(marketAddress);
     editOutflow(marketAddress, (outflow) => {
-      const share = BigInt(outflow.cap_bps.toString());
+      const share = 1_000n; // The fixture inherits the market default.
       for (const meter of outflow.sides[side].meters) {
         const lane = BigInt(meter.floor_nad.toString()) * share / 10_000n * 3n / 4n;
         meter.level_nad = new BN((lane - room * 1_000_000_000n).toString());
@@ -7673,6 +7665,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
 
   it("caps daily outflow, pauses withdrawals by guardian, and lets the operator cut its cap", async function () {
     const fixture = await addBalancedLiquidity(951);
+    standOutflowBalances(fixture.market, 1n);
     const configure = async (outflowCapBps: number) => {
       const tx = await program.methods
         .configureOutflowBreaker({ guardians: [FIRST_GUARDIAN, SECOND_GUARDIAN], outflowCapBps })
@@ -11112,7 +11105,9 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       // spread a whole-vault exit over days, so half the vault leaves.
       svm.warpToSlot(svm.getClock().slot + 400_000n);
       svm.expireBlockhash();
-      standOutflowBalances(f.market);
+      // The bundle advances 400,000 slots before adding liquidity. Keep
+      // the elapsed decline from consuming the simulated exit room.
+      standOutflowBalances(f.market, 20n);
       const fresh = name === "concentrated";
       if (fresh) {
         // Here the holder has never held srLP: no srLP account and no srLP
@@ -14403,7 +14398,10 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
 
   it("announces exactly one replaceable operator bundle without locking LP ownership", async function () {
     const {f, sdkProgram, operator, owner, metadata, send, fee} = await operatorFixture(251);
+    standOutflowBalances(f.market, 1n);
     const initial = await operator.market(f.market);
+    expect(initial.hlpFundingLimit.maxDailyBps).to.equal(3_000);
+    expect(Object.values(initial.hlpFundingLimit.risk).every(x => x === 0)).to.equal(true);
     expect(initial.operator.authority.equals(owner)).to.equal(true);
     const balance = (await getAccount(connection as any, f.ownerSrlpAccount, undefined, TOKEN_2022_PROGRAM_ID)).amount;
     const first = await operator.announce({market: f.market, payer: owner, operator: owner, metadata, updates: [fee(50)]});
@@ -14439,6 +14437,49 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(applied.hlpFundingLimit.maxDailyBps).to.equal(1_900);
     expect(await operator.pending(f.market)).to.equal(null);
     await send(await operator.resolve({market: f.market, proposal: second.proposal}));
+    // A legacy 10% ceiling stays in force until explicitly cleared. The
+    // operator cannot raise it, even after the complete notice period.
+    const ceiling = async (outflowCapBps: number) => send({ transaction: await program.methods
+      .configureOutflowBreaker({ guardians: [FIRST_GUARDIAN], outflowCapBps })
+      .accounts({authoritySigner: owner, futarchyAuthority}).transaction() });
+    const preview = async () => {
+      const data = await simulateReturnData(await program.methods.previewOutflow()
+        .accounts({market: f.market, futarchyAuthority}).transaction());
+      const value = program.coder.types.decode("previewOutflow", data) as any;
+      return [value.base_cash ?? value.baseCash, value.base_borrow ?? value.baseBorrow]
+        .map((v: { toString(): string }) => Number(v.toString()));
+    };
+    await ceiling(1_000);
+    const normal = await preview();
+    const policy = riskLimitsParameterUpdate({ maxHlpFundingBps: 1_250, overrides: {
+      outflowCapBps: 2_000, outflowRefillHours: 16, floorRiseHours: 72, floorFallHours: 1,
+      warmupHours: 6, laneShareBps: 5_000, hlpRefillHours: 6,
+    }});
+    const risk = await operator.announce({ market: f.market, payer: owner, operator: owner, metadata, updates: [policy] });
+    await send(risk);
+    const notice = await operator.proposal(risk.proposal);
+    expect(notice.executeAfterSlot.sub(notice.announcedAtSlot).toString()).to.equal(noticeSlots);
+    operatorAtSlot(notice.executeAfterSlot.subn(1));
+    error = undefined;
+    try { await send(await operator.execute({market: f.market, proposal: risk.proposal})); } catch (e) { error = e; }
+    expect(String(error)).to.include("OperatorNoticeNotReady");
+    expect(await preview()).to.deep.equal(normal);
+    operatorAtSlot(notice.executeAfterSlot);
+    await send(await operator.execute({market: f.market, proposal: risk.proposal}));
+    const active = await operator.market(f.market);
+    expect(active.hlpFundingLimit.maxDailyBps).to.equal(1_250);
+    expect(active.hlpFundingLimit.risk).to.deep.equal(policy.overrides);
+    expect(normal[0]).to.be.greaterThan(0);
+    expect(await preview()).to.deep.equal([normal[0], Math.floor(normal[0]! / 2)]);
+    await ceiling(0);
+    expect(await preview()).to.deep.equal([normal[0]! * 2, normal[0]]);
+    error = undefined;
+    try {
+      await send(await operator.announce({market:f.market, payer:owner, operator:owner, metadata,
+        updates:[dailyHlpFundingLimitParameterUpdate(1_251)]}));
+    } catch (e) { error = e; }
+    expect(String(error)).to.include("InvalidParameterUpdate");
+    await send(await operator.resolve({market: f.market, proposal: risk.proposal}));
     const cancelled = await operator.announce({market: f.market, payer: owner, operator: owner, metadata, updates: [fee(80)]});
     await send(cancelled);
     await send(await operator.cancel({market: f.market, proposal: cancelled.proposal, operator: owner}));
@@ -14630,13 +14671,19 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(market.config.start_time.toNumber()).to.equal(now + 7 * 86_400);
   });
 
+  // These three accounting cases borrow more than the default lane allows.
+  // Use the actual noticed policy transition and wait for activation.
+  const largerBorrowLane = () => riskLimitsParameterUpdate({
+    maxHlpFundingBps: 3_000, overrides: { outflowCapBps: 3_000 },
+  });
+
   it("pays the full operator entitlement when a sponsor covers transfer fees", async function () {
     const quote = await createTransferFeeMint(payer.publicKey, 6, 200, 10_000n);
     const base = await createMint(connection as any, payer, payer.publicKey, null, 6, undefined, undefined, TOKEN_2022_PROGRAM_ID);
     const {f, operator, owner, metadata, send} = await operatorFixture(211, {base, quote});
     const beneficiary = Keypair.generate();
     const proposal = await operator.announce({market:f.market, payer:owner, operator:owner, metadata,
-      interestShareBps:3_000, revenueRecipient:beneficiary.publicKey});
+      interestShareBps:3_000, revenueRecipient:beneficiary.publicKey, updates:[largerBorrowLane()]});
     await send(proposal);
     operatorAtSlot((await operator.proposal(proposal.proposal)).executeAfterSlot);
     await send(await operator.execute({market:f.market, proposal:proposal.proposal}));
@@ -14667,7 +14714,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
 
   it("seals credited operator interest at handoff and credits later accruals to the successor", async function () {
     const {f, sdkProgram, operator, owner, metadata, send} = await operatorFixture(254);
-    const share=await operator.announce({market:f.market,payer:owner,operator:owner,metadata,interestShareBps:3_000});
+    const share=await operator.announce({market:f.market,payer:owner,operator:owner,metadata,interestShareBps:3_000, updates:[largerBorrowLane()]});
     await send(share);operatorAtSlot((await operator.proposal(share.proposal)).executeAfterSlot);
     await send(await operator.execute({market:f.market,proposal:share.proposal}));
     const repay=async(borrowPosition:PublicKey)=>{
@@ -14772,7 +14819,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     const sdk = createDuskProgram({provider:program.provider});
     const operator = new DuskOperator(sdk);
     const share = await operator.announce({market:f.market, payer:payer.publicKey, operator:payer.publicKey,
-      interestShareBps:3_000, metadata:{version:1,title:"Interest fee",descriptionUri:"ipfs://fee",descriptionSha256:Array(32).fill(7),descriptionLen:1}});
+      interestShareBps:3_000, updates:[largerBorrowLane()], metadata:{version:1,title:"Interest fee",descriptionUri:"ipfs://fee",descriptionSha256:Array(32).fill(7),descriptionLen:1}});
     await connection.sendTransaction(share.transaction,[payer]);
     operatorAtSlot((await operator.proposal(share.proposal)).executeAfterSlot);
     await connection.sendTransaction((await operator.execute({market:f.market,proposal:share.proposal})).transaction,[payer]);

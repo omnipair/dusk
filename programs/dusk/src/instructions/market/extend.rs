@@ -3,7 +3,7 @@ use anchor_lang::{prelude::*, system_program};
 use crate::state::Market;
 
 /// Appends to a market account the fields added after it was created: the
-/// daily hLP funding limit, which starts at `MAX_DAILY_HLP_FUNDING_BPS`,
+/// daily hLP funding limit, which starts at `DEFAULT_HLP_FUNDING_BPS`,
 /// and the oracle ceiling's loss record, which starts at zero.
 /// Anyone may call it, once per market; the payer funds the extra rent. This
 /// program cannot read an older market until it runs.

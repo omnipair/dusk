@@ -10,15 +10,15 @@ import Mathlib.Tactic.Ring
 # The outflow breaker
 
 `transitions/outflow.rs`. A meter has a level, raised by every metered outflow and drained by the
-cap once per day, and a floor that follows the vault balances and sizes the cap. Levels, floors
+cap over its configured period, and a floor that follows the vault balances and sizes the cap. Levels, floors
 and caps are in billionths of an atom.
 
 * `outflow_le`: over any stretch of time the outflow is at most the limit at the last outflow plus
-  what drained, so at most `cap · (1 + T / day)` for the largest cap in force (`window_le`).
+  what drained. `window_le` uses a fixed period. `policy_window` permits changing refill rates.
 * `nextFloor_between`, `nextFloor_rise`: a floor stays between its old value and the balance that
   stood, and moves up only by the part that the elapsed time allows.
 * `cap_operator`: an operator can slow exits but not stop them.
-* `over_iff`, `over_limit`, `over_of_limit`: the comparison without division against the published limit: exact for exits, within one unit on the 75% lane.
+* `over_iff`, `over_limit`, `over_of_limit`: the comparison without division against the published limit: exact for exits, within one unit on the default lane. `lane_bounds` covers all configured shares.
 * `room_iff`: a payout passes the meter exactly when it is at most `payout_room`.
 * `decay_near`: the breaker's own decay factor is within 115 billionths of the exact one.
 -/
@@ -31,8 +31,8 @@ variable {N : ℕ}
 
 /-! ## Caps and limits -/
 
-/-- `cap_scaled`: the daily cap times 10,000. `operator` is the operator's cap in atoms, zero for
-none, and `share` the protocol's in basis points. -/
+/-- `cap_scaled`: the burst cap times 10,000. `operator` is the operator's cap in atoms, zero for
+none, and `share` the effective share in basis points. -/
 def capScaled (N share operator floor : ℕ) : ℕ :=
   if floor = 0 then 0
   else max (if operator = 0 then floor * share else min (floor * share) (max (operator * (N * 10000)) (floor * 500)))
@@ -70,7 +70,7 @@ theorem over_of_limit {share operator floor lane level : ℕ} (hl : lane = 10000
 /-- That unit is real: at 75% a level one unit above the shown limit passes the check. -/
 example : ¬ (15000 * 7500 < 1 * (10000 * 10000)) ∧ 15000 / 10000 * 7500 / 10000 < 1 := by decide
 
-/-- However low the operator sets its cap, each day keeps 5% of the floor, or the protocol's share
+/-- However low the operator sets its cap, each burst keeps 5% of the floor, or the protocol's share
 if that is lower. -/
 theorem cap_operator {share operator floor : ℕ} : floor * min share 500 ≤ capScaled N share operator floor := by
   unfold capScaled
@@ -145,10 +145,97 @@ theorem window_le {day top : ℕ} (level caps elapsed out : ℕ → ℕ)
         rw [Nat.add_mul]; exact Nat.add_le_add (Nat.mul_le_mul_right _ hlast) (h2 n le_rfl)
     _ = _ := by ring
 
+/-! ## Configurable refill periods -/
+
+/-- Zero means no emergency ceiling. A positive legacy value remains active. -/
+def effectiveShare (normal emergency : ℕ) : ℕ :=
+  if emergency = 0 then normal else min normal emergency
+
+theorem share_bounds (normal emergency : ℕ) :
+    effectiveShare normal emergency ≤ normal ∧
+    (0 < emergency → effectiveShare normal emergency ≤ emergency) := by
+  unfold effectiveShare
+  split <;> omega
+
+/-- Compare rates before rounding, as in the program's refill_terms.
+For an active ceiling the faster refill is never chosen. -/
+def release (burst period emergency day elapsed : ℕ) : ℕ :=
+  if emergency * period < burst * day then emergency * elapsed / day
+  else burst * elapsed / period
+
+theorem rate_bound {a b p q : ℕ} (hp : 0 < p)
+    (h : a * q ≤ b * p) (t : ℕ) : a * t / p * q ≤ b * t := by
+  apply Nat.le_of_mul_le_mul_right _ hp
+  calc
+    _ = a * t / p * p * q := by ring
+    _ ≤ a * t * q := Nat.mul_le_mul_right q (Nat.div_mul_le_self _ _)
+    _ = a * q * t := by ring
+    _ ≤ b * p * t := Nat.mul_le_mul_right _ h
+    _ = b * t * p := by ring
+
+theorem release_eq_min {burst period emergency day elapsed : ℕ}
+    (hp : 0 < period) (hd : 0 < day) :
+    release burst period emergency day elapsed =
+      min (burst * elapsed / period) (emergency * elapsed / day) := by
+  unfold release
+  split
+  · rename_i h
+    exact (min_eq_right ((Nat.le_div_iff_mul_le hp).2 (rate_bound hd h.le elapsed))).symm
+  · rename_i h
+    exact (min_eq_left ((Nat.le_div_iff_mul_le hd).2 (rate_bound hp (le_of_not_gt h) elapsed))).symm
+
+/-- If a burst already respects the emergency ceiling, refills at least
+one day long always use the market rate. -/
+theorem long_period {burst period emergency day elapsed : ℕ}
+    (hc : burst ≤ emergency) (hp : day ≤ period) :
+    release burst period emergency day elapsed = burst * elapsed / period := by
+  exact ite_eq_right (not_lt_of_ge (Nat.mul_le_mul hc hp))
+
+/-- Compare the exact cross-products used for the two operator settings.
+This bounds a rate, not the total amount available after idle time. -/
+theorem policy_rate {bps period maxDaily : ℕ} (hp : 0 < period)
+    (valid : bps * 24 ≤ maxDaily * period) (hours : ℕ) :
+    bps * hours / period * 24 ≤ maxDaily * hours :=
+  rate_bound hp valid hours
+
+/-- The lane comparison can differ from the twice-rounded displayed
+limit by at most one internal unit for any allowed lane share. -/
+theorem lane_bounds {scaled lane : ℕ} (hl : lane ≤ 10000) :
+    scaled / 10000 * lane / 10000 ≤ scaled * lane / 100000000 ∧
+    scaled * lane / 100000000 ≤ scaled / 10000 * lane / 10000 + 1 := by
+  have lo := Nat.mul_le_mul_right lane (Nat.div_mul_le_self scaled 10000)
+  have hi := Nat.mul_le_mul_right lane (Nat.lt_div_mul_add (a := scaled) (b := 10000) (by decide)).le
+  rw [Nat.add_mul, Nat.mul_right_comm (scaled / 10000)] at hi
+  rw [Nat.mul_right_comm (scaled / 10000)] at lo
+  omega
+
+/-- A changing market policy can be bounded by two independent maxima.
+Use the largest applicable burst on the last step, and a common upper
+bound on the refill rate across every interval, in the same meter units. -/
+theorem policy_window {day burst daily : ℕ} (level released elapsed out : ℕ → ℕ)
+    (hstep : ∀ k, level (k + 1) = nextLevel (level k) (released k) (out k))
+    (n : ℕ) (hrate : ∀ k < n, released k * day ≤ daily * elapsed k)
+    (hlast : level n ≤ burst) :
+    ((List.range n).map out).sum * day ≤
+      burst * day + daily * ((List.range n).map elapsed).sum := by
+  have bound : ∀ m ≤ n, ((List.range m).map released).sum * day ≤
+      daily * ((List.range m).map elapsed).sum := by
+    intro m
+    induction m with
+    | zero => intro _; simp
+    | succ m ih =>
+      intro hm
+      simp only [List.range_succ, List.map_append, List.map_singleton, List.sum_append,
+        List.sum_singleton, Nat.add_mul, Nat.mul_add]
+      exact Nat.add_le_add (ih (by omega)) (hrate m (by omega))
+  refine (Nat.mul_le_mul_right day (outflow_le level released out hstep n)).trans ?_
+  rw [Nat.add_mul]
+  exact Nat.add_le_add (Nat.mul_le_mul_right _ hlast) (bound n le_rfl)
+
 /-! ## Floors -/
 
 /-- One floor step of `advance` for a floor already set: toward the balance `obs` that stood, with
-the decay factors for falls and rises. `warm` is false for the first day, when the floor falls at
+the decay factors for falls and rises. `warm` is false during warmup, when the floor falls at
 once. -/
 def nextFloor (N fall rise : ℕ) (warm : Bool) (floor obs : ℕ) : ℕ :=
   if obs < floor then if warm then obs + (floor - obs) * fall / N else obs
@@ -263,6 +350,45 @@ theorem Meter.advance_level {ln2 day fall rise share operator last slot stood : 
   by_cases h : elapsed = 0
   · subst h; simp
   · rw [ite_eq_right h]
+
+/-- The emergency capacity is the cap without an absolute operator limit.
+Both terms retain the same one-atom minimum on a positive floor. -/
+theorem emergency_burst {normal emergency operator floor : ℕ} (he : 0 < emergency) :
+    cap N (effectiveShare normal emergency) operator floor ≤ cap N emergency 0 floor := by
+  by_cases hf : floor = 0
+  · simp [cap, capScaled, hf]
+  apply Nat.div_le_div_right
+  refine cap_le.trans ?_
+  simp only [capScaled, hf, ite_false, ite_true]
+  exact max_le_max (Nat.mul_le_mul_left _ ((share_bounds _ _).2 he)) le_rfl
+
+/-- Model the configured meter from supplied terms. Floor evolution uses
+the independent warmup clock. Compute usage from the original level, so
+the auxiliary fixed-period step's drain is discarded. -/
+def Meter.configured (N ln2 day warmup fall rise normal emergency period operator last slot stood : ℕ)
+    (m : Meter) : Meter :=
+  let share := effectiveShare normal emergency
+  let next := m.advance N ln2 warmup fall rise share operator last slot stood
+  let elapsed := if last = 0 then 0 else (slot - last) * 200
+  let burst := cap N share operator next.floor
+  let drained := if emergency = 0 then burst * elapsed / period
+    else release burst period (cap N emergency 0 next.floor) day elapsed
+  { next with level := m.level - drained }
+
+theorem Meter.configured_same {ln2 day warmup fall rise normal emergency period operator slot stood : ℕ}
+    {m : Meter} :
+    m.configured N ln2 day warmup fall rise normal emergency period operator slot slot stood = m := by
+  simp [Meter.configured, Meter.advance_same, release]
+
+/-- This is the default-period specialization exercised by the retained recordings. -/
+theorem Meter.default_eq {ln2 day fall rise normal emergency operator last slot stood : ℕ} {m : Meter} :
+    m.configured N ln2 day day fall rise normal emergency day operator last slot stood =
+    m.advance N ln2 day fall rise (effectiveShare normal emergency) operator last slot stood := by
+  unfold Meter.configured
+  dsimp only
+  by_cases he : emergency = 0
+  · rw [ite_eq_left he, ← Meter.advance_level]
+  · rw [ite_eq_right he, long_period (emergency_burst (by omega)) le_rfl, ← Meter.advance_level]
 
 /-- `1 - z/1·(1 - z/2·(… (1 - z/8)))`. -/
 noncomputable def horner (z : ℝ) : ℕ → ℝ → ℝ

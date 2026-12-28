@@ -4289,9 +4289,8 @@
           {
             "name": "borrowed_bucket",
             "docs": [
-              "Funding hLP deposits added, net of what was repaid. This is a 24-hour",
-              "leaky/token bucket, not an exact trailing-window sum: it permits a",
-              "full burst after idle and then refills at the configured daily rate."
+              "Funding hLP deposits added, net of what was repaid. The bucket permits a",
+              "full burst after idle and then refills over the configured period."
             ],
             "type": "u64"
           },
@@ -4302,7 +4301,7 @@
           {
             "name": "decay_remainder_ms",
             "docs": [
-              "Numerator remainder from `limit * elapsed_ms / MS_PER_DAY`. For a fixed",
+              "Numerator remainder from `limit * elapsed_ms / period_ms`. For a fixed",
               "absolute limit, carrying it makes refill independent of how often the",
               "bucket is checkpointed. The bps-derived absolute limit can still move",
               "when conservative market depth changes."
@@ -4944,7 +4943,7 @@
           {
             "name": "outflow_cap_bps",
             "docs": [
-              "Share of a meter's floor that may leave a market per 24 hours."
+              "Emergency ceiling on burst and 24-hour refill in bps. Zero clears it."
             ],
             "type": "u16"
           }
@@ -4974,7 +4973,7 @@
     {
       "name": "HlpFundingLimit",
       "docs": [
-        "Daily limits on the funding hLP deposits add, one bucket per borrowed asset."
+        "Funding that deposits add, with a separate bucket per borrowed asset."
       ],
       "type": {
         "kind": "struct",
@@ -4983,7 +4982,7 @@
             "name": "max_daily_bps",
             "docs": [
               "Share of the borrowed asset's borrow depth that hLP deposits may add as",
-              "funding per 24 hours. It starts at `MAX_DAILY_HLP_FUNDING_BPS`."
+              "funding per refill period. Zero is an explicit zero allowance."
             ],
             "type": "u16"
           },
@@ -5010,14 +5009,26 @@
             }
           },
           {
-            "name": "_reserved",
+            "name": "risk",
             "docs": [
-              "Room for later fields without another resize."
+              "Market overrides occupy 14 previously reserved bytes. All zeroes inherit defaults."
             ],
+            "type": {
+              "defined": {
+                "name": "OperatorRiskOverrides"
+              }
+            }
+          },
+          {
+            "name": "_padding",
+            "type": "u16"
+          },
+          {
+            "name": "_reserved",
             "type": {
               "array": [
                 "u64",
-                8
+                6
               ]
             }
           }
@@ -6316,6 +6327,46 @@
       }
     },
     {
+      "name": "OperatorRiskOverrides",
+      "docs": [
+        "Fixed-width market policy. A zero field inherits its protocol default.",
+        "The hLP percentage is separate because it allows an explicit zero."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "outflow_cap_bps",
+            "type": "u16"
+          },
+          {
+            "name": "outflow_refill_hours",
+            "type": "u16"
+          },
+          {
+            "name": "floor_rise_hours",
+            "type": "u16"
+          },
+          {
+            "name": "floor_fall_hours",
+            "type": "u16"
+          },
+          {
+            "name": "warmup_hours",
+            "type": "u16"
+          },
+          {
+            "name": "lane_share_bps",
+            "type": "u16"
+          },
+          {
+            "name": "hlp_refill_hours",
+            "type": "u16"
+          }
+        ]
+      }
+    },
+    {
       "name": "OperatorState",
       "docs": [
         "Operator authority is independent from LP ownership. A governance program",
@@ -6708,7 +6759,7 @@
           {
             "name": "operator_cap",
             "docs": [
-              "Operator's absolute daily cap in raw atoms; zero means none. The",
+              "Operator's absolute burst cap in raw atoms; zero means none. The",
               "effective cap of each meter is the smaller of this and the share cap."
             ],
             "type": "u64"

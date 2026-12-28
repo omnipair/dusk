@@ -766,8 +766,27 @@ nextManagerNonce` when the market manager signs.
 Use `feeParameterUpdate`, `concentrationParameterUpdate`, `irmParameterUpdate`,
 `emaHalfLivesParameterUpdate`, `dailyHlpFundingLimitParameterUpdate`, `outflowCapParameterUpdate`,
 `centerControllerParameterUpdate` and
-`trancheParameterUpdate` for the seven mutable families; the two daily limits (hLP funding
-and the outflow cap) share one family (`DailyLimits`), so a proposal carries one of them. Updates are canonicalized and execute atomically. The oracle
+`trancheParameterUpdate` for the seven mutable families. The full
+`riskLimitsParameterUpdate`, the hLP percentage alone and the absolute
+outflow cap share the `DailyLimits` family. Choose one per proposal.
+Updates are canonicalized and execute atomically.
+
+```ts
+const policy = riskLimitsParameterUpdate({
+  maxHlpFundingBps: 1_250,
+  overrides: { outflowCapBps: 750, outflowRefillHours: 6, hlpRefillHours: 6 },
+});
+```
+
+This replaces the whole policy. Omitted or null overrides inherit their
+defaults. Pass the current values to keep custom settings. The separate
+hLP percentage is required, and zero stops new positive funding charges.
+The [allowed combinations](../../docs/OUTFLOW_BREAKER.md#operator-settings-in-v21)
+limit the daily refill as well as the burst. A nonzero global ceiling can
+only tighten the market's outflow terms. The preview's legacy daily cap
+fields report burst amounts.
+
+The oracle
 policy and initial APR cannot appear in an operator update. APR has a fixed 1%
 floor, no selectable ceiling, and a 12-hour–30-day half-life. The centering update
 contains only the adaptive minimum step; concentration always retains the

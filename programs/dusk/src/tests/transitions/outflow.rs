@@ -90,6 +90,69 @@ fn inn(side: usize, vault: usize, amount: i64) -> [[i64; 3]; 2] {
 const POOL: [[u64; 3]; 2] = [[1_000_000, 0, 0], [1_000_000, 0, 0]];
 
 #[test]
+fn emergency_ceiling_only_tightens_and_clearing_preserves_usage() {
+    let mut f = Fixture::new(POOL);
+    let room = |f: &Fixture, global, kind| f.market.outflow_available(f.slot, global, kind).unwrap()[BASE][0];
+    assert_eq!(room(&f, 0, OutflowKind::Outflow), 100_000);
+    assert_eq!(room(&f, 10_000, OutflowKind::Outflow), 100_000);
+    f.market.hlp_funding_limit.risk.outflow_cap_bps = 2_000;
+    f.market.hlp_funding_limit.risk.lane_share_bps = 5_000;
+    assert_eq!(room(&f, 1_000, OutflowKind::Outflow), 100_000);
+    assert_eq!(room(&f, 1_000, OutflowKind::Borrow), 50_000);
+    assert_eq!(room(&f, 1_000, OutflowKind::Payout), 50_000);
+    f.apply(out(BASE, R, 50_000), OutflowKind::Payout).unwrap();
+    assert!(f.apply(out(BASE, R, 1), OutflowKind::Borrow).is_err());
+    assert_eq!(room(&f, 0, OutflowKind::Outflow), 150_000);
+    assert_eq!(room(&f, 300, OutflowKind::Outflow), 0);
+    f.market.outflow.cap_bps = 0;
+    f.apply(out(BASE, R, 150_000), OutflowKind::Outflow).unwrap();
+    assert!(f.apply(out(BASE, R, 1), OutflowKind::Outflow).is_err());
+}
+
+#[test]
+fn short_refill_respects_a_slower_emergency_rate_even_when_burst_is_smaller() {
+    let mut f = Fixture::new(POOL);
+    f.market.hlp_funding_limit.risk = OperatorRiskOverrides {
+        outflow_cap_bps: 750,
+        outflow_refill_hours: 6,
+        ..Default::default()
+    };
+    f.apply(out(BASE, R, 75_000), OutflowKind::Outflow).unwrap();
+    f.apply(inn(BASE, R, 75_000), OutflowKind::Outflow).unwrap();
+    f.wait(6 * HOUR);
+    // Preview closes the first six hours at the previous 10% daily ceiling.
+    assert_eq!(f.market.outflow_available(f.slot, 0, OutflowKind::Outflow).unwrap()[BASE], [25_000; 2]);
+    f.market.advance_outflow_to(f.slot).unwrap();
+    f.market.outflow.cap_bps = 0;
+    assert_eq!(f.level_atoms(BASE, 0), 50_000);
+    f.wait(3 * HOUR);
+    assert_eq!(f.market.outflow_available(f.slot, 0, OutflowKind::Outflow).unwrap()[BASE], [62_500; 2]);
+    f.apply(out(BASE, R, 62_500), OutflowKind::Outflow).unwrap();
+    assert!(f.apply(out(BASE, R, 1), OutflowKind::Outflow).is_err());
+}
+
+#[test]
+fn floor_smoothing_and_warmup_use_operator_hours() {
+    let mut f = Fixture::new(POOL);
+    f.market.hlp_funding_limit.risk = OperatorRiskOverrides {
+        floor_rise_hours: 72, floor_fall_hours: 1, warmup_hours: 6, ..Default::default()
+    };
+    let floor = |f: &Fixture| f.market.outflow.sides[0].meters[0].floor_nad / NAD_U128;
+    f.market.outflow.sides[0].observed[0] = 800_000;
+    f.wait(5 * HOUR);
+    f.market.advance_outflow_to(f.slot).unwrap();
+    assert_eq!(floor(&f), 800_000);
+    f.market.outflow.sides[0].observed[0] = 400_000;
+    f.wait(HOUR);
+    f.market.advance_outflow_to(f.slot).unwrap();
+    assert_eq!(floor(&f), 600_000);
+    f.market.outflow.sides[0].observed[0] = 1_000_000;
+    f.wait(72 * HOUR);
+    f.market.advance_outflow_to(f.slot).unwrap();
+    assert_eq!(floor(&f), 800_000);
+}
+
+#[test]
 fn outflow_up_to_the_daily_cap_passes_and_one_atom_more_reverts() {
     let mut f = Fixture::new(POOL);
     // 10% of a 1,000,000 floor.
@@ -225,7 +288,7 @@ fn a_swap_moves_the_floor_without_being_metered() {
     // 10% of 250,000, not of the pre-swap million.
     f.wait(48 * HOUR);
     f.market.advance_outflow_to(f.slot).unwrap();
-    assert_eq!(f.market.outflow.cap_nad(OUTFLOW_CASH_METER, BASE), 25_000 * NAD as u128);
+    assert_eq!(f.market.outflow.cap_nad(OUTFLOW_CASH_METER, BASE, &f.market.hlp_funding_limit.risk), 25_000 * NAD as u128);
     // The swap handler records its reserves after every swap.
     let swap = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/instructions/spot/swap.rs"));
     assert!(swap.contains(".observe_swap_reserves(reserves, current_slot)?;"));
@@ -521,8 +584,10 @@ fn the_guardian_switches_guards_on_only() {
     assert_eq!(guard_role(Pubkey::new_unique(), &authority), None);
     // An unused slot never makes the default key a guardian.
     assert_eq!(guard_role(Pubkey::default(), &authority), None);
-    assert_eq!(authority.outflow_cap_bps, DEFAULT_OUTFLOW_CAP_BPS);
-    authority.outflow_cap_bps = 0;
+    assert_eq!(authority.outflow_cap_bps, 0);
+    authority.outflow_cap_bps = DEFAULT_OUTFLOW_CAP_BPS;
+    authority.validate().unwrap();
+    authority.outflow_cap_bps = 10_001;
     assert_eq!(authority.validate().unwrap_err(), error!(ErrorCode::InvalidOutflowCap));
 }
 

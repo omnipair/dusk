@@ -423,9 +423,8 @@ impl<'info> InitializeMarket<'info> {
             ctx.accounts.market.quote_side.asset_mint,
         )?
         .0;
-        // Vault deposits start at the largest daily funding share; the
-        // operator can lower it.
-        ctx.accounts.market.hlp_funding_limit.max_daily_bps = crate::state::MAX_DAILY_HLP_FUNDING_BPS;
+        // New markets inherit the default time windows and start at 30% hLP funding.
+        ctx.accounts.market.hlp_funding_limit.max_daily_bps = crate::state::DEFAULT_HLP_FUNDING_BPS;
         *ctx.accounts.market.outflow = crate::state::OutflowState {
             cap_bps: ctx.accounts.futarchy_authority.outflow_cap_bps,
             sides: [

@@ -71,12 +71,13 @@ fn outflow() {
                     ];
                     v.line("breaker", &input, || {
                         let mut probe = market.clone();
-                        probe.outflow.advance(slot)?;
+                        let risk = &probe.hlp_funding_limit.risk;
+                        probe.outflow.advance(slot, risk)?;
                         let rested = probe.outflow.sides[side].meters[meter];
                         let state = &probe.outflow;
                         let room = [
-                            state.cap_nad(meter, side),
-                            state.limit_nad(meter, side, kind),
+                            state.cap_nad(meter, side, risk),
+                            state.limit_nad(meter, side, kind, risk),
                             probe.outflow_available(slot, start.cap_bps, kind)?[side][meter].into(),
                         ];
                         // This meter alone: the lending vault moves only the custody meter, and

@@ -1827,6 +1827,93 @@ fn utilization_rejection_rolls_back_old_parameter_checkpointing() {
 }
 
 #[test]
+fn noticed_risk_terms_enforce_both_daily_refill_ceilings_exactly() {
+    let default = OperatorRiskOverrides::default();
+    assert_eq!(default.share_bps(), 1_000);
+    assert_eq!(default.hlp_period_ms(), MS_PER_DAY);
+    assert_eq!(default.outflow_period_ms(), MS_PER_DAY);
+    for hours in 6..=72u16 {
+        let out = (3_000u32 * u32::from(hours) / 24).min(3_000) as u16;
+        let funding = (5_000u32 * u32::from(hours) / 24).min(5_000) as u16;
+        let mut risk = OperatorRiskOverrides {
+            outflow_cap_bps: out,
+            outflow_refill_hours: hours,
+            hlp_refill_hours: hours,
+            ..default
+        };
+        risk.validate(funding).unwrap();
+        risk.validate(0).unwrap();
+        assert!(risk.validate(funding + 1).is_err());
+        risk.outflow_cap_bps += 1;
+        assert!(risk.validate(0).is_err());
+    }
+    for invalid in [
+        OperatorRiskOverrides { outflow_cap_bps: 499, ..default },
+        OperatorRiskOverrides { outflow_refill_hours: 6, ..default },
+        OperatorRiskOverrides { outflow_refill_hours: 73, ..default },
+        OperatorRiskOverrides { hlp_refill_hours: 5, ..default },
+        OperatorRiskOverrides { hlp_refill_hours: 73, ..default },
+        OperatorRiskOverrides { floor_rise_hours: 5, ..default },
+        OperatorRiskOverrides { floor_rise_hours: 73, ..default },
+        OperatorRiskOverrides { floor_fall_hours: 49, ..default },
+        OperatorRiskOverrides { warmup_hours: 5, ..default },
+        OperatorRiskOverrides { warmup_hours: 73, ..default },
+        OperatorRiskOverrides { lane_share_bps: 4_999, ..default },
+        OperatorRiskOverrides { lane_share_bps: 9_001, ..default },
+    ] {
+        assert!(invalid.validate(0).is_err());
+    }
+}
+
+#[test]
+fn risk_update_closes_both_old_windows_and_preserves_fractional_use() {
+    let mut market = invariant_market(1_000_000, 1_000_000);
+    market.hlp_funding_limit.max_daily_bps = 2_000;
+    let slot = 1 + MS_PER_DAY / TARGET_MS_PER_SLOT / 8;
+    market.outflow.last_slot = 1;
+    market.outflow.cap_bps = 1_000;
+    market.outflow.sides[0].observed[0] = 1_000_000;
+    market.outflow.sides[0].meters[0].level_nad = 100_000 * u128::from(NAD);
+    for asset in [MarketAsset::Base, MarketAsset::Quote] {
+        let bucket = market.hlp_funding_limit.bucket_mut(asset);
+        bucket.last_decay_slot = 1;
+        bucket.borrowed_bucket = 200_000;
+        bucket.decay_remainder_ms = MS_PER_DAY / 2 + 3;
+    }
+    let risk = OperatorRiskOverrides {
+        outflow_cap_bps: 750,
+        outflow_refill_hours: 6,
+        hlp_refill_hours: 6,
+        ..Default::default()
+    };
+    let change = MarketParameterUpdate::RiskLimits { overrides: risk, max_hlp_funding_bps: 1_250 };
+    let legacy = MarketParameterUpdate::DailyHlpFundingLimit { max_daily_hlp_funding_bps: 1_251 };
+    assert_eq!(legacy.try_to_vec().unwrap()[0], 8);
+    assert_eq!(change.try_to_vec().unwrap()[0], 9);
+    assert!(validate_parameter_update_set(&[legacy.clone(), change.clone()]).is_err());
+    let mut expected = market.hlp_funding_limit;
+    for asset in [MarketAsset::Base, MarketAsset::Quote] {
+        let limit = market.daily_limit_for_side(asset, 2_000).unwrap();
+        expected.bucket_mut(asset).decay_to_slot(limit, slot, MS_PER_DAY).unwrap();
+    }
+    market.execute_parameter_updates(std::slice::from_ref(&change), slot).unwrap();
+    assert_eq!(market.outflow.sides[0].meters[0].level_nad, 87_500 * u128::from(NAD));
+    assert_eq!(market.hlp_funding_limit.risk, risk);
+    assert_eq!(market.hlp_funding_limit.max_daily_bps, 1_250);
+    for asset in [MarketAsset::Base, MarketAsset::Quote] {
+        let old = expected.bucket_mut(asset);
+        let actual = market.hlp_funding_limit.bucket_mut(asset);
+        assert_eq!(actual.borrowed_bucket, old.borrowed_bucket);
+        assert_eq!(actual.decay_remainder_ms, old.decay_remainder_ms / 4);
+        assert_eq!(actual.last_decay_slot, slot);
+    }
+    let before = market.try_to_vec().unwrap();
+    assert!(market.execute_parameter_updates(&[legacy], slot).is_err());
+    assert!(market.execute_parameter_updates(&[change], slot).is_err());
+    assert_eq!(market.try_to_vec().unwrap(), before);
+}
+
+#[test]
 fn hlp_funding_rate_change_checkpoints_its_own_buckets_under_the_old_rate() {
     let mut market = invariant_market(1_000_000, 1_000_000);
     market.hlp_funding_limit.max_daily_bps = 2_000;
@@ -1853,7 +1940,7 @@ fn hlp_funding_rate_change_checkpoints_its_own_buckets_under_the_old_rate() {
     let mut expected = market.hlp_funding_limit;
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
         let limit = market.daily_limit_for_side(asset, 2_000).unwrap();
-        expected.bucket_mut(asset).decay_to_slot(limit, half_day_slot).unwrap();
+        expected.bucket_mut(asset).decay_to_slot(limit, half_day_slot, crate::constants::MS_PER_DAY).unwrap();
     }
     market.execute_parameter_updates(&update(3_000), half_day_slot).unwrap();
     assert_eq!(market.hlp_funding_limit.max_daily_bps, 3_000);

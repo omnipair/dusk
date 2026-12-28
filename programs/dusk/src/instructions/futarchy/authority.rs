@@ -198,12 +198,12 @@ impl<'info> SetGlobalReduceOnly<'info> {
 pub struct ConfigureOutflowBreakerArgs {
     /// The whole guardian list: 1 to `MAX_GUARDIANS` distinct keys.
     pub guardians: Vec<Pubkey>,
+    /// Optional emergency ceiling on burst and daily refill. Zero clears it.
     pub outflow_cap_bps: u16,
 }
 
-/// The futarchy authority replaces the guardian list and sets the protocol share of
-/// a market's floor that may leave per day. Markets mirror the share at their
-/// next interest accrual.
+/// Futarchy replaces the guardian list and sets or clears the emergency
+/// ceiling. Markets mirror it at their next interest accrual.
 #[derive(Accounts)]
 pub struct ConfigureOutflowBreaker<'info> {
     #[account(address = futarchy_authority.authority @ ErrorCode::InvalidFutarchyAuthority)]

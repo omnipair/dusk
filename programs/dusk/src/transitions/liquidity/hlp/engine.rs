@@ -2158,9 +2158,14 @@ impl Market {
             return Ok(());
         }
         let borrowed = target.opposite();
+        let period_ms = self.hlp_funding_limit.risk.hlp_period_ms();
         let bucket = self.hlp_funding_limit.bucket_mut(borrowed);
-        require_gte!(bucket.remaining(limit, slot)?, added, ErrorCode::HlpDailyLimitExceeded);
-        bucket.record_borrow(added, limit, slot)
+        require_gte!(
+            bucket.remaining(limit, slot, period_ms)?,
+            added,
+            ErrorCode::HlpDailyLimitExceeded
+        );
+        bucket.record_borrow(added, limit, slot, period_ms)
     }
 
     /// Settles all the funding the active vaults owe, as every swap does, with

@@ -8,7 +8,7 @@ own version, given with each release. Full notes for each release are in
 
 ## [2.1.0] - Unreleased
 
-Mainnet upgrade of Dusk and the leverage delegate from 2.0.0. SDK 4.1.0.
+Mainnet upgrade of Dusk and the leverage delegate from 2.0.0. SDK 4.2.0.
 Full notes: [docs/releases/2.1.0.md](docs/releases/2.1.0.md).
 
 ### Added
@@ -21,14 +21,15 @@ Full notes: [docs/releases/2.1.0.md](docs/releases/2.1.0.md).
 - `extend_market`: appends the daily hLP funding limit and the oracle ceiling's
   loss record to a market created before them (5,248 to 5,378 bytes). Anyone may
   call it, once per market.
-- A daily limit on the funding hLP deposits add: 30% of the borrowed asset's
-  borrow depth per day, counted at the symmetric EMA price
-  (`DailyHlpFundingLimit` operator update, `HlpDailyLimitExceeded`).
+- A configurable hLP funding limit starting at 30% of borrow depth over
+  24 protocol hours. The new `RiskLimits` proposal covers outflow settings
+  and hLP funding together. A positive global ceiling survives the upgrade.
+  The maximum daily refills are 30% for outflow and 50% for hLP.
 - On oracle-guided markets the depth refill gives the recognized-depth ceiling
   back what losses took from it, and no more (`Market::oracle_ceiling_loss`).
 - [Price integrity specification](docs/PRICE_INTEGRITY.md): the permitted effect
   of every instruction on price and depth, with whole-transition tests.
-- SDK 4.1.0: compute budgets for every trade builder, fee-order and versioned
+- SDK 4.2.0: compute budgets for every trade builder, fee-order and versioned
   protection-order builders, transaction size checks.
 
 ### Changed
@@ -53,7 +54,7 @@ Full notes: [docs/releases/2.1.0.md](docs/releases/2.1.0.md).
   of the bounded and native marks), and sells on the curve only where no
   ordinary book exists.
 - The outflow breaker meters borrows. Borrows and payouts may fill a meter to
-  75% of the daily cap (was 50%); the floors follow a higher balance with a
+  75% of the burst by default (was 50%); the floors follow a higher balance with a
   one-day half-life (was 2.4 days).
 - An emptied pool relaunches at its first deposit's own price.
 - A leverage open or increase must name a worst fill.
@@ -122,7 +123,7 @@ Full notes: [docs/releases/2.1.0.md](docs/releases/2.1.0.md).
   LV-04). Anyone can make it; the holder can deposit, exit and withdraw in one
   transaction and gets the deposit back at the mark (measured exactly).
 - Right after a loss event beside hLP vaults, srLP moves that do not pass the
-  vaults' srLP accounts wait for any swap (owner decision, NM-R1). SDK 4.1.0
+  vaults' srLP accounts wait for any swap (owner decision, NM-R1). SDK 4.2.0
   passes them everywhere; integrations building these instructions must too.
 - Front ends that set srLP exit minimums from pro-rata reserves should allow
   for the ordinary book's token mix after such events.

@@ -66,7 +66,7 @@ proof = ["z3"]
 file = "instructions/preview.rs"
 function = "handle"
 clamp = 1
-code = "b9a6f1da28168369"
+code = "8601472718078b36"
 clamped = "Shown in a preview only."
 
 [[site]]
@@ -957,7 +957,7 @@ clamped = "Saturating keeps the loss record at or below the true loss, so a late
 file = "transitions/outflow.rs"
 function = "advance"
 clamp = 5
-code = "3f04c4708e8fe007"
+code = "ba7d45b949a16f8f"
 proof = ["z3"]
 clamped = "No product saturates, and an age past u64 milliseconds is past the warm-up."
 
@@ -965,7 +965,7 @@ clamped = "No product saturates, and an age past u64 milliseconds is past the wa
 file = "transitions/outflow.rs"
 function = "cap_scaled"
 clamp = 3
-code = "97f97a2b1ce9cf96"
+code = "0645a8b67c44fa8c"
 proof = ["z3"]
 clamped = "No product saturates."
 
@@ -973,7 +973,7 @@ clamped = "No product saturates."
 file = "transitions/outflow.rs"
 function = "commit_outflows"
 clamp = 4
-code = "9cf49dc5871b490d"
+code = "96d11a7be62c7c23"
 proof = ["z3"]
 clamped = "The limit never saturates and a saturated level is over it. The wait is only logged."
 
@@ -988,7 +988,7 @@ proof = ["z3"]
 file = "transitions/outflow.rs"
 function = "outflow_available"
 clamp = 1
-code = "5065ef73e29f90c5"
+code = "e8e371f3d196eefc"
 clamped = "A payout is a u64, so u64::MAX is the same as no cap."
 
 [[site]]

@@ -10,7 +10,7 @@ fn daily_limit_bucket_decays_over_one_day() {
     };
     let half_day_slots = MS_PER_DAY / TARGET_MS_PER_SLOT / 2;
 
-    limits.decay_to_slot(100_000, half_day_slots).unwrap();
+    limits.decay_to_slot(100_000, half_day_slots, crate::constants::MS_PER_DAY).unwrap();
 
     assert_eq!(limits.borrowed_bucket, 50_000);
 }
@@ -27,12 +27,12 @@ fn refill_is_independent_of_checkpoint_frequency_for_a_fixed_limit() {
     };
     let mut split = single;
 
-    single.decay_to_slot(limit, elapsed_slots).unwrap();
-    split.decay_to_slot(limit, first_segment).unwrap();
+    single.decay_to_slot(limit, elapsed_slots, crate::constants::MS_PER_DAY).unwrap();
+    split.decay_to_slot(limit, first_segment, crate::constants::MS_PER_DAY).unwrap();
     split
-        .decay_to_slot(limit, first_segment + second_segment)
+        .decay_to_slot(limit, first_segment + second_segment, crate::constants::MS_PER_DAY)
         .unwrap();
-    split.decay_to_slot(limit, elapsed_slots).unwrap();
+    split.decay_to_slot(limit, elapsed_slots, crate::constants::MS_PER_DAY).unwrap();
 
     assert_eq!(split.borrowed_bucket, single.borrowed_bucket);
     assert_eq!(split.decay_remainder_ms, single.decay_remainder_ms);
@@ -47,11 +47,11 @@ fn a_full_bucket_refills_completely_after_one_day() {
         ..DailyBorrowBucket::default()
     };
 
-    limits.decay_to_slot(limit, day_slots).unwrap();
+    limits.decay_to_slot(limit, day_slots, crate::constants::MS_PER_DAY).unwrap();
 
     assert_eq!(limits.borrowed_bucket, 0);
     assert_eq!(limits.decay_remainder_ms, 0);
-    assert_eq!(limits.remaining(limit, day_slots).unwrap(), limit);
+    assert_eq!(limits.remaining(limit, day_slots, crate::constants::MS_PER_DAY).unwrap(), limit);
 }
 
 #[test]

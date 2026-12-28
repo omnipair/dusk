@@ -6,19 +6,9 @@ its physical result: how much of a market's custody can leave per day. A
 guardian (up to five keys) can pause withdrawals and switch on reduce-only at
 once.
 
-The breaker is the last line of defense, so it stays minimal and reads no
-input a user can move to loosen it (owner rule, 2026-12-19). It reads no
-price, and a deposit never adds room. Its user-moved inputs are the vault
-balances behind its floors, where a floor follows a fall within hours but
-closes only half of a rise in a day, so moving balances tightens the cap quickly
-and loosens it slowly; and the transfer fee a vault withholds, which counts only within
-one instruction's change (residual 10). A V1 lesson: risk features that read user-movable state were used to
-exploit it.
-
-Code: `OutflowState` and its constants in `state/market.rs`, `transitions/outflow.rs`
-(meter math), the `ledger_checked!` / `outflow_metered!` wrappers in `lib.rs`,
-`instructions/market/set_reduce_only.rs` (guardian, pause, operator cap) and
-`ConfigureOutflowBreaker` in `instructions/futarchy/authority.rs`.
+The breaker reads no price. Deposits add no immediate room. Vault balances
+affect future capacity through the floor, and the program tracks withheld
+transfer fees when measuring a single instruction's changes.
 
 ## What is measured
 
@@ -47,27 +37,64 @@ meter. Measuring custody alone would let collateral, or collateral parked for a
 week, lift the cap on LP cash (in the v1 replay the day-one exploit bound would
 rise from $18.4k to $33.4k).
 
+## Operator settings in V2.1
+
+A burst is the most a full meter can supply at once. A refill period is the
+time it takes to restore that amount at a fixed capacity. Both meters track
+usage continuously. Neither resets at midnight. One protocol hour is 18,000
+slots at the nominal 200 ms per slot.
+
+| Market setting | Inherited | Allowed |
+|---|---:|---:|
+| Outflow burst as a share of the floor | 10% | 5–30% |
+| Outflow refill | 24 h | 6–72 h |
+| Floor rise half-life | 24 h | 6–72 h |
+| Floor fall half-life | 12 h | 1–48 h |
+| Initial floor warmup | 24 h | 6–72 h |
+| Share of the burst available to borrows and payouts | 75% | 50–90% |
+| hLP funding burst as a share of clipped depth | 30% initially | 0–50% |
+| hLP refill | 24 h | 6–72 h |
+
+A `RiskLimits` proposal replaces the seven optional settings and the required
+hLP percentage together. Zero in an override field inherits the default.
+Zero in the separate hLP percentage stops new positive funding charges.
+The operator or appointed manager uses the normal notice process (11 protocol
+days on mainnet, then a seven-day execution window). The existing
+`DailyHlpFundingLimit` proposal changes only the percentage and checks the
+current period. These updates and `OutflowCap` share one proposal family.
+
+For either meter, the program requires
+`burst_bps × 24 ≤ daily_refill_bps × refill_hours`, where the daily maximum is
+3,000 bps for outflows and 5,000 bps for hLP funding. With a six-hour period the
+largest settings are 750 and 1,250 bps respectively. The check applies to the
+normal terms even while an emergency ceiling is active. For hLP the basis can
+change and repayments can release usage separately from timed refill.
+
 ## The cap
 
-`cap = share × floor`, per meter and side, in raw tokens:
-
-- **Share:** `FutarchyAuthority::outflow_cap_bps`, default 1,000 (10% per
-  24 h), set by the futarchy authority and mirrored into each market at its
-  next interest accrual.
-- **Operator cap:** each market's operator may set an absolute daily cap per
-  side in token atoms. The smaller cap applies, but an operator cap never takes
-  a meter below 5% of its floor per day (`OUTFLOW_OPERATOR_FLOOR_BPS`), so an
-  operator can slow exits and never freeze them. The operator lowers it at
-  once (`lower_outflow_cap`); raising or clearing it is an `OutflowCap`
-  parameter change with the full operator notice. The futarchy authority may
-  clear it.
-- **Floor:** a pessimistic balance of the meter's vaults. It follows a lower
-  balance with a 12 h half-life and a higher one with a one-day half-life
-  (87.5% of a rise in 3 days; owner decision, 2026-12-23). It is fed by the balance stored at the end
-  of the previous metered instruction, weighted by elapsed time, so nothing
-  done inside one slot moves it. It is first set only from a balance that
-  stood across a slot boundary, and for its first 24 h it falls at once to any
-  lower balance, so a seed held for one slot and removed leaves no cap behind.
+- Each meter starts with the inherited or operator percentage of its floor.
+  A positive `FutarchyAuthority::outflow_cap_bps` remains an emergency ceiling
+  across upgrade. Zero means no ceiling. Futarchy can clear it with
+  `configure_outflow_breaker`. Clearing it restores the market terms, including
+  the 10% fallback where no share is set. A new authority starts with zero.
+- The operator may set an absolute burst cap in atoms per side. Its lower
+  bound is 5% of the floor. An emergency ceiling can go lower. The historical
+  minimum of one atom applies to every positive floor. The operator can
+  lower an absolute cap immediately. Raising or removing it requires notice.
+  Futarchy may clear the absolute caps separately.
+- The floor follows the balances recorded by previous instructions. No
+  same-slot time elapses. During warmup a lower observation immediately
+  lowers the floor. Afterwards each direction uses its own half-life.
+- The effective burst refills over the configured period. While a ceiling
+  is active, the slower of that rate and the emergency allowance per 24 hours
+  applies. For example, a 7.5% burst over six hours with a 10% emergency
+  ceiling refills 2.5% of a fixed floor in six hours. Without that ceiling it
+  refills 7.5%. The initial burst remains 7.5% in both cases.
+- Elapsed refill closes under the outgoing settings. Local terms change at
+  execution. A market adopts global changes when it mirrors the authority
+  at accrual. Previews apply the same ordering. A tighter limit may leave
+  usage above the new cap until enough time passes. A change to the hLP
+  period converts any fractional credit down to the new denominator.
 
 ## The level
 
@@ -75,11 +102,11 @@ Each meter keeps one level of used room in billionths of an atom.
 
 - Outflows raise it: gross, not net. An inflow lowers nothing, so no deposit
   can buy room for a later exit, its own withdrawal included.
-- It refills at `cap` per 24 h, and only by that refill.
+- Elapsed refill is the only way to lower usage.
 - An instruction that raises a level beyond its limit reverts
   `OutflowLimitExceeded` and logs what fits now and when to retry.
-  `preview_outflow` returns each side's room under the futarchy authority's
-  current share, which the next metered instruction applies. Instructions
+  `preview_outflow` returns each side's room under the current market
+  settings and emergency ceiling, which the next metered instruction applies. Instructions
   that only add assets never revert on the cap.
 - A payout its holder cannot size pays at most the room it has now under
   the payout lane (below) and leaves the rest owed for a later call, so a claim larger than one day's cap
@@ -113,8 +140,8 @@ Each meter keeps one level of used room in billionths of an atom.
 
 | Kind | Instructions | Counted | Limit |
 |---|---|---|---|
-| Borrow | `borrow` | raw outflow | 75% of the cap (owner decision, 2026-12-23), so exits always keep the last quarter |
-| Payout | `harvest`, `claim_referral_interest`, `claim_operator_revenue`, `settle_protocol_auction`, `withdraw_repaid_leverage`, `withdraw_parked_payout`, leverage closes and `decrease_leverage` (which park what does not fit) | raw outflow | the same 75%, shared with borrows: no deposit refunds a payout, so a stream of claims or a near-1x leverage loop through `withdraw_repaid_leverage` leaves LP exits and collateral withdrawals the last quarter |
+| Borrow | `borrow` | raw outflow | Configured lane share, initially 75% |
+| Payout | `harvest`, `claim_referral_interest`, `claim_operator_revenue`, `settle_protocol_auction`, `withdraw_repaid_leverage`, `withdraw_parked_payout`, leverage closes and `decrease_leverage` (which park what does not fit) | raw outflow | The same lane shared with borrows |
 | Outflow | LP exits and deposits, collateral, leverage opens and margin, repays | raw outflow | cap |
 | Liquidation | flash liquidation (both halves), emergency liquidation | nothing | none; runs during the pause |
 | hLP rescue | hLP flash (both halves), `close_insolvent_hlp` | nothing | none; stopped by the pause |
@@ -167,14 +194,16 @@ unit replay).
 
 ## Guarantee
 
-Per side and meter, over a window of length T: metered raw outflow ≤
-`cap × (1 + T / 24 h)`, where `cap` is the largest the cap was in the window.
-Deposits add no room of their own, but one that stays raises the floors, by
-half the gap a day, and the cap with them (residual 11). Within one instruction
-a fee-bearing deposit counts at its gross amount, so spendable custody can fall
-by that deposit's transfer fee beyond the bound (residual 10). Value that leaves through
-swaps, liquidations or hLP rescues is outside this bound. Any 24 h span can see
-up to about twice that cap (burst plus refill), as with every token bucket.
+For one meter over an interval of length T, let B be the largest effective
+burst and R the largest effective refill per protocol day during the interval.
+Metered outflow is at most `B + R × T / 24 h`. This includes the burst available
+at the start. Under default timing R equals B. An emergency ceiling limits
+both. Amounts use the meter's units and include the one-atom minimum.
+
+The bound covers metered flows only. Swaps, liquidations and hLP rescues
+remain outside it. A fee-bearing deposit can also reduce spendable custody by
+its transfer fee (residual 10). Historical measurements below use the settings
+specified in those runs.
 
 ## Measured
 

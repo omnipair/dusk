@@ -6,11 +6,21 @@ import tempfile
 import unittest
 
 from closeout import digest, expected_spec
-from review_v12 import changes, replay_decisions
+from review_v12 import changes, replay_decisions, reviewed_breaker
 from settlement_counts import EXPECTED, V12_EXPECTED, coverage
 
 
 class ReplayReview(unittest.TestCase):
+    def test_ceiling_cannot_raise_inherited_share(self):
+        call = b"breaker 10 10 0 1000000000000 1 1000 2000 0 0 101 = "
+        old = call + b"0 1000000000000 1 200000000000 200000000000 200 1"
+        new = call + b"0 1000000000000 1 100000000000 100000000000 100 0"
+        self.assertTrue(reviewed_breaker(old, True)[1])
+        self.assertFalse(reviewed_breaker(new, False)[1])
+        for row in (old, new[:-1] + b"1", new.replace(b"100 0", b"101 0")):
+            with self.assertRaises(ValueError):
+                reviewed_breaker(row, False)
+
     def test_limited_baseline_update(self):
         old = dict(seed_counts=dict(seed1=1, seed2=2), refusals={}, families={"exit": [2, 1]})
         update = dict(seed_counts=dict(seed1=48, seed2=2), source_sha256="s",

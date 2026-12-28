@@ -719,12 +719,20 @@ impl Market {
                 MarketParameterUpdate::DailyHlpFundingLimit {
                     max_daily_hlp_funding_bps,
                 } => {
-                    require!(
-                        *max_daily_hlp_funding_bps <= MAX_DAILY_HLP_FUNDING_BPS,
-                        ErrorCode::InvalidParameterUpdate
-                    );
+                    self.hlp_funding_limit.risk.validate(*max_daily_hlp_funding_bps)?;
                     require!(
                         self.hlp_funding_limit.max_daily_bps != *max_daily_hlp_funding_bps,
+                        ErrorCode::ParameterUpdateNotMeaningful
+                    );
+                }
+                MarketParameterUpdate::RiskLimits {
+                    overrides,
+                    max_hlp_funding_bps,
+                } => {
+                    overrides.validate(*max_hlp_funding_bps)?;
+                    require!(
+                        self.hlp_funding_limit.risk != *overrides
+                            || self.hlp_funding_limit.max_daily_bps != *max_hlp_funding_bps,
                         ErrorCode::ParameterUpdateNotMeaningful
                     );
                 }
@@ -749,6 +757,35 @@ impl Market {
         }
         next.validate()?;
         Ok(next)
+    }
+
+    /// Finish elapsed time at the outgoing terms. Changing the denominator
+    /// preserves the fraction of one atom already earned, rounded down.
+    fn apply_risk_limits(&mut self, risk: OperatorRiskOverrides, funding: u16, slot: u64) -> Result<()> {
+        let old = self.hlp_funding_limit.risk;
+        let old_bps = self.hlp_funding_limit.max_daily_bps;
+        let old_ms = old.hlp_period_ms();
+        let new_ms = risk.hlp_period_ms();
+        if risk != old {
+            self.advance_outflow_to(slot)?;
+        }
+        if funding != old_bps || new_ms != old_ms {
+            for asset in [MarketAsset::Base, MarketAsset::Quote] {
+                let limit = self.daily_limit_for_side(asset, old_bps)?;
+                let bucket = self.hlp_funding_limit.bucket_mut(asset);
+                bucket.decay_to_slot(limit, slot, old_ms)?;
+                if new_ms != old_ms {
+                    bucket.decay_remainder_ms = bucket
+                        .decay_remainder_ms
+                        .checked_mul(new_ms)
+                        .ok_or(ErrorCode::MarketMathOverflow)?
+                        / old_ms;
+                }
+            }
+        }
+        self.hlp_funding_limit.max_daily_bps = funding;
+        self.hlp_funding_limit.risk = risk;
+        Ok(())
     }
 
     /// Authenticate the immutable creation-time oracle policy, then checkpoint
@@ -816,15 +853,13 @@ impl Market {
                     MarketParameterUpdate::DailyHlpFundingLimit {
                         max_daily_hlp_funding_bps,
                     } => {
-                        // Close elapsed refill under the old rate first.
-                        let old_limit_bps = self.hlp_funding_limit.max_daily_bps;
-                        for asset in [MarketAsset::Base, MarketAsset::Quote] {
-                            let limit = self.daily_limit_for_side(asset, old_limit_bps)?;
-                            self.hlp_funding_limit
-                                .bucket_mut(asset)
-                                .decay_to_slot(limit, current_slot)?;
-                        }
-                        self.hlp_funding_limit.max_daily_bps = *max_daily_hlp_funding_bps;
+                        self.apply_risk_limits(self.hlp_funding_limit.risk, *max_daily_hlp_funding_bps, current_slot)?;
+                    }
+                    MarketParameterUpdate::RiskLimits {
+                        overrides,
+                        max_hlp_funding_bps,
+                    } => {
+                        self.apply_risk_limits(*overrides, *max_hlp_funding_bps, current_slot)?;
                     }
                     MarketParameterUpdate::Tranche {
                         junior_income_share_bps,

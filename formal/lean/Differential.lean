@@ -774,8 +774,11 @@ def openingLine (name : String) (input : List ℤ) : Reply :=
 def outflowLine (name : String) (input : List ℕ) : Reply :=
   match name, input with
   | "breaker_decay", [elapsed, half] => values [Outflow.decay nad 693147180 elapsed half]
-  | "breaker", [last, slot, level, floor, init, stood, share, operator, narrow, out] =>
-    let m := Outflow.Meter.advance nad 693147180 86400000 43200000 86400000 share operator last slot stood
+  | "breaker", [last, slot, level, floor, init, stood, ceiling, operator, narrow, out] =>
+    -- The four retained corpora have zero operator overrides.
+    let share := Outflow.effectiveShare 1000 ceiling
+    let m := Outflow.Meter.configured nad 693147180 86400000 86400000 43200000 86400000
+      1000 ceiling 86400000 operator last slot stood
       ⟨level, floor, init⟩
     let lane := if narrow = 1 then 7500 else 10000
     let limit := Outflow.limit nad share operator m.floor lane

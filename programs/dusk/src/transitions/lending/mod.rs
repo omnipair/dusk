@@ -1043,7 +1043,8 @@ impl Market {
 }
 
 impl DailyBorrowBucket {
-    pub fn decay_to_slot(&mut self, limit: u64, current_slot: u64) -> Result<()> {
+    pub fn decay_to_slot(&mut self, limit: u64, current_slot: u64, period_ms: u64) -> Result<()> {
+        require!(period_ms > 0, ErrorCode::InvalidArgument);
         let elapsed_ms = slots_to_ms(self.last_decay_slot, current_slot).ok_or(ErrorCode::InvalidArgument)?;
         if self.borrowed_bucket == 0 {
             self.decay_remainder_ms = 0;
@@ -1052,7 +1053,7 @@ impl DailyBorrowBucket {
                 .checked_mul(elapsed_ms as u128)
                 .and_then(|value| value.checked_add(self.decay_remainder_ms as u128))
                 .ok_or(ErrorCode::MarketMathOverflow)?;
-            let released = released_numerator / MS_PER_DAY as u128;
+            let released = released_numerator / period_ms as u128;
             if released >= self.borrowed_bucket as u128 {
                 self.borrowed_bucket = 0;
                 self.decay_remainder_ms = 0;
@@ -1062,16 +1063,16 @@ impl DailyBorrowBucket {
                     .borrowed_bucket
                     .checked_sub(released)
                     .ok_or(ErrorCode::MarketMathOverflow)?;
-                self.decay_remainder_ms = u64::try_from(released_numerator % MS_PER_DAY as u128)
-                    .map_err(|_| ErrorCode::MarketMathOverflow)?;
+                self.decay_remainder_ms =
+                    u64::try_from(released_numerator % period_ms as u128).map_err(|_| ErrorCode::MarketMathOverflow)?;
             }
         }
         self.last_decay_slot = current_slot;
         Ok(())
     }
 
-    pub fn record_borrow(&mut self, amount: u64, limit: u64, current_slot: u64) -> Result<()> {
-        self.decay_to_slot(limit, current_slot)?;
+    pub fn record_borrow(&mut self, amount: u64, limit: u64, current_slot: u64, period_ms: u64) -> Result<()> {
+        self.decay_to_slot(limit, current_slot, period_ms)?;
         let next_bucket = self
             .borrowed_bucket
             .checked_add(amount)
@@ -1088,9 +1089,9 @@ impl DailyBorrowBucket {
         self.borrowed_bucket = self.borrowed_bucket.saturating_sub(principal);
     }
 
-    pub fn remaining(&self, limit: u64, current_slot: u64) -> Result<u64> {
+    pub fn remaining(&self, limit: u64, current_slot: u64, period_ms: u64) -> Result<u64> {
         let mut decayed = *self;
-        decayed.decay_to_slot(limit, current_slot)?;
+        decayed.decay_to_slot(limit, current_slot, period_ms)?;
         Ok(limit.saturating_sub(decayed.borrowed_bucket))
     }
 }

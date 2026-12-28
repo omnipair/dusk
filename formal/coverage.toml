@@ -38,14 +38,14 @@ why = "a preview; searches the largest gross amount, and the credit it tests is 
 [[function]]
 file = "dusk/src/instructions/preview.rs"
 name = "handle"
-code = "b9a6f1da28168369"
+code = "8601472718078b36"
 run = "never"
 why = "a preview; the instruction computes everything again"
 
 [[function]]
 file = "dusk/src/instructions/preview.rs"
 name = "preview_hlp_funding_limit"
-code = "050bccbacf357baf"
+code = "e126441922bc9b14"
 run = "never"
 why = "a preview; the instruction computes everything again"
 
@@ -1168,8 +1168,8 @@ lean = ["Dusk.Lending.Shadow.sell"]
 file = "dusk/src/transitions/lending/mod.rs"
 name = "daily_limit_for_side"
 code = "51e2fcd9cd23db3e"
-lean = ["Dusk.Bucket.sideLimit", "Dusk.Bucket.sideLimit_bounds", "Dusk.Bucket.sideLimit_saturation", "Dusk.Bucket.remaining_mono", "Dusk.Bucket.capacity_le_of_depth_le"]
-gap = "Same-transaction hLP capacity is open. The comparison assumes unchanged bucket, clock, side and rate plus nonincreasing clipped depth. Derive the paired limit inputs and remaining capacity from the swap transition. The daily_borrow replay checks single supplied states. Bucket.day_le bounds consumption only."
+lean = ["Dusk.Bucket.sideLimit", "Dusk.Bucket.funding_rate", "Dusk.Bucket.sideLimit_bounds", "Dusk.Bucket.sideLimit_saturation", "Dusk.Bucket.remaining_mono", "Dusk.Bucket.capacity_le_of_depth_le"]
+gap = "Same-transaction hLP capacity is open. The comparison assumes unchanged bucket, clock, side, rate and period plus nonincreasing clipped depth. Derive the paired limit inputs and remaining capacity from the swap transition. The daily_borrow replay checks single supplied states. Bucket.day_le bounds consumption only."
 
 [[function]]
 file = "dusk/src/transitions/lending/mod.rs"
@@ -1180,7 +1180,7 @@ lean = ["Dusk.Lending.contribution_value"]
 [[function]]
 file = "dusk/src/transitions/lending/mod.rs"
 name = "decay_to_slot"
-code = "4092f3551fcdfc08"
+code = "2ee167a65499baab"
 lean = ["Dusk.Bucket.decay_level", "Dusk.Bucket.decay_split"]
 
 [[function]]
@@ -1762,6 +1762,14 @@ lean = ["Dusk.Deposit.Pool.paid", "Dusk.Deposit.Pool.paid_again", "Dusk.Deposit.
 
 [[function]]
 file = "dusk/src/transitions/market_config.rs"
+name = "apply_risk_limits"
+code = "fa5370389c0af7e1"
+lean = ["Dusk.Bucket.rebase_bounds", "Dusk.Bucket.checkpoint_bound", "Dusk.Outflow.policy_rate", "Dusk.Bucket.funding_rate"]
+run = "never"
+why = "Rounding model for the fraction and supplied rates. The operator transition, including checkpoint order, is exercised in Rust and LiteSVM."
+
+[[function]]
+file = "dusk/src/transitions/market_config.rs"
 name = "effective_base_fee_bps_at"
 code = "555f7f264389cdf9"
 lean = ["Dusk.Launch.Schedule.fee_bounds", "Dusk.Launch.Schedule.fee_antitone"]
@@ -1794,20 +1802,20 @@ lean = ["Dusk.Observed.Ceiling.depth_le", "Dusk.Observed.Ceiling.depth_ceiling"]
 [[function]]
 file = "dusk/src/transitions/outflow.rs"
 name = "advance"
-code = "3f04c4708e8fe007"
-lean = ["Dusk.Outflow.Meter.advance", "Dusk.Outflow.window_le"]
+code = "ba7d45b949a16f8f"
+lean = ["Dusk.Outflow.Meter.configured", "Dusk.Outflow.Meter.default_eq", "Dusk.Outflow.Meter.configured_same", "Dusk.Outflow.window_le", "Dusk.Outflow.policy_window"]
 
 [[function]]
 file = "dusk/src/transitions/outflow.rs"
 name = "cap_nad"
-code = "2d0e09d719204191"
-lean = ["Dusk.Outflow.cap_le", "Dusk.Outflow.cap_operator"]
+code = "351f80972f865955"
+lean = ["Dusk.Outflow.cap_le", "Dusk.Outflow.cap_operator", "Dusk.Outflow.share_bounds", "Dusk.Outflow.emergency_burst"]
 
 [[function]]
 file = "dusk/src/transitions/outflow.rs"
 name = "commit_outflows"
-code = "9cf49dc5871b490d"
-lean = ["Dusk.Outflow.over_iff", "Dusk.Outflow.outflow_le"]
+code = "96d11a7be62c7c23"
+lean = ["Dusk.Outflow.over_iff", "Dusk.Outflow.lane_bounds", "Dusk.Outflow.outflow_le"]
 
 [[function]]
 file = "dusk/src/transitions/outflow.rs"
@@ -1818,14 +1826,22 @@ lean = ["Dusk.Outflow.decay_near", "Dusk.Clamps.decayNad_eq", "Dusk.Clamps.decay
 [[function]]
 file = "dusk/src/transitions/outflow.rs"
 name = "limit_nad"
-code = "3d5f70d1dc675a2d"
-lean = ["Dusk.Outflow.limit", "Dusk.Outflow.over_iff"]
+code = "9fc41754a6a488e4"
+lean = ["Dusk.Outflow.limit", "Dusk.Outflow.over_iff", "Dusk.Outflow.lane_bounds"]
 
 [[function]]
 file = "dusk/src/transitions/outflow.rs"
 name = "outflow_available"
-code = "5065ef73e29f90c5"
+code = "e8e371f3d196eefc"
 lean = ["Dusk.Outflow.room_iff"]
+
+[[function]]
+file = "dusk/src/transitions/outflow.rs"
+name = "refill_terms"
+code = "b9abdb3023646cb6"
+lean = ["Dusk.Outflow.release_eq_min", "Dusk.Outflow.long_period", "Dusk.Outflow.emergency_burst"]
+run = "never"
+why = "Retained vectors use 24-hour periods. Short-period emergency selection is exercised by Rust tests. Proof assumes positive periods and already supplied terms."
 
 [[function]]
 file = "dusk/src/transitions/revenue.rs"

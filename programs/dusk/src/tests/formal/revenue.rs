@@ -108,12 +108,12 @@ fn borrow_limit(v: &mut Vectors) {
     let now = last + slots;
     vector!(v, "limit_drain", [fields[0], fields[1], fields[2], fields[3]], {
         let mut bucket = bucket;
-        bucket.decay_to_slot(limit, now)?;
+        bucket.decay_to_slot(limit, now, crate::constants::MS_PER_DAY)?;
         bucket
     } => next => [next.borrowed_bucket, next.decay_remainder_ms]);
-    let left = bucket.remaining(limit, now).unwrap();
+    let left = bucket.remaining(limit, now, crate::constants::MS_PER_DAY).unwrap();
     vector!(v, "limit_left", [fields[0], fields[1], fields[2], fields[3]],
-        bucket.remaining(limit, now)? => out => [out]);
+        bucket.remaining(limit, now, crate::constants::MS_PER_DAY)? => out => [out]);
     for amount in [
         v.small(64),
         v.near(left.into(), 0.2) as u64,
@@ -122,7 +122,7 @@ fn borrow_limit(v: &mut Vectors) {
     ] {
         vector!(v, "limit_borrow", [fields[0], fields[1], fields[2], fields[3], amount], {
             let mut bucket = bucket;
-            bucket.record_borrow(amount, limit, now)?;
+            bucket.record_borrow(amount, limit, now, crate::constants::MS_PER_DAY)?;
             bucket
         } => next => [next.borrowed_bucket, next.decay_remainder_ms]);
         vector!(v, "limit_repay", [fields[0], fields[1], amount], {

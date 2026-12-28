@@ -3,7 +3,56 @@
 What Dusk's formal verification proves about the upgrade's program code, what it only tests or assumes,
 what it does not cover, what it found, and how to reproduce every number below.
 
-**Current local hedge candidate.** The [integrated replay](FV_INSTALLED_HEDGE.md) covers 43,887 active vault observations and 3,442,504 calls across 227 families. No outputs disagreed and no one-sided refusals were recorded. The [local review](FV_FINAL_REVIEW.md) describes all 18 rounding entries. Three closed at the model level and 15 remain open. The additional daily funding comparison brings the register to 16 open entries. Lean checked 2,564 theorems. All 231 emulator scenarios passed, including two directions of guided withdrawal, and 591 direct liquidity operations reconciled. The existing 77 Kani results matched the local Rust source. The release baseline still refers to the earlier program.
+**Previous local candidate `09ad37c7`.** The [integrated replay](FV_INSTALLED_HEDGE.md) covers 43,887 active vault observations and 3,442,504 calls across 227 families. No outputs disagreed and no one-sided refusals were recorded. The [local review](FV_FINAL_REVIEW.md) describes all 18 rounding entries. Three closed at the model level and 15 remain open. The additional daily funding comparison brings the register to 16 open entries. Lean checked 2,564 theorems. All 231 emulator scenarios passed, including two directions of guided withdrawal, and 591 direct liquidity operations reconciled. The existing 77 Kani results matched the local Rust source. The release baseline still refers to the earlier program.
+
+## V2.1 operator controls
+
+**Local results before the independent review.** Two runs produced the
+same 132 recording files. Across 227 families, 3,074,250 outputs agreed,
+367,791 calls were refused by both implementations, and 463 calls fell
+outside the model. There were no differing outputs or one-sided refusals
+in the compared domain. The comparison detected 22 input and 1,171 output
+mutations. The two required price comparisons passed six seeds each.
+The two known strict gross-input differences remain diagnostics.
+
+The Lean audit checked 2,578 theorems and all 77 Kani harnesses passed.
+The emulator passed 231 scenarios, including notice and emergency clearing.
+Of 90 instruction handlers, 67 have a standalone success. All 591 direct
+liquidity records reconciled. Accounting tests for large one-call exits
+simulate mature floors from earlier balances. The dedicated policy scenarios
+use observed balances. The register retains 16 open proof obligations.
+
+The market keeps the [outflow and funding settings](OUTFLOW_BREAKER.md#operator-settings-in-v21)
+in the existing account extension. Defaults retain a 10% outflow burst and
+30% hLP funding burst with 24-hour refills. A positive global value is a
+ceiling until cleared. It cannot increase the market share. No upgrade
+instruction resets usage or clears the emergency ceiling.
+
+| Claim | Evidence | Assumptions and limits |
+|---|---|---|
+| Rates respect the 30% and 50% daily limits | Lean `Outflow.policy_rate`, `Bucket.funding_rate` and Rust boundary tests for all 67 durations | Supplied capacity basis and validated positive periods. The tests include the first disallowed basis point. |
+| The emergency ceiling limits both burst and timed refill | Lean `Outflow.emergency_burst`, `Outflow.release_eq_min`, `Outflow.long_period` | Uses the effective percentage, supplied floor and the existing one-atom minimum for positive floors. |
+| A changing schedule preserves the outflow envelope | Lean `Outflow.policy_window` | Given the step equation, a final usage bound and a refill bound on every interval. Swaps, liquidations and hLP rescues are excluded. |
+| Preview and admission differ by at most one internal unit on the shared lane | Lean `Outflow.lane_bounds` | Integer comparison only, before conversion to whole withdrawal atoms. |
+| Changing the hLP period cannot round fractional credit up | Lean `Bucket.rebase_bounds` and `Bucket.checkpoint_bound` | The prior remainder must be smaller than the old positive period. Rust tests check old-rate checkpoint order on both sides. |
+| Existing authority, notice, preview and clearing behavior | Rust and LiteSVM | Transaction examples. The full instruction sequence has no end-to-end proof. |
+
+The four recorded seeds use inherited timing and lane settings. They include
+96,000 meter transitions and 16,000 decay calls. The independent integer
+review reconstructs all seven meter outputs and the carried state on both
+sides of the change. Relative to the prior candidate, 77,028 meter records
+match byte for byte, 6,648 differ at identical inputs and 12,324 differ after
+state changes. Every changed row has an old global setting above 10%.
+These are differences between policies. Rust and Lean are compared separately
+using the same policy. The default specialization is proved in
+`Outflow.Meter.default_eq`. Nondefault settings use separate boundary and
+transaction tests.
+
+A burst is additional to timed refill. For a fixed floor and fixed emergency
+terms a 10% burst can be followed by up to another 10% of refill over one
+protocol day. The 30% and 50% limits constrain the configured refill rate.
+For hLP, principal repayments also release usage. The economic swap property
+below remains a separate obligation.
 
 ## hLP daily funding capacity
 
@@ -14,7 +63,7 @@ At `218e2c81`, the manifest cited `Dusk.Bucket.day_le` for `daily_limit_for_side
 ### What the proofs establish
 
 * **Enforcement.** [Bucket.lean](../formal/lean/Dusk/Accounting/Bucket.lean) takes each event's limit as an input. For a positive counted amount, `borrow_iff` equates acceptance in the natural-number model to fitting the remaining allowance after decay. A zero charge is skipped in Rust. `decay_split` uses one rate. It does not establish that two states supply the same rate.
-* **Cumulative bound.** Let D be the positive day duration, L the last limit, B total counted borrowing, P total repayments, and W the sum of each drain or borrow event's supplied limit times its elapsed time. Given an initial remainder below D and a successful modeled sequence ending in a borrow, `borrowed_le` gives B × D ≤ (L + P) × D + W. Under the additional assumption W ≤ L × D, `day_le` gives B ≤ 2L + P. A fixed limit over at most one day suffices. Varying limits are allowed if the weighted bound holds. Neither theorem computes L from a market or compares two swap outcomes.
+* **Cumulative bound.** Let D be one fixed positive refill duration, L the last limit, B total counted borrowing, P total repayments, and W the sum of each drain or borrow event's supplied limit times its elapsed time. Given an initial remainder below D and a successful modeled sequence ending in a borrow, `borrowed_le` gives B × D ≤ (L + P) × D + W. Under the additional assumption W ≤ L × D, `day_le` gives B ≤ 2L + P. A fixed limit over at most one refill period suffices. Varying limits are allowed if the weighted bound holds. Neither theorem computes L from a market or compares two swap outcomes.
 * **One-state cap.** `sideLimit_bounds` proves the floor of the clipped atom depth times the rate in basis points divided by 10,000. `sideLimit_saturation` shows that capping virtual atoms at the integer maximum makes no difference after clipping to a representable curve reserve. These arithmetic lemmas take the conversion inputs as given. They do not prove that every Rust computation succeeds.
 * **Conditional comparison.** `remaining_mono` and `capacity_le_of_depth_le` show that if the clipped depth does not increase, neither does remaining capacity at the same rate, stored bucket and elapsed time. Elapsed time since the last bucket update may be positive. The missing step is to derive the comparison from the swap, including updated reserves and risk observations. The depth ordering is sufficient. A proof can instead establish the remaining-capacity inequality directly, allowing for flooring.
 * **Funding charge.** [Ownership.funding_bounds](../formal/lean/Dusk/Accounting/Ownership.lean) proves the integer floor given positive target reserve and borrowed-asset unit. [ExecutionBounds.daily_measure](../formal/lean/Dusk/Accounting/ExecutionBounds.lean) substitutes either supplied basis. It assumes a positive borrowed unit and a positive translated target reserve, even on the guided branch. Agreement with Rust also needs the selected valid symmetric EMA, nonnegative native carries and successful checked arithmetic. These lemmas concern the amount charged against the allowance.
@@ -118,7 +167,7 @@ Each module starts with a summary of its theorems and their conditions; `formal/
   more than was funded; swap fees take at most half the input; launch fees stay within their settings.
 - **Positions and limits.** Debt within the limit isn't liquidatable at the same prices; an eligible position
   always has a helpful partial or an open full close; leverage steps keep reserves equal to cash plus debt but
-  for a write-off; the outflow breaker lets out at most `cap · (1 + T / day)`; the program's own breaker decay is
+  for a write-off; at 24-hour refill the breaker lets out at most `cap · (1 + T / day)`; the program's own breaker decay is
   within 115 billionths of the exact one; protection-order payouts conserve every atom.
 - **hLP vaults** (derived from the written specification `formal/SPEC-hlp.md`, not from the Rust). A rebuild keeps
   each vault's equity whole at the end price to within one market unit; its debt is the largest whole debt within

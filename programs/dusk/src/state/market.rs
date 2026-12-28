@@ -476,9 +476,10 @@ impl Default for AmmState {
     }
 }
 
-/// Largest daily share of a borrowed asset's borrow depth that hLP deposits
-/// may add as funding, and the share a new market starts at.
-pub const MAX_DAILY_HLP_FUNDING_BPS: u16 = 3_000;
+/// Initial hLP funding share on both creation and extension.
+pub const DEFAULT_HLP_FUNDING_BPS: u16 = 3_000;
+/// Maximum burst and maximum refill per protocol day, in borrow-depth bps.
+pub const MAX_DAILY_HLP_FUNDING_BPS: u16 = 5_000;
 
 /// Complete mutable fee surface. The fields remain embedded in their existing
 /// `MarketConfig`/`AmmConfig` locations so this view can be used by typed
@@ -716,18 +717,20 @@ pub struct HlpVault {
     pub fee_slot_supply: u64,
 }
 
-/// Daily limits on the funding hLP deposits add, one bucket per borrowed asset.
+/// Funding that deposits add, with a separate bucket per borrowed asset.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]
 pub struct HlpFundingLimit {
     /// Share of the borrowed asset's borrow depth that hLP deposits may add as
-    /// funding per 24 hours. It starts at `MAX_DAILY_HLP_FUNDING_BPS`.
+    /// funding per refill period. Zero is an explicit zero allowance.
     pub max_daily_bps: u16,
     /// Base funding added by the quote vault's deposits.
     pub base: DailyBorrowBucket,
     /// Quote funding added by the base vault's deposits.
     pub quote: DailyBorrowBucket,
-    /// Room for later fields without another resize.
-    pub _reserved: [u64; 8],
+    /// Market overrides occupy 14 previously reserved bytes. All zeroes inherit defaults.
+    pub risk: crate::state::OperatorRiskOverrides,
+    pub _padding: u16,
+    pub _reserved: [u64; 6],
 }
 
 impl HlpFundingLimit {
@@ -741,12 +744,11 @@ impl HlpFundingLimit {
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]
 pub struct DailyBorrowBucket {
-    /// Funding hLP deposits added, net of what was repaid. This is a 24-hour
-    /// leaky/token bucket, not an exact trailing-window sum: it permits a
-    /// full burst after idle and then refills at the configured daily rate.
+    /// Funding hLP deposits added, net of what was repaid. The bucket permits a
+    /// full burst after idle and then refills over the configured period.
     pub borrowed_bucket: u64,
     pub last_decay_slot: u64,
-    /// Numerator remainder from `limit * elapsed_ms / MS_PER_DAY`. For a fixed
+    /// Numerator remainder from `limit * elapsed_ms / period_ms`. For a fixed
     /// absolute limit, carrying it makes refill independent of how often the
     /// bucket is checkpointed. The bps-derived absolute limit can still move
     /// when conservative market depth changes.
@@ -874,7 +876,7 @@ impl Market {
     }
 
     /// The fields `extend_market` appends to an account laid out before them:
-    /// the hLP funding limit, at `MAX_DAILY_HLP_FUNDING_BPS`, and the oracle
+    /// the hLP funding limit, at `DEFAULT_HLP_FUNDING_BPS`, and the oracle
     /// ceiling's loss record, at zero.
     /// Bytes `extend_market` appends.
     pub const APPENDED_SPACE: usize = HlpFundingLimit::INIT_SPACE + core::mem::size_of::<u128>();
@@ -892,7 +894,7 @@ impl Market {
             ErrorCode::MarketAlreadyExtended
         );
         Ok(HlpFundingLimit {
-            max_daily_bps: MAX_DAILY_HLP_FUNDING_BPS,
+            max_daily_bps: DEFAULT_HLP_FUNDING_BPS,
             ..HlpFundingLimit::default()
         })
     }
@@ -1121,17 +1123,13 @@ impl anchor_lang::Space for Box<MarketSide> {
 // reserve and leverage collateral vaults, the custody meter all three. Inflows
 // never add room, and no meter reads a price. See `transitions/outflow.rs` and
 // `docs/OUTFLOW_BREAKER.md`.
-/// Default share of a meter's floor that may leave per 24 hours (10%). The
-/// futarchy authority may change the protocol-wide share; each market mirrors
-/// it in `OutflowState::cap_bps`.
+/// Default market burst, with a 24-hour default refill. The optional
+/// futarchy ceiling in `OutflowState::cap_bps` can only tighten this policy.
 pub const DEFAULT_OUTFLOW_CAP_BPS: u16 = 1_000;
-/// Borrows and payouts that no deposit refunds (claims, repaid leverage
-/// withdrawals) may fill at most this share of a meter's cap, so LP exits and
-/// collateral withdrawals always keep at least the rest of each day's capacity.
+/// Default share of a meter's burst available to borrows and payouts.
 pub const OUTFLOW_LANE_SHARE_BPS: u16 = BPS_DENOMINATOR / 4 * 3;
-/// However low the operator sets its absolute cap, each meter keeps at least
-/// this share of its floor per 24 hours (unless the protocol share is lower),
-/// so an operator can slow exits but never freeze them.
+/// Minimum operator burst as a share of the floor. The emergency ceiling
+/// can impose a smaller share.
 pub const OUTFLOW_OPERATOR_FLOOR_BPS: u16 = 500;
 /// The floor follows a lower balance with this half-life ...
 pub const OUTFLOW_FLOOR_FALL_HALF_LIFE_MS: u64 = 12 * 60 * 60 * 1_000;
@@ -1172,7 +1170,7 @@ pub struct OutflowSide {
     /// mint]`, fixed at market creation. The other two keys live in
     /// `MarketSide`.
     pub leverage_vault: Pubkey,
-    /// Operator's absolute daily cap in raw atoms; zero means none. The
+    /// Operator's absolute burst cap in raw atoms; zero means none. The
     /// effective cap of each meter is the smaller of this and the share cap.
     pub operator_cap: u64,
 }
@@ -1201,11 +1199,11 @@ pub enum OutflowKind {
     /// Not metered: moves no custody, or is a swap, which the breaker
     /// excludes (checked by a test of the entry-point list).
     None,
-    /// May fill a meter to `OUTFLOW_LANE_SHARE_BPS` of its cap.
+    /// May fill a meter to its configured lane share.
     Borrow,
     /// A payout no deposit refunds: a claim (harvest, referral, operator
     /// revenue, protocol auction) or a repaid leverage withdrawal. May fill a
-    /// meter to `OUTFLOW_LANE_SHARE_BPS` of its cap, so a stream of payouts can
+    /// meter to its configured lane share, so a stream of payouts can
     /// never take the room LP exits and collateral withdrawals need.
     Payout,
     /// May fill a meter to its cap.

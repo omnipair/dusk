@@ -23,7 +23,9 @@ CLAIMS = {
             "ExecutionBounds.deposit_iff", "ExecutionBounds.withdrawal_iff", "ExecutionBounds.senior_supply",
             "ExecutionBounds.quote_after_prefix", "ExecutionBounds.fallback_rate", "ExecutionBounds.book_at_mark",
             "ExecutionBounds.no_funding"),
-    "007": ("InstalledHedge.joint", "InstalledHedge.booked", "InstalledHedge.static_preserved",
+    "007": ("Bucket.sideLimit_bounds", "Bucket.capacity_le_of_depth_le", "Bucket.funding_rate",
+            "Bucket.rebase_bounds", "Bucket.checkpoint_bound", "Bucket.borrowed_le",
+            "InstalledHedge.joint", "InstalledHedge.booked", "InstalledHedge.static_preserved",
             "InstalledHedge.holder_bound", "InstalledHedge.dust_from_floor", "InstalledHedge.shared_dust",
             "InstalledHedge.conditional_match", "InstalledHedge.nearest_bracket",
             "InstalledHedge.outside_claim", "InstalledHedge.gap_numerator", "InstalledHedge.gain_bound",
@@ -53,7 +55,10 @@ CLAIMS = {
             "Interval.div_checked_iff", "Interval.div_checked_has", "Interval.corners_narrow",
             "Interval.singleRatio_checked", "Interval.fast_corners", "Interval.all_refines",
             "Interval.mul_caller", "Interval.div_caller", "Interval.checked_mul_has", "Interval.quotient_bit_eq"),
-    "010": ("Outflow.window_le", "Outflow.decay_near"),
+    "010": ("Outflow.window_le", "Outflow.decay_near", "Outflow.share_bounds",
+            "Outflow.emergency_burst", "Outflow.lane_bounds", "Outflow.policy_rate",
+            "Outflow.release_eq_min", "Outflow.policy_window", "Outflow.Meter.configured_same",
+            "Outflow.Meter.default_eq"),
 }
 
 

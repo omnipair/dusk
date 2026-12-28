@@ -8,7 +8,7 @@ import { PublicKey, AddressLookupTableAccount } from "@solana/web3.js";
 import {
   anchorParameterUpdate, assertProposalTitle, assertProposalUri, canonicalParameterUpdates,
   centerControllerParameterUpdate, concentrationParameterUpdate, createProposalMetadata,
-  dailyHlpFundingLimitParameterUpdate, emaHalfLivesParameterUpdate, feeParameterUpdate,
+  dailyHlpFundingLimitParameterUpdate, riskLimitsParameterUpdate, emaHalfLivesParameterUpdate, feeParameterUpdate,
   outflowCapParameterUpdate, parameterUpdateFromAnchor,
   irmParameterUpdate, NAD, standardLaunchFeeParameterUpdate, trancheParameterUpdate,
   resolveProposalDescriptionUri, tryFetchProposalDescription,
@@ -204,9 +204,21 @@ assert.throws(
   () => canonicalParameterUpdates([dailyHlpFundingLimitParameterUpdate(1_000), dailyHlpFundingLimitParameterUpdate(2_000)]),
   /more than once/
 );
-// The daily-limit family's two updates round-trip through Anchor's
-// encoding, and a proposal carries one of them.
+const fast = { outflowCapBps: 750, outflowRefillHours: 6, hlpRefillHours: 6 };
+const risk = (overrides, maxHlpFundingBps = 1_250) => riskLimitsParameterUpdate({ overrides, maxHlpFundingBps });
+assert.throws(() => risk({ ...fast, outflowCapBps: 751 }), /30%/);
+assert.throws(() => risk({ outflowRefillHours: 6 }), /30%/);
+assert.throws(() => risk(fast, 1_251), /50%/);
+assert.throws(() => risk({ warmupHours: 5 }), /warmupHours/);
+assert.throws(() => risk({ laneShareBps: 9_001 }), /laneShareBps/);
+assert.throws(() => risk({ floorFallHours: 1.5 }), /floorFallHours/);
+assert.throws(() => risk({ outflowCapBps: 0 }), /outflowCapBps/);
+assert.throws(() => canonicalParameterUpdates([risk(fast), dailyHlpFundingLimitParameterUpdate(1_000)]), /more than once/);
+assert.equal(anchorParameterUpdate(risk({}, 0)).riskLimits.overrides.hlpRefillHours, 0);
 for (const daily of [
+  risk({}, 0),
+  risk({ floorRiseHours: 72, floorFallHours: 1, warmupHours: 6, laneShareBps: 9_000, ...fast }),
+  risk({ outflowCapBps: 3_000, hlpRefillHours: null }, 5_000),
   dailyHlpFundingLimitParameterUpdate(2_000),
   outflowCapParameterUpdate({ baseAmount: 5_000_000n, quoteAmount: 0 }),
 ]) {

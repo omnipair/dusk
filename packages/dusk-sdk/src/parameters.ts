@@ -23,8 +23,9 @@ export const MAX_PARAMETER_FEE_BPS = 5_000;
 export const MAX_CONCENTRATION_AMPLIFICATION_NAD = 2_000n * NAD;
 export const MAX_FEE_COEFFICIENT_NAD = 100n * NAD;
 export const MAX_VOLATILITY_ACCUMULATOR_NAD = 10n * NAD;
-/** Largest daily share of borrow depth hLP deposits may add as funding. */
-export const MAX_DAILY_HLP_FUNDING_BPS = 3_000;
+export const DEFAULT_HLP_FUNDING_BPS = 3_000;
+export const MAX_DAILY_HLP_FUNDING_BPS = 5_000;
+export const MAX_OUTFLOW_REFILL_BPS = 3_000;
 export const MIN_CENTER_ADJUSTMENT_NAD = NAD / 1_000_000n;
 export const MAX_CENTER_ADJUSTMENT_NAD = NAD / 10n;
 export const MAX_LAUNCH_FEE_DURATION_SECONDS = 30n * 24n * 60n * 60n;
@@ -121,6 +122,17 @@ export interface IrmUpdate {
   halfLifeMs: BN;
 }
 
+/** A complete market policy replacement. Each null field inherits its protocol default. */
+export interface OperatorRiskOverrides {
+  outflowCapBps: number | null;
+  outflowRefillHours: number | null;
+  floorRiseHours: number | null;
+  floorFallHours: number | null;
+  warmupHours: number | null;
+  laneShareBps: number | null;
+  hlpRefillHours: number | null;
+}
+
 export type ParameterUpdate =
   | { kind: "fee"; profile: FeeProfile }
   | {
@@ -139,6 +151,7 @@ export type ParameterUpdate =
       centerPriceMs: BN;
     }
 
+  | { kind: "riskLimits"; overrides: OperatorRiskOverrides; maxHlpFundingBps: number }
   | { kind: "dailyHlpFundingLimit"; maxDailyHlpFundingBps: number }
   | { kind: "outflowCap"; baseAmount: BN; quoteAmount: BN }
   | {
@@ -500,13 +513,48 @@ export function emaHalfLivesParameterUpdate(input: {
   };
 }
 
-/** The daily limit on the funding hLP deposits add. */
+/** Replace all seven overrides together. Omitted fields reset to defaults.
+ * The funding percentage is required because zero disables new funding.
+ * Hours are measured in protocol slots. */
+export function riskLimitsParameterUpdate(input: {
+  overrides?: Partial<OperatorRiskOverrides>;
+  maxHlpFundingBps: number;
+}): Extract<ParameterUpdate, { kind: "riskLimits" }> {
+  const optional = (name: keyof OperatorRiskOverrides, low: number, high: number) => {
+    const value = input.overrides?.[name];
+    if (value == null) return null;
+    if (!Number.isInteger(value) || value < low || value > high) {
+      throw new Error(`${name} must be null or an integer from ${low} to ${high}`);
+    }
+    return value;
+  };
+  const overrides = {
+    outflowCapBps: optional("outflowCapBps", 500, MAX_OUTFLOW_REFILL_BPS),
+    outflowRefillHours: optional("outflowRefillHours", 6, 72),
+    floorRiseHours: optional("floorRiseHours", 6, 72),
+    floorFallHours: optional("floorFallHours", 1, 48),
+    warmupHours: optional("warmupHours", 6, 72),
+    laneShareBps: optional("laneShareBps", 5_000, 9_000),
+    hlpRefillHours: optional("hlpRefillHours", 6, 72),
+  };
+  const { maxHlpFundingBps } = input;
+  assertBps(maxHlpFundingBps, "maxHlpFundingBps", MAX_DAILY_HLP_FUNDING_BPS);
+  if ((overrides.outflowCapBps ?? 1_000) * 24 > MAX_OUTFLOW_REFILL_BPS * (overrides.outflowRefillHours ?? 24)) {
+    throw new Error("outflow refill exceeds 30% per protocol day");
+  }
+  if (maxHlpFundingBps * 24 > MAX_DAILY_HLP_FUNDING_BPS * (overrides.hlpRefillHours ?? 24)) {
+    throw new Error("hLP refill exceeds 50% per protocol day");
+  }
+  return { kind: "riskLimits", overrides, maxHlpFundingBps };
+}
+
+/** Only change the hLP burst. The program checks it against the market's existing refill period. */
 export function dailyHlpFundingLimitParameterUpdate(maxDailyHlpFundingBps: number): ParameterUpdate {
   assertBps(maxDailyHlpFundingBps, "maxDailyHlpFundingBps", MAX_DAILY_HLP_FUNDING_BPS);
   return { kind: "dailyHlpFundingLimit", maxDailyHlpFundingBps };
 }
 
-/** The operator's absolute daily outflow cap per side, in raw atoms; zero
+/** The operator's absolute outflow burst cap per side, in raw atoms; zero
  * means none. Raising it waits the operator notice. Shares the daily-limit
  * family. */
 export function outflowCapParameterUpdate(input: {
@@ -547,6 +595,7 @@ export const parameterUpdate = {
   irm: irmParameterUpdate,
   emaHalfLives: emaHalfLivesParameterUpdate,
 
+  riskLimits: riskLimitsParameterUpdate,
   dailyHlpFundingLimit: dailyHlpFundingLimitParameterUpdate,
   outflowCap: outflowCapParameterUpdate,
   centerController: centerControllerParameterUpdate,
@@ -568,6 +617,9 @@ export function assertParameterUpdate(update: ParameterUpdate): void {
       emaHalfLivesParameterUpdate(update);
       return;
 
+    case "riskLimits":
+      riskLimitsParameterUpdate(update);
+      return;
     case "dailyHlpFundingLimit":
       dailyHlpFundingLimitParameterUpdate(update.maxDailyHlpFundingBps);
       return;
@@ -593,6 +645,7 @@ export function parameterFamilyCode(update: ParameterUpdate): ParameterFamilyCod
       return 2;
     case "emaHalfLives":
       return 3;
+    case "riskLimits":
     case "dailyHlpFundingLimit":
     case "outflowCap":
       return 4;
@@ -654,6 +707,23 @@ export function anchorParameterUpdate(update: ParameterUpdate): DuskDefinedInput
         },
       };
 
+    case "riskLimits": {
+      const r = update.overrides;
+      return {
+        riskLimits: {
+          maxHlpFundingBps: update.maxHlpFundingBps,
+          overrides: {
+            outflowCapBps: r.outflowCapBps ?? 0,
+            outflowRefillHours: r.outflowRefillHours ?? 0,
+            floorRiseHours: r.floorRiseHours ?? 0,
+            floorFallHours: r.floorFallHours ?? 0,
+            warmupHours: r.warmupHours ?? 0,
+            laneShareBps: r.laneShareBps ?? 0,
+            hlpRefillHours: r.hlpRefillHours ?? 0,
+          },
+        },
+      };
+    }
     case "dailyHlpFundingLimit":
       return { dailyHlpFundingLimit: { maxDailyHlpFundingBps: update.maxDailyHlpFundingBps } };
     case "outflowCap":
@@ -709,6 +779,26 @@ export function parameterUpdateFromAnchor(value: unknown): ParameterUpdate {
     });
   }
 
+  if (update.riskLimits !== undefined) {
+    const fields = objectValue(update.riskLimits, "risk limits");
+    const r = objectValue(fields.overrides, "operator risk overrides");
+    const read = (key: keyof OperatorRiskOverrides) => {
+      const n = numberField(r, key);
+      return n === 0 ? null : n;
+    };
+    return riskLimitsParameterUpdate({
+      maxHlpFundingBps: numberField(fields, "maxHlpFundingBps"),
+      overrides: {
+        outflowCapBps: read("outflowCapBps"),
+        outflowRefillHours: read("outflowRefillHours"),
+        floorRiseHours: read("floorRiseHours"),
+        floorFallHours: read("floorFallHours"),
+        warmupHours: read("warmupHours"),
+        laneShareBps: read("laneShareBps"),
+        hlpRefillHours: read("hlpRefillHours"),
+      },
+    });
+  }
   if (update.dailyHlpFundingLimit !== undefined) {
     const fields = objectValue(update.dailyHlpFundingLimit, "daily hLP funding-limit update");
     return dailyHlpFundingLimitParameterUpdate(numberField(fields, "maxDailyHlpFundingBps"));

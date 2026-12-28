@@ -1333,12 +1333,11 @@ def is_position_liquidatable(m):
 
 @proof("transitions/outflow.rs", "decay_nad")
 def decay_nad(m):
-    file = "state/market.rs"
-    fall, rise = constant("OUTFLOW_FLOOR_FALL_HALF_LIFE_MS", file), constant("OUTFLOW_FLOOR_RISE_HALF_LIFE_MS", file)
     ln2 = constant("NATURAL_LOG_OF_TWO_NAD")
     half_life = m.unsigned("half_life", U64)
-    m.fact(Or(half_life == fall, half_life == rise), "its one caller passes the two breaker half-lives")
-    m.holds(maximum(half_life, 1) <= (U64 - 1) // ln2, "the const assertion's bound covers both")
+    hour = constant("MS_PER_DAY") // 24
+    m.fact(And(half_life >= hour, half_life <= 72 * hour), "all inherited or validated breaker half-lives")
+    m.holds(maximum(half_life, 1) <= (U64 - 1) // ln2, "the const assertion covers the full range")
     dt = m.unsigned("dt", U64)
     _, rest = m.divide(dt, maximum(half_life, 1))
     m.fits(rest * ln2, U64, "(dt % half_life_ms).wrapping_mul(ln 2) does not wrap")
@@ -1365,6 +1364,12 @@ def outflow_advance(m):
     m.holds(step <= distance, "a step is at most the distance")
     following = If(observed * NAD < floor, observed * NAD + step, observed * NAD - step)
     m.holds(And(following >= 0, following <= 3 * (U64 - 1) * NAD), "the next floor is in range")
+    # refill_terms compares the two ratios before rounding the release.
+    # A cap after division by BPS is at most max(floor, one atom).
+    day = constant("MS_PER_DAY")
+    m.fits(following * BPS, U128, "the emergency ceiling numerator fits")
+    m.fits(maximum(following, NAD) * 3 * day, U128, "both refill cross-products fit through 72 hours")
+    m.fits(IntVal((3 * day - 1) * (3 * day)), U64, "fractional carry rescaling fits for both periods")
 
 
 def outflow_cap(m):
@@ -1389,7 +1394,7 @@ def cap_scaled(m):
 def commit_outflows(m):
     cap, level = outflow_cap(m), m.unsigned("level", U128)
     share = Int("share")
-    m.fact(Or(share == constant("OUTFLOW_LANE_SHARE_BPS", "state/market.rs"), share == BPS), "limit_share_bps")
+    m.fact(Or(And(share >= 5000, share <= 9000), share == BPS), "configured or inherited lane, or full burst")
     m.holds(cap * share < U128 - 1, "the limit never saturates")
     over = minimum(level * BPS * BPS, U128 - 1) > cap * share
     m.holds(over == (level * BPS * BPS > cap * share), "a saturated level is still over the limit")

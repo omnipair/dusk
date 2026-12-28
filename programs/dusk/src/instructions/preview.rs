@@ -276,7 +276,7 @@ pub struct PreviewOutflow {
     pub quote_cash: u64,
     pub quote_custody: u64,
     pub quote_borrow: u64,
-    /// Each side's cash-meter cap: how much refills per 24 hours.
+    /// Each side's cash-meter burst cap. The refill period can vary by market.
     pub base_daily_cap: u64,
     pub quote_daily_cap: u64,
 }
@@ -655,7 +655,7 @@ pub struct PreviewOutflowRoom<'info> {
 }
 
 impl<'info> PreviewOutflowRoom<'info> {
-    /// Outflow circuit breaker room now, under the global cap share the next
+    /// Outflow circuit breaker room now, under the market terms and ceiling the next
     /// metered instruction applies. Reads only the breaker state, so it needs
     /// no oracle.
     pub fn handle(ctx: Context<Self>) -> Result<PreviewOutflow> {
@@ -665,9 +665,10 @@ impl<'info> PreviewOutflowRoom<'info> {
         let outflow = market.outflow_available(slot, cap_bps, crate::state::OutflowKind::Outflow)?;
         let borrow = market.outflow_available(slot, cap_bps, crate::state::OutflowKind::Borrow)?;
         let mut state = *market.outflow;
-        state.advance(slot)?;
+        let risk = &market.hlp_funding_limit.risk;
+        state.advance(slot, risk)?;
         state.cap_bps = cap_bps;
-        let daily_cap = |side: usize| u64::try_from(state.cap_nad(0, side) / u128::from(NAD)).unwrap_or(u64::MAX);
+        let daily_cap = |side: usize| u64::try_from(state.cap_nad(0, side, risk) / u128::from(NAD)).unwrap_or(u64::MAX);
         Ok(PreviewOutflow {
             withdrawals_paused: market.outflow.withdrawals_paused,
             base_cash: outflow[0][0],
@@ -1458,7 +1459,7 @@ fn preview_hlp_funding_limit(
         MarketAsset::Base => market.hlp_funding_limit.base,
         MarketAsset::Quote => market.hlp_funding_limit.quote,
     };
-    let remaining = bucket.remaining(daily, clock.slot)?;
+    let remaining = bucket.remaining(daily, clock.slot, market.hlp_funding_limit.risk.hlp_period_ms())?;
     if remaining == 0 {
         return Ok((HlpDepositStatus::DailyLimitUsed, 0, 0));
     }

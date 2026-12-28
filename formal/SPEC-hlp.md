@@ -17,6 +17,14 @@ not a model edit. Each promise is labelled with its evidence: **proved** (Lean, 
 
 ## Daily funding capacity
 
+The burst is the floor of the clipped borrow depth times the configured
+share. The default is 30% with a 24-hour refill. A noticed operator change
+can select 0–50% and 6–72 hours subject to at most 50% refill per protocol
+day. The comparison below holds the period fixed across both executions.
+An operator update first checkpoints both sides at the previous rate and
+period, then converts fractional credit by flooring
+`old_remainder × new_period / old_period`. Repayments can also release usage.
+
 **Required, open for the complete transition.** For each deposit target, measure capacity in atoms of the asset its vault borrows. Compare two executions with the same initial market, common time update, slot, configuration and external inputs. One execution performs one successful swap including its ordinary settlement and risk updates. The other omits that swap. No deposit, repayment, exit, new external observation or independent intervention is inserted between the comparisons. Whenever both capacity calculations are defined, require
 
 ```text

@@ -90,9 +90,9 @@ This isn't every statement in the documentation. One that is missing here has no
 
 | Document | Claim | Proof |
 |---|---|---|
-| `docs/OUTFLOW_BREAKER.md` | A meter refills at `cap` per 24 hours, and only by that | `Outflow.window_le` |
-| | An operator's cap never takes a meter below 5% of its floor per day | `Outflow.cap_operator`, or below the protocol's share if that is lower |
-| | Nothing done inside one slot moves the floor | `Outflow.Meter.advance_same`, `Outflow.nextFloor_rise` |
+| `docs/OUTFLOW_BREAKER.md` | The total over an interval is at most the largest burst plus the largest daily rate times elapsed days | `Outflow.policy_window` given bounded releases and final usage. `Outflow.window_le` treats a fixed period |
+| | An absolute cap preserves the smaller of 5% of the floor and the effective share as burst capacity | `Outflow.cap_operator`, `Outflow.share_bounds`, `Outflow.emergency_burst` |
+| | Elapsed-time advance within one slot leaves the meter unchanged | `Outflow.Meter.configured_same`, `Outflow.nextFloor_rise` |
 | | 87% of a rise in 7 days; exits of 50% and 90% take 7 and 22 days | By hand |
 | `docs/ELAPSED_TIME.md` | Repeated operations in one slot add no economic age | `Observed.weight_same`, `Observed.Side.refresh_same_slot`, `Observed.Depths.refresh_same_slot` |
 | `docs/mutable-transfer-fees.md` | The exact fee, with its rounding and its maximum | `Fee.take_eq`, `Fee.net_eq` |
@@ -143,5 +143,5 @@ Paths are under `programs/dusk/src`.
 | `transitions/leverage.rs` | An order fills only when its true price respects its limit | `Leverage.entryLimit_iff` |
 | `transitions/liquidity/hlp/engine.rs` | Dust left in a restarted vault takes about one basis point at most | `Entry.restart_dust` |
 | | Those who stay never owe more per receipt after an exit | `HlpDebt.exit_protects_remaining` |
-| `transitions/outflow.rs` | The cap check without a division refuses exactly the levels above the limit | `Outflow.over_iff` for exits (the whole cap). On the 75% lane of borrows and payouts the shown limit is floored twice: the check never refuses a level at or below it and refuses every level more than one unit (a billionth of an atom) above it, and may accept that one unit (`Outflow.over_limit`, `Outflow.over_of_limit`) |
+| `transitions/outflow.rs` | The cap check without a division refuses exactly the levels above the limit | `Outflow.over_iff` for exits (the whole cap). For configured lanes `Outflow.lane_bounds` bounds the rounding difference by one internal unit. On the default 75% lane of borrows and payouts the shown limit is floored twice: the check never refuses a level at or below it and refuses every level more than one unit (a billionth of an atom) above it, and may accept that one unit (`Outflow.over_limit`, `Outflow.over_of_limit`) |
 | `transitions/revenue.rs` | Finite precision never permits a free purchase | `Revenue.sale_price_pos` |
