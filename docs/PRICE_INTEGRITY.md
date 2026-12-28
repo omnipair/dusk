@@ -1,5 +1,13 @@
 # Price integrity
 
+The [current replay](VERIFICATION_RESOLUTION.md) applies the owner's verified rounding rule.
+All 246 verified-charge and 246 equal-net tests pass. The original fixed-gross comparison
+remains a diagnostic. It reports two changes from divergence fee rounding and the vault's
+settlement contribution. The independent checks reject unexplained improvements.
+The [previous review](VERIFICATION_CLOSEOUT.md) explains the share-scaling proof,
+integer constant-product proceeds and all three historical examples.
+The original whole-instruction scope follows.
+
 What every instruction may do to the executable price and depth, why, and how
 much of that is proved, bounded, tested or only assumed. Written against
 `6cca9378`; the tests are in
@@ -397,11 +405,20 @@ movers with their own rows (M-ramp, M-recenter); they decide once per slot.
 
 ## 7. Lean statement and evidence
 
-### 7.1 The proof obligation
+### 7.1 Compiled results and remaining proof obligation
 
-A statement of the obligation in Lean syntax; it is not compiled, and
-`trace`, `curveTrade`, `stepToward`, `funded` and `scheduled` name the models
-it would need (most exist in `formal/lean/` under other names, section 7.2).
+[Integrity.lean](../formal/lean/Dusk/Curve/Integrity.lean) proves the live price-ray
+trace theorem, the loss-only depth bound, the sale-then-loss bound and two-sided
+ideal constant-product quote bounds. The general observation theorem requires an
+explicit stability proof for the chosen price reader. Its concrete instance is
+the reserve ratio. The implementation correspondence, concentrated cache,
+oracle-specific elasticity and complete handler trace remain open.
+
+Distinguish the curve output for equal net input from what a trader receives for
+equal gross input. Dynamic fees, settlement rounding and recovery bonuses change
+the latter. The [closeout report](VERIFICATION_CLOSEOUT.md) records three failures
+of the gross comparison. The following earlier design sketch describes the wider
+target and is not part of the Lean build.
 
 ```lean
 /-- Executable curve state: priced point (nad), center, shape, guided report. -/

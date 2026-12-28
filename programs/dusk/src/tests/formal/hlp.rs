@@ -603,10 +603,14 @@ fn rebuilt(v: &mut Vectors, market: &Market) {
     for asset in ASSETS {
         input.push(market.hlp_live_reserve(asset).unwrap());
     }
-    v.line("rebuilt", &input, || {
+    if v.line("rebuilt", &input, || {
         let plan = prepare_concentrated_hlp_transition_at_current_state(market)?;
         Ok(rebuild_outputs(&plan))
-    });
+    }) {
+        let mut installed = market.clone();
+        let refusal = installed.rebuild_hlp_vaults().err().map(|e| format!("{e:?}"));
+        v.installed(&installed, refusal);
+    }
 }
 
 /// Swaps in hedged pools: how each trade ends, what its settlement installs,
@@ -689,22 +693,27 @@ fn settlements(v: &mut Vectors, owed: bool) {
             input.extend([book.0, book.1]);
             input
         });
-        if prepared
-            .finalize_state(&mut after, 1, 0, ProtocolAuctionSplit::default())
-            .is_err()
-        {
+        let Ok(settled) = prepared.finalize_state(&mut after, 1, 0, ProtocolAuctionSplit::default()) else {
             continue;
-        }
+        };
         let Some(input) = input else {
             continue;
         };
-        // The trade installed that plan.
-        assert_eq!(after.base_hlp_vault.srlp_shares, plan.final_base_srlp_shares);
-        assert_eq!(after.quote_hlp_vault.srlp_shares, plan.final_quote_srlp_shares);
-        assert_eq!(after.base_hlp_vault.debt_shares, plan.final_base_debt_shares);
-        assert_eq!(after.quote_hlp_vault.debt_shares, plan.final_quote_debt_shares);
+        // The first settlement is checked at installation in PreparedSwap.
+        // The final receipt also includes any adjustment to the installed book.
+        for (i, receipt) in [settled.base_rebalance, settled.quote_rebalance].iter().enumerate() {
+            let actual = [after.base_hlp_vault, after.quote_hlp_vault][i];
+            let shares = i128::from(vaults[i].srlp_shares) + i128::from(receipt.srlp_mint_amount)
+                - i128::from(receipt.srlp_burn_amount);
+            let start = Debt::shares_to_debt(vaults[i].debt_shares, index[1-i]).unwrap();
+            let end_debt = Debt::shares_to_debt(actual.debt_shares, index[1-i]).unwrap();
+            assert_eq!(i128::from(actual.srlp_shares), shares);
+            assert_eq!(end_debt as i128 - start as i128, receipt.debt_delta);
+            assert_eq!(receipt.current_swap_fee_eligible_srlp_shares, vaults[i].srlp_shares);
+        }
         let _ = (&kept, &own, &equity, ordinary);
         v.line("settled", &input, || Ok(rebuild_outputs(&plan)));
+        v.installed(&after, None);
         market = after;
         if !owed {
             entries(v, &market, atoms);
@@ -970,6 +979,12 @@ fn entries(v: &mut Vectors, market: &Market, atoms: [u64; 2]) {
             let mut m = before.clone();
             checkpoint_hlp_yield_from_srlp(&mut m, MarketAsset::Base)?;
             checkpoint_hlp_yield_from_srlp(&mut m, MarketAsset::Quote)?;
+            // Compare the live and principal populations separately. The
+            // waiting fees just checkpointed are the old cohort's entitlement.
+            assert_eq!(vault(&m).unallocated_base_swap_fee_amount, vault(&after).unallocated_base_swap_fee_amount);
+            assert_eq!(vault(&m).unallocated_quote_swap_fee_amount, vault(&after).unallocated_quote_swap_fee_amount);
+            assert_eq!(vault(&m).hlp_supply + receipt.hlp_amount, vault(&after).hlp_supply);
+            assert_eq!(vault(&m).principal_supply()? + receipt.hlp_amount, vault(&after).principal_supply()?);
             let premium = match m.protected_recenter_value(target, false)? {
                 Some((reserve, bucket)) => {
                     u64::try_from(mul_div_ceil_u128(u128::from(deposit), bucket, reserve + bucket)?).unwrap()
@@ -1002,24 +1017,26 @@ fn entries(v: &mut Vectors, market: &Market, atoms: [u64; 2]) {
             (MarketAsset::Quote, vault(&after).unallocated_quote_swap_fee_amount),
         ]
         .map(|(asset, amount)| asset_value_in_target_nad_with_prices(&after, prices, asset, amount, target).unwrap());
-        // `entry`: the exact values before and after, what the backing adds (in parts of a unit), the waiting
-        // fees' value, the live and the principal receipts, the parts of a unit; then, for the fairness theorems,
-        // the deposit, the bucket premium, the settlement rounding the entry pays, the units of an atom of the
-        // target and the leftover in atoms.
-        let input = [
-            nav_before,
-            nav_after,
-            u128::from(backing) * unit(target) * precision,
-            fees[0] + fees[1],
-            receipts.into(),
-            receipts_before.into(),
-            precision,
-            deposit.into(),
-            premium.into(),
-            rounding.into(),
-            unit(target),
-            left.into(),
+        let borrowed = target.opposite();
+        // Compare an independent valuation of both snapshots. The second snapshot is
+        // observed, not predicted. The mint calculation takes no NAV or backing input.
+        let (reserve, bucket) = before.protected_recenter_value(target, false).unwrap().unwrap_or((1, 0));
+        let mut input = vec![
+            side as u128, prices.base_in_quote_e18(), unit(target), unit(borrowed), precision,
+            deposit.into(), bucket, reserve, rounding.into(), left.into(), receipts.into(), receipts_before.into(),
+            vault(&after).unallocated_base_swap_fee_amount.into(), vault(&after).unallocated_quote_swap_fee_amount.into(),
         ];
-        v.line("entry", &input, || Ok(vec![receipt.hlp_amount.to_string()]));
+        for snapshot in [&before, &after] {
+            input.extend([
+                u128::from(snapshot.curve_reserve(target).unwrap()), u128::from(snapshot.curve_reserve(borrowed).unwrap()),
+                u128::from(snapshot.base_side.shares.srlp_supply), u128::from(vault(snapshot).srlp_shares),
+                vault(snapshot).debt_shares, snapshot.debt.borrow_index(borrowed),
+            ]);
+        }
+        v.line("entry_v2", &input, || {
+            let out = [u128::from(premium), u128::from(backing), nav_before, nav_after,
+                fees[0] + fees[1], u128::from(receipt.hlp_amount)];
+            Ok(out.map(|amount| amount.to_string()).to_vec())
+        });
     }
 }

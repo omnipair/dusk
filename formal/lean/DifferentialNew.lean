@@ -78,6 +78,7 @@ def compare (lines : String → List ℕ → Reply) (s : State) (line : String) 
   | [call, result] =>
     match call.splitOn " " with
     | name :: input =>
+      if input.any (fun v => v.toNat?.isNone) then failed s name line "invalid natural" else
       let said : Option String := match lines name (input.filterMap String.toNat?) with
         | .value out => some (" ".intercalate out)
         | .err => some "err"
@@ -127,10 +128,11 @@ end DifferentialNew
 
 def main (args : List String) : IO UInt32 := do
   let mut bad := false
+  if args.isEmpty then return 2
   for file in args do
     let mut s : DifferentialNew.State := {}
     for line in ← IO.FS.lines file do s := DifferentialNew.compare DifferentialNew.lines s line
     IO.println s!"== {file}"
     DifferentialNew.report s
-    bad := bad || !s.failures.isEmpty
+    bad := bad || s.tallies.isEmpty || !s.failures.isEmpty || s.tallies.toList.any (fun t => t.2.skipped > 0)
   return if bad then 1 else 0

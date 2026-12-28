@@ -4,7 +4,7 @@ import Mathlib.Tactic.Positivity
 import Mathlib.Tactic.Ring
 
 /-!
-# The daily borrow limit
+# Daily funding bucket and supplied limits
 
 `DailyBorrowBucket` fills with what is borrowed and drains by the limit once per day, evenly and
 without losing the fraction of an atom between two calls. A borrow has to leave the bucket at or
@@ -299,6 +299,54 @@ theorem day_le (hD : 0 < D) {es : List Event} {s' : State} (hr : s.remainder < D
   refine Nat.le_of_mul_le_mul_right ?_ hD
   have : (2 * limit + (es.map Event.repaid).sum) * D = limit * D + limit * D + (es.map Event.repaid).sum * D := by ring
   omega
+
+/-- The borrowed side's daily cap, given the already converted virtual
+reserve and the actual reserve in atoms. The caller selects the side.
+Successful Rust conversions and the supplied depths are external premises. -/
+def sideLimit (virtualAtoms curveAtoms bps : ℕ) : ℕ :=
+  min virtualAtoms curveAtoms * bps / 10000
+
+theorem sideLimit_bounds (virtualAtoms curveAtoms bps : ℕ) :
+    let n := min virtualAtoms curveAtoms * bps
+    let l := sideLimit virtualAtoms curveAtoms bps
+    l * 10000 ≤ n ∧ n < (l + 1) * 10000 := by
+  unfold sideLimit
+  dsimp only
+  omega
+
+/-- When converting the virtual depth only saturates the integer result
+at the atom maximum, the recorded curve reserve already enforces that
+maximum. This is the single-state formula used by the replay. -/
+theorem sideLimit_saturation {reserve maxAtoms : ℕ} (hr : reserve ≤ maxAtoms)
+    (depth atom bps : ℕ) :
+    sideLimit (min (depth / atom) maxAtoms) reserve bps =
+      min (depth / atom) reserve * bps / 10000 := by
+  simp only [sideLimit, min_assoc, min_eq_right hr]
+
+/-- Compare the same stored bucket at the same evaluation time. Elapsed
+time since the previous update can be nonzero. A smaller cap can drain
+at most as much usage and leaves at most as much available capacity. -/
+theorem remaining_mono {lo hi : ℕ} (h : lo ≤ hi) :
+    remaining D lo t s ≤ remaining D hi t s := by
+  have hq : (lo * t + s.remainder) / D ≤ (hi * t + s.remainder) / D :=
+    Nat.div_le_div_right (Nat.add_le_add_right (Nat.mul_le_mul_right t h) _)
+  have hf : (decay D hi t s).filled ≤ (decay D lo t s).filled := by
+    unfold decay
+    split
+    · exact le_rfl
+    split
+    · exact le_rfl
+    split <;> split <;> dsimp only <;> omega
+  unfold remaining
+  omega
+
+/-- Conditional comparison only. There is no swap operation here. The
+market transition must still establish the ordering of clipped depths
+and preserve the bucket, its clock, side selection and rate. -/
+theorem capacity_le_of_depth_le {v₀ c₀ v₁ c₁ bps : ℕ}
+    (hd : min v₁ c₁ ≤ min v₀ c₀) :
+    remaining D (sideLimit v₁ c₁ bps) t s ≤ remaining D (sideLimit v₀ c₀ bps) t s := by
+  exact remaining_mono (Nat.div_le_div_right (Nat.mul_le_mul_right bps hd))
 
 end Bucket
 

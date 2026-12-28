@@ -152,6 +152,82 @@ fn closes(v: &mut Vectors) {
     recover(v, &market, target, slot);
 }
 
+/// Observe the boundary before rebuilding, then run the actual complete close
+/// from the original state. No decision or final receipt feeds the model.
+fn record_survivor(
+    v: &mut Vectors,
+    before: &Market,
+    waterfall: &Market,
+    plan: HlpTerminalWaterfallPlan,
+    loss: &HlpTerminalWaterfallReceipt,
+) {
+    let target = plan.target_asset;
+    let other = target.opposite();
+    let mut basis = waterfall.clone();
+    let was_wiped = before.curve_wiped();
+    let wiped = basis.curve_wiped();
+    let live = !was_wiped && !wiped;
+    if live && basis.integrated_curve_state_nad().is_err() {
+        basis.freeze_negative_hlp_vaults().unwrap();
+    }
+    let fits = live && basis.integrated_curve_state_nad().is_ok();
+    let survivor = vault(&basis, other);
+    let input: [u128; 15] = [
+        was_wiped.into(),
+        wiped.into(),
+        fits.into(),
+        before.side(target).reserves.cash_reserve.into(),
+        before.curve_reserve(target).unwrap().into(),
+        plan.expected_srlp_shares.into(),
+        plan.expected_srlp_supply.into(),
+        basis.curve_reserve(target).unwrap().into(),
+        basis.normalize_amount(1, basis.side(target).asset_decimals).unwrap(),
+        basis.base_side.shares.srlp_supply.into(),
+        survivor.srlp_shares.into(),
+        survivor.hlp_live_reserve(target).into(),
+        basis.hlp_frozen(other).into(),
+        survivor.write_off_recovery_exempt.into(),
+        basis.amm.bucket_price_anchor.into(),
+    ];
+    v.line("terminal_survivor", &input, || {
+        let mut end = before.clone();
+        let result = plan.consume(&mut end, u64::MAX);
+        let pending = fits && basis.hlp_residual_pending()?;
+        let mut receipt = match result {
+            Err(anchor_lang::error::Error::AnchorError(e))
+                if e.error_code_number == u32::from(ErrorCode::HlpCloseNeedsFlash) =>
+            {
+                return Ok([2, pending as u128, plan.target_claim.into(), 0, 0, 0, 0, 0]
+                    .map(|x| x.to_string())
+                    .to_vec());
+            }
+            other => other?,
+        };
+        let rebuilt = receipt.rebuild.take().is_some();
+        assert_eq!(&receipt, loss);
+        end.assert_market_invariants()?;
+        let survivor = vault(&end, other);
+        let ordinary = end
+            .base_side
+            .shares
+            .srlp_supply
+            .checked_sub(survivor.srlp_shares)
+            .ok_or(ErrorCode::BrokenInvariant)?;
+        let done = vault(&end, target);
+        let out: [u128; 8] = [
+            rebuilt.into(),
+            pending.into(),
+            plan.target_claim.into(),
+            ordinary.into(),
+            survivor.write_off_recovery_exempt.into(),
+            end.amm.bucket_price_anchor.into(),
+            (done.srlp_shares == 0 && done.debt_shares == 0 && done.terminal_settled).into(),
+            (rebuilt && end.hlp_residual_pending()?).into(),
+        ];
+        Ok(out.map(|x| x.to_string()).to_vec())
+    });
+}
+
 fn native(v: &mut Vectors, market: &Market, target: MarketAsset, slot: u64, terms: &[u128; 3]) {
     let borrowed = target.opposite();
     let mut after = market.clone();
@@ -171,7 +247,11 @@ fn native(v: &mut Vectors, market: &Market, target: MarketAsset, slot: u64, term
         .clone()
         .settle(InterestSource::Funding, removed, loss.interest_paid);
     let Ok((_, protocol_lost)) = shares else { return };
-    let receipt = plan.consume(&mut after, u64::MAX);
+    // Check the entire waterfall even when the following step requests a flash close.
+    let receipt = plan.consume_waterfall(&mut after, u64::MAX);
+    if let Ok(loss) = &receipt {
+        record_survivor(v, &before, &after, plan, loss);
+    }
     let paid = receipt.as_ref().map_or(0, |receipt| receipt.protocol_paid);
     let (held_target, held_borrowed) = cohort.held_interest(target);
     let input = [
@@ -197,23 +277,16 @@ fn native(v: &mut Vectors, market: &Market, target: MarketAsset, slot: u64, term
         ],
     ]
     .concat();
-    // `Dusk.Terminal.close` models the close up to its loss. The survivor's
-    // rebuild after it, and the refusal while a flash close could run, are
-    // outside the model (tested in the price-integrity suite).
-    let outside_model = match &receipt {
-        Ok(receipt) => receipt.rebuild.is_some(),
-        Err(error) => format!("{error:?}").contains("HlpCloseNeedsFlash"),
-    };
-    if !outside_model { v.line("terminal_close", &input, || {
+    v.line("terminal_close", &input, || {
         let receipt = receipt?;
         // The reported loss is the tightest limit a caller can set.
         let limit = receipt.socialized_loss;
         require!(
-            plan.consume(&mut before.clone(), limit).is_ok(),
+            plan.consume_waterfall(&mut before.clone(), limit).is_ok(),
             ErrorCode::BrokenInvariant
         );
         require!(
-            limit == 0 || plan.consume(&mut before.clone(), limit - 1).is_err(),
+            limit == 0 || plan.consume_waterfall(&mut before.clone(), limit - 1).is_err(),
             ErrorCode::BrokenInvariant
         );
         after.assert_market_invariants()?;
@@ -240,7 +313,7 @@ fn native(v: &mut Vectors, market: &Market, target: MarketAsset, slot: u64, term
             .chain(protocol)
             .map(|x| x.to_string())
             .collect())
-    }); }
+    });
 
     // Any split of a claim at any price, on the same vault.
     for _ in 0..4 {
@@ -374,7 +447,7 @@ fn recover(v: &mut Vectors, market: &Market, target: MarketAsset, slot: u64) {
     let recovery = if full { recovery } else { recovery.max(debt) };
     let index = market.debt.borrow_index(asset);
     let (total, principal) = public_debt(&mut market.debt, asset, isolated);
-    let input: Vec<u128> = vec![
+    let mut input: Vec<u128> = vec![
         isolated.into(),
         *total,
         (*principal).into(),
@@ -387,7 +460,10 @@ fn recover(v: &mut Vectors, market: &Market, target: MarketAsset, slot: u64) {
         recovery.into(),
         (*exposure(&mut market, asset.opposite())).into(),
     ];
-    let settled = market.settle_flash_recovery(&mut position.as_mut(), asset, allocation, debit, recovery, full, slot);
+    let (settled, snapshot) = crate::transitions::amm::loss_inputs::capture(|| {
+        market.settle_flash_recovery(&mut position.as_mut(), asset, allocation, debit, recovery, full, slot)
+    });
+    input.extend(snapshot.inventory);
     let done = settled.is_ok();
     v.line("recovery_settled", &input, || {
         let loss = settled?.0;

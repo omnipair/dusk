@@ -85,6 +85,11 @@ def clippy_casts(features):
 
 def casts(source):
     """Lossy casts of every build, and all numeric casts in code only Solana compiles."""
+    # Keep the payout proof tied to its conversion after moving from
+    # an unchecked cast to try_from. The checked branch must also fit.
+    for path, line in text(source, re.compile(r"\bu64::try_from\(")):
+        if source.function(path, line)[1] == "split_hlp_leftover":
+            yield path, line
     seen = set().union(*map(clippy_casts, BUILDS))
     for path, line, _ in seen:
         if path in source.lines:

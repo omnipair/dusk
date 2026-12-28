@@ -15,6 +15,108 @@ use rand::Rng;
 
 const PROTOCOL_FEE_BPS: u16 = 1_000;
 
+// Three generated markets immediately before emergency quote preparation.
+// The first needs the original spot even though the point remains covered.
+// The others require a newly underwater survivor to freeze before rebuilding.
+#[test]
+fn inventory_losses_use_the_prepared_mark_and_freeze_only_negative_equity() {
+    use crate::state::{OracleObservation, RuntimePricing};
+    for (bytes, mask, shrinks) in [
+        (include_bytes!("../fixtures/inventory-mark.bin").as_slice(), 0, false),
+        (
+            include_bytes!("../fixtures/inventory-freeze-quote.bin").as_slice(),
+            2,
+            false,
+        ),
+        (
+            include_bytes!("../fixtures/inventory-freeze-base.bin").as_slice(),
+            1,
+            true,
+        ),
+    ] {
+        let mut data = bytes;
+        let mut market = <Market as AnchorDeserialize>::deserialize(&mut data).unwrap();
+        let (slot, report, side, leverage) = <(u64, u128, u8, bool)>::deserialize(&mut data).unwrap();
+        if report != 0 {
+            market.oracle.runtime = RuntimePricing::bind(
+                market.oracle.policy,
+                OracleObservation {
+                    price_e18: report,
+                    ..Default::default()
+                },
+            );
+        }
+        let asset = MarketAsset::try_from_code(side).unwrap();
+        let mut position = if leverage {
+            Position::Leverage(LeveragePosition::deserialize(&mut data).unwrap())
+        } else {
+            Position::Borrow(BorrowPosition::deserialize(&mut data).unwrap(), asset)
+        };
+        assert!(data.is_empty());
+        market.assert_market_invariants().unwrap();
+        assert_eq!(market.amm.frozen_hlp_mask, 0);
+        // The clock and any due controller step precede the inventory sale.
+        // Compute this boundary separately so a change during quote preparation
+        // cannot silently become the expected price.
+        let mut reference = market.clone();
+        reference.prepare_amm_for_swap(slot).unwrap();
+        reference.advance_one_amm_controller_target(slot).unwrap();
+        let price = reference.current_concentrated_spot_prices_e18().unwrap().unwrap();
+        let start = reference.ordinary_curve_point_nad().unwrap();
+        let center = reference.amm.center_price_e18;
+        let expected = match mask {
+            0 => (3360000000000, 1253711525765737990901),
+            2 => (32738127310098114, 18936311376),
+            _ => (69937813790578006749180563, 1037144649137934),
+        };
+        assert_eq!((start.base_reserve, start.quote_reserve), expected);
+        let deficits = ASSETS.map(|a| market.side(a).fees.ledger.deficit);
+        let fee = LeverageCollateralFee::default();
+        let open = position.as_ref();
+        let mut prepared = market
+            .prepare_emergency_liquidation(
+                &open,
+                asset,
+                open.collateral(asset),
+                true,
+                fee,
+                fee,
+                fee,
+                0,
+                slot,
+                PROTOCOL_FEE_BPS,
+            )
+            .unwrap();
+        assert_eq!(market.ordinary_curve_point_nad().unwrap(), start);
+        assert_eq!(market.amm.frozen_hlp_mask, 0);
+        let result = market
+            .apply_emergency_liquidation(
+                &mut position.as_mut(),
+                asset,
+                &mut prepared,
+                slot,
+                PROTOCOL_FEE_BPS,
+                ProtocolAuctionSplit::default(),
+            )
+            .unwrap();
+        let settled = result.0.unwrap().lifecycle;
+        assert!(settled.socialized_principal_loss > 0 || settled.interest_written_off > 0);
+        assert_eq!(position.as_ref().shares(asset), 0);
+        assert_eq!(position.as_ref().collateral(asset), 0);
+        market.assert_market_invariants().unwrap();
+        assert_eq!(ASSETS.map(|a| market.side(a).fees.ledger.deficit), deficits);
+        assert_eq!(market.amm.frozen_hlp_mask, mask);
+        let point = market.ordinary_curve_point_nad().unwrap();
+        let inventory = market.ordinary_inventory_point_nad().unwrap();
+        assert_eq!(point, start.within_inventory(inventory).unwrap());
+        assert_eq!(point != start, shrinks);
+        assert!(point.base_reserve <= start.base_reserve && point.quote_reserve <= start.quote_reserve);
+        assert_eq!(market.amm.center_price_e18, center);
+        let end = market.current_concentrated_spot_prices_e18().unwrap().unwrap();
+        assert_eq!((end.base_e18, end.quote_e18), (price.base_e18, price.quote_e18));
+    }
+}
+
 /// `cargo test -p dusk --lib formal::positions -- --ignored`
 #[test]
 #[ignore = "writes vectors for formal/lean/Differential.lean"]
@@ -357,7 +459,9 @@ fn record(
     let (quote, plan) = (swap.quote, swap.concentrated_transition.clone().unwrap());
     let inventory = swap.inventory_settlement.is_some();
     let before = market.clone();
-    let state = apply(market).ok();
+    // Keep the original settlement error for the vector and its diagnostic.
+    let (applied, snapshot) = crate::transitions::amm::loss_inputs::capture(|| apply(market));
+    let state = applied.as_ref().ok().copied();
     let after = &*market;
     let assets = [quote.asset_in, quote.asset_in.opposite()];
     let fee_asset = MarketAsset::try_from_code(quote.fee.fee_asset).unwrap();
@@ -373,12 +477,15 @@ fn record(
         inventory || lifecycle.socialized_principal_loss > 0 || lifecycle.interest_written_off > 0
     });
     let measured = state.map(|_| leftovers(&before, after, policy, &quote));
-    // Where the plan is all the trade installed, the measurement must find its leftovers exactly.
+    // Compare the actual Q64 entitlement change to both pieces of the
+    // cash ledger. A later rematch can credit a second whole remainder.
+    let extra = snapshot.installed_credits;
+    let expected = (plan.base_leftover + extra[0], plan.quote_leftover + extra[1]);
     if !fresh {
         if let Some(measured) = measured {
             assert_eq!(
                 measured,
-                (plan.base_leftover, plan.quote_leftover),
+                expected,
                 "leftovers measured off the plan's"
             );
         }
@@ -417,14 +524,16 @@ fn record(
         let left = match (asset, measured) {
             (MarketAsset::Base, Some((base, _))) => base,
             (MarketAsset::Quote, Some((_, quote))) => quote,
-            (MarketAsset::Base, None) => plan.base_leftover,
-            (MarketAsset::Quote, None) => plan.quote_leftover,
+            (MarketAsset::Base, None) => expected.0,
+            (MarketAsset::Quote, None) => expected.1,
         };
         input.extend([paid.into(), leg, left.into()]);
     }
     input.push(fresh.into());
+    input.extend(snapshot.inventory);
+    input.extend(snapshot.book);
     v.line("position_trade", &input, || {
-        let lifecycle = state.ok_or(ErrorCode::BrokenInvariant)?.lifecycle;
+        let lifecycle = applied?.lifecycle;
         let lost = u128::from(lifecycle.socialized_principal_loss) + u128::from(lifecycle.interest_written_off);
         let mut out = assets.map(|asset| side(after, asset)).concat();
         out.extend([

@@ -1,5 +1,7 @@
 # hLP economic specification (for the Lean models)
 
+**Update, 2026-12-28.** The [admission and installed-state review](../docs/FV_ADMISSION.md) replaces the historical entry and retained-revenue results. The proof below concerns repeat deposits at a fixed mark.
+
 Differential checked against the program code of `424cb397` (`6cca9378` plus the fixes of F8, F5 and two audit findings; the same program code as `f55fc7fd`).
 
 Program: `6cca9378` (the hLP redesign of `3b83a06e` and later). The promises were extracted on 2026-12-27
@@ -12,6 +14,21 @@ Method (adopted from the external review): every model is the algorithm these so
 theorem is one of the promises below. Where the code and a promise disagree, that is a finding (section 8),
 not a model edit. Each promise is labelled with its evidence: **proved** (Lean, full domain), **tested**
 (differential on seeds 1-4), or **open**.
+
+## Daily funding capacity
+
+**Required, open for the complete transition.** For each deposit target, measure capacity in atoms of the asset its vault borrows. Compare two executions with the same initial market, common time update, slot, configuration and external inputs. One execution performs one successful swap including its ordinary settlement and risk updates. The other omits that swap. No deposit, repayment, exit, new external observation or independent intervention is inserted between the comparisons. Whenever both capacity calculations are defined, require
+
+```text
+available(after swap, slot) ≤ available(without swap, slot)
+depth = min(virtual debt reserve in whole atoms, actual curve reserve)
+limit = floor(depth × max_daily_bps / 10,000)
+available = max(0, limit − usage after decay at that limit and slot)
+```
+
+The right-hand side must be recomputed at the same evaluation slot. The last bucket write can be older than that slot. A change in the computed cap, a funding conversion for a given credited amount and a maximum executable deposit are distinct measurements. Undefined readings require separate availability review. This property permits less capacity and does not assert equality of quoted deposit sizes.
+
+[The proof review](../docs/FORMAL_VERIFICATION.md#hlp-daily-funding-capacity) separates the proved single-state cap, bucket enforcement and conditional comparison from the missing swap-to-depth argument. The historical sections below keep their original revision references.
 
 ## 0. Units and shared mechanisms
 
@@ -47,13 +64,12 @@ Promises (`engine.rs:300-318`, `README:452-476`):
   debt step, a vault may keep the larger debt and be left short of its claim by less than the claim of the
   shares it gave up (`first - shares`). The README's "never owes more than it holds" holds in value (equity is
   never negative), not always in the borrowed token: see finding H-2.
-* **R3** The part of a share a vault can't hold goes to its holders as interest, in whole target atoms
-  (`hold_hlp_leftover`, `harvest.rs:45-61`), scaled from principal receipts to live receipts; only the part of
-  an atom below that stays in the pool, for the srLP outside the vault (`rounding.rs:12-14`). Allowance
-  (derived): `rest - leftover·u_t < u_t` and the identity of R1 leave less than one target atom and one unit
-  per rebuild. **proved** `leftover_le`, `leftover_lt`, `outside_lt` (with every receipt live). With receipts
-  burned directly (forfeited), their part of the leftover also stays in the pool (`engine.rs:313-314,
-  391-398`): see open point S-2.
+* **R3** Round the residual down to whole target atoms. The live share is floored on live
+  receipts divided by total principal receipts. With no principal the entire amount waits for the
+  first mint. The complement is payable to the protocol up to remaining cash after funding. Waive
+  the rest. `Settlement.split_credit` and `EntryCheck.cash_split` cover the partition.
+  Install subtracts the paid amount from cash and live reserve and adds it to protocol pending.
+  Pricing is refitted to the remaining inventory. The sub-atom remainder stays in the pool.
 * **R4** A frozen vault keeps its shares, debt and the reserve its debt funds; it leaves nothing over.
   **proved** `Settlement.Start.frozen_kept` (definitional), **tested**.
 * **R5** The new curve reserve is the pool's own tokens, less the leftovers, plus what the new debts fund. A
@@ -65,7 +81,7 @@ Promises (`engine.rs:300-318`, `README:452-476`):
 * **Who pays R3's sub-atom.** Whoever makes a vault rebuild pays `SettlementRounding` (one atom + 3 units, at
   the higher of price and EMA) for it (`README:473-480`); section 5 lists how many rebuilds each operation
   pays. The payment covers R3's loss when the price used for the payment is not below the end price at which
-  the loss is valued (cross-asset) - see open point S-3.
+  the loss is valued (cross-asset) - see the agreed rule in S-3.
 * **Pricing point.** A trade's rebuild prices at the trade's end point (`Hedge.Book.point_eq`: the pricing point
   computed from the whole pool is the ordinary reserves exactly). A rebuild after paid funding, a loss or a
   rescue keeps the priced point before it, scaled down its price ray to fit the inventory
@@ -78,27 +94,22 @@ Promises (`engine.rs:300-318`, `README:452-476`):
 
 ## 2. Entry (`deposit_single_sided`, `engine.rs:1706-2003`)
 
-* **E-1 Pricing.** Receipts are priced on the vault's exact value `hlp_exact_nav` (claims before they are
-  rounded to atoms, in `2^-20` parts of a unit where the mints allow), before the entry and after its own
-  rebuild with the leftover that rebuild holds for the vault: `m = ⌊d·S/(A - d + W)⌋`, `d = min(A - B, paid)`,
-  `W` the waiting swap fees scaled by `S/live`, rounded up (`engine.rs:1873-1921`). **tested** `entry`
-  (0 mismatches).
-* **E-2 Existing holders keep theirs** ("takes nothing from them", `rounding.rs:69-71`, `README:507-508`; "that
-  surplus stays with existing holders", `engine.rs:1882-1886`). **proved** `Entry.holders_keep` (value per
-  receipt) and `Entry.holders_keep_total` (value and all waiting fees, together).
-* **E-3 The entrant gets at least what it paid less a justified allowance.** Documented allowances: the bucket
-  premium (buys the entrant's share of the retained surcharge; `premium_covers` shows it is at least that
-  share), the entry's settlement rounding (`entry_rounding`: the other vault's one atom + 3 units, at the
-  higher of spot and EMA, `rounding.rs:69-84`), and the mint's floor (at most one receipt). **proved**
-  `Entry.entrant_total` (upper: worth ≤ paid), `Entry.entrant_ge` (lower: `m+1` receipts are worth more than
-  `d`). Not documented and not proved: `A - B ≥ paid - (small)`, i.e. that the entry's own rebuild adds the
-  whole backing to the vault's exact value. Measured: it falls short by more than 3 atoms in 234 of 1,485
-  seed-1 entries (median 1e-6 of the backing, 90th percentile 5e-4), explained in finding H-1. The entrant bears it
-  (`d = A - B`).
-* **E-4 Waiting fees.** "An entrant that stays into the payout gets exactly that back" (`engine.rs:1888-1892`).
-  With forfeited receipts (`live < S`) the entrant pays `fees·S/live` per receipt and is paid back
-  `fees/(live+m)` per receipt: it gets back less, and the holders keep it (part of `holders_keep_total`'s
-  slack). Open point E-4.
+* **E-1 Pricing.** At the same pre-entry mark, bound the old principal value above by A
+  and the resulting principal value between B and U. Credit at most D = min(B + L − A, backing),
+  where L is the live credit in precision units. Positive credit is required. Index debt in whole
+  atoms before conversion. The claim bounds use `VaultRounding.nav_conservative` and `EntryCheck.upper_ok`.
+* **E-2 Existing holders.** With H live receipts, P principal receipts, m new receipts and
+  waiting fee upper bound F, preserve H·A/P + F ≤ H·B/(P+m) + H·(F+L)/(H+m).
+  `EntryCheck.repeat_safe` proves the cross-products for the direct and iterative branches.
+  `EntryCheck.conservative_live` permits smaller actual fee and pre-entry values and a larger
+  actual post-entry value. The lower and upper bounds refer to the same supplied balance sheets.
+* **E-3 Entrant.** Require m·U/(P+m) + m·(F+L)/(H+m) ≤ D. This is an upper limit.
+  The earlier single-denominator result `Entry.entrant_ge` gives no lower limit for the new rule.
+  There is no universal one-receipt optimality claim. User minimum output still applies.
+* **E-4 Waiting fees.** Use the live supply for both fee and leftover growth. When H < P,
+  `EntryCheck.refineMint` bounds the nonlinear payout using an upper tangent at the previous
+  feasible mint. Three evaluations improve precision. Each is safe independently of convergence.
+  Subsequent publication, wallet-level rounding and cash withdrawal are separate obligations.
 * **E-5** Restart deposit ≥ 10,000 × dust receipts (**proved** `restart_dust`); first deposit mints the
   deposit and must borrow.
 
@@ -175,20 +186,20 @@ atom in `credited` once, nothing else differs). Together: every unit of a vault'
 its holders' interest, or (under one atom and one unit) in the pool for the srLP outside it, which the
 operation's rounding payment covers (S-3 aside).
 
-## 7. Open points (awaiting a decision)
+## 7. Decisions and open points
 
-* **S-1** Unpaid rebuilds (full close, liquidations, write-off rebuilds, rescue settle, the funding settle
-  before exits and order triggers): the README says the vault loses under an atom; no rule says who absorbs
-  it. Model: the vault absorbs it (what the code does).
-* **S-2** Forfeited receipts' part of a leftover stays in the pool (`engine.rs:313-314, 391-398`), i.e. goes to
-  the srLP outside the vault, not to the protocol (`README.md:187` says forfeited shares become protocol
-  revenue) and not limited to an atom.
-* **S-3** The trade's rounding payment is valued at the trade's start price (or the EMA), the loss at its end
-  price. No document promises the payment covers the loss after a large move.
-* **E-3**, **E-4** above; **R-4** the executable spot moves by the curve fit's rounding across a rescue settle,
+* **S-1** The vault absorbs fractional costs of free rebuilds. The owner retained free srLP and
+  hLP exits, including automated withdrawals.
+* **S-2** The protocol receives the cash-backed part of the forfeited whole units, as in R3.
+* **S-3 (owner decision)** Keep the up-front quote at the higher of the start conversion and the
+  directional EMA, net of guaranteed fee credit. Measure the realized settlement rounding at the trade's
+  end mark against same-swap credits, including fractional fee carry. Any uncovered amount stays with the
+  vault. There is no end-of-trade surcharge. Free exits stay free. Gross forfeiture is a separate allocation.
+  The per-rebuild bound is in `SwapCost.marked_loss`. A sample maximum is not a protocol limit.
+* **R-4** the executable spot moves by the curve fit's rounding across a rescue settle,
   against "no rescue moves the executable price".
 
-## 8. Findings (spec vs code)
+## 8. Historical findings before the repeat-mint and cash changes
 
 * **H-1 (Low).** An entry's own rebuild keeps whole the vault equity of `integrated_curve_state_nad`, whose
   opposite claim is rounded down to a whole market unit (`HlpCurveBasis::from_inventory`,

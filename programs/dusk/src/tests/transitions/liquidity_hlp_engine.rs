@@ -2,6 +2,35 @@ use super::*;
 use proptest::prelude::*;
 
 #[test]
+fn repeat_entry_brackets_fractional_nav_at_both_precision_scales() {
+    // Exactly 100.8 units of existing equity. The marginal claim after the
+    // deposit is 200.8, with both measurements at the same mark.
+    for (decimals, other, parts, expected) in [(12, 12, 1 << 20, 99), (13, 0, 1, 97)] {
+        Market::validate_amount_scale(decimals, other).unwrap();
+        let mut m = Market::current_layout();
+        m.base_side.asset_decimals = decimals;
+        m.quote_side.asset_decimals = other;
+        m.base_side.shares.srlp_supply = 5;
+        m.quote_side.shares.srlp_supply = 5;
+        m.base_hlp_vault.srlp_shares = 1;
+        m.base_hlp_vault.hlp_supply = 100;
+        let mark = hlp_curve_prices_from_base_price_e18(1_000_000_000_000_000_000).unwrap();
+        let target = MarketAsset::Base;
+        assert_eq!(hlp_exact_nav_precision(&m).unwrap(), parts);
+        m.base_side.reserves.live_reserve = 504;
+        let a = hlp_nav_bounds(&m, target, mark).unwrap();
+        m.base_side.reserves.live_reserve = 1004;
+        let b = hlp_nav_bounds(&m, target, mark).unwrap();
+        assert_eq!(a, (504*parts/5, (504*parts).div_ceil(5)));
+        assert_eq!(b, (1004*parts/5, (1004*parts).div_ceil(5)));
+        let n = hlp_repeat_mint(&m, target, mark, a.1, b, 0, 100).unwrap();
+        assert_eq!(n, expected);
+        assert!(1004 * 100 >= 504 * (100 + n));
+        assert!(1004 * n <= 500 * (100 + n));
+    }
+}
+
+#[test]
 fn captured_hlp_entries_settle_funding_and_preserve_existing_claims() {
     for (bytes, slot) in [
         (include_bytes!("../fixtures/hlp-entry-layout25.bin").as_slice(), 500_291_305),

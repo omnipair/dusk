@@ -114,7 +114,7 @@ impl Market {
                 0,
                 0,
             )?;
-            self.apply_leverage_socialized_loss(debt_asset, lifecycle, current_slot, Some(pricing_point))?;
+            self.apply_leverage_socialized_loss(debt_asset, lifecycle, None, Some(pricing_point))?;
             let transition = prepare_concentrated_hlp_transition_at_current_state(self)?;
             let (base_hlp_rebalance, quote_hlp_rebalance) =
                 transition.consume(self, crate::transitions::ProtocolCash::Required)?;

@@ -137,9 +137,9 @@ fn rescues(v: &mut Vectors) {
             rescue_line(v, &market, target, (own, &own_input), (other, &other_input[..2]));
         }
         let none = LeverageCollateralFee::default();
-        let fee = fees(v, 500).0;
-        let fee = v.pick(&[none, none, fee]);
-        settle_line(v, market, target, fee);
+        let (fee, terms) = fees(v, 500);
+        let (fee, terms) = v.pick(&[(none, [0; 4]), (none, [0; 4]), (fee, terms.try_into().unwrap())]);
+        settle_line(v, market, target, fee, terms);
     }
 }
 
@@ -172,19 +172,66 @@ static SETTLE_STATS: std::sync::Mutex<[u128; 9]> = std::sync::Mutex::new([0; 9])
 
 fn settle_stat(index: usize, value: u128, max: bool) {
     let mut stats = SETTLE_STATS.lock().unwrap();
-    stats[index] = if max { stats[index].max(value) } else { stats[index] + value };
+    stats[index] = if max {
+        stats[index].max(value)
+    } else {
+        stats[index] + value
+    };
 }
 
 /// A field of a value's `Debug` text: the rebuild plan keeps its fields private.
 fn debug_field(text: &str, name: &str) -> u128 {
     let key = format!(" {name}: ");
     let at = text.find(&key).unwrap_or_else(|| panic!("no {name} in {text}")) + key.len();
-    text[at..].chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap()
+    text[at..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .unwrap()
+}
+
+/// Risk and fee observations at begin, before the optional intervening trade.
+/// No value returned by price_hlp_flash_recovery goes into the model input.
+fn begin_observations(m: &Market, target: MarketAsset, terms: [u128; 4]) -> Result<Vec<u128>> {
+    let borrowed = target.opposite();
+    let vault = match target {
+        MarketAsset::Base => m.base_hlp_vault,
+        MarketAsset::Quote => m.quote_hlp_vault,
+    };
+    let risk = m.current_risk_at_slot(m.amm.last_observation_slot)?;
+    let spot = m.current_concentrated_spot_prices_e18()?.unwrap();
+    let (reference, live) = match target {
+        MarketAsset::Base => (risk.base_price_ema_e18, spot.base_e18),
+        MarketAsset::Quote => (risk.quote_price_ema_e18, spot.quote_e18),
+    };
+    let (claim, opposite) = m.hlp_flash_claims_nad(target, &risk)?;
+    let side = m.side(borrowed);
+    let mut inputs = vec![
+        claim,
+        opposite,
+        vault.debt_shares,
+        m.debt.borrow_index(borrowed),
+        vault.write_off_recovery_exempt.into(),
+        engine::hlp_rounding_atoms(m, borrowed)?.into(),
+        engine::hlp_full_underlying_amount(m, target, borrowed)?.into(),
+        m.hlp_frozen(target).into(),
+        m.normalize_amount(1, m.side(target).asset_decimals)?,
+        m.normalize_amount(1, side.asset_decimals)?,
+        reference,
+        live,
+        side.reserves.cash_reserve.into(),
+    ];
+    let debt = Debt::shares_to_debt(vault.debt_shares, m.debt.borrow_index(borrowed))?;
+    let interest = u64::try_from(debt).unwrap().saturating_sub(vault.debt_principal);
+    inputs.push(side.fees.ledger.protocol_share(interest)?.into());
+    inputs.extend(terms);
+    Ok(inputs)
 }
 
 /// A partial rescue from its quote to its settlement, sometimes with a swap in
 /// between, as `begin_hlp_flash` and `settle_hlp_flash` run it.
-fn settle_line(v: &mut Vectors, mut market: Market, target: MarketAsset, fee: LeverageCollateralFee) {
+fn settle_line(v: &mut Vectors, mut market: Market, target: MarketAsset, fee: LeverageCollateralFee, terms: [u128; 4]) {
     let assets = [MarketAsset::Base, MarketAsset::Quote];
     let borrowed = target.opposite();
     let slot = market.amm.last_observation_slot;
@@ -193,7 +240,11 @@ fn settle_line(v: &mut Vectors, mut market: Market, target: MarketAsset, fee: Le
     let Ok((quote, resumed)) = market.price_hlp_flash_recovery(target, fee, fee) else {
         return;
     };
-    if quote.full || market.begin_hlp_flash_recovery(quote).is_err() {
+    if quote.full {
+        return;
+    }
+    let mut input = begin_observations(&market, target, terms).unwrap();
+    if market.begin_hlp_flash_recovery(quote).is_err() {
         return;
     }
     if v.rng.gen_bool(0.4) {
@@ -266,45 +317,34 @@ fn settle_line(v: &mut Vectors, mut market: Market, target: MarketAsset, fee: Le
     };
     let plan = engine::prepare_concentrated_hlp_transition_from_end(&replay, end, false, end_price, 0, 0);
     let frozen = assets.map(|asset| replay.hlp_frozen(asset));
-    let vaults = [replay.base_hlp_vault, replay.quote_hlp_vault];
-    let active = [0, 1].map(|side| if frozen[side] { 0 } else { vaults[side].srlp_shares });
-    let supply = replay.base_side.shares.srlp_supply - active[0] - active[1];
-    let unit = assets.map(|asset| replay.normalize_amount(1, replay.side(asset).asset_decimals).unwrap());
+    // Second observation boundary. Read the actual state immediately before settle,
+    // since a trade may intervene. The observed mark is an environmental input.
     let held = [market.base_hlp_vault, market.quote_hlp_vault];
-    let mut input: Vec<u128> = vec![
-        own.0,
-        own.1,
-        end.base_hlp_equity,
-        end.quote_hlp_equity,
-        supply.into(),
-        unit[0],
-        unit[1],
-        replay.debt.base_borrow_index_nad,
-        replay.debt.quote_borrow_index_nad,
-        end_price,
-        held[0].hlp_supply.into(),
-        held[0].principal_supply().unwrap().into(),
-        held[1].hlp_supply.into(),
-        held[1].principal_supply().unwrap().into(),
-        replay.amm.frozen_hlp_mask.into(),
+    let reserves_before = market.curve_reserves_nad().unwrap();
+    input.extend([
         u128::from(target == MarketAsset::Base),
-        resumed,
-        removed,
-        payment,
-    ];
-    // Each vault as the rebuild finds it, and the book the ordinary shares hold (`Settlement.lean`).
-    for (vault, borrowed) in vaults.iter().zip([MarketAsset::Quote, MarketAsset::Base]) {
+        reserves_before.base,
+        reserves_before.quote,
+        market.base_side.shares.srlp_supply.into(),
+        market.debt.base_borrow_index_nad,
+        market.debt.quote_borrow_index_nad,
+        end_price,
+        market.amm.frozen_hlp_mask.into(),
+    ]);
+    for (vault, asset) in held.iter().zip([MarketAsset::Quote, MarketAsset::Base]) {
         input.extend([
             vault.srlp_shares.into(),
             vault.debt_shares,
             vault.debt_principal.into(),
-            vault.hlp_live_reserve(borrowed).into(),
+            vault.hlp_live_reserve(asset).into(),
+            vault.hlp_supply.into(),
+            vault.principal_supply().unwrap().into(),
         ]);
     }
     let Ok(book) = end.book_ordinary() else {
         return;
     };
-    input.extend([book.0, book.1]);
+
     let before = market.ordinary_curve_point_nad().unwrap();
     if before != pre {
         settle_stat(1, 1, false);
@@ -315,9 +355,12 @@ fn settle_line(v: &mut Vectors, mut market: Market, target: MarketAsset, fee: Le
     // The spot of a fresh fit at the point before settle:
     let refit = {
         let mut m = market.clone();
-        m.finalize_amm_transition(slot).ok().and_then(|_| m.current_concentrated_spot_price_e18().ok().flatten())
+        m.finalize_amm_transition(slot)
+            .ok()
+            .and_then(|_| m.current_concentrated_spot_price_e18().ok().flatten())
     };
-    let written = v.line("rescue_settled", &input, || {
+    let quote_begin = quote;
+    let written = v.line("rescue_settled_v2", &input, || {
         market.settle_hlp_flash_recovery(quote, resumed, slot)?;
         let plan = format!("{:?}", plan.expect("settle rebuilt a state its replay could not"));
         let field = |name: &str| debug_field(&plan, name);
@@ -336,7 +379,11 @@ fn settle_line(v: &mut Vectors, mut market: Market, target: MarketAsset, fee: Le
         let live = assets.map(|asset| u128::from(market.curve_reserve(asset).unwrap()));
         if reserves != live {
             settle_stat(2, 1, false);
-            settle_stat(3, reserves[0].abs_diff(live[0]).max(reserves[1].abs_diff(live[1])), true);
+            settle_stat(
+                3,
+                reserves[0].abs_diff(live[0]).max(reserves[1].abs_diff(live[1])),
+                true,
+            );
         }
         // The rescue moves no price. Settle keeps the point it found, which
         // `within_inventory` only shrinks down its price ray: one coordinate
@@ -378,7 +425,22 @@ fn settle_line(v: &mut Vectors, mut market: Market, target: MarketAsset, fee: Le
             settle_stat(6, spot_after.abs_diff(spot_before), true);
         }
         // The plan's values: a frozen vault keeps its shares and debt.
-        let out = [
+        let out: [u128; 25] = [
+            quote_begin.collateral_debit.into(),
+            quote_begin.collateral_credit.into(),
+            quote_begin.payment.into(),
+            quote_begin.reserve_credit.into(),
+            quote_begin.discount_bps.into(),
+            quote_begin.reference_equity.into(),
+            resumed,
+            removed,
+            payment,
+            end.base_hlp_equity,
+            end.quote_hlp_equity,
+            book.0,
+            book.1,
+            own.0,
+            own.1,
             base.srlp_shares.into(),
             quote.srlp_shares.into(),
             base.debt_shares,
@@ -392,6 +454,9 @@ fn settle_line(v: &mut Vectors, mut market: Market, target: MarketAsset, fee: Le
         ];
         Ok(out.map(|value| value.to_string()).to_vec())
     });
+    if written {
+        v.installed(&market, None);
+    }
     settle_stat(7, u128::from(written), false);
 }
 
@@ -431,7 +496,11 @@ fn rescue_line(
         let received = own.unwind_credit(claim).unwrap();
         let point_opposite = market.denormalize_amount_floor(borrowed_nad, 6).unwrap();
         let mut input: Vec<u128> = vec![received.into(), atom, atom, reference, own_nad, point_opposite.into()];
-        input.extend([u128::from(debt), vault.write_off_recovery_exempt.into(), rounding.into()]);
+        input.extend([
+            u128::from(debt),
+            vault.write_off_recovery_exempt.into(),
+            rounding.into(),
+        ]);
         input.extend(other_input);
         v.line("rescue_terminal", &input, || {
             let (quote, equity) = result()?;
@@ -462,7 +531,15 @@ fn rescue_line(
     ];
     input.extend([atom, atom, reference, reference.max(live), least.into()]);
     input.extend(own_input.iter().chain(other_input));
-    v.line("rescue", &input, || {
+    // Supply the raw EMA observations, never the program's band decision.
+    input.extend([
+        u128::from(matches!(target, MarketAsset::Quote)),
+        risk.base_price_ema_e18,
+        risk.quote_price_ema_e18,
+        risk.directional_base_price_ema_e18,
+        risk.directional_quote_price_ema_e18,
+    ]);
+    v.line("rescue_v2", &input, || {
         let (quote, equity) = result()?;
         assert!(!quote.full);
         let amounts = [

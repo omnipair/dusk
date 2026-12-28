@@ -1423,15 +1423,21 @@ def concentrated_recovery(m):
     )
 
 
-@proof("transitions/liquidity/hlp/engine.rs", "settle_hlp_equity")
-def settle_hlp_equity(m):
+@proof("transitions/liquidity/hlp/harvest.rs", "split_hlp_leftover")
+def split_hlp_leftover(m):
     leftover, supply, principal = m.unsigned("leftover hlp_supply principal", U64)
     forfeited = m.unsigned("forfeited_hlp_supply", U64)
     m.fact(principal == supply + forfeited, "principal_supply() is hlp_supply + forfeited_hlp_supply, checked")
     m.guard(principal != supply, "principal != vault.hlp_supply")
     scaled, _ = m.divide(leftover * supply, principal)
     m.holds(scaled <= leftover, "a share of the leftover is at most the leftover")
-    m.fits(scaled, U64, "the scaled leftover as u64")
+    m.fits(scaled, U64, "the live leftover fits the checked conversion")
+    due = leftover - scaled
+    cash = m.unsigned("cash", U64)
+    paid = minimum(cash, due)
+    m.fits(due, U64, "the complement fits the checked subtraction")
+    m.fits(cash - paid, U64, "protocol payment cannot overdraw cash")
+    m.holds(scaled + paid + (due - paid) == leftover, "holders, paid and waived partition gross")
 
 
 @proof("transitions/liquidity/hlp/flash.rs", "price_hlp_flash_recovery")

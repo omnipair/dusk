@@ -255,6 +255,7 @@ fn solve(v: &mut Vectors, curve: &BoundedOracleCurve, start: ConcentratedCurvePo
         input,
         base_in.into(),
         required as u128,
+        quantum,
     ];
     line.extend(tried);
     v.line("solve", &line, || {

@@ -107,7 +107,14 @@ fn probes(m: &Market) -> Vec<Probe> {
 /// or less of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Q {
+    slot: u64,
     out: u64,
+    net: u64,
+    fee: u64,
+    base_fee: u64,
+    volatility: u64,
+    divergence: u64,
+    bonus: u64,
     rounding: u64,
 }
 
@@ -117,9 +124,13 @@ struct Q {
 /// context's curve memo, and the certified solver's output can depend, by a
 /// few atoms within its certification slack, on what that memo already holds.
 fn quote(m: &Market, slot: u64, probe: Probe) -> Option<Q> {
+    quote_result(m, slot, probe).ok()
+}
+
+fn quote_result(m: &Market, slot: u64, probe: Probe) -> Result<Q> {
     let mut scratch = m.clone();
     if scratch.oracle.policy.lambda_bps > 0 {
-        let observation = scratch.oracle.runtime.observation().ok()?;
+        let observation = scratch.oracle.runtime.observation()?;
         scratch.oracle.runtime = RuntimePricing::bind(scratch.oracle.policy, observation);
     }
     SwapRequest {
@@ -130,8 +141,56 @@ fn quote(m: &Market, slot: u64, probe: Probe) -> Option<Q> {
         protocol_fee_bps: 0,
     }
     .prepare(&mut scratch)
-    .ok()
-    .map(|prepared| Q { out: prepared.quote.amount_out, rounding: prepared.quote.settlement_rounding.total() })
+    .map(|prepared| Q {
+        slot,
+        out: prepared.quote.amount_out,
+        net: prepared.quote.fee.amount_in_for_quote,
+        fee: prepared.quote.fee.total_fee_debit,
+        base_fee: prepared.quote.fee.base_fee_debit,
+        volatility: prepared.quote.fee.volatility_surcharge_debit,
+        divergence: prepared.quote.fee.divergence_surcharge_debit,
+        bonus: prepared.quote.recovery.bonus_output,
+        rounding: prepared.quote.settlement_rounding.total(),
+    })
+}
+
+include!("price_charges.rs");
+
+/// A separate observation of economic depth. Preserve the gross test as the
+/// default. In the second run require an actual executable pair at identical
+/// fee-adjusted input, excluding only the explicitly booked recovery payout.
+/// No spot approximation for an atom, no increase in tolerance, no silent skip.
+fn same_net(before: &Market, after: &Market, probe: Probe, b: Q, a: Q) -> (Q, Q) {
+    if std::env::var("PI_EQUAL_NET").as_deref() != Ok("1") {
+        return (b, a);
+    }
+    let target = b.net.min(a.net);
+    let reprice = |market: &Market, mut value: Q| {
+        let mut request = probe;
+        let (mut low, mut high) = (target, request.amount);
+        // Integer bisection over all u64 input amounts. Accept only a witnessed
+        // exact match. Even if the fee schedule is discontinuous, never infer one.
+        for _ in 0..=64 {
+            assert_eq!(request.amount, value.net + value.fee + value.rounding);
+            if value.net == target {
+                value.out = value.out.checked_sub(value.bonus).expect("bonus exceeds output");
+                value.rounding = 0; // net is now identical, so no extra rounding allowance
+                return value;
+            }
+            if value.net > target {
+                high = request.amount - 1;
+            } else {
+                low = request.amount + 1;
+            }
+            if low > high {
+                break;
+            }
+            request.amount = low + (high - low) / 2;
+            value = quote(market, value.slot, request).expect("no executable matching quote");
+        }
+        panic!("no exact common input for {probe:?}: {b:?} vs {a:?}");
+    };
+    (reprice(before, b), reprice(after, a))
 }
 
 fn quotes(m: &Market, slot: u64, probes: &[Probe]) -> Vec<Option<Q>> {
@@ -203,6 +262,8 @@ fn quote_tolerance(m: &Market, v: &View, probe: Probe, allow: Allowance) -> u64 
 /// The largest deviation each family showed, for the report.
 #[derive(Default)]
 struct Ledger {
+    // Paired, disappeared, appeared, neither. Track availability separately from price.
+    probes: std::collections::BTreeMap<String, [usize; 4]>,
     rows: std::collections::BTreeMap<String, (u64, u128, u128, u128)>,
 }
 
@@ -216,6 +277,9 @@ impl Ledger {
     }
 
     fn print(&self, title: &str) {
+        for (op, counts) in &self.probes {
+            println!("{title} {op} quotes [paired, lost, gained, neither] {counts:?}");
+        }
         println!("{title}: family, runs, max |d base| atoms, max |d quote| atoms, max |d spot| e18 units");
         for (family, (runs, b, q, p)) in &self.rows {
             println!("  {family:<28} {runs:>5} {b:>8} {q:>8} {p:>12}");
@@ -253,6 +317,7 @@ fn assert_price_kept(label: &str, before: &View, after: &View, allow: Allowance)
 /// Accounting only: priced point, curve function and quotes kept.
 #[allow(clippy::too_many_arguments)]
 fn assert_neutral(
+    op: Option<Op>,
     label: &str,
     ledger: &mut Ledger,
     family: &str,
@@ -282,7 +347,7 @@ fn assert_neutral(
     assert!(dq <= allow.quote_nad, "{label}: quote coordinate {} -> {} (allowance {})", before.point.quote_reserve, after.point.quote_reserve, allow.quote_nad);
     assert_curve_function_kept(label, before, after);
     assert_price_kept(label, before, after, allow);
-    assert_quotes(label, before_m, after_m, before, probes, qb, qa, allow, QuoteRule::Kept);
+    assert_quotes(op, label, before_m, after_m, before, probes, qb, qa, allow, QuoteRule::Kept);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -299,6 +364,7 @@ enum QuoteRule {
 /// not a price change, only if its output now exceeds the output side's cash.
 #[allow(clippy::too_many_arguments)]
 fn assert_quotes(
+    op: Option<Op>,
     label: &str,
     before_m: &Market,
     after_m: &Market,
@@ -319,6 +385,7 @@ fn assert_quotes(
         };
         match (b, a) {
             (Some(b), Some(a)) => {
+                let (b, a) = same_net(before_m, after_m, *probe, *b, *a);
                 // A different settlement rounding charged first changes what
                 // is traded by that many input atoms.
                 let (qb_r, qa_r) = (b.rounding, a.rounding);
@@ -326,13 +393,24 @@ fn assert_quotes(
                 // A share move changes depth, and a guided quote certifies
                 // closer to or further from its exact output at another depth.
                 let tol = if rule == QuoteRule::Kept { tol } else { tol + certificate_tolerance(before_m, before, *probe) };
+                let legs = (b, a);
                 let (b, a) = (b.out, a.out);
                 let ok = match rule {
                     QuoteRule::Kept => b.abs_diff(a) <= tol,
                     QuoteRule::NoGrowth => a <= b + tol,
                     QuoteRule::NoShrink => a + tol >= b,
                 };
-                assert!(ok, "{label}: {probe:?} quoted {b} -> {a} ({rule:?}, allowance {tol}, rounding {:?} -> {:?})\n before {}\n after  {}", qb_r, qa_r, detail(before_m), detail(after_m));
+                let mut accepted = ok;
+                if !ok && rule == QuoteRule::Kept && op == Some(Op::DirectBurn) && verify_charges()
+                    && guided_charge(before_m,after_m,*probe,legs.0,legs.1,tol) {
+                    let (q,r) = legs;
+                    assert!(!guided_charge(before_m,after_m,*probe,q,Q { out: r.out ^ 1, ..r },tol));
+                    assert!(!guided_charge(before_m,after_m,*probe,q,Q { bonus: 1, ..r },tol));
+                    assert!(!guided_charge(before_m,after_m,*probe,q,Q { rounding: r.rounding ^ 1, ..r },tol));
+                    eprintln!("VERIFIED settlement, 3 controls passed: {label} {probe:?} {q:?} -> {r:?}");
+                    accepted = true;
+                }
+                assert!(accepted, "{label}: {probe:?} quoted {b} -> {a} ({rule:?}, {legs:?}, allowance {tol}, rounding {:?} -> {:?})\n before {}\n after  {}", qb_r, qa_r, detail(before_m), detail(after_m));
             }
             (Some(b), None) => {
                 let cash = after_m.side(probe.asset_in.opposite()).reserves.cash_reserve;
@@ -373,6 +451,7 @@ fn rounding_tolerance(m: &Market, v: &View, probe: Probe, atoms: u64) -> u64 {
 /// (`point_slack`).
 #[allow(clippy::too_many_arguments)]
 fn assert_loss(
+    op: Option<Op>,
     label: &str,
     ledger: &mut Ledger,
     family: &str,
@@ -408,7 +487,29 @@ fn assert_loss(
     assert!(on_ray(&b, &a, slack), "{label}: left its price ray: {b:?} -> {a:?} (slack {slack:?})");
     assert_curve_function_kept(label, kept, after);
     assert_price_kept(label, kept, after, slack);
-    assert_no_quote_growth(label, before_m, after_m, kept, probes, qb, qa, slack);
+    assert_eq!(probes.len(), qb.len());
+    assert_eq!(qb.len(), qa.len());
+    let counts = ledger.probes.entry(family.to_string()).or_default();
+    for ((probe, b), a) in probes.iter().zip(qb).zip(qa) {
+        counts[2 * usize::from(b.is_none()) + usize::from(a.is_none())] += 1;
+        if let (Some(was), None) = (b, a) {
+            let cash = after_m.side(probe.asset_in.opposite()).reserves.cash_reserve;
+            let reason = quote_result(after_m, was.slot, *probe).unwrap_err();
+            eprintln!("lost quote {label} {probe:?}, previously {}, cash {cash}, reason {reason:?}", was.out);
+            // A positive net quote with spare cash and no vault rebuild on
+            // either side cannot disappear after a native loss at the same point.
+            if !before_m.has_active_hlp()
+                && !after_m.has_active_hlp()
+                && before_m.oracle.policy.lambda_bps == 0
+                && kept.point == after.point
+                && cash > was.out
+                && was.out > 0
+            {
+                panic!("{label} lost a funded native quote {probe:?}: {was:?}");
+            }
+        }
+    }
+    assert_no_quote_growth(op, label, before_m, after_m, kept, probes, qb, qa, slack);
 }
 
 /// What a kept point may differ by. Without hLP vaults `within_inventory`
@@ -482,7 +583,7 @@ fn other_side_atoms(m: &Market, from: MarketAsset, amount: u64) -> u64 {
     (nad * price / atom_nad(m, from.opposite()) as f64) as u64
 }
 
-fn guide(m: &mut Market, lambda_bps: u16) {
+pub(super) fn guide(m: &mut Market, lambda_bps: u16) {
     let price = m.current_concentrated_spot_price_e18().unwrap().unwrap();
     m.oracle.policy = OraclePolicy { lambda_bps, adjustment_cap_nad: 2 * NAD, ..OraclePolicy::default() };
     m.oracle.runtime =
@@ -1032,7 +1133,7 @@ fn run(op: Op, c: &mut Case, ledger: &mut Ledger, rng: &mut StdRng) -> bool {
     let qa = quotes(&m, slot, &probes);
     let family = format!("{op:?}");
     match frame {
-        Frame::Neutral(allow) => assert_neutral(&label, ledger, &family, &before, &m, &vb, &va, &probes, &qb, &qa, allow),
+        Frame::Neutral(allow) => assert_neutral(Some(op), &label, ledger, &family, &before, &m, &vb, &va, &probes, &qb, &qa, allow),
         Frame::ShareMove { allow, entry, owners_before } => {
             if !vb.wiped && vb.initialized && !va.wiped && va.initialized {
                 assert_share_move(&label, ledger, &family, &before, &m, &vb, &va, &probes, &qb, &qa, allow, entry, owners_before)
@@ -1040,7 +1141,7 @@ fn run(op: Op, c: &mut Case, ledger: &mut Ledger, rng: &mut StdRng) -> bool {
         }
         Frame::Loss(kept) => {
             let qk = quotes(&kept, slot, &probes);
-            assert_loss(&label, ledger, &family, &kept, &m, &view(&kept), &va, &probes, &qk, &qa)
+            assert_loss(Some(op), &label, ledger, &family, &kept, &m, &view(&kept), &va, &probes, &qk, &qa)
         }
     }
     scratch.m = m;
@@ -1122,7 +1223,7 @@ fn assert_share_move(
     };
     assert_price_kept(label, &smaller, after, allow);
     let rule = if entry { QuoteRule::NoShrink } else { QuoteRule::NoGrowth };
-    assert_quotes(label, before_m, after_m, before, probes, qb, qa, allow, rule);
+    assert_quotes(None, label, before_m, after_m, before, probes, qb, qa, allow, rule);
 }
 
 // ---------------------------------------------------------------------------
@@ -1181,6 +1282,10 @@ fn losses_keep_the_price_and_never_add_depth() {
         }
     }
     ledger.print("losses");
+    for op in LOSS_OPS {
+        let name = format!("{op:?}");
+        assert!(ledger.probes.get(&name).is_some_and(|row| row[0] > 0), "{name} had no paired quotes");
+    }
     for op in LOSS_OPS {
         assert!(ran.get(&format!("{op:?}")).copied().unwrap_or(0) > 0, "{op:?} never ran");
     }
@@ -1288,6 +1393,7 @@ fn certificate_tolerance(m: &Market, v: &View, probe: Probe) -> u64 {
 
 #[allow(clippy::too_many_arguments)]
 fn assert_no_quote_growth(
+    op: Option<Op>,
     label: &str,
     before_m: &Market,
     after_m: &Market,
@@ -1299,12 +1405,21 @@ fn assert_no_quote_growth(
 ) {
     for ((probe, b), a) in probes.iter().zip(qb).zip(qa) {
         let (Some(b), Some(a)) = (b, a) else { continue };
+        let (b, a) = same_net(before_m, after_m, *probe, *b, *a);
         let tol = certificate_tolerance(before_m, before, *probe)
             + quote_tolerance(before_m, before, *probe, if slack.base_nad <= 1 && slack.quote_nad <= 1 { Allowance::EXACT } else { slack })
             + rounding_tolerance(before_m, before, *probe, b.rounding.abs_diff(a.rounding));
+        let mut accepted = a.out <= b.out + tol;
+        if !accepted && op == Some(Op::ExternalFlash) && verify_charges() && fee_floor(before_m,after_m,*probe,b,a) {
+            assert!(!fee_floor(before_m,after_m,*probe,b,Q { out: a.out ^ 1, ..a }));
+            assert!(!fee_floor(before_m,after_m,*probe,b,Q { bonus: 1, ..a }));
+            assert!(!fee_floor(before_m,after_m,*probe,b,Q { divergence: a.divergence ^ 1, ..a }));
+            eprintln!("VERIFIED fee floors, 3 controls passed: {label} {probe:?} {b:?} -> {a:?}");
+            accepted = true;
+        }
         assert!(
-            a.out <= b.out + tol,
-            "{label}: {probe:?} quoted {} -> {} (no growth, allowance {tol})\n before {}\n after  {}",
+            accepted,
+            "{label}: {probe:?} quoted {} -> {} (no growth, allowance {tol}) {b:?} -> {a:?}\n before {}\n after  {}",
             b.out,
             a.out,
             detail(before_m),
@@ -1526,7 +1641,7 @@ fn keeps_point(label: &str, family: &str, ledger: &mut Ledger, m: &Market, slot:
     f(&mut t)?;
     t.assert_market_invariants().unwrap_or_else(|e| panic!("{label}: invariants {e:?}"));
     let qa = quotes(&t, slot, &probes);
-    assert_loss(label, ledger, family, m, &t, &view(m), &view(&t), &probes, &qk, &qa);
+    assert_loss(None, label, ledger, family, m, &t, &view(m), &view(&t), &probes, &qk, &qa);
     Some(t)
 }
 
@@ -1627,6 +1742,36 @@ fn hlp_freeze_close_and_rescue_keep_the_point_at_entry() {
 // the price exactly as the same spot sale; the write-off after it does not.
 // ---------------------------------------------------------------------------
 
+/// Compare against the priced point prepared before the write-off. The vault
+/// rebuild after the clipping step can reduce depth again, so the point
+/// computed from final inventory is an upper bound, not an equality target.
+/// Check the ray and both depth coordinates separately. Use unbounded products.
+fn assert_clipped_sale(endpoint: ConcentratedCurvePoint, after: &Market) {
+    if after.curve_wiped() {
+        return;
+    }
+    let v = view(after);
+    let (x, y) = (endpoint.base_reserve, endpoint.quote_reserve);
+    let (b, q) = (v.inventory.base_reserve, v.inventory.quote_reserve);
+    let floor = |a: u128, n: u128, d: u128| -> u128 {
+        (num_bigint::BigUint::from(a) * n / d).try_into().unwrap()
+    };
+    let (cap_x, cap_y) = if x <= b && y <= q {
+        (x, y)
+    } else if floor(y, b, x) <= q {
+        (b, floor(y, b, x))
+    } else {
+        (floor(x, q, y), q)
+    };
+    let a = after.ordinary_curve_point_nad().unwrap();
+    assert!(a.base_reserve <= x && a.quote_reserve <= y, "depth grew from {endpoint:?} to {a:?}");
+    assert!(a.base_reserve <= b && a.quote_reserve <= q);
+    // At most one normalized unit is lost when projecting to the other axis.
+    assert!(a.base_reserve <= cap_x + 1 && a.quote_reserve <= cap_y + 1, "cap {cap_x} {cap_y}, got {a:?}");
+    let slack = point_slack(after, &v);
+    assert!(on_ray(&endpoint, &a, slack), "sale left its ray: {endpoint:?} -> {a:?}");
+}
+
 fn curve_sold_at(m: &mut Market, position: &LeveragePosition, debt_asset: MarketAsset, slot: u64) -> Result<(u128, u64, u64)> {
     fresh_runtime(m);
     let q = m.quote_flash_liquidation(&LiquidationPositionRef::Leverage(position), debt_asset, 0, true, fee(), fee(), fee())?;
@@ -1653,9 +1798,13 @@ fn curve_sold_at(m: &mut Market, position: &LeveragePosition, debt_asset: Market
         repayment: terms.repayment,
         junior_loss_cap: None,
     };
+    let endpoint = swap.concentrated_transition.as_ref().unwrap().final_ordinary_point_nad(m)?;
     swap.bind_liquidation(m, policy)?;
     let fee_credit = LeverageSwapFeeCredit::from_total_actual_credit(&swap.leverage_quote(), swap.quote.fee.claimable_fee_debit)?;
     let state = swap.apply(m, policy, fee_credit, slot, 0, ProtocolAuctionSplit::default(), None)?;
+    if q.full {
+        assert_clipped_sale(endpoint, m);
+    }
     Ok((trade_end, state.lifecycle.socialized_principal_loss, q.collateral_credit))
 }
 
@@ -1678,7 +1827,7 @@ fn assert_sale_endpoint(label: &str, ledger: &mut Ledger, family: &str, after: &
     // With hLP vaults the trade's plan rebuilds the vaults under its own cash
     // policy (a close repays debt into cash first), so the ordinary inventory
     // can differ from the plain sale's by a re-hedge at the same price; only
-    // the price is compared there.
+    // the price is compared here. Full closes also run assert_clipped_sale.
     if after.has_active_hlp() || plain.has_active_hlp() {
         assert_curve_function_kept(label, &vp, &va);
         return;
@@ -1722,11 +1871,14 @@ fn curve_sold_liquidations_and_leverage_trades_end_at_the_sale_endpoint() {
                 next_slot_principal(&mut m);
                 if m.refresh_risk_at_slot(slot).is_ok() {
                     let mut t = m.clone();
-                    if let Ok((end, _loss, sold)) = curve_sold_at(&mut t, &position, debt_asset, slot) {
+                    if let Ok((end, loss, sold)) = curve_sold_at(&mut t, &position, debt_asset, slot) {
                         t.assert_market_invariants().unwrap();
                         if let Some((plain, _)) = settle_swap(&m, slot, debt_asset.opposite(), sold, false) {
                             let label = format!("{} curve-sold close {debt_asset:?}", case.label);
                             assert_sale_endpoint(&label, &mut ledger, "curve-sold close", &t, &plain, Some(end));
+                            if loss > 0 && m.has_active_hlp() && !t.curve_wiped() {
+                                *ran.entry("active hLP write-off").or_default() += 1;
+                            }
                             *ran.entry("curve-sold close").or_default() += 1;
                         }
                     }
@@ -1821,7 +1973,7 @@ fn curve_sold_liquidations_and_leverage_trades_end_at_the_sale_endpoint() {
     }
     ledger.print("sales (rel e18)");
     println!("{ran:?}");
-    for family in ["curve-sold close", "leverage open", "leverage close (partial)", "leverage close (full)"] {
+    for family in ["active hLP write-off", "curve-sold close", "leverage open", "leverage close (partial)", "leverage close (full)"] {
         assert!(ran.get(family).copied().unwrap_or(0) > 0, "{family} never ran: {ran:?}");
     }
 }
@@ -1950,7 +2102,7 @@ fn ramp_steps_reshape_unchanged_inventory_on_schedule() {
         // Executing the bundle only schedules the ramp: no price effect.
         let label = format!("{} schedule ramp to {amplification}x", case.label);
         let (va, qa) = (view(&t), quotes(&t, slot, &probes));
-        assert_neutral(&label, &mut ledger, "operator: schedule ramp", &m, &t, &vb, &va, &probes, &qb, &qa, Allowance::EXACT);
+        assert_neutral(None, &label, &mut ledger, "operator: schedule ramp", &m, &t, &vb, &va, &probes, &qb, &qa, Allowance::EXACT);
         let mut slot = slot;
         for _ in 0..6 {
             slot += crate::state::MAX_CONCENTRATION_RAMP_STEP_SLOTS * rng.gen_range(1..4);
@@ -2153,7 +2305,7 @@ fn operator_bundles_keep_the_price() {
                     assert!(b.out.abs_diff(a.out) <= tol, "{label}: {probe:?} quoted {} -> {} (fee bound {tol})", b.out, a.out);
                 }
             } else {
-                assert_neutral(&label, &mut ledger, &format!("operator: {name}"), &m, &t, &vb, &va, &probes, &qb, &qa, Allowance::EXACT);
+                assert_neutral(None, &label, &mut ledger, &format!("operator: {name}"), &m, &t, &vb, &va, &probes, &qb, &qa, Allowance::EXACT);
             }
             ran += 1;
         }
@@ -2436,6 +2588,10 @@ fn a_controller_update_that_releases_the_bucket_keeps_the_price() {
 /// steps.
 #[test]
 fn random_interleavings_keep_every_frame() {
+    let mode = if verify_charges() { "verified" }
+        else if std::env::var("PI_EQUAL_NET").as_deref() == Ok("1") { "net" }
+        else { "strict" };
+    eprintln!("PI_RUN mode={mode} seed={} cases={}", seed(), cases());
     let mut ledger = Ledger::default();
     let mut rng = StdRng::seed_from_u64(seed() ^ 11);
     let all: Vec<Op> = NEUTRAL_OPS.iter().chain(SHARE_OPS.iter()).chain(LOSS_OPS.iter()).copied().collect();
@@ -2773,7 +2929,7 @@ fn an_hlp_exit_with_an_unpriced_remainder_keeps_the_price() {
 
 /// `hlp_pool` with six-decimal tokens: 1M a side (10^12 atoms), 30 bps,
 /// `base_hlp` and `quote_hlp` whole tokens of single-sided hLP entry.
-fn hlp_pool_6(amplification: u64, base_hlp: u64, quote_hlp: u64) -> Market {
+pub(super) fn hlp_pool_6(amplification: u64, base_hlp: u64, quote_hlp: u64) -> Market {
     let mut m = test_market(1_000_000_000_000, 1_000_000_000_000);
     m.base_side.asset_decimals = 6;
     m.quote_side.asset_decimals = 6;
@@ -2901,7 +3057,7 @@ fn an_hlp_exit_after_interleaved_losses_keeps_the_price() {
     let probes = probes(&kept);
     let (qk, qa) = (quotes(&kept, slot, &probes), quotes(&t, slot, &probes));
     let mut ledger = Ledger::default();
-    assert_loss("hLP exit after interleaved losses", &mut ledger, "HlpWithdraw", &kept, &t, &before, &after, &probes, &qk, &qa);
+    assert_loss(None, "hLP exit after interleaved losses", &mut ledger, "HlpWithdraw", &kept, &t, &before, &after, &probes, &qk, &qa);
 }
 
 /// Both exit paths (a base and a quote vault) keep the priced point while an
@@ -2949,7 +3105,7 @@ fn hlp_exits_before_the_rebuilding_swap_keep_the_price() {
                 );
                 let probes = probes(&m);
                 let (qk, qa) = (quotes(&m, SLOT, &probes), quotes(&t, SLOT, &probes));
-                assert_loss(&label, &mut ledger, "HlpWithdraw", &m, &t, &before, &after, &probes, &qk, &qa);
+                assert_loss(None, &label, &mut ledger, "HlpWithdraw", &m, &t, &before, &after, &probes, &qk, &qa);
             }
         }
     }
@@ -3238,7 +3394,7 @@ fn the_last_ordinary_srlp_exit_beside_hlp_vaults_is_never_refused() {
 /// write-off, an srLP entry beside a held bucket, its release, a partial flash
 /// rescue, and a vault frozen beside one holding such a residual. No funding
 /// is owed in any of them.
-fn stale_hedge_markets(amplification: u64, lambda: u16) -> Vec<(String, Market)> {
+pub(super) fn stale_hedge_markets(amplification: u64, lambda: u16) -> Vec<(String, Market)> {
     let mut out = Vec::new();
     let guided = |mut m: Market| {
         if lambda > 0 {

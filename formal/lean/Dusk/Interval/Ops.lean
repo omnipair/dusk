@@ -12,14 +12,30 @@ namespace Interval
 
 variable {i j k : Interval} {x y : ℝ}
 
-/-- `Interval::ratio`. -/
-def ratio (n d : ℕ) : Option Interval := do
+def narrowEnds (o : Option Interval) : Option Interval := o.bind fun i =>
+  if i.lo.natAbs < 2^127 ∧ i.hi.natAbs < 2^127 then some i else none
+
+theorem narrowed_some {o : Option Interval} {k : Interval} :
+    narrowEnds o = some k ↔ o = some k ∧ k.lo.natAbs < 2^127 ∧ k.hi.natAbs < 2^127 := by
+  cases o with
+  | none => simp [narrowEnds]
+  | some i =>
+    by_cases h : i = k
+    · subst i; simp [narrowEnds]
+    · simp [narrowEnds, h]
+
+/-- Intermediate bounds, before conversion into signed endpoints. -/
+def unsignedEndpoints (n d : ℕ) : Option Interval := do
   let lo ← unsignedRatio n (2 ^ 56) d false
   let hi ← unsignedRatio n (2 ^ 56) d true
   return ⟨lo, hi⟩
 
+/-- Every caller, including the oracle models, checks both endpoints. -/
+def ratio (n d : ℕ) := narrowEnds (unsignedEndpoints n d)
+
 theorem ratio_has {n d : ℕ} (h : ratio n d = some k) : k.Has ((n : ℝ) / d) := by
-  unfold ratio at h
+  have h := (narrowed_some.mp h).1
+  unfold unsignedEndpoints at h
   simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
   obtain ⟨lo, hlo, hi, hhi, rfl⟩ := h
   obtain ⟨hd, rfl⟩ := unsignedRatio_eq hlo

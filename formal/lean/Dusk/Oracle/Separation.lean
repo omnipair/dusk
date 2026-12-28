@@ -170,7 +170,8 @@ theorem storedLayer_width {weight : Interval} {high : ℕ} (h1 : nad ≤ high) (
   cases h
   dsimp only
   have hn : 0 < nad := by unfold nad; positivity
-  unfold ratio at hu
+  have hu := (Interval.narrowed_some.mp hu).1
+  unfold Interval.unsignedEndpoints at hu
   simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hu
   obtain ⟨c, hc, d, hd, rfl⟩ := hu
   have hc := (unsignedRatio_eq hc).2

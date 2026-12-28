@@ -3,12 +3,41 @@
 What Dusk's formal verification proves about the upgrade's program code, what it only tests or assumes,
 what it does not cover, what it found, and how to reproduce every number below.
 
-**Code described.** The program code of 2.1.0 at `8ef241e4`: the upgrade code verified first at `f55fc7fd`
-(the same program code as `49262462` and `424cb397`), plus two price-integrity fixes (a recenter bucket
-release and every hLP exit keep the priced point) and the crate version 2.1.0. Every layer below was run
-again on `8ef241e4`; a result measured only on an earlier commit names that commit. Later commits change
-documents, the coverage table and the Lean model of the full-close rescue (section 8) only.
-`formal/coverage.py` and `formal/z3/sites.py` list every function whose code changes after this.
+**Current local hedge candidate.** The [integrated replay](FV_INSTALLED_HEDGE.md) covers 43,887 active vault observations and 3,442,504 calls across 227 families. No outputs disagreed and no one-sided refusals were recorded. The [local review](FV_FINAL_REVIEW.md) describes all 18 rounding entries. Three closed at the model level and 15 remain open. The additional daily funding comparison brings the register to 16 open entries. Lean checked 2,564 theorems. All 231 emulator scenarios passed, including two directions of guided withdrawal, and 591 direct liquidity operations reconciled. The existing 77 Kani results matched the local Rust source. The release baseline still refers to the earlier program.
+
+## hLP daily funding capacity
+
+**Open at the instruction level.** The intended property is that a swap alone cannot increase the remaining daily hLP funding allowance on either borrowed side in the same transaction. The [economic specification](../formal/SPEC-hlp.md#daily-funding-capacity) compares the same market with and without that swap at the same evaluation slot. A smaller allowance is permitted by this one-sided property. Equality, an unchanged funding charge and an unchanged maximum deposit are separate claims.
+
+At `218e2c81`, the manifest cited `Dusk.Bucket.day_le` for `daily_limit_for_side` and identified no model for `hlp_funding_on_basis`. The local candidate adds arithmetic proofs and records the dynamic comparison separately. The historical coverage table below describes the older work.
+
+### What the proofs establish
+
+* **Enforcement.** [Bucket.lean](../formal/lean/Dusk/Accounting/Bucket.lean) takes each event's limit as an input. For a positive counted amount, `borrow_iff` equates acceptance in the natural-number model to fitting the remaining allowance after decay. A zero charge is skipped in Rust. `decay_split` uses one rate. It does not establish that two states supply the same rate.
+* **Cumulative bound.** Let D be the positive day duration, L the last limit, B total counted borrowing, P total repayments, and W the sum of each drain or borrow event's supplied limit times its elapsed time. Given an initial remainder below D and a successful modeled sequence ending in a borrow, `borrowed_le` gives B × D ≤ (L + P) × D + W. Under the additional assumption W ≤ L × D, `day_le` gives B ≤ 2L + P. A fixed limit over at most one day suffices. Varying limits are allowed if the weighted bound holds. Neither theorem computes L from a market or compares two swap outcomes.
+* **One-state cap.** `sideLimit_bounds` proves the floor of the clipped atom depth times the rate in basis points divided by 10,000. `sideLimit_saturation` shows that capping virtual atoms at the integer maximum makes no difference after clipping to a representable curve reserve. These arithmetic lemmas take the conversion inputs as given. They do not prove that every Rust computation succeeds.
+* **Conditional comparison.** `remaining_mono` and `capacity_le_of_depth_le` show that if the clipped depth does not increase, neither does remaining capacity at the same rate, stored bucket and elapsed time. Elapsed time since the last bucket update may be positive. The missing step is to derive the comparison from the swap, including updated reserves and risk observations. The depth ordering is sufficient. A proof can instead establish the remaining-capacity inequality directly, allowing for flooring.
+* **Funding charge.** [Ownership.funding_bounds](../formal/lean/Dusk/Accounting/Ownership.lean) proves the integer floor given positive target reserve and borrowed-asset unit. [ExecutionBounds.daily_measure](../formal/lean/Dusk/Accounting/ExecutionBounds.lean) substitutes either supplied basis. It assumes a positive borrowed unit and a positive translated target reserve, even on the guided branch. Agreement with Rust also needs the selected valid symmetric EMA, nonnegative native carries and successful checked arithmetic. These lemmas concern the amount charged against the allowance.
+
+### Correspondence with Rust and tests
+
+1. [Lending](../programs/dusk/src/transitions/lending/mod.rs) selects the pessimistic virtual debt reserve using the opposite collateral direction, floors to raw atoms with saturation, clips to the actual curve reserve and applies the rate. [The vault](../programs/dusk/src/transitions/liquidity/hlp/engine.rs) selects the asset opposite the deposit target. The bucket subtracts decayed usage with a floor of zero. The same evaluation slot does not imply that the last recorded bucket update occurred in that slot.
+2. [Deposit](../programs/dusk/src/instructions/liquidity/hlp/deposit_single_sided.rs) fixes the daily limit before applying the deposit accounting. It measures the credited amount on the final curve after settlement and risk observation. Guided markets use the target-side symmetric EMA. Native markets translate the ownership basis from spot to the EMA curve point. An exit can release measured usage. [Preview](../programs/dusk/src/instructions/preview.rs) uses the current basis and a strict comparison for its search. It is a separate calculation.
+3. In four seeds, all 1,999 `daily_borrow` rows matched the [single-state formula](../formal/lean/Differential.lean) on Rust-supplied depth, unit, reserve and rate. The guided wallet checks cover 48 deposits and two releases. They do not compare available capacity before and after an isolated swap.
+4. The [deposit-limit regression](../programs/dusk/src/tests/transitions/hlp_deposit_limit.rs) passed for both targets and three sizes in one market setup. It bounds the recorded charge by the starting limit, the later funding by that limit plus its integer 2% allowance and the usage left after an exit by 2% of the charge. It never asserts the paired remaining-capacity inequality.
+5. The [emulator scenario](../tests/v2-final-smoke.test.ts) for daily hLP funding checks a refused deposit, charged usage, the preview and a deposit at its quoted ceiling. This exercises enforcement and a preview in one market.
+
+**Evidence for related outcomes is empirical. The requested universal property remains open.**
+
+To close this entry, derive both states from the same starting market and slot, verify the bucket and clock relation, compute the two clipped depths independently for each borrowed side, and prove the capacity comparison for every applicable successful transition. Record refusals separately. Paired replay tests can supplement that proof. A check of the final bucket alone is insufficient.
+
+## Earlier evidence
+
+**Earlier local rerun on `218e2c81` with working changes.** The audit checked 2,484 Lean theorems. All 77 Kani harnesses and 230 LiteSVM scenarios passed. The four-seed comparison accounted for 3,442,457 rows with zero differing outputs and zero Rust-only refusals. Both required price suites passed. The two gross price differences are retained as diagnostics under the approved rounding policy. The [coverage review](FV_RETRY_REVIEW.md) lists the 18 remaining rounding gaps, including an unresolved plan-level allowance comparison. The [decision record](VERIFICATION_RESOLUTION.md) maps each core claim to results and open assumptions.
+
+**Historical results.** The tables below cover `8ef241e4` and earlier revisions.
+Later production changes include srLP pricing alongside hLP vaults and hLP exits at the mark.
+The [preceding closeout report](VERIFICATION_CLOSEOUT.md) covers `0827da58`. Keep each set of counts with its original source.
 
 **Where the suite lives.**
 
@@ -161,7 +190,7 @@ break that argument; section 4 covers them.
   `kept_point`, `reference`), the 1,000 locked LP shares (`withdraw_liquidity`), the solver's 12-step limit, the
   documented EMA band of a frozen-vault rescue, zero prices, and three gaps of the models (an admission charges
   one transfer fee in the model, interval arithmetic is bounded at 2^128 rather than `i128`, credited interest is
-  not a model input). The owner question is F9 and the finding is TF1 (section 8).
+  not a model input). The owner retained both guard rules, F9 and TF1, on 2026-12-28 (section 8).
 - **Full closes recorded without the rounding allowance.** The `rescue_terminal` recorder does not write the
   allowance the program takes off the gap before the discount (`hlp_rounding_atoms`). `Differential.lean`
   compares such a line at an allowance of 0 and counts it in a note (seed 1: all 150; seeds 2-4: 144, 90, 102),
@@ -676,13 +705,13 @@ Findings from the formal verification, and their status on this code. IDs match
 | F6 | Low | Settling the hedge moved up to about an atom per token per swap from ordinary LPs to the vaults. | Replaced by the redesigned settlement: trades and entries pay the settlement rounding, proved booked once (`Trade.run_accounts`); open points S-3 and H-3 below. |
 | F7 | Low | hLP deposits refused with `HlpSettlementUnavailable`. | The code it described is removed; the residual test it was built on is retired (`CLAIMS-hlp.md`). |
 | F8 | Low | Some hLP exits reverted when the borrowed token was very cheap. | Fixed (AUDIT_CLOSEOUT); modelled in `Exit.sell`, 0 differences. |
-| F9 | Low | A large write-off or liquidation is refused (`InsufficientLiquidity`) when its loss would leave no ordinary inventory or a negative vault equity, for example while a vault borrows the same token; nothing is lost, the last insolvent position waits. Also seen as program-only refusals in the differential. | Open: owner decision. |
+| F9 | Low | A large write-off or liquidation is refused (`InsufficientLiquidity`) when its loss would leave no ordinary inventory or a negative vault equity, for example while a vault borrows the same token; nothing is lost, the last insolvent position waits. The current differential models the refusals. | Owner retained refusal and retry on 2026-12-28. |
 | F10 | Low | Oracle-guided swaps could run out of compute when the cash was gone. | The funding carry it depended on is removed; not re-measured here. |
 | Bucket, vault D and E | Low | A deposit into a full recenter bucket got too little; full buckets and loss-making liquidations cost vaults more than their share. | Fixed before this verification (`3445040f`); the promise test re-run on the upgrade branch traced every remaining row (AUDIT_CLOSEOUT: PT-3 and PT-4 are test-model artefacts, PT-4E is open). |
 | DOC-1, DOC-2, DOC-3 | Info | Documents disagree on what one operation may cost a vault, on whether a failed vault's loss can reach LP principal, and on statements that don't always hold with vaults. | Open: owner decision. |
 | FO-03 | Low (liveness) | The fee order's swap rounding allowance of eight units fell short where a token has the market's full amount precision (proved counterexample `FeeOrder.allowance_short`). | Fixed: twelve units, proved sufficient (`FeeOrder.allowance_twelve`; AUDIT_CLOSEOUT). |
 | H-1 | Low | An hLP entry's own rebuild keeps the equity whose opposite claim is floored to a market unit, and drops the forfeited receipts' share of the leftover, so the entrant is credited slightly less than its backing; ordinary LPs gain it, holders keep exactly theirs. Worst seed-1 case 1.7e-6 of a deposit; 5e-4 with an eighth of receipts forfeited. | Open: owner decision (`SPEC-hlp.md`, section 8). |
-| TF1 | Low (liveness) | A solvent vault's terminal flash wind-down requires borrowed-side cash of at least its surplus, though nothing spends it. | Open: owner decision. |
+| TF1 | Low (liveness) | A solvent vault's terminal flash wind-down requires borrowed-side cash of at least its surplus, even if no transfer spends it at this step. | Owner retained this cash requirement on 2026-12-28. |
 | H-2 | Info | A vault may keep a debt above its shares' claim by less than the claim of the shares it gave up; "never owes more than it holds" holds in value. | Proved bound (`Settlement.Input.settle_debt_le`); documented in `SPEC-hlp.md`. |
 | H-3 | To measure | `VALUATION_UNITS` counts the opposite claim's lost unit as a target unit; where an opposite unit is worth more than a target atom, a trade's rounding payment may not cover its rebuild. | Open: not yet measured. |
 | R-4 | Info | The executable spot moves by the curve fit's rounding (at most 2.6e-15 relative observed) across a rescue settle. | Documented in `SPEC-hlp.md`. |

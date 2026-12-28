@@ -194,7 +194,8 @@ fn leave(v: &mut Vectors, market: &Market) {
     let shares = v.pick(&[near, near, 1, supply - 1_000, supply, supply + 1]);
     let [base, quote] = SIDES.map(|asset| market.curve_reserve(asset).unwrap());
     let cash = SIDES.map(|asset| market.side(asset).reserves.cash_reserve);
-    vector!(v, "withdraw_liquidity", [base, quote, supply, shares, cash[0], cash[1]],
+    vector!(v, "withdraw_liquidity_v2", [base, quote, supply, shares, cash[0], cash[1],
+        market.base_side.fees.ledger.credited, market.quote_side.fees.ledger.credited],
         {
             let mut next = market.clone();
             let out = next.remove_liquidity(shares)?;
@@ -229,7 +230,7 @@ fn seed(v: &mut Vectors, mut market: Market) {
         side.fees.swap_fee_liability = amount;
         side.fees.swap_fee_custody_balance = amount;
     }
-    // Zero stands for no curve and so no price check.
+    // An initialized curve can also have a zero reference. Record its flag separately.
     let near = v.near(state[0], 1e-4);
     let reference = if market.amm.initialized {
         v.pick(&[market.amm.price_ema_e18, near])
@@ -242,9 +243,9 @@ fn seed(v: &mut Vectors, mut market: Market) {
         .into_iter()
         .chain(amounts.map(u128::from))
         .chain(junior)
-        .chain([reference])
+        .chain([reference, u128::from(market.amm.initialized)])
         .collect();
-    v.line("seed_compound", &input, || {
+    v.line("seed_compound_v2", &input, || {
         let paid = market.compound_junior_seed()?;
         let junior = market.tranches;
         let left = [&market.base_side, &market.quote_side].map(|side| side.fees.junior.seed_swap_amount);

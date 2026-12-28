@@ -53,8 +53,7 @@ why = "a preview; the instruction computes everything again"
 file = "dusk/src/math/arithmetic.rs"
 name = "ceil_div"
 code = "34dc534e9c92ed6c"
-lean = ["Dusk.cdiv", "Dusk.cdiv_le_iff", "Dusk.Limb.divRemNative_eq"]
-gap = "no theorem says that the floor of (a + b - 1) / b, which div_rem_native returns exactly, is cdiv a b; the recorder compares the two."
+lean = ["Dusk.cdiv", "Dusk.cdiv_le_iff", "Dusk.Limb.divRemNative_eq", "Dusk.Rounding.add_div_eq", "Dusk.Rounding.checkedCeil", "Dusk.Rounding.checkedCeil_eq"]
 
 [[function]]
 file = "dusk/src/math/arithmetic.rs"
@@ -73,7 +72,7 @@ file = "dusk/src/math/arithmetic.rs"
 name = "div_floor_ceil_i64"
 code = "3c08d7f425bb406e"
 kani = ["interval_integer_division_never_panics"]
-gap = "no Lean model. That it returns the floor and the ceiling of value / divisor is tested by the recorders (through divide_integer and price_ema), not proved; Kani shows only that it never panics, and Z3 assumes the floor."
+lean = ["Dusk.Rounding.signedPair", "Dusk.Rounding.signedPair_eq"]
 
 [[function]]
 file = "dusk/src/math/arithmetic.rs"
@@ -158,8 +157,8 @@ kani = ["taylor_exp_is_a_bounded_decay_factor"]
 file = "dusk/src/math/borrow_controller.rs"
 name = "accrue_risk_rate"
 code = "f151569c7f9107e4"
-lean = ["Dusk.Rate.accrueRes_eq", "Dusk.Rate.accrue_rate", "Dusk.Rate.accrue_direction", "Dusk.Rate.accrue_area"]
-gap = "the models compute the crossing without the elapsed time, so they lack its early stop, where the code takes elapsed + 1 in place of a crossing past the interval. That this changes no result is tested by the recorders, not proved."
+lean = ["Dusk.Rate.accrueRes_eq", "Dusk.Rate.accrue_rate", "Dusk.Rate.accrue_direction", "Dusk.Rate.accrue_area", "Dusk.Rate.cut_accrual_eq"]
+why = "The early exit preserves the interval, bound comparison and resulting accrual in the configured domain."
 
 [[function]]
 file = "dusk/src/math/borrow_controller.rs"
@@ -183,9 +182,9 @@ lean = ["Dusk.Rate.factorRes", "Dusk.Rate.factorRes_eq", "Dusk.Rate.growthFactor
 file = "dusk/src/math/borrow_controller.rs"
 name = "half_life_crossing_ms"
 code = "84eab077b6ae025b"
-lean = ["Dusk.Rate.crossing", "Dusk.Rate.crossing_le", "Dusk.Rate.crossingRes", "Dusk.Rate.crossingRes_eq", "Dusk.Limb.divRemNative_eq"]
+lean = ["Dusk.Rate.crossing", "Dusk.Rate.crossing_le", "Dusk.Rate.crossingRes", "Dusk.Rate.crossingRes_eq", "Dusk.Limb.divRemNative_eq", "Dusk.Rate.cutBits_spec", "Dusk.Rate.cutCrossing_spec"]
 kani = ["half_life_crossing_counts_whole_doublings"]
-gap = "no model has the early stop: once the half-lives counted reach the ceiling of (elapsed + 1) * 2^32 / half-life, the code returns elapsed + 1, and no theorem bounds that result. The crossing recorder passes elapsed = u64::MAX, where the stop never fires; only the risk_rate recordings run it."
+why = "The time sentinel and exact-power break have a bounded model for all elapsed times in the configured rate domain."
 
 [[function]]
 file = "dusk/src/math/op_gamm.rs"
@@ -281,9 +280,8 @@ lean = ["Dusk.Oracle.quotientIntegral", "Dusk.Oracle.quotientIntegral_has"]
 file = "dusk/src/math/op_gamm/interval.rs"
 name = "divide_integer"
 code = "abf21f54cb71163c"
-lean = ["Dusk.Interval.divideInteger", "Dusk.Interval.divideInteger_has"]
+lean = ["Dusk.Interval.divideInteger", "Dusk.Interval.divideInteger_has", "Dusk.Rounding.signedPair_eq"]
 kani = ["interval_integer_division_never_panics"]
-gap = "on the i64 path the ends come from div_floor_ceil_i64, which no theorem shows to be the Euclidean floor and ceiling the model takes, so the model covers that path only through that unproved step."
 
 [[function]]
 file = "dusk/src/math/op_gamm/interval.rs"
@@ -307,14 +305,14 @@ lean = ["Dusk.Interval.lnPoint_has", "Dusk.Interval.lnPoint_width"]
 file = "dusk/src/math/op_gamm/interval.rs"
 name = "ratio"
 code = "b903d5a1a1ec5211"
-gap = "no model of this code: Interval.ratio and ratio_has take two calls of Interval.unsignedRatio, a model of the replaced unsigned_ratio, and no theorem ties unsigned_div_rem to it. That the ends are the floor and the ceiling of n * 2^56 / d is tested (interval_ratio), not proved."
+lean = ["Dusk.Interval.singleRatio", "Dusk.Interval.singleRatio_eq", "Dusk.Interval.singleRatio_has", "Dusk.Interval.singleRatio_legacy", "Dusk.Interval.ratio_caller", "Dusk.Interval.singleRatio_checked"]
 
 [[function]]
 file = "dusk/src/math/op_gamm/interval.rs"
 name = "rounded_ratio"
 code = "3c5f40a18e60ed22"
 kani = ["interval_product_never_panics"]
-gap = "no model of this code: Interval.roundedRatio and roundedRatio_bound call Interval.unsignedRatio, a model of the replaced unsigned_ratio, and no theorem ties unsigned_div_rem to it. Its rounding direction is tested (rounded_ratio), not proved; Kani shows only that the Q56 product path never panics."
+lean = ["Dusk.Interval.selectMagnitude", "Dusk.Interval.selectMagnitude_eq", "Dusk.Interval.division_eq", "Dusk.Interval.signedOne_eq", "Dusk.Interval.signedOne_bound", "Dusk.Interval.corners_narrow", "Dusk.Interval.div_checked_iff", "Dusk.Interval.div_checked_has", "Dusk.Interval.all_refines", "Dusk.Interval.mul_refines", "Dusk.Interval.checked_mul_has", "Dusk.Interval.mul_caller", "Dusk.Interval.div_caller", "Dusk.Interval.fast_eq", "Dusk.Interval.fast_corners"]
 
 [[function]]
 file = "dusk/src/math/op_gamm/interval.rs"
@@ -333,7 +331,8 @@ file = "dusk/src/math/op_gamm/interval.rs"
 name = "unsigned_div_rem"
 code = "56d10e02ba192866"
 kani = ["interval_ratio_rounds_as_asked", "interval_product_never_panics"]
-gap = "no Lean model: Interval.unsignedRatio models the replaced unsigned_ratio, with a rounding flag and a wide path by truncated inverse, and no theorem ties it to this code. Its steps are exact (Limb.checkedProduct_eq, Limb.divRemNative_eq, and Limb.mulDivRem_eq through unsigned_ratio_wide), but no theorem states the floor and remainder flag it returns; Kani checks the Q56 path's result on small operands only."
+lean = ["Dusk.Interval.oneDivision", "Dusk.Interval.division_eq", "Dusk.Interval.branchDivision_eq", "Dusk.Interval.quotient_bit_eq"]
+gap = "The quotient and remainder bit, including all modeled refusal branches, agree with mathematical division. Rust source and compiler refinement remain outside the proof."
 
 [[function]]
 file = "dusk/src/math/op_gamm/interval.rs"
@@ -387,8 +386,7 @@ lean = ["Dusk.Risk.health_eq"]
 file = "dusk/src/math/risk.rs"
 name = "price_ema"
 code = "c57e691b88878443"
-lean = ["Dusk.Risk.priceEma", "Dusk.Risk.priceEma_between", "Dusk.Risk.priceEma_remainder", "Dusk.Observed.track_between"]
-gap = "two lines differ from the model: the floor of the whole step comes from div_floor_ceil_i64, which no theorem shows to be the floor the model takes (Z3 assumes it), and the remainder is rounded as sign * ((|w| + N/2) / N), equal to the model's truncated (w + sign * N/2) / N but not proved equal."
+lean = ["Dusk.Risk.priceEma", "Dusk.Risk.priceEma_between", "Dusk.Risk.priceEma_remainder", "Dusk.Observed.track_between", "Dusk.Rounding.signedPair_eq", "Dusk.Rounding.retained_eq"]
 
 [[function]]
 file = "dusk/src/math/risk.rs"
@@ -795,8 +793,8 @@ lean = ["Dusk.Center.State.advance_between", "Dusk.Center.State.advance_kept", "
 file = "dusk/src/transitions/amm/mod.rs"
 name = "apply_concentrated_curve_parameter_update"
 code = "1eb0026b7ee0fe15"
-lean = ["Dusk.Center.Budget.reshaped", "Dusk.Observed.Ceiling.reshape_share", "Dusk.Observed.Depths.rescale_share"]
-gap = "the ceiling's loss record (`oracle_ceiling_loss`) is now rescaled with the recognized tail, rounded down the same way, but no model holds the record and no recording reads it."
+lean = ["Dusk.Center.Budget.reshaped", "Dusk.Observed.Ceiling.reshape_share", "Dusk.Observed.Depths.rescale_share", "Dusk.Clamps.shapeRecord_eq", "Dusk.Clamps.shapeRecord_dust"]
+why = "The checked rescalings and subsequent neutral checkpoint are modeled. FV_DEPTH reads both nonzero balances across four shape changes."
 
 [[function]]
 file = "dusk/src/transitions/amm/mod.rs"
@@ -861,15 +859,15 @@ why = "a comparison; Debt.ofShares gives the debt"
 [[function]]
 file = "dusk/src/transitions/amm/mod.rs"
 name = "integrated_hlp_curve_state_with_mark_nad"
-code = "142f77091954d1c1"
+code = "c625965520db93ff"
 lean = ["Dusk.Hedge.Recorded.start_worth", "Dusk.Hedge.Recorded.start_kept"]
 
 [[function]]
 file = "dusk/src/transitions/amm/mod.rs"
 name = "kept_lp_fee"
 code = "8a6e17b18c88969e"
-lean = ["Dusk.Refill.kept", "Dusk.Refill.kept_zero"]
-gap = "no recording shows the floor of the protocol's part: at the protocol shares the `refill` recording samples, half the fee is always the smaller bound, or the kept fee is zero."
+lean = ["Dusk.Refill.kept", "Dusk.Refill.kept_zero", "Dusk.TradeRounding.kept", "Dusk.TradeRounding.kept_mono"]
+why = "FV_FEES compares the kept fee with base minus the independently floored protocol part across 384 cases."
 
 [[function]]
 file = "dusk/src/transitions/amm/mod.rs"
@@ -1011,8 +1009,8 @@ kani = ["split_with_fraction_never_fails_at_bps_rates"]
 file = "dusk/src/transitions/ledger.rs"
 name = "record_swap_fee_allocation"
 code = "f12982227e950c14"
-lean = ["Dusk.Revenue.swapFee_conserved"]
-gap = "no recording reads the protocol's and the LPs' parts, only the custody total, so the floor of the protocol's share is tied to the model by reading."
+lean = ["Dusk.Revenue.swapFee_conserved", "Dusk.TradeRounding.kept"]
+why = "FV_FEES measures LP liability, auction and treasury liabilities, carry and total custody changes separately."
 
 [[function]]
 file = "dusk/src/transitions/ledger.rs"
@@ -1170,7 +1168,8 @@ lean = ["Dusk.Lending.Shadow.sell"]
 file = "dusk/src/transitions/lending/mod.rs"
 name = "daily_limit_for_side"
 code = "51e2fcd9cd23db3e"
-lean = ["Dusk.Bucket.day_le"]
+lean = ["Dusk.Bucket.sideLimit", "Dusk.Bucket.sideLimit_bounds", "Dusk.Bucket.sideLimit_saturation", "Dusk.Bucket.remaining_mono", "Dusk.Bucket.capacity_le_of_depth_le"]
+gap = "Same-transaction hLP capacity is open. The comparison assumes unchanged bucket, clock, side and rate plus nonincreasing clipped depth. Derive the paired limit inputs and remaining capacity from the swap transition. The daily_borrow replay checks single supplied states. Bucket.day_le bounds consumption only."
 
 [[function]]
 file = "dusk/src/transitions/lending/mod.rs"
@@ -1327,7 +1326,7 @@ file = "dusk/src/transitions/leverage.rs"
 name = "require_position_initial_leverage_health"
 code = "e47f05ba179a2c6c"
 lean = ["Dusk.Leverage.admits_spec", "Dusk.Leverage.symmetric_follows", "Dusk.Leverage.covered_sum"]
-gap = "the emergency sale is now checked on this position's credit added to the others' credit, each after its own transfer fee. The `admission` recording and its model sell the side's whole exposure after one fee, so with a transfer fee the program's sale can be lower than the model's, and the comparison shows that only as refusals by the program alone."
+why = "admission_v2 applies both transfer fees separately and checks both sale inputs on 8,000 cases. The two quoted outputs remain observations."
 
 [[function]]
 file = "dusk/src/transitions/leverage_margins.rs"
@@ -1367,10 +1366,10 @@ lean = ["Dusk.Entry.value"]
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
-name = "consume"
-code = "ae4097ec0ec5a518"
-lean = ["Dusk.Terminal.close", "Dusk.Terminal.Close.conserved"]
-gap = "After the close, the survivor's rebuild (`rebuild_hlp_vaults`, the swap's rebuild) and the refusal while a flash close could run on cash (`settle_after_terminal_close`) add no rounding of their own and are not modelled; tested: with a flash close able to run, no close leaves swaps refused or a deficit, some close always runs, and the close leaves no residual pending."
+name = "consume_waterfall"
+code = "2da88c902ea2b700"
+lean = ["Dusk.Terminal.close", "Dusk.Terminal.Close.conserved", "Dusk.Retry.inventory_retry", "Dusk.Retry.inventory_implies_book", "Dusk.ExecutionBounds.frozen_inventory", "Dusk.SettlementComposition.waterfall_cap"]
+gap = "The cap and both inventory guards, including frozen offsets, are characterized. Deriving those offsets from a complete rebuild and proving completion remain open."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
@@ -1394,9 +1393,9 @@ lean = ["Dusk.Entry.value"]
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "deposit_single_sided"
-code = "755bf6cf841349cb"
-lean = ["Dusk.Entry.mint", "Dusk.Entry.holders_keep", "Dusk.Entry.holders_keep_total", "Dusk.Entry.entrant_total", "Dusk.Entry.entrant_ge", "Dusk.Entry.premium_covers"]
-gap = "no theorem that the entry's own rebuild adds the whole backing to the vault's exact value; where it adds less, the entrant bears it. No theorem that its check after the rebuild never refuses a vault the settlement left."
+code = "6c9bb77ee4bd2f0e"
+lean = ["Dusk.Entry.premium_covers", "Dusk.EntryCheck.repeat_safe", "Dusk.EntryCheck.conservative_live", "Dusk.EntryCheck.receipt_cutoff", "Dusk.SettlementComposition.bracket", "Dusk.SettlementComposition.entry_from_books"]
+gap = "Two books at one mark give conditional live-holder and entrant bounds. The 5,772 repeat entries and 245 direct deposits check different layers. Rebuild selection, wallet interest carries and final payouts still need composition."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
@@ -1412,9 +1411,18 @@ lean = ["Dusk.Terminal.mark"]
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
-name = "hlp_exact_nav"
-code = "59fa9b0780db6f1e"
-gap = "no model: the entry model takes the exact values before and after as inputs, which the recorder computes with this function, and no theorem ties them to the value the settlement keeps"
+name = "hlp_nav_bounds"
+code = "2c1f4bbc39790f0f"
+lean = ["Dusk.VaultRounding.nav", "Dusk.VaultRounding.nav_conservative", "Dusk.VaultRounding.nav_precision", "Dusk.VaultRounding.nav_subatom", "Dusk.EntryCheck.upperNav", "Dusk.EntryCheck.upper_ok", "Dusk.SettlementComposition.bracket", "Dusk.SettlementComposition.entry_from_books"]
+gap = "Both book coordinates bracket rational NAV at the same mark and feed the entry inequality. Prove the selected mark and book reconstruction throughout entry."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "hlp_repeat_mint"
+code = "eaee5631ea5c905a"
+lean = ["Dusk.EntryCheck.refineMint", "Dusk.EntryCheck.repeatMint", "Dusk.EntryCheck.payout_line", "Dusk.EntryCheck.step_safe", "Dusk.EntryCheck.repeat_safe", "Dusk.EntryCheck.exact_protection"]
+run = "partly"
+why = "The integer model bounds both cohorts for every iteration and the direct branch. The successful four-seed recordings compare both branches. An extra unit test checks the lower precision scale."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
@@ -1427,7 +1435,8 @@ file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "hlp_funding_on_basis"
 code = "985c3d637b4a6d53"
 run = "never"
-gap = "only the deposit and exit instructions and a preview call it, so no recorder can; no model of the funding it counts against the daily limit, rounded down to whole atoms"
+lean = ["Dusk.Ownership.funding", "Dusk.Ownership.funding_bounds", "Dusk.ExecutionBounds.daily_measure"]
+gap = "The floor bounds concern the charge for supplied basis inputs. Guided transfers check 48 deposits and two releases at the observed symmetric EMA. Derive the selected basis, valid native carries, mark and intervening decay across handlers. This does not establish a stable cap or a stable maximum deposit."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
@@ -1445,8 +1454,8 @@ lean = ["Dusk.Recovery.gap"]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "hlp_rounding_atoms"
 code = "7813d0744b7cbe22"
-lean = ["Dusk.Recovery.roundingAtoms", "Dusk.Recovery.roundingAtoms_covers"]
-gap = "no theorem says a rebuild leaves a vault's gap within the allowance, and no recording compares the model with the code (the rescue models take the allowance as an input)"
+lean = ["Dusk.Recovery.roundingAtoms", "Dusk.Recovery.roundingAtoms_covers", "Dusk.ShareMove.allowance_eq", "Dusk.Settlement.shortfall_change", "Dusk.SettlementComposition.allowance_recognized", "Dusk.SettlementComposition.side_limit", "Dusk.SettlementComposition.controller_iff"]
+gap = "The saturated raw allowance suffices at one mark. Of the 3,713 observations outside it, 3,710 meet the value check and three use dust. Derive first-quote inputs and bound actual residuals across a complete rebuild."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
@@ -1464,12 +1473,13 @@ why = "only sorts a vault: the trade that would close its exposure is compared w
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "prepare_concentrated_hlp_transition"
 code = "d3b15ad42fd1fc2e"
-gap = "no theorem for its own step, the output's rounding carry (one atom when the output's fraction of an atom exceeds the start's); the rebuild it hands on is Settlement.lean's"
+lean = ["Dusk.VaultRounding.carry", "Dusk.VaultRounding.carry_exact", "Dusk.ExecutionBounds.cash_carry"]
+gap = "The cash guards imply the exact payout floor and carry after removing the bonus. Deriving the executable curve endpoint and proving reconstruction remain open."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "prepare_concentrated_hlp_transition_from_end"
-code = "665f354961c9f479"
+code = "e2d9c54fd512cc93"
 lean = ["Dusk.Settlement.Start.reserves", "Dusk.Settlement.Start.ownAfterTrade", "Dusk.Settlement.Start.ownInPlace", "Dusk.Settlement.Start.reserves_accounts", "Dusk.Settlement.Start.frozen_kept"]
 
 [[function]]
@@ -1494,7 +1504,8 @@ why = "only sorts a refused deposit into its reason"
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "recognized_hlp_residual_exposure"
 code = "996380e8c043ea8f"
-gap = "no theorem for its tolerance, the settlement's rounding (hlp_settlement_rounding_nad): that a vault the settlement left reads zero, so an entry's check accepts it, is open"
+lean = ["Dusk.VaultRounding.tolerance", "Dusk.VaultRounding.recognize", "Dusk.VaultRounding.recognized_zero", "Dusk.VaultRounding.recognized_step", "Dusk.InstalledHedge.converted_gap", "Dusk.InstalledHedge.recognized_raw", "Dusk.SettlementComposition.controller_iff", "Dusk.SettlementComposition.side_limit"]
+gap = "The exact threshold includes the smaller conversion remainder and both dust caps. All 43,887 observations agree at their supplied marks. End-to-end derivation of the marks and valuation inputs remains open."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
@@ -1505,17 +1516,17 @@ lean = ["Dusk.Terminal.returned_covers", "Dusk.Terminal.returned_near"]
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "settle_hlp_equity"
-code = "4134f27b23249fc6"
-lean = ["Dusk.Settlement.Input.settle", "Dusk.Settlement.leftover", "Dusk.Settlement.Input.settle_accounts", "Dusk.Settlement.outside_lt", "Dusk.Settlement.Input.settle_debt_le", "Dusk.Settlement.Input.settle_claim_le", "Dusk.Settlement.leftover_le"]
+code = "1c754f14190e7039"
+lean = ["Dusk.Settlement.Input.settle", "Dusk.Settlement.leftover", "Dusk.Settlement.Input.settle_accounts", "Dusk.Settlement.outside_lt", "Dusk.Settlement.Input.settle_debt_le", "Dusk.Settlement.Input.settle_claim_le", "Dusk.Settlement.leftover_le", "Dusk.Settlement.unfunded_cases", "Dusk.Settlement.outside_with_forfeiture", "Dusk.Settlement.retained_components", "Dusk.Settlement.split_credit", "Dusk.EntryCheck.cash_split"]
 run = "partly"
-gap = "not measured on this code: the recorders may not reach a short vault whose rest can't pay for the smaller debt (its `equity / 2` test there). With forfeited receipts their part of the leftover stays in the pool, which no theorem limits to an atom (outside_lt assumes every receipt live)."
+why = "The independent replay checks 42,960 plans, 12 unfunded cases above half and 1,915 at or below it. The proof separates live credit and the forfeited remainder before bounding arithmetic dust. The protocol receives only funded whole units. Unfunded units stay in the pool."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "settled_close_target_amount"
 code = "7b99fba7719e9495"
-lean = ["Dusk.Exit.settle", "Dusk.Exit.sell", "Dusk.Exit.settle_swap", "Dusk.Exit.caps_fair", "Dusk.Exit.exit_kept", "Dusk.Exit.settleMark", "Dusk.Exit.settleMark_kept"]
-gap = "With an ordinary book the residual is exchanged at the mark (`Exit.settleMark`, recorded with the book flag; the model computes the native spot). Without one it is sold on the curve (`Exit.settle`), but every recorded exit (1,687 native, 1,677 guided) has a book, so that path's tie to its model is no longer recorded. Whether the book exists comes from the integrated curve state, which no theorem models."
+lean = ["Dusk.Exit.settle", "Dusk.Exit.sell", "Dusk.Exit.settle_swap", "Dusk.Exit.caps_fair", "Dusk.Exit.exit_kept", "Dusk.Exit.settleMark", "Dusk.Exit.settleMark_kept", "Dusk.SettlementComposition.settle_either"]
+gap = "Both model branches preserve remaining-holder value under the stated hypotheses. All 3,364 recorded exits have a book. Branch selection in the full state and a recorded curve-only settlement still need verification."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
@@ -1527,14 +1538,15 @@ lean = ["Dusk.Exit.claim"]
 file = "dusk/src/transitions/liquidity/hlp/flash.rs"
 name = "hlp_flash_claims_nad"
 code = "02f7ad4201146955"
-gap = "no model: the rescue model takes these claims as inputs; a frozen vault's point at the EMA and the pro-rata floor are not modelled"
+lean = ["Dusk.VaultRounding.flashClaim", "Dusk.VaultRounding.flashClaim_bounds", "Dusk.ExecutionBounds.flash_pair_bounds"]
+gap = "Both reserve legs share one frozen-reference rule. There are 501 second-snapshot checks. Derive the initial reference and first quote from the preceding state."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/flash.rs"
 name = "price_hlp_flash_recovery"
 code = "aaa0f68297b7d994"
-lean = ["Dusk.Recovery.Rescue.quote", "Dusk.Recovery.Rescue.quote_spec", "Dusk.Recovery.Rescue.quote_covers", "Dusk.Recovery.Rescue.nav_floor", "Dusk.Recovery.terminalQuote", "Dusk.Recovery.terminalQuote_pays", "Dusk.Recovery.terminalQuote_within", "Dusk.Recovery.terminalQuote_allowance"]
-gap = "the price band a frozen vault's rescue must meet is not modelled, and the full-close recordings do not write the rounding allowance, so the differential compares them at an allowance of 0"
+lean = ["Dusk.Recovery.Rescue.quote", "Dusk.Recovery.Rescue.quote_spec", "Dusk.Recovery.Rescue.quote_covers", "Dusk.Recovery.Rescue.nav_floor", "Dusk.Recovery.terminalQuote", "Dusk.Recovery.terminalQuote_pays", "Dusk.Recovery.terminalQuote_within", "Dusk.Recovery.terminalQuote_allowance", "Dusk.FrozenBand.accepts_iff", "Dusk.FrozenBand.lower_iff"]
+why = "The partial frozen price condition is modeled with both checked quotient limits. rescue_terminal passes the actual rounding allowance on 486 full quote comparisons. The supplied EMA point remains an input."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/flash.rs"
@@ -1551,8 +1563,64 @@ lean = ["Dusk.Terminal.flash_conserved"]
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/harvest.rs"
 name = "credit_hlp_terminal_surplus"
-code = "3049484bb0246824"
+code = "9544be4c94f31c9a"
 lean = ["Dusk.Terminal.credit_split"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/harvest.rs"
+name = "split_hlp_leftover"
+code = "734a308db757951d"
+lean = ["Dusk.Settlement.complementary_floor", "Dusk.Settlement.leftover_split", "Dusk.Settlement.retained_components", "Dusk.Settlement.funded_allocation"]
+run = "partly"
+why = "The split and first-deposit case have a model and direct tests. Cash availability and routing across full rebuilds are separate obligations."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/installed_hedge.rs"
+name = "acceptable"
+code = "b5d5e408cdf229e4"
+lean = ["Dusk.Recovery.roundingAtoms", "Dusk.ShareMove.allowance_eq", "Dusk.InstalledHedge.gap_numerator"]
+run = "partly"
+why = "The existing normalized and whole-atom checks use separate inputs. Compared against both controller outcomes in the four-seed replay."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/installed_hedge.rs"
+name = "conditional"
+code = "54fc8e5d6412de57"
+lean = ["Dusk.InstalledHedge.conditional_match", "Dusk.InstalledHedge.gap_numerator"]
+run = "partly"
+why = "One conditional solve and at most two fixed-share steps. No completeness assumption is made about this search."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/installed_hedge.rs"
+name = "exchange"
+code = "5d7b1c1968419901"
+lean = ["Dusk.InstalledHedge.dust_from_floor", "Dusk.InstalledHedge.static_preserved", "Dusk.InstalledHedge.holder_bound", "Dusk.InstalledHedge.booked"]
+run = "partly"
+why = "Checks an outward bound before committing any credit. Exact marked changes independently compared in the installed replay."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/installed_hedge.rs"
+name = "leg"
+code = "976c17fe2c0df749"
+lean = ["Dusk.InstalledHedge.joint"]
+run = "partly"
+why = "The real-valued joint solution supplies the debt target. Discrete proposals must pass the value check."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/installed_hedge.rs"
+name = "nearest"
+code = "d2b773047e0ac26a"
+lean = ["Dusk.Settlement.within_le", "Dusk.Settlement.within_ge", "Dusk.InstalledHedge.nearest_bracket"]
+run = "partly"
+why = "Nearest reachable indexed debt including ties. Upper endpoints exceeding u64 are unavailable."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/installed_hedge.rs"
+name = "from_ledger"
+code = "48af1d2a7a118e01"
+lean = ["Dusk.InstalledHedge.outside_claim", "Dusk.Debt.ofShares"]
+run = "partly"
+why = "Normalized equity bounds use the settled mark. Checked on recorded books, with frozen offsets supplied by Rust."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/integrated.rs"
@@ -1608,14 +1676,15 @@ lean = ["Dusk.Recovery.bonus_le", "Dusk.Recovery.bonus_fair", "Dusk.Recovery.bon
 file = "dusk/src/transitions/liquidity/hlp/rounding.rs"
 name = "settlement_rounding_atoms"
 code = "9f2c1093c7b82d77"
-lean = ["Dusk.FeeOrder.selfRounding_eq", "Dusk.Settlement.rounding_covers"]
-gap = "the case paid in the other token, valued at the higher of price and EMA and rounded up, has no model, and whether it covers the rebuild after the price moves is open"
+lean = ["Dusk.FeeOrder.selfRounding_eq", "Dusk.Settlement.rounding_covers", "Dusk.TradeRounding.atoms", "Dusk.TradeRounding.atoms_both", "Dusk.SettlementComposition.end_price_iff", "Dusk.SettlementComposition.end_price_covered", "Dusk.SettlementComposition.end_rate_limit", "Dusk.SwapCost.gross_dust", "Dusk.SwapCost.marked_loss", "Dusk.SwapCost.shortfall_bound", "Dusk.SwapCost.gap_upper"]
+gap = "S-3 retains the up-front rule. The exact plan loss at the end mark has a share-dependent bound without an end-rate assumption. Derive any further change from the installed book and the later refit."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/rounding.rs"
 name = "trade_rounding"
 code = "65f179c58962caa0"
-gap = "no model computes it: the trade model takes each vault's rounding as an input. Its one step floors what a vault is sure to earn from the trade's fee."
+lean = ["Dusk.Rounding.charge", "Dusk.Rounding.charge_covered", "Dusk.Rounding.sureSenior_le", "Dusk.TradeRounding.lower", "Dusk.TradeRounding.lower_le", "Dusk.TradeRounding.pair", "Dusk.TradeRounding.pair_le", "Dusk.TradeRounding.pair_covered", "Dusk.TradeRounding.disjoint", "Dusk.TradeRounding.direct_burn", "Dusk.SettlementComposition.end_price_iff", "Dusk.SettlementComposition.end_price_covered", "Dusk.SettlementComposition.trade_pair_at_end", "Dusk.SwapCost.current_credit", "Dusk.SwapCost.gap_at_most"]
+gap = "S-3 is settled. The 1,728 component cases and 11,641 spot swaps check up-front charges. Four cross-token plan costs exceed their actual credits under the accepted rule. All-handler composition including multi-rebuild operations remains open."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/mod.rs"
@@ -1633,20 +1702,22 @@ lean = ["Dusk.Deposit.Launch.start_price", "Dusk.Deposit.Launch.bootstrap_accept
 file = "dusk/src/transitions/liquidity/mod.rs"
 name = "hlp_residual_pending"
 code = "01afec72bc23143d"
-gap = "A gate, not a value: a vault's claim (floored) against its leg, within one share's claim (rounded up) and one atom. Not modelled; tested: unprefixed srLP moves are refused exactly while a rebuild is pending, and the rebuild a prefixed move runs leaves none pending (204 states, worst 0.56 of the tolerance)."
+lean = ["Dusk.Survivor.Leg.pending", "Dusk.Survivor.active_bounds", "Dusk.Survivor.at_boundary", "Dusk.ShareMove.prefix_iff", "Dusk.ShareMove.leg_iff"]
+why = "The exact combined decision is proved for normalized legs and checked across 288 market states, including 84 with both legs active. Account parsing and the preceding rebuild are separate."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/mod.rs"
 name = "ordinary_book"
 code = "4cdad614f3106ae2"
-gap = "No Lean model of the ordinary book: it is read from the integrated curve state, and its two roundings (an active vault's unpaid funding valued at the mark, rounded up so the book never claims more of the vault's token; the mark is read from the curve where the state carries none) are tested, not proved: srLP exits and entries priced on it match the same move after a dust swap within 0.06 ppm, round trips never return more of a token, exits beside unpaid funding are paid as before, and funding is valued at the mark where the state reads none."
+lean = ["Dusk.Ownership.adjust", "Dusk.Ownership.adjust_value", "Dusk.ExecutionBounds.book_at_mark", "Dusk.ExecutionBounds.no_funding"]
+gap = "Proved stored-mark priority and independence from the fallback without funding. The 306 book and 501 rescue comparisons do not establish fallback selection with funding for every handler."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/mod.rs"
 name = "preview_add_liquidity_with"
 code = "6d1f5a0619ed3979"
-lean = ["Dusk.Deposit.Pool.add_spec", "Dusk.Deposit.Pool.add_kept", "Dusk.Deposit.Pool.add_again", "Dusk.Deposit.Moves.kept", "Dusk.Deposit.Launch.amounts_within", "Dusk.Deposit.Launch.start_again"]
-gap = "A first deposit into a pool reset to its 1,000 locked shares (`awaits_first_liquidity` with shares outstanding) mints no new lock and takes no junior seed. Launch.start models only a pool without shares, and no recording reaches the reset case. Beside a vault that is not frozen an entry is priced against the ordinary book (`ordinary_book`), which no Lean theorem models; without the hLP prefix it is refused while a vault residual is pending (with it the handler rebuilds first). Tested against the entry after a dust swap and in round trips across mark moves that never gain."
+lean = ["Dusk.Deposit.Pool.add_spec", "Dusk.Deposit.Pool.add_kept", "Dusk.Deposit.Pool.add_again", "Dusk.Deposit.Moves.kept", "Dusk.Deposit.Launch.amounts_within", "Dusk.Deposit.Launch.start_again", "Dusk.ShareMove.mint_iff", "Dusk.ShareMove.book_spread", "Dusk.ExecutionBounds.deposit_iff", "Dusk.ExecutionBounds.senior_supply"]
+gap = "Proved affordability including both transfer fees for positive books. Prefix tests cover 276 deposits, six resets and 12 frozen refusals. Join the full prefix and reset calculation to the 304 observed wallet transfers."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/mod.rs"
@@ -1660,8 +1731,8 @@ why = "the step left out prices the surcharge of a pool whose curve has no price
 file = "dusk/src/transitions/liquidity/mod.rs"
 name = "remove_liquidity_with"
 code = "e8063c628335446d"
-lean = ["Dusk.Shares.burn_price"]
-gap = "Beside a vault that is not frozen the exit is paid its share of the ordinary book (`ordinary_book`), floored per token, which no Lean theorem models; Dusk.Shares.burn_price covers the pro-rata path. Without the hLP prefix it is refused while a vault residual is pending (with it the handler rebuilds first). Tested against the exit after a dust swap and in round trips across mark moves that never gain."
+lean = ["Dusk.Shares.burn_price", "Dusk.ShareMove.book_spread", "Dusk.ShareMove.preview_payout", "Dusk.ExecutionBounds.withdrawal_iff", "Dusk.ExecutionBounds.senior_supply"]
+gap = "Proved the wallet minimum condition including fees for a supplied book. There are 288 prefixed payout checks and 22 direct withdrawals. Join book construction, transfers and actual token fee computation in one proof."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/mod.rs"
@@ -1674,13 +1745,14 @@ file = "dusk/src/transitions/liquidity/mod.rs"
 name = "scale_hlp_pricing_point"
 code = "c26b350b44b4f29e"
 run = "never"
-gap = "no recorder reaches its rounding: LP deposits and exits are recorded only where the curve prices the whole inventory, and then it returns first. No model: Refill.scaleRest described the remainder that scale_hlp_pricing_offsets scaled; this scales the priced point instead."
+lean = ["Dusk.Ownership.scale", "Dusk.Ownership.scale_price", "Dusk.ShareMove.scaled_clip"]
+why = "In addition to the conditional scaling proof, FV_MOVE records both ownership counts and checks the clipped point on both axes for 288 exits and 276 entries including 32 clips."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/mod.rs"
 name = "srlp_exchange_rate_nad"
 code = "21b8d493a8cadd09"
-gap = "A preview: the ordinary book per owner share, floored to the nad. Not modelled; tested against what an exit given the hLP prefix pays, within two atoms."
+lean = ["Dusk.Ownership.rate", "Dusk.Ownership.rate_bounds", "Dusk.Ownership.reserve_rate", "Dusk.ShareMove.preview_payout", "Dusk.ExecutionBounds.changed_preview", "Dusk.ExecutionBounds.book_change", "Dusk.ExecutionBounds.quote_after_prefix", "Dusk.ExecutionBounds.fallback_rate"]
 
 [[function]]
 file = "dusk/src/transitions/liquidity/mod.rs"
@@ -1711,7 +1783,7 @@ file = "dusk/src/transitions/oracle.rs"
 name = "checkpoint_oracle_risk_depth"
 code = "83f313868cc607ac"
 lean = ["Dusk.Observed.Ceiling.run_share", "Dusk.Observed.Ceiling.checkpoint_same", "Dusk.Clamps.checkpoint_spec"]
-gap = "the loss record (`oracle_ceiling_loss`) is only in Clamps.checkpoint, a transcription that no recording compares: the `ceiling` recording starts with no record and does not read it."
+why = "FV_DEPTH checks the tail and loss record together for 18 checkpoints with changes in supply. The existing theorem covers overflow fallback and saturation."
 
 [[function]]
 file = "dusk/src/transitions/oracle.rs"
@@ -1876,7 +1948,7 @@ kani = ["tranche_creator_seed_never_fails"]
 file = "dusk/src/transitions/tranches/tranche_income.rs"
 name = "sure_senior_swap_fee"
 code = "fca8c0069f5d81ec"
-gap = "no model or harness. Its claim, that `allocate` gives senior at least this much of a swap fee of at least `credit` whatever the carry, holds because the carry is below 10,000 (Revenue.bpsShare_exact), but no theorem states it, and the trade model takes the settlement rounding it lowers as an input."
+lean = ["Dusk.Rounding.sureSenior", "Dusk.Rounding.sureSenior_le"]
 
 [[function]]
 file = "dusk/src/transitions/tranches/tranche_revenue.rs"
@@ -1898,7 +1970,8 @@ file = "leverage_delegate/src/instructions/fee/execute.rs"
 name = "pay_shares"
 code = "884bf18043593f8e"
 run = "never"
-gap = "needs the instruction's accounts, so no recorder can call it, and no model has the executor's share, floor(claimed * keeper_fee_bps / 10,000), or the protocol fee capped at what that leaves. By reading, the share rounds down and the two never pay out more than the claim."
+lean = ["Dusk.Ownership.split", "Dusk.Ownership.split_conserves"]
+why = "The split theorem conserves each mint. Fee order creation requires both assets to be fee free (including no TransferFeeConfig). Five classic SPL fixtures reconcile 362 per-mint splits to actual executor and treasury balance changes. This is sampled receipt evidence, not a proof of CPI execution."
 
 [[function]]
 file = "leverage_delegate/src/instructions/fee/execute.rs"

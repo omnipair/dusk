@@ -987,7 +987,7 @@ impl Market {
         &mut self,
         debt_asset: MarketAsset,
         transition: LeverageLifecycleTransition,
-        _current_slot: u64,
+        inventory_start_price_e18: Option<u128>,
         pricing_point: Option<crate::transitions::amm::PricingPoint>,
     ) -> Result<HlpSocializedLossRebase> {
         let loss = transition
@@ -999,9 +999,15 @@ impl Market {
         }
         self.require_no_loss_in_hlp_flash(loss)?;
         require!(self.amm.initialized, ErrorCode::BrokenInvariant);
-        let start_price = self
-            .current_concentrated_spot_price_e18()?
-            .ok_or(ErrorCode::BrokenInvariant)?;
+        // Inventory settlement has updated the ledger but still holds the
+        // old offsets. Its revision-bound preparation saved the actual spot.
+        // A sale through the curve has already installed its own endpoint.
+        let start_price = match inventory_start_price_e18 {
+            Some(mark) => mark,
+            None => self
+                .current_concentrated_spot_price_e18()?
+                .ok_or(ErrorCode::BrokenInvariant)?,
+        };
         let start_prices = hlp_curve_prices_from_base_price_e18(start_price)?;
         let (base_before, quote_before) = current_hlp_signed_navs_with_prices(self, start_prices)?;
 
@@ -1044,6 +1050,11 @@ impl Market {
             .ok_or(ErrorCode::BrokenInvariant)?;
         let end_prices = hlp_curve_prices_from_base_price_e18(end_price)?;
         let (base_after, quote_after) = current_hlp_signed_navs_with_prices(self, end_prices)?;
+        // The inventory loss can put a previously active vault underwater.
+        // Freeze it at the rebased point before the caller rebuilds the survivor.
+        if inventory_start_price_e18.is_some() && (base_after < 0 || quote_after < 0) && !self.curve_wiped() {
+            self.freeze_negative_hlp_vaults()?;
+        }
         Ok(HlpSocializedLossRebase {
             base_nav_delta_nad: base_after
                 .checked_sub(base_before)

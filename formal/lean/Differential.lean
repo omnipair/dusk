@@ -1,3 +1,4 @@
+import Dusk.Interval.Product
 import Dusk.Accounting.AccrualChecks
 import Dusk.Accounting.Bucket
 import Dusk.Accounting.Center
@@ -5,6 +6,7 @@ import Dusk.Accounting.Compound
 import Dusk.Accounting.Controller
 import Dusk.Accounting.Deposit
 import Dusk.Accounting.Entry
+import Dusk.Accounting.EntryCheck
 import Dusk.Accounting.Exit
 import Dusk.Accounting.Feed
 import Dusk.Accounting.Fees
@@ -13,6 +15,7 @@ import Dusk.Accounting.Funding
 import Dusk.Accounting.Growth
 import Dusk.Accounting.Hedge
 import Dusk.Accounting.Settlement
+import Dusk.Accounting.Survivor
 import Dusk.Accounting.HlpDebt
 import Dusk.Accounting.Interest
 import Dusk.Accounting.Leverage
@@ -28,6 +31,7 @@ import Dusk.Accounting.Outflow
 import Dusk.Accounting.Recovery
 import Dusk.Accounting.Referral
 import Dusk.Accounting.Rescue
+import Dusk.Accounting.RescueBook
 import Dusk.Accounting.Revenue
 import Dusk.Accounting.SlotFees
 import Dusk.Accounting.Terminal
@@ -42,6 +46,8 @@ import Dusk.Curve.Reference
 import Dusk.Curve.Refill
 import Dusk.Curve.Valid
 import Dusk.Oracle.Mark
+import Dusk.Oracle.Search
+import Dusk.Accounting.LossInputs
 import Dusk.Wide.Sqrt
 
 /-!
@@ -179,7 +185,7 @@ def riskLine (name : String) (input : List ℤ) : Reply :=
       [borrowed * 10000 / (borrowed + idle)]
   | "interest_split", [repaid, total, principal] =>
     let paid := Debt.principalPaid repaid total principal
-    within 64 (principal ≤ total ∧ repaid ≤ total) [paid, repaid - paid]
+    within 64 (principal ≤ total ∧ repaid ≤ total ∧ (repaid = total ∨ principal * repaid < 2 ^ 128)) [paid, repaid - paid]
   | _, _ => .unknown
 
 /-! ## Oracle reports and what risk has observed -/
@@ -245,14 +251,14 @@ def stored (i : Option Interval) : Reply :=
 def intervalLine (name : String) (input : List ℤ) : Reply :=
   match name, input with
   | "rounded_ratio", [a, b, d, up] =>
-    match roundedRatio a b d (up == 1) with
+    match Interval.signedOne a b d (up == 1) with
     | some v => if -2 ^ 127 ≤ v ∧ v < 2 ^ 127 then .value [toString v] else .reject
     | none => .reject
   | "interval_ratio", [n, d] => stored (Interval.ratio n.toNat d.toNat)
   | "interval_add", [a, b, c, d] => stored (some (Interval.add ⟨a, b⟩ ⟨c, d⟩))
   | "interval_sub", [a, b, c, d] => stored (some (Interval.sub ⟨a, b⟩ ⟨c, d⟩))
-  | "interval_mul", [a, b, c, d] => stored (Interval.mul ⟨a, b⟩ ⟨c, d⟩)
-  | "interval_div", [a, b, c, d] => stored (Interval.div ⟨a, b⟩ ⟨c, d⟩)
+  | "interval_mul", [a, b, c, d] => stored (Interval.checkedMul ⟨a, b⟩ ⟨c, d⟩)
+  | "interval_div", [a, b, c, d] => stored (Interval.checkedDiv ⟨a, b⟩ ⟨c, d⟩)
   | "interval_scale", [a, b, n] => stored (some (Interval.scale ⟨a, b⟩ n))
   | "interval_divide", [a, b, n] => stored (Interval.divideInteger ⟨a, b⟩ n)
   | "interval_widen", [a, b, n] => stored (Interval.widen ⟨a, b⟩ n)
@@ -310,6 +316,11 @@ def referenceLine (s : State) (input : List ℕ) : State × Reply :=
     | some c =>
       match c.startAt price with
       | some z =>
+        -- Store the center, every boundary and the magnitude of each signed claim in u128.
+        let largePoint := fun p : ℕ × ℕ => decide (p.1 ≥ 2 ^ 128 ∨ p.2 ≥ 2 ^ 128)
+        let largeClaim := fun p : ℤ × ℤ => largePoint (p.1.natAbs, p.2.natAbs)
+        if largePoint z || c.geometry.boundaries.any largePoint || c.geometry.claims.any largeClaim
+        then (s, .reject) else
         let out := [c.tail, c.layers].map toString ++
           (c.geometry.boundaries.flatMap fun b => [toString b.1, toString b.2]) ++
           (c.geometry.claims.flatMap fun b => [toString b.1, toString b.2]) ++ [z.1, z.2].map toString
@@ -522,7 +533,12 @@ def hlpLine (name : String) (input : List ℕ) : Reply :=
   | "hlp_exit", [shares, amount, supply, index] =>
     if supply = 0 then .reject
     else if shares = 0 then values [0]
-    else within 128 (nad ≤ index ∧ shares * index < 2 ^ 128) [HlpDebt.exitShares nad shares index amount supply]
+    else
+      let indexed := shares * index
+      let owed := cdiv (indexed * amount) (supply * nad)
+      let left := indexed / nad - owed
+      within 128 (nad ≤ index ∧ shares * amount < 2 ^ 128 ∧ indexed < 2 ^ 128 ∧
+          owed < 2 ^ 128 ∧ (left + 1) * nad < 2 ^ 128) [HlpDebt.exitShares nad shares index amount supply]
   | "hlp_exit_repaid", [shares, burned, index] =>
     if shares = 0 then values [0]
     else within 64 (0 < burned ∧ burned ≤ shares ∧ shares * index < 2 ^ 128) [Debt.reduction nad shares index burned]
@@ -591,10 +607,31 @@ def hlpLine (name : String) (input : List ℕ) : Reply :=
         else g.quoteIn.loop 5 ⟨startY, startX, amount, 0⟩ with
       | .ok t => values (if side = 0 then [t.paid, t.input, t.output] else [t.paid, t.output, t.input])
       | _ => .err
-  -- An entry's receipts, priced on the vault's exact value in parts of a unit (`hlp_exact_nav`).
-  | "entry", [before, after, paid, fees, live, supply, parts, _deposit, _premium, _rounding, _unit, _left] =>
-    values [Entry.mint before after paid (parts * cdiv (fees * supply) live) supply]
+  -- Recompute both directions of rounding directly from the recorded books.
+  | "entry_v2", [side, price, unit, other, parts, deposit, bucket, reserve, rounding, left, live, supply,
+        bf, qf, a, b, s, h, debt, index, a', b', s', h', debt', index'] =>
+    let (n, d) := if side = 0 then (10 ^ 18, price) else (price, 10 ^ 18)
+    let nav (up : Bool) (x y total held ds ix : ℕ) :=
+      let share := fun v => if up then cdiv (v * parts * held) total else v * parts * held / total
+      share (x * unit) + Settlement.conv n d up (share (y * other)) -
+        Settlement.conv n d (!up) (Debt.ofShares nad ds ix * other * parts)
+    let old := nav true a b s h debt index
+    let before := nav false a b s h debt index
+    let extra := left * unit * parts
+    let after := nav false a' b' s' h' debt' index' + extra
+    let upper := nav true a' b' s' h' debt' index'
+    let premium := Entry.premium deposit bucket reserve
+    let backing := deposit - premium - rounding
+    let (ownFee, otherFee) := if side = 0 then (bf, qf) else (qf, bf)
+    let fees := ownFee * unit + Settlement.conv n d false (otherFee * other)
+    let wait := ownFee * unit * parts + Settlement.conv n d true (otherFee * other * parts)
+    let minted := EntryCheck.repeatMint supply live old (after - extra) upper wait extra (backing * unit * parts)
+    if side > 1 ∨ price = 0 ∨ s = 0 ∨ s' = 0 ∨ live = 0 ∨ live > supply ∨ reserve + bucket = 0 ∨
+      before = 0 ∨ minted = 0 then .err
+    else values [premium, backing, before, after, fees, minted]
   | "kept_point", [x, y, base, quote] =>
+    -- The first proportional candidate must fit even when the second side would bind.
+    if (base < x ∨ quote < y) ∧ 0 < x ∧ 2 ^ 128 ≤ y * base / x then .reject else
     match Refill.within x y base quote with
     | some kept => match Refill.rests kept.1 kept.2 base quote with
       | some rest => values [kept.1, kept.2, rest.1, rest.2]
@@ -659,7 +696,11 @@ def leverageLine (name : String) (input : List ℕ) : Reply :=
         legOut⟩
     let q : Trade.Quote := ⟨paid, out, gross, retained, claimable, roundIn, roundOut⟩
     match rest, onInput with
-    | [paidIn, newIn, leftIn, paidOut, newOut, leftOut, _fresh], 1 =>
+    | [paidIn, newIn, leftIn, paidOut, newOut, leftOut, _fresh,
+       ix, iy, isup, ib, iq, iby, iqx, imask, xp, xn, yp, yn,
+       bx, byy, bsup, bb, bq, dy, dx, bmark, bmask, liveBy, liveQx], 1 =>
+      if !LossInputs.inventory ix iy isup ib iq iby iqx imask xp xn yp yn ||
+          !LossInputs.book bx byy bsup bb bq dy dx bmark bmask liveBy liveQx then .reject else
       match Trade.run nad (2 ^ 64 - 1) markup (code = 3 ∧ n4 = 1) (policyOf code [n1, n2, n3, n4, n5, n6]) a b bucket
           q ⟨paidIn, newIn, leftIn, paidOut, newOut, leftOut⟩ with
       | none => .reject
@@ -683,7 +724,9 @@ def leverageLine (name : String) (input : List ℕ) : Reply :=
   | "equity_bps", [value, debt] => values [Leverage.equityBps value debt]
   | "held_basis", [basis, before, after] => values [Leverage.heldBasis basis before after]
   | "entry_limit", [buysBase, base, quote, limit] =>
-    if Leverage.entryLimit (buysBase = 1) (10 ^ 18) base quote limit then values [1] else .reject
+    let price := if buysBase = 1 then cdiv (quote * 10 ^ 18) base else quote * 10 ^ 18 / base
+    if (limit = 0 ∨ price < 2 ^ 128) ∧ Leverage.entryLimit (buysBase = 1) (10 ^ 18) base quote limit
+    then values [1] else .reject
   | "at_depth", [sold, admitted, current, reserve, other] =>
     let sale := fun x => other * x / (reserve + x)
     within 64 (0 < admitted ∧ 0 < current ∧ (admitted = current ∨ cdiv (sold * current) admitted < 2 ^ 64))
@@ -704,16 +747,19 @@ def leverageLine (name : String) (input : List ℕ) : Reply :=
 fails. -/
 def openingLine (name : String) (input : List ℤ) : Reply :=
   match name, input with
-  | "admission", [collateral, exposure, debt, required, rate, most, closeout, average, directional, unit, debtUnit,
+  | "admission_v2", [collateral, exposure, debt, required, rate, most, closeout, average, directional, unit, debtUnit,
       admitted, settlement, scaledWhole, wholeOut, scaledOthers, othersOut] =>
     let f : Fee := ⟨rate.toNat, most.toNat⟩
-    let scaled := fun c : ℤ => cdiv (f.net c.toNat * settlement.toNat) admitted.toNat
+    let scaled := fun c : ℕ => cdiv (c * settlement.toNat) admitted.toNat
     let sold := fun out : ℤ => out.toNat * admitted.toNat / settlement.toNat
     let others := exposure - collateral
+    -- Independent fee caps and ceil rounding on the two collateral transfers.
+    let joint := f.net collateral.toNat + f.net others.toNat
     let amount := f.net collateral.toNat * unit.toNat
     let value := fun price : ℤ => amount * price.toNat / Price.priceScale
-    let quoted := decide (0 ≤ wholeOut ∨ f.net exposure.toNat = 0) && decide (-1 ≤ othersOut ∨ f.net others.toNat = 0)
-    if scaledWhole.toNat ≠ scaled exposure ∨ scaledOthers.toNat ≠ scaled others then .value ["another sale"]
+    let quoted := decide (0 ≤ wholeOut ∨ joint = 0) && decide (-1 ≤ othersOut ∨ f.net others.toNat = 0)
+    if exposure < collateral ∨ scaledWhole ≠ ↑(scaled joint) ∨ scaledOthers ≠ ↑(scaled (f.net others.toNat))
+    then .value ["another sale"]
     else if closeout < 0 ∨ (0 < debt ∧ !quoted) then .reject
     else if Leverage.admits closeout.toNat debt.toNat (value (min average directional)) (value average)
         (debt.toNat * debtUnit.toNat) required.toNat (sold wholeOut) (sold othersOut) then values [closeout.toNat]
@@ -738,6 +784,14 @@ def outflowLine (name : String) (input : List ℕ) : Reply :=
       min ((limit - m.level) / nad) (2 ^ 64 - 1), flag passes]
   | _, _ => .unknown
 
+/-- A frozen base vault uses the base EMA only. A quote vault also uses the quote EMA.
+The two quotients must fit, but the final lower-bound product may use arbitrary precision. -/
+def rescueBand (sym own other : ℕ) : Bool :=
+  let high := own * 10100 / 10000
+  let product := sym * other / 10 ^ 18
+  decide (0 < sym ∧ 0 < own ∧ 0 < other ∧ high < 2 ^ 128 ∧ product < 2 ^ 128 ∧
+    sym ≤ high ∧ 10 ^ 18 * 10000 ≤ product * 10100)
+
 def rescueLine (name : String) (input : List ℕ) : Reply :=
   match name, input with
   | "fee_credit", [r, m, r', m', x] => let f : Fees := ⟨⟨r, m⟩, ⟨r', m'⟩⟩; values [f.credit x, f.haircut]
@@ -752,8 +806,10 @@ def rescueLine (name : String) (input : List ℕ) : Reply :=
     if min (Recovery.gap debt claim exempt) input * num / max den 1 < 2 ^ 64 ∨ matched = 0 then
       values [Recovery.gap debt claim exempt, matched, bonus, d, flag critical]
     else .err
-  | "rescue", [claim, borrowed, debt, exempt, rounding, live, frozen, atom, pay, reference, price, least, r, m, r', m',
-      s, n] =>
+  | "rescue_v2", [claim, borrowed, debt, exempt, rounding, live, frozen, atom, pay, reference, price, least, r, m, r', m',
+      s, n, side, b, q, bd, qd] =>
+    if side > 1 ∨ frozen > 1 ∨ reference ≠ (if side = 0 then b else q) then .value ["inconsistent EMA"] else
+    if frozen = 1 ∧ (¬rescueBand b bd qd ∨ (side = 1 ∧ ¬rescueBand q qd bd)) then .reject else
     match (Recovery.Rescue.mk claim borrowed debt exempt rounding live (frozen = 1) atom pay reference price least).quote
       ⟨⟨r, m⟩, ⟨r', m'⟩⟩ ⟨⟨s, n⟩, ⟨0, 0⟩⟩ with
     | some out => values out
@@ -986,18 +1042,21 @@ def depositLine (name : String) (input : List ℤ) : Reply :=
         let (_, t) := (Junior.Tranche.mk 0 0 0 0).seed seed
         within 64 true [r.base, r.quote, r.shares, r.minted, t.backing, t.receipts, t.permanent]
     | "deposit", [price, unitBase, unitQuote, base, quote, supply, waitingBase, waitingQuote, b, q] =>
+      if price = 0 ∧ (waitingBase ≠ 0 ∨ waitingQuote ≠ 0) then .reject else
       let p := Deposit.Pool.mk base quote supply
       match p.add (Deposit.waiting S ⟨unitBase, unitQuote⟩ price p waitingBase waitingQuote) b q with
       | none => .reject
       | some r => within 64 true [r.base, r.quote, r.shares, supply + r.minted, base + r.base, quote + r.quote]
-    | "withdraw_liquidity", [base, quote, supply, shares, cashBase, cashQuote] =>
+    | "withdraw_liquidity_v2", [base, quote, supply, shares, cashBase, cashQuote, baseCredit, quoteCredit] =>
       let next := (Deposit.Pool.mk base quote supply).remove shares
       let (outBase, outQuote) := (base - next.base, quote - next.quote)
-      if 0 < shares ∧ shares ≤ supply ∧ outBase ≤ cashBase ∧ outQuote ≤ cashQuote then
+      if 0 < shares ∧ shares ≤ supply ∧ outBase ≤ cashBase ∧ outQuote ≤ cashQuote ∧
+          (next.supply ≠ 0 ∨ (next.base + baseCredit = 0 ∧ next.quote + quoteCredit = 0)) then
         values [outBase, outQuote, next.supply, next.base, next.quote]
       else .reject
-    | "seed_compound", [price, unitBase, unitQuote, base, quote, supply, waitingBase, waitingQuote, b, q,
-        backing, receipts, permanent, generation, average] =>
+    | "seed_compound_v2", [price, unitBase, unitQuote, base, quote, supply, waitingBase, waitingQuote, b, q,
+        backing, receipts, permanent, generation, average, initialized] =>
+      if price = 0 ∧ (waitingBase ≠ 0 ∨ waitingQuote ≠ 0) then .reject else
       let p := Deposit.Pool.mk base quote supply
       match p.add (Deposit.waiting S ⟨unitBase, unitQuote⟩ price p waitingBase waitingQuote) b q with
       | none => .reject
@@ -1006,7 +1065,7 @@ def depositLine (name : String) (input : List ℤ) : Reply :=
         let opens := receipts = 0 ∧ 0 < generation
         let near := cdiv (max price average * nad) (min price average) ≤ nad + 100000
         within 64 ((0 < backing ∨ receipts = 0) ∧ (opens → 1000 < r.shares) ∧ receipts + padding < t.receipts ∧
-            (average = 0 ∨ near))
+            (initialized = 0 ∨ (initialized = 1 ∧ 0 < average ∧ 0 < price ∧ near)))
           [r.base, r.quote, r.shares, supply + r.minted, b - r.base, q - r.quote, t.backing, t.receipts, t.permanent]
     | "archive_residual", [spot, average, bps, base, quote, supply, cashBase, cashQuote, backing, receipts,
         restBase, restQuote] =>
@@ -1041,8 +1100,15 @@ def terminalLine (name : String) (input : List ℕ) : Reply :=
     within 64 (fits unitTarget unitBorrowed price heldTarget heldBorrowed (debt - (borrowed + sale)))
       [c.use.target, c.use.borrowed, c.use.value, c.loss.interestPaid, c.loss.interestLost, c.bounty,
         c.lost - protocolLost, own.1, other.1, own.2, other.2]
+  | "terminal_survivor", [oldWipe, newWipe, fitsBook, cash, reserve, closed, supply, remaining,
+      unit, left, shares, leg, frozen, exempt, anchor] =>
+    if supply = 0 || closed > supply || left != supply - closed || shares > left || unit = 0 ||
+       [oldWipe, newWipe, fitsBook, frozen, anchor].any (· > 1) then .reject
+    else values (Survivor.expected (oldWipe == 1) (newWipe == 1) (fitsBook == 1) cash reserve closed supply
+      ⟨remaining, unit, left, shares, leg, frozen == 1⟩ exempt anchor)
   | "terminal_flash", [unitTarget, unitBorrowed, price, debt, principal, borrowed, credit, heldTarget, heldBorrowed,
       cash, live, receipts, toProtocol] =>
+    if borrowed > debt + cash then .reject else
     let use := Terminal.plan unitTarget unitBorrowed price heldTarget heldBorrowed (debt - (borrowed + credit))
     let loss := Terminal.Loss.of principal debt (borrowed + credit + use.value)
     let own := Terminal.credit loss.surplus live receipts (cash + credit - toProtocol)
@@ -1057,7 +1123,9 @@ def terminalLine (name : String) (input : List ℕ) : Reply :=
     else if receipts = 0 then .reject
     else pair (Terminal.credit amount live receipts cash)
   | "recovery_settled",
-      [isolated, shares, principal, index, held, owed, burned, collateral, debit, recovery, exposure] =>
+      [isolated, shares, principal, index, held, owed, burned, collateral, debit, recovery, exposure,
+       x, y, supply, b, q, byLeg, qx, mask, xp, xn, yp, yn] =>
+    if !LossInputs.inventory x y supply b q byLeg qx mask xp xn yp yn then .reject else
     let debt := Debt.reduction nad shares index burned
     let position := Debt.ofShares nad held index
     let rest := Debt.ofShares nad (held - burned) index
@@ -1176,32 +1244,25 @@ def conditions (s : State) (S : Oracle.Stored) (z w : Oracle.Reserves) (o : Orac
   if !o.dropped && range && cells then note s "certificates that meet every condition" else s
 
 def deltaLine (s : State) (S : Oracle.Stored) (z w : Oracle.Reserves) : State × Reply :=
+  -- I::ratio uses signed Q56 interval endpoints. Equal points return before division.
+  if z ≠ w ∧ (z.1 = 0 ∨ cdiv (w.1 * 2 ^ 56) z.1 ≥ 2 ^ 127) then ({ s with stored := none }, .reject) else
   match S.deltaBounds s.center z w s.cache with
   | some o => (conditions { s with cache := o.cache } S z w o, .value (ends o.delta))
   | none => ({ s with stored := none }, .reject)
 
-/-- Repeats a walk of the solver over the outputs it tried. It returns the last one that passed. -/
+/-- The recorder's candidates are assertions about the trace, never search inputs. -/
 def solveLine (s : State) (S : Oracle.Stored) (z : Oracle.Reserves) (input : ℕ) (base : Bool) (required : ℤ)
-    (tried : List ℕ) : State × Reply :=
-  let after (out : ℕ) : Oracle.Reserves := if base then (z.1 + input, z.2 - out) else (z.1 - out, z.2 + input)
-  let rec walk (from' : Oracle.Reserves) (total : Interval) (cache : List Oracle.Cell) (done : List Oracle.Reserves)
-      (last : Option (ℕ × ℤ × List Oracle.Reserves)) : List ℕ → Option (Option (ℕ × ℤ × List Oracle.Reserves))
-    | [] => some last
-    | out :: rest =>
-      let w := after out
-      match S.deltaBounds s.center from' w cache with
-      | none => none
-      | some o =>
-        let (total, done) := (total.add o.delta, done ++ [w])
-        let excess := (total.sub (Interval.point required)).lo
-        walk w total o.cache done (if 0 ≤ excess then some (out, excess, done) else last) rest
-  match walk z Interval.zero [] [] none tried with
-  | some (some (out, excess, path)) =>
-    let w := after out
-    let met := Oracle.Stored.rangeCheck s.center z && S.acceptable s.center required z path Interval.zero []
-    (if met then note s "solver walks that meet every condition" else s,
-      .value [toString out, toString w.1, toString w.2, toString excess])
-  | _ => (s, .reject)
+    (quantum : ℕ) (tried : List ℕ) : State × Reply :=
+  match Oracle.Search.solve S s.center z input quantum base required with
+  | none => (s, .reject)
+  | some d =>
+    if d.tried != tried then (s, .unknown) else
+    match d.accepted with
+    | none => (s, .reject)
+    | some r =>
+      let met := Oracle.Stored.rangeCheck s.center z && S.acceptable s.center required z r.path Interval.zero []
+      (if met then note s "solver walks that meet every condition" else s,
+        .value [toString r.out, toString r.endpoint.1, toString r.endpoint.2, toString r.excess])
 
 def taylorOut (r : Option (Interval × Oracle.Cell)) : Reply :=
   ofOption <| r.map fun (v, c) =>
@@ -1215,8 +1276,8 @@ def oracleLine (s : State) (S : Oracle.Stored) (name : String) (input : List ℤ
   | "taylor", [l, r, order] => (s, taylorOut (S.taylor l r order.toNat))
   | "analytic", [l, r] => (s, ofOption (some (((S.analytic l r).map ends).getD ["none"])))
   | "delta", [x0, y0, x1, y1] => deltaLine s S (x0.toNat, y0.toNat) (x1.toNat, y1.toNat)
-  | "solve", x :: y :: input :: base :: required :: tried =>
-    solveLine s S (x.toNat, y.toNat) input.toNat (base = 1) required (tried.map Int.toNat)
+  | "solve", x :: y :: input :: base :: required :: quantum :: tried =>
+    solveLine s S (x.toNat, y.toNat) input.toNat (base = 1) required quantum.toNat (tried.map Int.toNat)
   | "mark", [x, y] => (s, match S.priceBounds s.center (x.toNat, y.toNat) with
     | some (b, _) => within 128 true [b.1, b.2, Oracle.spotOf b]
     | none => .reject)
@@ -1257,6 +1318,49 @@ def rebuildOut (t : Settlement.Start) (own : ℤ × ℤ) : Reply :=
       r.2.toNat]
   else .reject
 
+/-- Recompute the begin contract, then settle against a second, possibly traded, snapshot.
+Only risk observations, transfer terms and market state are supplied, never the answer
+of the quote, the end equities, ordinary books, ownership or the rebuild plan. -/
+def rescueSettlement : List ℕ → Reply
+  | claim :: borrowed :: shares :: index :: exempt :: rounding :: live :: frozen :: atom :: pay :: reference :: spot ::
+     cash :: protocol :: rate :: cap :: nextRate :: nextCap :: direction :: b :: q :: supply :: bi :: qi :: mark :: mask ::
+     bs :: bd :: bp :: bl :: bh :: bpr :: qs :: qd :: qp :: ql :: qh :: qpr :: [] =>
+    let least := max (protocol - cash) frozen
+    let rescue := Recovery.Rescue.mk claim borrowed (Debt.ofShares nad shares index)
+      exempt rounding live (frozen = 1) atom pay reference (max reference spot) least
+    let fee : Fees := ⟨⟨rate, cap⟩, ⟨nextRate, nextCap⟩⟩
+    if direction > 1 ∨ frozen > 1 ∨ mask > 3 ∨ atom = 0 ∨ pay = 0 then .unknown else
+    match rescue.quote fee fee with
+    | some [debit, received, gross, credit, discount, nav, resumed] =>
+      let base := direction == 1
+      let (bu, qu) := if base then (atom, pay) else (pay, atom)
+      let bf := !base && mask % 2 == 1
+      let qf := base && mask / 2 == 1
+      let fb := if qf then ql * bu else 0
+      let fq := if bf then bl * qu else 0
+      let r : Hedge.Recorded := ⟨b, q, supply, if bf then 0 else bs, if qf then 0 else qs,
+        if qf then 0 else Debt.ofShares nad qd bi * bu,
+        if bf then 0 else Debt.ofShares nad bd qi * qu⟩
+      let removed := debit * atom
+      let paid := credit * pay
+      let e := RescueBook.settle (r.ownBase mark - fb) (r.ownQuote mark - fq)
+        (r.baseEquity mark).toNat (r.quoteEquity mark).toNat resumed removed paid base
+      let (bb, qb) := (e.baseBook.toNat, e.quoteBook.toNat)
+      let t : Settlement.Start := ⟨nad, bb + fb, qb + fq, e.baseEquity, e.quoteEquity,
+        supply - r.baseShares - r.quoteShares, bu, qu, bi, qi, mark, bh, bpr, qh, qpr, bf, qf,
+        ⟨bs, bd, bp, bl⟩, ⟨qs, qd, qp, ql⟩⟩
+      let own := t.ownAfterTrade bb qb
+      if e.baseBook < 0 ∨ e.quoteBook < 0 ∨ resumed = 0 ∨ r.baseEquity mark < 0 ∨
+          r.quoteEquity mark < 0 ∨ r.baseShares + r.quoteShares > supply then .err else
+      match rebuildOut t (own.1, own.2) with
+      | .value out =>
+        let checks := [debit, received, gross, credit, discount, nav, resumed, removed, paid,
+          e.baseEquity, e.quoteEquity, bb, qb, t.ownBase, t.ownQuote]
+        .value (checks.map toString ++ out)
+      | other => other
+    | _ => .err
+  | _ => .unknown
+
 /-- The hedge around a state as the recorder writes it: the pool and its debts, the covers, the point,
 and the point once anchored and traded. -/
 def hedgeLine (name : String) (input : List ℤ) : Reply :=
@@ -1284,16 +1388,8 @@ def hedgeLine (name : String) (input : List ℤ) : Reply :=
     | some (t, [curveBase, curveQuote, oldBaseLive, oldQuoteLive]) =>
       rebuildOut t (t.ownInPlace curveBase curveQuote oldBaseLive oldQuoteLive)
     | _ => .unknown
-  | "rescue_settled", input =>
-    match input.map Int.toNat with
-    | o1 :: o2 :: e1 :: e2 :: s :: u1 :: u2 :: i1 :: i2 :: p :: h1 :: p1 :: h2 :: p2 :: mask :: _ofBase :: _resumed ::
-        _removed :: _payment :: vaults =>
-      match rebuildStart ([o1, o2, e1, e2, s, u1, u2, i1, i2, p, h1, p1, h2, p2, mask] ++ vaults) with
-      | some (t, [bookBase, bookQuote]) =>
-        let own := t.ownAfterTrade bookBase bookQuote
-        rebuildOut t (own.1, own.2)
-      | _ => .unknown
-    | _ => .unknown
+  | "rescue_settled_v2", input =>
+    if input.any (· < 0) then .unknown else rescueSettlement (input.map Int.toNat)
   -- How a trade finds the pool, from what is on record. Debts are in atoms, their principal included.
   | "start_state", [base, quote, supply, baseShares, quoteShares, baseAtom, quoteAtom, baseLeg, quoteLeg, baseOwed,
       quoteOwed, basePrincipal, quotePrincipal, mask, frozenBase, frozenQuote, restBase, restQuote, anchored, carry,
@@ -1355,7 +1451,9 @@ def hedgeLine (name : String) (input : List ℤ) : Reply :=
         quoteLeg := if frozen.1 then some quoteLeg.toNat else none
         baseShift := frozenBase + pricingBase, quoteShift := frozenQuote + pricingQuote }
     let traded : Hedge.State := { s with base := s.base + s.base / 3, quote := s.quote - s.quote / 4 }
-    let refused := fun (s : Hedge.State) => s.ownBase < 0 ∨ s.ownQuote < 0 ∨ s.book.base = 0 ∨ s.book.quote = 0
+    -- Reconstructing each point converts its materialized reserve totals to i128.
+    let refused := fun (s : Hedge.State) => s.ownBase < 0 ∨ s.ownQuote < 0 ∨ s.book.base = 0 ∨ s.book.quote = 0 ∨
+      s.totalBase ≥ 2 ^ 127 ∨ s.totalQuote ≥ 2 ^ 127
     if refused s ∨ refused traded then .reject
     else
       let point := if 0 < s.pointBase ∧ 0 < s.pointQuote then (s.pointBase, s.pointQuote) else (0, 0)
@@ -1487,7 +1585,12 @@ def centerLine (name : String) (input : List ℕ) : Reply :=
       let b := (Center.Budget.mk depth floor).reshaped d
       if depth = 0 then .reject else values [b.depth, b.floor]
   | "guided_reshape", [amplification, core, fade, center, x, y, whole, ordinary, tail, layers, seenTail, seenSupply,
-      observed, average, admission, last, slot, half] =>
+      observed, average, admission, last, slot, half, reference, lambda, cap] =>
+    let mark := do
+      let s ← Oracle.Stored.configureFor ⟨amplification, core, fade⟩ reference center lambda cap
+      let bounds ← s.priceBounds center (x, y)
+      pure (Oracle.spotOf bounds.1)
+    if mark.getD 0 = 0 then .reject else
     match Native.rebuild ⟨amplification, core, fade⟩ center x y with
     | none => .reject
     | some c =>
@@ -1502,7 +1605,10 @@ def centerLine (name : String) (input : List ℕ) : Reply :=
       if depth = 0 then .reject else values [now.tail, now.supply, d.observed, d.average, d.admission]
   | "retention_target", [depth, loss] =>
     let t := Center.Target.of depth loss
-    within 128 (depth = 0 ∨ loss = 0 ∨ Center.part loss 12500 + Center.part depth 1 < 2 ^ 128)
+    -- The hard cap is calculated before either zero shortcut.
+    within 128 (depth * 100 < 2 ^ 128 ∧ (depth = 0 ∨ loss = 0 ∨
+        (loss * 12500 < 2 ^ 128 ∧ Center.part loss 12500 + Center.part depth 1 < 2 ^ 128 ∧
+        t.required * 1000 < 2 ^ 128)))
       [t.required, t.stop, t.cap, flag t.saturated]
   | "depth_budget", [kind, depth, floor, next, required, stop, cap, saturated, stale] =>
     let b : Center.Budget := ⟨depth, floor⟩
@@ -1571,13 +1677,6 @@ def reply (s : State) (name : String) (input : List ℤ) : State × Reply :=
   | "curve", _, _ => curveLine s input
   | "rebuild", _, _ => rebuildLine s (input.map Int.toNat)
   | "reference", _, _ => referenceLine s (input.map Int.toNat)
-  -- A full close recorded without the rounding allowance (ten fields): compared at an allowance of zero,
-  -- which is the program only where the allowance moves neither the discount nor the payment. Counted.
-  | "rescue_terminal", _, _ =>
-    if input.length = 10 then
-      (note s "rescue_terminal recorded without the rounding allowance, compared at 0",
-        stateless name (input.take 8 ++ 0 :: input.drop 8))
-    else (s, stateless name input)
   | _, some S, _ => oracleLine s S name input
   | _, none, some g =>
     match nativeLine g name (input.map Int.toNat) with
@@ -1597,8 +1696,9 @@ def compare (s : State) (line : String) : State :=
   | [call, result] =>
     match call.splitOn " " with
     | name :: input =>
+      if input.any (fun v => v.toInt?.isNone) then failed s name line "invalid integer" else
       let (s, r) := reply s name (input.filterMap String.toInt?)
-      let rejected := result == "err" || result == "panic"
+      let rejected := result == "err"
       match r with
       | .value out =>
         let said := " ".intercalate out
@@ -1641,11 +1741,12 @@ prints examples of what only the program rejects. -/
 def main (args : List String) : IO UInt32 := do
   let mut bad := false
   let files := args.filter fun a => a ≠ "--rejections" && a ≠ "--all"
+  if files.isEmpty then return 2
   let all := args.contains "--all"
   for file in files do
     let mut s : Differential.State := { keepAll := all }
     for line in ← IO.FS.lines file do s := Differential.compare s line
     IO.println s!"== {file}"
     Differential.report s (all || args.contains "--rejections")
-    bad := bad || !s.failures.isEmpty
+    bad := bad || s.tallies.isEmpty || !s.failures.isEmpty
   return if bad then 1 else 0

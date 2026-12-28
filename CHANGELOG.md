@@ -35,9 +35,10 @@ Full notes: [docs/releases/2.1.0.md](docs/releases/2.1.0.md).
 
 - Every swap fee is paid in the token the trade pays in; the LPs' share is a
   claimable fee and never reserve principal.
-- hLP vaults settle exactly: each rebuild fixes the debt first and conserves the
-  vault's equity at the trade's end price; the trade that causes the rounding
-  pays it; entries are priced on the vault's exact value.
+- Swaps and in-place rebuilds check hLP hedges against both vaults' settled
+  balances. The adjustment can reduce depth to fit available inventory.
+  Repeat entries use conservative value bounds. Funded leftovers from
+  forfeited receipts go to protocol revenue. Exits have no new fee.
 - Every swap settles the vaults' hLP funding; an exit given both vaults' srLP
   accounts settles it first. hLP orders and hLP protection exits require those
   accounts.

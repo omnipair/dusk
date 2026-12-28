@@ -10,7 +10,8 @@ const PROGRAM_ROOTS = [
 function rustFiles(directory) {
   const files = [];
   for (const entry of readdirSync(directory)) {
-    const fullPath = path.join(directory, entry);
+    // The repository paths used for caller matching and exceptions use '/' on every OS.
+    const fullPath = path.posix.join(directory, entry);
     if (statSync(fullPath).isDirectory()) {
       if (entry !== "tests" && entry !== "proptest-regressions") {
         files.push(...rustFiles(fullPath));
@@ -586,12 +587,16 @@ const acceptedOneUseHelpers = new Map([
       // close, the survivor's freeze and rebuild) keeps its own SBF frame
       // out of the close's.
       "settle_after_terminal_close",
+      // The recorder evaluates this exact pre-rebuild state even on a
+      // close that subsequently requires flash. Keep one implementation.
+      "consume_waterfall",
       "apply_concentrated_hlp_recovery",
       "target_asset",
       "prepare_terminal_hlp_waterfall",
-      // Quote finalization must derive its point from the private, atom-rounded
-      // ownership/debt plan rather than duplicate that accounting in the AMM.
-      "debt_deltas",
+      // Preserve a single definition of marked share value and of the
+      // two repeat-entry cohort constraints, checked against rational replays.
+      "hlp_share_nav_nad_with_prices",
+      "hlp_repeat_mint",
       // A trade that also writes off debt settles the plan's own state before
       // the loss; the plan's fields stay private to it.
       "consume_before_write_off",
@@ -712,6 +717,10 @@ for (const [file, names] of [
   // The closed-form cap is proven against a search over the rate it bounds, so
   // both stay callable on their own.
   ["programs/dusk/src/transitions/amm/fees.rs", ["capped_divergence_outward_raw", "uncapped_divergence_marginal_rate_raw_nad"]],
+  // Isolate the post-payment projection and its bounded integer steps
+  // from the write phase. The host ledger replay checks each outcome.
+  ["programs/dusk/src/transitions/liquidity/hlp/installed_hedge.rs",
+    ["from_ledger", "nearest", "conditional", "project", "choose", "inventory", "match_settled_book"]],
   // States what a whole-atom settlement can leave; valued only when the
   // residual exceeds dust.
   ["programs/dusk/src/transitions/liquidity/hlp/engine.rs", ["hlp_settlement_rounding_nad"]],

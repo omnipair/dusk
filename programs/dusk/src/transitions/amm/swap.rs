@@ -310,13 +310,19 @@ impl PreparedSwap {
         } else {
             None
         };
-        let rebase = market.apply_leverage_socialized_loss(debt_asset, lifecycle, current_slot, pricing_before)?;
+        let rebase = market.apply_leverage_socialized_loss(
+            debt_asset,
+            lifecycle,
+            inventory.map(|settlement| settlement.actual_start_price_e18),
+            pricing_before,
+        )?;
         if socialized_loss {
             rebase_hlp_tracking_for_socialized_loss(&mut self.base_pre_rebalance, 0, rebase.base_nav_delta_nad)?;
             rebase_hlp_tracking_for_socialized_loss(&mut self.quote_pre_rebalance, 0, rebase.quote_nav_delta_nad)?;
         }
         let fresh_transition;
         let transition = if socialized_loss || inventory.is_some() {
+            observe_loss!(begin_book());
             fresh_transition = prepare_concentrated_hlp_transition_at_current_state(market)?;
             &fresh_transition
         } else {
@@ -325,7 +331,9 @@ impl PreparedSwap {
         // Paid funding can scale the priced point down to the inventory. A
         // book-hedge quote prepared its cache at that point; any other path
         // rebuilds the curve there (same spot, lower depth).
-        let rebuild_for_funding = transition.pays_funding() && inventory.is_none() && prepared_cache.is_none();
+        // A prepared cache predates the cash-dependent payment for burned receipts.
+        let rebuild_for_payment = transition.has_forfeiture()
+            || (transition.pays_funding() && inventory.is_none() && prepared_cache.is_none());
         // A swap never fails on a funding payment's protocol share: cash pays
         // what it can and the rest stays in LP principal.
         let (mut base_rebalance, mut quote_rebalance) =
@@ -353,7 +361,7 @@ impl PreparedSwap {
             market
                 .checkpoint_amm_socialized_loss_raw(current_slot, pricing_before.ok_or(ErrorCode::BrokenInvariant)?)?;
         } else if prepared_cache.is_some() {
-            let cache = if socialized_loss {
+            let cache = if socialized_loss || transition.has_forfeiture() {
                 None
             } else {
                 Some(*prepared_cache.ok_or(ErrorCode::BrokenInvariant)?)
@@ -362,15 +370,9 @@ impl PreparedSwap {
         } else {
             // A write-off rebuilt the vaults after the loss rebased the
             // curve, so the curve is refit to what they left.
-            if rebuild_for_funding || socialized_loss {
+            if rebuild_for_payment || socialized_loss {
                 market.checkpoint_amm_neutral_inventory_raw(current_slot, None)?;
             }
-        }
-        // The hLP rebuild above completes a write-off: record the loss at the
-        // final tail too. Only a liquidation swap writes off, and its size is
-        // the position's.
-        if socialized_loss && inventory.is_none() && !market.curve_wiped() {
-            market.checkpoint_oracle_risk_depth(true)?;
         }
         // A spot swap takes its depth refill step here, before the trade is
         // recorded, so the trade end, the AMM EMA, volatility and the risk
@@ -395,6 +397,18 @@ impl PreparedSwap {
         } else {
             None
         };
+        // Use the actual spot after any fee-funded refill. Even an inward
+        // fit can move the integer mark across a conversion boundary.
+        observe_loss!(before_match(market, transition));
+        let rematched =
+            market.complete_installed_hedge(current_slot, refilled, &mut base_rebalance, &mut quote_rebalance)?;
+        observe_loss!(after_match(market));
+        // The hLP rebuild above completes a write-off: record the loss at the
+        // final tail too. Only a liquidation swap writes off, and its size is
+        // the position's.
+        if socialized_loss && inventory.is_none() && !market.curve_wiped() {
+            market.checkpoint_oracle_risk_depth(true)?;
+        }
         // Fixed-debt clearance can still change reserves after the AMM/hLP leg.
         // Observe the complete operation once, including that final change.
         let before_liquidation = lending
@@ -426,10 +440,10 @@ impl PreparedSwap {
                     .current_concentrated_spot_prices_e18()?
                     .ok_or(ErrorCode::BrokenInvariant)?
             }
-        } else if let Some(stepped) = refilled {
-            // The step is the last change to the curve: its own spot.
+        } else if let Some(stepped) = rematched.or(refilled) {
+            // Both prices come from the last fitted point.
             stepped
-        } else if socialized_loss || inventory.is_some() || rebuild_for_funding {
+        } else if socialized_loss || inventory.is_some() || rebuild_for_payment {
             market
                 .current_concentrated_spot_prices_e18()?
                 .ok_or(ErrorCode::BrokenInvariant)?
@@ -664,7 +678,7 @@ fn settle_trade_before_write_off(
     let receipts = plan.consume_before_write_off(market, crate::transitions::ProtocolCash::IfCashAllows)?;
     // Paid funding can scale the priced point down; the loss reads the
     // curve, so it is refit there first.
-    if plan.pays_funding() {
+    if plan.pays_funding() || plan.has_forfeiture() {
         market.checkpoint_concentrated_curve_cache(current_slot, false)?;
     }
     // Boxed: `PreparedSwap::apply` is at the SBF frame limit.

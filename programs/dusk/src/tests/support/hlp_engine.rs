@@ -214,3 +214,18 @@ impl Market {
         Ok(receipt)
     }
 }
+
+pub(crate) use installed_hedge::observe_hedge;
+
+impl ConcentratedHlpTransition {
+    pub(crate) fn assert_installed(&self, market: &Market) {
+        assert_eq!(market.base_hlp_vault.srlp_shares, self.final_base_srlp_shares);
+        assert_eq!(market.quote_hlp_vault.srlp_shares, self.final_quote_srlp_shares);
+        assert_eq!(market.base_hlp_vault.debt_shares, self.final_base_debt_shares);
+        assert_eq!(market.quote_hlp_vault.debt_shares, self.final_quote_debt_shares);
+    }
+}
+
+fn hlp_exact_nav(market: &Market, target_asset: MarketAsset, prices: HlpCurvePrices) -> Result<u128> {
+    Ok(hlp_nav_bounds(market, target_asset, prices)?.0)
+}

@@ -569,7 +569,7 @@ proof = ["z3"]
 file = "transitions/amm/mod.rs"
 function = "integrated_hlp_curve_state_with_mark_nad"
 cast = 2
-code = "142f77091954d1c1"
+code = "c625965520db93ff"
 proof = ["z3"]
 
 [[site]]
@@ -754,7 +754,7 @@ clamped = "Saturating lowers the factor or the limit, so it can only allow less 
 file = "transitions/leverage.rs"
 function = "apply_leverage_socialized_loss"
 clamp = 1
-code = "f4b585ecfc7760b4"
+code = "64ebc284c5dc401d"
 clamped = "Stands for no cap, in a minimum with a u64 loss."
 
 [[site]]
@@ -799,7 +799,7 @@ clamped = "The value goes into a minimum with a u64, so the result is the same."
 file = "transitions/liquidity/hlp/engine.rs"
 function = "deposit_single_sided"
 cast = 1
-code = "755bf6cf841349cb"
+code = "6c9bb77ee4bd2f0e"
 proof = ["z3"]
 
 [[site]]
@@ -838,10 +838,10 @@ code = "996380e8c043ea8f"
 clamped = "The value goes into a minimum with a share of the vault's value, so the result is the same."
 
 [[site]]
-file = "transitions/liquidity/hlp/engine.rs"
-function = "settle_hlp_equity"
+file = "transitions/liquidity/hlp/harvest.rs"
+function = "split_hlp_leftover"
 cast = 1
-code = "4134f27b23249fc6"
+code = "734a308db757951d"
 proof = ["z3"]
 
 [[site]]

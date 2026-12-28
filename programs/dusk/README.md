@@ -518,18 +518,33 @@ of an atom. Where a share is coarse, trades slowly turn a vault's principal into
 interest its holders can claim; nothing is lost. On an ordinary market it is an
 atom now and then.
 
-A vault's debt can end a debt step and one share's claim past the srLP that
-covers it with no funding owed (`hlp_rounding_atoms`). Such a gap earns no
-recovery bonus and opens no flash rescue.
+One debt step plus one share's claim is a borrowed-token tolerance
+(`hlp_rounding_atoms`). The final ownership fraction can differ from the
+fraction used to choose the debt. A rebuild can therefore leave a larger
+difference. The hLP entry controller separately values that difference at
+the installed mark and checks rounding and dust. The srLP rebuild check
+compares the recorded leg with the normalized claim.
 
-**Settlement rounding.** Only the last part of a target atom is lost to a vault,
-less than one atom a rebuild, to the srLP outside it. Whoever owns that srLP could
-trade back and forth and collect it. So whoever makes a vault rebuild pays it one
-atom of its target, valued in the asset paid and rounded up, less what the vault
+**Repeat hLP deposits.** Price an additional deposit at the mark from before entry. Principal belongs to all principal receipts. Only live receipts share the waiting swap fees and the live credit from this rebuild. Use the upper value of existing equity and the lower value of post-entry equity to cap the entrant's credit. Check both the value retained by live holders and the value received by the entrant, using the upper post-entry valuation for the latter. This can reduce the number of receipts issued. The caller's minimum output still applies. The first deposit and the existing dust restart have separate rules.
+
+**Rebuild leftovers and free exits.** A rebuild assigns whole shares and debt to each vault. It rounds the remaining value down to whole target atoms. With 50 live receipts out of 100 principal receipts and three whole atoms left, the live holders are credited one atom. The approved destination for the other two is protocol revenue. A first deposit has no prior cohort, so its credit waits for the first mint. The fraction smaller than one atom is separate from the ownership split. After funding settles, the protocol receives the smaller of the two atoms due and the available cash. With only one cash atom available, one goes to the protocol and the other stays in the pool. No future payment is owed. The ordinary rebuild books the funded amount once and preserves the pricing point within the resulting inventory.
+
+Ordinary srLP and single-sided hLP exits, including automated exits, pay no extra
+settlement rounding fee. When an exit requires a rebuild, the vault absorbs
+the fractional cost. Full leverage closes and liquidations also remain exempt.
+
+**Settlement rounding.** For the chargeable operations listed below, each
+eligible active vault receives one atom of its target per charged rebuild,
+valued in the asset paid and rounded up, less what the vault
 is sure to earn from the trade's own claimable fee (`SettlementRounding`). The
 atom is valued at spot or at the price EMA, whichever is higher, so a push does
 not cheapen it. Nothing rounds the other way, so senior and junior are owed
 nothing.
+
+The swap quote uses the higher conversion at the start of the trade or
+the directional EMA. Settlement values rounding at the end of the trade.
+If these differ, the trader pays no further charge and the vault bears
+any shortfall after fee credit. Free exits remain exempt.
 
 | Action | Pays each active vault |
 |---|---|
@@ -723,6 +738,24 @@ Solvent borrowing and leverage positions are liquidated through flash routes in 
 Emergency settlement and the native hLP terminal close price the configured curve at the symmetric EMA price and `Risk::settlement_depth_nad`: the depth EMA, but never more than the live depth. Depth that leaves stops counting at once; depth that arrives counts only as the EMA follows it, so a deposit in the same transaction adds nothing. Eligibility stays linear symmetric-EMA health, so an LP exit never makes a position liquidatable.
 
 **Accepted: the settled position carries depth drops.** Before, settlement priced on the depth EMA alone: liquidity added, held four minutes and withdrawn made the pool look 1.94x deeper, and the LPs who stayed paid the settled position about 12.6% more on a sale of 30% of the pool. Now the settled position absorbs a depth drop at once, including an LP exit just before its sale; settlement never pays more than the live pool would. Until the depth EMA follows newly arrived liquidity (a few half-lives, about ten minutes each at the default) it can be paid less than the deeper live pool would pay. An LP who withdraws to lower a settlement gains nothing: the difference goes to the LPs who stay. See `docs/LIQUIDATION_DECISIONS.md`, 2026-12-09.
+
+### When a settlement must wait
+
+A settlement can fail even if the market still has value in the other token.
+If rebuilding needs positive inventory on both sides and one side has none
+left, the operation stops. The same applies when a required ordinary book
+balance would be negative. This check applies to the inventory the operation
+actually needs, including frozen adjustments. It does not assign the shortfall
+to another holder or automatically open a deficit.
+
+A terminal flash close also checks cash in the borrowed token. The cash on
+hand plus the buyer's payment must cover the surplus credited to departing
+holders, even when that credit stays on the ledger. For example, if a vault
+has a claim of 524 units and owes 520, it needs four units of existing cash.
+A larger buyer payment increases both cash and the surplus by the same amount.
+
+If either check fails, the transaction rolls back. A retry can succeed after
+the relevant balance changes. There is no guaranteed time to completion.
 
 ### Losses never move the price
 

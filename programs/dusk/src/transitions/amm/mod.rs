@@ -1,4 +1,16 @@
+// Verification observes inputs only in the test build. The normal build
+// expands every checkpoint to an empty statement, including its arguments.
+#[cfg(not(test))]
+macro_rules! observe_loss {
+    ($name:ident($($arg:expr),*)) => {};
+}
+
 mod liquidation;
+#[cfg(test)]
+#[macro_use]
+pub(crate) mod loss_inputs {
+    include!("../../tests/formal/loss_inputs.rs");
+}
 mod oracle;
 mod swap;
 pub use swap::PreparedSwap;
@@ -1818,6 +1830,7 @@ impl Market {
         };
         // Without an opposite residual the mark is unused; one unit is a placeholder.
         let price = mark.map(|(_, price)| price).unwrap_or(PRICE_SCALE);
+        observe_loss!(book(self, price));
         let full_base_equity = as_signed(base_book_claim)?
             .checked_add(signed_value(base_opposite_book_net, PRICE_SCALE, price)?)
             .ok_or(ErrorCode::MarketMathOverflow)?;
@@ -2061,6 +2074,7 @@ impl Market {
         if self.curve_wiped() {
             return Ok(());
         }
+        observe_loss!(inventory(self));
         self.preserve_hlp_pricing_point(before.0)
     }
 

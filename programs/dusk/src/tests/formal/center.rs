@@ -274,7 +274,7 @@ fn guided_reshape(v: &mut Vectors, mut market: Market) {
     market.config.amm.peak_amplification_nad = amplification * NAD;
     market.config.amm.core_half_width_bps = core;
     market.config.amm.fade_width_bps = fade;
-    let input: [u128; 18] = [
+    let input: [u128; 21] = [
         u128::from(amplification * NAD),
         core.into(),
         fade.into(),
@@ -293,6 +293,9 @@ fn guided_reshape(v: &mut Vectors, mut market: Market) {
         market.last_update_slot.into(),
         slot.into(),
         market.config.curve_depth_ema_half_life_ms.into(),
+        reference,
+        lambda.into(),
+        market.oracle.policy.adjustment_cap_nad.into(),
     ];
     v.line("guided_reshape", &input, || {
         market.apply_concentrated_curve_parameter_update(slot)?;

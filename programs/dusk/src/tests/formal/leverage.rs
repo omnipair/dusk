@@ -448,8 +448,8 @@ fn openings(v: &mut Vectors) {
             .map_or(-1, i128::from);
         let risk = market.current_risk_at_slot(1).unwrap();
         let (admitted, settlement) = (risk.pessimistic_depth_nad(), risk.settlement_depth_nad());
-        let sale = |collateral| {
-            let credit = u128::from(fee.unwind_credit(collateral).unwrap());
+        let credit = |amount| u128::from(fee.unwind_credit(amount).unwrap());
+        let sale = |credit: u128| {
             let reserve_credit = mul_div_ceil_u128(credit, settlement, admitted).unwrap() as u64;
             let request = SwapRequest {
                 current_slot: 1,
@@ -466,7 +466,11 @@ fn openings(v: &mut Vectors) {
             );
             [i128::from(reserve_credit), out]
         };
-        let sales = [sale(exposure), if others == 0 { [0, 0] } else { sale(others) }];
+        // Preserve the legacy sampling distribution, including its debt boundary.
+        // Only the two separately charged transfers enter the recorded joint sale.
+        let sample = sale(credit(exposure));
+        let others_sale = if others == 0 { [0, 0] } else { sale(credit(others)) };
+        let whole = sale(credit(position.collateral_amount) + credit(others));
 
         // Each check allows about this much debt.
         let unit = [0, 1].map(|side| market.normalize_amount(1, decimals[side]).unwrap());
@@ -483,7 +487,7 @@ fn openings(v: &mut Vectors) {
         let amount = u128::from(fee.unwind_credit(position.collateral_amount).unwrap()) * unit[side];
         let value = Price::value_at(amount, average.min(directional), Rounding::Down).unwrap() / unit[1 - side];
         let left = 10_000 - u128::from(required);
-        let marginal = (sales[0][1].max(0) - sales[1][1].max(0)).max(0) as u128;
+        let marginal = (sample[1].max(0) - others_sale[1].max(0)).max(0) as u128;
         let marginal = mul_div_u128(marginal, admitted, settlement).unwrap();
         let most_debt = (closeout.max(0) as u128 * left / 10_000)
             .min(value * left / 10_000)
@@ -513,12 +517,12 @@ fn openings(v: &mut Vectors) {
             unit[1 - side] as i128,
             admitted as i128,
             settlement as i128,
-            sales[0][0],
-            sales[0][1],
-            sales[1][0],
-            sales[1][1],
+            whole[0],
+            whole[1],
+            others_sale[0],
+            others_sale[1],
         ];
-        v.line("admission", &input, || {
+        v.line("admission_v2", &input, || {
             Ok(vec![market
                 .require_position_initial_leverage_health(&position, 1, 0, fee, 0)?
                 .to_string()])

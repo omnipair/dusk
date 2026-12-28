@@ -920,23 +920,19 @@ impl<'info> PreviewSwap<'info> {
             .amount_out
             .checked_sub(output_transfer_fee)
             .ok_or(ErrorCode::MarketMathOverflow)?;
-        let concentrated_debt_deltas = prepared
-            .concentrated_transition
-            .as_deref()
-            .map(|transition| transition.debt_deltas())
-            .unwrap_or((0, 0));
         // The one user-to-reserve transfer fee was already removed when
         // deriving `reserve_credit`. Claimable fees stay in that reserve vault,
         // so they must not pay a fictitious second Token-2022 transfer fee.
         let claimable_fee_credit = quote.fee.claimable_fee_debit;
         let (base_fee_credit, distributed_surcharge_credit) =
             split_claimable_fee_credit(&quote.fee, claimable_fee_credit)?;
-        prepared.finalize_state(
+        let settled = prepared.finalize_state(
             quote_market,
             slot,
             ctx.accounts.futarchy_authority.revenue_share.swap_bps,
             ctx.accounts.futarchy_authority.protocol_auction_split,
         )?;
+        let concentrated_debt_deltas = (settled.base_rebalance.debt_delta, settled.quote_rebalance.debt_delta);
         let projected_protected_profit_per_share_nad = quote_market.amm.spendable_protected_profit_nad();
         let market: &Market = quote_market;
         let concentrated_metadata = market.amm_preview_metrics(quote.reserve_end_price_e18)?;
