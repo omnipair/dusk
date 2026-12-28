@@ -131,3 +131,11 @@ import Dusk.Accounting.SettlementDomain
 import Dusk.Accounting.Survivor
 import Dusk.Accounting.LossInputs
 import Dusk.Oracle.Search
+import Dusk.Review.Capacity
+import Dusk.Review.FundingLimits
+import Dusk.Review.FundingCharge
+import Dusk.Review.EntryBridge
+import Dusk.Review.Endpoints
+import Dusk.Review.CloseBridge
+import Dusk.Review.WalletBridge
+import Dusk.Review.SaleCertificate

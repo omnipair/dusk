@@ -1,0 +1,18 @@
+{
+  "head": "0827da582ec45cc1174a26f9f5874765da619f35",
+  "corpus_sha256": "fce60afed2f62444e49ea262ffab7489cc0a1296ddd91ad919c946c89ec46fe2",
+  "refusals": {
+    "position_trade": {
+      "count": 8,
+      "sha256": "fb45aed7cbadd8fdfef8fc709c3c6f39278a46139835eca59dc7bf70000741c9"
+    },
+    "recovery_settled": {
+      "count": 2,
+      "sha256": "5e28e0b745fa980c56ea90222426312c31fea94d05d865b66bdc08ac90bf7db8"
+    },
+    "terminal_flash": {
+      "count": 9,
+      "sha256": "c9baa1361eb485865e8a9dd99e034e4060ad6621285ce19885fefc56caa4f99e"
+    }
+  }
+}

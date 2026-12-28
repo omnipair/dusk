@@ -594,7 +594,7 @@ lean = ["Dusk.Native.rebuild", "Dusk.Native.rebuild_rounds", "Dusk.Native.rebuil
 file = "dusk/src/transitions/amm/curve.rs"
 name = "fit_concentrated_curve_at_depth"
 code = "89af7d26c87e79db"
-lean = ["Dusk.Native.reference", "Dusk.Native.reference_kept", "Dusk.Native.reference_sells_base", "Dusk.Native.reference_sells_quote", "Dusk.Native.reference_deeper"]
+lean = ["Dusk.Native.reference", "Dusk.Native.reference_kept", "Dusk.Native.reference_sells_base", "Dusk.Native.reference_sells_quote", "Dusk.Native.reference_deeper", "Dusk.SaleReview.sale_kept", "Dusk.SaleReview.reference_value"]
 
 [[function]]
 file = "dusk/src/transitions/amm/curve.rs"
@@ -1168,8 +1168,8 @@ lean = ["Dusk.Lending.Shadow.sell"]
 file = "dusk/src/transitions/lending/mod.rs"
 name = "daily_limit_for_side"
 code = "51e2fcd9cd23db3e"
-lean = ["Dusk.Bucket.sideLimit", "Dusk.Bucket.funding_rate", "Dusk.Bucket.sideLimit_bounds", "Dusk.Bucket.sideLimit_saturation", "Dusk.Bucket.remaining_mono", "Dusk.Bucket.capacity_le_of_depth_le"]
-gap = "Same-transaction hLP capacity is open. The comparison assumes unchanged bucket, clock, side, rate and period plus nonincreasing clipped depth. Derive the paired limit inputs and remaining capacity from the swap transition. The daily_borrow replay checks single supplied states. Bucket.day_le bounds consumption only."
+lean = ["Dusk.Bucket.sideLimit", "Dusk.Bucket.funding_rate", "Dusk.Bucket.sideLimit_bounds", "Dusk.Bucket.sideLimit_saturation", "Dusk.Bucket.remaining_mono", "Dusk.Bucket.capacity_le_of_depth_le", "Dusk.FundingReview.both_sides", "Dusk.FundingReview.fixed_cache", "Dusk.Bucket.Supplement.raw_capacity_iff", "Dusk.Bucket.Supplement.for_all_buckets"]
+gap = "The same-slot model now connects initialized readings, both directional prices, observed depth, tail scaling and clipped reserves to remaining capacity. Establish the cache and real-reserve conditions or the exact rounded comparison for every swap. Derive the shared bucket and time update from the instruction."
 
 [[function]]
 file = "dusk/src/transitions/lending/mod.rs"
@@ -1368,8 +1368,8 @@ lean = ["Dusk.Entry.value"]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "consume_waterfall"
 code = "2da88c902ea2b700"
-lean = ["Dusk.Terminal.close", "Dusk.Terminal.Close.conserved", "Dusk.Retry.inventory_retry", "Dusk.Retry.inventory_implies_book", "Dusk.ExecutionBounds.frozen_inventory", "Dusk.SettlementComposition.waterfall_cap"]
-gap = "The cap and both inventory guards, including frozen offsets, are characterized. Deriving those offsets from a complete rebuild and proving completion remain open."
+lean = ["Dusk.Terminal.close", "Dusk.Terminal.Close.conserved", "Dusk.Retry.inventory_retry", "Dusk.Retry.inventory_implies_book", "Dusk.ExecutionBounds.frozen_inventory", "Dusk.SettlementComposition.waterfall_cap", "Dusk.EndpointReview.freeze_own", "Dusk.EndpointReview.freeze_opposite", "Dusk.EndpointReview.waterfall"]
+gap = "The model proves the two frozen adjustments cancel at freeze and characterizes cap plus clipping success on the supplied live inventory. Connect subsequent changes, unfreezing, offsets and a completed ledger rebuild to that inventory."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
@@ -1394,8 +1394,8 @@ lean = ["Dusk.Entry.value"]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "deposit_single_sided"
 code = "6c9bb77ee4bd2f0e"
-lean = ["Dusk.Entry.premium_covers", "Dusk.EntryCheck.repeat_safe", "Dusk.EntryCheck.conservative_live", "Dusk.EntryCheck.receipt_cutoff", "Dusk.SettlementComposition.bracket", "Dusk.SettlementComposition.entry_from_books"]
-gap = "Two books at one mark give conditional live-holder and entrant bounds. The 5,772 repeat entries and 245 direct deposits check different layers. Rebuild selection, wallet interest carries and final payouts still need composition."
+lean = ["Dusk.Entry.premium_covers", "Dusk.EntryCheck.repeat_safe", "Dusk.EntryCheck.conservative_live", "Dusk.EntryCheck.receipt_cutoff", "Dusk.SettlementComposition.bracket", "Dusk.SettlementComposition.entry_from_books", "Dusk.EntryReview.deposit"]
+gap = "The repeat-mint comparison now includes ledger inputs, live and forfeited supply, premium, rounding and waiting fees. Join snapshot selection, actual fee carries and final payments across the instruction. First entry and restart remain separate."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
@@ -1413,8 +1413,8 @@ lean = ["Dusk.Terminal.mark"]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "hlp_nav_bounds"
 code = "2c1f4bbc39790f0f"
-lean = ["Dusk.VaultRounding.nav", "Dusk.VaultRounding.nav_conservative", "Dusk.VaultRounding.nav_precision", "Dusk.VaultRounding.nav_subatom", "Dusk.EntryCheck.upperNav", "Dusk.EntryCheck.upper_ok", "Dusk.SettlementComposition.bracket", "Dusk.SettlementComposition.entry_from_books"]
-gap = "Both book coordinates bracket rational NAV at the same mark and feed the entry inequality. Prove the selected mark and book reconstruction throughout entry."
+lean = ["Dusk.VaultRounding.nav", "Dusk.VaultRounding.nav_conservative", "Dusk.VaultRounding.nav_precision", "Dusk.VaultRounding.nav_subatom", "Dusk.EntryCheck.upperNav", "Dusk.EntryCheck.upper_ok", "Dusk.SettlementComposition.bracket", "Dusk.SettlementComposition.entry_from_books", "Dusk.EntryReview.parts_safe", "Dusk.EntryReview.nav_at_mark"]
+gap = "The two bounds use raw ledger snapshots, a common mark, normalized units and indexed whole debt. Their spread is bounded in precision parts. Derive both snapshots, consistent supply and the pre-entry mark from execution."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
@@ -1435,8 +1435,8 @@ file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "hlp_funding_on_basis"
 code = "985c3d637b4a6d53"
 run = "never"
-lean = ["Dusk.Ownership.funding", "Dusk.Ownership.funding_bounds", "Dusk.ExecutionBounds.daily_measure"]
-gap = "The floor bounds concern the charge for supplied basis inputs. Guided transfers check 48 deposits and two releases at the observed symmetric EMA. Derive the selected basis, valid native carries, mark and intervening decay across handlers. This does not establish a stable cap or a stable maximum deposit."
+lean = ["Dusk.Ownership.funding", "Dusk.Ownership.funding_bounds", "Dusk.ExecutionBounds.daily_measure", "Dusk.ChargeReview.native_ok", "Dusk.ChargeReview.guided_ok", "Dusk.ChargeReview.admission", "Dusk.ChargeReview.same_guided"]
+gap = "Successful signed translations and the selected basis give the exact fee-free funding floor and admission test. Derive book offsets and EMA and spot points from each full instruction. Include checked normalization and token conversion."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
@@ -1454,8 +1454,8 @@ lean = ["Dusk.Recovery.gap"]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "hlp_rounding_atoms"
 code = "7813d0744b7cbe22"
-lean = ["Dusk.Recovery.roundingAtoms", "Dusk.Recovery.roundingAtoms_covers", "Dusk.ShareMove.allowance_eq", "Dusk.Settlement.shortfall_change", "Dusk.SettlementComposition.allowance_recognized", "Dusk.SettlementComposition.side_limit", "Dusk.SettlementComposition.controller_iff"]
-gap = "The saturated raw allowance suffices at one mark. Of the 3,713 observations outside it, 3,710 meet the value check and three use dust. Derive first-quote inputs and bound actual residuals across a complete rebuild."
+lean = ["Dusk.Recovery.roundingAtoms", "Dusk.Recovery.roundingAtoms_covers", "Dusk.ShareMove.allowance_eq", "Dusk.Settlement.shortfall_change", "Dusk.SettlementComposition.allowance_recognized", "Dusk.SettlementComposition.side_limit", "Dusk.SettlementComposition.controller_iff", "Dusk.CloseReview.raw"]
+gap = "A one-share and one-debt-share deviation from a common balanced pair implies the raw allowance. Prove when this premise follows from reconstruction and characterize residuals that require the separate value or dust tests."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
@@ -1473,8 +1473,8 @@ why = "only sorts a vault: the trade that would close its exposure is compared w
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "prepare_concentrated_hlp_transition"
 code = "d3b15ad42fd1fc2e"
-lean = ["Dusk.VaultRounding.carry", "Dusk.VaultRounding.carry_exact", "Dusk.ExecutionBounds.cash_carry"]
-gap = "The cash guards imply the exact payout floor and carry after removing the bonus. Deriving the executable curve endpoint and proving reconstruction remain open."
+lean = ["Dusk.VaultRounding.carry", "Dusk.VaultRounding.carry_exact", "Dusk.ExecutionBounds.cash_carry", "Dusk.EndpointReview.trade_ready", "Dusk.EndpointReview.execute"]
+gap = "The trade model links a ready anchored hedge, positive translated endpoint, gross payment and carry. Prove the quote and final installed state refine this trade including every cover, bonus and refit."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
@@ -1504,8 +1504,8 @@ why = "only sorts a refused deposit into its reason"
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "recognized_hlp_residual_exposure"
 code = "996380e8c043ea8f"
-lean = ["Dusk.VaultRounding.tolerance", "Dusk.VaultRounding.recognize", "Dusk.VaultRounding.recognized_zero", "Dusk.VaultRounding.recognized_step", "Dusk.InstalledHedge.converted_gap", "Dusk.InstalledHedge.recognized_raw", "Dusk.SettlementComposition.controller_iff", "Dusk.SettlementComposition.side_limit"]
-gap = "The exact threshold includes the smaller conversion remainder and both dust caps. All 43,887 observations agree at their supplied marks. End-to-end derivation of the marks and valuation inputs remains open."
+lean = ["Dusk.VaultRounding.tolerance", "Dusk.VaultRounding.recognize", "Dusk.VaultRounding.recognized_zero", "Dusk.VaultRounding.recognized_step", "Dusk.InstalledHedge.converted_gap", "Dusk.InstalledHedge.recognized_raw", "Dusk.SettlementComposition.controller_iff", "Dusk.SettlementComposition.side_limit", "Dusk.CloseReview.suppressed"]
+gap = "The share-perturbation result implies suppression under its assumptions. Derive marks, shares and debts from the entire handler, including cases outside the raw allowance."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
@@ -1525,8 +1525,8 @@ why = "The independent replay checks 42,960 plans, 12 unfunded cases above half 
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
 name = "settled_close_target_amount"
 code = "7b99fba7719e9495"
-lean = ["Dusk.Exit.settle", "Dusk.Exit.sell", "Dusk.Exit.settle_swap", "Dusk.Exit.caps_fair", "Dusk.Exit.exit_kept", "Dusk.Exit.settleMark", "Dusk.Exit.settleMark_kept", "Dusk.SettlementComposition.settle_either"]
-gap = "Both model branches preserve remaining-holder value under the stated hypotheses. All 3,364 recorded exits have a book. Branch selection in the full state and a recorded curve-only settlement still need verification."
+lean = ["Dusk.Exit.settle", "Dusk.Exit.sell", "Dusk.Exit.settle_swap", "Dusk.Exit.caps_fair", "Dusk.Exit.exit_kept", "Dusk.Exit.settleMark", "Dusk.Exit.settleMark_kept", "Dusk.SettlementComposition.settle_either", "Dusk.CloseReview.close_preserves"]
+gap = "Given the integrated state, checked book-coordinate bounds choose the modeled branch at the native mark. Derive integrated state success or failure, the execution prices and caps. A curve-only exit sample is still missing."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/engine.rs"
@@ -1538,8 +1538,8 @@ lean = ["Dusk.Exit.claim"]
 file = "dusk/src/transitions/liquidity/hlp/flash.rs"
 name = "hlp_flash_claims_nad"
 code = "02f7ad4201146955"
-lean = ["Dusk.VaultRounding.flashClaim", "Dusk.VaultRounding.flashClaim_bounds", "Dusk.ExecutionBounds.flash_pair_bounds"]
-gap = "Both reserve legs share one frozen-reference rule. There are 501 second-snapshot checks. Derive the initial reference and first quote from the preceding state."
+lean = ["Dusk.VaultRounding.flashClaim", "Dusk.VaultRounding.flashClaim_bounds", "Dusk.ExecutionBounds.flash_pair_bounds", "Dusk.CloseReview.frozen_native"]
+gap = "Native flash claim bounds use a supplied geometry, region and point at the EMA. Derive the first geometry, position, observation and bounded-curve alternative from the preceding state."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/flash.rs"
@@ -1676,15 +1676,15 @@ lean = ["Dusk.Recovery.bonus_le", "Dusk.Recovery.bonus_fair", "Dusk.Recovery.bon
 file = "dusk/src/transitions/liquidity/hlp/rounding.rs"
 name = "settlement_rounding_atoms"
 code = "9f2c1093c7b82d77"
-lean = ["Dusk.FeeOrder.selfRounding_eq", "Dusk.Settlement.rounding_covers", "Dusk.TradeRounding.atoms", "Dusk.TradeRounding.atoms_both", "Dusk.SettlementComposition.end_price_iff", "Dusk.SettlementComposition.end_price_covered", "Dusk.SettlementComposition.end_rate_limit", "Dusk.SwapCost.gross_dust", "Dusk.SwapCost.marked_loss", "Dusk.SwapCost.shortfall_bound", "Dusk.SwapCost.gap_upper"]
-gap = "S-3 retains the up-front rule. The exact plan loss at the end mark has a share-dependent bound without an end-rate assumption. Derive any further change from the installed book and the later refit."
+lean = ["Dusk.FeeOrder.selfRounding_eq", "Dusk.Settlement.rounding_covers", "Dusk.TradeRounding.atoms", "Dusk.TradeRounding.atoms_both", "Dusk.SettlementComposition.end_price_iff", "Dusk.SettlementComposition.end_price_covered", "Dusk.SettlementComposition.end_rate_limit", "Dusk.SwapCost.gross_dust", "Dusk.SwapCost.marked_loss", "Dusk.SwapCost.shortfall_bound", "Dusk.SwapCost.gap_upper", "Dusk.WalletReview.cost_le"]
+gap = "The bound uses a supplied share-dependent cap and credit. Establish subsequent changes from the installed book and final refit."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/hlp/rounding.rs"
 name = "trade_rounding"
 code = "65f179c58962caa0"
-lean = ["Dusk.Rounding.charge", "Dusk.Rounding.charge_covered", "Dusk.Rounding.sureSenior_le", "Dusk.TradeRounding.lower", "Dusk.TradeRounding.lower_le", "Dusk.TradeRounding.pair", "Dusk.TradeRounding.pair_le", "Dusk.TradeRounding.pair_covered", "Dusk.TradeRounding.disjoint", "Dusk.TradeRounding.direct_burn", "Dusk.SettlementComposition.end_price_iff", "Dusk.SettlementComposition.end_price_covered", "Dusk.SettlementComposition.trade_pair_at_end", "Dusk.SwapCost.current_credit", "Dusk.SwapCost.gap_at_most"]
-gap = "S-3 is settled. The 1,728 component cases and 11,641 spot swaps check up-front charges. Four cross-token plan costs exceed their actual credits under the accepted rule. All-handler composition including multi-rebuild operations remains open."
+lean = ["Dusk.Rounding.charge", "Dusk.Rounding.charge_covered", "Dusk.Rounding.sureSenior_le", "Dusk.TradeRounding.lower", "Dusk.TradeRounding.lower_le", "Dusk.TradeRounding.pair", "Dusk.TradeRounding.pair_le", "Dusk.TradeRounding.pair_covered", "Dusk.TradeRounding.disjoint", "Dusk.TradeRounding.direct_burn", "Dusk.SettlementComposition.end_price_iff", "Dusk.SettlementComposition.end_price_covered", "Dusk.SettlementComposition.trade_pair_at_end", "Dusk.SwapCost.current_credit", "Dusk.SwapCost.gap_at_most", "Dusk.WalletReview.variable_marks"]
+gap = "Separate bounds may be summed across changing end marks when converted to the same asset. Prove the inputs for every rebuild, including distinct allocation of fee credit. The accepted up-front rule and the four measured differences are unchanged."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/mod.rs"
@@ -1709,15 +1709,15 @@ why = "The exact combined decision is proved for normalized legs and checked acr
 file = "dusk/src/transitions/liquidity/mod.rs"
 name = "ordinary_book"
 code = "4cdad614f3106ae2"
-lean = ["Dusk.Ownership.adjust", "Dusk.Ownership.adjust_value", "Dusk.ExecutionBounds.book_at_mark", "Dusk.ExecutionBounds.no_funding"]
-gap = "Proved stored-mark priority and independence from the fallback without funding. The 306 book and 501 rescue comparisons do not establish fallback selection with funding for every handler."
+lean = ["Dusk.Ownership.adjust", "Dusk.Ownership.adjust_value", "Dusk.ExecutionBounds.book_at_mark", "Dusk.ExecutionBounds.no_funding", "Dusk.WalletReview.no_read", "Dusk.WalletReview.active_book"]
+gap = "The stored mark or supplied fallback is reused for both funding legs in the model. Establish that the actual fallback is the correct execution price and that active legs and book offsets are selected correctly."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/mod.rs"
 name = "preview_add_liquidity_with"
 code = "6d1f5a0619ed3979"
-lean = ["Dusk.Deposit.Pool.add_spec", "Dusk.Deposit.Pool.add_kept", "Dusk.Deposit.Pool.add_again", "Dusk.Deposit.Moves.kept", "Dusk.Deposit.Launch.amounts_within", "Dusk.Deposit.Launch.start_again", "Dusk.ShareMove.mint_iff", "Dusk.ShareMove.book_spread", "Dusk.ExecutionBounds.deposit_iff", "Dusk.ExecutionBounds.senior_supply"]
-gap = "Proved affordability including both transfer fees for positive books. Prefix tests cover 276 deposits, six resets and 12 frozen refusals. Join the full prefix and reset calculation to the 304 observed wallet transfers."
+lean = ["Dusk.Deposit.Pool.add_spec", "Dusk.Deposit.Pool.add_kept", "Dusk.Deposit.Pool.add_again", "Dusk.Deposit.Moves.kept", "Dusk.Deposit.Launch.amounts_within", "Dusk.Deposit.Launch.start_again", "Dusk.ShareMove.mint_iff", "Dusk.ShareMove.book_spread", "Dusk.ExecutionBounds.deposit_iff", "Dusk.ExecutionBounds.senior_supply", "Dusk.WalletReview.funded_mint"]
+gap = "Two capped transfer fees give exact minimal gross transfers for a supplied positive book. Derive the book after the complete prefix or reset and the actual mint fee schedules."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/mod.rs"
@@ -1731,8 +1731,8 @@ why = "the step left out prices the surcharge of a pool whose curve has no price
 file = "dusk/src/transitions/liquidity/mod.rs"
 name = "remove_liquidity_with"
 code = "e8063c628335446d"
-lean = ["Dusk.Shares.burn_price", "Dusk.ShareMove.book_spread", "Dusk.ShareMove.preview_payout", "Dusk.ExecutionBounds.withdrawal_iff", "Dusk.ExecutionBounds.senior_supply"]
-gap = "Proved the wallet minimum condition including fees for a supplied book. There are 288 prefixed payout checks and 22 direct withdrawals. Join book construction, transfers and actual token fee computation in one proof."
+lean = ["Dusk.Shares.burn_price", "Dusk.ShareMove.book_spread", "Dusk.ShareMove.preview_payout", "Dusk.ExecutionBounds.withdrawal_iff", "Dusk.ExecutionBounds.senior_supply", "Dusk.WalletReview.paid_minimum", "Dusk.WalletReview.after_funding"]
+gap = "Both net wallet minima are characterized for the supplied funded book and fee schedules. Derive the prefix, token schedules and final transfers from the withdrawal instruction."
 
 [[function]]
 file = "dusk/src/transitions/liquidity/mod.rs"

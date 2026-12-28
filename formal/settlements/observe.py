@@ -23,15 +23,19 @@ if not __debug__:
 
 
 def select():
-    if json.loads((BASE / 'evidence.json').read_text())['head'][:8] != '0827da58':
+    # Historical diagnostics have their own fixed baseline. The current
+    # closeout register follows the newer replay and has different hashes.
+    registered = json.loads(Path(__file__).with_name('controls-0827da58.json').read_text())
+    evidence = json.loads((BASE / 'evidence.json').read_text())
+    if evidence['head'] != registered['head']:
         raise ValueError('Historical diagnostic for 0827da58. Use formal/review_settlements.py on newer evidence.')
     refused = json.loads((BASE / 'refusals.json').read_text())
-    registered = json.loads((ROOT / 'formal/closeout-baseline.json').read_text())
-    hashes = json.loads((BASE / 'evidence.json').read_text())['vectors']
+    hashes = evidence['vectors']
     assert hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest() == registered['corpus_sha256']
     targets = Counter()
     for kind in NAMES:
         calls = refused[kind]['calls']
+        assert len(calls) == registered['refusals'][kind]['count']
         assert hashlib.sha256('\n'.join(sorted(calls)).encode()).hexdigest() == registered['refusals'][kind]['sha256']
         targets.update(calls)
     result = {}

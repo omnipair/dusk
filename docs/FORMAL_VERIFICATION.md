@@ -5,12 +5,40 @@ what it does not cover, what it found, and how to reproduce every number below.
 
 **Previous local candidate `09ad37c7`.** The [integrated replay](FV_INSTALLED_HEDGE.md) covers 43,887 active vault observations and 3,442,504 calls across 227 families. No outputs disagreed and no one-sided refusals were recorded. The [local review](FV_FINAL_REVIEW.md) describes all 18 rounding entries. Three closed at the model level and 15 remain open. The additional daily funding comparison brings the register to 16 open entries. Lean checked 2,564 theorems. All 231 emulator scenarios passed, including two directions of guided withdrawal, and 591 direct liquidity operations reconciled. The existing 77 Kani results matched the local Rust source. The release baseline still refers to the earlier program.
 
+## Additional checks on the V2.1 candidate
+
+The combined Lean audit reports 2,651 theorem declarations. The count includes generated declarations. The 16 documented gaps remain open. Several now have stronger conditional proofs. The [coverage manifest](../formal/coverage.toml) records the assumptions on each function.
+
+* [Funding limits](../formal/lean/Dusk/Review/FundingLimits.lean) connects both same-slot risk updates to virtual reserve selection, token direction, clipping and the bucket comparison. It assumes initialized observations, successful readings, a common time update, the same stored buckets and the stated cache and inventory inequalities. [The exact rounded comparison](../formal/lean/Dusk/Review/Capacity.lean) also covers a larger rounded cap that still leaves zero room. Deriving these premises from every swap path remains open.
+* [Funding charges](../formal/lean/Dusk/Review/FundingCharge.lean) separates the guided mark from the native translation. It checks both signs of book offsets, inclusion of frozen live legs, the signed carry and acceptance after flooring, including zero charges. The input points, valid normalized amounts, usable rate and checked widths are still required.
+* [Repeat entry](../formal/lean/Dusk/Review/EntryBridge.lean) uses the two ledger snapshots at one supplied mark. It bounds the spread of upper and lower NAV by three precision parts plus the ceiling of one opposite part converted at that mark. The reserve scaling fits 128 bits for a 64-bit raw amount at the permitted decimal gaps. The repeat-mint comparison includes the two deductions and live and forfeited supply. This covers neither a new cohort nor a restart.
+* [Endpoints](../formal/lean/Dusk/Review/Endpoints.lean) covers the adjustment at the moment of a freeze and the integer clipping guard together with the loss cap. A successful modeled keep step reduces or preserves both priced coordinates and satisfies the reserve-ratio rounding budget. Trade reconstruction uses a ready anchored hedge with positive translated balances. Settlement, installation and executable price observations still require a full instruction proof.
+* [Settlement](../formal/lean/Dusk/Review/CloseBridge.lean) derives native flash coordinates from a given region and EMA point, models checked book offsets and bounds a residual when the two share counts lie within one share each of a balanced pair. The existence of that pair for arbitrary reconstructed books is not assumed as a protocol guarantee.
+* [Wallet flows](../formal/lean/Dusk/Review/WalletBridge.lean) connects book selection, capped token transfer fees and the two wallet minima to a supplied successful book. Per-rebuild costs can be added across varying end marks when credits are separate and all values use the same input asset. An observed maximum is not a protocol limit.
+
+Supplemental local tests compared 144 swaps with controls at the same slot, measuring each borrowed side separately. Available capacity decreased in 200 side comparisons and stayed unchanged in 88. All 576 pre- and post-state virtual reserve and limit values matched a separate integer calculation. The recorded checks cover the simple market, two concentrated fixtures and two guided configurations. They measure selected observable conditions. They do not prove the instructions correspond to the model or cover every possible market.
+
+### Reference sales
+
+[SaleReview.reference_value](../formal/lean/Dusk/Review/SaleCertificate.lean) proves the reserve-value bound at δ = 1 for any successful modeled quote in either direction from a covered reference start. The plain constant-product case uses the existing theorem with zero rounding loss. For layered curves the new test checks each possible final region and propagates a lower bound on reserves at every crossed boundary. It works for exact input and exact output. Each quote starts at the specified initial balances. Subsequent quotes from a changed state need fresh evidence.
+
+[CheckSales.lean](../formal/lean/CheckSales.lean) recomputes all reported fields of each successful construction and evaluates the theorem's Boolean premise. The four local recordings had 490 plain and 1,126 layered starts. All 1,616 passed, including the 463 layered starts outside the original sufficient conditions. The 765 refused constructions had no start to check. This is a general soundness proof with an executable check on a finite corpus. It gives no guarantee that an arbitrary new start passes the test, that a given quote succeeds or that the Rust implementation always matches the model.
+
+After building Dusk in `formal/lean` and running the normal differential comparison, pass each recorded curve file to the checker in seed order. For the standard four-seed layout run
+
+```sh
+lake env lean --run CheckSales.lean ../../target/fv/seed1/curve.txt ../../target/fv/seed2/curve.txt ../../target/fv/seed3/curve.txt ../../target/fv/seed4/curve.txt
+```
+
+The original differential labels remain unchanged. All 463 results labeled outside the theorem's conditions missed the sufficient depth test. Of the 3,704 linked quotes in those recordings, 2,876 successful results satisfied the reserve-value inequality and 828 were refused by both implementations. There is no end value for a refusal. These quotes were already in the corpus. This sample check is separate from the all-amounts result above.
+
 ## V2.1 operator controls
 
 **Local results before the independent review.** Two runs produced the
 same 132 recording files. Across 227 families, 3,074,250 outputs agreed,
-367,791 calls were refused by both implementations, and 463 calls fell
-outside the model. There were no differing outputs or one-sided refusals
+367,791 calls were refused by both implementations, and 463 further reference-curve
+constructions returned equal results outside the sufficient conditions of the
+sale-value theorem at δ = 1. There were no differing outputs or one-sided refusals
 in the compared domain. The comparison detected 22 input and 1,171 output
 mutations. The two required price comparisons passed six seeds each.
 The two known strict gross-input differences remain diagnostics.
