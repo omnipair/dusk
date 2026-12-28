@@ -36,6 +36,9 @@ pub struct HlpFlashSession {
     pub market: Pubkey,
     pub buyer: Pubkey,
     pub quote: HlpFlashQuote,
+    /// Equity a partially rescued vault resumes with, in market units. Zero for
+    /// a full close.
+    pub resumed_equity_nad: u128,
     pub max_socialized_loss: u64,
     pub payment_balance_before: u64,
     pub hlp_supply: u64,
@@ -192,12 +195,16 @@ impl<'info> BeginHlpFlash<'info> {
             ctx.accounts.event_authority.to_account_info(),
             &a.futarchy_authority,
         )?;
-        a.market.advance_amm_clock(clock.slot)?;
+        // The slot's curve decisions come first, as for every operation: a
+        // center move or ramp step cannot then happen inside the rescue, nor
+        // wait until after it settles and act at a price pushed inside it.
+        a.market.prepare_amm_for_swap(clock.slot)?;
+        a.market.advance_one_amm_controller_target(clock.slot)?;
         // Price recovery over live receipts only.
         let live_hlp_supply = a.target_hlp_mint.supply;
         require!(live_hlp_supply > 0, ErrorCode::InsufficientLiquidity);
         crate::instructions::reconcile_live_hlp_supply(&mut a.market, target, live_hlp_supply, false)?;
-        let quote = a.market.quote_hlp_flash_recovery(
+        let (quote, resumed_equity_nad) = a.market.price_hlp_flash_recovery(
             target,
             leverage_collateral_fee(&a.target_mint, clock.epoch)?,
             leverage_collateral_fee(&a.borrowed_mint, clock.epoch)?,
@@ -256,6 +263,7 @@ impl<'info> BeginHlpFlash<'info> {
             market: a.market.key(),
             buyer: a.buyer.key(),
             quote,
+            resumed_equity_nad,
             max_socialized_loss: args.max_socialized_loss,
             payment_balance_before: token_account_info_amount(&ctx.accounts.repayment_vault.to_account_info())?,
             hlp_supply,
@@ -369,7 +377,9 @@ impl<'info> SettleHlpFlash<'info> {
             a.market
                 .settle_terminal_hlp_flash(q, session.max_socialized_loss, clock.slot)?
         } else {
-            let (base, quote) = a.market.settle_hlp_flash_recovery(q, clock.slot)?;
+            let (base, quote) = a
+                .market
+                .settle_hlp_flash_recovery(q, session.resumed_equity_nad, clock.slot)?;
             crate::transitions::liquidity::HlpFlashTerminalSettlement {
                 base,
                 quote,

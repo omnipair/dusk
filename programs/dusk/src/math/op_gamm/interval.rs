@@ -22,7 +22,10 @@ mod wide {
 }
 use wide::U256;
 
-use crate::math::{arithmetic::widening_mul_u64, div_rem_native};
+use crate::math::{
+    arithmetic::{checked_product, div_floor_ceil_i64, mul_div_rem_u128, widening_mul_u64},
+    div_rem_native,
+};
 
 fn sqrt_q56(value: i128, up: bool) -> Result<i128> {
     require!(value >= 0, ErrorCode::InvalidArgument);
@@ -30,15 +33,9 @@ fn sqrt_q56(value: i128, up: bool) -> Result<i128> {
         return Ok(0);
     }
     if let Some(n) = (value as u128).checked_mul(ONE as u128) {
-        let mut x = 1_u128 << (128 - n.leading_zeros()).div_ceil(2);
-        for _ in 0..16 {
-            let y = (x + div_rem_native(n, x).0) / 2;
-            if y >= x {
-                return narrow(x + u128::from(up && x * x != n), false);
-            }
-            x = y;
-        }
-        return err!(ErrorCode::MarketMathOverflow);
+        // `isqrt` is the exact floor root.
+        let x = crate::math::isqrt(n);
+        return narrow(x + u128::from(up && x * x != n), false);
     }
     let n = U256::from(value as u128) << 56;
     let shift = n.bits().saturating_sub(128).div_ceil(2) * 2;
@@ -69,65 +66,41 @@ fn narrow(magnitude: u128, negative: bool) -> Result<i128> {
 
 // Keep the rare wide path out of arithmetic call sites. The common Q56
 // product fits u128; specializing its power-of-two denominator avoids both
-// software division and enormous inlined SBF branch bodies.
+// software division and enormous inlined SBF branch bodies. Returns the floor
+// of a * b / d and whether the division left a remainder.
 #[inline(always)]
-fn unsigned_ratio(a: u128, b: u128, d: u128, up: bool) -> Result<u128> {
+fn unsigned_div_rem(a: u128, b: u128, d: u128) -> Result<(u128, bool)> {
     require!(d > 0, ErrorCode::DenominatorOverflow);
-    let Some(product) = a.checked_mul(b) else {
-        return unsigned_ratio_wide(a, b, d, up);
+    let Some(product) = checked_product(a, b) else {
+        return unsigned_ratio_wide(a, b, d);
     };
-    let (quotient, remainder) = if d == ONE as u128 {
+    Ok(if d == ONE as u128 {
         (product >> 56, product & (ONE as u128 - 1) != 0)
     } else {
         let (q, r) = div_rem_native(product, d);
         (q, r != 0)
-    };
-    quotient
-        .checked_add(u128::from(up && remainder))
-        .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
+    })
 }
 
+// Products of reserves pass 128 bits once a pool holds about 2^72 NAD. The
+// exact u128 multiply-divide keeps those off generic 256-bit arithmetic, with
+// the same floor and the same `MarketMathOverflow` when the quotient does not
+// fit.
 #[inline(never)]
-fn unsigned_ratio_wide(a: u128, b: u128, d: u128, up: bool) -> Result<u128> {
-    let product = U256::from(a) * U256::from(b);
-    let divisor = U256::from(d);
-    let quotient = if d == ONE as u128 {
-        product >> 56
-    } else if b == ONE as u128 {
-        let inverse = u128::MAX / d;
-        let seed = (U256::from(a) * U256::from(inverse)) >> 72;
-        require!(seed <= U256::from(u128::MAX), ErrorCode::MarketMathOverflow);
-        let residual = product - seed * divisor;
-        let correction = if residual <= U256::from(u128::MAX) {
-            U256::from(div_rem_native(residual.as_u128(), d).0)
-        } else {
-            residual / divisor
-        };
-        seed + correction
-    } else {
-        product / divisor
-    };
-    require!(quotient <= U256::from(u128::MAX), ErrorCode::MarketMathOverflow);
-    let remainder = product != quotient * divisor;
-    quotient
-        .as_u128()
-        .checked_add(u128::from(up && remainder))
-        .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
+fn unsigned_ratio_wide(a: u128, b: u128, d: u128) -> Result<(u128, bool)> {
+    let (quotient, remainder) = mul_div_rem_u128(a, b, d)?;
+    Ok((quotient, remainder != 0))
 }
 
 #[inline(always)]
 fn rounded_ratio(a: i128, b: i128, denominator: i128, up: bool) -> Result<i128> {
     require!(denominator != 0, ErrorCode::DenominatorOverflow);
     let negative = (a < 0) ^ (b < 0) ^ (denominator < 0);
-    narrow(
-        unsigned_ratio(
-            a.unsigned_abs(),
-            b.unsigned_abs(),
-            denominator.unsigned_abs(),
-            up ^ negative,
-        )?,
-        negative,
-    )
+    let (quotient, remainder) = unsigned_div_rem(a.unsigned_abs(), b.unsigned_abs(), denominator.unsigned_abs())?;
+    let magnitude = quotient
+        .checked_add(u128::from((up ^ negative) && remainder))
+        .ok_or(ErrorCode::MarketMathOverflow)?;
+    narrow(magnitude, negative)
 }
 
 impl Interval {
@@ -141,10 +114,36 @@ impl Interval {
             value.checked_mul(ONE).ok_or(ErrorCode::MarketMathOverflow)?,
         ))
     }
+    /// One division gives both endpoints: the upper one is the floor plus one
+    /// when the division leaves a remainder.
     pub fn ratio(n: u128, d: u128) -> Result<Self> {
+        let (quotient, remainder) = unsigned_div_rem(n, ONE as u128, d)?;
+        let hi = quotient
+            .checked_add(u128::from(remainder))
+            .ok_or(ErrorCode::MarketMathOverflow)?;
         Ok(Self {
-            lo: narrow(unsigned_ratio(n, ONE as u128, d, false)?, false)?,
-            hi: narrow(unsigned_ratio(n, ONE as u128, d, true)?, false)?,
+            lo: narrow(quotient, false)?,
+            hi: narrow(hi, false)?,
+        })
+    }
+    /// `n1 * n2 / (d1 * d2)` as one quotient, within a unit. The product of
+    /// the two ratios can lose it: a ratio that rounds to a few units carries
+    /// its whole unit of error into the product.
+    #[inline(never)]
+    pub fn ratio_of_products(n1: u128, n2: u128, d1: u128, d2: u128) -> Result<Self> {
+        let numerator = U256::from(n1)
+            .checked_mul(U256::from(n2))
+            .and_then(|value| value.checked_mul(U256::from(ONE as u128)))
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        // Two u128 factors always fit 256 bits.
+        let denominator = U256::from(d1) * U256::from(d2);
+        require!(!denominator.is_zero(), ErrorCode::DenominatorOverflow);
+        let (quotient, remainder) = numerator.div_mod(denominator);
+        require!(quotient.bits() < 127, ErrorCode::MarketMathOverflow);
+        let quotient = quotient.low_u128();
+        Ok(Self {
+            lo: narrow(quotient, false)?,
+            hi: narrow(quotient + u128::from(!remainder.is_zero()), false)?,
         })
     }
     pub fn add(self, other: Self) -> Result<Self> {
@@ -172,6 +171,16 @@ impl Interval {
         }
         if other == Self::UNIT {
             return Ok(self);
+        }
+        // Nonnegative factors below 2^64 multiply exactly in u128, so the
+        // general path's floor and ceiling need no division here.
+        if self.lo >= 0 && other.lo >= 0 && self.hi <= u64::MAX as i128 && other.hi <= u64::MAX as i128 {
+            let lo = widening_mul_u64(self.lo as u64, other.lo as u64) >> 56;
+            let hi = widening_mul_u64(self.hi as u64, other.hi as u64);
+            return Ok(Self {
+                lo: lo as i128,
+                hi: ((hi >> 56) + u128::from(hi & (ONE as u128 - 1) != 0)) as i128,
+            });
         }
         if self.lo >= 0 && other.lo >= 0 {
             return Ok(Self {
@@ -235,11 +244,10 @@ impl Interval {
     pub fn divide_integer(self, n: i128) -> Result<Self> {
         require!(n > 0, ErrorCode::DenominatorOverflow);
         if self.lo >= i64::MIN as i128 && self.hi <= i64::MAX as i128 && n <= i64::MAX as i128 {
-            let n = n as i64;
-            let (lo, hi) = (self.lo as i64, self.hi as i64);
+            let n = n as u64;
             return Ok(Self {
-                lo: lo.div_euclid(n) as i128,
-                hi: (hi.div_euclid(n) + i64::from(hi.rem_euclid(n) != 0)) as i128,
+                lo: div_floor_ceil_i64(self.lo as i64, n).0,
+                hi: div_floor_ceil_i64(self.hi as i64, n).1,
             });
         }
         Ok(Self {
@@ -276,14 +284,23 @@ impl Interval {
             // Concavity: sqrt(n) <= L + (n-L^2)/(2L) for L>0.
             // L is the exact lower integer root. A ceil division therefore
             // encloses the upper endpoint without a second Newton solve.
-            let n = U256::from(self.hi as u128) << 56;
             let l = lower as u128;
-            let residual = n - U256::from(l) * U256::from(l);
-            if residual <= U256::from(u128::MAX) {
-                let (q, r) = div_rem_native(residual.as_u128(), 2 * l);
-                narrow(l + q + u128::from(r > 0), false)?
-            } else {
-                sqrt_q56(self.hi, true)?
+            match (self.hi as u128).checked_mul(ONE as u128) {
+                Some(n) if l <= u128::from(u64::MAX) => {
+                    let residual = n - widening_mul_u64(l as u64, l as u64);
+                    let (q, r) = div_rem_native(residual, 2 * l);
+                    narrow(l + q + u128::from(r > 0), false)?
+                }
+                _ => {
+                    let n = U256::from(self.hi as u128) << 56;
+                    let residual = n - U256::from(l) * U256::from(l);
+                    if residual <= U256::from(u128::MAX) {
+                        let (q, r) = div_rem_native(residual.as_u128(), 2 * l);
+                        narrow(l + q + u128::from(r > 0), false)?
+                    } else {
+                        sqrt_q56(self.hi, true)?
+                    }
+                }
             }
         } else {
             sqrt_q56(self.hi, true)?
@@ -404,4 +421,14 @@ include!("../../tests/support/op_gamm_interval.rs");
 #[cfg(test)]
 mod square_root_enclosure_tests {
     include!("../../tests/math/op_gamm_interval_square_root.rs");
+}
+
+#[cfg(test)]
+mod exact_fast_path_tests {
+    include!("../../tests/math/op_gamm_interval_fast_paths.rs");
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    include!("../../tests/kani/interval.rs");
 }

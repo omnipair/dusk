@@ -1,7 +1,7 @@
 {
-  "reviewed_commit": "5c0aca7fcb582418f1c5b99061d4ff7605b6f185",
-  "verified_at": "2026-10-19",
-  "scope": "Documentation-only update; complete required local CI plus the economic benchmark and clean build identity gates from the current workflow. No runtime or interface modifications.",
+  "reviewed_commit": "f55fc7fdca732c8ca9290c45e1b4c4303f4788a7",
+  "verified_at": "2026-12-27",
+  "scope": "Release 2.1.0 documentation, patch notes and version bump (crate versions, Cargo.lock, SDK IDL metadata version). Checks run for this revision on the working tree before commit; the program's full CI and audit evidence for release 2.1.0 is in docs/AUDIT_CLOSEOUT.md.",
   "checks": [
     {
       "command": "cargo fmt --all -- --check",
@@ -11,122 +11,167 @@
     {
       "command": "yarn check:hygiene",
       "status": "passed",
-      "log_sha256": "5e25a880d5ec70ef269113a4dafb4905b8ef9574dd6d30d727a7a1e8852aa751"
+      "log_sha256": "06936d90b97ab2ac152d250a814476b899429a358b8371f7dd2f52b81d456028"
     },
     {
-      "command": "yarn check:code-shape",
+      "command": "cargo metadata --locked --offline --format-version 1",
       "status": "passed",
-      "log_sha256": "4398ea50f8407e3c972870ea00d89859aa8319cfb815428234bddf325b4d9db4"
+      "note": "Cargo.lock matches the 2.1.0 crate versions of dusk and leverage_delegate",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
-      "command": "yarn check:clippy",
+      "command": "python3 paper/simulations/generate.py",
       "status": "passed",
-      "log_sha256": "1fba62c2ed7b555f2811253df2508349d6ea5e6a06ea01b7887aa7ebbe1b0e66"
+      "note": "outputs identical to the committed files",
+      "log_sha256": "4f1bf2626625a88b5e4992ad3bdbb0f1240a40b67cd48741839e9063d79fb919"
     },
     {
-      "command": "cargo test -p dusk",
+      "command": "python3 paper/simulations/verify_native.py",
       "status": "passed",
-      "log_sha256": "c7c1ad6c0d1208c0b25d531762b7bf30c90534094a6fa1c1bf4fa882d207dc94",
-      "test_results": [
-        {
-          "passed": 506,
-          "failed": 0
-        },
-        {
-          "passed": 0,
-          "failed": 0
-        }
-      ]
+      "log_sha256": "813020e4bba5c069cbe59c8b3f8547d79d3e2ac2c8f5d36b7611c1c968df6b0d"
     },
     {
-      "command": "cargo check -p dusk --lib --features production",
+      "command": "tectonic --keep-logs dusk-v2-whitepaper.tex",
       "status": "passed",
-      "log_sha256": "d021729ee74dbf3593d458072778500942c72506c07482c3d8f976217c9823a1"
+      "log_sha256": "fc585bd31a27f51340666b4c817b36ed5572587f2150a1917a59c21cfaf0710a"
     },
     {
-      "command": "cargo test -p dusk --lib --features production",
+      "command": "tectonic --keep-logs dusk-v2-whitepaper-expanded.tex",
       "status": "passed",
-      "log_sha256": "7f7317e7797892a0078dc18a34e7cdfef9375536735120c7616b127d4f5c44c0",
-      "test_results": [
-        {
-          "passed": 506,
-          "failed": 0
-        }
-      ]
-    },
-    {
-      "command": "cargo test -p leverage_delegate",
-      "status": "passed",
-      "log_sha256": "366b4ed42343a03c04074504a92ae33d29f65950fbe0db28a3dae4805c9f0360",
-      "test_results": [
-        {
-          "passed": 16,
-          "failed": 0
-        },
-        {
-          "passed": 0,
-          "failed": 0
-        }
-      ]
-    },
-    {
-      "command": "cargo test -p faucet",
-      "status": "passed",
-      "log_sha256": "2786b75309283d82665963562f4917b277cefd49ebff5d63cc7870d45b0953ce",
-      "test_results": [
-        {
-          "passed": 1,
-          "failed": 0
-        },
-        {
-          "passed": 0,
-          "failed": 0
-        }
-      ]
-    },
-    {
-      "command": "yarn typecheck",
-      "status": "passed",
-      "log_sha256": "86451b4fc8da7a7c3a1ec33bacc5d1028db13ecaa16bae99a5fd5119bb067dfa"
-    },
-    {
-      "command": "yarn build:litesvm",
-      "status": "passed",
-      "log_sha256": "a79368f4b7d50052c76d0c3952ba9c7dfac640bb282afd65cc1ba5f2530b6a0b"
-    },
-    {
-      "command": "npm run check:dusk-sdk",
-      "status": "passed",
-      "log_sha256": "ef973a925e98d152314b8295c1c209dda8d28d78d1c03c7737dcf89a87005bb7",
-      "tests": 68
-    },
-    {
-      "command": "DUSK_REQUIRE_COMPLETE_CU_BASELINE=1 yarn test-litesvm:no-build --forbid-pending",
-      "status": "passed",
-      "log_sha256": "2226ad85e6e3b0d42f0188bc6472c94ecc1377ec6a9231482e285d6363067e01",
-      "tests": 135,
-      "pending": 0,
-      "instructions_exercised": 71,
-      "instructions_total": 71,
-      "complete_cu_baseline": true
-    },
-    {
-      "command": "cargo test -p dusk --lib --features benchmark ema_admitted_settlement_preserves_reference_and_resource_delta",
-      "status": "passed",
-      "log_sha256": "ae82b2d958bb2cfdf7e0c693f68e859d95ed9301430ec41d8abd270114393045",
-      "test_results": [
-        {
-          "passed": 1,
-          "failed": 0
-        }
-      ]
-    },
-    {
-      "command": "yarn check:build-identity",
-      "status": "passed",
-      "log_sha256": "e4f634e5720f1f242e577c3eddd7710b0e3ed2e1be796be7c2545def944c6390"
+      "log_sha256": "06e13dbfb17440736b4dcff5e630ddb6c8ae29eab24009f374ee2441741baef1"
     }
   ],
-  "program_identity_diff": "git diff --exit-code -- Anchor.toml programs passed",
-  "post_copy_document_checks": "Formatting, repository hygiene, code shape and staged whitespace checks passed after source/evidence copy; repeated after final PDF/receipt copy."
+  "not_run": "Program builds and tests, LiteSVM and SDK checks were not re-run for this documentation revision; the IDL metadata version change must be confirmed by the release build's check-idl-current step.",
+  "previous_receipt": {
+    "reviewed_commit": "5c0aca7fcb582418f1c5b99061d4ff7605b6f185",
+    "verified_at": "2026-10-19",
+    "scope": "Documentation-only update; complete required local CI plus the economic benchmark and clean build identity gates from the current workflow. No runtime or interface modifications.",
+    "checks": [
+      {
+        "command": "cargo fmt --all -- --check",
+        "status": "passed",
+        "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "command": "yarn check:hygiene",
+        "status": "passed",
+        "log_sha256": "5e25a880d5ec70ef269113a4dafb4905b8ef9574dd6d30d727a7a1e8852aa751"
+      },
+      {
+        "command": "yarn check:code-shape",
+        "status": "passed",
+        "log_sha256": "4398ea50f8407e3c972870ea00d89859aa8319cfb815428234bddf325b4d9db4"
+      },
+      {
+        "command": "yarn check:clippy",
+        "status": "passed",
+        "log_sha256": "1fba62c2ed7b555f2811253df2508349d6ea5e6a06ea01b7887aa7ebbe1b0e66"
+      },
+      {
+        "command": "cargo test -p dusk",
+        "status": "passed",
+        "log_sha256": "c7c1ad6c0d1208c0b25d531762b7bf30c90534094a6fa1c1bf4fa882d207dc94",
+        "test_results": [
+          {
+            "passed": 506,
+            "failed": 0
+          },
+          {
+            "passed": 0,
+            "failed": 0
+          }
+        ]
+      },
+      {
+        "command": "cargo check -p dusk --lib --features production",
+        "status": "passed",
+        "log_sha256": "d021729ee74dbf3593d458072778500942c72506c07482c3d8f976217c9823a1"
+      },
+      {
+        "command": "cargo test -p dusk --lib --features production",
+        "status": "passed",
+        "log_sha256": "7f7317e7797892a0078dc18a34e7cdfef9375536735120c7616b127d4f5c44c0",
+        "test_results": [
+          {
+            "passed": 506,
+            "failed": 0
+          }
+        ]
+      },
+      {
+        "command": "cargo test -p leverage_delegate",
+        "status": "passed",
+        "log_sha256": "366b4ed42343a03c04074504a92ae33d29f65950fbe0db28a3dae4805c9f0360",
+        "test_results": [
+          {
+            "passed": 16,
+            "failed": 0
+          },
+          {
+            "passed": 0,
+            "failed": 0
+          }
+        ]
+      },
+      {
+        "command": "cargo test -p faucet",
+        "status": "passed",
+        "log_sha256": "2786b75309283d82665963562f4917b277cefd49ebff5d63cc7870d45b0953ce",
+        "test_results": [
+          {
+            "passed": 1,
+            "failed": 0
+          },
+          {
+            "passed": 0,
+            "failed": 0
+          }
+        ]
+      },
+      {
+        "command": "yarn typecheck",
+        "status": "passed",
+        "log_sha256": "86451b4fc8da7a7c3a1ec33bacc5d1028db13ecaa16bae99a5fd5119bb067dfa"
+      },
+      {
+        "command": "yarn build:litesvm",
+        "status": "passed",
+        "log_sha256": "a79368f4b7d50052c76d0c3952ba9c7dfac640bb282afd65cc1ba5f2530b6a0b"
+      },
+      {
+        "command": "npm run check:dusk-sdk",
+        "status": "passed",
+        "log_sha256": "ef973a925e98d152314b8295c1c209dda8d28d78d1c03c7737dcf89a87005bb7",
+        "tests": 68
+      },
+      {
+        "command": "DUSK_REQUIRE_COMPLETE_CU_BASELINE=1 yarn test-litesvm:no-build --forbid-pending",
+        "status": "passed",
+        "log_sha256": "2226ad85e6e3b0d42f0188bc6472c94ecc1377ec6a9231482e285d6363067e01",
+        "tests": 135,
+        "pending": 0,
+        "instructions_exercised": 71,
+        "instructions_total": 71,
+        "complete_cu_baseline": true
+      },
+      {
+        "command": "cargo test -p dusk --lib --features benchmark ema_admitted_settlement_preserves_reference_and_resource_delta",
+        "status": "passed",
+        "log_sha256": "ae82b2d958bb2cfdf7e0c693f68e859d95ed9301430ec41d8abd270114393045",
+        "test_results": [
+          {
+            "passed": 1,
+            "failed": 0
+          }
+        ]
+      },
+      {
+        "command": "yarn check:build-identity",
+        "status": "passed",
+        "log_sha256": "e4f634e5720f1f242e577c3eddd7710b0e3ed2e1be796be7c2545def944c6390"
+      }
+    ],
+    "program_identity_diff": "git diff --exit-code -- Anchor.toml programs passed",
+    "post_copy_document_checks": "Formatting, repository hygiene, code shape and staged whitespace checks passed after source/evidence copy; repeated after final PDF/receipt copy."
+  }
 }

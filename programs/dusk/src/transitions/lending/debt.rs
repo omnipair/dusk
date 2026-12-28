@@ -30,10 +30,7 @@ impl Debt {
         if shares == 0 {
             return Ok(0);
         }
-        shares
-            .checked_mul(borrow_index_nad)
-            .and_then(|value| value.checked_div(NAD as u128))
-            .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
+        checked_mul_div(shares, borrow_index_nad, NAD as u128).ok_or_else(|| ErrorCode::MarketMathOverflow.into())
     }
 
     /// Returns the maximum share burn whose canonical aggregate debt delta is

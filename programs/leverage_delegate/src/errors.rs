@@ -26,4 +26,22 @@ pub enum LeverageDelegateError {
     ProtocolFeeEscrowInsufficient,
     #[msg("Yield in a transfer-fee asset is settled only with the order owner's signature")]
     OwnerSignatureRequired,
+    #[msg("The order's position is still open")]
+    PositionStillOpen,
+    #[msg("An hLP order or hLP protection exit executes with both vaults' srLP accounts first")]
+    HlpSettlementAccountsRequired,
+    #[msg("Invalid fee order settings")]
+    InvalidFeeOrder,
+    #[msg("The fee order's rule does not hold now")]
+    FeeOrderNotDue,
+    #[msg("The pool price is outside the fee order's band")]
+    FeeOrderPriceOutOfBand,
+    #[msg("The claimed fees are below the fee order's minimum")]
+    FeeOrderBelowMinimum,
+    #[msg("Fee orders do not run on transfer-fee tokens")]
+    FeeOrderTransferFeeMint,
+    #[msg("The fee order is not its owner's yield recipient")]
+    FeeOrderNotRecipient,
+    #[msg("The pool's curve already changed in this slot")]
+    FeeOrderCurveMovedThisSlot,
 }

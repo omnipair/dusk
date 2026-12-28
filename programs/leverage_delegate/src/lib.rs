@@ -1,7 +1,11 @@
 use anchor_lang::prelude::*;
 
+// The program's own allocator, over the heap frame a transaction requests;
+// consumers that embed the delegate keep theirs.
 pub mod constants;
 pub mod errors;
+#[cfg(all(feature = "custom-heap", not(feature = "no-entrypoint")))]
+mod heap;
 pub mod instructions;
 pub mod state;
 pub(crate) mod token;
@@ -36,6 +40,12 @@ pub mod leverage_delegate {
         _args: CancelLeverageOrderArgs,
     ) -> Result<()> {
         CancelLeverageOrder::handle_cancel(ctx)
+    }
+
+    /// Closes an exit order whose position no longer exists, for anyone. Its
+    /// rent returns to its owner.
+    pub fn close_orphaned_leverage_order(ctx: Context<CloseOrphanedLeverageOrder>) -> Result<()> {
+        CloseOrphanedLeverageOrder::handle_close(ctx)
     }
 
     pub fn before_take_profit(
@@ -139,6 +149,33 @@ pub mod leverage_delegate {
     }
     /// Current liquidation-relative health for an order's target, after interest accrual.
     /// This preview does not mutate market or position state.
+    pub fn create_fee_order<'info>(
+        ctx: Context<'_, '_, '_, 'info, CreateFeeOrder<'info>>,
+        rule: FeeOrderRule,
+    ) -> Result<()> {
+        CreateFeeOrder::handle(ctx, rule)
+    }
+
+    pub fn update_fee_order<'info>(
+        ctx: Context<'_, '_, '_, 'info, UpdateFeeOrder<'info>>,
+        rule: FeeOrderRule,
+    ) -> Result<()> {
+        UpdateFeeOrder::handle(ctx, rule)
+    }
+
+    pub fn cancel_fee_order<'info>(
+        ctx: Context<'_, '_, '_, 'info, CancelFeeOrder<'info>>,
+    ) -> Result<()> {
+        CancelFeeOrder::handle(ctx)
+    }
+
+    pub fn execute_fee_order<'info>(
+        ctx: Context<'_, '_, '_, 'info, ExecuteFeeOrder<'info>>,
+        args: ExecuteFeeOrderArgs,
+    ) -> Result<()> {
+        ExecuteFeeOrder::handle(ctx, args)
+    }
+
     pub fn preview_protection_order(ctx: Context<PreviewProtectionOrder>) -> Result<u64> {
         PreviewProtectionOrder::handle(ctx)
     }

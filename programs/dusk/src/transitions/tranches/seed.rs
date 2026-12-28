@@ -44,8 +44,14 @@ impl Market {
 
     /// Reinvest a balanced slice without granting any senior tokens. The
     /// unused asset stays a seed-only custody claim until its pair is available.
-    pub fn compound_junior_seed(&mut self) -> Result<AddLiquidityReceipt> {
-        require!(self.base_side.shares.srlp_supply > 0, ErrorCode::InsufficientLiquidity);
+    /// `prefix` as in `add_liquidity_with`.
+    pub fn compound_junior_seed_with(&mut self, prefix: bool) -> Result<AddLiquidityReceipt> {
+        // A pool that awaits its first deposit takes its price from that
+        // deposit; the seed's custody would set it at its own ratio.
+        require!(
+            self.base_side.shares.srlp_supply > 0 && !self.awaits_first_liquidity(),
+            ErrorCode::InsufficientLiquidity
+        );
         require!(
             self.tranches.junior_reserve_shares > 0 || self.tranches.junior_receipt_supply == 0,
             ErrorCode::InvalidArgument
@@ -70,9 +76,10 @@ impl Market {
             );
         }
         self.checkpoint_junior_seed()?;
-        let receipt = self.preview_add_liquidity(
+        let receipt = self.preview_add_liquidity_with(
             self.base_side.fees.junior.seed_swap_amount,
             self.quote_side.fees.junior.seed_swap_amount,
+            prefix,
         )?;
         // A rolled-over generation's first entry brings more than
         // `JUNIOR_MIN_PERMANENT_RECEIPTS` shares, as `enter` requires, so it
@@ -103,7 +110,7 @@ impl Market {
                 .checked_sub(amount)
                 .ok_or(ErrorCode::UnbackedFeeLiability)?;
         }
-        let funded = self.add_liquidity(receipt.base_reserve_credit, receipt.quote_reserve_credit)?;
+        let funded = self.add_liquidity_with(receipt.base_reserve_credit, receipt.quote_reserve_credit, prefix)?;
         require_eq!(funded.srlp_amount, receipt.srlp_amount, ErrorCode::BrokenInvariant);
         self.tranches.enter_permanent(funded.srlp_amount, funded.srlp_supply)?;
         self.synchronize_tranche_income();

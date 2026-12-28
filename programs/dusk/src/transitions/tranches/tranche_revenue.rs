@@ -1,5 +1,6 @@
 use crate::{
     errors::ErrorCode,
+    math::div_rem_native,
     state::{TrancheCapital, TrancheRevenueCarry},
 };
 use anchor_lang::prelude::*;
@@ -42,8 +43,9 @@ impl TrancheRevenueCarry {
             .checked_mul(u128::from(junior_income_share_bps))
             .and_then(|value| value.checked_add(u128::from(*carry)))
             .ok_or(ErrorCode::MarketMathOverflow)?;
-        *carry = u16::try_from(numerator % 10_000).map_err(|_| ErrorCode::MarketMathOverflow)?;
-        let junior = u64::try_from(numerator / 10_000).map_err(|_| ErrorCode::MarketMathOverflow)?;
+        let (junior, rest) = div_rem_native(numerator, 10_000);
+        *carry = u16::try_from(rest).map_err(|_| ErrorCode::MarketMathOverflow)?;
+        let junior = u64::try_from(junior).map_err(|_| ErrorCode::MarketMathOverflow)?;
         let mut allocation = TrancheRevenueAllocation {
             senior: net_lp_credit - junior,
             ..Default::default()
@@ -60,4 +62,9 @@ impl TrancheRevenueCarry {
 #[cfg(test)]
 mod tests {
     include!("../../tests/transitions/tranches/tranche_revenue.rs");
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    include!("../../tests/kani/tranche_revenue.rs");
 }

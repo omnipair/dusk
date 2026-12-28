@@ -1,22 +1,3 @@
-/// Chooses indexed debt within one raw atom of the vault's proportional
-/// opposite-asset srLP claim at the final reserve point.
-fn canonical_debt_for_proportional_claim(
-    non_debt_reserve: u128,
-    hlp_srlp_shares: u64,
-    total_srlp_supply: u64,
-    borrow_index_nad: u128,
-    quoted_debt: Option<u64>,
-) -> Result<(u128, u64)> {
-    canonical_debt_for_proportional_claim_with_carry(
-        non_debt_reserve,
-        hlp_srlp_shares,
-        total_srlp_supply,
-        borrow_index_nad,
-        0,
-        quoted_debt,
-    )
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct HlpTrackingReference {
     pub(crate) principal_nav_nad: i128,
@@ -177,4 +158,74 @@ impl HlpTerminalWaterfallPlan {
     pub(crate) fn reference_recovery(self) -> u64 {
         self.reference_recovery_in_borrowed
     }
+}
+
+impl Market {
+    pub(crate) fn quote_hlp_flash_recovery(
+        &self,
+        target: MarketAsset,
+        collateral_fee: crate::transitions::LeverageCollateralFee,
+        payment_fee: crate::transitions::LeverageCollateralFee,
+    ) -> Result<HlpFlashQuote> {
+        self.price_hlp_flash_recovery(target, collateral_fee, payment_fee).map(|(quote, _)| quote)
+    }
+
+    /// Deposits `backing` and the settlement rounding an entry pays on top, so
+    /// a fixture's vault is backed by exactly `backing`.
+    pub(crate) fn deposit_hlp_backing(&mut self, target_asset: MarketAsset, backing: u64) -> Result<SingleSidedLiquidityReceipt> {
+        let rounding = self.entry_rounding(target_asset, current_hlp_curve_prices(self)?)?.total();
+        self.deposit_single_sided(target_asset, backing + rounding, 1)
+    }
+
+    /// A vault residual is pending and the next swap could settle it.
+    pub(crate) fn share_move_needs_rebuild(&self) -> Result<bool> {
+        Ok(self.hlp_residual_pending()? && self.ordinary_book()?.is_some())
+    }
+
+    /// The entry preview without the hLP prefix.
+    pub(crate) fn preview_add_liquidity(&self, base: u64, quote: u64) -> Result<crate::transitions::AddLiquidityReceipt> {
+        self.preview_add_liquidity_with(base, quote, false)
+    }
+
+    /// The seed compound without the hLP prefix.
+    pub(crate) fn compound_junior_seed(&mut self) -> Result<crate::transitions::AddLiquidityReceipt> {
+        self.compound_junior_seed_with(false)
+    }
+
+    /// The junior archive's redemption without the hLP prefix.
+    pub(crate) fn settle_junior_archive_residual(&mut self, observation: Option<(u64, &[AccountInfo])>) -> Result<u64> {
+        self.settle_junior_archive_residual_with(observation, false)
+    }
+
+    /// An srLP entry as the handler runs it given the hLP prefix: a pending
+    /// vault residual settles before the entry and after it.
+    pub(crate) fn add_liquidity_with_prefix(&mut self, base: u64, quote: u64) -> Result<crate::transitions::AddLiquidityReceipt> {
+        self.rebuild_for_share_move(true)?;
+        let receipt = self.add_liquidity_with(base, quote, true)?;
+        self.rebuild_for_share_move(true)?;
+        Ok(receipt)
+    }
+
+    /// An srLP exit as the handler runs it given the hLP prefix.
+    pub(crate) fn remove_liquidity_with_prefix(&mut self, srlp_amount: u64) -> Result<crate::transitions::RemoveLiquidityReceipt> {
+        self.rebuild_for_share_move(true)?;
+        let receipt = self.remove_liquidity_with(srlp_amount, true)?;
+        self.rebuild_for_share_move(true)?;
+        Ok(receipt)
+    }
+}
+
+pub(crate) use installed_hedge::observe_hedge;
+
+impl ConcentratedHlpTransition {
+    pub(crate) fn assert_installed(&self, market: &Market) {
+        assert_eq!(market.base_hlp_vault.srlp_shares, self.final_base_srlp_shares);
+        assert_eq!(market.quote_hlp_vault.srlp_shares, self.final_quote_srlp_shares);
+        assert_eq!(market.base_hlp_vault.debt_shares, self.final_base_debt_shares);
+        assert_eq!(market.quote_hlp_vault.debt_shares, self.final_quote_debt_shares);
+    }
+}
+
+fn hlp_exact_nav(market: &Market, target_asset: MarketAsset, prices: HlpCurvePrices) -> Result<u128> {
+    Ok(hlp_nav_bounds(market, target_asset, prices)?.0)
 }

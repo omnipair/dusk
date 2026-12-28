@@ -64,10 +64,8 @@ pass more if a scheduled fee change may land first. The price the deposit
 seeds must also lie within 10 bps of the bootstrap price, so a deposit whose
 cost is only a few quote atoms is refused with `InvalidSettlementPrice`.
 Add and remove liquidity first apply a due, funded recenter on concentrated
-markets, which costs about as much as a recentering swap (about 327k compute
-units measured). `addLiquidityTransaction` and `removeLiquidityTransaction`
-lead with a `LIQUIDITY_RECENTER_COMPUTE_UNIT_LIMIT` compute limit there; raw
-instruction callers should size the limit by simulation. New shares are priced
+markets, which costs about as much as a recentering swap (see "Compute
+budgets"). New shares are priced
 including any retained recenter surcharge the controller could not yet deploy,
 and `previewAddLiquidity` returns the same amount.
 
@@ -136,7 +134,8 @@ budgets. When composing **raw instructions**, add
 `oracleComputeBudgetInstructions(policy)` once before constructing any
 index-bound flash plan; do not prepend instructions after binding its indices.
 Resolve `oracleReadAccounts(policy)` for direct Anchor calls. Zero weight needs
-neither feed accounts nor OP budgets. Simulate the whole transaction, including
+neither feed accounts nor OP budgets, only the ordinary limit in "Compute
+budgets". Simulate the whole transaction, including
 any provider update and callback: a passing isolated price calculation does not
 establish route feasibility.
 
@@ -144,6 +143,41 @@ A stale or invalid source rejects price-sensitive operations. Direct repayment
 in the debt token and adding collateral remain possible without a valid price;
 this does not permit a collateral sale or removal. Oracle updates change the
 market reference but do not execute an hLP hedge by themselves.
+
+## Compute budgets
+
+A transaction without a compute limit gets 200,000 units for each of its
+instructions, less than many Dusk trades use. Every builder of a swap, liquidity, lending or leverage transaction
+(`swapTransaction`, `buildOpenLeverageTransaction`, `referredBorrow` and so on)
+therefore leads with a limit sized to the market. Leverage trades also request
+a 256 KiB heap, since an opening across a curve-ramp step comes close to the
+default 32 KiB. A bare instruction cannot carry a budget: when you compose
+`swapInstruction` and the like yourself, add
+`computeBudgetInstructions(action, market)` once, before binding any
+instruction index.
+
+The most one instruction used on the finished binary, over 1,400 random
+markets with up to 24 trades each: from a small pool to a trillion tokens a side,
+every dynamic fee on, up to nine days between trades, dust and large sizes, and a
+curve-ramp step due:
+
+| Action | CPMM | CPMM + hLP | Concentrated | Concentrated + hLP |
+| --- | --- | --- | --- | --- |
+| `swap` | 214k | 381k | 432k | 661k |
+| `liquidity` (add, remove) | 229k | 283k | 447k | 527k |
+| `lending` (collateral, borrow, repay) | 245k | 287k | 313k | 365k |
+| `leverage` (open, increase, decrease, close) | 352k | 565k | 585k | 855k |
+
+`COMPUTE_UNIT_LIMITS` adds at least 10% to these. Leverage takes the
+1,400,000 maximum, since apps often add orders to the same transaction. An
+ordinary swap costs far less than the maximum: about 96k on a CPMM and 114k on
+a concentrated curve without hLP. Oracle-guided markets take
+the oracle budget (1,400,000 units and a 256 KiB heap) for every action. A
+token's transfer hook adds its own cost.
+
+The runtime rejects a transaction with two compute limits or two heap requests,
+and a priority fee is charged on the limit, not on what is used. To pay less,
+simulate, then replace the limit in place with the simulated use plus a margin.
 
 ## Protocol revenue defaults
 
@@ -160,8 +194,7 @@ zero. The FutarchyAuthority signer can subsequently change swap share or interes
 The swap share stays below half: at most 4,999 bps (`MAX_PROTOCOL_SWAP_SHARE_BPS`
 in the program). Initialization and `updateProtocolRevenue` refuse 5,000 or more
 with `InvalidSwapFeeBps`. The depth refill needs it: a swap's step gives away at
-most half its base fee and never more than the LPs' share less its compounded
-part, so with the protocol
+most half its base fee and never more than the LPs' share, so with the protocol
 under half the LPs keep more of every fee than its step can cost them. The
 interest markup has no such cap. Before upgrading a deployment whose authority
 holds 5,000 bps or more, lower it with `updateProtocolRevenue`: the program now
@@ -500,6 +533,71 @@ instruction through the same generic path as `dusk.write`:
 `orders.method(...)`, `orders.builder(...)`, `orders.instruction(...)`,
 `orders.transaction(...)` and `orders.rpc(...)`.
 
+An hLP order executes only with both vaults' settlement accounts first in its
+remaining accounts (the srLP mint, then the base and quote vaults' srLP accounts,
+the prefix `dusk.write` passes for hLP deposits), so its trigger and exit both
+settle the vaults' funding first; without them it fails
+`HlpSettlementAccountsRequired`. Such an execution settles twice, in its trigger
+and in its exit: it measured 300k–572k compute units with little unpaid funding
+(more with both vaults on a concentrated curve) and up to 1.23M on native markets; budget the full 1.4M. On an oracle-guided
+market with weeks of unpaid funding it can pass 1.4M; send any swap first, which
+settles the funding. A settling hLP protection exit measured up to 1.18M (native)
+and 1.395M (oracle-guided). `DuskProtectionOrders.executeInstruction` passes the same prefix for every
+hLP protection order, which the delegate requires too, so its exit settles the
+funding first as well. `executeTransaction` wraps it with a 1.4M compute-unit
+limit and a 256 KiB heap frame, as margin: the delegate allocates from the frame
+the transaction requests, and an execution that leaves debt on an oracle-guided
+market ran within the default 32 KiB.
+
+`executeTransaction` is a legacy transaction, which cannot always hold the
+execution. Paid by the keeper, a referred hLP repayment on an oracle-guided market
+that reads two price feeds comes to 1,236 bytes, over Solana's 1,232. A fee payer
+other than the keeper adds 96 bytes (a signature and a key), which puts more
+executions over, on native markets too: a referred hLP repayment there takes
+1,266 bytes. `executeVersionedTransaction` takes the parameters and accounts of
+`executeTransaction`, then options (a recent blockhash, an optional fee payer
+that defaults to the keeper, active lookup tables, an optional compute-unit
+price), then the remaining accounts. It returns the legacy form when that fits,
+and otherwise a v0 transaction that loads accounts from the tables. It throws
+`DuskTransactionSizeError`, with the size, when neither fits.
+`protectionExecutionLookupTablePlan` lists the accounts of the execute
+instruction but its signer, for a table that later executions of the order
+reuse; it builds the instructions and sends nothing.
+The caller submits them, pays the table's rent and waits one slot. With that
+table the referred two-feed repayment takes 342 bytes.
+`serializedTransactionSize` counts any message's signed size without
+serializing it.
+
+```typescript
+const protection = new DuskProtectionOrders(delegateProgram);
+const executeInstruction = await protection.executeInstruction(params, accounts);
+const plan = protectionExecutionLookupTablePlan({ payer: keeper, recentSlot, executeInstruction });
+// Send plan.createInstruction and plan.extendInstructions, wait one slot, then:
+const table = (await connection.getAddressLookupTable(plan.address)).value!;
+const tx = await protection.executeVersionedTransaction(params, accounts,
+  { recentBlockhash, lookupTables: [table] });
+```
+
+`DuskFeeOrders` builds fee orders ([fee orders](../../docs/fee-orders.md)),
+which reinvest an LP's srLP fees or convert them to one token by the owner's
+rule. `createInstructions` returns everything an owner signs to open one: the
+order's token and yield accounts, both srLP yield recipients pointed at the
+order, then `createFeeOrder`; send them in two transactions.
+`updateInstruction` replaces the rule and `cancelInstruction` closes the order
+and returns its rent. A keeper calls `executeVersionedTransaction` with the
+order, its own key and a recent blockhash; a reinvest on a market with hLP
+capital needs a lookup table, which `feeOrderLookupTablePlan` prepares like
+the protection plan above.
+
+```typescript
+const fees = new DuskFeeOrders(delegateProgram);
+const open = await fees.createInstructions(market, owner, {
+  action: FEE_ORDER_ACTION.reinvest, minClaimQuote: 1_000_000n, minIntervalSlots: 216_000n,
+  maxSpotEmaGapBps: 100, slippageBps: 150, keeperFeeBps: 50,
+});
+const tx = await fees.executeVersionedTransaction(order, keeper, { recentBlockhash, lookupTables: [table] });
+```
+
 For leverage TP/SL, set `triggerPriceE18` to the symmetric EMA threshold in
 whole debt tokens per collateral token, at `PRICE_SCALE`. Set `minOwnerPayout`
 to the minimum net credit in raw debt-token units after repayment and fees.
@@ -547,6 +645,12 @@ Both programs' aliases apply IDL-generic types that accept any Anchor IDL
 type, such as `DuskIdl` or `LeverageDelegateIdl`:
 `ProgramInstructionArgs<Idl, Name>`, `ProgramInstructionAccounts<Idl, Name>`
 and `ProgramDefinedInput<Idl, TypeName>`.
+
+Closing a position leaves its other exit orders behind: a stop-loss that fills
+leaves the take-profit beside it, holding its rent. Once the position account
+is closed, anyone can close such an order with `closeOrphanedOrderInstruction`
+and the rent returns to the order's owner. While the position is open, or holds
+a parked payout, only the owner can cancel its orders.
 
 ### Leverage funding
 
@@ -660,9 +764,29 @@ signer's domain: the owner's `nextNonce`, or `MANAGER_NONCE_FLAG |
 nextManagerNonce` when the market manager signs.
 
 Use `feeParameterUpdate`, `concentrationParameterUpdate`, `irmParameterUpdate`,
-`emaHalfLivesParameterUpdate`, `dailyBorrowLimitParameterUpdate`,
-`centerControllerParameterUpdate` and `trancheParameterUpdate` for the seven
-mutable families. Updates are canonicalized and execute atomically. The oracle
+`emaHalfLivesParameterUpdate`, `dailyHlpFundingLimitParameterUpdate`, `outflowCapParameterUpdate`,
+`centerControllerParameterUpdate` and
+`trancheParameterUpdate` for the seven mutable families. The full
+`riskLimitsParameterUpdate`, the hLP percentage alone and the absolute
+outflow cap share the `DailyLimits` family. Choose one per proposal.
+Updates are canonicalized and execute atomically.
+
+```ts
+const policy = riskLimitsParameterUpdate({
+  maxHlpFundingBps: 1_250,
+  overrides: { outflowCapBps: 750, outflowRefillHours: 6, hlpRefillHours: 6 },
+});
+```
+
+This replaces the whole policy. Omitted or null overrides inherit their
+defaults. Pass the current values to keep custom settings. The separate
+hLP percentage is required, and zero stops new positive funding charges.
+The [allowed combinations](../../docs/OUTFLOW_BREAKER.md#operator-settings-in-v21)
+limit the daily refill as well as the burst. A nonzero global ceiling can
+only tighten the market's outflow terms. The preview's legacy daily cap
+fields report burst amounts.
+
+The oracle
 policy and initial APR cannot appear in an operator update. APR has a fixed 1%
 floor, no selectable ceiling, and a 12-hour–30-day half-life. The centering update
 contains only the adaptive minimum step; concentration always retains the
@@ -834,13 +958,18 @@ Available typed previews:
   Its `amountOut` is the output vault debit after Dusk trading fees.
   `outputTransferFee` is the fee withheld by the output mint at the simulated
   epoch, and `netAmountOut` is the recipient credit used by the swap's
-  `minAssetOut` check. `grossAmountOut` is before Dusk trading fees.
+  `minAssetOut` check. `grossAmountOut` equals `amountOut`: Dusk trading fees
+  are paid in the input asset.
 - `previewBorrowCapacity({ market, collateralAssetMint, debtAssetMint, collateralAmount, projectedBorrowAmount })`.
 - `previewBorrowPosition({ market, borrowPosition, baseMint, quoteMint })`.
 - `previewBorrowPositionCapacity({ capacityKind, market, borrowPosition, collateralAssetMint, debtAssetMint, collateralChange, projectedBorrowAmount })`.
 
 `previewBorrowCapacity` exposes both the health-limited result of the on-chain
-binary search and the final limit after cash and daily-borrow constraints:
+binary search and the final limit after the cash constraint. Borrows have no
+daily limit, so `maxDebtByDailyLimit`, `dailyBorrowLimit` and
+`dailyBorrowRemaining` are always `u64::MAX`, and a swap preview's
+`compoundedFeeDebit` and `compoundingFeeBps` are always zero; the fields stay so
+the preview layouts do not change:
 
 ```typescript
 const capacity = await dusk.get.previewBorrowCapacity({
@@ -854,7 +983,6 @@ const capacity = await dusk.get.previewBorrowCapacity({
 
 capacity.maxDebtByHealth;
 capacity.maxDebtByCash;
-capacity.maxDebtByDailyLimit;
 capacity.maxDebt;
 capacity.maxBorrowAmount;
 capacity.maxCfBps;
@@ -1152,8 +1280,15 @@ NAV. Public interest credited to a vault is netted against the funding it owes
 in the same asset at accrual and the rest is published to its holders, so hLP
 NAV carries no unpaid coupon.
 
-`dusk.write.depositSingleSided` supplies the canonical backing-vault settlement
-prefix, including on the first deposit. Pass
+`dusk.write.depositSingleSided` and `dusk.write.withdrawSingleSided` supply the
+canonical backing-vault settlement prefix, a deposit including on its first
+deposit. An exit with it settles the funding the vaults owe before it pays out, as
+a swap does, so it never sells on the curve for that funding. An hLP order's
+trigger preview given the same prefix prices that same settled exit. Deposits
+count the funding they carry at the symmetric EMA price against the market's
+daily hLP funding limit and fail with `HlpDailyLimitExceeded` past it; exits
+free the same measure of what they take out. `previewHlpDepositCapacity` caps its
+ceiling at what the day has left and reports `dailyLimitUsed` when none is. Pass
 `marketSnapshot` with the same coherent market snapshot used for the other
 accounts to avoid another market read. Its returned transaction includes a
 256 KiB heap and a 1.4M compute-unit limit for settlement. When composing a
@@ -1165,13 +1300,68 @@ The first deposit into a side with no receipts must borrow at least one atom
 of the opposite asset, or it fails `HlpFirstDepositTooSmall`. On such a side the
 preview also reports `minFirstDepositNet` and `minFirstDepositGross`: two
 opposite atoms' worth at the reserve ratio behind the funding ceiling, after the
-recenter-bucket premium. Both are zero once the side has receipts. The exact
-boundary can be lower, so simulate the deposit for amounts below the quote.
+recenter-bucket premium and the settlement rounding. Both are zero once the side
+has receipts. The exact boundary can be lower, so simulate the deposit for
+amounts below the quote.
+
+An hLP deposit first pays settlement rounding to the other vault when it is live:
+one atom of that vault's target, valued in the deposited asset (one or two atoms
+on a 6-decimal pair). A deposit no larger than that fails. Swaps and leverage
+trades on a market with hLP pay each live vault the same, but only when its part
+of their own fee is too small to cover it, so an ordinary trade pays nothing.
+`previewSwap` runs the same transition: its `amountOut` is net of the payment,
+and `reserveCredit` minus `amountInForQuote` can exceed the fee fields by it.
+
+A vault's srLP is whole shares. What is left of one is credited to the vault's
+holders as interest, so an hLP yield account can show an atom or two of interest
+after any trade, and more where one srLP share is worth many atoms.
 
 `Ready` and the capacity ceiling do not guarantee execution for every amount.
 Simulate the completed deposit transaction to check rounding, cash custody,
 transfer fees and slippage. Under concentration, an opposite-token-neutral
 hLP need not have a literal 2x gross-value/equity ratio.
+
+### hLP exits beside an emptied pool
+
+When ordinary srLP is down to the locked minimum beside the hLP vaults and
+funding has accrued, the funding settlement an exit runs first has no ordinary
+inventory to take the funding from. `withdrawSingleSided` then fails with
+`InsufficientLiquidity` (`DenominatorOverflow` without the vaults' srLP
+accounts). The program keeps this rule. An srLP deposit of about the funding
+owed in each asset lets the exit through, and the holder takes the deposit back
+in the same transaction, at the mark.
+
+`dusk.hlpExits.buildExit(params, options)` builds that transaction. It takes
+`withdrawSingleSided`'s arguments plus `recentBlockhash`, reads the market and
+`previewMarket`, and plans with `planHlpExitUnblock`: the deposit is needed when
+either asset's ordinary inventory is below `marginBps` (default
+`HLP_EXIT_UNBLOCK_MARGIN_BPS`, two times) of the funding the vaults owe in it.
+The transaction is then `addLiquidity` of the planned deposit (paired at the
+curve reserves, checked with `previewAddLiquidity`), the exit, and
+`removeLiquidity` of exactly the srLP the deposit was quoted to mint, under a
+1.4M compute-unit limit and a 256 KiB heap; the owner's srLP account is created
+if missing. When the deposit is not needed, it is the plain `withdrawSingleSided`
+exit, unchanged. The result has `plan`, `exit`, `unblock` (the deposit quote,
+the srLP burned, the withdrawal floors) and a `VersionedTransaction`: legacy
+when it fits, else v0 over `lookupTables` (`hlpExitLookupTablePlan` makes one
+from `buildExitInstructions`). It never signs or sends.
+
+- The owner must hold the deposit in both tokens (`unblock.deposit` transfer
+  amounts). It comes back tilted toward the exit's target by the funding the
+  exit settled. At the mark it loses only the rounding: at most an atom of each
+  token on the deposit and on the withdrawal (two quote atoms measured).
+- Withdrawal floors: each side's credit less the funding owed in it, with 10%
+  accrual headroom, less the deposit's share of any vault residual the exit's
+  rebuild settles (`hlpExitResidualAllowance`), less `slippageBps` (default
+  1%). `minBaseOut` and `minQuoteOut` replace them.
+- `srlpSlippageBps` (default 0) lowers the deposit's srLP floor. The withdrawal
+  burns that floor, so up to the difference can stay with the owner.
+- A reduce-only market or a frozen vault refuses srLP deposits
+  (`plan.unavailable`); the builder throws there.
+- The withdrawal counts against the outflow breaker like any exit.
+- Measured in LiteSVM: 0.63–0.67M compute units on a CPMM market and
+  0.87–0.90M on a concentrated one (a first-time srLP holder included), 1,113
+  bytes as a legacy message.
 
 ### Interest accounting and claims
 
@@ -1240,6 +1430,9 @@ it may offer no discount for a tiny gap. A frozen vault can also quote a funded
 rescue after its gap falls. Full flash closeout remains restricted to insolvency
 at the current-slot symmetric EMA; the caller's fixed payment determines actual
 flash recovery.
+
+A gap that rounding alone can leave, a debt step and one srLP share's claim, opens
+no rescue: `preview` then fails with `HlpNotLiquidatable`.
 
 ```ts
 const quote = await dusk.hlpLiquidations.preview({ market, targetAsset: "base" });
@@ -1330,6 +1523,20 @@ burn old receipts with `write.burnRetiredHlpReceiptInstruction`. If the asset
 has a Token-2022 transfer hook, pass its extra accounts as
 `transferHookAccounts` to the harvest builder. Burning never forfeits yield
 already checkpointed in the holder's yield accounts.
+
+### srLP moves right after a loss event
+
+After a write-off, a flash or terminal close, a bucket entry or a release, an
+hLP vault holds a residual until a rebuild. While it does, Dusk refuses an srLP
+entry or exit (and the junior seed compound and archive) that does not pass the
+srLP mint and both vaults' srLP accounts first in its remaining accounts
+(`HlpRebuildAccountsRequired`), until any swap rebuilds; with them the move
+rebuilds the vaults first. `addLiquidityInstruction`,
+`removeLiquidityInstruction`, `previewAddLiquidity`, protection order
+executions, `DuskHlpLiquidations`' close and `dusk.tranches.compoundSeed` /
+`initialize` add them whenever a vault is live (`write.hlpRemainingAccounts`),
+ahead of any transfer-hook accounts you pass. Build these instructions through
+the SDK, or pass the same prefix yourself.
 
 ## srLP, jrLP and hLP
 

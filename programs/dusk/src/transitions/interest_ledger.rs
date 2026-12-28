@@ -17,7 +17,7 @@
 use crate::{
     constants::{BPS_DENOMINATOR, NAD},
     errors::ErrorCode,
-    math::{distribute_growth_q64, mul_div_ceil_u128, mul_div_u128},
+    math::{distribute_growth_q64, div_rem_native, mul_div_ceil_u128, mul_div_u128, widening_mul_u64},
     state::{Debt, Fees, HlpVault, InterestLedger, Market, MarketAsset, MarketSide, ProtocolAuctionSplit},
     transitions::tranches::TrancheRevenueSource,
 };
@@ -95,9 +95,8 @@ pub(crate) struct InterestSettlement {
 /// Carry fractional atoms across changing denominators without floating point.
 pub(crate) fn split_with_fraction(amount: u64, numerator: u64, denominator: u64, fraction: &mut u64) -> Result<u64> {
     require!(denominator > 0 && numerator <= denominator, ErrorCode::BrokenInvariant);
-    let product = amount as u128 * numerator as u128;
-    let whole = product / denominator as u128;
-    let fractional = ((product % denominator as u128) << 64) / denominator as u128 + *fraction as u128;
+    let (whole, rest) = div_rem_native(widening_mul_u64(amount, numerator), denominator as u128);
+    let fractional = div_rem_native(rest << 64, denominator as u128).0 + *fraction as u128;
     *fraction = fractional as u64;
     u64::try_from(whole + (fractional >> 64)).map_err(|_| ErrorCode::MarketMathOverflow.into())
 }
@@ -680,6 +679,7 @@ impl Market {
             .checked_sub(cash_repaid)
             .and_then(|value| value.checked_sub(settlement.protocol_written_off))
             .ok_or(ErrorCode::BrokenInvariant)?;
+        self.require_no_loss_in_hlp_flash(loss)?;
         self.absorb_funded_credit_loss(asset, loss)?;
         Ok((settlement.protocol_paid, loss))
     }
@@ -783,4 +783,9 @@ impl Market {
 #[cfg(test)]
 mod tests {
     include!("../tests/transitions/interest_ledger.rs");
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    include!("../tests/kani/interest_ledger.rs");
 }

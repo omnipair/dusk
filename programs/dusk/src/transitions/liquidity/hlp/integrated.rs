@@ -11,7 +11,7 @@ use anchor_lang::prelude::*;
 use crate::errors::ErrorCode;
 
 use crate::{
-    math::{mul_div_u128, Price, Rounding},
+    math::mul_div_u128,
     transitions::amm::{
         ConcentratedCurveDirection, ConcentratedCurveGeometry, ConcentratedCurvePoint, ConcentratedCurveQuote,
     },
@@ -23,20 +23,10 @@ pub(crate) enum IntegratedSwapDirection {
     QuoteToBase,
 }
 
-/// Target-asset backing needed to carry funding debt at the operation's
-/// endpoint mark. This is an ownership allocation, never additional cash or
-/// additional net NAV. Zero cover preserves the native accounting path.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct HlpCarryCover {
-    pub base: u128,
-    pub quote: u128,
-}
-
 /// Ordinary-srLP cash curve plus fixed hLP target-asset equities.
 ///
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct IntegratedCurveState {
-    pub funding_carry_cover: HlpCarryCover,
     pub base_pricing_offset_nad: i128,
     pub quote_pricing_offset_nad: i128,
     pub ordinary_base: u128,
@@ -45,18 +35,11 @@ pub(crate) struct IntegratedCurveState {
     pub quote_hlp_equity: u128,
     pub base_hlp_quote_debt: u128,
     pub quote_hlp_base_debt: u128,
-    /// Indexed hLP funding interest kept as debt when this transition cannot
-    /// safely pay it from reserve cash. It is not executable AMM principal.
-    pub base_hlp_quote_carry: u64,
-    pub quote_hlp_base_carry: u64,
     // Book ownership translated from the trading coordinates above. Offsets
     // are frozen for one quote, so trader cash moves both ledgers equally.
     pub ordinary_base_book_offset: i128,
     pub ordinary_quote_book_offset: i128,
-    /// Compounded revenue changes junior common units, never senior wallet units.
-    pub junior_compound: Option<(u64, u64, u8, u16, u64)>,
-    /// Rebuild income remains seed-only custody until the wiped cohort is archived.
-    pub junior_seed_compound: u64,
+
     pub base_atom_nad: u128,
     pub quote_atom_nad: u128,
     /// Frozen vaults retain their actual LP shares and indexed debt. Their
@@ -87,56 +70,6 @@ impl IntegratedCurveState {
         Ok(())
     }
 
-    pub(crate) fn backing_equities(self) -> Result<(u128, u128)> {
-        let cover = self.funding_carry_cover;
-        Ok((
-            self.base_hlp_equity
-                .checked_add(cover.base)
-                .ok_or(ErrorCode::MarketMathOverflow)?,
-            self.quote_hlp_equity
-                .checked_add(cover.quote)
-                .ok_or(ErrorCode::MarketMathOverflow)?,
-        ))
-    }
-
-    /// Replace the endpoint carry cover without charging net NAV again.
-    pub(crate) fn with_funding_carry_cover(mut self, price_e18: u128) -> Result<Self> {
-        require!(price_e18 > 0, ErrorCode::InvalidSettlementPrice);
-        let old = self.funding_carry_cover;
-        let base = if self.frozen_hlp_mask & 1 == 0 {
-            Price::amount_for(
-                u128::from(self.base_hlp_quote_carry)
-                    .checked_mul(self.quote_atom_nad)
-                    .ok_or(ErrorCode::MarketMathOverflow)?,
-                price_e18,
-                Rounding::Up,
-            )?
-        } else {
-            0
-        };
-        let quote = if self.frozen_hlp_mask & 2 == 0 {
-            Price::value_at(
-                u128::from(self.quote_hlp_base_carry)
-                    .checked_mul(self.base_atom_nad)
-                    .ok_or(ErrorCode::MarketMathOverflow)?,
-                price_e18,
-                Rounding::Up,
-            )?
-        } else {
-            0
-        };
-        let shift = |offset: i128, previous: u128, next: u128| -> Result<i128> {
-            offset
-                .checked_add(i128::try_from(previous).map_err(|_| ErrorCode::MarketMathOverflow)?)
-                .and_then(|v| v.checked_sub(i128::try_from(next).ok()?))
-                .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
-        };
-        self.ordinary_base_book_offset = shift(self.ordinary_base_book_offset, old.base, base)?;
-        self.ordinary_quote_book_offset = shift(self.ordinary_quote_book_offset, old.quote, quote)?;
-        self.funding_carry_cover = HlpCarryCover { base, quote };
-        Ok(self)
-    }
-
     pub(crate) fn uses_book_hedge(self) -> bool {
         self.frozen_hlp_mask != 0
             || ((self.base_hlp_equity > 0 || self.quote_hlp_equity > 0)
@@ -151,26 +84,11 @@ impl IntegratedCurveState {
         if endpoint.total_base == 0 || endpoint.total_quote == 0 {
             return Ok(None);
         }
-        let (base_claim, quote_claim) = self.backing_equities()?;
+        let (base_claim, quote_claim) = (self.base_hlp_equity, self.quote_hlp_equity);
         let base_opposite = mul_div_u128(base_claim, endpoint.total_quote, endpoint.total_base)?;
         let quote_opposite = mul_div_u128(quote_claim, endpoint.total_base, endpoint.total_quote)?;
         let signed = |v: u128| i128::try_from(v).map_err(|_| ErrorCode::MarketMathOverflow);
-        let base_quote_backing = endpoint
-            .base_hlp_quote_debt
-            .checked_sub(
-                u128::from(self.base_hlp_quote_carry)
-                    .checked_mul(self.quote_atom_nad)
-                    .ok_or(ErrorCode::MarketMathOverflow)?,
-            )
-            .ok_or(ErrorCode::BrokenInvariant)?;
-        let quote_base_backing = endpoint
-            .quote_hlp_base_debt
-            .checked_sub(
-                u128::from(self.quote_hlp_base_carry)
-                    .checked_mul(self.base_atom_nad)
-                    .ok_or(ErrorCode::MarketMathOverflow)?,
-            )
-            .ok_or(ErrorCode::BrokenInvariant)?;
+        let (base_quote_backing, quote_base_backing) = (endpoint.base_hlp_quote_debt, endpoint.quote_hlp_base_debt);
         let value = |claim: u128, debt: u128, numerator: u128, denominator: u128| -> Result<i128> {
             let v = signed(mul_div_u128(claim.abs_diff(debt), numerator, denominator)?)?;
             Ok(if claim < debt { -v } else { v })
@@ -242,23 +160,6 @@ impl IntegratedCurveState {
                 0
             })
             .ok_or(ErrorCode::MarketMathOverflow)?;
-        if self.funding_carry_cover.base > 0 || self.funding_carry_cover.quote > 0 {
-            return Ok((
-                base.checked_add(
-                    u128::from(self.quote_hlp_base_carry)
-                        .checked_mul(self.base_atom_nad)
-                        .ok_or(ErrorCode::MarketMathOverflow)?,
-                )
-                .ok_or(ErrorCode::MarketMathOverflow)?,
-                quote
-                    .checked_add(
-                        u128::from(self.base_hlp_quote_carry)
-                            .checked_mul(self.quote_atom_nad)
-                            .ok_or(ErrorCode::MarketMathOverflow)?,
-                    )
-                    .ok_or(ErrorCode::MarketMathOverflow)?,
-            ));
-        }
         Ok((base, quote))
     }
 
@@ -288,51 +189,6 @@ pub(crate) struct IntegratedHlpEndpoint {
     pub quote_hlp_base_debt: u128,
 }
 
-/// Canonical srLP ownership implied by an ordinary tranche and two one-sided
-/// hLP equities. Ordinary srLP shares never change during a swap; only the two
-/// vault-owned balances are reconstructed around them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct IntegratedOwnershipEndpoint {
-    pub total_srlp_supply: u64,
-    pub base_hlp_srlp_shares: u64,
-    pub quote_hlp_srlp_shares: u64,
-}
-
-pub(crate) fn reconstruct_hlp_ownership(
-    ordinary_srlp_supply: u64,
-    ordinary_base: u128,
-    ordinary_quote: u128,
-    base_hlp_equity: u128,
-    quote_hlp_equity: u128,
-) -> Result<IntegratedOwnershipEndpoint> {
-    require!(ordinary_srlp_supply > 0, ErrorCode::SupplyUnderflow);
-    require!(
-        ordinary_base > 0 && ordinary_quote > 0,
-        ErrorCode::InsufficientLiquidity
-    );
-    let base_hlp_srlp_shares = u64::try_from(mul_div_u128(
-        ordinary_srlp_supply as u128,
-        base_hlp_equity,
-        ordinary_base,
-    )?)
-    .map_err(|_| ErrorCode::SupplyOverflow)?;
-    let quote_hlp_srlp_shares = u64::try_from(mul_div_u128(
-        ordinary_srlp_supply as u128,
-        quote_hlp_equity,
-        ordinary_quote,
-    )?)
-    .map_err(|_| ErrorCode::SupplyOverflow)?;
-    let total_srlp_supply = ordinary_srlp_supply
-        .checked_add(base_hlp_srlp_shares)
-        .and_then(|value| value.checked_add(quote_hlp_srlp_shares))
-        .ok_or(ErrorCode::SupplyOverflow)?;
-    Ok(IntegratedOwnershipEndpoint {
-        total_srlp_supply,
-        base_hlp_srlp_shares,
-        quote_hlp_srlp_shares,
-    })
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct IntegratedExactInQuote {
     /// Certified U surplus above every no-trade baseline (Q56); native path uses zero.
@@ -354,16 +210,6 @@ pub(crate) struct IntegratedFrozenFeeQuote {
     pub executable: IntegratedExactInQuote,
 }
 
-impl IntegratedFrozenFeeQuote {
-    pub(crate) fn refresh_hlp_endpoint(&mut self, start: &IntegratedCurveState) -> Result<()> {
-        let end = &self.executable.end;
-        self.executable.hlp = materialized_hlp_endpoint(*end)?;
-        self.executable.base_hlp_quote_debt_delta = signed_delta(end.base_hlp_quote_debt, start.base_hlp_quote_debt)?;
-        self.executable.quote_hlp_base_debt_delta = signed_delta(end.quote_hlp_base_debt, start.quote_hlp_base_debt)?;
-        Ok(())
-    }
-}
-
 fn signed_delta(end: u128, start: u128) -> Result<i128> {
     if end >= start {
         i128::try_from(end - start).map_err(|_| ErrorCode::MarketMathOverflow.into())
@@ -376,33 +222,12 @@ fn signed_delta(end: u128, start: u128) -> Result<i128> {
 
 pub(crate) fn reconstruct_hlp_endpoint(mut state: IntegratedCurveState) -> Result<IntegratedHlpEndpoint> {
     let (base, quote) = state.ownership_basis()?;
-    let (base_backing, quote_backing) = state.backing_equities()?;
     require!(base > 0 && quote > 0, ErrorCode::InsufficientLiquidity);
     if state.frozen_hlp_mask & 2 == 0 {
-        state.quote_hlp_base_debt = mul_div_u128(quote_backing, base, quote)?;
-        if state.quote_hlp_base_carry > 0 {
-            state.quote_hlp_base_debt = state
-                .quote_hlp_base_debt
-                .checked_add(
-                    u128::from(state.quote_hlp_base_carry)
-                        .checked_mul(state.base_atom_nad)
-                        .ok_or(ErrorCode::MarketMathOverflow)?,
-                )
-                .ok_or(ErrorCode::MarketMathOverflow)?;
-        }
+        state.quote_hlp_base_debt = mul_div_u128(state.quote_hlp_equity, base, quote)?;
     }
     if state.frozen_hlp_mask & 1 == 0 {
-        state.base_hlp_quote_debt = mul_div_u128(base_backing, quote, base)?;
-        if state.base_hlp_quote_carry > 0 {
-            state.base_hlp_quote_debt = state
-                .base_hlp_quote_debt
-                .checked_add(
-                    u128::from(state.base_hlp_quote_carry)
-                        .checked_mul(state.quote_atom_nad)
-                        .ok_or(ErrorCode::MarketMathOverflow)?,
-                )
-                .ok_or(ErrorCode::MarketMathOverflow)?;
-        }
+        state.base_hlp_quote_debt = mul_div_u128(state.base_hlp_equity, quote, base)?;
     }
     materialized_hlp_endpoint(state)
 }
@@ -446,126 +271,14 @@ pub(crate) fn apply_hlp_recovery_bonus(
     Ok(())
 }
 
-/// Adds one already-priced LP fee to total reserves and attributes its value
-/// to the srLP owners which existed before the swap. Ordinary srLP supply stays
-/// fixed; each hLP's pro-rata fee gain is converted into its target-asset
-/// equity at the frozen concentrated curve endpoint price, then the one-sided
-/// claims and debts are reconstructed algebraically.
-pub(crate) fn apply_compounded_srlp_fee_to_end(
-    start: IntegratedCurveState,
-    end: &mut IntegratedCurveState,
-    fee_is_base: bool,
-    compounded_fee_nad: u128,
-    endpoint_price_e18: u128,
-    eligible_srlp_supply: u64,
-    base_hlp_srlp_shares: u64,
-    quote_hlp_srlp_shares: u64,
-    senior_fee_nad: u128,
-) -> Result<()> {
-    if compounded_fee_nad == 0 {
-        return Ok(());
-    }
-    require!(eligible_srlp_supply > 0, ErrorCode::SupplyUnderflow);
-    require!(endpoint_price_e18 > 0, ErrorCode::InvalidSettlementPrice);
-    require_gte!(
-        eligible_srlp_supply,
-        base_hlp_srlp_shares
-            .checked_add(quote_hlp_srlp_shares)
-            .ok_or(ErrorCode::SupplyOverflow)?,
-        ErrorCode::SupplyUnderflow
-    );
-
-    let base_hlp_fee = mul_div_u128(
-        senior_fee_nad,
-        base_hlp_srlp_shares as u128,
-        eligible_srlp_supply as u128,
-    )?;
-    let quote_hlp_fee = mul_div_u128(
-        senior_fee_nad,
-        quote_hlp_srlp_shares as u128,
-        eligible_srlp_supply as u128,
-    )?;
-    // Compounding is an internal, endpoint-priced ownership transition. A
-    // fee already denominated in an hLP's target asset grows that equity
-    // directly. The opposite-target hLP exchanges its pro-rata fee against
-    // the ordinary tranche at the frozen trader endpoint: its fee asset stays
-    // in ordinary reserves and the equal target value moves from ordinary
-    // reserves into hLP equity. Thus the only external reserve addition is
-    // exactly `compounded_fee_nad`; the matching hedge debt remains the sole
-    // additional funded reserve movement.
-    // A frozen cohort still earns its proportional fee through fixed srLP
-    // ownership. Keep that fee in the static tranche instead of turning it
-    // into a new positive hLP equity and silently unfreezing its hedge.
-    let base_hlp_fee = if start.frozen_hlp_mask & 1 != 0 {
-        0
-    } else {
-        base_hlp_fee
-    };
-    let quote_hlp_fee = if start.frozen_hlp_mask & 2 != 0 {
-        0
-    } else {
-        quote_hlp_fee
-    };
-    if fee_is_base {
-        let quote_equity_gain = Price::value_at(quote_hlp_fee, endpoint_price_e18, Rounding::Down)?;
-        end.ordinary_base = end
-            .ordinary_base
-            .checked_add(
-                compounded_fee_nad
-                    .checked_sub(base_hlp_fee)
-                    .ok_or(ErrorCode::MarketMathOverflow)?,
-            )
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-        end.ordinary_quote = end
-            .ordinary_quote
-            .checked_sub(quote_equity_gain)
-            .ok_or(ErrorCode::InsufficientLiquidity)?;
-        end.base_hlp_equity = end
-            .base_hlp_equity
-            .checked_add(base_hlp_fee)
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-        end.quote_hlp_equity = end
-            .quote_hlp_equity
-            .checked_add(quote_equity_gain)
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-    } else {
-        let base_equity_gain = Price::amount_for(base_hlp_fee, endpoint_price_e18, Rounding::Down)?;
-        end.ordinary_quote = end
-            .ordinary_quote
-            .checked_add(
-                compounded_fee_nad
-                    .checked_sub(quote_hlp_fee)
-                    .ok_or(ErrorCode::MarketMathOverflow)?,
-            )
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-        end.ordinary_base = end
-            .ordinary_base
-            .checked_sub(base_equity_gain)
-            .ok_or(ErrorCode::InsufficientLiquidity)?;
-        end.quote_hlp_equity = end
-            .quote_hlp_equity
-            .checked_add(quote_hlp_fee)
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-        end.base_hlp_equity = end
-            .base_hlp_equity
-            .checked_add(base_equity_gain)
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-    }
-    let hlp = reconstruct_hlp_endpoint(*end)?;
-    end.base_hlp_quote_debt = hlp.base_hlp_quote_debt;
-    end.quote_hlp_base_debt = hlp.quote_hlp_base_debt;
-    Ok(())
-}
-
 pub(crate) fn materialized_hlp_endpoint(state: IntegratedCurveState) -> Result<IntegratedHlpEndpoint> {
     let (base, quote) = state.book_ordinary()?;
-    let (base_backing, quote_backing) = state.backing_equities()?;
     let total_base = base
-        .checked_add(base_backing)
+        .checked_add(state.base_hlp_equity)
         .and_then(|value| value.checked_add(state.quote_hlp_base_debt))
         .ok_or(ErrorCode::MarketMathOverflow)?;
     let total_quote = quote
-        .checked_add(quote_backing)
+        .checked_add(state.quote_hlp_equity)
         .and_then(|value| value.checked_add(state.base_hlp_quote_debt))
         .ok_or(ErrorCode::MarketMathOverflow)?;
     Ok(IntegratedHlpEndpoint {
@@ -597,9 +310,7 @@ pub(crate) fn quote_integrated_exact_in(
         IntegratedSwapDirection::BaseToQuote => ConcentratedCurveDirection::BaseToQuote,
         IntegratedSwapDirection::QuoteToBase => ConcentratedCurveDirection::QuoteToBase,
     };
-    if state.uses_book_hedge()
-        && (state.base_hlp_quote_carry > 0 || state.quote_hlp_base_carry > 0 || state.frozen_hlp_mask != 0)
-    {
+    if state.frozen_hlp_mask != 0 {
         let start = state
             .reconstructed_curve_point()?
             .ok_or(ErrorCode::InsufficientLiquidity)?;

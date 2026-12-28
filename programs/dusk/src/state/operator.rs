@@ -32,7 +32,7 @@ pub enum ParameterFamily {
     Concentration,
     Irm,
     EmaHalfLives,
-    DailyBorrowLimit,
+    DailyLimits,
     CenterController,
     Tranche,
 }
@@ -43,7 +43,7 @@ impl ParameterFamily {
         Self::Concentration,
         Self::Irm,
         Self::EmaHalfLives,
-        Self::DailyBorrowLimit,
+        Self::DailyLimits,
         Self::CenterController,
         Self::Tranche,
     ];
@@ -54,7 +54,7 @@ impl ParameterFamily {
             Self::Concentration => 1,
             Self::Irm => 2,
             Self::EmaHalfLives => 3,
-            Self::DailyBorrowLimit => 4,
+            Self::DailyLimits => 4,
             Self::CenterController => 5,
             Self::Tranche => 6,
         }
@@ -77,9 +77,10 @@ pub enum MarketParameterUpdate {
         curve_depth_ms: u64,
         center_price_ms: u64,
     },
-    /// Rolling limit for principal lent out through the public borrow path.
-    DailyBorrowLimit {
-        max_daily_borrow_bps: u16,
+    /// The removed daily borrow limit's slot, kept so the variants after it
+    /// keep their encoding. Always refused.
+    Reserved {
+        reserved: u16,
     },
     /// Minimum adaptive centering step. Concentrated markets always retain
     /// the EMA controller and its funded-profit admission check.
@@ -91,16 +92,95 @@ pub enum MarketParameterUpdate {
     Tranche {
         junior_income_share_bps: u16,
     },
-    /// Operator's absolute daily outflow cap per side, in raw atoms; zero
+    /// Operator's absolute outflow burst cap per side, in raw atoms; zero
     /// means none. Raising it waits the operator notice; lowering it is
     /// immediate through `lower_outflow_cap`. Either way each meter keeps at
     /// least `OUTFLOW_OPERATOR_FLOOR_BPS` of its floor. Shares the
-    /// daily-limit family, so one bundle carries at most one of the two
-    /// daily limits.
+    /// daily-limit family, so one bundle carries at most one of the daily
+    /// limits.
     OutflowCap {
         base_amount: u64,
         quote_amount: u64,
     },
+    /// Rolling limit on the funding hLP deposits add, as a share of the
+    /// borrowed asset's borrow depth. Shares the daily-limit family.
+    DailyHlpFundingLimit {
+        max_daily_hlp_funding_bps: u16,
+    },
+    /// Replace the full percentage and timing policy in one noticed update.
+    /// Absolute per-side caps remain independent. Zero hLP funding is intentional.
+    RiskLimits {
+        overrides: OperatorRiskOverrides,
+        max_hlp_funding_bps: u16,
+    },
+}
+
+/// Fixed-width market policy. A zero field inherits its protocol default.
+/// The hLP percentage is separate because it allows an explicit zero.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, Default, InitSpace, PartialEq, Eq)]
+pub struct OperatorRiskOverrides {
+    pub outflow_cap_bps: u16,
+    pub outflow_refill_hours: u16,
+    pub floor_rise_hours: u16,
+    pub floor_fall_hours: u16,
+    pub warmup_hours: u16,
+    pub lane_share_bps: u16,
+    pub hlp_refill_hours: u16,
+}
+
+pub const MAX_OUTFLOW_REFILL_BPS: u16 = 3_000;
+pub const RISK_HOUR_MS: u64 = MS_PER_DAY / 24;
+
+impl OperatorRiskOverrides {
+    pub(crate) fn hours_ms(hours: u16, inherited: u64) -> u64 {
+        if hours == 0 {
+            inherited
+        } else {
+            u64::from(hours) * RISK_HOUR_MS
+        }
+    }
+
+    pub(crate) fn hlp_period_ms(&self) -> u64 {
+        Self::hours_ms(self.hlp_refill_hours, MS_PER_DAY)
+    }
+
+    pub(crate) fn outflow_period_ms(&self) -> u64 {
+        Self::hours_ms(self.outflow_refill_hours, MS_PER_DAY)
+    }
+
+    pub(crate) fn share_bps(&self) -> u16 {
+        if self.outflow_cap_bps == 0 {
+            crate::state::DEFAULT_OUTFLOW_CAP_BPS
+        } else {
+            self.outflow_cap_bps
+        }
+    }
+
+    pub(crate) fn validate(&self, funding: u16) -> Result<()> {
+        let valid = |value: u16, low: u16, high: u16| value == 0 || (low..=high).contains(&value);
+        require!(
+            valid(
+                self.outflow_cap_bps,
+                crate::state::OUTFLOW_OPERATOR_FLOOR_BPS,
+                MAX_OUTFLOW_REFILL_BPS
+            ) && valid(self.outflow_refill_hours, 6, 72)
+                && valid(self.floor_rise_hours, 6, 72)
+                && valid(self.floor_fall_hours, 1, 48)
+                && valid(self.warmup_hours, 6, 72)
+                && valid(self.lane_share_bps, 5_000, 9_000)
+                && valid(self.hlp_refill_hours, 6, 72)
+                && funding <= crate::state::MAX_DAILY_HLP_FUNDING_BPS,
+            ErrorCode::InvalidParameterUpdate
+        );
+        // Compare the two refill rates exactly, without truncating fractions of a bps.
+        require!(
+            u64::from(self.share_bps()) * MS_PER_DAY <= u64::from(MAX_OUTFLOW_REFILL_BPS) * self.outflow_period_ms()
+                && u64::from(funding) * MS_PER_DAY
+                    <= u64::from(crate::state::MAX_DAILY_HLP_FUNDING_BPS) * self.hlp_period_ms(),
+            ErrorCode::InvalidParameterUpdate
+        );
+        Ok(())
+    }
 }
 
 /// One to seven updates, at most one per family, in ascending family order,
@@ -126,7 +206,10 @@ impl MarketParameterUpdate {
             Self::Concentration { .. } => ParameterFamily::Concentration,
             Self::Irm(_) => ParameterFamily::Irm,
             Self::EmaHalfLives { .. } => ParameterFamily::EmaHalfLives,
-            Self::DailyBorrowLimit { .. } | Self::OutflowCap { .. } => ParameterFamily::DailyBorrowLimit,
+            Self::Reserved { .. }
+            | Self::OutflowCap { .. }
+            | Self::DailyHlpFundingLimit { .. }
+            | Self::RiskLimits { .. } => ParameterFamily::DailyLimits,
             Self::CenterController { .. } => ParameterFamily::CenterController,
             Self::Tranche { .. } => ParameterFamily::Tranche,
         }
@@ -397,4 +480,9 @@ impl ConcentrationRamp {
         candidate.validate(crate::state::MAX_AMM_AMPLIFICATION_NAD)?;
         Ok(candidate)
     }
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    include!("../tests/kani/operator.rs");
 }

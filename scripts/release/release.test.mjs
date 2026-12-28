@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { PublicKey } from '@solana/web3.js';
-import { CONFIG, LOADER, ROOT, cargoArgs, readBundle, sha256, verifyOnChain, decodeIdl } from './artifacts.mjs';
+import { CONFIG, LOADER, ROOT, cargoArgs, programVersion, readBundle, sha256, verifyOnChain, decodeIdl } from './artifacts.mjs';
 import { assertEncryptedMount, preflight } from './local.mjs';
 import { assertRetirementComplete, upgradePreflight, SUCCESSOR_UPGRADE_ORDER, assertSuccessorActivationOrder } from './upgrade.mjs';
 import anchor from '@coral-xyz/anchor';
@@ -23,10 +23,10 @@ function sbpfV3Elf(...parts) {
 function fixture(t) {
   const directory = mkdtempSync(resolve(tmpdir(), 'dusk-mainnet-release-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const sourceCommit = 'a'.repeat(40), version = '2.27.0';
-  const manifest = { schema: 1, sourceCommit, version, cluster: CONFIG.cluster, genesisHash: CONFIG.genesisHash,
+  const sourceCommit = 'a'.repeat(40), version = '4.27.0', release = '2.27.0';
+  const manifest = { schema: 2, sourceCommit, version, programVersion: release, cluster: CONFIG.cluster, genesisHash: CONFIG.genesisHash,
     repository: CONFIG.repository, builderImage: CONFIG.builderImage, verifierVersion: CONFIG.verifierVersion,
-    arch: 'v3', cargoArgs: cargoArgs(sourceCommit, version), programs: {} };
+    arch: 'v3', cargoArgs: cargoArgs(sourceCommit, release), programs: {} };
   const accounts = new Map();
   for (const [name, id] of Object.entries(CONFIG.programs)) {
     const binary = sbpfV3Elf(new PublicKey(id).toBuffer(), Buffer.from(name));
@@ -83,6 +83,14 @@ test('fixed identities and event signer agree with the mainnet release', () => {
 test('additional Cargo arguments leave dependency locking to solana-verify', () => {
   const combined = ['--locked', ...cargoArgs('a'.repeat(40), '2.27.0')];
   assert.equal(combined.filter(arg => arg === '--locked').length, 1, 'Cargo rejects duplicate --locked flags');
+});
+test('the release version is the program crates\' version, not the SDK\'s', t => {
+  const release = programVersion();
+  assert.match(release, /^\d+\.\d+\.\d+$/);
+  assert.ok(cargoArgs('a'.repeat(40), release).includes(`env.GIT_RELEASE="v${release}"`));
+  const f = fixture(t); f.bundle();
+  f.manifest.cargoArgs = cargoArgs(f.manifest.sourceCommit, f.manifest.version); f.save();
+  assert.throws(() => f.bundle());
 });
 test('release manifest rejects modified bytecode, another commit and path substitution', t => {
   const f = fixture(t); f.bundle();

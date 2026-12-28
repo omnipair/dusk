@@ -56,8 +56,10 @@ Dusk exposes the current market instruction set:
 
 `initialize_junior` and `rotate_hlp_cohort` are permissionless, so neither
 takes receipt metadata from its caller. A new junior generation derives its
-Metaplex name, symbol and URI from the market's srLP record (the srLP name
-plus " Junior", a "j"-prefixed symbol, the same URI). A rotated hLP cohort
+Metaplex name, symbol and URI from the market's srLP record: "Senior LP"
+becomes "Junior LP" (or "srLP" "jrLP"), an "sr" symbol prefix becomes "jr",
+and the URI is the same; any other name gains " Junior" and any other symbol a
+"j". A rotated hLP cohort
 copies the retiring receipt's record, and its replacement mint may carry
 only the transfer-hook extension, never embedded Token-2022 metadata. The
 operator can still edit current receipts' metadata with `update_lp_metadata`.
@@ -108,7 +110,7 @@ checks the immutable intent, operator epoch, parameter-family revisions,
 execution window, and public borrowing utilization below 80% on both sides.
 
 Typed updates cover fees, concentration, interest-controller dynamics,
-price/depth EMA half-lives, daily borrow limits, adaptive centering, and junior
+price/depth EMA half-lives, daily limits (outflow cap and hLP funding), adaptive centering, and junior
 income allocation. Oracle sources, launch policy, and initial APR are
 creation-time settings. Launch fee and rate-limit settings are frozen from the
 start time until both launch windows end; after that a fee update may clear
@@ -138,12 +140,12 @@ Names and symbols use one scheme (`lpTokenNaming` in the SDK), with no brand in 
 
 | Mint | Name | Symbol |
 | --- | --- | --- |
-| srLP | `META/USDC srLP` | `srME/US` |
-| jrLP | `META/USDC jrLP` | `jrME/US` |
+| srLP | `META/USDC Senior LP` | `srME/US` |
+| jrLP | `META/USDC Junior LP` | `jrME/US` |
 | base hLP | `META hLP` | `hMETA` |
 | quote hLP | `USDC hLP` | `hUSDC` |
 
-The hLP symbol leads with the asset the token is exposed to. Names shorten deterministically to Metaplex's 32 bytes; hLP symbols keep `h` plus up to nine asset characters, and srLP/jrLP symbols use two characters from each asset (`cbBTC/USDC` gives `srCB/US`). Metadata JSON and images are pinned to IPFS through Pinata (gateway `ipfs.omnipair.fi`) before the on-chain call: the srLP image is the two asset logos split left/right in a circle, each hLP image is its asset's logo with an `h` badge. `scripts/lp-metadata/` renders and pins them; `scripts/devnet/create_named_market.ts` is the reference flow from seed grinding to a seeded, named market.
+A pair too long for `Senior LP` or `Junior LP` uses `<pair> srLP` and `<pair> jrLP`. The hLP symbol leads with the asset the token is exposed to. Names shorten deterministically to Metaplex's 32 bytes; hLP symbols keep `h` plus up to nine asset characters, and srLP/jrLP symbols use two characters from each asset (`cbBTC/USDC` gives `srCB/US`). Metadata JSON and images are pinned to IPFS through Pinata (gateway `ipfs.omnipair.fi`) before the on-chain call: the srLP image is the two asset logos split left/right in a circle, each hLP image is its asset's logo with an `h` badge. `scripts/lp-metadata/` renders and pins them; `scripts/devnet/create_named_market.ts` is the reference flow from seed grinding to a seeded, named market.
 
 ## srLP Liquidity
 
@@ -158,9 +160,17 @@ quote_claim = user_srlp_shares * quote_live_reserve / total_srlp_supply
 
 There is no fixed 1:1 protected-principal LP or separate public fee-eligibility step. `remove_liquidity` burns srLP and returns pro-rata base and quote executable principal reserves subject to cash availability and user slippage bounds; it cannot redeem the protocol-owned protected recenter buckets.
 
-Those buckets belong to the holders of record until a recenter deploys them, so new ownership is priced including them. `add_liquidity` takes reserve credits for the curve reserves alone and mints shares valued against reserves plus buckets at the executable price. An hLP entry pays into the bucket the slice its vault's new srLP will claim: `deposit × bucket / (target reserve + bucket)`, in target units, because its backing buys only the target side. An entrant ahead of a deployment therefore recovers about what it paid. A deployment moves spot, and an hLP exit converts its vault's claim at the moved price, so an hLP entrant that deposits in one slot and exits in the next, deploying the bucket on its way out, can recover slightly more: at most about 0.04% of the deposit in a sweep (+30 on 100,000). Ordinary srLP entrants do not gain. This is accepted, not a vulnerability; do not report it. Before `add_liquidity`, `remove_liquidity`, `deposit_single_sided` and `withdraw_single_sided` change ownership, they apply a due, funded recenter through the one-per-slot controller path swaps use. A deployable bucket then reaches the holders who earned it and the entrant pays no premium, and a failed attempt schedules the target for a later slot, so no later operation in that slot deploys a bucket an entrant did not pay for.
+**Beside hLP vaults (2.1.0).** While a vault that is not frozen holds srLP, an exit is paid its share of the *ordinary book* at the mark, and an entry is priced against the same book (shares round down, credits up; `Market::ordinary_book`). The book is the reserves less each such vault's equity valued at the mark and less its recorded borrowed leg; a frozen vault's shares own it with the ordinary ones, as they do in a rebuild. A vault's srLP claim follows the reserves on both axes while its debt does not, so after a write-off, a flash close, a terminal close of the other vault, an srLP entry beside a held bucket or a bucket release, the vault holds more or less of its borrowed token than it owes until the next swap rebuilds it at the mark. Paid pro rata, exits took the part of the reserves that rebuild owed the vault, and once the ordinary srLP left could not cover it every swap and the remaining exit were refused: 48 of 96 such states, from a terminal close and exits of 87.5% of ordinary srLP, or a write-off, a bucket entry and exits of 98%; anyone holding that much ordinary srLP could halt a market for the swap fees. Priced against the book, an exit or entry is paid or charged what it would be right after a dust swap (within 0.06 ppm in the tests), worth at the mark what a pro-rata share is worth, and the book shrinks with its owners, so no exit leaves a residual the next rebuild cannot settle. The token mix differs from pro rata only in those states: a 10% exit gets up to 12.9% more of one token and less of the other after a terminal close, 2.5% after a write-off and a bucket entry, 1.0% after a flash close, and none in a market a swap has rebuilt. Funding a vault owes stays with it until a rebuild pays it (the pricing inventory keeps it the same way), so where only funding has accrued an exit is paid as before. Clients that set `min_base_amount_out` and `min_quote_amount_out` from pro-rata reserves should allow for that mix after such an event; `previewMarket`'s `srlp_exchange_rate_nad` quotes the book's rate. Where no book exists (it would be negative on an axis), a move is priced against the reserves.
 
-Governance can set the protocol's share of a swap's base fee to at most 4,999 bps (`MAX_PROTOCOL_SWAP_SHARE_BPS`, below half; initialization, `update_protocol_revenue` and `FutarchyAuthority::validate` all refuse more with `InvalidSwapFeeBps`), so the LPs keep more of every fee than its depth refill step can cost them. Deploy prerequisite: `validate()` checks the stored share, so an existing authority at 5,000 bps or more fails the protocol-auction paths after the upgrade until `update_protocol_revenue` lowers it (swaps keep working); lower it before upgrading. The protocol's share of each swap's base fee is rounded down per swap with no carried remainder, so a swap whose fee is too small to yield a whole atom pays the protocol nothing and its LPs everything; traders pay the same either way (accepted). A governed share of the LP-owned base fee and non-retained dynamic surcharge may compound into ordinary reserve principal. The remainder becomes a non-compounding swap-fee liability held in reserve-vault custody outside executable `cash_reserve`. Borrower interest is credited to holders at accrual through the side's interest ledger and per-lane Q64 indexes, and claims are paid from reserve cash as it allows (see `docs/LP_INTEREST_ACCOUNTING.md`). Senior public interest is split pro rata across ordinary srLP and the two hLP vaults' srLP; hLP funding interest credits ordinary srLP and junior only, with both vaults' srLP excluded from the denominator. The ordinary lane's sub-atom carry is cleared when only `MIN_LIQUIDITY` remains outside junior and the hLP vaults. While recenter protection is being funded, retained dynamic surcharge accumulates in side-specific, non-quoteable protected reserves. A funded recenter deploys those atoms once; ordinary srLP withdrawals cannot claim them. `YieldAccount` stores its LP mint, owner checkpoints, Q64 remainders, accrued revenue, and an optional external revenue recipient for treasury or protocol-owned liquidity flows.
+**The residual is settled before a move, never priced at a mark the mover picks.** Priced against the book at each move's mark, an srLP round trip across a mark move (a guided report, a recenter or a ramp step bound in the next instruction) re-marked the residual in the round-tripper's favour (+1.91 bps of the pool for a 1x-pool round trip across a 100 bps report after a terminal close), and an entry beside a write-off's gap grew it past the gap's recovery-bonus exemption. So, while a vault residual is pending (a vault's claim on its borrowed token differs from its recorded leg by more than one share's claim and an atom), `add_liquidity`, `remove_liquidity`, `compound_junior_seed` and the junior archive in `initialize_junior` take the srLP mint and both vaults' srLP accounts first in their remaining accounts (the compound then the Token-2022 program). With them the move rebuilds the vaults at the mark first, as the next swap would (its exemption from the recovery bonus and the bucket's anchor clear as after a swap), and an entry that leaves a residual (beside a held bucket) rebuilds after itself; without them it is refused (`HlpRebuildAccountsRequired`) until any swap rebuilds. Round trips over 3,312 cases then never gain, and a prefixed move is paid what the move after a dust swap pays. `preview_add_liquidity` given the same accounts quotes the rebuilt entry.
+
+The price stays exact: the priced point is the owners' share of it, scaled down its ray only as far as the inventory left requires. After a prefixed move's rebuild the inventory and the book agree, so depth keeps the owners' share except beside a held bucket (at most 1.19% below it in the stale-hedge tests, a 1x-pool entry at 50x after a write-off; was 3.5% after a terminal close before the rebuild), which the depth refill returns with fees.
+
+**Terminal close beside a surviving vault.** Burning the closed vault's srLP spreads its claims over the remaining srLP, the survivor's included, while its borrowed leg and the loss leave the pool in the survivor's own asset. `close_insolvent_hlp` rebuilds the survivor at the mark in the same instruction (it then needs the hLP prefix first in its remaining accounts). Where the other srLP cannot pay that rebuild (swaps would halt) or the loss leaves an interest deficit (the curve would wind down), the cash-free close is refused (`HlpCloseNeedsFlash`) while a flash close could run on cash right now (pool cash of the vault's target at least the vault's target claim, as the flash close checks it); the vault then closes by flash, where a buyer pays the borrowed asset. Otherwise it closes as on 2.0.0, so some close always runs. A survivor left with negative equity freezes, as a swap would freeze it.
+
+Those buckets belong to the holders of record until a recenter deploys them, so new ownership is priced including them. `add_liquidity` takes reserve credits for the curve reserves alone and mints shares valued against reserves plus buckets at the executable price. Beside an hLP vault the premium the entrant pays stays unpriced remainder until the depth refill returns it, so the entry keeps the price; without vaults it is on the reserves' ray and adds depth at once. An hLP entry pays into the bucket the slice its vault's new srLP will claim: `deposit × bucket / (target reserve + bucket)`, in target units, because its backing buys only the target side. An entrant ahead of a deployment therefore recovers about what it paid. A deployment moves spot, and an hLP exit converts its vault's claim at the moved price, so an hLP entrant that deposits in one slot and exits in the next, deploying the bucket on its way out, can recover slightly more: at most about 0.04% of the deposit in a sweep (+30 on 100,000). Ordinary srLP entrants do not gain. This is accepted, not a vulnerability; do not report it. Before `add_liquidity`, `remove_liquidity`, `deposit_single_sided` and `withdraw_single_sided` change ownership, they apply a due, funded recenter through the one-per-slot controller path swaps use. A deployable bucket then reaches the holders who earned it and the entrant pays no premium, and a failed attempt schedules the target for a later slot, so no later operation in that slot deploys a bucket an entrant did not pay for.
+
+Governance can set the protocol's share of a swap's base fee to at most 4,999 bps (`MAX_PROTOCOL_SWAP_SHARE_BPS`, below half; initialization, `update_protocol_revenue` and `FutarchyAuthority::validate` all refuse more with `InvalidSwapFeeBps`), so the LPs keep more of every fee than its depth refill step can cost them. Deploy prerequisite: `validate()` checks the stored share, so an existing authority at 5,000 bps or more fails the protocol-auction paths after the upgrade until `update_protocol_revenue` lowers it (swaps keep working); lower it before upgrading. The protocol's share of each swap's base fee is rounded down per swap with no carried remainder, so a swap whose fee is too small to yield a whole atom pays the protocol nothing and its LPs everything; traders pay the same either way (accepted). Every swap fee is paid in the asset the trade pays in. The LP-owned base fee and non-retained dynamic surcharge become a claimable swap-fee liability held in reserve-vault custody outside executable `cash_reserve`; none of it becomes reserve principal. LPs who want to reinvest claim and deposit again. Borrower interest is credited to holders at accrual through the side's interest ledger and per-lane Q64 indexes, and claims are paid from reserve cash as it allows (see `docs/LP_INTEREST_ACCOUNTING.md`). Senior public interest is split pro rata across ordinary srLP and the two hLP vaults' srLP; hLP funding interest credits ordinary srLP and junior only, with both vaults' srLP excluded from the denominator. The ordinary lane's sub-atom carry is cleared when only `MIN_LIQUIDITY` remains outside junior and the hLP vaults. While recenter protection is being funded, retained dynamic surcharge accumulates in side-specific, non-quoteable protected reserves. A funded recenter deploys those atoms once; ordinary srLP withdrawals cannot claim them. `YieldAccount` stores its LP mint, owner checkpoints, Q64 remainders, accrued revenue, and an optional external revenue recipient for treasury or protocol-owned liquidity flows.
 
 A direct Token-2022 burn bypasses the receipt transfer hook. On srLP add or remove, Dusk compares the live mint supply with its ledger and records forfeited units. Those units continue to back principal and leave the eligible yield supply when reconciled. On hLP reconciliation, the vault records forfeited units separately from live holders. The final exit pays the live holders their proportional principal and books the forfeited share as protocol revenue. If all hLP receipts were burned, anyone can use the orphan close to unwind the vault.
 
@@ -176,8 +186,8 @@ LP custody must still preserve an authority that can sign Dusk's withdrawal and 
 
 ## hLP Vaults
 
-**Development status:** Dusk has not been deployed. New hLP deposits are live
-and use the same behavior in development and prospective release builds.
+**Status (2026-12-27):** Dusk runs on mainnet, and new hLP deposits are live
+there. Development and release builds use the same hLP behavior.
 
 Active hLP uses the exact applied CPMM or Dusk Concentrated AMM. On every
 active-hLP swap or swap-like leverage operation, Dusk freezes the ordinary
@@ -246,9 +256,6 @@ Accepted, not a vulnerability; do not report these:
 - If every other holder exits in a slot, the last receipt's exit takes the fees
   still waiting from that slot, as it already takes the sub-atom carry. No
   other holder is left to receive them.
-- Fee compounding (`compounding_fee_bps`, an operator setting, 0 by default)
-  pays its share into hLP equity at once, to the srLP held at the swap. With
-  compounding on, a same-slot round trip can still reach that share.
 
 A frozen hLP cohort stays fee-eligible. Its srLP is still deployed in the
 pool and bears the pool's risk, so it earns the same swap fees as any other
@@ -259,20 +266,81 @@ frozen vault is insolvent at the EMA price its holders have no equity, so
 these fees are a bounded transfer from its creditors for as long as it stays
 frozen; its interest, unlike its fees, is held for them. Accepted.
 
+srLP deposits wait while a vault is frozen (`HlpSettlementUnavailable`; decided
+with the user, 2026-12-24), as do the frozen vault's own hLP deposits and exits. The
+curve prices the vault as the reserves it held at freeze, while its srLP claims a
+part of the reserves that follows every trade. Liquidity added where a push has
+moved the two apart and removed after the way back would take the difference: up
+to 44% of a pool with one flash loan. An exit made there loses the difference to
+the LPs who stay, so exits are never stopped. Anyone can end the wait by closing
+the vault (`close_insolvent_hlp` or a full flash close), or by rescuing it once it
+has recovered.
+
 In a pool where hLP holds almost all srLP, the vaults' funding position is
 measured against a thin ordinary inventory, so an ordinary exit moves the
 curve's spot and arbitrage takes the difference from the ordinary inventory
 that remains. Accepted: the effect is limited to
 hLP-dominated pools.
 
-In such a pool, unpaid hLP funding interest can grow past the borrowed
-asset's cash, which is roughly the ordinary LPs' whole stake. Swaps and full
-hLP exits then stop: the curve has no ordinary inventory left to price
-against, and spending what backs the interest owed to ordinary LPs would move
-value from them. Partial hLP exits and ordinary srLP exits keep working, and
-swaps resume once anyone adds enough liquidity or the vault becomes insolvent
-at the EMA price and is frozen. No funds are lost. Accepted; a design change
-would settle hLP funding outside the curve.
+In such a pool an hLP exit that pays its vault's unpaid funding by selling on the
+curve can be refused: the thin ordinary inventory may not take that sale.
+Measured in 1% steps of unpaid funding: with ordinary LPs holding 7% of the pool,
+a full exit was refused from 9–10% of the vault's debt and a tenth of the vault
+from 59–63%; at 3%, a full exit from 4% and a tenth of the vault from 36–38%. So
+an exit given both vaults' srLP accounts ahead of its hook accounts (the prefix a
+deposit takes, which the SDK passes) first settles all the funding the vaults owe,
+as every swap does (`Market::settle_hlp_funding`): no tokens move, the price
+stays, and the vault's claim then repays its debt with no sale. Every exit then
+goes through, measured up to unpaid funding of nine tenths of the debt with
+ordinary LPs at 3% (decided with the user, 2026-12-24). An exit without those
+accounts pays by the sale, as before.
+
+Settling needs the borrowed token from the ordinary srLP: a rebuild pays a
+vault's funding out of the ordinary srLP's holding of it. Where the funding a
+vault owes exceeds that holding (ordinary srLP down to the locked minimum, or
+nearly: after exits of 99% with 5% of the vault's debt owed), no rebuild can
+pay it, and every swap and that vault's exits, with or without the accounts,
+are refused until an srLP deposit brings the borrowed token. Time makes it
+worse; ordinary srLP exits stay open. A deposit of about the owed funding on
+each side unblocks it. On a 1M-a-side CPMM pool with a 300k base vault, a 10%
+protocol markup and a 10% operator share, the vault owed 4,197,600 quote atoms
+after 50,000 slots and 34,264,800 after 400,000; a deposit of that much of
+each token let its full exit through, and the depositor's exit returned the
+deposit's value at the mark exactly (it sold the vault the owed quote for base
+1:1). Anyone can make the deposit, and the holder can deposit, exit and
+withdraw in one transaction. That funding was credited when it accrued:
+9.1% to the protocol, 9.1% to the operator, 40.9% to junior (its seed while
+junior holds nothing) and 40.9% to the ordinary srLP lane, which at the locked
+minimum no one can claim. Writing it off instead would cut the protocol's
+share, leave the other credits in place and take the rest from LP principal,
+junior first and then senior srLP, by then nearly all the vault's own; and the
+exit would still be refused (measured). Accepted with the owner, 2026-12-27. No funds are lost.
+
+Beside a pool emptied to the locked minimum the settlement itself is refused
+once funding has accrued: it takes each vault's funding in its borrowed asset
+from the ordinary inventory, which the locked minimum and junior cannot supply,
+so the exit fails with `InsufficientLiquidity` (`DenominatorOverflow` without
+the prefix). The rule stays (decided with the user, 2026-12-27). An srLP deposit
+of about the funding owed in each asset supplies it: the holder deposits, exits
+and withdraws that srLP in one transaction and gets the deposit back at the
+mark, less at most an atom of each token each way. The SDK builds that
+transaction (`DuskHlpExits.buildExit`; SDK README, "hLP exits beside an
+emptied pool").
+
+An hLP order's trigger (`preview_hlp_order_trigger`) reads the exit the order
+then makes with the same accounts: given the prefix, both settle the funding
+first; without it, both exchange the vault's shortfall at the mark (2.1.0), or
+price the sale where no ordinary book exists. The leverage delegate executes an hLP
+order only with the prefix (decided with the user, 2026-12-24), so an executor
+cannot fire a stop on the lower sale price. Protection orders' hLP exits go through
+the leverage delegate, which likewise requires the prefix (the SDK passes it), so
+those exits settle the funding first too and never sell for it at the sponsor's
+cost (a settling accrued repayment measured up to 1.18M compute units on
+native markets and 1.395M on oracle-guided ones). An hLP stop order settles twice,
+in its trigger and in its exit: up to 1.23M units on native markets, but on an
+oracle-guided market left without a swap for about 40 days or more it can pass
+Solana's 1.4M limit. Any swap settles the funding and brings it back under; the
+owner can always exit directly.
 
 Each market has two aggregate hLP vault records embedded in the `Market` account:
 
@@ -289,7 +357,7 @@ user target asset
   -> user receives hLP_target
 ```
 
-Closing hLP burns hLP shares, burns the vault's proportional srLP, repays the borrowed-side vault debt, and returns remaining target-side inventory to the user. hLP debt is denominated in the borrowed underlying asset and tracked on the aggregate hLP vault, not as borrower margin debt. The reserves also carry source-scoped `base_hlp_backing_inventory` and `quote_hlp_backing_inventory` fields for non-executable hLP backing, but no transition in this build credits them, so they are always zero. hLP exits still run the pro-rata release path, which releases nothing, and the custody invariant still counts the fields, which adds nothing. They are reserved layout, not a live accounting lane; a future writer would need its own conservation rules.
+Closing hLP burns hLP shares, burns the vault's proportional srLP, repays the borrowed-side vault debt, and returns remaining target-side inventory to the user. What the redeemed borrowed side holds beyond the repaid debt, or lacks of it, is the exit's part of the vault's residual, and it is exchanged with the other srLP at the mark, as the next swap's rebuild would exchange it: the exit is paid what a dust swap first would pay it, with no price impact, and the ordinary book is left as it was (2.1.0; selling on the curve underpaid a half exit of the vault surviving a terminal close by 195 bps, and others by 1.6 to 8.5 bps). On an oracle-guided market it converts at the worse of the bounded mark and the native curve's spot, in the pool's favour. Where no ordinary book exists (it would be negative on an axis, as when unpaid funding exceeds what the ordinary srLP holds of the borrowed token; see below) the exit sells on the curve as before, and a surplus worth less than one curve unit of the target sells for nothing and stays in the pool, as every quote's floor does. hLP debt is denominated in the borrowed underlying asset and tracked on the aggregate hLP vault, not as borrower margin debt. The reserves also carry source-scoped `base_hlp_backing_inventory` and `quote_hlp_backing_inventory` fields for non-executable hLP backing, but no transition in this build credits them, so they are always zero. hLP exits still run the pro-rata release path, which releases nothing, and the custody invariant still counts the fields, which adds nothing. They are reserved layout, not a live accounting lane; a future writer would need its own conservation rules.
 
 New deposits that increase funding must keep the resulting indexed hLP debt within
 the borrowed asset's cash. Swaps and flash settlements can rebuild a hedge above
@@ -299,6 +367,47 @@ and isolated leverage alone determine cash utilization for governance, ramps
 and the rate controller. Junior LPs still back potential hLP losses. All indexed
 funding therefore counts in the controller's shared junior-coverage calculation.
 
+**Daily hLP funding limit** (decided with the user, 2026-12-24). A vault hedges a
+deposit by borrowing the other asset at the ratio of the pool's ownership
+basis: the priced curve plus what lies off it, the unpriced remainder of paid
+funding and a frozen vault's carve-outs. That funding counts against a 24-hour leaky bucket per borrowed asset (`Market::hlp_funding_limit`):
+at most `max_daily_bps` of the borrowed asset's pessimistic borrow depth a day
+(`Market::daily_limit_for_side`), sized before the
+deposit. A deposit counts the funding it carries at the symmetric EMA price
+(`Market::hlp_funding_at_ema`): the off-curve part of the basis, which is stored
+and which no swap moves (a depth-refill step returns a bounded slice of it, at
+most half a base fee per trade), is carried from the curve's point at the spot price to its
+point at the EMA, and the hedge is sized on that basis. On an oracle-guided
+market an oracle report moves the price without moving reserves, which the
+curve's geometry would magnify, so there a deposit counts its value at the
+symmetric EMA price instead (decided with the user, 2026-12-24); that can differ
+from the funding the vault takes by the curve's reserve ratio over its price. An exit frees the same
+measure of what it takes out. Both run on the final curve of the instruction. A
+swap in the same transaction moves neither the EMA nor the carried part (to within
+0.1% for pushes up to 300 times the pool; larger pushes leave room for no more
+than a tiny deposit, counted accurately), so a swap before and after a deposit
+neither widens the day nor uses it up for others; the
+re-hedges swaps make at the curve price meter nothing. On a native market, with
+the EMA at the spot price the count is the deposit's own funding, on constant-product and
+concentrated curves, centred or not, beside an unpriced remainder or a frozen
+vault. The limit starts
+at 30% (`MAX_DAILY_HLP_FUNDING_BPS`, also the most it can be), and `extend_market`
+sets 30% on an older market. On the live market (slot 485,260,259) 30% is
+about 342 USDC of funding a day, about 109 META of META vault deposits, and 147
+META, about 459 USDC of USDC vault deposits (the curve sits off centre: a META
+deposit borrows about 3.12 USDC per META at an EMA price of 2.26). The operator changes it with
+`DailyHlpFundingLimit`, in the `DailyLimits` family (code 4), with the outflow cap. Rescues and closes that repay a
+vault free nothing; the bucket drains with time. A deposit past the limit fails
+with `HlpDailyLimitExceeded`, and `preview_hlp_deposit_capacity` caps its ceiling
+one count atom inside what the day has left (status `DailyLimitUsed` once none is).
+
+The limit and the oracle ceiling's loss record after it (`oracle_ceiling_loss`,
+see "Depth refill") are the last two fields of the `Market` account. A market
+created before them cannot be read until `extend_market` appends both (the limit
+at 30%, the record at zero), which anyone may call once; the payer funds the rent
+for the 130 extra bytes (5,248 to 5,378). Run it right after the program
+upgrade.
+
 hLP funding debt pays the full indexed rate. Its interest never rebates either
 the paying hLP or the opposite hLP: after the protocol split, only non-hLP srLP
 (and junior) receives the LP portion, with both vaults' srLP excluded from the
@@ -307,7 +416,11 @@ burned backstop. With no ordinary srLP holder, the credited LP liability stays
 backed but locked and cannot be captured by a later deposit. Ownership is fixed
 at recognition, not payment: interest is credited through the interest ledger
 to the holders of record when it accrues, and a later cash payment only settles
-that credit. Public-borrow interest and swap fees are unchanged and may still
+that credit. Every swap settles all the funding its active vaults owe. Only the
+protocol's share of it leaves reserve cash; a spot swap that leaves too little
+cash pays what is left, and the rest of that share stays in LP principal. Funding
+is never left owing across a trade, where the vault would owe it at whatever price
+the trade reached. Public-borrow interest and swap fees are unchanged and may still
 accrue to hLP-owned srLP under their normal rules.
 
 Automatic deleverage pays funding interest inside the paying hLP's
@@ -329,7 +442,11 @@ hLP-owned srLP is ineligible for that source. Direct retained principal is
 preserved separately. If rounding,
 convergence, debt, or cash bounds prevent a safe worsening path, the operation
 fails with `HlpSettlementUnavailable`; strictly restoring residual flow remains
-admissible.
+admissible. Whole-atom rounding is not a residual: a vault whose exposure is
+within one debt step plus one atom of the coarser mint counts as settled, so an
+entry is never refused because an atom of either mint is worth more than the
+dust allowance. An entry that ends settled moves a vault's value by at most
+about three such atoms, whatever state the vault started in.
 
 Every funding increase keeps total indexed hLP funding debt in the borrowed
 asset within that asset's current cash. This prevents repeated deposits or
@@ -355,13 +472,25 @@ payment stay on the live claims.
 `AmmState::hlp_funding_base_pricing_offset_nad` and
 `hlp_funding_quote_pricing_offset_nad` hold the unpriced remainder: ordinary
 inventory the curve does not price, as a non-positive offset from the ordinary
-inventory to the priced point. Funding payment and every kept loss leave one.
-Depth refill steps move it back toward zero ("Depth refill" below).
-The names predate the losses rule and are kept, so the account layout and IDL
+inventory to the priced point. Funding payment, every kept loss and a
+recenter bucket's release leave one. Depth refill steps move it back toward
+zero ("Depth refill" below). An LP deposit or exit scales the priced point with
+the shares that own it, on its price ray, and the remainder is what is left
+(`scale_hlp_pricing_point`), so neither moves the price. It does so beside an
+hLP vault even with no remainder: the vault's claims follow the reserves on
+both axes while its borrowed leg does not, so a move's change to the vault's
+opposite claim (its slice of an entrant's bucket premium, a hedge a write-off
+left stale) is booked as vault equity at the reserve ratio and would otherwise
+move the price. Without vaults and without a remainder the priced point is
+the reserves, which a share move scales on their own ray. An hLP exit changes no
+ordinary owners and keeps the priced point, whether or not it pays funding
+(`keep_hlp_exit_pricing_point`): against a hedge a write-off left stale until
+the next swap's rebuild, its change to the ordinary inventory is off the
+point's ray, and it stays unpriced remainder. The names predate the losses rule and are kept, so the account layout and IDL
 do not change.
 
-**Rounded dust cohorts.** Every swap rounds each vault's
-rebuilt srLP and debt down, so a cohort of a few receipts can be rounded to
+**Rounded dust cohorts.** A vault worth less than its shares can express is
+paid out to its holders as interest, so a cohort of a few receipts can hold
 nothing while its receipts stay outstanding. Only an explicit terminal
 settlement rotates a cohort, so such a vault keeps its receipt
 mint. The next deposit restarts it as a first deposit, one receipt per atom,
@@ -372,9 +501,88 @@ terminally settled cohort rotates instead. A vault that holds no position
 also does not keep the market from resetting at `MIN_LIQUIDITY`, so the last
 LP can exit in full. The swap account layout still counts its receipts.
 
+**Exact settlement.** A trade rebuilds each active vault, and the vault keeps its
+equity whole (`Market::settle_hlp_equity`). A vault hedges what its srLP claims
+of the other token with a debt in whole steps, so the debt misses the claim by a
+part of a step. That part can be worth a lot: after a trade many times the pool,
+one atom of the other token is worth as many of the target. So the debt is fixed
+first, just below the claim, and the srLP shares then follow from equity and debt
+together at the trade's end price, which is where the next trade marks the vault.
+Nothing passes to or from the srLP outside the vault.
+
+A share claims about one atom of each mint at launch and can be worth more
+later: whoever launches a market can trade against its own liquidity
+until a share is worth thousands of atoms. The part of a share a vault cannot
+hold is therefore credited to its holders at once, as interest, down to the part
+of an atom. Where a share is coarse, trades slowly turn a vault's principal into
+interest its holders can claim; nothing is lost. On an ordinary market it is an
+atom now and then.
+
+One debt step plus one share's claim is a borrowed-token tolerance
+(`hlp_rounding_atoms`). The final ownership fraction can differ from the
+fraction used to choose the debt. A rebuild can therefore leave a larger
+difference. The hLP entry controller separately values that difference at
+the installed mark and checks rounding and dust. The srLP rebuild check
+compares the recorded leg with the normalized claim.
+
+**Repeat hLP deposits.** Price an additional deposit at the mark from before entry. Principal belongs to all principal receipts. Only live receipts share the waiting swap fees and the live credit from this rebuild. Use the upper value of existing equity and the lower value of post-entry equity to cap the entrant's credit. Check both the value retained by live holders and the value received by the entrant, using the upper post-entry valuation for the latter. This can reduce the number of receipts issued. The caller's minimum output still applies. The first deposit and the existing dust restart have separate rules.
+
+**Rebuild leftovers and free exits.** A rebuild assigns whole shares and debt to each vault. It rounds the remaining value down to whole target atoms. With 50 live receipts out of 100 principal receipts and three whole atoms left, the live holders are credited one atom. The approved destination for the other two is protocol revenue. A first deposit has no prior cohort, so its credit waits for the first mint. The fraction smaller than one atom is separate from the ownership split. After funding settles, the protocol receives the smaller of the two atoms due and the available cash. With only one cash atom available, one goes to the protocol and the other stays in the pool. No future payment is owed. The ordinary rebuild books the funded amount once and preserves the pricing point within the resulting inventory.
+
+Ordinary srLP and single-sided hLP exits, including automated exits, pay no extra
+settlement rounding fee. When an exit requires a rebuild, the vault absorbs
+the fractional cost. Full leverage closes and liquidations also remain exempt.
+
+**Settlement rounding.** For the chargeable operations listed below, each
+eligible active vault receives one atom of its target per charged rebuild,
+valued in the asset paid and rounded up, less what the vault
+is sure to earn from the trade's own claimable fee (`SettlementRounding`). The
+atom is valued at spot or at the price EMA, whichever is higher, so a push does
+not cheapen it. Nothing rounds the other way, so senior and junior are owed
+nothing.
+
+The swap quote uses the higher conversion at the start of the trade or
+the directional EMA. Settlement values rounding at the end of the trade.
+If these differ, the trader pays no further charge and the vault bears
+any shortfall after fee credit. Free exits remain exempt.
+
+| Action | Pays each active vault |
+|---|---|
+| Swap, leverage decrease, partial close | for one rebuild |
+| Leverage open, increase that borrows | for two: the second is the full close that follows |
+| hLP deposit | for one, to the other vault |
+| Full leverage close, liquidation, flash rescue, hLP exit, srLP deposit or exit | nothing |
+
+- On an ordinary trade the vault's part of the fee covers it and nothing is paid. A
+  payment remains on dust and for a vault too small to earn an atom from the fee. It is one or
+  two atoms a vault: about a tenth of a cent on an 8-decimal token at $100,000, and
+  $0.000002 on a 6-decimal dollar token.
+- So a very small vault collects an atom or two from every trade, whatever its
+  size. Traders pay it. This is accepted: left out, it could be drained of the
+  same atoms.
+- The trade is priced on what is left. `SwapExecuted.amount_in` is the whole
+  input, so `amount_in - amount_in_after_fee` can exceed the reported fees by the
+  payment. A trade no larger than the payment fails with
+  `InsufficientOutputAmount`.
+- No position is too small to leave: a full close never pays. One opened before
+  the first vault paid nothing for its close either, so that close costs each
+  vault less than an atom. A liquidation never pays because it must never fail on
+  its size, and no one can repeat it at will. A flash rescue needs funding the
+  vault really owes.
+- The payment is an LP fee outside the curve. It moves neither the price nor a
+  hedge, and waits with the vault's other swap fees of the slot.
+- The holders an hLP deposit joins are not paid: its receipts are priced on the
+  vault's exact value (`hlp_exact_nav`), so it takes nothing from them.
+- Values are read to a market unit: a trillionth of a token, or an atom of a mint
+  with more than twelve decimals. A trade x times the pool makes one such unit of
+  the token it takes out worth about x squared of the other, so in a market with no
+  swap fee a trade 30,000 times the pool can still move about 6,000 atoms of a
+  6-decimal token ($0.006) out of a vault. The fee on its input is far more. The
+  gain falls with the square of the pool's size.
+
 ## Borrowing Limits
 
-Public borrowing on each side draws on a 24-hour leaky bucket sized by `max_daily_borrow_bps`. Principal repaid through the public repay path frees capacity again, so borrowing and repaying in the same slot cannot exhaust the limit for other borrowers. A liquidation frees only the principal its recovery repaid; principal a write-off loses frees none. Internal hLP funding and isolated leverage do not use the bucket.
+Public borrowing has no daily limit of its own. The outflow circuit breaker limits it: every `borrow` is metered as an outflow, and borrows share a capped part of each day's outflow with payouts (see "Outflow circuit breaker"). hLP deposits have their own daily funding limit (see "Daily hLP funding limit").
 
 Withdrawing collateral from a position with debt is limited by the position alone: the liquidation CF re-issued for the collateral that remains (below). Market health does not gate it (see "Market health is priced, not gated"), so a withdrawal may lower market health. Positions without debt withdraw freely. This was decided with the user on 2026-12-10. The floor-crossing rule it replaced protected no funds, since each position's own CF already bounds its withdrawal, and every fix to it opened another way around it. The cost: the re-issue judges crowding no worse than when the CF was issued, so in a market that has since become more crowded, withdrawals can lower total cover further than today's crowding alone would allow. The LPs carry that, junior first. This is a design assumption, not a vulnerability; do not report it. In a wiped market, risk is frozen at its last observation, so a position that owes either asset cannot withdraw any collateral, even collateral that backs none of its debt; it repays first, which a wiped market still allows.
 
@@ -382,11 +590,11 @@ Each borrow position stores a liquidation CF per debt asset. It is size-aware: i
 
 ## Outflow circuit breaker
 
-Every instruction that moves assets into or out of market custody, except swaps, liquidations and hLP rescues, is metered by the physical balance change of the market's canonical vaults. Per side, cash-spending outflows must fit 10% of a pessimistic cash floor per 24 hours and every outflow 10% of the custody floor (protocol share set by the futarchy authority; an optional smaller absolute cap set by the operator). Outflows are counted gross: a deposit adds no room. The breaker is the last line of defense, so it reads no price and gives no room for deposits; the only user-moved input is the vault balances behind its floors, which loosen the cap only slowly. Decided with the user on 2026-12-17 (swaps) and 2026-12-18 and 2026-12-19 (liquidations, hLP rescues, deposit room). This is a design assumption, not a vulnerability; do not report it. A bug that pays out through a swap, liquidation or hLP rescue is not capped, and anyone can keep a meter full, for transaction fees and little capital, by depositing and withdrawing their own tokens for as long as they repeat it. Over the cap the instruction reverts and the user retries as capacity refills; `preview_outflow` shows what fits. A payout its holder cannot size (`harvest`, a referral claim, `withdraw_repaid_leverage`) instead pays what fits now and leaves the rest owed. Up to five guardian keys (`MAX_GUARDIANS`) can each switch reduce-only and a per-market withdrawal pause on, never off; the deployer is the first at init, and the futarchy authority replaces the whole list with `configure_outflow_breaker`. This is the one intended limit on exits besides the pause; it is not a market-health gate. Design, measurements and residuals: `docs/OUTFLOW_BREAKER.md`.
+Every instruction that moves assets into or out of market custody, except swaps, liquidations and hLP rescues, is metered by the physical balance change of the market's canonical vaults. Per side, cash-spending outflows must fit 10% of a pessimistic cash floor per 24 hours and every outflow 10% of the custody floor (protocol share set by the futarchy authority; an optional smaller absolute cap set by the operator). Outflows are counted gross: a deposit adds no room. The breaker is the last line of defense, so it reads no price and gives no room for deposits; the only user-moved input is the vault balances behind its floors, which close half of a rise per day, so a large deposit that stays raises the cap within the day. Decided with the user on 2026-12-17 (swaps) and 2026-12-18 and 2026-12-19 (liquidations, hLP rescues, deposit room). This is a design assumption, not a vulnerability; do not report it. A bug that pays out through a swap, liquidation or hLP rescue is not capped, and anyone can keep a meter full, for transaction fees and little capital, by depositing and withdrawing their own tokens for as long as they repeat it. Over the cap the instruction reverts and the user retries as capacity refills; `preview_outflow` shows what fits. A payout its holder cannot size (`harvest`, a referral claim, `withdraw_repaid_leverage`) instead pays what fits now and leaves the rest owed. Up to five guardian keys (`MAX_GUARDIANS`) can each switch reduce-only and a per-market withdrawal pause on, never off; the deployer is the first at init, and the futarchy authority replaces the whole list with `configure_outflow_breaker`. This is the one intended limit on exits besides the pause; it is not a market-health gate. Design, measurements and residuals: `docs/OUTFLOW_BREAKER.md`.
 
 ## Market health is priced, not gated
 
-Decided with the user on 2026-12-11. No action is gated on market health: borrowing, hLP deposits, collateral withdrawals, LP exits, operator parameter changes and concentration ramp steps proceed at any market health, and there is no market health floor. Borrowing is limited by reserve cash, the borrower's own CF and the daily borrow bucket, and refused in a wiped or reduce-only market. This is a design assumption, not a vulnerability; do not report it. The floor this replaced (110% by default) gated borrowing, hLP deposits, operator changes and ramp steps. Findings about it close with it.
+Decided with the user on 2026-12-11. No action is gated on market health: borrowing, hLP deposits, collateral withdrawals, LP exits, operator parameter changes and concentration ramp steps proceed at any market health, and there is no market health floor. Borrowing is limited by reserve cash, the borrower's own CF and the outflow circuit breaker, and refused in a wiped or reduce-only market. This is a design assumption, not a vulnerability; do not report it. The floor this replaced (110% by default) gated borrowing, hLP deposits, operator changes and ramp steps. Findings about it close with it.
 
 Market-wide risk is priced instead:
 
@@ -531,6 +739,24 @@ Emergency settlement and the native hLP terminal close price the configured curv
 
 **Accepted: the settled position carries depth drops.** Before, settlement priced on the depth EMA alone: liquidity added, held four minutes and withdrawn made the pool look 1.94x deeper, and the LPs who stayed paid the settled position about 12.6% more on a sale of 30% of the pool. Now the settled position absorbs a depth drop at once, including an LP exit just before its sale; settlement never pays more than the live pool would. Until the depth EMA follows newly arrived liquidity (a few half-lives, about ten minutes each at the default) it can be paid less than the deeper live pool would pay. An LP who withdraws to lower a settlement gains nothing: the difference goes to the LPs who stay. See `docs/LIQUIDATION_DECISIONS.md`, 2026-12-09.
 
+### When a settlement must wait
+
+A settlement can fail even if the market still has value in the other token.
+If rebuilding needs positive inventory on both sides and one side has none
+left, the operation stops. The same applies when a required ordinary book
+balance would be negative. This check applies to the inventory the operation
+actually needs, including frozen adjustments. It does not assign the shortfall
+to another holder or automatically open a deficit.
+
+A terminal flash close also checks cash in the borrowed token. The cash on
+hand plus the buyer's payment must cover the surplus credited to departing
+holders, even when that credit stays on the ledger. For example, if a vault
+has a claim of 524 units and owes 520, it needs four units of existing cash.
+A larger buyer payment increases both cash and the surplus by the same amount.
+
+If either check fails, the transaction rolls back. A retry can succeed after
+the relevant balance changes. There is no guaranteed time to completion.
+
 ### Losses never move the price
 
 No write-off, close or rescue moves the executable price or adds depth (decided with the user, 2026-12-16). Losses are still booked at EMA values, junior first, as above; only the curve stops following them.
@@ -541,7 +767,6 @@ Before, a write-off took the written-off debt off the debt side's curve reserve,
 - The point is shrunk down its price ray only as far as the inventory left requires, so spot is unchanged; it never scales up (`ConcentratedCurvePoint::within_inventory`). Inventory the point no longer covers stays an unpriced remainder in `hlp_funding_*_pricing_offset_nad`, until trading returns it ("Depth refill" below).
 - The keep functions take a `PricingPoint`, which only `Market::pricing_point_before_loss` and a liquidation trade's endpoint make. Keeping the inventory instead re-prices the whole remainder: after a 600k write-off that sent spot 1.0 to 0.25 and left a 391k arbitrage.
 - The leverage reference takes the remainder off cash (`admitted_cash`): seized collateral sitting in cash backs no depth. Counting it made the reference 2.2x the priced depth after write-offs on both sides. The remainder is taken first from the ordinary LPs' srLP share of the principal lent from that side (fixed and isolated, as recorded for the slot; the hLP vaults' claims own the rest), and only the rest off cash. The first version took it first from everything in the curve reserve that is not cash, which also holds the hLP vaults' synthetic borrowed legs; on any market with an hLP vault borrowing that asset it took nothing off, and the reference was 1.12x to 1.41x cash less the remainder.
-- A liquidation sold through the curve keeps its trade's endpoint, which already holds the compounded LP fee, so after the hLP rebuild it keeps that endpoint once more. Without it, fee compounding priced that fee twice and the close ended up to 3.9e-4 below the same sale as a plain swap.
 
 Measured on the same 1M-a-side pool (`src/tests/transitions/losses_keep_price.rs`): the drain, write-off and back-run now nets the taker -258k to -424k, and the same with a 100k position -6.8M on the SDK default (before +1.42M). An honest 600k write-off leaves no arbitrage, and LPs lose 23.7k, the EMA shortfall plus the caller reward, against 417k before. A push either way before a write-off ends below the honest caller's reward on every curve tested (before, up to +1.04M). Swaps both ways and LP exits still run after write-offs on every shape and decimal pair tested, and no write-off is refused for it.
 
@@ -552,22 +777,22 @@ Right after a loss the remainder is idle. Write-offs in one direction compound, 
 Trading returns the remainder to the priced point (owner decision, 2026-12-22). Every settled swap that is not a liquidation sale takes one step from the remainder of the token its fee was paid in (`Market::refill_depth_from_fee`):
 
 ```text
-moved = min(remainder, base fee / 2, the LPs' share of the base fee less its compounded part)
+moved = min(remainder, base fee / 2, the LPs' share of the base fee)
 ```
 
-The base fee here is the fee at the configured rate (`swap_fee_bps`): a launch schedule's premium above it funds nothing, so a launch market takes ordinary-sized steps. The refill draws only on the part of the LP fee that is not compounded (the compounded part rounded up): a compounded fee lands in the curve at the trade's endpoint, where a pusher who unwinds takes part of it back, so it cannot cover a step. A market compounding 100% of the LP fee therefore does not refill until its compounding is lowered; lending markets should compound under 100%.
+The base fee here is the fee at the configured rate (`swap_fee_bps`): a launch schedule's premium above it funds nothing, so a launch market takes ordinary-sized steps. Every swap fee is paid in the asset the trade pays in, so trades in each direction refill their own side's remainder.
 
 - **Where.** A spot swap takes its step in `PreparedSwap::finalize_state`, at its own endpoint, before the trade is recorded, so the trade end, the AMM EMA, volatility and the risk snapshot see the curve the step left. A leverage open, increase (margin-only included), decrease, partial or full close takes its step last, after the position's checks and receipt (`Market::refill_depth_after_trade`): the checks never see it, and its move is recorded as a second trade in the same slot. Liquidations, flash settlements and EMA inventory settlements fund nothing.
 - **What it reads.** The fee the trade paid. No price, clock, slot or new state: the step only moves the existing offset toward zero, never past the inventory, and refits the curve at the same center. A step the curve cannot be fitted at is skipped; only a broken invariant fails the trade.
 - **Why a push cannot use it.** A step hands everyone else at most its own size in value, and the trade that funded it paid at least twice that, of which the LPs keep at least the step's size as claimable fees that no unwind takes back. A push held for any number of slots therefore gains at most half the fees it pays, and pays again to unwind; with no trade there is no step, so price, the risk EMA and collateral values never drift on their own. Dynamic surcharges fund nothing: they are largest exactly where a trade pushed furthest, and one surcharge-funded step moved spot 628 bps where the base-fee step moved 8.5.
-- **Oracle markets.** The refill restores executable depth but not recognized risk depth. A step is a neutral checkpoint for the recognized-depth ceiling, which falls at losses and otherwise only scales with supply, so on oracle-guided markets borrow and leverage capacity recovers after a loss only through deposits. After a 100k write-off on a guided market at 0.999, native depth returns from 0.899 to 0.991 of the start while recognized depth stays at 0.899. A step's tail depends on where the native point sits, which an oracle-priced trade moves at no cost, so raising the ceiling by it is not bounded by what the loss took: measured up to 1.036x the pre-loss tail with steps placed at a held push, and 1.09x the pre-loss ceiling on a compounding market whose loss the ceiling-to-tail gap absorbed. Planned upgrade: one stored field recording what losses took from the ceiling per share, so the refill may raise it by at most that. It is a market layout change, to bundle with the next one; markets with losses before that upgrade start the field at zero.
-- **LPs.** A step never costs the LPs more than the claimable fee they keep (their share of the base fee less its compounded part), and governance caps the protocol's share of the base fee below half (`MAX_PROTOCOL_SWAP_SHARE_BPS`, 4,999 bps), so the LPs keep more of every fee than its step can cost them.
+- **Oracle markets.** The recognized-depth ceiling falls at losses and otherwise scales with supply. Each loss adds what it took from the ceiling to a stored record (`Market::oracle_ceiling_loss`, held at the ceiling's supply and rescaled with it when the curve shape changes), and a refill step raises the ceiling by the tail it returned, at most the record, which it draws down. So borrow and leverage capacity on oracle-guided markets recovers after a loss through the refill, never above the ceiling's level before the losses, as well as through deposits. A step's tail depends on where the native point sits, which an oracle-priced trade moves at no cost; without the record a raise reached 1.036x the pre-loss tail with steps placed at a held push. Markets extended by `extend_market` start the record at zero, so losses before the upgrade are not given back.
+- **LPs.** A step never costs the LPs more than the claimable fee they keep (their share of the base fee), and governance caps the protocol's share of the base fee below half (`MAX_PROTOCOL_SWAP_SHARE_BPS`, 4,999 bps), so the LPs keep more of every fee than its step can cost them.
 - **Pace.** Half a base fee of the remainder token's sales: at 30 bps, 667 times the idle amount must be sold. On the SDK default a 10% write-off refills in 132 / 13 / 2.6 days and a 60% one in 800 / 80 / 16 days at a daily turnover of 1x / 10x / 50x the pool's value. Depth then returns to the level the marked loss implies.
-- **Market configuration.** On one-token-fee markets (`SWAP_FEE_COLLECT_BASE_ONLY` / `SWAP_FEE_COLLECT_QUOTE_ONLY`) a remainder in the non-fee token never refills. Lending markets should use the input-asset fee mode (`SWAP_FEE_COLLECT_INPUT_ASSET`), so both sides refill. Every fee-asset switch rule tried was broken in independent review (a state-dependent fee term hands a lever to whoever flips it), and no conversion of the fee is safe. Converting would also read a price. Lending markets should also compound under 100% of the LP fee: a market compounding all of it does not refill until `compounding_fee_bps` is lowered, after which the next swaps step again.
-- **Accepted limits.** A write-off that leaves only a sliver priced (debt-side cash drained before it) effectively never refills: the sliver's fees are too small. After every LP exits, the `MIN_LIQUIDITY` reset zeroes the offsets and the next deposit restarts the curve at the dust's inventory ratio, not the kept price: 0.251 after an honest 600k write-off on a market at 1.0, so arbitrage takes about 20% of the first deposit (needs zero debt, no holder loses); a re-entry seed at the kept price is a separate follow-up.
+- **Accepted limits.** A write-off that leaves only a sliver priced (debt-side cash drained before it) effectively never refills: the sliver's fees are too small.
+- **Emptied pool.** When every LP has left (zero debt, no hLP holding), the `MIN_LIQUIDITY` reset pays what holders are owed from cash first (credited interest and the protocol's unpaid share), the retained bucket included, and books the rest, which has no owner, to the protocol fee lane (`interest_protocol_fee_liability`). It also clears the launch price. The next deposit is a first deposit: on a guided market at its oracle price, on any other at its own price, so nothing the departed LPs left prices it. Junior seed compounding (`compound_junior_seed`) waits for that deposit, as it waits for the first launch. Inside the launch-fee window the relaunch price becomes the fee schedule's reference.
 - **Not used, and why.** A step per slot (or any slot-metered rule) pays a push held long enough: from 3 slots on the SDK default. A refill gated on the EMA reads a price and stalls at the fee band's edge. Pricing the remainder at once re-opens the Omnipair v1 drain.
 
-Tests: `src/tests/transitions/depth_refill.rs`, including a regime matrix of 294 rows (curve shapes, oracle weights, dynamic fees, fee-collect modes, compounding, protocol shares, hLP vaults and a frozen vault, both remainder sides, decimal pairs, pool sizes, and every spot and leverage trade).
+Tests: `src/tests/transitions/depth_refill.rs`, including a regime matrix (curve shapes, oracle weights, dynamic fees, protocol shares, hLP vaults and a frozen vault, both remainder sides, decimal pairs, pool sizes, and every spot and leverage trade).
 
 ## Referral Interest Sharing
 
@@ -590,7 +815,7 @@ The runtime cap is governed through `update_protocol_revenue` and applies when a
 
 ## Swaps And Rebalancing
 
-`swap` is the Dusk swap entry. It transfers inventory, applies the market's exact CPMM or Dusk Concentrated AMM reserve curve, charges the configured base plus divergence/volatility fees, splits LP-owned fees between governed ordinary-principal compounding and reserve-custodied claimable liabilities, and checkpoints both aggregate hLP vaults in O(1).
+`swap` is the Dusk swap entry. It transfers inventory, applies the market's exact CPMM or Dusk Concentrated AMM reserve curve, charges the configured base plus divergence/volatility fees in the input asset, records LP-owned fees as reserve-custodied claimable liabilities, and checkpoints both aggregate hLP vaults in O(1).
 
 The divergence potential is Huber-capped at the configured marginal share, and
 both divergence and volatility receive explicit gross-input budgets. Together
@@ -671,7 +896,8 @@ custody moves at 4.
 
 `SwapExecuted` is the single canonical spot-swap receipt whether or not inline
 hLP settlement changes tokens. It identifies the input by `asset_in_side`,
-reports the trader's exact debit and net output credit, separates the three
+reports the trader's exact debit and the output before the output mint's transfer
+fee, separates the three
 fee components and retained surcharge, and records the final live reserves
 after every inline state change. It also records the market immediately
 after the swap: the internal srLP supply and, for each side, the spot price and
@@ -684,7 +910,8 @@ price is not a function of reserves alone, so these prices come from the
 program rather than from indexer math. Fee totals, controller telemetry, and
 hLP residuals remain in previews or account state instead of the event. The
 total swap fee is the sum of the three fee components; the nominal
-claimable portion is that total minus `retained_fee` and `compounded_fee`.
+claimable portion is that total minus `retained_fee`. `compounded_fee` is
+always zero; it stays so the event layout does not change.
 Swap, hLP, and lending-liquidation
 receipts use the same CPI-event mechanism as every other Dusk event, so
 indexers recover all protocol events reliably from inner instructions.
@@ -703,7 +930,7 @@ different.
 
 - srLP supply is backed by paired base/quote principal accounting.
 - No operation mints srLP without corresponding reserve value.
-- srLP principal reserves (`curve_reserve`) exclude reserve-custodied swap-fee liabilities, protected recenter reserves, credited interest and the protocol's unpaid interest share. Retained surcharge becomes srLP principal only in the center move it funds.
+- srLP principal reserves (`curve_reserve`) exclude reserve-custodied swap-fee liabilities, protected recenter reserves, credited interest and the protocol's unpaid interest share. Retained surcharge becomes priced depth only in the center move it funds. A bucket released when the operator removes its controller, or by the ramp step that reaches CPMM, becomes srLP principal as unpriced remainder at the price before it (`release_protected_recenter_reserves`), and the depth refill prices it with trading fees.
 - A physical reserve vault must contain at least executable `cash_reserve + swap_fee_custody_balance + base_hlp_backing_inventory + quote_hlp_backing_inventory + protected_recenter_reserve` (the two backing-inventory terms are reserved and always zero; see above) plus the protocol's booked and pending interest liabilities; protocol transitions conserve that accounted total exactly, while unsolicited token donations are tolerated but remain non-executable. Credited interest is paid from `cash_reserve` as it allows.
 - Base fees and lending interest never fund concentration recentering.
 - A normal trade checkpoints the current curve as economically neutral; retained dynamic surcharge is the only swap path that creates protected recentering budget.
@@ -713,7 +940,7 @@ different.
   applied curve. Public borrowing deliberately uses a stricter full-range-tail
   CPMM shadow curve.
 - An hLP deposit that increases funding must leave aggregate indexed funding debt within cash on that side. Solvent vaults can use external flash recovery; terminal closure uses native `close_insolvent_hlp` or full hLP flash settlement.
-- A frozen vault's partial flash rescue is judged on its EMA-point claims: its pro-rata srLP claims where a fee-free swap from the priced point would bring the mark to the symmetric base risk EMA. On an oracle-guided curve that point lies on the swap invariant, not on the native curve through the current point, which a push would move. Its short and the payment are valued at the symmetric EMA, and the released collateral at the higher of the EMA and the live target spot. The quote records the vault's resulting equity (`reference_equity`); settle resumes the vault with exactly that equity and keeps the executable price where it was, and the ordinary book takes the difference from the live mark. A swap in the same transaction therefore moves nothing the rescue judges or the vault keeps. The quote still runs only while each symmetric risk EMA is within 1% (`HLP_FROZEN_RESCUE_MAX_DIVERGENCE_BPS`) of the directional EMAs: at most 1% above its own asset's, and at most 1% below the price the other asset's implies. A base vault reads only the base EMA, so only the base EMA's two checks apply to it; a quote vault, whose point is read at the base EMA and its reference at the quote EMA, gets all four. After a genuine move the EMA point trails spot, and the band bounds what that lag moves between the vault and ordinary LPs, up to about 0.55% of the vault at the band edge on 50-500x curves. A directional EMA follows a fall at once, so the band catches the lag after a move either way; it reads no spot price, and since a swap can only lower a directional EMA, a push in the transaction can only close it. On an oracle-guided curve a genuine move arrives with a report, which moves the mark without a trade; every trade therefore caps the directional EMAs at the mark it started from as well as its final mark, so a push that undoes a report in the same transaction still records it. The other operations that settle without observing a report bound before them, the terminal hLP closes (flash and native `close_insolvent_hlp`) and a flash-liquidation settle that books a pool loss, cap at their start mark the same way, although each keeps the priced point; every other operation observes the bound report before it moves the mark, or leaves the mark where it is. Settle has no price band, so a keeper may sell the released collateral through Dusk inside the session; settle still refuses a vault whose equity at the live mark is negative. Terminal closes, flash and native, still decide on and release the vault's live claims, since they burn its live srLP shares; neither moves the price, and the full flash close's discount is judged on the EMA-point claims. A push cannot force one on a vault that is solvent at its EMA point: at one price a curve position is worth least at that price's point. A push that lifts a terminal vault out of the close lands in the partial rescue, which reads the EMA point and refuses it. After a genuine move the rescue waits for the EMAs: about 2.4, 3.5 and 4.7 half-lives for 5%, 10% and 20% falls on every curve (24 to 47 minutes at 10-minute half-lives), and 4.9 to 7.7 half-lives for a quote vault after 30% to 200% base rises; a base vault does not wait for the quote EMA.
+- A frozen vault's partial flash rescue is judged on its EMA-point claims: its pro-rata srLP claims where a fee-free swap from the priced point would bring the mark to the symmetric base risk EMA. On an oracle-guided curve that point lies on the swap invariant, not on the native curve through the current point, which a push would move. Its short and the payment that clears it are valued at the symmetric EMA, and the released collateral at the higher of the EMA and the live target spot, as is any payment beyond the short. The quote records the vault's equity (`reference_equity`) and the session what remains of it after the payment and the release (`resumed_equity_nad`); settle resumes the vault with exactly that and keeps the executable price where it was, and the ordinary book takes the difference from the live mark. A swap in the same transaction therefore moves nothing the rescue judges or the vault keeps. The quote still runs only while each symmetric risk EMA is within 1% (`HLP_FROZEN_RESCUE_MAX_DIVERGENCE_BPS`) of the directional EMAs: at most 1% above its own asset's, and at most 1% below the price the other asset's implies. A base vault reads only the base EMA, so only the base EMA's two checks apply to it; a quote vault, whose point is read at the base EMA and its reference at the quote EMA, gets all four. After a genuine move the EMA point trails spot, and the band bounds what that lag moves between the vault and ordinary LPs, up to about 0.55% of the vault at the band edge on 50-500x curves. A directional EMA follows a fall at once, so the band catches the lag after a move either way; it reads no spot price, and since a swap can only lower a directional EMA, a push in the transaction can only close it. On an oracle-guided curve a genuine move arrives with a report, which moves the mark without a trade; every trade therefore caps the directional EMAs at the mark it started from as well as its final mark, so a push that undoes a report in the same transaction still records it. The other operations that settle without observing a report bound before them, the terminal hLP closes (flash and native `close_insolvent_hlp`) and a flash-liquidation settle that books a pool loss, cap at their start mark the same way, although each keeps the priced point; every other operation observes the bound report before it moves the mark, or leaves the mark where it is. Settle has no price band, so a keeper may sell the released collateral through Dusk inside the session; settle still refuses a vault whose equity at the live mark is negative. Terminal closes, flash and native, still decide on and release the vault's live claims, since they burn its live srLP shares; neither moves the price, and the full flash close's discount is judged on the EMA-point claims. A push cannot force one on a vault that is solvent at its EMA point: at one price a curve position is worth least at that price's point. A push that lifts a terminal vault out of the close lands in the partial rescue, which reads the EMA point and refuses it. After a genuine move the rescue waits for the EMAs: about 2.4, 3.5 and 4.7 half-lives for 5%, 10% and 20% falls on every curve (24 to 47 minutes at 10-minute half-lives), and 4.9 to 7.7 half-lives for a quote vault after 30% to 200% base rises; a base vault does not wait for the quote EMA.
 - hLP debt shares stay matched to aggregate hLP vault debt.
 - hLP operations never use srLP-denominated debt.
 - Isolated leverage debt contributes to utilization without entering normal borrower health.
@@ -850,7 +1077,7 @@ grossed up. The SDK's `firstDepositQuoteCredit` computes the credit and
 `firstDepositQuoteDeposit` the `quote_deposit_amount` that delivers it. The price the deposit seeds must also lie within 10 bps of the
 bootstrap price (`FIRST_DEPOSIT_PRICE_TOLERANCE_BPS`): one atom is a large
 share of a dust deposit's cost, and seeding far from the bootstrap price would
-start a base-only-fee market with launch-fee progress already counted. Such a
+start a price-milestone launch market with launch-fee progress already counted. Such a
 deposit fails with `InvalidSettlementPrice`, in the preview too.
 
 The 10 bps bound means a bootstrapped first deposit must cost about 1,000

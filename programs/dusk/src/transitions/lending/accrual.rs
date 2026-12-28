@@ -72,7 +72,7 @@ impl Market {
         let ceiling = shares
             .into_iter()
             .filter(|s| *s != 0)
-            .map(|s| (exclusive - 1) / s)
+            .map(|s| div_rem_native(exclusive - 1, s).0)
             .min()
             .ok_or(ErrorCode::BrokenInvariant)?;
         require_gte!(ceiling, index, ErrorCode::BrokenInvariant);
@@ -109,11 +109,12 @@ impl Market {
             })
             .and_then(|v| v.checked_add(remainder))
             .ok_or(ErrorCode::MarketMathOverflow)?;
+        let (fraction_whole, next_remainder) = div_rem_native(fraction, denominator);
         let next = index
             .checked_add(base_whole)
             .and_then(|v| v.checked_add(markup_whole))
-            .and_then(|v| v.checked_add(fraction / denominator))
+            .and_then(|v| v.checked_add(fraction_whole))
             .ok_or(ErrorCode::MarketMathOverflow)?;
-        Ok((next, fraction % denominator))
+        Ok((next, next_remainder))
     }
 }

@@ -14,7 +14,6 @@ fn amm_market(markup: u16, operator_share: u16) -> Market {
     market.debt.base_borrow_index_nad = NAD as u128;
     market.debt.quote_borrow_index_nad = NAD as u128;
     market.add_liquidity(1_000_000 * UNIT, 1_000_000 * UNIT).unwrap();
-    market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
     *market.amm = AmmState::default();
     market.prepare_amm_for_swap(1).unwrap();
     market.risk.base_price_ema_e18 = PRICE_SCALE;
@@ -72,7 +71,6 @@ fn wipe(market: &mut Market, asset: MarketAsset) {
     market.deposit_collateral(&mut a, asset.opposite(), 3_000_000 * UNIT).unwrap();
     market.borrow(&mut a, asset, 200_000 * UNIT, 0, 1).unwrap();
     for _ in 0..2 {
-        market.side_mut(asset).daily_borrow_bucket = Default::default();
         market.borrow(&mut a, asset, 175_000 * UNIT, 0, 1).unwrap();
     }
     accrue(market, asset, 15_000);

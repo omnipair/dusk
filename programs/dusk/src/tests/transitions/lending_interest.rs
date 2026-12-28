@@ -76,6 +76,8 @@ fn test_market(base_cash: u64, quote_cash: u64) -> Market {
         reduce_only: false,
         bump: 255,
         outflow: Default::default(),
+        hlp_funding_limit: Default::default(),
+        oracle_ceiling_loss: 0,
     }
 }
 
@@ -739,4 +741,8 @@ fn fee_token_repayment_pays_only_its_own_transfer_fee() {
         assert_eq!(market.base_side.fees.ledger.protocol_unpaid, 0);
         market.assert_market_invariants().unwrap();
     }
+}
+
+mod formal {
+    include!("../formal/accrual.rs");
 }

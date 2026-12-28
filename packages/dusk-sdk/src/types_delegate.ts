@@ -8,7 +8,7 @@ export type LeverageDelegate = {
   "address": "DeLeg2Ls6rAdG8z3tgt8u8XKJh3La96zVFX2GFYaRsim",
   "metadata": {
     "name": "leverageDelegate",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "spec": "0.1.0",
     "description": "Permissionless leverage delegation strategies for Omnipair V2 (Dusk)"
   },
@@ -311,6 +311,185 @@ export type LeverageDelegate = {
           }
         }
       ]
+    },
+    {
+      "name": "cancelFeeOrder",
+      "discriminator": [
+        229,
+        70,
+        34,
+        140,
+        64,
+        127,
+        187,
+        236
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "order"
+          ]
+        },
+        {
+          "name": "order",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  101,
+                  101,
+                  95,
+                  111,
+                  114,
+                  100,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "relations": [
+            "order"
+          ]
+        },
+        {
+          "name": "baseMint"
+        },
+        {
+          "name": "quoteMint"
+        },
+        {
+          "name": "srlpMint"
+        },
+        {
+          "name": "agentBaseAccount",
+          "writable": true
+        },
+        {
+          "name": "agentQuoteAccount",
+          "writable": true
+        },
+        {
+          "name": "agentSrlpAccount",
+          "writable": true
+        },
+        {
+          "name": "ownerBaseAccount",
+          "writable": true
+        },
+        {
+          "name": "ownerQuoteAccount",
+          "writable": true
+        },
+        {
+          "name": "ownerSrlpAccount",
+          "writable": true
+        },
+        {
+          "name": "ownerBaseYieldAccount",
+          "writable": true
+        },
+        {
+          "name": "ownerQuoteYieldAccount",
+          "writable": true
+        },
+        {
+          "name": "duskEventAuthority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  95,
+                  95,
+                  101,
+                  118,
+                  101,
+                  110,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                191,
+                215,
+                212,
+                251,
+                99,
+                56,
+                173,
+                153,
+                111,
+                148,
+                21,
+                75,
+                3,
+                218,
+                23,
+                103,
+                79,
+                180,
+                128,
+                81,
+                2,
+                39,
+                161,
+                28,
+                97,
+                171,
+                128,
+                186,
+                27,
+                5,
+                63,
+                183
+              ]
+            }
+          }
+        },
+        {
+          "name": "duskProgram",
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
+        },
+        {
+          "name": "tokenProgram",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "token2022Program",
+          "address": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        }
+      ],
+      "args": []
     },
     {
       "name": "cancelHlpOrder",
@@ -636,6 +815,41 @@ export type LeverageDelegate = {
       "args": []
     },
     {
+      "name": "closeOrphanedLeverageOrder",
+      "docs": [
+        "Closes an exit order whose position no longer exists, for anyone. Its",
+        "rent returns to its owner."
+      ],
+      "discriminator": [
+        176,
+        122,
+        17,
+        153,
+        186,
+        82,
+        169,
+        244
+      ],
+      "accounts": [
+        {
+          "name": "order",
+          "writable": true
+        },
+        {
+          "name": "owner",
+          "writable": true
+        },
+        {
+          "name": "leveragePosition",
+          "docs": [
+            "payouts included, and closing one returns the address to the system",
+            "program."
+          ]
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "closeProtectionOrder",
       "docs": [
         "Close a cancelled order whose LP custody is empty and whose yield",
@@ -756,6 +970,107 @@ export type LeverageDelegate = {
         }
       ],
       "args": []
+    },
+    {
+      "name": "createFeeOrder",
+      "docs": [
+        "Current liquidation-relative health for an order's target, after interest accrual.",
+        "This preview does not mutate market or position state."
+      ],
+      "discriminator": [
+        195,
+        32,
+        118,
+        61,
+        145,
+        244,
+        9,
+        221
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "market"
+        },
+        {
+          "name": "baseMint"
+        },
+        {
+          "name": "quoteMint"
+        },
+        {
+          "name": "srlpMint"
+        },
+        {
+          "name": "order",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  101,
+                  101,
+                  95,
+                  111,
+                  114,
+                  100,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              }
+            ]
+          }
+        },
+        {
+          "name": "agentBaseAccount"
+        },
+        {
+          "name": "agentQuoteAccount"
+        },
+        {
+          "name": "agentSrlpAccount"
+        },
+        {
+          "name": "ownerBaseYieldAccount"
+        },
+        {
+          "name": "ownerQuoteYieldAccount"
+        },
+        {
+          "name": "agentBaseYieldAccount"
+        },
+        {
+          "name": "agentQuoteYieldAccount"
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "rule",
+          "type": {
+            "defined": {
+              "name": "feeOrderRule"
+            }
+          }
+        }
+      ]
     },
     {
       "name": "createHlpOrder",
@@ -1290,6 +1605,303 @@ export type LeverageDelegate = {
           "type": {
             "defined": {
               "name": "createProtectionOrderArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "executeFeeOrder",
+      "discriminator": [
+        158,
+        33,
+        72,
+        141,
+        95,
+        179,
+        144,
+        248
+      ],
+      "accounts": [
+        {
+          "name": "order",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  101,
+                  101,
+                  95,
+                  111,
+                  114,
+                  100,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              },
+              {
+                "kind": "account",
+                "path": "order.owner",
+                "account": "feeOrder"
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "relations": [
+            "order"
+          ]
+        },
+        {
+          "name": "futarchyAuthority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  117,
+                  116,
+                  97,
+                  114,
+                  99,
+                  104,
+                  121,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                191,
+                215,
+                212,
+                251,
+                99,
+                56,
+                173,
+                153,
+                111,
+                148,
+                21,
+                75,
+                3,
+                218,
+                23,
+                103,
+                79,
+                180,
+                128,
+                81,
+                2,
+                39,
+                161,
+                28,
+                97,
+                171,
+                128,
+                186,
+                27,
+                5,
+                63,
+                183
+              ]
+            }
+          }
+        },
+        {
+          "name": "baseMint"
+        },
+        {
+          "name": "quoteMint"
+        },
+        {
+          "name": "srlpMint",
+          "writable": true
+        },
+        {
+          "name": "baseReserveVault",
+          "writable": true
+        },
+        {
+          "name": "quoteReserveVault",
+          "writable": true
+        },
+        {
+          "name": "owner"
+        },
+        {
+          "name": "ownerBaseAccount",
+          "writable": true
+        },
+        {
+          "name": "ownerQuoteAccount",
+          "writable": true
+        },
+        {
+          "name": "ownerSrlpAccount",
+          "writable": true
+        },
+        {
+          "name": "ownerBaseYieldAccount",
+          "writable": true
+        },
+        {
+          "name": "ownerQuoteYieldAccount",
+          "writable": true
+        },
+        {
+          "name": "agentBaseAccount",
+          "writable": true
+        },
+        {
+          "name": "agentQuoteAccount",
+          "writable": true
+        },
+        {
+          "name": "agentSrlpAccount",
+          "writable": true
+        },
+        {
+          "name": "agentBaseYieldAccount",
+          "writable": true
+        },
+        {
+          "name": "agentQuoteYieldAccount",
+          "writable": true
+        },
+        {
+          "name": "executor",
+          "signer": true
+        },
+        {
+          "name": "executorBaseAccount",
+          "writable": true
+        },
+        {
+          "name": "executorQuoteAccount",
+          "writable": true
+        },
+        {
+          "name": "treasuryBaseAccount",
+          "writable": true
+        },
+        {
+          "name": "treasuryQuoteAccount",
+          "writable": true
+        },
+        {
+          "name": "duskEventAuthority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  95,
+                  95,
+                  101,
+                  118,
+                  101,
+                  110,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                191,
+                215,
+                212,
+                251,
+                99,
+                56,
+                173,
+                153,
+                111,
+                148,
+                21,
+                75,
+                3,
+                218,
+                23,
+                103,
+                79,
+                180,
+                128,
+                81,
+                2,
+                39,
+                161,
+                28,
+                97,
+                171,
+                128,
+                186,
+                27,
+                5,
+                63,
+                183
+              ]
+            }
+          }
+        },
+        {
+          "name": "instructionsSysvar",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "duskProgram",
+          "address": "Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr"
+        },
+        {
+          "name": "tokenProgram",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "token2022Program",
+          "address": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "executeFeeOrderArgs"
             }
           }
         }
@@ -2074,10 +2686,6 @@ export type LeverageDelegate = {
     },
     {
       "name": "previewProtectionOrder",
-      "docs": [
-        "Current liquidation-relative health for an order's target, after interest accrual.",
-        "This preview does not mutate market or position state."
-      ],
       "discriminator": [
         144,
         211,
@@ -2370,6 +2978,42 @@ export type LeverageDelegate = {
       ]
     },
     {
+      "name": "updateFeeOrder",
+      "discriminator": [
+        13,
+        133,
+        111,
+        170,
+        8,
+        177,
+        198,
+        137
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "signer": true,
+          "relations": [
+            "order"
+          ]
+        },
+        {
+          "name": "order",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "rule",
+          "type": {
+            "defined": {
+              "name": "feeOrderRule"
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "updateLeverageOrder",
       "discriminator": [
         25,
@@ -2457,6 +3101,19 @@ export type LeverageDelegate = {
         243,
         114,
         55
+      ]
+    },
+    {
+      "name": "feeOrder",
+      "discriminator": [
+        15,
+        155,
+        235,
+        217,
+        137,
+        78,
+        54,
+        194
       ]
     },
     {
@@ -2691,6 +3348,51 @@ export type LeverageDelegate = {
       "code": 6011,
       "name": "ownerSignatureRequired",
       "msg": "Yield in a transfer-fee asset is settled only with the order owner's signature"
+    },
+    {
+      "code": 6012,
+      "name": "positionStillOpen",
+      "msg": "The order's position is still open"
+    },
+    {
+      "code": 6013,
+      "name": "hlpSettlementAccountsRequired",
+      "msg": "An hLP order or hLP protection exit executes with both vaults' srLP accounts first"
+    },
+    {
+      "code": 6014,
+      "name": "invalidFeeOrder",
+      "msg": "Invalid fee order settings"
+    },
+    {
+      "code": 6015,
+      "name": "feeOrderNotDue",
+      "msg": "The fee order's rule does not hold now"
+    },
+    {
+      "code": 6016,
+      "name": "feeOrderPriceOutOfBand",
+      "msg": "The pool price is outside the fee order's band"
+    },
+    {
+      "code": 6017,
+      "name": "feeOrderBelowMinimum",
+      "msg": "The claimed fees are below the fee order's minimum"
+    },
+    {
+      "code": 6018,
+      "name": "feeOrderTransferFeeMint",
+      "msg": "Fee orders do not run on transfer-fee tokens"
+    },
+    {
+      "code": 6019,
+      "name": "feeOrderNotRecipient",
+      "msg": "The fee order is not its owner's yield recipient"
+    },
+    {
+      "code": 6020,
+      "name": "feeOrderCurveMovedThisSlot",
+      "msg": "The pool's curve already changed in this slot"
     }
   ],
   "types": [
@@ -2744,22 +3446,17 @@ export type LeverageDelegate = {
             "type": "u64"
           },
           {
-            "name": "swapFeeCollectMode",
+            "name": "reserved",
             "docs": [
-              "Asset in which swap, toxicity, volatility, and retained-recenter fees",
-              "are denominated. Lending and hLP funding interest remain in the",
-              "borrowed asset and are not affected by this setting."
+              "Swap fees are paid in the asset a trade pays in, and the LPs' share",
+              "is a claimable fee, never reserve principal."
             ],
-            "type": "u8"
-          },
-          {
-            "name": "compoundingFeeBps",
-            "docs": [
-              "Share of the LP-owned swap fee which becomes ordinary reserve",
-              "principal instead of a claimable fee liability. Zero disables native",
-              "compounding; `BPS_DENOMINATOR` compounds the complete LP share."
-            ],
-            "type": "u16"
+            "type": {
+              "array": [
+                "u8",
+                3
+              ]
+            }
           },
           {
             "name": "launchFeeStartBps",
@@ -2782,7 +3479,8 @@ export type LeverageDelegate = {
             "docs": [
               "When all three values are zero, the launch fee follows the time",
               "schedule above. A fully nonzero tuple selects a price-milestone",
-              "scheduler whose reference price is bound by the first liquidity seed."
+              "scheduler whose reference price is bound by the first liquidity seed.",
+              "Base is the launch asset: the fee steps down as its price rises."
             ],
             "type": "u16"
           },
@@ -2819,15 +3517,6 @@ export type LeverageDelegate = {
           {
             "name": "launchRateLimitDurationSeconds",
             "type": "u64"
-          },
-          {
-            "name": "reserved",
-            "type": {
-              "array": [
-                "u8",
-                0
-              ]
-            }
           }
         ]
       }
@@ -3606,11 +4295,8 @@ export type LeverageDelegate = {
           {
             "name": "borrowedBucket",
             "docs": [
-              "Principal lent out through the public borrow path, net of principal",
-              "repaid through the public repay path. Internal hLP funding and isolated",
-              "leverage do not consume this capacity. This is a 24-hour leaky/token",
-              "bucket, not an exact trailing-window sum: it permits a full burst after",
-              "idle and then refills at the configured daily rate."
+              "Funding hLP deposits added, net of what was repaid. The bucket permits a",
+              "full burst after idle and then refills over the configured period."
             ],
             "type": "u64"
           },
@@ -3621,7 +4307,7 @@ export type LeverageDelegate = {
           {
             "name": "decayRemainderMs",
             "docs": [
-              "Numerator remainder from `limit * elapsed_ms / MS_PER_DAY`. For a fixed",
+              "Numerator remainder from `limit * elapsed_ms / period_ms`. For a fixed",
               "absolute limit, carrying it makes refill independent of how often the",
               "bucket is checkpointed. The bps-derived absolute limit can still move",
               "when conservative market depth changes."
@@ -3825,6 +4511,31 @@ export type LeverageDelegate = {
       }
     },
     {
+      "name": "executeFeeOrderArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "swapAccountCount",
+            "docs": [
+              "How many leading remaining accounts belong to the Dusk swap (its hLP",
+              "prefix when the market has active vaults)."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "oracleAccountCount",
+            "docs": [
+              "How many remaining accounts after those are the market's oracle",
+              "accounts, which an oracle-guided market's swaps and deposits read. The",
+              "rest are the srLP transfer hook's accounts."
+            ],
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
       "name": "executeOrderArgs",
       "type": {
         "kind": "struct",
@@ -3851,6 +4562,151 @@ export type LeverageDelegate = {
               "Maximum gross payment taken from the keeper's own token account."
             ],
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "feeOrder",
+      "docs": [
+        "An LP's standing rule for the swap fees their srLP earns. The order's own",
+        "address is the fee agent: the LP points both of their srLP yield accounts'",
+        "recipient at it. When the rule holds, a keeper has the agent claim the",
+        "fees and either add them back to the pool as srLP for the LP (reinvest) or",
+        "swap them into one of the market's tokens and send it to the LP (convert).",
+        "The LP's srLP never leaves their wallet. Pointing the recipient back at",
+        "themselves in Dusk stops the order without this program."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "action",
+            "docs": [
+              "`FEE_ORDER_ACTION_*`."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "minClaimQuote",
+            "docs": [
+              "Smallest claim worth executing, valued in quote atoms at the risk EMA",
+              "price."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "minIntervalSlots",
+            "docs": [
+              "Slots that must pass between two executions."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "lastExecutedSlot",
+            "type": "u64"
+          },
+          {
+            "name": "minPriceE18",
+            "docs": [
+              "Executions only while the risk EMA price (quote per base, 1e18 scale)",
+              "is inside this band; zero leaves a side open."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "maxPriceE18",
+            "type": "u128"
+          },
+          {
+            "name": "maxSpotEmaGapBps",
+            "docs": [
+              "The pool's latest marginal price may differ from the risk EMA price by",
+              "at most this share, so a pushed pool cannot fill the order."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "slippageBps",
+            "docs": [
+              "A swap must return at least its value at the risk EMA price less this",
+              "share; a deposit must mint at least its proportional srLP less it."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "keeperFeeBps",
+            "docs": [
+              "The executor's share of each claimed token, at most",
+              "`MAX_FEE_ORDER_KEEPER_BPS`."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "expiresAt",
+            "docs": [
+              "Unix time after which the order no longer executes; zero never expires."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "feeOrderRule",
+      "docs": [
+        "The owner's rule, as created or updated."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "action",
+            "type": "u8"
+          },
+          {
+            "name": "minClaimQuote",
+            "type": "u64"
+          },
+          {
+            "name": "minIntervalSlots",
+            "type": "u64"
+          },
+          {
+            "name": "minPriceE18",
+            "type": "u128"
+          },
+          {
+            "name": "maxPriceE18",
+            "type": "u128"
+          },
+          {
+            "name": "maxSpotEmaGapBps",
+            "type": "u16"
+          },
+          {
+            "name": "slippageBps",
+            "type": "u16"
+          },
+          {
+            "name": "keeperFeeBps",
+            "type": "u16"
+          },
+          {
+            "name": "expiresAt",
+            "type": "i64"
           }
         ]
       }
@@ -3932,9 +4788,9 @@ export type LeverageDelegate = {
           {
             "name": "interestProtocolFeeLiability",
             "docs": [
-              "Booked protocol interest and liquidation-fee revenue, both sold through",
-              "the interest auction lanes. Its atoms sit in the reserve vault outside",
-              "`cash_reserve`."
+              "Booked protocol interest, liquidation-fee revenue and the leftover of an",
+              "emptied pool, sold through the interest auction lanes. Its atoms sit in",
+              "the reserve vault outside `cash_reserve`."
             ],
             "type": "u64"
           },
@@ -4093,7 +4949,7 @@ export type LeverageDelegate = {
           {
             "name": "outflowCapBps",
             "docs": [
-              "Share of a meter's floor that may leave a market per 24 hours."
+              "Emergency ceiling on burst and 24-hour refill in bps. Zero clears it."
             ],
             "type": "u16"
           }
@@ -4114,6 +4970,71 @@ export type LeverageDelegate = {
               "array": [
                 "pubkey",
                 5
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "hlpFundingLimit",
+      "docs": [
+        "Funding that deposits add, with a separate bucket per borrowed asset."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "maxDailyBps",
+            "docs": [
+              "Share of the borrowed asset's borrow depth that hLP deposits may add as",
+              "funding per refill period. Zero is an explicit zero allowance."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "base",
+            "docs": [
+              "Base funding added by the quote vault's deposits."
+            ],
+            "type": {
+              "defined": {
+                "name": "dailyBorrowBucket"
+              }
+            }
+          },
+          {
+            "name": "quote",
+            "docs": [
+              "Quote funding added by the base vault's deposits."
+            ],
+            "type": {
+              "defined": {
+                "name": "dailyBorrowBucket"
+              }
+            }
+          },
+          {
+            "name": "risk",
+            "docs": [
+              "Market overrides occupy 14 previously reserved bytes. All zeroes inherit defaults."
+            ],
+            "type": {
+              "defined": {
+                "name": "operatorRiskOverrides"
+              }
+            }
+          },
+          {
+            "name": "padding",
+            "type": "u16"
+          },
+          {
+            "name": "reserved",
+            "type": {
+              "array": [
+                "u64",
+                6
               ]
             }
           }
@@ -5238,14 +6159,37 @@ export type LeverageDelegate = {
           {
             "name": "outflow",
             "docs": [
-              "Outflow circuit breaker (see `state/outflow.rs`). Last, so every",
-              "earlier field keeps its offset."
+              "Outflow circuit breaker (see `state/outflow.rs`)."
             ],
             "type": {
               "defined": {
                 "name": "outflowState"
               }
             }
+          },
+          {
+            "name": "hlpFundingLimit",
+            "docs": [
+              "Daily limit on the funding hLP deposits add. It and the field after it",
+              "end the account, so every earlier field keeps its offset;",
+              "`extend_market` appends both to a market created before them."
+            ],
+            "type": {
+              "defined": {
+                "name": "hlpFundingLimit"
+              }
+            }
+          },
+          {
+            "name": "oracleCeilingLoss",
+            "docs": [
+              "Recognized oracle tail that losses took from the ceiling, held at",
+              "`oracle.recognized_ordinary_supply` as the ceiling is. A depth refill",
+              "step gives the ceiling back at most this much, so the ceiling never",
+              "ends above its level before the losses. After `hlp_funding_limit`;",
+              "`extend_market` appends both, this one at zero."
+            ],
+            "type": "u128"
           }
         ]
       }
@@ -5288,8 +6232,13 @@ export type LeverageDelegate = {
             "type": "u64"
           },
           {
-            "name": "maxDailyBorrowBps",
-            "type": "u16"
+            "name": "reserved",
+            "type": {
+              "array": [
+                "u8",
+                2
+              ]
+            }
           },
           {
             "name": "globalHealthContributionCapBps",
@@ -5368,12 +6317,57 @@ export type LeverageDelegate = {
             }
           },
           {
-            "name": "dailyBorrowBucket",
+            "name": "reserved",
+            "docs": [
+              "Where the daily borrow bucket was. Nothing reads it; new markets store",
+              "zeros. The outflow breaker limits borrows."
+            ],
             "type": {
-              "defined": {
-                "name": "dailyBorrowBucket"
-              }
+              "array": [
+                "u64",
+                3
+              ]
             }
+          }
+        ]
+      }
+    },
+    {
+      "name": "operatorRiskOverrides",
+      "docs": [
+        "Fixed-width market policy. A zero field inherits its protocol default.",
+        "The hLP percentage is separate because it allows an explicit zero."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "outflowCapBps",
+            "type": "u16"
+          },
+          {
+            "name": "outflowRefillHours",
+            "type": "u16"
+          },
+          {
+            "name": "floorRiseHours",
+            "type": "u16"
+          },
+          {
+            "name": "floorFallHours",
+            "type": "u16"
+          },
+          {
+            "name": "warmupHours",
+            "type": "u16"
+          },
+          {
+            "name": "laneShareBps",
+            "type": "u16"
+          },
+          {
+            "name": "hlpRefillHours",
+            "type": "u16"
           }
         ]
       }
@@ -5771,7 +6765,7 @@ export type LeverageDelegate = {
           {
             "name": "operatorCap",
             "docs": [
-              "Operator's absolute daily cap in raw atoms; zero means none. The",
+              "Operator's absolute burst cap in raw atoms; zero means none. The",
               "effective cap of each meter is the smaller of this and the share cap."
             ],
             "type": "u64"
@@ -6489,12 +7483,10 @@ export type LeverageDelegate = {
             "type": "u128"
           },
           {
-            "name": "juniorCompoundCarryQ64",
+            "name": "reserved",
             "docs": [
-              "Fraction of one reserve share (Q64) that compounded swap fees owe",
-              "junior beyond `junior_reserve_shares`. Compounding floors junior's",
-              "whole shares and settles the carry once it crosses a share, so how a",
-              "fee stream is split across swaps cannot move senior principal."
+              "Where the compounding carry was. Nothing reads it; it is written as",
+              "zero."
             ],
             "type": "u64"
           },

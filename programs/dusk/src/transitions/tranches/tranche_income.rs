@@ -1,7 +1,8 @@
 use super::TrancheRevenueSource;
 use crate::{
+    constants::BPS_DENOMINATOR,
     errors::ErrorCode,
-    math::distribute_growth_q64,
+    math::{distribute_growth_q64, mul_div_u128},
     state::{TrancheCapital, TrancheIncome, TrancheRevenueCarry},
 };
 use anchor_lang::prelude::*;
@@ -117,6 +118,23 @@ impl TrancheIncome {
             *remainder = carry;
         }
         Ok(allocation.senior)
+    }
+
+    /// The least `allocate` gives senior of a swap fee of at least `credit`,
+    /// whatever the carry holds.
+    pub(crate) fn sure_senior_swap_fee(&self, credit: u64) -> Result<u64> {
+        if !self.initialized {
+            return Ok(credit);
+        }
+        let senior_share_bps = BPS_DENOMINATOR
+            .checked_sub(self.income_share_bps)
+            .ok_or(ErrorCode::InvalidParameterUpdate)?;
+        let part = mul_div_u128(
+            u128::from(credit),
+            u128::from(senior_share_bps),
+            u128::from(BPS_DENOMINATOR),
+        )?;
+        u64::try_from(part).map_err(|_| ErrorCode::MarketMathOverflow.into())
     }
 
     pub fn senior_supply(&self, common_supply: u64) -> Result<u64> {

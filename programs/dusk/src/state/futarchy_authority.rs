@@ -199,7 +199,7 @@ pub struct FutarchyAuthority {
     /// never off. Members first, unused slots the default key. The futarchy
     /// authority sets the whole list and switches guards off.
     pub guardians: Guardians,
-    /// Share of a meter's floor that may leave a market per 24 hours.
+    /// Emergency ceiling on burst and 24-hour refill in bps. Zero clears it.
     pub outflow_cap_bps: u16,
 }
 
@@ -250,10 +250,7 @@ impl FutarchyAuthority {
         require!(self.protocol_auction_split.is_valid(), ErrorCode::InvalidDistribution);
         self.recipients.validate()?;
         Self::require_guardian_list(&self.guardians)?;
-        require!(
-            (1..=BPS_DENOMINATOR).contains(&self.outflow_cap_bps),
-            ErrorCode::InvalidOutflowCap
-        );
+        require!(self.outflow_cap_bps <= BPS_DENOMINATOR, ErrorCode::InvalidOutflowCap);
         self.fee_auction.validate()?;
         self.buyback_auction.validate()?;
         // One payout configuration: each lane's treasury is its revenue
@@ -370,7 +367,7 @@ impl FutarchyAuthority {
             global_reduce_only: false,
             bump,
             guardians: Self::guardian_slots(&[first_guardian])?,
-            outflow_cap_bps: crate::state::DEFAULT_OUTFLOW_CAP_BPS,
+            outflow_cap_bps: 0,
         })
     }
 

@@ -11,6 +11,10 @@ impl<'info> ExecuteProtectionOrder<'info> {
         remaining: &[AccountInfo<'info>],
     ) -> Result<()> {
         if self.lp_mint.key() == self.market.srlp_mint {
+            // The remaining accounts pass through whole: with the hLP prefix
+            // first (the SDK passes it) the exit settles a vault residual
+            // before it pays; without it Dusk refuses the exit while one is
+            // pending, until a swap.
             dusk::cpi::remove_liquidity(
                 CpiContext::new_with_signer(
                     self.dusk_program.to_account_info(),
@@ -55,25 +59,23 @@ impl<'info> ExecuteProtectionOrder<'info> {
                 self.market.asset_for_hlp_mint(self.lp_mint.key())? == payment_asset,
                 LeverageDelegateError::InvalidOrder
             );
-            // Repayment carries Dusk's hLP prefix, but the single-sided exit
-            // binds those accounts as fixed accounts. Do not duplicate them
-            // through a second CPI on SBF's bump heap. Preserve any trailing
-            // asset-hook accounts unchanged.
+            // The exit takes both vaults' srLP accounts first, which the
+            // executor must pass (the SDK does): with them it settles the
+            // vaults' funding before it pays, as a swap does, so it never sells
+            // on the curve for that funding at the sponsor's cost.
             let prefix = [
                 self.market.srlp_mint,
                 self.market.base_hlp_vault.srlp_vault,
                 self.market.quote_hlp_vault.srlp_vault,
             ];
-            let remaining = if remaining.len() >= prefix.len()
-                && remaining
-                    .iter()
-                    .zip(prefix)
-                    .all(|(info, key)| *info.key == key)
-            {
-                &remaining[prefix.len()..]
-            } else {
-                remaining
-            };
+            require!(
+                remaining.len() >= prefix.len()
+                    && remaining
+                        .iter()
+                        .zip(prefix)
+                        .all(|(account, key)| *account.key == key),
+                LeverageDelegateError::HlpSettlementAccountsRequired
+            );
             let accounts = dusk::cpi::accounts::WithdrawSingleSided {
                 market: self.market.to_account_info(),
                 futarchy_authority: self.futarchy_authority.to_account_info(),

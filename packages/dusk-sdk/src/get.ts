@@ -310,7 +310,7 @@ export class DuskGet {
     return decodePreviewMarketReturnData(await this.simulateReturnData(instruction, options));
   }
 
-  /** Each side's outflow breaker room now, per meter and for the half-cap
+  /** Each side's outflow breaker room now, per meter and for the 75%-of-cap
    * lane borrows and payouts share, under the futarchy authority's current
    * share. `outflowPayoutRoom` reads what a harvest, referral claim or repaid
    * leverage withdrawal can pay from it. */
@@ -348,7 +348,10 @@ export class DuskGet {
           market: params.market,
           baseMint: params.baseMint,
           quoteMint: params.quoteMint,
-      }) }
+      }),
+      // The deposit's hLP prefix: the preview then settles a pending vault
+      // residual first, as the deposit does.
+      remainingAccounts: await new DuskWrite(this.program).hlpRemainingAccounts(params.market) }
     );
 
     return decodePreviewAddLiquidityReturnData(

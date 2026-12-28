@@ -1678,8 +1678,7 @@ impl BenchmarkMarket {
         let collateral_exit_credit = collateral_fee.unwind_credit(collateral_amount)?;
         let collateral_value_nad = preview.collateral_value_nad(collateral_asset, collateral_exit_credit, &risk)?;
         let max_debt_by_cash = debt_side.reserves.cash_reserve;
-        let daily_limit = preview.daily_limit_for_side(debt_asset, preview.config.max_daily_borrow_bps)?;
-        let max_debt_by_daily_limit = debt_side.daily_borrow_bucket.remaining(daily_limit, self.clock.slot)?;
+
         let preview_context = NewPositionCapacityContext {
             market: &preview,
             debt_asset,
@@ -1707,7 +1706,7 @@ impl BenchmarkMarket {
                 low
             }
         };
-        let max_debt = max_debt_by_health.min(max_debt_by_cash).min(max_debt_by_daily_limit);
+        let max_debt = max_debt_by_health.min(max_debt_by_cash);
         let reduce_only = preview.reduce_only;
         let max_debt = if reduce_only { 0 } else { max_debt };
         let projected_borrow_amount = projected_borrow_amount.unwrap_or(max_debt);
@@ -1747,7 +1746,7 @@ impl BenchmarkMarket {
             collateral_value_nad,
             max_debt_by_health,
             max_debt_by_cash,
-            max_debt_by_daily_limit,
+            max_debt_by_daily_limit: u64::MAX,
             max_debt,
             max_borrow_amount: max_debt,
             global_health_contribution_cap_bps: preview.config.global_health_contribution_cap_bps,
@@ -1783,7 +1782,6 @@ impl BenchmarkMarket {
             &position.position,
             debt_asset,
             self.admission_market_fees(),
-            clock.slot,
             global_reduce_only,
         )
     }
@@ -1811,7 +1809,6 @@ impl BenchmarkMarket {
             &position.position,
             debt_asset,
             market_fees,
-            clock.slot,
             global_reduce_only,
         )?;
         require_gte!(
@@ -2301,6 +2298,7 @@ impl BenchmarkMarket {
                 debt_shares: leverage.position.debt_shares,
                 debt_principal: leverage.position.debt_principal,
                 shares_to_burn: slice.debt_shares,
+                full: slice.collateral_amount == leverage.position.collateral_amount,
             })?;
         require_gte!(
             prepared_swap.leverage_quote().amount_out,
@@ -2786,7 +2784,7 @@ impl BenchmarkMarket {
         if native.forfeited_principal > 0 {
             let supply = next_market.base_side.shares.srlp_supply;
             next_market.side_mut(next_external.target_asset).record_swap_fee_allocation(
-                native.forfeited_principal, 0, 0, 0, BPS_DENOMINATOR, request.protocol_auction_split, supply,
+                native.forfeited_principal, 0, BPS_DENOMINATOR, request.protocol_auction_split, supply,
             )?;
         }
         if native.hlp_supply == 0 {
@@ -4697,7 +4695,7 @@ fn market_side_checkpoint(side: &MarketSide, debt: &Debt, asset: MarketAsset) ->
         borrow_index_nad,
         borrow_apr_nad,
         last_accrual_slot,
-        daily_borrow_bucket: side.daily_borrow_bucket.borrowed_bucket,
+        daily_borrow_bucket: 0,
     })
 }
 
@@ -4917,7 +4915,6 @@ fn existing_borrow_capacity_preview(
     position: &BorrowPosition,
     debt_asset: MarketAsset,
     market_fees: LendingCollateralFees,
-    current_slot: u64,
     global_reduce_only: bool,
 ) -> Result<BenchmarkExistingBorrowCapacity> {
     let risk = market.risk;
@@ -4961,11 +4958,9 @@ fn existing_borrow_capacity_preview(
     };
 
     let cash_max_additional = market.side(debt_asset).reserves.cash_reserve;
-    let daily_limit = market.daily_limit_for_side(debt_asset, market.config.max_daily_borrow_bps)?;
-    let daily_bucket_max_additional = market
-        .side(debt_asset)
-        .daily_borrow_bucket
-        .remaining(daily_limit, current_slot)?;
+    // The program has no daily borrow limit; the bound stays for the
+    // benchmark schema and never binds.
+    let daily_bucket_max_additional = u64::MAX;
     let market_reduce_only = market.reduce_only;
     let reduce_only_max_additional = if global_reduce_only || market_reduce_only {
         Some(0)

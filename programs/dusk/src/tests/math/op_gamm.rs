@@ -211,3 +211,59 @@ fn majorants_cover_independent_interval_derivative_evaluations() {
         }
     }
 }
+
+/// A point's coordinate is an interval that holds it, or a refusal. Where the
+/// reserve ratio or the center's reciprocal rounds to a few Q56 units, their
+/// product reaches bands the point is far from; the band that holds it must
+/// not be dropped, or the solver accepts swaps that lose LP value (here, 90%
+/// of the quote side for 17.8% more base).
+#[test]
+fn an_extreme_price_coordinate_holds_the_point_or_is_refused() {
+    // The coordinate solved independently, in floating point, on the band
+    // whose ratio range holds the point.
+    let truth = |curve: &BoundedOracleCurve, p: ConcentratedCurvePoint| -> f64 {
+        let f = |v: i128| v as f64 / ONE as f64;
+        let r = (p.quote_reserve as f64 / p.base_reserve as f64) * (PRICE_SCALE as f64 / curve.center as f64);
+        let band = curve
+            .bands
+            .iter()
+            .find(|band| r >= f(band.r_left.lo) && r <= f(band.r_right.hi))
+            .unwrap();
+        let (a, b, d) = (f(band.a.lo), f(band.b.lo), f(band.d.lo));
+        let v = d - r * b;
+        let root = (v * v + 4.0 * r * a * a).sqrt();
+        let u = if v > 0.0 { 2.0 * r * a / (v + root) } else { (root - v) / (2.0 * a) };
+        u.ln() * ONE as f64
+    };
+    let holds = |curve: &BoundedOracleCurve, p: ConcentratedCurvePoint| {
+        let interval = curve.coordinate(p).unwrap();
+        let t = truth(curve, p);
+        assert!(
+            interval.lo as f64 <= t + 1e3 && interval.hi as f64 >= t - 1e3,
+            "{interval:?} misses {t}"
+        );
+    };
+    let parameters = ConcentratedCurveParameters {
+        peak_amplification_nad: 2_928_160_582,
+        core_half_width_bps: 5_953,
+        fade_width_bps: 9,
+    };
+    // 7.3e-20 quote per base, about 870 times below a center of 6.3e-17.
+    let curve = BoundedOracleCurve::new(parameters, 63, 57, 787, 2_639_492_741).unwrap();
+    let start = point(289_764_473_339_189_787_606_646_784, 21_095_987);
+    holds(&curve, start);
+    // The price itself is below a Q56 unit, so the swap is refused.
+    assert!(curve
+        .quote_exact_in(start, 51_632_947_220_557_252_687_560_704, 1, true)
+        .is_err());
+    // A center above 2^56 quote per base, with the pool near it.
+    let center = 60 * PRICE_SCALE * 10_u128.pow(17);
+    let curve = BoundedOracleCurve::new(parameters, center, center, 787, 2_639_492_741).unwrap();
+    for quote in [6_000_000_000_000_000_000_u128, 60_000_000_000_000_000_000_000] {
+        holds(&curve, point(1_000_000, quote));
+    }
+}
+
+mod formal {
+    include!("../formal/op_gamm.rs");
+}

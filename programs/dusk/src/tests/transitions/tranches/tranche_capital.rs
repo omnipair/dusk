@@ -132,7 +132,7 @@ fn tranche_capital_encoding_matches_fixed_borsh_field_order() {
         queued_receipts: 23,
         generation: 42,
         overburned_loss_value: 0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10,
-        junior_compound_carry_q64: 0x1122_3344_5566_7788,
+        reserved: 0,
         restricted_slots: 0x0a0b_0c0d,
         restricted_since: 0x1a1b_1c1d,
         opening_receipt_padding: 999,
@@ -141,7 +141,7 @@ fn tranche_capital_encoding_matches_fixed_borsh_field_order() {
         capital.permanent_receipts, capital.queued_receipts, capital.generation]
         .into_iter().flat_map(u64::to_le_bytes).collect();
     expected.extend_from_slice(&capital.overburned_loss_value.to_le_bytes());
-    for value in [capital.junior_compound_carry_q64, capital.restricted_slots, capital.restricted_since] {
+    for value in [capital.reserved, capital.restricted_slots, capital.restricted_since] {
         expected.extend_from_slice(&value.to_le_bytes());
     }
     expected.extend_from_slice(&capital.opening_receipt_padding.to_le_bytes());
@@ -231,4 +231,8 @@ fn a_seed_padded_generation_is_not_hollow_without_a_loss() {
     // A 99.95% loss reaches the 0.1% rule at the padded opening price.
     capital.junior_reserve_shares /= 2_000;
     assert!(capital.archivable(total).unwrap());
+}
+
+mod formal {
+    include!("../../formal/tranches.rs");
 }

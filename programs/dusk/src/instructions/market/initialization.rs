@@ -263,6 +263,13 @@ impl<'info> InitializeMarket<'info> {
         validate_lp_metadata_args(&args.quote_hlp_metadata)?;
 
         args.config.validate()?;
+        // Reserved configuration bytes start at zero, so a later field placed
+        // there starts unset.
+        require!(
+            args.config.reserved == [0; crate::state::MARKET_CONFIG_RESERVED_BYTES]
+                && args.config.amm.reserved == [0; crate::state::AMM_CONFIG_RESERVED_BYTES],
+            ErrorCode::InvalidMarketConfig
+        );
         require!(
             args.operator_interest_share_bps <= crate::state::MAX_OPERATOR_INTEREST_SHARE_BPS,
             ErrorCode::OperatorPolicyExceeded
@@ -416,6 +423,8 @@ impl<'info> InitializeMarket<'info> {
             ctx.accounts.market.quote_side.asset_mint,
         )?
         .0;
+        // New markets inherit the default time windows and start at 30% hLP funding.
+        ctx.accounts.market.hlp_funding_limit.max_daily_bps = crate::state::DEFAULT_HLP_FUNDING_BPS;
         *ctx.accounts.market.outflow = crate::state::OutflowState {
             cap_bps: ctx.accounts.futarchy_authority.outflow_cap_bps,
             sides: [
@@ -608,13 +617,25 @@ pub(crate) fn read_lp_metadata(metadata: &AccountInfo, mint: Pubkey) -> Result<I
     Ok(args)
 }
 
-/// Junior receipt metadata derived from the market's srLP metadata: the
-/// srLP name with " Junior", a "j"-prefixed symbol, and the srLP URI.
+/// Junior receipt metadata derived from the market's srLP metadata: a name
+/// ending in " Senior LP" or " srLP" ends in " Junior LP" or " jrLP" instead,
+/// and an "sr" symbol prefix becomes "jr". Any other name gains " Junior" and
+/// any other symbol a "j". The URI is the srLP's.
 pub(crate) fn junior_lp_metadata(srlp: InitializeLpMetadataArgs) -> Result<InitializeLpMetadataArgs> {
     let prefix = |value: &str, length: usize| value.chars().take(length).collect::<String>();
+    let senior_name = srlp.name.trim_end();
     let args = InitializeLpMetadataArgs {
-        name: format!("{} Junior", prefix(srlp.name.trim_end(), 25)),
-        symbol: format!("j{}", prefix(&srlp.symbol, 9)),
+        name: if let Some(pair) = senior_name.strip_suffix(" Senior LP") {
+            format!("{pair} Junior LP")
+        } else if let Some(pair) = senior_name.strip_suffix(" srLP") {
+            format!("{pair} jrLP")
+        } else {
+            format!("{} Junior", prefix(senior_name, 25))
+        },
+        symbol: match srlp.symbol.strip_prefix("sr") {
+            Some(pair) => format!("jr{pair}"),
+            None => format!("j{}", prefix(&srlp.symbol, 9)),
+        },
         uri: srlp.uri,
     };
     validate_lp_metadata_args(&args)?;

@@ -51,3 +51,7 @@ fn settling_either_interest_auction_does_not_change_lifetime_split() {
         assert_eq!(fees.interest_buyback_remainder_bps, lump.interest_buyback_remainder_bps);
     }
 }
+
+mod formal {
+    include!("../formal/revenue.rs");
+}

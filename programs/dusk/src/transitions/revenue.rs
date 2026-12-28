@@ -122,6 +122,20 @@ impl Fees {
         }
     }
 
+    /// Custody and liability of a swap fee paid to one hLP vault alone. It is
+    /// owed at once, as any allocated LP fee is.
+    pub(crate) fn credit_vault_swap_fee(&mut self, amount: u64) -> Result<()> {
+        self.swap_fee_custody_balance = self
+            .swap_fee_custody_balance
+            .checked_add(amount)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        self.swap_fee_liability = self
+            .swap_fee_liability
+            .checked_add(amount)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        self.assert_backed()
+    }
+
     pub fn assert_backed(&self) -> Result<()> {
         let swap_liability = self
             .swap_fee_liability
@@ -209,4 +223,9 @@ include!("../tests/support/revenue.rs");
 #[cfg(test)]
 mod split_tests {
     include!("../tests/transitions/revenue_split.rs");
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    include!("../tests/kani/revenue.rs");
 }

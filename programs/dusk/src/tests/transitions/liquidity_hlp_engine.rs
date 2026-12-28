@@ -2,6 +2,35 @@ use super::*;
 use proptest::prelude::*;
 
 #[test]
+fn repeat_entry_brackets_fractional_nav_at_both_precision_scales() {
+    // Exactly 100.8 units of existing equity. The marginal claim after the
+    // deposit is 200.8, with both measurements at the same mark.
+    for (decimals, other, parts, expected) in [(12, 12, 1 << 20, 99), (13, 0, 1, 97)] {
+        Market::validate_amount_scale(decimals, other).unwrap();
+        let mut m = Market::current_layout();
+        m.base_side.asset_decimals = decimals;
+        m.quote_side.asset_decimals = other;
+        m.base_side.shares.srlp_supply = 5;
+        m.quote_side.shares.srlp_supply = 5;
+        m.base_hlp_vault.srlp_shares = 1;
+        m.base_hlp_vault.hlp_supply = 100;
+        let mark = hlp_curve_prices_from_base_price_e18(1_000_000_000_000_000_000).unwrap();
+        let target = MarketAsset::Base;
+        assert_eq!(hlp_exact_nav_precision(&m).unwrap(), parts);
+        m.base_side.reserves.live_reserve = 504;
+        let a = hlp_nav_bounds(&m, target, mark).unwrap();
+        m.base_side.reserves.live_reserve = 1004;
+        let b = hlp_nav_bounds(&m, target, mark).unwrap();
+        assert_eq!(a, (504*parts/5, (504*parts).div_ceil(5)));
+        assert_eq!(b, (1004*parts/5, (1004*parts).div_ceil(5)));
+        let n = hlp_repeat_mint(&m, target, mark, a.1, b, 0, 100).unwrap();
+        assert_eq!(n, expected);
+        assert!(1004 * 100 >= 504 * (100 + n));
+        assert!(1004 * n <= 500 * (100 + n));
+    }
+}
+
+#[test]
 fn captured_hlp_entries_settle_funding_and_preserve_existing_claims() {
     for (bytes, slot) in [
         (include_bytes!("../fixtures/hlp-entry-layout25.bin").as_slice(), 500_291_305),
@@ -11,7 +40,7 @@ fn captured_hlp_entries_settle_funding_and_preserve_existing_claims() {
     ] {
         for target in [MarketAsset::Base, MarketAsset::Quote] {
             for amount in [1_000_000, 10_000_000, 100_000_000] {
-                let mut market = Market::try_deserialize(&mut bytes.as_ref()).unwrap();
+                let mut market = Market::from_capture(bytes);
                 market.accrue_interest_to_slot(slot).unwrap();
                 market.advance_amm_clock(slot).unwrap();
                 market.checkpoint_hlp_vaults().unwrap();
@@ -21,7 +50,7 @@ fn captured_hlp_entries_settle_funding_and_preserve_existing_claims() {
                     MarketAsset::Base => before.base_hlp_vault.hlp_supply,
                     MarketAsset::Quote => before.quote_hlp_vault.hlp_supply,
                 };
-                let old_nav = hlp_share_nav_nad_with_prices(&before, target, prices).unwrap();
+                let old_nav = hlp_exact_nav(&before, target, prices).unwrap();
                 let ordinary_supply = before.base_side.shares.srlp_supply
                     - before.base_hlp_vault.srlp_shares - before.quote_hlp_vault.srlp_shares;
                 let receipt = market.deposit_single_sided(target, amount, 1).unwrap();
@@ -30,8 +59,8 @@ fn captured_hlp_entries_settle_funding_and_preserve_existing_claims() {
                 assert_eq!(ordinary_supply, market.base_side.shares.srlp_supply
                     - market.base_hlp_vault.srlp_shares - market.quote_hlp_vault.srlp_shares);
                 if supply > 0 {
-                    let nav = hlp_share_nav_nad_with_prices(&market, target, prices).unwrap();
-                    assert!(ratio_lte_full_width(old_nav, supply as u128, nav, receipt.hlp_supply as u128).unwrap(),
+                    let nav = hlp_exact_nav(&market, target, prices).unwrap();
+                    assert!(old_holders_keep(&before, &market, target, old_nav, supply, nav, receipt.hlp_supply),
                         "existing hLP share value must not be diluted: target={target:?}, amount={amount}");
                 }
                 // Interest already credited to the vaults' holders stays with
@@ -61,6 +90,16 @@ fn entry_cannot_rebalance_the_other_vault_during_its_flash_session() {
     let before = market.try_to_vec().unwrap();
     assert_eq!(market.deposit_single_sided(MarketAsset::Quote, 20_000, 1).unwrap_err(), error!(ErrorCode::LiquidationSessionActive));
     assert_eq!(market.try_to_vec().unwrap(), before);
+}
+
+/// The receipts live before an entry are worth no less after it, counting the
+/// part of a share the rebuild paid them as interest.
+fn old_holders_keep(before: &Market, after: &Market, target: MarketAsset, old_nav: u128, old_supply: u64, nav: u128, supply: u64) -> bool {
+    let paid_q64 = after.hlp_yield_growth_indexes(target, target).1 - before.hlp_yield_growth_indexes(target, target).1;
+    let atom = after.normalize_amount(1, after.side(target).asset_decimals).unwrap() * hlp_exact_nav_precision(after).unwrap();
+    let paid = mul_div_u128(paid_q64 * u128::from(old_supply), atom, 1 << 64).unwrap();
+    let kept = mul_div_u128(nav, u128::from(old_supply), u128::from(supply)).unwrap() + paid;
+    kept + 4 * hlp_exact_nav_precision(after).unwrap() >= old_nav
 }
 
 proptest! {
@@ -99,12 +138,12 @@ proptest! {
         market.accrue_interest_to_slot(elapsed).unwrap();
         let before = market.clone();
         let prices = current_hlp_curve_prices(&before).unwrap();
-        let old_nav = hlp_share_nav_nad_with_prices(&before, target, prices).unwrap();
+        let old_nav = hlp_exact_nav(&before, target, prices).unwrap();
         let old_supply = if target_base { before.base_hlp_vault.hlp_supply } else { before.quote_hlp_vault.hlp_supply };
         let deposit = amount * 10_u64.pow(market.side(target).asset_decimals.into());
         let receipt = market.deposit_single_sided(target, deposit, 1).unwrap();
-        let nav = hlp_share_nav_nad_with_prices(&market, target, prices).unwrap();
-        prop_assert!(ratio_lte_full_width(old_nav, old_supply as u128, nav, receipt.hlp_supply as u128).unwrap());
+        let nav = hlp_exact_nav(&market, target, prices).unwrap();
+        prop_assert!(old_holders_keep(&before, &market, target, old_nav, old_supply, nav, receipt.hlp_supply));
         let other = target.opposite();
         let other_before = hlp_share_nav_nad_with_prices(&before, other, prices).unwrap();
         let other_after = hlp_share_nav_nad_with_prices(&market, other, prices).unwrap();
@@ -284,8 +323,8 @@ fn h_lp_exit_survives_stale_reference_after_concentrated_swap() {
         initial.debt.base_borrow_index_nad = NAD as u128;
         initial.debt.quote_borrow_index_nad = NAD as u128;
         initial.config.settlement_divergence_bps = 10_000;
-        initial.deposit_single_sided(MarketAsset::Base, 20_000, 1).unwrap();
-        initial.deposit_single_sided(MarketAsset::Quote, 20_000, 1).unwrap();
+        initial.deposit_hlp_backing(MarketAsset::Base, 20_000).unwrap();
+        initial.deposit_hlp_backing(MarketAsset::Quote, 20_000).unwrap();
         initial.config.swap_fee_bps = fee_bps;
         initial.config.amm = AmmConfig {
             peak_amplification_nad: 4 * NAD,
@@ -335,7 +374,13 @@ fn h_lp_exit_survives_stale_reference_after_concentrated_swap() {
                 let preview = market.quote_hlp_withdrawal(target, slice).unwrap();
                 let exit = market.withdraw_single_sided(target, slice).unwrap();
                 assert_eq!(exit.target_amount_out, preview);
-                assert!(exit.target_amount_out.abs_diff(baseline) <= 4);
+                // What the trade's rounding took from the vault, the trade paid
+                // its holders; it waits with their swap fees.
+                let paid = match target {
+                    MarketAsset::Base => swap.quote.settlement_rounding.base_vault,
+                    MarketAsset::Quote => swap.quote.settlement_rounding.quote_vault,
+                };
+                assert!((exit.target_amount_out + paid).abs_diff(baseline) <= 4);
 
                 // A trader who moves the price, exits their hLP, then reverses
                 // the trade does not extract value in this zero/30-bps fixture.
@@ -407,143 +452,56 @@ fn extreme_forward_price_values_both_hlp_numeraires_without_a_rounded_reciprocal
     );
 }
 
-#[test]
-fn proportional_debt_checks_adjacent_shares_after_interest_accrual() {
-    let index = 6_989_199_360;
-    // All five old raw candidates (6,990..=6,994) round up to 1,001
-    // shares and 6,996 debt atoms, two atoms above the proportional claim.
-    // The preceding share count has debt 6,989 and claim 6,990.
-    for quoted_debt in [None, Some(6_992)] {
-        assert_eq!(
-            canonical_debt_for_proportional_claim(6_992, 10_000, 20_000, index, quoted_debt).unwrap(),
-            (1_000, 6_989),
-        );
-    }
-}
-
-#[test]
-fn proportional_debt_matches_exhaustive_share_search() {
-    for reserve in 0..=32_u64 {
-        for hlp in 1..=8_u64 {
-            for ordinary in 1..=8_u64 {
-                let supply = hlp + ordinary;
-                for index in [
-                    NAD as u128,
-                    1_500_000_000,
-                    6_989_199_360,
-                    7_000_000_000,
-                    100_000_000_000,
-                ] {
-                    // Every larger share count is above the continuous root
-                    // because index >= NAD. Enumerate independently of the
-                    // production candidate selection and its rounding order.
-                    // The certificate allows one debt step (at least one atom).
-                    let tolerance = (index / NAD as u128).max(1);
-                    let limit = reserve * hlp / ordinary + 2;
-                    let exists = (0..=limit).any(|shares| {
-                        let debt = shares as u128 * index / NAD as u128;
-                        let claim = (reserve as u128 + debt) * hlp as u128 / supply as u128;
-                        debt.abs_diff(claim) <= tolerance
-                    });
-                    let result = canonical_debt_for_proportional_claim(u128::from(reserve), hlp, supply, index, None);
-                    assert_eq!(
-                        result.is_ok(),
-                        exists,
-                        "reserve={reserve}, h={hlp}, S={supply}, index={index}"
-                    );
-                    if let Ok((shares, debt)) = result {
-                        assert_eq!(shares * index / NAD as u128, debt as u128);
-                        let error = u128::from(debt.abs_diff((reserve + debt) * hlp / supply));
-                        assert!(error <= tolerance);
-                        // An exact (one-atom) count is preferred whenever one exists.
-                        let exact = (0..=limit).any(|shares| {
-                            let debt = shares as u128 * index / NAD as u128;
-                            debt.abs_diff((reserve as u128 + debt) * hlp as u128 / supply as u128) <= 1
-                        });
-                        assert!(!exact || error <= 1, "reserve={reserve}, h={hlp}, S={supply}, index={index}");
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn proportional_debt_preserves_a_valid_quote_and_rejects_an_unsatisfiable_gap() {
-    // Both adjacent points satisfy the tolerance; preserve the quoted one.
-    assert_eq!(
-        canonical_debt_for_proportional_claim(10, 1, 2, 2 * NAD as u128, Some(11)).unwrap(),
-        (6, 12)
-    );
-    // At a 10-atom quantum, debt 0 has error -2 and debt 10 has error +3.
-    // Neither is within one atom; the closer one is within one debt step.
-    assert_eq!(
-        canonical_debt_for_proportional_claim(5, 1, 2, 10 * NAD as u128, None).unwrap(),
-        (0, 0)
-    );
-    assert_eq!(
-        canonical_debt_for_proportional_claim(10, 0, 0, 0, None).unwrap(),
-        (0, 0)
-    );
-    assert!(canonical_debt_for_proportional_claim(10, 1, 1, NAD as u128, None).is_err());
-    assert!(canonical_debt_for_proportional_claim(10, 1, 2, 0, None).is_err());
-}
-
-#[test]
-fn proportional_debt_skips_unrepresentable_candidates_at_reserve_capacity() {
-    let reserve = u64::MAX - 1;
-    // The continuous debt is just over one atom, but only zero debt fits
-    // at this two-atom share quantum. Its claim error is exactly one.
-    assert_eq!(
-        canonical_debt_for_proportional_claim(u128::from(reserve), 1, u64::MAX - 1, 2 * NAD as u128, Some(u64::MAX)).unwrap(),
-        (0, 0),
-    );
-    // A larger continuous solution can exceed u64 while its capacity-clipped
-    // predecessor still meets the tolerance (a nearly all-hLP supply).
-    assert_eq!(
-        canonical_debt_for_proportional_claim(2, u64::MAX - 1, u64::MAX, NAD as u128, None).unwrap(),
-        ((u64::MAX - 2) as u128, u64::MAX - 2),
-    );
-}
-
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(2048))]
+    #![proptest_config(ProptestConfig::with_cases(4096))]
 
+    /// Whatever a share, an atom of debt or the price is worth, a rebuild
+    /// leaves a vault its equity to less than an atom of its target, never
+    /// more, and with a hedge short of or past its claim by no more than one
+    /// debt step and one share.
     #[test]
-    fn proportional_debt_matches_exact_feasible_interval(
-        reserve in any::<u64>(),
-        supply in 2..=u64::MAX,
-        seed in any::<u64>(),
-        index in prop_oneof![4 => NAD as u128..=10_000 * NAD as u128, 1 => NAD as u128..=u128::MAX],
-        quoted in proptest::option::of(any::<u64>()),
+    fn a_rebuild_keeps_a_vaults_equity_whole(
+        decimals in prop_oneof![Just([6_u8, 6_u8]), Just([8, 6]), Just([2, 2]), Just([0, 6]), Just([9, 2]), Just([12, 12])],
+        supply_bits in 10..50_u32,
+        reserve_bits in (20..60_u32, 20..60_u32),
+        price_bits in 30..90_u32,
+        equity_ppm in 1..2_000_000_u64,
+        index in prop_oneof![Just(NAD as u128), NAD as u128..=60 * NAD as u128],
+        noise in any::<u64>(),
+        base in any::<bool>(),
     ) {
-        let hlp = 1 + seed % (supply - 1);
-        let ordinary = u128::from(supply - hlp);
-        let product = u128::from(reserve) * u128::from(hlp);
-        // |d - floor((R+d)h/S)| <= T iff -(T+1)S < d(S-h)-Rh <= TS, with T
-        // one debt step (at least one atom). Solve that interval directly,
-        // independently of the fixed-point neighborhood of the implementation.
-        let tolerance = (index / NAD as u128).max(1);
-        let min_debt = (product + 1)
-            .saturating_sub((tolerance + 1).saturating_mul(u128::from(supply)))
-            .div_ceil(ordinary);
-        let max_debt = product
-            .saturating_add(tolerance.saturating_mul(u128::from(supply)))
-            .checked_div(ordinary)
-            .unwrap()
-            .min(u128::from(u64::MAX - reserve));
-        let feasible = if min_debt > max_debt {
-            false
-        } else {
-            let first_shares = (min_debt * NAD as u128).div_ceil(index);
-            first_shares * index / NAD as u128 <= max_debt
-        };
-        let result = canonical_debt_for_proportional_claim(u128::from(reserve), hlp, supply, index, quoted);
-        prop_assert_eq!(result.is_ok(), feasible);
-        if let Ok((shares, debt)) = result {
-            prop_assert_eq!(shares * index / NAD as u128, u128::from(debt));
-            prop_assert!(u128::from(debt) >= min_debt && u128::from(debt) <= max_debt);
-        }
+        let mut market = Market::current_layout();
+        [market.base_side.asset_decimals, market.quote_side.asset_decimals] = decimals;
+        market.debt.base_borrow_index_nad = index;
+        market.debt.quote_borrow_index_nad = index;
+        let some = |bits: u32, turn: u32| (1_u128 << bits) + (u128::from(noise.rotate_left(turn)) & ((1 << bits) - 1));
+        let supply = some(supply_bits, 0) as u64;
+        let outside = (some(reserve_bits.0 + 12, 13), some(reserve_bits.1 + 12, 29));
+        let prices = hlp_curve_prices_from_base_price_e18(some(price_bits, 41)).unwrap();
+        let (target, own, other) = if base { (MarketAsset::Base, outside.0, outside.1) } else { (MarketAsset::Quote, outside.1, outside.0) };
+        let equity = own * u128::from(equity_ppm) / 1_000_000;
+        // Amounts no market can hold are refused.
+        let Ok(settled) = market.settle_hlp_equity(target, prices, equity, outside, supply) else { return Ok(()) };
+        let borrowed = target.opposite();
+        let atom = |asset: MarketAsset| market.normalize_amount(1, market.side(asset).asset_decimals).unwrap();
+        let worth = |units: u128| prices.convert(units, borrowed, target, Rounding::Down).unwrap();
+        let debt = u128::from(settled.debt) * atom(borrowed);
+        prop_assert_eq!(Debt::shares_to_debt(settled.debt_shares, index).unwrap(), u128::from(settled.debt));
+        let outside_value = own + worth(other);
+        let held = mul_div_u128(u128::from(settled.srlp_shares), outside_value, u128::from(supply)).unwrap();
+        // Everything the vault and its holders have, against what they had.
+        let after = held + u128::from(settled.leftover) * atom(target);
+        let before = equity + worth(debt);
+        prop_assert!(after <= before + 1, "{} > {}", after, before);
+        prop_assert!(before - after <= atom(target) + 4, "lost {} units of {}", before - after, equity);
+        // The position itself stays solvent.
+        prop_assert!(held + 1 >= worth(debt), "{} < {}", held, worth(debt));
+        let claim = mul_div_u128(u128::from(settled.srlp_shares), other, u128::from(supply)).unwrap();
+        // Never short by more than `hlp_rounding_atoms` allows for, and the few
+        // units of the target its value is read to.
+        let share = other / u128::from(supply) + 1 + prices.convert(4, target, borrowed, Rounding::Up).unwrap();
+        let step = index.div_ceil(NAD as u128) * atom(borrowed);
+        prop_assert!(debt <= claim + step + share, "short by {} of {}", debt - claim, step + share);
     }
 }
 
@@ -848,7 +806,7 @@ fn zero_debt_hlp_vault_exits_and_orphan_closes() {
         MarketAsset::Quote => market.quote_hlp_vault,
     };
     // One srLP share claims about 0.03 atoms of the borrowed asset, so the
-    // first cohort needs about one borrowed atom of target: 1,012 atoms.
+    // first cohort needs about one borrowed atom of target, 1,012 atoms.
     for (base, quote, target) in [
         (1_000_000_000, 1_000_000, MarketAsset::Base),
         (1_000_000, 1_000_000_000, MarketAsset::Quote),
@@ -1027,12 +985,16 @@ fn amm01_market() -> Market {
     market
 }
 
-/// A one-atom first deposit, then funding and swaps, round the
-/// base cohort down to nothing while its receipt stays outstanding.
+/// The smallest first deposit: one atom.
+const DUST_COHORT: u64 = 1;
+
+/// The smallest first deposit, then funding and swaps, round the
+/// base cohort down to nothing while its receipts stay outstanding.
 fn amm01_dust_cohort() -> (Market, u64) {
     use crate::transitions::amm::SwapRequest;
     let mut market = amm01_market();
-    assert_eq!(market.deposit_single_sided(MarketAsset::Base, 1, 1).unwrap().hlp_amount, 1);
+    let receipt = market.deposit_single_sided(MarketAsset::Base, DUST_COHORT, 1).unwrap();
+    assert_eq!(receipt.hlp_amount, DUST_COHORT);
     let mut slot = 1;
     for step in 0..8 {
         slot += 2_000_000;
@@ -1053,7 +1015,7 @@ fn amm01_dust_cohort() -> (Market, u64) {
             return (market, slot);
         }
     }
-    panic!("the one-atom cohort never rounded down to nothing");
+    panic!("the dust cohort never rounded down to nothing");
 }
 
 /// Priced against a NAV of zero, every deposit into the rounded cohort would
@@ -1064,12 +1026,12 @@ fn amm01_dust_cohort() -> (Market, u64) {
 fn a_rounded_dust_hlp_cohort_restarts_on_the_next_deposit() {
     let (dust, slot) = amm01_dust_cohort();
     let vault = dust.base_hlp_vault;
-    assert_eq!(vault.hlp_supply, 1);
+    assert_eq!(vault.hlp_supply, DUST_COHORT);
     assert!(!vault.terminal_settled && !dust.hlp_frozen(MarketAsset::Base));
     // The rotation rule still holds: no one can rotate the cohort away.
     assert!(dust
         .clone()
-        .retire_hlp_cohort(MarketAsset::Base, 1, Pubkey::new_unique())
+        .retire_hlp_cohort(MarketAsset::Base, DUST_COHORT, Pubkey::new_unique())
         .is_err());
 
     // The same deposit into a vault with no receipts at all, for comparison.
@@ -1083,14 +1045,14 @@ fn a_rounded_dust_hlp_cohort_restarts_on_the_next_deposit() {
     let receipt = market.deposit_single_sided(MarketAsset::Base, deposit, 1).unwrap();
     assert_eq!(receipt.hlp_amount, deposit);
     let vault = market.base_hlp_vault;
-    assert_eq!(vault.hlp_supply, deposit + 1);
+    assert_eq!(vault.hlp_supply, deposit + DUST_COHORT);
     assert!(vault.srlp_shares > 0 && vault.debt_shares > 0);
     market.assert_market_invariants().unwrap();
-    // The dust receipt takes about one atom of the new cohort: the depositor
-    // can withdraw as much as from a vault that never had it, less that atom
-    // and quote rounding (measured: 3 atoms of 10^13).
+    // The dust receipts take about an atom each of the new cohort: the
+    // depositor can withdraw as much as from a vault that never had them, less
+    // those atoms and quote rounding.
     let depositor_claim = market.quote_hlp_withdrawal(MarketAsset::Base, deposit).unwrap();
-    assert!(depositor_claim + 4 >= control_claim, "{depositor_claim} < {control_claim}");
+    assert!(depositor_claim + DUST_COHORT + 3 >= control_claim, "{depositor_claim} < {control_claim}");
 
     // The side works again: swaps re-hedge it and the depositor can exit.
     let mut swap = crate::transitions::amm::SwapRequest {
@@ -1106,7 +1068,7 @@ fn a_rounded_dust_hlp_cohort_restarts_on_the_next_deposit() {
         .unwrap();
     assert!(market.base_hlp_vault.srlp_shares > 0);
     market.withdraw_single_sided(MarketAsset::Base, deposit).unwrap();
-    assert_eq!(market.base_hlp_vault.hlp_supply, 1);
+    assert_eq!(market.base_hlp_vault.hlp_supply, DUST_COHORT);
     market.assert_market_invariants().unwrap();
 }
 
@@ -1115,10 +1077,14 @@ fn a_rounded_dust_hlp_cohort_restarts_on_the_next_deposit() {
 #[test]
 fn only_rounded_dust_small_next_to_the_deposit_restarts_a_vault() {
     let (dust, _) = amm01_dust_cohort();
-    let error = dust.clone().deposit_single_sided(MarketAsset::Base, 9_999, 1).unwrap_err();
+    let smallest = 10_000 * DUST_COHORT;
+    let error = dust
+        .clone()
+        .deposit_single_sided(MarketAsset::Base, smallest - 1, 1)
+        .unwrap_err();
     assert_eq!(error, error!(ErrorCode::HlpFirstDepositTooSmall));
-    let receipt = dust.clone().deposit_single_sided(MarketAsset::Base, 10_000, 1).unwrap();
-    assert_eq!(receipt.hlp_amount, 10_000);
+    let receipt = dust.clone().deposit_single_sided(MarketAsset::Base, smallest, 1).unwrap();
+    assert_eq!(receipt.hlp_amount, smallest);
 
     let mut settled = dust.clone();
     settled.base_hlp_vault.terminal_settled = true;
@@ -1138,4 +1104,231 @@ fn dust_hlp_receipts_do_not_block_the_last_lp_exit() {
     market.finalize_amm_transition_and_observe_risk(slot).unwrap();
     assert_eq!(market.base_side.shares.srlp_supply, crate::constants::MIN_LIQUIDITY);
     assert!(!market.amm.initialized);
+}
+
+fn swap_exact_in(market: &mut Market, asset_in: MarketAsset, amount: u64, slot: u64) {
+    let mut prepared = crate::transitions::amm::SwapRequest {
+        current_slot: slot,
+        current_unix_timestamp: 0,
+        asset_in,
+        reserve_credit: amount,
+        protocol_fee_bps: 0,
+    }
+    .prepare(market)
+    .unwrap();
+    prepared
+        .finalize_state(market, slot, 0, crate::state::ProtocolAuctionSplit::default())
+        .unwrap();
+}
+
+/// An entry re-settles both vaults in whole atoms, so either can start or end
+/// a few atoms off its hedge: a debt certified one step above its claim, or
+/// funding interest too small to rebalance. In a vault under about a million
+/// borrowed atoms, and wherever one atom of either mint is worth more than
+/// 0.00001 token, those atoms exceed the dust allowance. No such entry is
+/// refused, and neither vault's holders lose more than the atoms rounded.
+#[test]
+fn hlp_entries_never_fail_on_whole_atom_rounding() {
+    let mut rng = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = |bound: u64| {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng % bound
+    };
+    for (decimals, price) in [(6_u8, 1_u64), (8, 1), (9, 1), (4, 1_000), (6, 100_000), (8, 100_000), (9, 1_000_000)] {
+        let base_unit = 10_u64.pow(decimals.into());
+        let quote_unit = price * 1_000_000;
+        for steps in [1_u64, 3] {
+            // Vaults of a ten-thousandth of a token, a tenth, and a hundred.
+            for vault_divisor in [10_000_u64, 10, 0] {
+                let vault = |unit: u64| unit.checked_div(vault_divisor).unwrap_or(100 * unit);
+                for _ in 0..60 {
+                    let mut market = Market::current_layout();
+                    market.base_side.asset_decimals = decimals;
+                    market.quote_side.asset_decimals = 6;
+                    market.debt.base_borrow_index_nad = u128::from(steps * NAD);
+                    market.debt.quote_borrow_index_nad = u128::from(steps * NAD);
+                    market.add_liquidity(1_000 * base_unit, 1_000 * quote_unit).unwrap();
+                    // A vault too small to borrow one atom cannot open.
+                    if market.deposit_single_sided(MarketAsset::Base, vault(base_unit).max(1), 1).is_err()
+                        || market.deposit_single_sided(MarketAsset::Quote, vault(quote_unit).max(1), 1).is_err()
+                    {
+                        continue;
+                    }
+                    let mut slot = 1;
+                    for _ in 0..next(5) {
+                        slot += next(20_000);
+                        let (asset_in, unit) =
+                            [(MarketAsset::Base, base_unit), (MarketAsset::Quote, quote_unit)][next(2) as usize];
+                        swap_exact_in(&mut market, asset_in, 1 + next(20 * unit), slot);
+                    }
+                    market.accrue_interest_to_slot(slot + next(50_000)).unwrap();
+                    let (target, unit) =
+                        [(MarketAsset::Base, base_unit), (MarketAsset::Quote, quote_unit)][next(2) as usize];
+                    let before = market.clone();
+                    let receipt = market
+                        .deposit_single_sided(target, vault(unit) / 4 + 1 + next(unit), 1)
+                        .unwrap_or_else(|error| {
+                            panic!("{decimals} decimals at {price}, index {steps}, vault 1/{vault_divisor}: {error}")
+                        });
+                    market.assert_market_invariants().unwrap();
+                    let prices = current_hlp_curve_prices(&before).unwrap();
+                    for vault in [MarketAsset::Base, MarketAsset::Quote] {
+                        let supply = u128::from(match vault {
+                            MarketAsset::Base => before.base_hlp_vault.hlp_supply,
+                            MarketAsset::Quote => before.quote_hlp_vault.hlp_supply,
+                        });
+                        let supply_after = if vault == target { u128::from(receipt.hlp_supply) } else { supply };
+                        let nav = |m: &Market| hlp_share_nav_nad_with_prices(m, vault, prices).unwrap();
+                        let atom = |asset| asset_value_in_target_nad_with_prices(&before, prices, asset, 1, vault).unwrap();
+                        let coarser_atom = atom(MarketAsset::Base).max(atom(MarketAsset::Quote)).max(1);
+                        assert!(nav(&market) * supply / supply_after + 3 * coarser_atom >= nav(&before));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Settling an entry floors both vaults' debts, and ordinary LPs carry what the
+/// floors drop, up to an atom of each mint. A holder of a whole vault who picks
+/// the best of many entry sizes, leaves again and repeats would collect it, so
+/// every entry pays that rounding first and the loop loses.
+#[test]
+fn repeated_hlp_entries_never_earn_the_settlement_rounding() {
+    let mut rng = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = |bound: u64| {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng % bound
+    };
+    // Base decimals and a pool of about a million a side against a six-decimal
+    // quote. One base atom is worth 1, 0.01, 1,000 and 0.004 of the quote token.
+    for (decimals, base, quote) in [
+        (0_u8, 1_001_371_u64, 1_001_370_000_077_u64),
+        (2, 100_137_123, 1_001_370_000_077),
+        (0, 1_001, 1_001_000_000_077),
+        (6, 250_137_123, 1_000_550_000_077),
+    ] {
+        for owned in [MarketAsset::Base, MarketAsset::Quote] {
+            let mut market = Market::current_layout();
+            market.base_side.asset_decimals = decimals;
+            market.quote_side.asset_decimals = 6;
+            market.debt.base_borrow_index_nad = 1_037_000_000;
+            market.debt.quote_borrow_index_nad = 1_037_000_000;
+            market.add_liquidity(base, quote).unwrap();
+            market.finalize_amm_transition_and_observe_risk(1).unwrap();
+            for (target, reserve) in [(MarketAsset::Base, base), (MarketAsset::Quote, quote)] {
+                market.deposit_single_sided(target, reserve / 23, 1).unwrap();
+                market.finalize_amm_transition_and_observe_risk(1).unwrap();
+            }
+            let prices = current_hlp_curve_prices(&market).unwrap();
+            let value = |m: &Market, asset, atoms| {
+                asset_value_in_target_nad_with_prices(m, prices, asset, atoms, owned).unwrap() as i128
+            };
+            let vault_value = |m: &Market| hlp_share_nav_nad_with_prices(m, owned, prices).unwrap() as i128;
+            // The attacker's vault and the cash its round trips cost.
+            let (start, mut cash) = (vault_value(&market), 0_i128);
+            for _ in 0..60 {
+                let mut best: Option<(i128, i128, Market)> = None;
+                for _ in 0..24 {
+                    let target = [MarketAsset::Base, MarketAsset::Quote][next(2) as usize];
+                    let reserve = if target == MarketAsset::Base { base } else { quote };
+                    let bound = [16, 2_000, reserve / 100 + 1, reserve / 4][next(4) as usize];
+                    let amount = 1 + next(bound);
+                    let mut trial = market.clone();
+                    let Ok(entry) = trial.deposit_single_sided(target, amount, 1) else { continue };
+                    trial.finalize_amm_transition_and_observe_risk(1).unwrap();
+                    let Ok(exit) = trial.withdraw_single_sided(target, entry.hlp_amount) else { continue };
+                    trial.finalize_amm_transition_and_observe_risk(1).unwrap();
+                    let net = value(&trial, target, exit.target_amount_out) - value(&trial, target, amount);
+                    let gain = net + vault_value(&trial);
+                    if best.as_ref().is_none_or(|(most, _, _)| gain > *most) {
+                        best = Some((gain, net, trial));
+                    }
+                }
+                let Some((_, net, trial)) = best else { continue };
+                cash += net;
+                market = trial;
+            }
+            let profit = vault_value(&market) + cash - start;
+            assert!(profit <= 0, "{decimals} decimals, {owned:?} vault: the loop earned {profit} nad");
+            market.assert_market_invariants().unwrap();
+        }
+    }
+}
+
+/// An exit sells the borrowed surplus left after its share of the debt is
+/// repaid, often a single atom. Where one atom of the borrowed token is worth
+/// less than a curve unit of the vault's token, that sale pays nothing: the
+/// pool keeps the atom, as it keeps every quote's floor, and the exit pays
+/// what it redeemed. Partial exits in a row, with no swap between them, all
+/// go through and pay their quote.
+#[test]
+fn an_hlp_exit_whose_borrowed_surplus_sells_for_nothing_goes_through() {
+    use crate::state::{AmmConfig, AmmState};
+    let mut rng = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = |bound: u64| {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng % bound
+    };
+    // A 6-decimal token at 5e-8 of a 9-decimal one: an atom of the cheap
+    // token is worth a twentieth of a curve unit of the other.
+    let (base_atoms, quote_atoms) = (2_000_000_000_000_000_u64, 100_000_000_000_u64);
+    let pool_of = |decimals: (u8, u8), base_atoms: u64, quote_atoms: u64| {
+        let mut market = Market::current_layout();
+        market.base_side.asset_decimals = decimals.0;
+        market.quote_side.asset_decimals = decimals.1;
+        market.debt.base_borrow_index_nad = NAD as u128;
+        market.debt.quote_borrow_index_nad = NAD as u128;
+        market.config.swap_fee_bps = 30;
+        market.config.settlement_divergence_bps = 10_000;
+        market.add_liquidity(base_atoms, quote_atoms).unwrap();
+        market.config.amm = AmmConfig {
+            peak_amplification_nad: 4 * NAD,
+            core_half_width_bps: 100,
+            fade_width_bps: 400,
+            center_ema_half_life_ms: crate::constants::MIN_HALF_LIFE_MS,
+            ..AmmConfig::default()
+        };
+        *market.amm = AmmState::default();
+        market.prepare_amm_for_swap(1).unwrap();
+        market.finalize_amm_transition_and_observe_risk(1).unwrap();
+        market
+    };
+    let pool = || pool_of((6, 9), base_atoms, quote_atoms);
+    // The quote vault sells cheap base; mirrored, the base vault sells cheap quote.
+    let market = pool();
+    assert_eq!(settled_close_target_amount(&market, MarketAsset::Quote, 1_000, 1, 0).unwrap(), 1_000);
+    assert_eq!(settled_close_target_amount(&market, MarketAsset::Quote, 1_000, 3, 2).unwrap(), 1_000);
+    let mirrored = pool_of((9, 6), quote_atoms, base_atoms);
+    assert_eq!(settled_close_target_amount(&mirrored, MarketAsset::Base, 1_000, 1, 0).unwrap(), 1_000);
+
+    let mut exits = 0;
+    for _ in 0..4 {
+        let mut market = pool();
+        market
+            .deposit_single_sided(MarketAsset::Quote, quote_atoms / 20 + next(quote_atoms / 10), 1)
+            .unwrap();
+        market.finalize_amm_transition_and_observe_risk(1).unwrap();
+        for _ in 0..20 {
+            let (asset_in, atoms) =
+                [(MarketAsset::Base, base_atoms), (MarketAsset::Quote, quote_atoms)][next(2) as usize];
+            swap_exact_in(&mut market, asset_in, 1 + next(atoms / 50), 1);
+            let mut exiting = market.clone();
+            for _ in 0..5 {
+                let amount = next(exiting.quote_hlp_vault.hlp_supply / 2).max(1);
+                let quoted = exiting.quote_hlp_withdrawal(MarketAsset::Quote, amount).unwrap();
+                let receipt = exiting.withdraw_single_sided(MarketAsset::Quote, amount).unwrap();
+                assert_eq!(receipt.target_amount_out, quoted);
+                exiting.assert_market_invariants().unwrap();
+                exits += 1;
+            }
+        }
+    }
+    assert_eq!(exits, 400);
 }

@@ -10,7 +10,8 @@ const PROGRAM_ROOTS = [
 function rustFiles(directory) {
   const files = [];
   for (const entry of readdirSync(directory)) {
-    const fullPath = path.join(directory, entry);
+    // The repository paths used for caller matching and exceptions use '/' on every OS.
+    const fullPath = path.posix.join(directory, entry);
     if (statSync(fullPath).isDirectory()) {
       if (entry !== "tests" && entry !== "proptest-regressions") {
         files.push(...rustFiles(fullPath));
@@ -428,14 +429,10 @@ const acceptedOneUseHelpers = new Map([
   // separate from market writes. Boundary tests exercise index overflow,
   // exhausted LP units, fee conservation, repayment, and liquidation recovery.
   ["programs/dusk/src/transitions/lending/accrual.rs", new Set(["unbounded_accrual_index"])],
-  // Separate SBF frames keep the large swap/market scratch state out of the
-  // caller's 4 KiB stack. These boundaries are exercised by native liquidation
-  // and compound-fee conservation tests and the executable SBF paths.
-  ["programs/dusk/src/transitions/amm/compounding.rs", new Set(["prepare_post_settlement_compounding"])],
-  // A curve-sold liquidation re-keeps its trade endpoint after the hLP
-  // rebuild in its own SBF frame: inlined into `PreparedSwap::apply` the host
-  // suite overflowed a 64 MB test stack.
-  ["programs/dusk/src/transitions/amm/swap.rs", new Set(["keep_trade_endpoint_after_rebuild"])],
+  // A curve-sold liquidation settles its trade's own hLP plan before the
+  // write-off in its own SBF frame, out of `PreparedSwap::apply`, whose
+  // host suite overflowed a 64 MB test stack when such a step was inlined.
+  ["programs/dusk/src/transitions/amm/swap.rs", new Set(["settle_trade_before_write_off"])],
   // All derived hedge fields must move with a fee-adjusted endpoint; keep the
   // refresh beside the endpoint materialization and signed rounding rules.
   // Bounded fixed-point exp2/log2 kernels are kept separate so their precision,
@@ -494,7 +491,7 @@ const acceptedOneUseHelpers = new Map([
     "programs/dusk/src/transitions/amm/curve.rs",
     // Oracle geometry construction has independent price/depth inputs, unlike
     // live-reserve reconstruction, and is exercised across concentration tiers.
-    new Set(["concentrated_total_liquidity_root", "prepare_concentrated_cache_and_geometry_at_depth",
+    new Set(["concentrated_total_liquidity_root", "fit_concentrated_curve_at_depth",
       // A nested branch's wide quadratic needs its own SBF frame: inlined into
       // the reconstruction loop it overflows the 4 KiB frame by 320 bytes.
       // The exact Newton square root behind the confirmed root estimate is an
@@ -514,9 +511,6 @@ const acceptedOneUseHelpers = new Map([
   [
     "programs/dusk/src/transitions/amm/mod.rs",
     new Set([
-      // Reads both hLP vaults' indexed debt; kept out of the quote
-      // finalization frame, which sits near the SBF stack-frame limit.
-      "hlp_funding_accrued",
       // Complete swaps now have one caller for these AMM-owned ledger/observation kernels.
       // These freeze a complete book/curve quote and isolate temporary geometry
       // so neither routine's caller exceeds the SBF stack-frame limit.
@@ -530,8 +524,6 @@ const acceptedOneUseHelpers = new Map([
       // ordinary-only and hLP accounting branches share one function body.
       "integrated_curve_state_without_hlp",
       "integrated_hlp_curve_state_with_mark_nad",
-      "output_denominated_dynamic_fee",
-      "split_compounded_swap_fee",
       "commit_concentrated_recenter",
     ]),
   ],
@@ -582,7 +574,7 @@ const acceptedOneUseHelpers = new Map([
       "commit_leverage_lifecycle_state",
       "derive_leverage_lifecycle_plan_from_state",
       "apply_leverage_lifecycle_plan",
-      "post_swap_closeout_quote_with_quote",
+      "post_swap_closeout_value",
       // Repayment now has one handler after margin withdrawal was removed.
       // Keep its hLP/risk checkpoint boundary independently parity-tested.
       "prepare_leverage_margin_operation",
@@ -591,15 +583,23 @@ const acceptedOneUseHelpers = new Map([
   [
     "programs/dusk/src/transitions/liquidity/hlp/engine.rs",
     new Set([
+      // The terminal close's settlement after its loss (refusal for a flash
+      // close, the survivor's freeze and rebuild) keeps its own SBF frame
+      // out of the close's.
+      "settle_after_terminal_close",
+      // The recorder evaluates this exact pre-rebuild state even on a
+      // close that subsequently requires flash. Keep one implementation.
+      "consume_waterfall",
       "apply_concentrated_hlp_recovery",
       "target_asset",
       "prepare_terminal_hlp_waterfall",
-      // Quote finalization must derive its point from the private, atom-rounded
-      // ownership/debt plan rather than duplicate that accounting in the AMM.
-      "debt_deltas",
-      // The swap reads whether the plan pays funding before consuming it; the
-      // paid amounts stay private to the plan.
-      "pays_funding",
+      // Preserve a single definition of marked share value and of the
+      // two repeat-entry cohort constraints, checked against rational replays.
+      "hlp_share_nav_nad_with_prices",
+      "hlp_repeat_mint",
+      // A trade that also writes off debt settles the plan's own state before
+      // the loss; the plan's fields stay private to it.
+      "consume_before_write_off",
       // The oracle solver prices a trade at the plan's private, unscaled
       // spot-preserving point.
       "trade_pricing_point_nad",
@@ -616,8 +616,7 @@ const acceptedOneUseHelpers = new Map([
   ],
   [
     "programs/dusk/src/transitions/liquidity/hlp/integrated.rs",
-    new Set(["refresh_hlp_endpoint",
-      "reconstruct_hlp_ownership",
+    new Set([
       "apply_hlp_recovery_bonus",
       "quote_integrated_exact_in",
     ]),
@@ -644,6 +643,13 @@ const acceptedOneUseHelpers = new Map([
 // Dedicated CPI frames keep the protection executor within the SBF stack limit.
 acceptedOneUseHelpers.set("programs/leverage_delegate/src/instructions/protection/payment.rs", new Set(["make_payment"]));
 acceptedOneUseHelpers.set("programs/leverage_delegate/src/instructions/protection/redeem.rs", new Set(["redeem_lp"]));
+// A fee order's execution makes up to six Dusk CPIs; its checks, band, claim
+// estimate (on copies of a market side) and reinvest each keep their own SBF
+// frame. The value, rebalancing and deposit rules are pure arithmetic tested
+// without accounts.
+acceptedOneUseHelpers.set("programs/leverage_delegate/src/instructions/fee/execute.rs", new Set(["validate", "price_in_band", "reinvest", "sweep"]));
+acceptedOneUseHelpers.set("programs/leverage_delegate/src/instructions/fee/math.rs", new Set(["base_value", "rebalancing_swap", "proportional_srlp"]));
+acceptedOneUseHelpers.set("programs/leverage_delegate/src/instructions/fee/mod.rs", new Set(["payable_to_holder"]));
 // Alternate flash settlement has its own CPI frame; merging it into the
 // external settle handler would overlap two large SBF settlement frames.
 // The paired-AMM preview and settle paths live together so they share the same
@@ -692,6 +698,9 @@ acceptedOneUseHelpers.set("programs/dusk/src/math/op_gamm.rs", new Set([
   // private coordinate, primitive and integral; tested against the swap
   // engine's endpoint.
   "invariant_point_at_price_e18",
+  // The book memo is a private field: a native fit made outside the curve
+  // (the trade's final cache) reaches it only through this write.
+  "remember_native_geometry",
 ]));
 // Keep the rare four-limb path out of inlined Q56 arithmetic (the combined
 // SBF body exceeded LLVM branch range). Log range reduction owns its series
@@ -701,19 +710,62 @@ acceptedOneUseHelpers.set("programs/dusk/src/math/op_gamm/interval.rs", new Set(
 // observation is the authority boundary for price-free repayment, also tested
 // directly to ensure deserialization cannot restore execution authority.
 acceptedOneUseHelpers.set("programs/dusk/src/oracle.rs", new Set(["read", "assert_not_before", "bind"]));
-// The native geometry memo costs one heap block, so an instruction opts in
-// where it re-reads the same few curves; emergency liquidation does.
-acceptedOneUseHelpers.get("programs/dusk/src/oracle.rs").add("memoize_native_geometry");
+// The 256-by-128 division is tested against 256-bit reference arithmetic
+// apart from the multiply that feeds it.
+for (const [file, names] of [
+  ["programs/dusk/src/math/arithmetic.rs", ["div_rem_wide"]],
+  // The closed-form cap is proven against a search over the rate it bounds, so
+  // both stay callable on their own.
+  ["programs/dusk/src/transitions/amm/fees.rs", ["capped_divergence_outward_raw", "uncapped_divergence_marginal_rate_raw_nad"]],
+  // Isolate the post-payment projection and its bounded integer steps
+  // from the write phase. The host ledger replay checks each outcome.
+  ["programs/dusk/src/transitions/liquidity/hlp/installed_hedge.rs",
+    ["from_ledger", "nearest", "conditional", "project", "choose", "inventory", "match_settled_book"]],
+  // States what a whole-atom settlement can leave; valued only when the
+  // residual exceeds dust.
+  ["programs/dusk/src/transitions/liquidity/hlp/engine.rs", ["hlp_settlement_rounding_nad"]],
+  // The vault's exact settlement, tested on its own over random vaults, and the
+  // debt it rounds first.
+  ["programs/dusk/src/transitions/liquidity/hlp/engine.rs", ["settle_hlp_equity", "hlp_debt_within"]],
+  // One rule in parts, each tested on its own: what a trade pays, which trades
+  // pay, and the ledger entry that keeps a vault's part backed.
+  ["programs/dusk/src/transitions/liquidity/hlp/rounding.rs", ["trade_rounding"]],
+  ["programs/dusk/src/transitions/liquidity/mod.rs", ["settlements_paid"]],
+  ["programs/dusk/src/transitions/revenue.rs", ["credit_vault_swap_fee"]],
+  // The rule for a frozen vault's fixed amount lives beside the freeze, and the
+  // one for a quote's priced point beside the state it anchors.
+  ["programs/dusk/src/transitions/amm/mod.rs", ["scale_frozen_hlp_carve_out"]],
+  ["programs/dusk/src/transitions/liquidity/hlp/integrated.rs", ["anchor_pricing_point"]],
+  // Steps the hLP deposit and exit instructions run, tested on their own: the
+  // daily hLP funding limit.
+  ["programs/dusk/src/transitions/liquidity/hlp/engine.rs", ["record_hlp_deposit_funding", "release_hlp_exit_funding"]],
+  // Junior's ledger stays private to the module that owns its growth indexes.
+  ["programs/dusk/src/transitions/tranches/tranche_income.rs", ["sure_senior_swap_fee"]],
+]) {
+  acceptedOneUseHelpers.set(file, new Set([...(acceptedOneUseHelpers.get(file) ?? []), ...names]));
+}
 // The launch-resolution check re-reads the private feed sources, which only
 // the policy can parse; markets bind it before their first deposit.
 acceptedOneUseHelpers.get("programs/dusk/src/oracle.rs").add("require_launch_resolution");
+// A reference market keeps the checked curve policy, a private runtime field.
+acceptedOneUseHelpers.get("programs/dusk/src/oracle.rs").add("native_reference");
+// A native fit outside the oracle module reaches the curve this invocation
+// already built only through this read of the private runtime context.
+acceptedOneUseHelpers.get("programs/dusk/src/oracle.rs").add("built_curve");
+// The full quote a value-only liquidation sale is tested against.
+acceptedOneUseHelpers.get("programs/dusk/src/transitions/amm/liquidation.rs").add("quote_ema_liquidation");
 // The quote finisher owns fees and final ownership certification in a separate
 // SBF frame; merging it with the solver exceeded the 4 KiB stack contract.
 acceptedOneUseHelpers.get("programs/dusk/src/transitions/amm/mod.rs").add("finish_concentrated_swap");
 // A native valuation's 696-byte quote needs its own SBF frame. On the swap
 // evaluation frame it overlapped the stack-argument slots of that frame's calls.
 acceptedOneUseHelpers.get("programs/dusk/src/transitions/amm/mod.rs").add("native_valuation_amount_out_nad");
-acceptedOneUseHelpers.set("programs/dusk/src/transitions/amm/oracle.rs", new Set(["quote_oracle_integrated"]));
+// The settled-endpoint certificate check keeps its own SBF frame, apart from
+// the quote finisher that calls it.
+acceptedOneUseHelpers.set(
+  "programs/dusk/src/transitions/amm/oracle.rs",
+  new Set(["quote_oracle_integrated", "oracle_endpoint_within_certificate"]),
+);
 // Authenticate the immutable oracle policy before the atomic operator update.
 acceptedOneUseHelpers.get("programs/dusk/src/transitions/market_config.rs").add("execute_parameter_updates_authenticated");
 // Historical marks measure volatility only. The repayment boundary explicitly

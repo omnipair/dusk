@@ -200,7 +200,7 @@ both interest assets, 1x/4x concentration, 20k/200k hLP deposits, 25k/250k
 receivables and 1k/10k/100k trades. It requires no positive trader return,
 including with zero swap fees. Separate tests verify full NAV, cash
 conservation, repayment/writeoff accounting and the quoted final price after
-compounding and recovery incentives.
+recovery incentives.
 
 The reserve/debt identity retains its existing atom-sized reconciliation
 bound. Final cache, price and volatility observations come from the
@@ -225,6 +225,12 @@ admission and funding ceiling. `Ready` is a current funding/hedge status, not a
 promise that every smaller deposit passes amount-specific rounding checks.
 
 ## hLP funding and pricing inventory
+
+> **2026-12-27 (release 2.1.0):** a spot swap always settles all the funding its
+> vaults owe; funding is never carried across a trade (audit VI-01), and the code
+> that carried it is removed. Where this section and the full-value section above
+> mention carried funding, read it as removed. Each vault rebuild now conserves
+> the vault's equity exactly (`programs/dusk/README.md`, "Exact settlement").
 
 The ordinary pricing point is reconstructed from recorded hLP reserve backing,
 not from the indexed funding liability. Accrued funding changes neither cash
@@ -318,6 +324,10 @@ cannot recover only their own receipt's hedge or assign the cost to new holders.
    settlement instruction. Target reserve cash leaves; a matching temporary
    receivable preserves backing and is never spendable cash. The affected
    vault cannot mint or redeem hLP while its recovery is outstanding.
+   Settle resumes the vault at the equity the quote judged, so no principal
+   enters the pool until then. Begin takes the slot's center-move and ramp
+   decisions before it prices the rescue, so neither acts inside it or waits
+   until after it; srLP deposits and bucket releases are refused. srLP exits stay open.
 3. **Route:** the buyer may supply their own inventory or sell the collateral
    through another venue or Dusk. Swaps and independent market actions compose
    with the actual state. An active flash cohort does not also pay a native swap

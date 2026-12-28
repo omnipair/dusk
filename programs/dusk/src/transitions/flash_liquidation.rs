@@ -6,7 +6,9 @@ use crate::{
     math::{mul_div_ceil_u128, mul_div_u128},
     state::*,
     transitions::{
-        amm::{prepare_concentrated_cache_and_geometry_at_depth, ConcentratedCurveGeometry, ConcentratedCurvePoint},
+        amm::{
+            fit_concentrated_curve_at_depth, ConcentratedCurveGeometry, ConcentratedCurvePoint, ConcentratedCurvePolicy,
+        },
         DebtRepaymentQuote, LeverageCollateralFee,
     },
 };
@@ -125,13 +127,13 @@ impl LiquidationReads {
         &mut self,
         price: u128,
         depth: u128,
-        parameters: ConcentratedCurveParameters,
+        policy: ConcentratedCurvePolicy,
     ) -> Result<&EmaReferenceCurve> {
         let built = self.ema_curve.as_ref().is_some_and(|curve| {
-            curve.price == price && curve.depth == depth && curve.cache.parameters() == parameters
+            curve.price == price && curve.depth == depth && curve.cache.parameters() == policy.parameters
         });
         if !built {
-            let (cache, geometry) = prepare_concentrated_cache_and_geometry_at_depth(price, depth, parameters)?;
+            let (cache, geometry) = fit_concentrated_curve_at_depth(price, depth, policy)?;
             let center = cache.center_point_with_geometry(price, geometry)?;
             self.ema_curve = Some(EmaReferenceCurve {
                 price,

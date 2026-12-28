@@ -90,7 +90,7 @@ impl<'info> AddLiquidity<'info> {
         self.market.reconcile_live_srlp_supply(self.srlp_mint.supply)
     }
 
-    pub fn validate(&self, args: &AddLiquidityArgs) -> Result<()> {
+    pub fn validate(&self, args: &AddLiquidityArgs, prefix: bool) -> Result<()> {
         validate_srlp_market_pda(&self.market, self.market.key())?;
         self.market
             .assert_liquidity_seeding_available_with_futarchy(&self.futarchy_authority)?;
@@ -140,7 +140,7 @@ impl<'info> AddLiquidity<'info> {
             expected_quote_yield_account,
             ErrorCode::InvalidYieldAccount
         );
-        let transfers = self.transfers(args)?;
+        let transfers = self.transfers(args, prefix)?;
         require_gte!(
             self.owner_base_account.amount,
             transfers.base_transfer_amount,
@@ -154,9 +154,31 @@ impl<'info> AddLiquidity<'info> {
         Ok(())
     }
 
-    crate::instructions::accounts::market_update_and_validate!(AddLiquidityArgs, liquidity_change);
+    /// The liquidity update, then (with the hLP prefix) the rebuild of a
+    /// pending vault residual, then validation, which previews the move.
+    pub fn update_and_validate(
+        &mut self,
+        args: &AddLiquidityArgs,
+        remaining_accounts: &[AccountInfo<'info>],
+    ) -> Result<()> {
+        crate::instructions::accounting::accrue_market_interest(
+            &mut self.market,
+            Clock::get()?.slot,
+            self.event_authority.to_account_info(),
+            &self.futarchy_authority,
+        )?;
+        self.market.update_for_liquidity_change()?;
+        let layout = super::rebuild_for_share_move(
+            &mut self.market,
+            &self.token_2022_program,
+            remaining_accounts,
+            self.futarchy_authority.protocol_auction_split,
+            self.event_authority.to_account_info(),
+        )?;
+        self.validate(args, layout.is_some())
+    }
 
-    fn transfers(&self, args: &AddLiquidityArgs) -> Result<AddLiquidityTransfers> {
+    fn transfers(&self, args: &AddLiquidityArgs, prefix: bool) -> Result<AddLiquidityTransfers> {
         // Preview against the maximum credits available after transfer fees.
         let base_transfer_fee = get_transfer_fee(&self.base_mint.to_account_info(), args.base_deposit_amount)?;
         let quote_transfer_fee = get_transfer_fee(&self.quote_mint.to_account_info(), args.quote_deposit_amount)?;
@@ -168,9 +190,9 @@ impl<'info> AddLiquidity<'info> {
             .quote_deposit_amount
             .checked_sub(quote_transfer_fee)
             .ok_or(ErrorCode::MarketMathOverflow)?;
-        let receipt = self
-            .market
-            .preview_add_liquidity(max_base_reserve_credit, max_quote_reserve_credit)?;
+        let receipt =
+            self.market
+                .preview_add_liquidity_with(max_base_reserve_credit, max_quote_reserve_credit, prefix)?;
         require_gte!(receipt.srlp_amount, args.min_srlp_amount, ErrorCode::SlippageExceeded);
 
         // Gross up the exact reserve credits for transfer-fee mints.
@@ -328,8 +350,16 @@ impl<'info> AddLiquidity<'info> {
             quote_yield_account.try_serialize(&mut data_slice)?;
         }
 
+        let layout = crate::instructions::accounts::HlpSwapAccountLayout::exit_prefix(
+            &ctx.accounts.market,
+            ctx.remaining_accounts,
+        )?;
+        let hook_accounts = layout.map_or(ctx.remaining_accounts, |layout| {
+            layout.hook_accounts(ctx.remaining_accounts)
+        });
+
         // Transfer both assets and measure their actual reserve credits.
-        let transfers = ctx.accounts.transfers(&args)?;
+        let transfers = ctx.accounts.transfers(&args, layout.is_some())?;
         let base_reserve_before = ctx.accounts.base_reserve_vault.amount;
         let quote_reserve_before = ctx.accounts.quote_reserve_vault.amount;
         let base_token_program = token_program_for_mint(
@@ -351,7 +381,7 @@ impl<'info> AddLiquidity<'info> {
             transfers.base_transfer_amount,
             ctx.accounts.base_mint.decimals,
             &[],
-            ctx.remaining_accounts,
+            hook_accounts,
         )?;
         transfer_checked_with_remaining_accounts(
             ctx.accounts.owner.to_account_info(),
@@ -362,7 +392,7 @@ impl<'info> AddLiquidity<'info> {
             transfers.quote_transfer_amount,
             ctx.accounts.quote_mint.decimals,
             &[],
-            ctx.remaining_accounts,
+            hook_accounts,
         )?;
         ctx.accounts.base_reserve_vault.reload()?;
         ctx.accounts.quote_reserve_vault.reload()?;
@@ -380,11 +410,19 @@ impl<'info> AddLiquidity<'info> {
             .ok_or(ErrorCode::MarketMathOverflow)?;
 
         // Commit measured liquidity before finalizing the curve observation.
-        let receipt = ctx
-            .accounts
-            .market
-            .add_liquidity(base_reserve_credit, quote_reserve_credit)?;
+        let receipt =
+            ctx.accounts
+                .market
+                .add_liquidity_with(base_reserve_credit, quote_reserve_credit, layout.is_some())?;
         require_gte!(receipt.srlp_amount, args.min_srlp_amount, ErrorCode::SlippageExceeded);
+        // An entry beside a held bucket can leave a residual of its own.
+        super::rebuild_for_share_move(
+            &mut ctx.accounts.market,
+            &ctx.accounts.token_2022_program,
+            ctx.remaining_accounts,
+            ctx.accounts.futarchy_authority.protocol_auction_split,
+            ctx.accounts.event_authority.to_account_info(),
+        )?;
         let current_slot = Clock::get()?.slot;
         // Adding depth cannot consume an underwriting shape in this
         // instruction. One canonical curve evaluation finalizes curve depth and the
@@ -416,7 +454,8 @@ impl<'info> AddLiquidity<'info> {
             base_reserve_credit: receipt.base_reserve_credit,
             quote_reserve_credit: receipt.quote_reserve_credit,
             srlp_amount: receipt.srlp_amount,
-            srlp_supply: receipt.srlp_supply,
+            // After any rebuild the entry ran after itself.
+            srlp_supply: ctx.accounts.market.base_side.shares.srlp_supply,
             base_live_reserve: ctx.accounts.market.base_side.reserves.live_reserve,
             quote_live_reserve: ctx.accounts.market.quote_side.reserves.live_reserve,
             metadata: MarketEventMetadata::new(owner_key, market_key)?,

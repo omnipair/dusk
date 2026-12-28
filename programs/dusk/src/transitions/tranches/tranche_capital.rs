@@ -25,7 +25,7 @@ impl AnchorSerialize for TrancheCapital {
             bytes[i * 8..i * 8 + 8].copy_from_slice(&value.to_le_bytes());
         }
         bytes[40..56].copy_from_slice(&self.overburned_loss_value.to_le_bytes());
-        bytes[56..64].copy_from_slice(&self.junior_compound_carry_q64.to_le_bytes());
+        // Bytes 56..64 held the compounding carry; they stay zero.
         bytes[64..72].copy_from_slice(&self.restricted_slots.to_le_bytes());
         bytes[72..80].copy_from_slice(&self.restricted_since.to_le_bytes());
         bytes[80..82].copy_from_slice(&self.opening_receipt_padding.to_le_bytes());
@@ -46,7 +46,7 @@ impl AnchorDeserialize for TrancheCapital {
             queued_receipts: field(3),
             generation: field(4),
             overburned_loss_value: u128::from_le_bytes(bytes[40..56].try_into().expect("fixed-width field")),
-            junior_compound_carry_q64: u64::from_le_bytes(bytes[56..64].try_into().expect("fixed-width field")),
+            reserved: 0,
             restricted_slots: u64::from_le_bytes(bytes[64..72].try_into().expect("fixed-width field")),
             restricted_since: u64::from_le_bytes(bytes[72..80].try_into().expect("fixed-width field")),
             opening_receipt_padding: u16::from_le_bytes(bytes[80..82].try_into().expect("fixed-width field")),
@@ -354,4 +354,9 @@ impl TrancheCapital {
 #[cfg(test)]
 mod tests {
     include!("../../tests/transitions/tranches/tranche_capital.rs");
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    include!("../../tests/kani/tranche_capital.rs");
 }

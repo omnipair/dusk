@@ -441,8 +441,16 @@ pub enum ErrorCode {
     WithdrawalsPaused,
     #[msg("Only a guardian or the futarchy authority may change this guard")]
     InvalidGuardian,
-    #[msg("Outflow cap share must be between 1 and 10,000 basis points")]
+    #[msg("Outflow ceiling must be 0 to 10,000 basis points (0 clears it)")]
     InvalidOutflowCap,
     #[msg("Guardians must be 1 to 5 distinct keys, none the default key")]
     InvalidGuardianList,
+    #[msg("Today's hLP deposit limit is used up: deposit less or try again later")]
+    HlpDailyLimitExceeded,
+    #[msg("This market account already has every field")]
+    MarketAlreadyExtended,
+    #[msg("An hLP vault holds a residual until the next swap: pass the srLP mint and both vaults' srLP accounts first in the remaining accounts, or swap first")]
+    HlpRebuildAccountsRequired,
+    #[msg("This close would halt swaps or leave an interest deficit: close the vault by flash close")]
+    HlpCloseNeedsFlash,
 }

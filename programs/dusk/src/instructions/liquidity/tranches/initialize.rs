@@ -52,8 +52,8 @@ pub struct InitializeJunior<'info> {
     pub system_program: Program<'info, System>,
 }
 
-impl InitializeJunior<'_> {
-    pub fn handle_initialize(ctx: Context<Self>, args: InitializeJuniorArgs) -> Result<()> {
+impl<'info> InitializeJunior<'info> {
+    pub fn handle_initialize(ctx: Context<'_, '_, '_, 'info, Self>, args: InitializeJuniorArgs) -> Result<()> {
         let metadata = junior_lp_metadata(read_lp_metadata(
             &ctx.accounts.srlp_token_metadata.to_account_info(),
             ctx.accounts.market.srlp_mint,
@@ -77,7 +77,28 @@ impl InitializeJunior<'_> {
             if market.tranches.junior_reserve_shares > 0 && !market.curve_wiped() {
                 market.bind_current_oracle(ctx.remaining_accounts)?;
             }
-            if market.settle_junior_archive_residual(Some((slot, ctx.remaining_accounts)))? > 0 {
+            // With the hLP prefix, a pending vault residual settles before the
+            // redemption and after it, as around an srLP exit; without it the
+            // redemption waits while one is pending.
+            let layout =
+                crate::instructions::accounts::HlpSwapAccountLayout::exit_prefix(market, ctx.remaining_accounts)?;
+            let rebuild = |market: &mut Account<'info, Market>| -> Result<()> {
+                if let Some(rebuild) = market.rebuild_for_share_move(layout.is_some())? {
+                    crate::instructions::leverage::settlement::apply_hlp_rebuild(
+                        market,
+                        &ctx.accounts.token_2022_program,
+                        ctx.remaining_accounts,
+                        layout,
+                        rebuild,
+                        None,
+                        ctx.accounts.event_authority.to_account_info(),
+                    )?;
+                }
+                Ok(())
+            };
+            rebuild(market)?;
+            if market.settle_junior_archive_residual_with(Some((slot, ctx.remaining_accounts)), layout.is_some())? > 0 {
+                rebuild(market)?;
                 market.finalize_amm_transition_and_observe_risk(slot)?;
             }
             let old = ctx

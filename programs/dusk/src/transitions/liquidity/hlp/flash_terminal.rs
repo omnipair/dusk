@@ -146,6 +146,8 @@ impl Market {
         // sees the LP principal that actually remains.
         require!(wind_down || self.hlp_frozen(target), ErrorCode::BrokenInvariant);
         self.settle_held_hlp_interest(target, held_use)?;
+        // This session is closed by now; the other vault's may still be open.
+        self.require_no_loss_in_hlp_flash(socialized_loss)?;
         self.absorb_funded_credit_loss(borrowed, socialized_loss)?;
         self.clear_frozen_hlp(target)?;
         self.rebase_concentrated_curve_after_terminal_hlp_loss(pricing_point)?;

@@ -14,7 +14,7 @@ use crate::{
     math::{Price, Rounding},
     state::{
         AmmConfig, BorrowPosition, ConcentratedCurveParameters, Debt, MarketAsset, MarketConfig, MarketParameterUpdate, ProtocolAuctionSplit,
-        DEFAULT_DAILY_BORROW_BPS, MAX_AMM_AMPLIFICATION_NAD, MAX_CONCENTRATION_RAMP_STEP_SLOTS, MIN_CONCENTRATION_RAMP_SLOTS,
+        MAX_AMM_AMPLIFICATION_NAD, MAX_CONCENTRATION_RAMP_STEP_SLOTS, MIN_CONCENTRATION_RAMP_SLOTS,
     },
     transitions::amm::{ConcentratedCurvePoint, SwapRequest},
 };
@@ -86,7 +86,7 @@ fn recovered_price_gives_same_liquidation_eligibility_across_refresh_schedules()
         .deposit_collateral(&mut position, MarketAsset::Quote, 10_000_000_000)
         .unwrap();
     let capacity = market
-        .position_capacity_quote(&position, MarketAsset::Quote, None, true, 0, Default::default())
+        .position_capacity_quote(&position, MarketAsset::Quote, None, true, Default::default())
         .unwrap();
     market
         .borrow(&mut position, MarketAsset::Base, capacity.max_borrow_amount.unwrap(), 0, 1)
@@ -166,7 +166,6 @@ fn market_config(shape: Shape) -> MarketConfig {
         ema_half_life_ms: MIN_HALF_LIFE_MS,
         directional_ema_half_life_ms: MIN_HALF_LIFE_MS,
         curve_depth_ema_half_life_ms: MIN_HALF_LIFE_MS,
-        max_daily_borrow_bps: DEFAULT_DAILY_BORROW_BPS,
         global_health_contribution_cap_bps: 15_000,
         amm: AmmConfig {
             peak_amplification_nad: curve.peak_amplification_nad,
@@ -718,7 +717,7 @@ fn memecoin_scale_lending_borrows_repays_and_withdraws() {
                 position.clear_liquidation_auction();
                 market.deposit_collateral(&mut position, collateral_asset, collateral).unwrap();
                 let quote = market
-                    .position_capacity_quote(&position, collateral_asset, None, true, 0, Default::default())
+                    .position_capacity_quote(&position, collateral_asset, None, true, Default::default())
                     .unwrap();
                 let borrowed = quote.max_borrow_amount.unwrap() / 2;
                 assert!(borrowed > 0, "{} {collateral_asset:?}", pair.name);

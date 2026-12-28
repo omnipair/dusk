@@ -41,6 +41,7 @@ Return to the state immediately after the 100 quote credit draw. A fee-free inpu
 The ordinary and executable reserves become $(1{,}100,909.09091\ldots)$. Quote cash is $809.09091\ldots$, while quote debt remains 100. Thus $R_q=C_q+D_q^f$ still holds. A larger theoretical curve output would remain subject to the actual cash available for its payout.
 
 If a fee is withheld, its destination matters. A claimable fee stays in custody outside executable reserves; a compounded LP fee enters principal through its allocation transition; retained dynamic surcharge becomes protected recenter funding. A token transfer fee can make actual reserve credit smaller than the user's gross debit. Each of these changes a different term in the accounting, so a single formula of the form ``vault balance equals AMM reserve'' is insufficient.
+\histnote{Superseded in release 2.1.0}{fees are no longer compounded; the claimable and retained destinations remain (Section~\ref{sec:release-fees}).}
 
 \subsection{Published yield and share changes}
 
@@ -161,6 +162,7 @@ The base inventory weight $w_b$ is the LP's local percentage sensitivity to a ba
 At a constant-product point $pU=V$, both weights are one half and both leverages equal two. Concentration changes inventory weights away from that balance, even though the same marginal relation $p\,dU+dV=0$ holds. This derives the current inventory-dependent leverage from the same LP-payoff intuition used in Section~\ref{sec:hlp}. Local sensitivity and the finite-move tracking gap are different statements; neither removes the cash and funding constraints on actually reconstructing the position.
 
 \subsection{Settlement preconditions}
+\histnote{Superseded in release 2.1.0}{each rebuild now conserves vault equity exactly by fixing the debt first (Appendix~\ref{app:release}).}
 
 The integrated engine verifies the expected curve revision, srLP supply, each vault's srLP shares, indexed debt shares, and principal state. It settles the specified funding-interest cash debit, replaces the old hLP live component with the endpoint's funding component, removes current public and isolated unpaid interest for the endpoint comparison, and verifies the bounded raw-atom distance. It then commits ownership and debt and asserts the reserve ledger.
 
@@ -220,6 +222,7 @@ A credit draw stores a newly computed liquidation collateral factor $f$. The use
 Each public debt side uses the borrower's opposite-asset collateral. The aggregate health book recognizes a debt-bearing contribution capped by underwriting logic, rather than claiming that all idle collateral across accounts is locked for other borrowers. Removing a contribution from a global summary does not move another account's tokens. Exact debt-share rounding and contribution updates are important coupled-state checks in a source review.
 
 \subsection{Observation timing and the public credit budget}
+\histnote{Superseded in release 2.1.0}{the public credit budget described below is removed; the outflow breaker meters borrows (Section~\ref{sec:release-breaker}).}
 
 An internal EMA can be represented conceptually as $m'=\alpha m+(1-\alpha)x$, with decay determined by elapsed slots and a half-life. Dusk has separate observations for price, directional price, curve depth, and concentration center. Their role is to avoid treating every instantaneous favorable movement as immediately recognized credit capacity. They cannot establish that the market has truthful external information.
 
@@ -237,6 +240,7 @@ The internal reference exchange transfers collateral into pool inventory and off
 
 \section{Rate Controller and Update Cadence}
 \label{app:rates}
+\histnote{Superseded on November 8, 2026}{the active controller prices junior coverage and per-asset idle liquidity (\src{docs/BORROW_RATE_CONTROLLER.md}); this appendix describes the October 23 controller.}
 
 The implemented defaults and accepted governance range are:
 \begin{center}
@@ -272,6 +276,7 @@ With no debt shares, the program moves the anchor toward its lower bound and adv
 \section{Settlement, Delegation, and Economic Boundaries}
 
 \subsection{Fee basis and token transfers}
+\histnote{Superseded in release 2.1.0}{output-denominated fees and compounding are removed; every fee is input-denominated and the LP share is claimable.}
 
 Let $a$ be the amount credited to reserve custody after an input token transfer. For input-denominated fees, the total Dusk fee budget is at most $\lfloor a/2\rfloor$; executable input is reduced by the priced fee. For an output-denominated fee, the prepared curve produces gross output $b$ and the fee budget is at most $\lfloor b/2\rfloor$. User output is reduced by the withheld fee and then by any token-program output transfer effect.
 
@@ -324,8 +329,58 @@ With a 30-bps base fee and 20\% protocol share, the same gross input pays approx
 
 With LP compounding enabled in this historical replay, the former reserve-ratio conversion credits USDC hLP 0.008807 USDC for its opposite-token fee, compared with approximately 0.009503 at the frozen marginal price; the difference stays in ordinary inventory. The integrated branch uses the concentrated marginal mark instead. Funding accrual, public receivables, recovery rewards, market recentering and debt losses are separate transitions and cannot be inferred to be costless from the zero-accrual examples. The current accounting and validation boundary is described in Section~\ref{sec:hlp-accounting}.
 
+\section{Release 2.1.0: Derivations and Source Map}
+\label{app:release}
+
+This appendix gives the short arguments behind the four release 2.1.0 statements in Section~\ref{sec:release} and maps them to source. Equations suppress normalization to internal units; rounding directions are stated where they matter.
+
+\subsection{Exact settlement conserves equity}
+
+In equation~\eqref{eq:exact-settlement} the vault holds $n$ srLP shares, each claiming $A_t/N$ of the target and $A_o/N$ of the borrowed asset, and owes $D$ of the borrowed asset. Its equity at the end-price conversion $\pi$ is
+\[
+\frac nN A_t+\pi\frac nN A_o-\pi D
+=\frac nN\left(A_t+\pi A_o\right)-\pi D
+=E-\ell,
+\]
+by the definition of $\ell$. Since $n$ is a floor, $0\le\ell<(A_t+\pi A_o)/N$: less than the value of one share. Crediting $\ell$ to the vault's holders as interest makes the total exactly $E$, so the srLP outside the vault neither gains nor loses. The debt is fixed before the shares because a debt step of the borrowed asset can be worth arbitrarily many target atoms after a large trade: rounding the shares first and the debt second would leave a gap worth up to one debt step, which is what the audit record's VB-01 exploited. The remaining loss to the outside srLP is the sub-atom part of $\ell$ that whole target atoms cannot pay, which the triggering trade covers with its settlement-rounding payment of one target atom per rebuild, less the vault's certain fee income from that trade.
+
+\subsection{A held push cannot profit from refill steps}
+
+Let a trade with base fee $f$ fund a step $s$ from equation~\eqref{eq:refill}. The step moves $s$ of the remainder into the priced point at the current price, so the most any later trader can extract from it is the value of the depth added, at most $s$. The funding trade paid $f\ge2s$ and, since the protocol share is below one half, the LPs received $f_{\rm LP}\ge s$. A trader who pushes the price, lets others' trades place steps at the pushed point, and unwinds pays the fee on every pushing trade, which is at least twice what those steps add. No state, price read or clock decides a step, so holding the push longer adds steps only together with the fees that fund them. On markets that formerly compounded fees, the compounded part landed in the curve at the pushed endpoint, where the unwinding trader took part of it back; that is why steps could not be funded from it (record H-1), and the removal of compounding removes the case.
+
+\subsection{The ceiling and its loss record}
+
+Let $C$ be the oracle ceiling and $\Lambda$ its loss record, both held at the ceiling's share supply, and let $C_0$ be the ceiling before any loss. A recorded loss lowers $C$ to the live tail and adds the amount taken to $\Lambda$, so $C+\Lambda\le C_0$ after it. A refill step raises $C$ by $\min(\tau,\Lambda)$, where $\tau$ is the tail the step returned, and lowers $\Lambda$ by the same amount, so $C+\Lambda$ is unchanged. A shape change multiplies both by the same tail ratio $\rho$, and $C_0$ scales by $\rho$ for the same pool without the loss. Reads take $\min(C,\text{live tail})$. By induction $C+\Lambda$ never exceeds the loss-free ceiling, and a step's placement, which an oracle-priced trade moves at no cost, cannot lift $C$ above that bound.
+
+\subsection{The breaker bound}
+
+Fix one side and one meter. The level $L$ rises by every metered raw outflow, refills at $\mathrm{cap}/24\ \mathrm{h}$, and an instruction reverts if it would raise $L$ past its kind's limit, at most the cap. Over a window of length $T$ the outflows sum to at most the starting room plus the refill, $\mathrm{cap}_{\max}+\mathrm{cap}_{\max}T/24\ \mathrm{h}$, which is equation~\eqref{eq:breaker-bound}. Deposits never lower $L$. The cap moves only through the floor, which follows a higher balance with a one-day half-life and so closes half of a rise per day; this is why the bound uses the largest cap in the window. Borrows and payouts stop at $0.75\,\mathrm{cap}$, so the last quarter of the room is reachable only by LP exits, collateral withdrawals and the other outflow kinds. Swaps, liquidations and hLP rescues are outside the bound by design.
+
+\subsection{Source anchors}
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{0.27\linewidth}>{\raggedright\arraybackslash}X@{}}
+\toprule
+Claim & Implementation anchor \\
+\midrule
+Exact settlement & \src{programs/dusk/src/transitions/liquidity/hlp/engine.rs}: \src{settle_hlp_equity}, \src{hlp_debt_within}. \\
+Settlement rounding & \src{programs/dusk/src/transitions/liquidity/hlp/rounding.rs}: \src{SettlementRounding}. \\
+Exact-NAV entries & \src{programs/dusk/src/transitions/liquidity/hlp/engine.rs}: \src{hlp_exact_nav}. \\
+Funding settled on every swap; exit prefix & \src{programs/dusk/src/transitions/liquidity/hlp/engine.rs}: \src{settle_hlp_funding}. \\
+Daily hLP funding limit & \src{programs/dusk/src/state/market.rs}: \src{HlpFundingLimit}; \src{engine.rs}: \src{hlp_funding_at_ema}. \\
+Kept point and remainder & \src{programs/dusk/src/transitions/amm/curve.rs}: \src{within_inventory}; \src{transitions/amm/mod.rs}: \src{pricing_point_before_loss}; \src{transitions/liquidity/mod.rs}: \src{scale_hlp_pricing_point}. \\
+Depth refill & \src{programs/dusk/src/transitions/amm/mod.rs}: \src{refill_depth_from_fee}, \src{refill_depth_after_trade}. \\
+Ceiling loss record & \src{programs/dusk/src/state/market.rs}: \src{oracle_ceiling_loss}; \src{transitions/oracle.rs}: \src{checkpoint_oracle_risk_depth}. \\
+Outflow breaker & \src{programs/dusk/src/transitions/outflow.rs}; \src{state/market.rs}: \src{OutflowState}. \\
+Market extension & \src{programs/dusk/src/instructions/market/extend.rs}. \\
+Fee orders & \src{programs/leverage_delegate/src/state/fee_order.rs}; \src{programs/leverage_delegate/src/instructions/fee}. \\
+Whole-transition tests & \src{programs/dusk/src/tests/transitions/price_integrity.rs}, \src{settlement_rounding.rs}, \src{hlp_vault_settlement.rs}, \src{depth_refill.rs}, \src{outflow.rs}. \\
+\bottomrule
+\end{tabularx}\end{center}
+
 \section{Implementation Evidence and Reproducibility}
 \label{app:evidence}
+\histnote{Historical}{the table below maps the October 23 integration candidate. Release 2.1.0 anchors are in Appendix~\ref{app:release}; current verification is summarized in Section~\ref{sec:release-fv}.}
 
 The runtime integration candidate combines PR \#45 at \texttt{04941f19} and PR \#52 at \texttt{2f46e0e7}. The retained numerical replay uses earlier \#45 source at \texttt{5c0aca7f}; its identifier is recorded in \src{paper/SOURCES.md} and generated data metadata. The table below identifies semantic entry points in the integrated candidate; it is not a substitute for the surrounding account checks and caller ordering.
 \begin{center}\small

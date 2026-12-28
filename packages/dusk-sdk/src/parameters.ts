@@ -23,7 +23,9 @@ export const MAX_PARAMETER_FEE_BPS = 5_000;
 export const MAX_CONCENTRATION_AMPLIFICATION_NAD = 2_000n * NAD;
 export const MAX_FEE_COEFFICIENT_NAD = 100n * NAD;
 export const MAX_VOLATILITY_ACCUMULATOR_NAD = 10n * NAD;
-export const MAX_DAILY_BORROW_BPS = 3_000;
+export const DEFAULT_HLP_FUNDING_BPS = 3_000;
+export const MAX_DAILY_HLP_FUNDING_BPS = 5_000;
+export const MAX_OUTFLOW_REFILL_BPS = 3_000;
 export const MIN_CENTER_ADJUSTMENT_NAD = NAD / 1_000_000n;
 export const MAX_CENTER_ADJUSTMENT_NAD = NAD / 10n;
 export const MAX_LAUNCH_FEE_DURATION_SECONDS = 30n * 24n * 60n * 60n;
@@ -33,9 +35,7 @@ export const LAUNCH_FEE_DECAY_EXPONENTIAL = 2;
 export const LAUNCH_RATE_LIMIT_ASSET_DISABLED = 0;
 export const LAUNCH_RATE_LIMIT_ASSET_BASE = 1;
 export const LAUNCH_RATE_LIMIT_ASSET_QUOTE = 2;
-export const SWAP_FEE_COLLECT_INPUT_ASSET = 0;
-export const SWAP_FEE_COLLECT_BASE_ONLY = 1;
-export const SWAP_FEE_COLLECT_QUOTE_ONLY = 2;
+
 export const MAX_LAUNCH_MARKET_FEE_PERIODS = 64;
 export const MIN_JUNIOR_INCOME_SHARE_BPS = 1_000;
 export const MAX_JUNIOR_INCOME_SHARE_BPS = 9_000;
@@ -69,9 +69,6 @@ export interface FeeProfileInput {
   volatilityHalfLifeMs: IntegerLike;
   volatilityShockCapNad: IntegerLike;
   volatilityAccumulatorCapNad: IntegerLike;
-  swapFeeCollectMode?: number;
-  /** LP-owned swap-fee share compounded into reserve principal, in bps. */
-  compoundingFeeBps?: number;
   launchFeeStartBps?: number;
   launchFeeDurationSeconds?: IntegerLike;
   launchFeeDecayMode?: number;
@@ -94,8 +91,8 @@ export interface FeeProfile {
   volatilityHalfLifeMs: BN;
   volatilityShockCapNad: BN;
   volatilityAccumulatorCapNad: BN;
-  swapFeeCollectMode: number;
-  compoundingFeeBps: number;
+  /** Where two removed settings were; always zero. */
+  reserved: number[];
   launchFeeStartBps: number;
   launchFeeDurationSeconds: BN;
   launchFeeDecayMode: number;
@@ -125,6 +122,17 @@ export interface IrmUpdate {
   halfLifeMs: BN;
 }
 
+/** A complete market policy replacement. Each null field inherits its protocol default. */
+export interface OperatorRiskOverrides {
+  outflowCapBps: number | null;
+  outflowRefillHours: number | null;
+  floorRiseHours: number | null;
+  floorFallHours: number | null;
+  warmupHours: number | null;
+  laneShareBps: number | null;
+  hlpRefillHours: number | null;
+}
+
 export type ParameterUpdate =
   | { kind: "fee"; profile: FeeProfile }
   | {
@@ -142,7 +150,10 @@ export type ParameterUpdate =
       curveDepthMs: BN;
       centerPriceMs: BN;
     }
-  | { kind: "dailyBorrowLimit"; maxDailyBorrowBps: number }
+
+  | { kind: "riskLimits"; overrides: OperatorRiskOverrides; maxHlpFundingBps: number }
+  | { kind: "dailyHlpFundingLimit"; maxDailyHlpFundingBps: number }
+  | { kind: "outflowCap"; baseAmount: BN; quoteAmount: BN }
   | {
       kind: "centerController";
       adjustmentStepNad: BN;
@@ -283,23 +294,6 @@ export function feeParameterUpdate(input: FeeProfileInput): ParameterUpdate {
     throw new Error("a nonzero volatility fee coefficient requires an enabled volatility signal");
   }
 
-  const swapFeeCollectMode =
-    input.swapFeeCollectMode ?? SWAP_FEE_COLLECT_INPUT_ASSET;
-  if (
-    ![
-      SWAP_FEE_COLLECT_INPUT_ASSET,
-      SWAP_FEE_COLLECT_BASE_ONLY,
-      SWAP_FEE_COLLECT_QUOTE_ONLY,
-    ].includes(swapFeeCollectMode)
-  ) {
-    throw new Error("invalid swap fee collection mode");
-  }
-  const compoundingFeeBps = input.compoundingFeeBps ?? 0;
-  assertBps(
-    compoundingFeeBps,
-    "compoundingFeeBps",
-    BPS_DENOMINATOR
-  );
 
   const launchFeeStartBps = input.launchFeeStartBps ?? 0;
   const launchFeeDurationSeconds = toU64BigInt(
@@ -340,14 +334,7 @@ export function feeParameterUpdate(input: FeeProfileInput): ParameterUpdate {
   if (!launchFeeDisabled && !marketScheduleDisabled && !marketScheduleEnabled) {
     throw new Error("invalid launch market-cap fee schedule");
   }
-  if (
-    marketScheduleEnabled &&
-    ![SWAP_FEE_COLLECT_BASE_ONLY, SWAP_FEE_COLLECT_QUOTE_ONLY].includes(
-      swapFeeCollectMode
-    )
-  ) {
-    throw new Error("a market-cap fee schedule requires a fixed fee asset");
-  }
+
   if (
     !launchFeeDisabled &&
     launchFeeStartBps + input.divergenceFeeShareCapBps + input.volatilityFeeShareCapBps >
@@ -425,8 +412,7 @@ export function feeParameterUpdate(input: FeeProfileInput): ParameterUpdate {
       volatilityHalfLifeMs: toBN(volatilityHalfLifeMs),
       volatilityShockCapNad: toBN(volatilityShockCapNad),
       volatilityAccumulatorCapNad: toBN(volatilityAccumulatorCapNad),
-      swapFeeCollectMode,
-      compoundingFeeBps,
+      reserved: [0, 0, 0],
       launchFeeStartBps,
       launchFeeDurationSeconds: toBN(launchFeeDurationSeconds),
       launchFeeDecayMode,
@@ -442,13 +428,13 @@ export function feeParameterUpdate(input: FeeProfileInput): ParameterUpdate {
   };
 }
 
-/** Standard launch-token fee template: Base is sold and all swap revenue is Quote. */
+/** Standard launch-token fee template: Base is the launch token, and the
+ * buy-size limiter watches buys of it. */
 export function standardLaunchFeeParameterUpdate(
-  input: Omit<FeeProfileInput, "swapFeeCollectMode" | "launchRateLimitAsset">
+  input: Omit<FeeProfileInput, "launchRateLimitAsset">
 ): ParameterUpdate {
   return feeParameterUpdate({
     ...input,
-    swapFeeCollectMode: SWAP_FEE_COLLECT_QUOTE_ONLY,
     launchRateLimitAsset: LAUNCH_RATE_LIMIT_ASSET_BASE,
   });
 }
@@ -527,9 +513,59 @@ export function emaHalfLivesParameterUpdate(input: {
   };
 }
 
-export function dailyBorrowLimitParameterUpdate(maxDailyBorrowBps: number): ParameterUpdate {
-  assertBps(maxDailyBorrowBps, "maxDailyBorrowBps", MAX_DAILY_BORROW_BPS);
-  return { kind: "dailyBorrowLimit", maxDailyBorrowBps };
+/** Replace all seven overrides together. Omitted fields reset to defaults.
+ * The funding percentage is required because zero disables new funding.
+ * Hours are measured in protocol slots. */
+export function riskLimitsParameterUpdate(input: {
+  overrides?: Partial<OperatorRiskOverrides>;
+  maxHlpFundingBps: number;
+}): Extract<ParameterUpdate, { kind: "riskLimits" }> {
+  const optional = (name: keyof OperatorRiskOverrides, low: number, high: number) => {
+    const value = input.overrides?.[name];
+    if (value == null) return null;
+    if (!Number.isInteger(value) || value < low || value > high) {
+      throw new Error(`${name} must be null or an integer from ${low} to ${high}`);
+    }
+    return value;
+  };
+  const overrides = {
+    outflowCapBps: optional("outflowCapBps", 500, MAX_OUTFLOW_REFILL_BPS),
+    outflowRefillHours: optional("outflowRefillHours", 6, 72),
+    floorRiseHours: optional("floorRiseHours", 6, 72),
+    floorFallHours: optional("floorFallHours", 1, 48),
+    warmupHours: optional("warmupHours", 6, 72),
+    laneShareBps: optional("laneShareBps", 5_000, 9_000),
+    hlpRefillHours: optional("hlpRefillHours", 6, 72),
+  };
+  const { maxHlpFundingBps } = input;
+  assertBps(maxHlpFundingBps, "maxHlpFundingBps", MAX_DAILY_HLP_FUNDING_BPS);
+  if ((overrides.outflowCapBps ?? 1_000) * 24 > MAX_OUTFLOW_REFILL_BPS * (overrides.outflowRefillHours ?? 24)) {
+    throw new Error("outflow refill exceeds 30% per protocol day");
+  }
+  if (maxHlpFundingBps * 24 > MAX_DAILY_HLP_FUNDING_BPS * (overrides.hlpRefillHours ?? 24)) {
+    throw new Error("hLP refill exceeds 50% per protocol day");
+  }
+  return { kind: "riskLimits", overrides, maxHlpFundingBps };
+}
+
+/** Only change the hLP burst. The program checks it against the market's existing refill period. */
+export function dailyHlpFundingLimitParameterUpdate(maxDailyHlpFundingBps: number): ParameterUpdate {
+  assertBps(maxDailyHlpFundingBps, "maxDailyHlpFundingBps", MAX_DAILY_HLP_FUNDING_BPS);
+  return { kind: "dailyHlpFundingLimit", maxDailyHlpFundingBps };
+}
+
+/** The operator's absolute outflow burst cap per side, in raw atoms; zero
+ * means none. Raising it waits the operator notice. Shares the daily-limit
+ * family. */
+export function outflowCapParameterUpdate(input: {
+  baseAmount: IntegerLike;
+  quoteAmount: IntegerLike;
+}): ParameterUpdate {
+  return {
+    kind: "outflowCap",
+    baseAmount: toBN(toU64BigInt(input.baseAmount, "baseAmount")),
+    quoteAmount: toBN(toU64BigInt(input.quoteAmount, "quoteAmount")),
+  };
 }
 
 export function centerControllerParameterUpdate(input: { adjustmentStepNad: IntegerLike }): ParameterUpdate {
@@ -558,7 +594,10 @@ export const parameterUpdate = {
   concentration: concentrationParameterUpdate,
   irm: irmParameterUpdate,
   emaHalfLives: emaHalfLivesParameterUpdate,
-  dailyBorrowLimit: dailyBorrowLimitParameterUpdate,
+
+  riskLimits: riskLimitsParameterUpdate,
+  dailyHlpFundingLimit: dailyHlpFundingLimitParameterUpdate,
+  outflowCap: outflowCapParameterUpdate,
   centerController: centerControllerParameterUpdate,
   tranche: trancheParameterUpdate,
 } as const;
@@ -577,8 +616,15 @@ export function assertParameterUpdate(update: ParameterUpdate): void {
     case "emaHalfLives":
       emaHalfLivesParameterUpdate(update);
       return;
-    case "dailyBorrowLimit":
-      dailyBorrowLimitParameterUpdate(update.maxDailyBorrowBps);
+
+    case "riskLimits":
+      riskLimitsParameterUpdate(update);
+      return;
+    case "dailyHlpFundingLimit":
+      dailyHlpFundingLimitParameterUpdate(update.maxDailyHlpFundingBps);
+      return;
+    case "outflowCap":
+      outflowCapParameterUpdate(update);
       return;
     case "centerController":
       centerControllerParameterUpdate(update);
@@ -599,7 +645,9 @@ export function parameterFamilyCode(update: ParameterUpdate): ParameterFamilyCod
       return 2;
     case "emaHalfLives":
       return 3;
-    case "dailyBorrowLimit":
+    case "riskLimits":
+    case "dailyHlpFundingLimit":
+    case "outflowCap":
       return 4;
     case "centerController":
       return 5;
@@ -621,7 +669,10 @@ export function canonicalParameterUpdates(updates: readonly ParameterUpdate[]): 
   const sorted = [...updates].sort((left, right) => parameterFamilyCode(left) - parameterFamilyCode(right));
   for (let index = 1; index < sorted.length; index += 1) {
     if (parameterFamilyCode(sorted[index - 1]!) === parameterFamilyCode(sorted[index]!)) {
-      throw new Error(`a proposal changes the ${sorted[index]!.kind} family more than once`);
+      const family = parameterFamilyCode(sorted[index]!) === 4
+        ? `daily-limit (${sorted[index - 1]!.kind}, ${sorted[index]!.kind})`
+        : sorted[index]!.kind;
+      throw new Error(`a proposal changes the ${family} family more than once`);
     }
   }
   sorted.forEach(assertParameterUpdate);
@@ -655,8 +706,28 @@ export function anchorParameterUpdate(update: ParameterUpdate): DuskDefinedInput
           centerPriceMs: update.centerPriceMs,
         },
       };
-    case "dailyBorrowLimit":
-      return { dailyBorrowLimit: { maxDailyBorrowBps: update.maxDailyBorrowBps } };
+
+    case "riskLimits": {
+      const r = update.overrides;
+      return {
+        riskLimits: {
+          maxHlpFundingBps: update.maxHlpFundingBps,
+          overrides: {
+            outflowCapBps: r.outflowCapBps ?? 0,
+            outflowRefillHours: r.outflowRefillHours ?? 0,
+            floorRiseHours: r.floorRiseHours ?? 0,
+            floorFallHours: r.floorFallHours ?? 0,
+            warmupHours: r.warmupHours ?? 0,
+            laneShareBps: r.laneShareBps ?? 0,
+            hlpRefillHours: r.hlpRefillHours ?? 0,
+          },
+        },
+      };
+    }
+    case "dailyHlpFundingLimit":
+      return { dailyHlpFundingLimit: { maxDailyHlpFundingBps: update.maxDailyHlpFundingBps } };
+    case "outflowCap":
+      return { outflowCap: { baseAmount: update.baseAmount, quoteAmount: update.quoteAmount } };
     case "centerController":
       return {
         centerController: {
@@ -707,9 +778,37 @@ export function parameterUpdateFromAnchor(value: unknown): ParameterUpdate {
       centerPriceMs: integerField(fields, "centerPriceMs"),
     });
   }
-  if (update.dailyBorrowLimit !== undefined) {
-    const fields = objectValue(update.dailyBorrowLimit, "daily borrow-limit update");
-    return dailyBorrowLimitParameterUpdate(numberField(fields, "maxDailyBorrowBps"));
+
+  if (update.riskLimits !== undefined) {
+    const fields = objectValue(update.riskLimits, "risk limits");
+    const r = objectValue(fields.overrides, "operator risk overrides");
+    const read = (key: keyof OperatorRiskOverrides) => {
+      const n = numberField(r, key);
+      return n === 0 ? null : n;
+    };
+    return riskLimitsParameterUpdate({
+      maxHlpFundingBps: numberField(fields, "maxHlpFundingBps"),
+      overrides: {
+        outflowCapBps: read("outflowCapBps"),
+        outflowRefillHours: read("outflowRefillHours"),
+        floorRiseHours: read("floorRiseHours"),
+        floorFallHours: read("floorFallHours"),
+        warmupHours: read("warmupHours"),
+        laneShareBps: read("laneShareBps"),
+        hlpRefillHours: read("hlpRefillHours"),
+      },
+    });
+  }
+  if (update.dailyHlpFundingLimit !== undefined) {
+    const fields = objectValue(update.dailyHlpFundingLimit, "daily hLP funding-limit update");
+    return dailyHlpFundingLimitParameterUpdate(numberField(fields, "maxDailyHlpFundingBps"));
+  }
+  if (update.outflowCap !== undefined) {
+    const fields = objectValue(update.outflowCap, "outflow-cap update");
+    return outflowCapParameterUpdate({
+      baseAmount: integerField(fields, "baseAmount"),
+      quoteAmount: integerField(fields, "quoteAmount"),
+    });
   }
   if (update.centerController !== undefined) {
     const fields = objectValue(update.centerController, "center-controller update");

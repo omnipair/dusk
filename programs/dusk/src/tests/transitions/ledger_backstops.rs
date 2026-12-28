@@ -23,7 +23,6 @@ fn amm_market(markup: u16, operator_share: u16) -> Market {
     market.debt.base_borrow_index_nad = NAD as u128;
     market.debt.quote_borrow_index_nad = NAD as u128;
     market.add_liquidity(1_000_000 * UNIT, 1_000_000 * UNIT).unwrap();
-    market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
     *market.amm = AmmState::default();
     market.prepare_amm_for_swap(1).unwrap();
     market.risk.base_price_ema_e18 = PRICE_SCALE;
@@ -49,8 +48,6 @@ fn borrower(market: &mut Market, collateral: u64, borrows: &[u64]) -> BorrowPosi
         .deposit_collateral(&mut position, MarketAsset::Base, collateral)
         .unwrap();
     for &amount in borrows {
-        // Each borrow lands on a fresh day's bucket.
-        market.quote_side.daily_borrow_bucket = Default::default();
         market.borrow(&mut position, MarketAsset::Quote, amount, 0, 1).unwrap();
     }
     position
@@ -589,7 +586,7 @@ fn frozen_hlp_cohort_keeps_earning_swap_fees() {
     let supply = market.yield_eligible_srlp_supply().unwrap();
     market
         .base_side
-        .record_swap_fee_allocation(1_000_000, 0, 0, 0, 0, Default::default(), supply)
+        .record_swap_fee_allocation(1_000_000, 0, 0, Default::default(), supply)
         .unwrap();
     market.checkpoint_hlp_yield_from_srlp(MarketAsset::Base).unwrap();
     // The fee waits for the vault's next slot.
@@ -609,7 +606,7 @@ fn wiped_market_capacity_previews_match_execution() {
     market.update_at_slot(slot).unwrap();
     let fee = LeverageCollateralFee::default();
     let withdraw = market
-        .position_capacity_quote(&b, MarketAsset::Base, Some(0), false, slot, fee)
+        .position_capacity_quote(&b, MarketAsset::Base, Some(0), false, fee)
         .unwrap();
     assert_eq!(withdraw.max_withdraw_amount, Some(0));
     assert!(market
@@ -618,7 +615,7 @@ fn wiped_market_capacity_previews_match_execution() {
         .is_err());
 
     let new_position = market
-        .borrow_capacity_quote(MarketAsset::Quote, 1_000 * UNIT, fee, None, slot)
+        .borrow_capacity_quote(MarketAsset::Quote, 1_000 * UNIT, fee, None)
         .unwrap();
     assert_eq!(new_position.max_debt, 0);
     let mut fresh = BorrowPosition::default();
@@ -627,11 +624,11 @@ fn wiped_market_capacity_previews_match_execution() {
         .deposit_collateral(&mut fresh, MarketAsset::Quote, 1_000 * UNIT)
         .unwrap();
     let borrow = market
-        .position_capacity_quote(&fresh, MarketAsset::Quote, None, true, slot, fee)
+        .position_capacity_quote(&fresh, MarketAsset::Quote, None, true, fee)
         .unwrap();
     assert_eq!(borrow.max_borrow_amount, Some(0));
     assert!(!market
-        .position_capacity_quote(&fresh, MarketAsset::Quote, Some(1), true, slot, fee)
+        .position_capacity_quote(&fresh, MarketAsset::Quote, Some(1), true, fee)
         .unwrap()
         .borrow_allowed);
     assert!(market
@@ -639,7 +636,7 @@ fn wiped_market_capacity_previews_match_execution() {
         .borrow(&mut fresh.clone(), MarketAsset::Base, 1, 0, slot)
         .is_err());
     let debt_free = market
-        .position_capacity_quote(&fresh, MarketAsset::Quote, Some(0), false, slot, fee)
+        .position_capacity_quote(&fresh, MarketAsset::Quote, Some(0), false, fee)
         .unwrap();
     assert_eq!(debt_free.max_withdraw_amount, Some(1_000 * UNIT));
 }

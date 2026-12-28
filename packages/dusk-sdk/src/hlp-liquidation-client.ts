@@ -161,7 +161,11 @@ export class DuskHlpLiquidations {
       borrowedMint: r.debt.assetMint, borrowedReserveVault: r.debt.reserveVault,
       callerBountyAccount, srlpMint: r.state.srlpMint, targetHlpSrlpVault: targetVault.srlpVault,
       tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
-    }, remainingAccounts: params.closeRemainingAccounts ? [...params.closeRemainingAccounts] : undefined });
+    // The close rebuilds the surviving vault; its srLP mints and burns take
+    // the hLP prefix ahead of any hook accounts.
+    }, remainingAccounts: params.closeRemainingAccounts
+      ? [...params.closeRemainingAccounts]
+      : await this.write.hlpRemainingAccounts(r.market, r.state) });
     const instructions = [
       createAssociatedTokenAccountIdempotentInstruction(caller, callerBountyAccount, caller, r.debt.assetMint, debtTokenProgram),
       ...exit.setupInstructions, close, exit.actionInstruction,

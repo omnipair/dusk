@@ -8,7 +8,8 @@ import { PublicKey, AddressLookupTableAccount } from "@solana/web3.js";
 import {
   anchorParameterUpdate, assertProposalTitle, assertProposalUri, canonicalParameterUpdates,
   centerControllerParameterUpdate, concentrationParameterUpdate, createProposalMetadata,
-  dailyBorrowLimitParameterUpdate, emaHalfLivesParameterUpdate, feeParameterUpdate,
+  dailyHlpFundingLimitParameterUpdate, riskLimitsParameterUpdate, emaHalfLivesParameterUpdate, feeParameterUpdate,
+  outflowCapParameterUpdate, parameterUpdateFromAnchor,
   irmParameterUpdate, NAD, standardLaunchFeeParameterUpdate, trancheParameterUpdate,
   resolveProposalDescriptionUri, tryFetchProposalDescription,
 } from "../dist/parameters.js";
@@ -91,8 +92,6 @@ const update = feeParameterUpdate({
   volatilityHalfLifeMs: 43_200_000,
   volatilityShockCapNad: 10_000_000_000n,
   volatilityAccumulatorCapNad: 10_000_000_000n,
-  swapFeeCollectMode: 0,
-  compoundingFeeBps: 4_000,
 });
 const launchUpdate = feeParameterUpdate({
   baseFeeBps: 30,
@@ -103,8 +102,6 @@ const launchUpdate = feeParameterUpdate({
   volatilityHalfLifeMs: 60_000,
   volatilityShockCapNad: 0,
   volatilityAccumulatorCapNad: 0,
-  swapFeeCollectMode: 2,
-  compoundingFeeBps: 4_000,
   launchFeeStartBps: 500,
   launchFeeDurationSeconds: 3_600,
   launchFeeDecayMode: 1,
@@ -118,8 +115,7 @@ const launchUpdate = feeParameterUpdate({
   launchRateLimitDurationSeconds: 3_600,
 });
 assert.equal(launchUpdate.profile.launchFeeStartBps, 500);
-assert.equal(launchUpdate.profile.swapFeeCollectMode, 2);
-assert.equal(launchUpdate.profile.compoundingFeeBps, 4_000);
+
 assert.equal(launchUpdate.profile.launchMarketNumberOfPeriods, 8);
 assert.equal(launchUpdate.profile.launchRateLimitAsset, 1);
 const standardLaunch = standardLaunchFeeParameterUpdate({
@@ -131,7 +127,6 @@ const standardLaunch = standardLaunchFeeParameterUpdate({
   volatilityHalfLifeMs: 60_000,
   volatilityShockCapNad: 0,
   volatilityAccumulatorCapNad: 0,
-  compoundingFeeBps: 0,
   launchFeeStartBps: 500,
   launchFeeDurationSeconds: 3_600,
   launchFeeDecayMode: 1,
@@ -140,22 +135,7 @@ const standardLaunch = standardLaunchFeeParameterUpdate({
   launchRateLimitMaxFeeBps: 2_000,
   launchRateLimitDurationSeconds: 3_600,
 });
-assert.equal(standardLaunch.profile.swapFeeCollectMode, 2);
 assert.equal(standardLaunch.profile.launchRateLimitAsset, 1);
-assert.equal(standardLaunch.profile.compoundingFeeBps, 0);
-assert.throws(() =>
-  feeParameterUpdate({
-    baseFeeBps: 30,
-    divergenceFeeShareCapBps: 0,
-    volatilityFeeShareCapBps: 0,
-    divergenceFeeCoefficientNad: 0,
-    volatilityFeeCoefficientNad: 0,
-    volatilityHalfLifeMs: 60_000,
-    volatilityShockCapNad: 0,
-    volatilityAccumulatorCapNad: 0,
-    compoundingFeeBps: 10_001,
-  })
-);
 assert.throws(() =>
   feeParameterUpdate({
     baseFeeBps: 30,
@@ -188,7 +168,7 @@ const everyFamily = [
   centerControllerParameterUpdate({
     adjustmentStepNad: NAD / 1_000n,
   }),
-  dailyBorrowLimitParameterUpdate(3_000),
+  dailyHlpFundingLimitParameterUpdate(3_000),
   emaHalfLivesParameterUpdate({
     priceMs: 120_000,
     directionalPriceMs: 180_000,
@@ -216,14 +196,43 @@ const everyFamily = [
 const canonical = canonicalParameterUpdates(everyFamily);
 assert.deepEqual(
   canonical.map(({ kind }) => kind),
-  ["fee", "concentration", "irm", "emaHalfLives", "dailyBorrowLimit", "centerController", "tranche"],
+  ["fee", "concentration", "irm", "emaHalfLives", "dailyHlpFundingLimit", "centerController", "tranche"],
   "updates must be sent in ascending family order"
 );
 assert.throws(() => canonicalParameterUpdates([]), /at least one/);
 assert.throws(
-  () => canonicalParameterUpdates([dailyBorrowLimitParameterUpdate(1_000), dailyBorrowLimitParameterUpdate(2_000)]),
+  () => canonicalParameterUpdates([dailyHlpFundingLimitParameterUpdate(1_000), dailyHlpFundingLimitParameterUpdate(2_000)]),
   /more than once/
 );
+const fast = { outflowCapBps: 750, outflowRefillHours: 6, hlpRefillHours: 6 };
+const risk = (overrides, maxHlpFundingBps = 1_250) => riskLimitsParameterUpdate({ overrides, maxHlpFundingBps });
+assert.throws(() => risk({ ...fast, outflowCapBps: 751 }), /30%/);
+assert.throws(() => risk({ outflowRefillHours: 6 }), /30%/);
+assert.throws(() => risk(fast, 1_251), /50%/);
+assert.throws(() => risk({ warmupHours: 5 }), /warmupHours/);
+assert.throws(() => risk({ laneShareBps: 9_001 }), /laneShareBps/);
+assert.throws(() => risk({ floorFallHours: 1.5 }), /floorFallHours/);
+assert.throws(() => risk({ outflowCapBps: 0 }), /outflowCapBps/);
+assert.throws(() => canonicalParameterUpdates([risk(fast), dailyHlpFundingLimitParameterUpdate(1_000)]), /more than once/);
+assert.equal(anchorParameterUpdate(risk({}, 0)).riskLimits.overrides.hlpRefillHours, 0);
+for (const daily of [
+  risk({}, 0),
+  risk({ floorRiseHours: 72, floorFallHours: 1, warmupHours: 6, laneShareBps: 9_000, ...fast }),
+  risk({ outflowCapBps: 3_000, hlpRefillHours: null }, 5_000),
+  dailyHlpFundingLimitParameterUpdate(2_000),
+  outflowCapParameterUpdate({ baseAmount: 5_000_000n, quoteAmount: 0 }),
+]) {
+  const back = parameterUpdateFromAnchor(anchorParameterUpdate(daily));
+  assert.equal(JSON.stringify(back), JSON.stringify(daily));
+}
+assert.throws(
+  () => canonicalParameterUpdates([
+    dailyHlpFundingLimitParameterUpdate(1_000),
+    outflowCapParameterUpdate({ baseAmount: 1, quoteAmount: 1 }),
+  ]),
+  /more than once/
+);
+assert.throws(() => outflowCapParameterUpdate({ baseAmount: -1, quoteAmount: 0 }), /baseAmount/);
 
 
 // Exact on-chain mutable surface: authority is independent of token balances.

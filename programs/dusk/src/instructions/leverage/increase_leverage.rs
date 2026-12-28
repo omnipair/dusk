@@ -147,6 +147,8 @@ impl<'info> IncreaseLeverage<'info> {
         current_epoch: u64,
         current_unix_timestamp: i64,
     ) -> Result<()> {
+        // An increase names its worst fill, as an open does.
+        require!(args.min_collateral_out > 0, ErrorCode::InvalidArgument);
         let h_lp_accounts = {
             let market: &Market = &ctx.accounts.market;
             HlpSwapAccountLayout::try_from((market, ctx.remaining_accounts))?

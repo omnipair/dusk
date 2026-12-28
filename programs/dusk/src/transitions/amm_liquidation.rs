@@ -241,14 +241,7 @@ impl Market {
                 swap.quote.fee.claimable_fee_debit,
             )?;
             let state = swap.apply(self, prepared.policy, fee_credit, slot, protocol_fee_bps, split, None)?;
-            self.apply_liquidation_position(
-                position,
-                asset,
-                prepared.allocation,
-                q.collateral_debit,
-                q.full,
-                q.loss.principal_repaid,
-            )?;
+            self.apply_liquidation_position(position, asset, prepared.allocation, q.collateral_debit, q.full)?;
             self.reconcile_liquidation_position(position, asset, prepared.allocation.remaining_debt)?;
             let protocol_paid = state.lifecycle.protocol_paid;
             Ok((Some(state), protocol_paid))

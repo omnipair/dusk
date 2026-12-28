@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     constants::{MARKET_LAYOUT_VERSION, MIN_HALF_LIFE_MS, NAD},
-    state::{AmmConfig, BorrowPosition, IrmConfig, DEFAULT_DAILY_BORROW_BPS},
+    state::{AmmConfig, BorrowPosition, IrmConfig},
 };
 
 fn valid_config() -> MarketConfig {
@@ -14,7 +14,7 @@ fn valid_config() -> MarketConfig {
         ema_half_life_ms: MIN_HALF_LIFE_MS,
         directional_ema_half_life_ms: MIN_HALF_LIFE_MS,
         curve_depth_ema_half_life_ms: MIN_HALF_LIFE_MS,
-        max_daily_borrow_bps: DEFAULT_DAILY_BORROW_BPS,
+        reserved: Default::default(),
         global_health_contribution_cap_bps: 15_000,
         amm: AmmConfig::default(),
         irm: IrmConfig::default(),

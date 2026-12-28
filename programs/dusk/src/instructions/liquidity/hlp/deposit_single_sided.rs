@@ -267,6 +267,7 @@ impl<'info> DepositSingleSided<'info> {
 
         // Apply hLP accounting and checkpoint the immutable post-deposit curve.
         let current_slot = Clock::get()?.slot;
+        let hlp_daily_limit = ctx.accounts.market.hlp_daily_funding_limit(target_asset)?;
         let receipt = ctx
             .accounts
             .market
@@ -299,6 +300,10 @@ impl<'info> DepositSingleSided<'info> {
         ctx.accounts
             .market
             .finalize_amm_transition_and_observe_risk(current_slot)?;
+        // The day's hLP funding limit measures the deposit on the final curve.
+        ctx.accounts
+            .market
+            .record_hlp_deposit_funding(target_asset, deposit_credit, current_slot, hlp_daily_limit)?;
         require_reserve_custody(ctx.accounts.base_reserve_vault.amount, &ctx.accounts.market.base_side)?;
         require_reserve_custody(ctx.accounts.quote_reserve_vault.amount, &ctx.accounts.market.quote_side)?;
         let (base_swap_growth, base_interest_growth) = ctx

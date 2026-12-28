@@ -10,7 +10,7 @@ use crate::transitions::{flash_liquidation::LiquidationPositionRef, flash_settle
 fn full_close_is_allowed_exactly_when_the_close_factor_partial_cannot_help() {
     let (mut flash_partials, mut solvent_flash_fulls, mut write_offs) = (0, 0, 0);
     for scale in [1_u64, 100] {
-    for (swap_bps, token_bps, fee_mode) in [(0, 0, 0), (300, 0, 0), (300, 0, 1), (300, 0, 2), (100, 100, 0)] {
+    for (swap_bps, token_bps) in [(0, 0), (300, 0), (100, 100)] {
     let fee = LeverageCollateralFee::new((token_bps > 0).then_some(TransferFee {
         epoch: 0.into(), maximum_fee: 1_u64.into(), transfer_fee_basis_points: (token_bps as u16).into(),
     }));
@@ -20,14 +20,13 @@ fn full_close_is_allowed_exactly_when_the_close_factor_partial_cannot_help() {
                 let debt = debt * scale;
                 let mut market = test_market(50_000 * scale, 50_000 * scale);
                 market.config.swap_fee_bps = swap_bps;
-                market.config.amm.swap_fee_collect_mode = fee_mode;
                 let mut position = seeded_position(&mut market, asset, debt, 100 * scale);
                 position.margin_terms.reference_collateral = reference;
                 let p = LiquidationPositionRef::Leverage(&position);
                 let health = market.flash_liquidation_health(&p, asset, fee).unwrap();
                 if !health.eligible().unwrap() { continue; }
                 let insolvent = health.debt >= health.collateral_value;
-                let case = format!("{asset:?}, scale {scale}, swap {swap_bps}, token {token_bps}, mode {fee_mode}, reference {reference}, debt {debt}");
+                let case = format!("{asset:?}, scale {scale}, swap {swap_bps}, token {token_bps}, reference {reference}, debt {debt}");
                 let partial = market.quote_flash_liquidation(&p, asset, u64::MAX, false, fee, fee, fee);
                 if let Ok(q) = &partial {
                     assert!(health.improves(q.health_after).unwrap(), "{case}");
@@ -506,27 +505,24 @@ fn fee_heavy_market_never_blocks_every_liquidation() {
 #[test]
 fn emergency_writes_off_insolvent_positions_whole_only() {
     for asset in [MarketAsset::Base, MarketAsset::Quote] {
-        for fee_mode in [0, 1, 2] {
-            let mut market = test_market(500_000, 500_000);
-            market.config.swap_fee_bps = 100;
-            market.config.amm.swap_fee_collect_mode = fee_mode;
-            let fee = LeverageCollateralFee::default();
-            for (debt, insolvent) in [(952, false), (1_000, true), (1_050, true)] {
-                let mut m = market.clone();
-                let mut position = seeded_position(&mut m, asset, debt, 1_000);
-                position.margin_terms = LeverageMarginTerms::at_entry(50_000).unwrap();
-                let p = LiquidationPositionRef::Leverage(&position);
-                let sale = |debit, full| m.clone().prepare_emergency_liquidation(&p, asset, debit, full, fee, fee, fee, 120, 0, 0);
-                let result = sale(500, false).map(|_| ());
-                if insolvent {
-                    assert!(matches!(result, Err(anchor_lang::error::Error::AnchorError(e)) if e.error_code_number == u32::from(ErrorCode::InvalidArgument)), "partial, debt {debt}");
-                    let q = sale(1_000, true).unwrap().quote;
-                    assert!(q.full && q.collateral_debit == 1_000 && q.health_after.debt == 0);
-                } else {
-                    assert!(matches!(result, Err(anchor_lang::error::Error::AnchorError(e)) if e.error_code_number == u32::from(ErrorCode::PositionNotLiquidatable)), "partial, debt {debt}");
-                    let result = sale(1_000, true).map(|_| ());
-                    assert!(matches!(result, Err(anchor_lang::error::Error::AnchorError(e)) if e.error_code_number == u32::from(ErrorCode::PositionNotLiquidatable)), "full, debt {debt}");
-                }
+        let mut market = test_market(500_000, 500_000);
+        market.config.swap_fee_bps = 100;
+        let fee = LeverageCollateralFee::default();
+        for (debt, insolvent) in [(952, false), (1_000, true), (1_050, true)] {
+            let mut m = market.clone();
+            let mut position = seeded_position(&mut m, asset, debt, 1_000);
+            position.margin_terms = LeverageMarginTerms::at_entry(50_000).unwrap();
+            let p = LiquidationPositionRef::Leverage(&position);
+            let sale = |debit, full| m.clone().prepare_emergency_liquidation(&p, asset, debit, full, fee, fee, fee, 120, 0, 0);
+            let result = sale(500, false).map(|_| ());
+            if insolvent {
+                assert!(matches!(result, Err(anchor_lang::error::Error::AnchorError(e)) if e.error_code_number == u32::from(ErrorCode::InvalidArgument)), "partial, debt {debt}");
+                let q = sale(1_000, true).unwrap().quote;
+                assert!(q.full && q.collateral_debit == 1_000 && q.health_after.debt == 0);
+            } else {
+                assert!(matches!(result, Err(anchor_lang::error::Error::AnchorError(e)) if e.error_code_number == u32::from(ErrorCode::PositionNotLiquidatable)), "partial, debt {debt}");
+                let result = sale(1_000, true).map(|_| ());
+                assert!(matches!(result, Err(anchor_lang::error::Error::AnchorError(e)) if e.error_code_number == u32::from(ErrorCode::PositionNotLiquidatable)), "full, debt {debt}");
             }
         }
     }
@@ -605,10 +601,9 @@ fn concentrated_emergency_write_off_opens_at_ema_insolvency() {
     let mut write_offs = 0;
     let mut refused = 0;
     for amp in [1, 3] { for asset in [MarketAsset::Base, MarketAsset::Quote] {
-    for mode in [0, 1, 2] { for taxed in [false, true] { for indexed in [false, true] { for deep in [false, true] {
+    for taxed in [false, true] { for indexed in [false, true] { for deep in [false, true] {
         let mut market = test_market(50_000, 50_000);
         market.config.swap_fee_bps = if indexed { 25 } else { 300 };
-        market.config.amm.swap_fee_collect_mode = mode;
         if amp > 1 {
             market.config.amm.set_concentrated_curve_parameters(ConcentratedCurveParameters {
                 peak_amplification_nad: amp * NAD, core_half_width_bps: 250, fade_width_bps: 500,
@@ -638,13 +633,13 @@ fn concentrated_emergency_write_off_opens_at_ema_insolvency() {
         let health = market.flash_liquidation_health(&p, asset, fee).unwrap();
         let insolvent = health.debt >= health.collateral_value;
         let sale = |debit, full| market.clone().prepare_emergency_liquidation(&p, asset, debit, full, fee, fee, fee, 120, 0, 0);
-        let case = format!("amp={amp} asset={asset:?} mode={mode} taxed={taxed} indexed={indexed} deep={deep}");
+        let case = format!("amp={amp} asset={asset:?} taxed={taxed} indexed={indexed} deep={deep}");
         assert!(sale(500, false).is_err(), "{case}");
         let full = sale(1_000, true);
         assert_eq!(full.is_ok(), insolvent, "{case}: {:?}", full.as_ref().map(|_| ()));
         write_offs += usize::from(insolvent);
         refused += usize::from(!insolvent);
-    }}}}}}
+    }}}}}
     assert!(write_offs > 0); assert!(refused > 0);
 }
 
@@ -669,34 +664,6 @@ fn full_external_recovery_writes_off_all_unrecovered_principal_and_cancels_inter
         // pool loss alongside the principal (no protocol markup here).
         assert_eq!(market.curve_reserve(asset).unwrap(), before_curve - 500_000 - 450_000);
         market.assert_market_invariants().unwrap();
-    }
-}
-
-/// Repaid principal frees the daily borrow capacity; principal a write-off
-/// loses never returned and frees none.
-#[test]
-fn liquidated_public_principal_frees_daily_borrow_capacity() {
-    for (recovery, bucket_after) in [(1_000, 500), (600, 900)] {
-        let mut market = test_market(5_000_000, 5_000_000);
-        let mut position = crate::state::BorrowPosition {
-            fixed_base_shares: 1_000,
-            fixed_base_principal: 1_000,
-            quote_collateral: 800,
-            base_liquidation_cf_bps: 9_000,
-            ..Default::default()
-        };
-        market.debt.fixed_base_shares = 1_000;
-        market.debt.fixed_base_principal = 1_000;
-        market.base_side.reserves.cash_reserve -= 1_000;
-        market.base_side.daily_borrow_bucket.borrowed_bucket = 1_500;
-        let allocation = market
-            .liquidation_debt_allocation(&LiquidationPositionRef::Borrow(&position), MarketAsset::Base, 1_000)
-            .unwrap();
-        let (loss, _) = market
-            .settle_flash_recovery(&mut LiquidationPositionMut::Borrow(&mut position), MarketAsset::Base, allocation, 800, recovery, true, 1)
-            .unwrap();
-        assert_eq!(loss.principal_written_off, 1_000 - recovery);
-        assert_eq!(market.base_side.daily_borrow_bucket.borrowed_bucket, bucket_after);
     }
 }
 
@@ -809,6 +776,11 @@ fn flash_collateral_quotes_at_low_prices_round_only_the_final_raw_atom() {
     }
 }
 
+/// A bucket release keeps the priced point (the bucket joins the unpriced
+/// remainder, `release_protected_recenter_reserves`), scaled down its price
+/// ray only where the hLP split leaves less ordinary inventory. A same-slot
+/// quote starts at the published price, with or without the bucket anchor:
+/// the remainder anchors it there too.
 #[test]
 fn same_slot_hlp_quote_uses_published_price_after_bucket_release() {
     let mut market = active_concentrated_hlp_market();
@@ -816,14 +788,19 @@ fn same_slot_hlp_quote_uses_published_price_after_bucket_release() {
     market.credit_protected_recenter_reserve(MarketAsset::Base, 25_000).unwrap();
     assert!(market.amm.bucket_price_anchor);
     assert_eq!(crate::transitions::liquidity::hlp_recovery_gaps(&market).unwrap(), initial_gap);
+    let point = market.ordinary_curve_point_nad().unwrap();
     market.release_protected_recenter_reserves().unwrap();
     assert_eq!(market.base_side.reserves.protected_recenter_reserve, 0);
+    assert_eq!(
+        market.ordinary_curve_point_nad().unwrap(),
+        point.within_inventory(market.ordinary_inventory_point_nad().unwrap()).unwrap()
+    );
     let published = market.current_concentrated_spot_price_e18().unwrap().unwrap();
     let quote = market.quote_leverage_swap(MarketAsset::Base, 1_000, 1).unwrap();
     assert_eq!(quote.start_price_e18, published);
     market.amm.bucket_price_anchor = false;
     let without_anchor = market.quote_leverage_swap(MarketAsset::Base, 1_000, 1).unwrap();
-    assert_ne!(without_anchor.start_price_e18, published);
+    assert_eq!(without_anchor.start_price_e18, published);
 }
 
 /// A write-off that opens an hLP funding gap without rebuilding the vault
@@ -969,59 +946,6 @@ fn flash_debit_takes_no_product_of_the_price_and_the_discount() {
     }
 }
 
-
-/// On the emergency swap route, a Borrow-position write-off frees the daily
-/// bucket by the principal the EMA sale repaid, not by the whole principal
-/// removed.
-#[test]
-fn an_emergency_write_off_frees_only_the_repaid_principal() {
-    let fee = LeverageCollateralFee::default();
-    for asset in [MarketAsset::Base, MarketAsset::Quote] {
-        let mut market = test_market(5_000_000, 5_000_000);
-        let principal = 1_000_000_u64;
-        let mut position = BorrowPosition::default();
-        position.clear_liquidation_auction();
-        match asset {
-            MarketAsset::Base => {
-                position.fixed_base_shares = u128::from(principal);
-                position.fixed_base_principal = principal;
-                position.quote_collateral = 900_000;
-                position.base_liquidation_cf_bps = 8_500;
-                market.debt.fixed_base_shares = u128::from(principal);
-                market.debt.fixed_base_principal = principal;
-            }
-            MarketAsset::Quote => {
-                position.fixed_quote_shares = u128::from(principal);
-                position.fixed_quote_principal = principal;
-                position.base_collateral = 900_000;
-                position.quote_liquidation_cf_bps = 8_500;
-                market.debt.fixed_quote_shares = u128::from(principal);
-                market.debt.fixed_quote_principal = principal;
-            }
-        }
-        market.side_mut(asset).reserves.cash_reserve -= principal;
-        market.side_mut(asset).daily_borrow_bucket.borrowed_bucket = 1_500_000;
-        let p = LiquidationPositionRef::Borrow(&position);
-        let mut prepared = market
-            .prepare_emergency_liquidation(&p, asset, 900_000, true, fee, fee, fee, 120, 0, 0)
-            .unwrap();
-        let q = prepared.quote;
-        assert!(q.loss.principal_written_off > 0, "{asset:?}: a write-off");
-        assert_eq!(q.loss.principal_repaid + q.loss.principal_written_off, principal);
-        market
-            .apply_emergency_liquidation(&mut LiquidationPositionMut::Borrow(&mut position), asset, &mut prepared, 0, 0, ProtocolAuctionSplit::default())
-            .unwrap();
-        assert_eq!(position.principal(asset), 0);
-        assert_eq!(position.debt_shares(asset), 0);
-        assert_eq!(
-            market.side(asset).daily_borrow_bucket.borrowed_bucket,
-            1_500_000 - q.loss.principal_repaid,
-            "{asset:?}: bucket freed by repaid principal {} only (written off {})",
-            q.loss.principal_repaid,
-            q.loss.principal_written_off
-        );
-    }
-}
 
 fn oracle_market_at_spot() -> Market {
     let mut market = test_market(5_000_000_000, 5_000_000_000);

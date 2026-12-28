@@ -484,7 +484,7 @@ impl Market {
             require!(cache.concentrated_liquidity >= 2, ErrorCode::InsufficientLiquidity);
         }
         let geometry = cache.geometry()?;
-        let point = geometry.point_at_price_e18(base_price_e18, cache.tail_liquidity)?;
+        let point = geometry.point_at_price_e18_prevalidated(base_price_e18, cache.tail_liquidity)?;
         Ok(Some((geometry, point, direction)))
     }
 
@@ -520,7 +520,7 @@ impl Market {
             mul_div_u128(cache.tail_liquidity, target_total_liquidity, current_total_liquidity)?;
         require!(target_tail_liquidity > 0, ErrorCode::InsufficientLiquidity);
         let geometry = ConcentratedCurveGeometry::cpmm();
-        let point = geometry.point_at_price_e18(base_price_e18, target_tail_liquidity)?;
+        let point = geometry.point_at_price_e18_prevalidated(base_price_e18, target_tail_liquidity)?;
         Ok(Some((geometry, point, direction)))
     }
 
@@ -1043,7 +1043,8 @@ impl Market {
 }
 
 impl DailyBorrowBucket {
-    pub fn decay_to_slot(&mut self, limit: u64, current_slot: u64) -> Result<()> {
+    pub fn decay_to_slot(&mut self, limit: u64, current_slot: u64, period_ms: u64) -> Result<()> {
+        require!(period_ms > 0, ErrorCode::InvalidArgument);
         let elapsed_ms = slots_to_ms(self.last_decay_slot, current_slot).ok_or(ErrorCode::InvalidArgument)?;
         if self.borrowed_bucket == 0 {
             self.decay_remainder_ms = 0;
@@ -1052,7 +1053,7 @@ impl DailyBorrowBucket {
                 .checked_mul(elapsed_ms as u128)
                 .and_then(|value| value.checked_add(self.decay_remainder_ms as u128))
                 .ok_or(ErrorCode::MarketMathOverflow)?;
-            let released = released_numerator / MS_PER_DAY as u128;
+            let released = released_numerator / period_ms as u128;
             if released >= self.borrowed_bucket as u128 {
                 self.borrowed_bucket = 0;
                 self.decay_remainder_ms = 0;
@@ -1062,16 +1063,16 @@ impl DailyBorrowBucket {
                     .borrowed_bucket
                     .checked_sub(released)
                     .ok_or(ErrorCode::MarketMathOverflow)?;
-                self.decay_remainder_ms = u64::try_from(released_numerator % MS_PER_DAY as u128)
-                    .map_err(|_| ErrorCode::MarketMathOverflow)?;
+                self.decay_remainder_ms =
+                    u64::try_from(released_numerator % period_ms as u128).map_err(|_| ErrorCode::MarketMathOverflow)?;
             }
         }
         self.last_decay_slot = current_slot;
         Ok(())
     }
 
-    pub fn record_borrow(&mut self, amount: u64, limit: u64, current_slot: u64) -> Result<()> {
-        self.decay_to_slot(limit, current_slot)?;
+    pub fn record_borrow(&mut self, amount: u64, limit: u64, current_slot: u64, period_ms: u64) -> Result<()> {
+        self.decay_to_slot(limit, current_slot, period_ms)?;
         let next_bucket = self
             .borrowed_bucket
             .checked_add(amount)
@@ -1081,17 +1082,16 @@ impl DailyBorrowBucket {
         Ok(())
     }
 
-    /// Repaid public principal frees today's capacity again, so the limiter
-    /// bounds net cash released per day and same-slot borrow/repay loops
-    /// cannot fill it. Subtracting before the next decay gives the same bucket
-    /// as decaying first: both equal max(0, bucket - released - repaid).
+    /// Repaid funding frees today's capacity again. Subtracting before the
+    /// next decay gives the same bucket as decaying first: both equal
+    /// max(0, bucket - released - repaid).
     pub fn record_repayment(&mut self, principal: u64) {
         self.borrowed_bucket = self.borrowed_bucket.saturating_sub(principal);
     }
 
-    pub fn remaining(&self, limit: u64, current_slot: u64) -> Result<u64> {
+    pub fn remaining(&self, limit: u64, current_slot: u64, period_ms: u64) -> Result<u64> {
         let mut decayed = *self;
-        decayed.decay_to_slot(limit, current_slot)?;
+        decayed.decay_to_slot(limit, current_slot, period_ms)?;
         Ok(limit.saturating_sub(decayed.borrowed_bucket))
     }
 }
@@ -1727,12 +1727,6 @@ impl Market {
             }
         }
         self.check_borrow_debt_domain(borrow_asset, &projected_debt)?;
-        let daily_borrow_limit = self.daily_limit_for_side(borrow_asset, self.config.max_daily_borrow_bps)?;
-        self.side_mut(borrow_asset).daily_borrow_bucket.record_borrow(
-            borrow_amount,
-            daily_borrow_limit,
-            current_slot,
-        )?;
         let debt_side = self.side_mut(borrow_asset);
         debt_side.reserves.cash_reserve = debt_side
             .reserves
@@ -1862,16 +1856,13 @@ impl Market {
         let aggregate_debt_reduction = self
             .debt
             .fixed_debt_reduction_for_shares(repay_asset, repayment.shares_to_burn)?;
-        let (interest_paid, principal_credit) = self.clear_fixed_position_principal(
+        let interest_paid = self.clear_fixed_position_principal(
             borrow_position,
             repay_asset,
             repay_credit,
             repayment.shares_to_burn,
             aggregate_debt_reduction,
         )?;
-        self.side_mut(repay_asset)
-            .daily_borrow_bucket
-            .record_repayment(principal_credit);
         match repay_asset {
             MarketAsset::Base => {
                 borrow_position.fixed_base_shares = borrow_position
@@ -1958,6 +1949,7 @@ impl Market {
 
     /// Realize a public borrower's own principal. Market shares and liquidity
     /// remain pooled; only the principal/interest classification is local.
+    /// Returns the interest the repayment paid.
     pub(crate) fn clear_fixed_position_principal(
         &mut self,
         position: &mut BorrowPosition,
@@ -1965,7 +1957,7 @@ impl Market {
         cash_repaid: u64,
         shares_to_burn: u128,
         aggregate_debt_reduction: u64,
-    ) -> Result<(u64, u64)> {
+    ) -> Result<u64> {
         require_gte!(aggregate_debt_reduction, cash_repaid, ErrorCode::DebtMathOverflow);
         let removed = position.principal_for_share_burn(&self.debt, asset, shares_to_burn, aggregate_debt_reduction)?;
         *position.principal_mut(asset) = position
@@ -1977,8 +1969,7 @@ impl Market {
             MarketAsset::Quote => &mut self.debt.fixed_quote_principal,
         };
         *aggregate = aggregate.checked_sub(removed).ok_or(ErrorCode::DebtMathOverflow)?;
-        let principal_credit = removed.min(cash_repaid);
-        Ok((cash_repaid - principal_credit, principal_credit))
+        Ok(cash_repaid - removed.min(cash_repaid))
     }
 
     /// Public utilization used by parameter execution and curve ramps.

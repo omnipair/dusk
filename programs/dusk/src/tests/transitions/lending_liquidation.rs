@@ -18,7 +18,7 @@ fn valid_config() -> MarketConfig {
         ema_half_life_ms: 60_000,
         directional_ema_half_life_ms: 60_000,
         curve_depth_ema_half_life_ms: 60_000,
-        max_daily_borrow_bps: 2_000,
+        reserved: Default::default(),
         global_health_contribution_cap_bps: 15_000,
         amm: Default::default(),
         irm: Default::default(),
@@ -90,6 +90,8 @@ fn liquidatable_quote_debt_position() -> (Market, BorrowPosition) {
         reduce_only: false,
         bump: 255,
         outflow: Default::default(),
+        hlp_funding_limit: Default::default(),
+        oracle_ceiling_loss: 0,
     };
     market.prepare_amm_for_swap(0).unwrap();
     market.refresh_risk().unwrap();
@@ -270,6 +272,8 @@ fn market_with_cash_backed_debt(
         reduce_only: false,
         bump: 255,
         outflow: Default::default(),
+        hlp_funding_limit: Default::default(),
+        oracle_ceiling_loss: 0,
     };
     market.recognize_accrued_interest(debt_asset).unwrap();
     market.prepare_amm_for_swap(0).unwrap();

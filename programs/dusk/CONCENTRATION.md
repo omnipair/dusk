@@ -166,13 +166,14 @@ budget rounds down, and total fees cannot exceed half the gross atoms. When a
 budget has less than one whole atom of room, that component collects zero.
 A one-atom gross trade therefore collects no fee.
 
-When a surcharge is credited, the side admits only what fits between the current
-bucket and live reserve. The excess enters cash as ordinary LP principal. That
-credit lands after the operation priced its hLP transition, so a swap rebuilds
-its transition and curve from the settled reserves, and an hLP deposit credits
-its bucket premium before reading its end state. A later
-reserve decrease can leave a previously funded bucket above the new reserve.
-Further retention waits until capacity returns. When the last user withdraws and srLP supply
+A swap's quote splits its surcharge: the bucket keeps what fits between it and
+the live reserve the trade leaves (before any recovery bonus), and the rest is
+paid to LPs as fee income, like a surcharge outside retention. Nothing is added
+to reserves after the quote priced the trade. An hLP deposit's bucket premium
+is the entry's share of the bucket, so it is locked whole, past the cap if need
+be: crediting it to one side's reserve would move the price. A later reserve
+decrease can leave a previously funded bucket above the new reserve. Further
+swap retention waits until capacity returns. When the last user withdraws and srLP supply
 returns to the minimum liquidity, the reset moves both buckets back into cash
 beside the minimum-liquidity reserves before the curve is cleared. No live LP
 owns them then, and the bucket is usually one-sided, so the first swap after
@@ -180,11 +181,23 @@ the reset can take most of it (about 99% in the audit's example). Accepted:
 no holder loses anything, and the exiting LP has already
 forfeited its claim. Entrants pay for the bucket as reserve principal held pro
 rata by srLP share, and a bucket released when the operator removes its
-controller, or by a ramp to CPMM, goes to cash on the same terms rather than
-through the swap-fee lanes. That release is one-sided, so it moves the price
-and arbitrage takes a small part of the bucket: about 0.1% of it at 1% of
-reserves, 1.1% at 5% and 4.4% at 20%; on a ramp to CPMM the swap that triggers
-the step takes it. Accepted.
+controller, or by the ramp step that reaches CPMM, goes to cash on the same
+terms rather than through the swap-fee lanes. The release keeps the priced
+point: the bucket becomes unpriced remainder, which the depth refill prices
+with trading fees, so a one-sided bucket moves no price and adds no depth at
+the scheduled slot (before 27 Dec 2026 it was priced at once, moving spot 99
+bps for a bucket of 1% of a side, and arbitrage took about 0.1% of it at 1% of
+reserves, 1.1% at 5% and 4.4% at 20%). Beside hLP vaults a one-sided release
+revalues a vault's opposite claim at the new reserve ratio and can leave less
+ordinary inventory on the other axis; the point is then scaled down its price
+ray, and the price still stays. The depth this costs, until trading returns
+it, grows with the bucket and the vaults: against the same ramp without the
+bucket on a 1M-a-side pool, a bucket on a vault's opposite asset of 1%, 10%,
+50% and 100% of that side's live reserve leaves x0.997, x0.973, x0.90 and
+x0.85 of the priced depth beside a 300k vault (23% of srLP), and x0.994,
+x0.945, x0.80 and x0.70 beside 600k (37.5%). A bucket on a vault's own asset
+costs none. An entrant's bucket premium beside an hLP vault likewise stays
+unpriced remainder, so the entry keeps the price.
 A bucket the hLP split cannot place cannot fund a move: when ordinary srLP
 is too thin to carry the hLP vaults' pro-rata share of the bucket, the
 re-split fails, and the controller then values the move without the bucket

@@ -15,7 +15,7 @@ for (const debtAsset of ["base", "quote"]) for (const tokenProgram of [TOKEN_PRO
       return { owner: tokenProgram };
     } };
     const program = new anchor.Program(IDL, { connection, publicKey: owner, wallet: { publicKey: owner } });
-    program.account.market.fetch = async () => ({ version: MARKET_LAYOUT_VERSION,
+    program.account.market.fetch = async () => ({ version: MARKET_LAYOUT_VERSION, config: { amm: { peakAmplificationNad: 1_000_000_000n } },
       baseHlpVault: { hlpSupply: 0n, residualExposure: 0n },
       quoteHlpVault: { hlpSupply: 0n, residualExposure: 0n },
     });

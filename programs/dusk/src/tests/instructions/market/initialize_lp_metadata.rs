@@ -96,7 +96,7 @@ fn valid_config() -> MarketConfig {
         ema_half_life_ms: MIN_HALF_LIFE_MS,
         directional_ema_half_life_ms: MIN_HALF_LIFE_MS,
         curve_depth_ema_half_life_ms: MIN_HALF_LIFE_MS,
-        max_daily_borrow_bps: 2_000,
+        reserved: Default::default(),
         global_health_contribution_cap_bps: 15_000,
         amm: Default::default(),
         irm: Default::default(),
@@ -382,9 +382,20 @@ fn junior_metadata_is_derived_from_the_srlp_record() {
         symbol: symbol.into(),
         uri: "https://omnipair.fi/metadata/dusk/srlp.json".into(),
     };
-    let short = junior_lp_metadata(srlp("Base/Quote srLP", "srBA/QU")).unwrap();
-    assert_eq!((short.name.as_str(), short.symbol.as_str()), ("Base/Quote srLP Junior", "jsrBA/QU"));
-    assert_eq!(short.uri, "https://omnipair.fi/metadata/dusk/srlp.json");
+    for (name, symbol, junior_name, junior_symbol) in [
+        ("META/USDC Senior LP", "srME/US", "META/USDC Junior LP", "jrME/US"),
+        ("LONGBASE/LONGQUOTE srLP", "srLO/LO", "LONGBASE/LONGQUOTE jrLP", "jrLO/LO"),
+        // Exactly 32 and 10 bytes keep their length.
+        ("ABCDEFGHIJK/ABCDEFGHIJ Senior LP", "srABCD/EFG", "ABCDEFGHIJK/ABCDEFGHIJ Junior LP", "jrABCD/EFG"),
+        // Only the suffix changes, and only as a whole word.
+        ("Senior LP srLP", "SRX", "Senior LP jrLP", "jSRX"),
+        ("BasesrLP", "sr", "BasesrLP Junior", "jr"),
+        ("Dusk pool", "DUSK", "Dusk pool Junior", "jDUSK"),
+    ] {
+        let junior = junior_lp_metadata(srlp(name, symbol)).unwrap();
+        assert_eq!((junior.name.as_str(), junior.symbol.as_str()), (junior_name, junior_symbol));
+        assert_eq!(junior.uri, "https://omnipair.fi/metadata/dusk/srlp.json");
+    }
     let long = junior_lp_metadata(srlp(&"N".repeat(32), &"S".repeat(10))).unwrap();
     assert_eq!(long.name, format!("{} Junior", "N".repeat(25)));
     assert_eq!(long.symbol, format!("j{}", "S".repeat(9)));

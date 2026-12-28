@@ -69,7 +69,7 @@ fn full_value_hlp_swap_rehedges_without_losing_unpaid_interest() {
     use crate::state::{AmmConfig, AmmState};
     use crate::transitions::{amm::SwapRequest, LeverageSwapFeeCredit};
     const UNIT: u64 = 1_000_000;
-    for (fee_bps, compounding_bps) in [(0, 0), (30, 0), (30, 10_000)] {
+    for fee_bps in [0, 30] {
         for amplification in [1, 4] {
             for interest_asset in [MarketAsset::Base, MarketAsset::Quote] {
                 for asset_in in [MarketAsset::Base, MarketAsset::Quote] {
@@ -102,7 +102,6 @@ fn full_value_hlp_swap_rehedges_without_losing_unpaid_interest() {
                     assert_eq!(plain_price, current_hlp_curve_prices(&market).unwrap());
                     market.config.swap_fee_bps = fee_bps;
                     market.config.amm = AmmConfig {
-                        compounding_fee_bps: compounding_bps,
                         peak_amplification_nad: amplification * NAD,
                         core_half_width_bps: if amplification == 1 { 0 } else { 100 },
                         fade_width_bps: if amplification == 1 { 0 } else { 400 },
@@ -116,8 +115,6 @@ fn full_value_hlp_swap_rehedges_without_losing_unpaid_interest() {
                     *market.amm = AmmState::default();
                     market.prepare_amm_for_swap(1).unwrap();
                     let start = market.integrated_curve_state_nad().unwrap();
-                    let eligible_supply = market.tranches.senior_reserve_shares(market.base_side.shares.srlp_supply).unwrap();
-                    let eligible_shares = [market.base_hlp_vault.srlp_shares, market.quote_hlp_vault.srlp_shares];
                     let before_cash = (
                         market.base_side.reserves.cash_reserve,
                         market.quote_side.reserves.cash_reserve,
@@ -151,21 +148,16 @@ fn full_value_hlp_swap_rehedges_without_losing_unpaid_interest() {
                     market.assert_market_invariants().unwrap();
                     let reconstructed_price = market.current_concentrated_spot_price_e18().unwrap().unwrap();
                     assert!(reconstructed_price.abs_diff(amm_quote.reserve_end_price_e18) <= 10 * u128::from(NAD),
-                        "quoted endpoint differs from settled price: amp={amplification} interest={interest_asset:?} in={asset_in:?} fee={fee_bps} compound={compounding_bps}: quote={}, settled={reconstructed_price}", amm_quote.reserve_end_price_e18);
+                        "quoted endpoint differs from settled price: amp={amplification} interest={interest_asset:?} in={asset_in:?} fee={fee_bps}: quote={}, settled={reconstructed_price}", amm_quote.reserve_end_price_e18);
                     for (side, before) in [(MarketAsset::Base, before_cash.0), (MarketAsset::Quote, before_cash.1)] {
                         let trader_flow = if side == asset_in {
                             i128::from(amm_quote.fee.amount_in_for_quote)
                         } else {
                             -i128::from(amm_quote.gross_amount_out)
                         };
-                        let compounded = if side.code() == amm_quote.fee.fee_asset {
-                            amm_quote.fee.compounded_fee_debit
-                        } else {
-                            0
-                        };
                         assert_eq!(
                             i128::from(market.side(side).reserves.cash_reserve),
-                            i128::from(before) + trader_flow + i128::from(compounded)
+                            i128::from(before) + trader_flow
                         );
                     }
                     assert_eq!(
@@ -176,19 +168,7 @@ fn full_value_hlp_swap_rehedges_without_losing_unpaid_interest() {
                         (MarketAsset::Base, start.base_hlp_equity),
                         (MarketAsset::Quote, start.quote_hlp_equity),
                     ] {
-                        let fee_share_nad = market
-                            .normalize_amount(u128::from(amm_quote.fee.compounded_fee_debit.div_ceil(2)), 6)
-                            .unwrap()
-                            * u128::from(eligible_shares[target.code() as usize])
-                            / u128::from(eligible_supply);
-                        let fee_value_nad = if target.code() == amm_quote.fee.fee_asset {
-                            fee_share_nad
-                        } else if target == MarketAsset::Base {
-                            Price::amount_for(fee_share_nad, amm_quote.end_price_e18, Rounding::Down).unwrap()
-                        } else {
-                            Price::value_at(fee_share_nad, amm_quote.end_price_e18, Rounding::Down).unwrap()
-                        };
-                        let expected_nav = starting_nav + fee_value_nad;
+                        let expected_nav = starting_nav;
                         let vault = match target {
                             MarketAsset::Base => &market.base_hlp_vault,
                             MarketAsset::Quote => &market.quote_hlp_vault,
@@ -200,7 +180,7 @@ fn full_value_hlp_swap_rehedges_without_losing_unpaid_interest() {
                         let nav =
                             hlp_share_nav_nad_with_prices(&market, target, current_hlp_curve_prices(&market).unwrap())
                                 .unwrap();
-                        assert!(nav.abs_diff(expected_nav) <= fixture_atoms_nad(&market, 10), "fee={fee_bps} compound={compounding_bps} amp={amplification} interest={interest_asset:?} in={asset_in:?} target={target:?}: before={expected_nav}, after={nav}");
+                        assert!(nav.abs_diff(expected_nav) <= fixture_atoms_nad(&market, 10), "fee={fee_bps} amp={amplification} interest={interest_asset:?} in={asset_in:?} target={target:?}: before={expected_nav}, after={nav}");
                         let mut exit_market = market.clone();
                         let exit = exit_market.withdraw_single_sided(target, vault.hlp_supply / 2).unwrap();
                         assert!(exit.target_amount_out > 0);
@@ -366,7 +346,6 @@ fn full_value_recovery_bonus_reports_the_settled_price() {
         market.recognize_interest(MarketAsset::Quote).unwrap();
         market.config.swap_fee_bps = 30;
         market.config.amm = AmmConfig {
-            compounding_fee_bps: 10_000,
             peak_amplification_nad: 4 * NAD,
             core_half_width_bps: 100,
             fade_width_bps: 400,
@@ -881,7 +860,6 @@ fn frozen_hlp_reconstruction_cannot_fund_repeated_round_trips() {
             target_hlp_leverage_bps: 20_000, settlement_divergence_bps: 10_000,
             ema_half_life_ms: 60_000, directional_ema_half_life_ms: 60_000,
             curve_depth_ema_half_life_ms: 60_000,
-            max_daily_borrow_bps: crate::state::DEFAULT_DAILY_BORROW_BPS,
             global_health_contribution_cap_bps: 15_000,
             amm: AmmConfig { peak_amplification_nad: amp * NAD,
                 core_half_width_bps: if amp > 1 { 1_000 } else { 0 },
@@ -972,7 +950,6 @@ fn recovery_bonus_is_priced_at_the_executable_mark() {
         market.recognize_interest(MarketAsset::Quote).unwrap();
         market.config.swap_fee_bps = 30;
         market.config.amm = AmmConfig {
-            compounding_fee_bps: 10_000,
             peak_amplification_nad: 4 * NAD,
             core_half_width_bps: 100,
             fade_width_bps: 400,

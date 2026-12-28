@@ -9,9 +9,14 @@ pub const MAX_AMM_AMPLIFICATION_NAD: u64 = 2_000 * NAD;
 /// Minimum share of a concentrated curve's peak liquidity held by its
 /// full-range tail, in NAD: 0.01%. Every transition rebuilds the curve from
 /// rounded reserves, and a round trip across that rebuild can return slightly
-/// more than its input. The excess grows as the tail thins. At this floor the
-/// largest excess found in sampled round trips is 0.16 bps of the trade, below
-/// `MIN_CONCENTRATED_SWAP_FEE_BPS`.
+/// more than its input. The excess grows as the tail thins and falls as the
+/// pool grows. At this floor, on bands up to a 5,000 bps core and a 10,000 bps
+/// fade, the largest excess found is 0.3 bps of the trade on pools of 10^8 to
+/// 10^9 atoms a side, never more than the fee at
+/// `MIN_CONCENTRATED_SWAP_FEE_BPS`, and under 0.02 bps from 10^9 atoms. Wider
+/// bands leave more: on a trade of 1,178,105 at a 47,662 bps core, 1.1 bps
+/// without a fee and 11 atoms past the fee on both legs; about 0.04 bps from
+/// 10^9 atoms.
 pub const MIN_AMM_TAIL_SHARE_NAD: u64 = NAD / 10_000;
 pub const MIN_AMM_ADJUSTMENT_NAD: u64 = NAD / 1_000_000;
 pub const MAX_AMM_ADJUSTMENT_NAD: u64 = NAD / 10;
@@ -19,19 +24,16 @@ pub const MAX_AMM_VOLATILITY_NAD: u64 = 10 * NAD;
 /// Protocol/arithmetic bound on signal sensitivity. Separate fee-share caps
 /// bound the Huberized divergence marginal and the volatility debit.
 pub const MAX_AMM_FEE_COEFFICIENT_NAD: u64 = 100 * NAD;
-/// Fixed configuration extension room retained for future typed AMM controls.
-///
-/// Keep this wire-carried reserve compact: the complete `MarketConfig` is also
-/// an initialize/update instruction argument, and 64 bytes made the
-/// initialize transaction exceed Solana's 1,232-byte limit. Layout v1 keeps
-/// this wire reserve for future configuration fields. Launch-fee configuration
-/// consumes eleven bytes from the original 33-byte reserve and the launch
-/// buy-size limiter consumes another twenty-one. The remaining byte is used
-/// by the fee-denomination mode.
-pub const AMM_CONFIG_RESERVED_BYTES: usize = 0;
-pub const SWAP_FEE_COLLECT_INPUT_ASSET: u8 = 0;
-pub const SWAP_FEE_COLLECT_BASE_ONLY: u8 = 1;
-pub const SWAP_FEE_COLLECT_QUOTE_ONLY: u8 = 2;
+/// Configuration room for future typed AMM controls, where the fee-token
+/// setting (one byte) and the compounding share (two) were. Nothing reads it;
+/// new markets store zeros. Keep this wire-carried reserve compact: the
+/// complete `MarketConfig` is also an initialize/update instruction argument,
+/// and 64 bytes made the initialize transaction exceed Solana's 1,232-byte
+/// limit.
+pub const AMM_CONFIG_RESERVED_BYTES: usize = 3;
+/// Market configuration room where the daily borrow limit was. Nothing reads
+/// it; new markets store zeros.
+pub const MARKET_CONFIG_RESERVED_BYTES: usize = 2;
 pub const LAUNCH_FEE_DECAY_DISABLED: u8 = 0;
 pub const LAUNCH_FEE_DECAY_LINEAR: u8 = 1;
 pub const LAUNCH_FEE_DECAY_EXPONENTIAL: u8 = 2;
@@ -80,14 +82,9 @@ pub struct AmmConfig {
     pub volatility_cap_nad: u64,
     pub divergence_fee_coefficient_nad: u64,
     pub volatility_fee_coefficient_nad: u64,
-    /// Asset in which swap, toxicity, volatility, and retained-recenter fees
-    /// are denominated. Lending and hLP funding interest remain in the
-    /// borrowed asset and are not affected by this setting.
-    pub swap_fee_collect_mode: u8,
-    /// Share of the LP-owned swap fee which becomes ordinary reserve
-    /// principal instead of a claimable fee liability. Zero disables native
-    /// compounding; `BPS_DENOMINATOR` compounds the complete LP share.
-    pub compounding_fee_bps: u16,
+    /// Swap fees are paid in the asset a trade pays in, and the LPs' share
+    /// is a claimable fee, never reserve principal.
+    pub reserved: [u8; AMM_CONFIG_RESERVED_BYTES],
     /// Optional launch-only base fee. The premium above `swap_fee_bps`
     /// decays from `start_time` and is zero after the configured duration.
     pub launch_fee_start_bps: u16,
@@ -96,6 +93,7 @@ pub struct AmmConfig {
     /// When all three values are zero, the launch fee follows the time
     /// schedule above. A fully nonzero tuple selects a price-milestone
     /// scheduler whose reference price is bound by the first liquidity seed.
+    /// Base is the launch asset: the fee steps down as its price rises.
     pub launch_market_price_step_bps: u16,
     pub launch_market_number_of_periods: u16,
     pub launch_market_reduction_factor_bps: u16,
@@ -108,7 +106,6 @@ pub struct AmmConfig {
     pub launch_rate_limit_increment_bps: u16,
     pub launch_rate_limit_max_fee_bps: u16,
     pub launch_rate_limit_duration_seconds: u64,
-    pub reserved: [u8; AMM_CONFIG_RESERVED_BYTES],
 }
 
 /// Operator configuration surface for the concentrated curve.
@@ -225,11 +222,9 @@ pub struct TrancheCapital {
     /// loss burns exceeded the losses they covered. It offsets later losses
     /// so partitioning one loss into many events cannot over-burn junior.
     pub overburned_loss_value: u128,
-    /// Fraction of one reserve share (Q64) that compounded swap fees owe
-    /// junior beyond `junior_reserve_shares`. Compounding floors junior's
-    /// whole shares and settles the carry once it crosses a share, so how a
-    /// fee stream is split across swaps cannot move senior principal.
-    pub junior_compound_carry_q64: u64,
+    /// Where the compounding carry was. Nothing reads it; it is written as
+    /// zero.
+    pub reserved: u64,
     /// Slots, summed over closed intervals, during which a pending hLP loss
     /// restricted queued junior exits. Junior exit conversion is
     /// blocked then, and a ticket's exercise window does not run.
@@ -324,8 +319,7 @@ impl Default for AmmConfig {
             volatility_cap_nad: 0,
             divergence_fee_coefficient_nad: 0,
             volatility_fee_coefficient_nad: 0,
-            swap_fee_collect_mode: SWAP_FEE_COLLECT_INPUT_ASSET,
-            compounding_fee_bps: 0,
+            reserved: [0; AMM_CONFIG_RESERVED_BYTES],
             launch_fee_start_bps: 0,
             launch_fee_duration_seconds: 0,
             launch_fee_decay_mode: LAUNCH_FEE_DECAY_DISABLED,
@@ -337,7 +331,6 @@ impl Default for AmmConfig {
             launch_rate_limit_increment_bps: 0,
             launch_rate_limit_max_fee_bps: 0,
             launch_rate_limit_duration_seconds: 0,
-            reserved: [0; AMM_CONFIG_RESERVED_BYTES],
         }
     }
 }
@@ -483,8 +476,10 @@ impl Default for AmmState {
     }
 }
 
-pub const DEFAULT_DAILY_BORROW_BPS: u16 = 2_000;
-pub const MAX_DAILY_BORROW_BPS: u16 = 3_000;
+/// Initial hLP funding share on both creation and extension.
+pub const DEFAULT_HLP_FUNDING_BPS: u16 = 3_000;
+/// Maximum burst and maximum refill per protocol day, in borrow-depth bps.
+pub const MAX_DAILY_HLP_FUNDING_BPS: u16 = 5_000;
 
 /// Complete mutable fee surface. The fields remain embedded in their existing
 /// `MarketConfig`/`AmmConfig` locations so this view can be used by typed
@@ -499,8 +494,9 @@ pub struct FeeProfile {
     pub volatility_half_life_ms: u64,
     pub volatility_shock_cap_nad: u64,
     pub volatility_accumulator_cap_nad: u64,
-    pub swap_fee_collect_mode: u8,
-    pub compounding_fee_bps: u16,
+    /// Where the fee-token setting and the compounding share were, kept so
+    /// the fields after it keep their encoding. Must be zero.
+    pub reserved: [u8; AMM_CONFIG_RESERVED_BYTES],
     pub launch_fee_start_bps: u16,
     pub launch_fee_duration_seconds: u64,
     pub launch_fee_decay_mode: u8,
@@ -527,7 +523,7 @@ pub struct MarketConfig {
     pub ema_half_life_ms: u64,
     pub directional_ema_half_life_ms: u64,
     pub curve_depth_ema_half_life_ms: u64,
-    pub max_daily_borrow_bps: u16,
+    pub reserved: [u8; MARKET_CONFIG_RESERVED_BYTES],
     pub global_health_contribution_cap_bps: u16,
     pub amm: AmmConfig,
     pub irm: IrmConfig,
@@ -610,9 +606,9 @@ pub struct Fees {
     pub unallocated_swap_fee_liability: u64,
     pub swap_protocol_fee_liability: u64,
     pub swap_buyback_fee_liability: u64,
-    /// Booked protocol interest and liquidation-fee revenue, both sold through
-    /// the interest auction lanes. Its atoms sit in the reserve vault outside
-    /// `cash_reserve`.
+    /// Booked protocol interest, liquidation-fee revenue and the leftover of an
+    /// emptied pool, sold through the interest auction lanes. Its atoms sit in
+    /// the reserve vault outside `cash_reserve`.
     pub interest_protocol_fee_liability: u64,
     pub interest_buyback_remainder_bps: u16,
     pub swap_buyback_remainder_bps: u16,
@@ -721,16 +717,38 @@ pub struct HlpVault {
     pub fee_slot_supply: u64,
 }
 
+/// Funding that deposits add, with a separate bucket per borrowed asset.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]
+pub struct HlpFundingLimit {
+    /// Share of the borrowed asset's borrow depth that hLP deposits may add as
+    /// funding per refill period. Zero is an explicit zero allowance.
+    pub max_daily_bps: u16,
+    /// Base funding added by the quote vault's deposits.
+    pub base: DailyBorrowBucket,
+    /// Quote funding added by the base vault's deposits.
+    pub quote: DailyBorrowBucket,
+    /// Market overrides occupy 14 previously reserved bytes. All zeroes inherit defaults.
+    pub risk: crate::state::OperatorRiskOverrides,
+    pub _padding: u16,
+    pub _reserved: [u64; 6],
+}
+
+impl HlpFundingLimit {
+    pub(crate) fn bucket_mut(&mut self, borrowed: MarketAsset) -> &mut DailyBorrowBucket {
+        match borrowed {
+            MarketAsset::Base => &mut self.base,
+            MarketAsset::Quote => &mut self.quote,
+        }
+    }
+}
+
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]
 pub struct DailyBorrowBucket {
-    /// Principal lent out through the public borrow path, net of principal
-    /// repaid through the public repay path. Internal hLP funding and isolated
-    /// leverage do not consume this capacity. This is a 24-hour leaky/token
-    /// bucket, not an exact trailing-window sum: it permits a full burst after
-    /// idle and then refills at the configured daily rate.
+    /// Funding hLP deposits added, net of what was repaid. The bucket permits a
+    /// full burst after idle and then refills over the configured period.
     pub borrowed_bucket: u64,
     pub last_decay_slot: u64,
-    /// Numerator remainder from `limit * elapsed_ms / MS_PER_DAY`. For a fixed
+    /// Numerator remainder from `limit * elapsed_ms / period_ms`. For a fixed
     /// absolute limit, carrying it makes refill independent of how often the
     /// bucket is checkpointed. The bps-derived absolute limit can still move
     /// when conservative market depth changes.
@@ -783,9 +801,18 @@ pub struct Market {
     pub last_update_slot: u64,
     pub reduce_only: bool,
     pub bump: u8,
-    /// Outflow circuit breaker (see `state/outflow.rs`). Last, so every
-    /// earlier field keeps its offset.
+    /// Outflow circuit breaker (see `state/outflow.rs`).
     pub outflow: Box<OutflowState>,
+    /// Daily limit on the funding hLP deposits add. It and the field after it
+    /// end the account, so every earlier field keeps its offset;
+    /// `extend_market` appends both to a market created before them.
+    pub hlp_funding_limit: HlpFundingLimit,
+    /// Recognized oracle tail that losses took from the ceiling, held at
+    /// `oracle.recognized_ordinary_supply` as the ceiling is. A depth refill
+    /// step gives the ceiling back at most this much, so the ceiling never
+    /// ends above its level before the losses. After `hlp_funding_limit`;
+    /// `extend_market` appends both, this one at zero.
+    pub oracle_ceiling_loss: u128,
 }
 
 // Separate frames keep the largest fixed Borsh value off the caller's stack.
@@ -843,7 +870,33 @@ impl Market {
         reload_field(&mut self.reduce_only, &mut cursor)?;
         reload_field(&mut self.bump, &mut cursor)?;
         reload_field(&mut *self.outflow, &mut cursor)?;
+        reload_field(&mut self.hlp_funding_limit, &mut cursor)?;
+        reload_field(&mut self.oracle_ceiling_loss, &mut cursor)?;
         Ok(())
+    }
+
+    /// The fields `extend_market` appends to an account laid out before them:
+    /// the hLP funding limit, at `DEFAULT_HLP_FUNDING_BPS`, and the oracle
+    /// ceiling's loss record, at zero.
+    /// Bytes `extend_market` appends.
+    pub const APPENDED_SPACE: usize = HlpFundingLimit::INIT_SPACE + core::mem::size_of::<u128>();
+
+    #[inline(never)]
+    pub fn appended_fields(data: &[u8]) -> Result<HlpFundingLimit> {
+        use anchor_lang::Discriminator;
+        require!(
+            data.starts_with(Self::DISCRIMINATOR),
+            anchor_lang::error::ErrorCode::AccountDiscriminatorMismatch
+        );
+        require_eq!(
+            data.len(),
+            8 + Self::INIT_SPACE - Self::APPENDED_SPACE,
+            ErrorCode::MarketAlreadyExtended
+        );
+        Ok(HlpFundingLimit {
+            max_daily_bps: DEFAULT_HLP_FUNDING_BPS,
+            ..HlpFundingLimit::default()
+        })
     }
 
     /// Both sides' `cash_reserve`, read from account bytes after a CPI
@@ -1048,7 +1101,9 @@ pub struct MarketSide {
     pub reserves: Reserves,
     pub shares: ReserveShares,
     pub fees: Fees,
-    pub daily_borrow_bucket: DailyBorrowBucket,
+    /// Where the daily borrow bucket was. Nothing reads it; new markets store
+    /// zeros. The outflow breaker limits borrows.
+    pub reserved: [u64; 3],
 }
 
 // Boxing changes only in-memory placement; Borsh retains the same wire layout.
@@ -1068,22 +1123,19 @@ impl anchor_lang::Space for Box<MarketSide> {
 // reserve and leverage collateral vaults, the custody meter all three. Inflows
 // never add room, and no meter reads a price. See `transitions/outflow.rs` and
 // `docs/OUTFLOW_BREAKER.md`.
-/// Default share of a meter's floor that may leave per 24 hours (10%). The
-/// futarchy authority may change the protocol-wide share; each market mirrors
-/// it in `OutflowState::cap_bps`.
+/// Default market burst, with a 24-hour default refill. The optional
+/// futarchy ceiling in `OutflowState::cap_bps` can only tighten this policy.
 pub const DEFAULT_OUTFLOW_CAP_BPS: u16 = 1_000;
-/// Borrows and payouts that no deposit refunds (claims, repaid leverage
-/// withdrawals) may fill at most this share of a meter's cap, so LP exits and
-/// collateral withdrawals always keep at least the rest of each day's capacity.
-pub const OUTFLOW_LANE_SHARE_BPS: u16 = BPS_DENOMINATOR / 2;
-/// However low the operator sets its absolute cap, each meter keeps at least
-/// this share of its floor per 24 hours (unless the protocol share is lower),
-/// so an operator can slow exits but never freeze them.
+/// Default share of a meter's burst available to borrows and payouts.
+pub const OUTFLOW_LANE_SHARE_BPS: u16 = BPS_DENOMINATOR / 4 * 3;
+/// Minimum operator burst as a share of the floor. The emergency ceiling
+/// can impose a smaller share.
 pub const OUTFLOW_OPERATOR_FLOOR_BPS: u16 = 500;
 /// The floor follows a lower balance with this half-life ...
 pub const OUTFLOW_FLOOR_FALL_HALF_LIFE_MS: u64 = 12 * 60 * 60 * 1_000;
-/// ... and a higher one with this half-life (about 87% of a rise in 7 days).
-pub const OUTFLOW_FLOOR_RISE_HALF_LIFE_MS: u64 = 12 * MS_PER_DAY / 5;
+/// ... and a higher one with this half-life (87.5% of a rise in 3 days), twice
+/// as slowly as it falls.
+pub const OUTFLOW_FLOOR_RISE_HALF_LIFE_MS: u64 = MS_PER_DAY;
 /// For this long after the floor is first set it falls instantly to any lower
 /// balance, so a seed held for one slot and then removed cannot leave a cap
 /// sized on it.
@@ -1118,7 +1170,7 @@ pub struct OutflowSide {
     /// mint]`, fixed at market creation. The other two keys live in
     /// `MarketSide`.
     pub leverage_vault: Pubkey,
-    /// Operator's absolute daily cap in raw atoms; zero means none. The
+    /// Operator's absolute burst cap in raw atoms; zero means none. The
     /// effective cap of each meter is the smaller of this and the share cap.
     pub operator_cap: u64,
 }
@@ -1147,11 +1199,11 @@ pub enum OutflowKind {
     /// Not metered: moves no custody, or is a swap, which the breaker
     /// excludes (checked by a test of the entry-point list).
     None,
-    /// May fill a meter to `OUTFLOW_LANE_SHARE_BPS` of its cap.
+    /// May fill a meter to its configured lane share.
     Borrow,
     /// A payout no deposit refunds: a claim (harvest, referral, operator
     /// revenue, protocol auction) or a repaid leverage withdrawal. May fill a
-    /// meter to `OUTFLOW_LANE_SHARE_BPS` of its cap, so a stream of payouts can
+    /// meter to its configured lane share, so a stream of payouts can
     /// never take the room LP exits and collateral withdrawals need.
     Payout,
     /// May fill a meter to its cap.

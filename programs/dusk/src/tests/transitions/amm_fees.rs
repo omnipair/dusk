@@ -1,5 +1,6 @@
 use super::*;
 use crate::constants::PRICE_SCALE;
+use proptest::strategy::Strategy;
 
 fn price(integer: u64) -> u128 {
     u128::from(integer) * PRICE_SCALE
@@ -508,6 +509,8 @@ fn fee_rounding_and_invalid_inputs_fail_checked() {
     assert_eq!(hard_total_fee_budget_floor(6), 3);
     assert_eq!(6 - hard_total_fee_budget_floor(6), 3);
     assert!(symmetric_ratio_distance_nad(0, 100).is_err());
+    // No time, no decay.
+    assert_eq!(decay_volatility_nad(NAD - 7, 5, 5, 1_000).unwrap(), NAD - 7);
     assert!(decay_volatility_nad(NAD, 2, 1, 1_000).is_err());
     assert!(decay_volatility_nad(NAD, 0, u64::MAX, 1_000).is_err());
 
@@ -619,21 +622,101 @@ fn split_child_swaps_still_pay_the_base_fee() {
 }
 
 #[test]
-fn volatility_fee_rounds_up_on_both_fee_sides_within_the_gross_caps() {
+fn volatility_fee_rounds_up_within_the_gross_caps() {
     let mut config = default_config();
     config.base_fee_bps = 0;
     config.divergence_fee_share_cap_bps = 0;
-    let charges = |gross| {
+    let charge = |gross| {
         let one = price(1);
-        let input = quote_dynamic_fee(config, pre(one, NAD / 10, 0), path(gross, one, one, 0, 0)).unwrap();
-        let output = super::super::output_denominated_dynamic_fee(gross, gross, 0, NAD / 10, 0, config).unwrap();
-        [input.volatility_surcharge_amount, output.volatility_surcharge_amount]
+        quote_dynamic_fee(config, pre(one, NAD / 10, 0), path(gross, one, one, 0, 0))
+            .unwrap()
+            .volatility_surcharge_amount
     };
-    assert_eq!(charges(1), [0, 0]);
-    assert_eq!(charges(10), [1, 1]);
-    let bulk = charges(1_000);
-    for side in 0..2 {
-        assert!(bulk[side] > 1);
-        assert!(100 * charges(10)[side] >= bulk[side]);
+    assert_eq!(charge(1), 0);
+    assert_eq!(charge(10), 1);
+    let bulk = charge(1_000);
+    assert!(bulk > 1);
+    assert!(100 * charge(10) >= bulk);
+}
+
+/// The threshold as a binary search over the displacement itself, on the rate
+/// it bounds.
+fn searched_divergence_threshold(center: u64, coefficient: u64, cap: u64) -> u64 {
+    let within = |outward| uncapped_divergence_marginal_rate_raw_nad(center, outward, coefficient).unwrap() <= cap;
+    let (mut low, mut high) = (0, u64::MAX - center);
+    if within(high) {
+        return high;
     }
+    while low < high {
+        let middle = low + (high - low) / 2 + (high - low) % 2;
+        if within(middle) {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    low
+}
+
+#[test]
+fn the_closed_form_divergence_threshold_matches_a_search_at_the_edges() {
+    let edges = [1, 2, 3, 999, 1 << 32, 1 << 48, u64::MAX / 2, u64::MAX - 1, u64::MAX];
+    for center in edges {
+        for coefficient in [1, NAD / 1_000, NAD, 100 * NAD, u64::MAX] {
+            for share_cap_bps in [1, 30, 2_000, 4_970, 5_000] {
+                let cap = fee_share_cap_to_marginal_rate_nad(share_cap_bps).unwrap();
+                let prepared = PreparedDivergenceStatePotential::new(center, coefficient, cap).unwrap();
+                assert_eq!(
+                    prepared.huber_threshold_outward_raw(),
+                    searched_divergence_threshold(center, coefficient, cap),
+                    "center={center} coefficient={coefficient} cap={cap}"
+                );
+            }
+        }
+    }
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(2_000))]
+    #[test]
+    fn the_closed_form_divergence_threshold_matches_a_search(
+        center in (0_u32..64, 1_u64..).prop_map(|(shift, raw)| (raw >> shift).max(1)),
+        coefficient in (0_u32..64, 1_u64..).prop_map(|(shift, raw)| (raw >> shift).max(1)),
+        cap in (0_u32..64, 1_u64..u64::MAX).prop_map(|(shift, raw)| (raw >> shift).max(1)),
+    ) {
+        let prepared = PreparedDivergenceStatePotential::new(center, coefficient, cap).unwrap();
+        proptest::prop_assert_eq!(
+            prepared.huber_threshold_outward_raw(),
+            searched_divergence_threshold(center, coefficient, cap)
+        );
+    }
+
+    // A path that ends within the cap skips the threshold; the fee is the
+    // one the capped potential gives.
+    #[test]
+    fn a_path_within_the_cap_pays_the_capped_potential(
+        center in (0_u32..60, 1_u64..).prop_map(|(shift, raw)| (raw >> shift).max(1) / 2 + 1),
+        start_ppm in 0_u64..3_000_000,
+        width_ppm in 1_u64..3_000_000,
+        coefficient in 1_u64..200 * NAD,
+        share_cap_bps in 1_u16..=5_000,
+    ) {
+        let at = |ppm: u64| u64::try_from(u128::from(center) * u128::from(1_000_000 + ppm) / 1_000_000).unwrap_or(u64::MAX);
+        let (start, end) = (at(start_ppm), at(start_ppm + width_ppm));
+        let cap = fee_share_cap_to_marginal_rate_nad(share_cap_bps).unwrap();
+        let prepared = PreparedDivergenceStatePotential::new(center, coefficient, cap).unwrap();
+        let expected = prepared.state_potential(end - center).unwrap().0 - prepared.state_potential(start - center).unwrap().0;
+        proptest::prop_assert_eq!(
+            gross_path_divergence_fee_raw(center, start, end, coefficient, share_cap_bps).unwrap(),
+            (expected, false)
+        );
+    }
+}
+
+mod formal {
+    include!("../formal/fees.rs");
+}
+
+mod formal_divergence {
+    include!("../formal/divergence.rs");
 }

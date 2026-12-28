@@ -6,7 +6,6 @@ impl Market {
         collateral_amount: u64,
         collateral_fee: LeverageCollateralFee,
         projected_borrow_amount: Option<u64>,
-        slot: u64,
     ) -> Result<BorrowCapacityQuote> {
         let fees = match collateral_asset {
             MarketAsset::Base => LendingCollateralFees {
@@ -23,7 +22,6 @@ impl Market {
             collateral_amount,
             fees,
             projected_borrow_amount,
-            slot,
         )
     }
 
@@ -34,7 +32,6 @@ impl Market {
         collateral_asset: MarketAsset,
         projected_borrow_amount: Option<u64>,
         borrow_capacity: bool,
-        slot: u64,
         collateral_fee: LeverageCollateralFee,
     ) -> Result<PositionCapacityQuote> {
         let fees = match collateral_asset {
@@ -52,7 +49,6 @@ impl Market {
             collateral_asset,
             projected_borrow_amount,
             borrow_capacity,
-            slot,
             fees,
         )
     }

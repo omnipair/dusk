@@ -1,0 +1,2044 @@
+{
+  "corpus_sha256": "0a22f85deb56dc6cd7708b7f1bbcd8f915aa87bc65eadf91486cedae0a171f08",
+  "decision_sha256": "2c1789709111785e2bf70d8fe3ce00fd3db15fe0b61b4788527f28ddac8b9929",
+  "families": {
+    "absorb_loss": [
+      [
+        6
+      ],
+      [
+        6
+      ]
+    ],
+    "accepts_health": [
+      [
+        9
+      ],
+      [
+        1
+      ]
+    ],
+    "accrue_growth": [
+      [
+        4
+      ],
+      [
+        2
+      ]
+    ],
+    "accrue_index": [
+      [
+        7
+      ],
+      [
+        1,
+        5
+      ]
+    ],
+    "accrue_part": [
+      [
+        19
+      ],
+      [
+        13
+      ]
+    ],
+    "accrue_side": [
+      [
+        19
+      ],
+      [
+        12
+      ]
+    ],
+    "admission_v2": [
+      [
+        17
+      ],
+      [
+        1
+      ]
+    ],
+    "amount_for": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "analytic": [
+      [
+        2
+      ],
+      [
+        1,
+        2
+      ]
+    ],
+    "archivable": [
+      [
+        4
+      ],
+      [
+        1
+      ]
+    ],
+    "archive_residual": [
+      [
+        12
+      ],
+      [
+        7
+      ]
+    ],
+    "asymptotic": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "at_depth": [
+      [
+        5
+      ],
+      [
+        1
+      ]
+    ],
+    "auction": [
+      [
+        9
+      ],
+      [
+        7
+      ]
+    ],
+    "base_fee": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "base_value": [
+      [
+        4
+      ],
+      [
+        1
+      ]
+    ],
+    "borrow": [
+      [
+        21
+      ],
+      [
+        12
+      ]
+    ],
+    "bound_rest": [
+      [
+        4
+      ],
+      [
+        2
+      ]
+    ],
+    "bps_share": [
+      [
+        3
+      ],
+      [
+        2
+      ]
+    ],
+    "breaker": [
+      [
+        10
+      ],
+      [
+        7
+      ]
+    ],
+    "breaker_decay": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "capped_outward": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "carve_out": [
+      [
+        7
+      ],
+      [
+        1
+      ]
+    ],
+    "ceil_div": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "ceiling": [
+      [
+        6
+      ],
+      [
+        2
+      ]
+    ],
+    "checked_mul_div": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "checked_product": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "close_factor": [
+      [
+        1
+      ],
+      [
+        1
+      ]
+    ],
+    "close_payout": [
+      [
+        6
+      ],
+      [
+        8
+      ]
+    ],
+    "close_slice": [
+      [
+        5
+      ],
+      [
+        3
+      ]
+    ],
+    "compatible": [
+      [
+        4
+      ],
+      [
+        1
+      ]
+    ],
+    "contribution": [
+      [
+        6
+      ],
+      [
+        2
+      ]
+    ],
+    "coordinate": [
+      [
+        2
+      ],
+      [
+        2
+      ]
+    ],
+    "coverage": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "cpmm_in": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "cpmm_out": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "credit_loss": [
+      [
+        10
+      ],
+      [
+        3
+      ]
+    ],
+    "crossing": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "crowding": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "curve": [
+      [
+        6,
+        7,
+        8
+      ],
+      [
+        12,
+        64,
+        102
+      ]
+    ],
+    "daily_borrow": [
+      [
+        4
+      ],
+      [
+        1
+      ]
+    ],
+    "debit": [
+      [
+        6
+      ],
+      [
+        1
+      ]
+    ],
+    "debt_domain": [
+      [
+        4
+      ],
+      [
+        1
+      ]
+    ],
+    "debt_from_margin": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "debt_reduction": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "debt_to_shares": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "decay": [
+      [
+        1
+      ],
+      [
+        1
+      ]
+    ],
+    "decay_volatility": [
+      [
+        4
+      ],
+      [
+        1
+      ]
+    ],
+    "delta": [
+      [
+        4
+      ],
+      [
+        2
+      ]
+    ],
+    "deposit": [
+      [
+        10
+      ],
+      [
+        6
+      ]
+    ],
+    "depth_budget": [
+      [
+        9
+      ],
+      [
+        8
+      ]
+    ],
+    "direct_burn": [
+      [
+        4
+      ],
+      [
+        2
+      ]
+    ],
+    "distress": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "distribute": [
+      [
+        3
+      ],
+      [
+        2
+      ]
+    ],
+    "div_rem": [
+      [
+        2
+      ],
+      [
+        2
+      ]
+    ],
+    "div_rem_digit": [
+      [
+        3
+      ],
+      [
+        2
+      ]
+    ],
+    "div_rem_u64": [
+      [
+        2
+      ],
+      [
+        2
+      ]
+    ],
+    "div_rem_wide": [
+      [
+        3
+      ],
+      [
+        2
+      ]
+    ],
+    "div_u512": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "divergence_rate": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "effective_rate": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "eligible": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "ema": [
+      [
+        5
+      ],
+      [
+        1
+      ]
+    ],
+    "ema_decay": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "emergency": [
+      [
+        11
+      ],
+      [
+        11
+      ]
+    ],
+    "entry_limit": [
+      [
+        4
+      ],
+      [
+        1
+      ]
+    ],
+    "entry_margin": [
+      [
+        4
+      ],
+      [
+        1
+      ]
+    ],
+    "entry_refund": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "entry_v2": [
+      [
+        26
+      ],
+      [
+        6
+      ]
+    ],
+    "equity_bps": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "equity_potential": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "evolve": [
+      [
+        4
+      ],
+      [
+        1
+      ]
+    ],
+    "exit": [
+      [
+        22
+      ],
+      [
+        7
+      ]
+    ],
+    "exit_converts": [
+      [
+        4
+      ],
+      [
+        1
+      ]
+    ],
+    "exit_request": [
+      [
+        5
+      ],
+      [
+        4
+      ]
+    ],
+    "fee_budget": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "fee_credit": [
+      [
+        5
+      ],
+      [
+        2
+      ]
+    ],
+    "fee_gross": [
+      [
+        5
+      ],
+      [
+        3
+      ]
+    ],
+    "feed_ratio": [
+      [
+        4
+      ],
+      [
+        1
+      ]
+    ],
+    "first_deposit": [
+      [
+        6
+      ],
+      [
+        7
+      ]
+    ],
+    "flash": [
+      [
+        20
+      ],
+      [
+        14
+      ]
+    ],
+    "flash_settled": [
+      [
+        14
+      ],
+      [
+        7
+      ]
+    ],
+    "full_product": [
+      [
+        2
+      ],
+      [
+        2
+      ]
+    ],
+    "geometric_mean": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "growth_factor": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "guided_exit": [
+      [
+        24
+      ],
+      [
+        7
+      ]
+    ],
+    "guided_reshape": [
+      [
+        21
+      ],
+      [
+        5
+      ]
+    ],
+    "headroom": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "health": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "hedge": [
+      [
+        18
+      ],
+      [
+        10
+      ]
+    ],
+    "hedged_trade": [
+      [
+        12
+      ],
+      [
+        3
+      ]
+    ],
+    "held_basis": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "held_interest": [
+      [
+        6
+      ],
+      [
+        3
+      ]
+    ],
+    "hlp_exit": [
+      [
+        4
+      ],
+      [
+        1
+      ]
+    ],
+    "hlp_exit_repaid": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "huber_threshold": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "improves": [
+      [
+        6
+      ],
+      [
+        1
+      ]
+    ],
+    "initial": [
+      [
+        9
+      ],
+      [
+        1
+      ]
+    ],
+    "interest_split": [
+      [
+        3
+      ],
+      [
+        2
+      ]
+    ],
+    "interval_add": [
+      [
+        4
+      ],
+      [
+        2
+      ]
+    ],
+    "interval_div": [
+      [
+        4
+      ],
+      [
+        2
+      ]
+    ],
+    "interval_divide": [
+      [
+        3
+      ],
+      [
+        2
+      ]
+    ],
+    "interval_exp": [
+      [
+        2
+      ],
+      [
+        2
+      ]
+    ],
+    "interval_ln": [
+      [
+        2
+      ],
+      [
+        2
+      ]
+    ],
+    "interval_mul": [
+      [
+        4
+      ],
+      [
+        2
+      ]
+    ],
+    "interval_ratio": [
+      [
+        2
+      ],
+      [
+        2
+      ]
+    ],
+    "interval_scale": [
+      [
+        3
+      ],
+      [
+        2
+      ]
+    ],
+    "interval_sqrt": [
+      [
+        2
+      ],
+      [
+        2
+      ]
+    ],
+    "interval_sub": [
+      [
+        4
+      ],
+      [
+        2
+      ]
+    ],
+    "interval_widen": [
+      [
+        3
+      ],
+      [
+        2
+      ]
+    ],
+    "inventory": [
+      [
+        7
+      ],
+      [
+        4
+      ]
+    ],
+    "invert": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "isqrt": [
+      [
+        1
+      ],
+      [
+        1
+      ]
+    ],
+    "junior_burn": [
+      [
+        5
+      ],
+      [
+        1
+      ]
+    ],
+    "junior_enter": [
+      [
+        4
+      ],
+      [
+        3
+      ]
+    ],
+    "junior_exit": [
+      [
+        3
+      ],
+      [
+        3
+      ]
+    ],
+    "junior_first_entry": [
+      [
+        2
+      ],
+      [
+        4
+      ]
+    ],
+    "kept_point": [
+      [
+        4
+      ],
+      [
+        4
+      ]
+    ],
+    "launch_fee": [
+      [
+        17
+      ],
+      [
+        1
+      ]
+    ],
+    "less_bps": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "lifecycle": [
+      [
+        24
+      ],
+      [
+        20
+      ]
+    ],
+    "limit_borrow": [
+      [
+        5
+      ],
+      [
+        2
+      ]
+    ],
+    "limit_drain": [
+      [
+        4
+      ],
+      [
+        2
+      ]
+    ],
+    "limit_left": [
+      [
+        4
+      ],
+      [
+        1
+      ]
+    ],
+    "limit_repay": [
+      [
+        3
+      ],
+      [
+        2
+      ]
+    ],
+    "liquidatable": [
+      [
+        11
+      ],
+      [
+        5
+      ]
+    ],
+    "liquidation_fee": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "liquidation_rates": [
+      [
+        3
+      ],
+      [
+        2
+      ]
+    ],
+    "loss_allocation": [
+      [
+        3
+      ],
+      [
+        5
+      ]
+    ],
+    "maintenance": [
+      [
+        8
+      ],
+      [
+        1
+      ]
+    ],
+    "marginal_cap": [
+      [
+        1
+      ],
+      [
+        1
+      ]
+    ],
+    "marginal_rate": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "mark": [
+      [
+        2
+      ],
+      [
+        3
+      ]
+    ],
+    "mul_div": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "mul_div_ceil": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "mul_div_floor": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "mul_div_rem": [
+      [
+        3
+      ],
+      [
+        2
+      ]
+    ],
+    "mul_u512": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "observe": [
+      [
+        6
+      ],
+      [
+        2
+      ]
+    ],
+    "order_debit": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "order_fee": [
+      [
+        1
+      ],
+      [
+        1
+      ]
+    ],
+    "own_equity": [
+      [
+        8
+      ],
+      [
+        1
+      ]
+    ],
+    "past_mark": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "path_fee": [
+      [
+        5
+      ],
+      [
+        1
+      ]
+    ],
+    "point_at": [
+      [
+        1,
+        3
+      ],
+      [
+        2
+      ]
+    ],
+    "position_trade": [
+      [
+        73
+      ],
+      [
+        28
+      ]
+    ],
+    "potential": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "premium": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "price": [
+      [
+        2
+      ],
+      [
+        2
+      ]
+    ],
+    "price_ema": [
+      [
+        4
+      ],
+      [
+        2
+      ]
+    ],
+    "price_of": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "price_sqrt": [
+      [
+        1
+      ],
+      [
+        1
+      ]
+    ],
+    "primitive": [
+      [
+        2
+      ],
+      [
+        2
+      ]
+    ],
+    "proportional_srlp": [
+      [
+        5
+      ],
+      [
+        1
+      ]
+    ],
+    "protection": [
+      [
+        12
+      ],
+      [
+        1
+      ]
+    ],
+    "protocol_bound": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "protocol_shares": [
+      [
+        4
+      ],
+      [
+        2
+      ]
+    ],
+    "quadratic_root": [
+      [
+        4
+      ],
+      [
+        1
+      ]
+    ],
+    "quote_in": [
+      [
+        4
+      ],
+      [
+        3
+      ]
+    ],
+    "quote_out": [
+      [
+        4
+      ],
+      [
+        3
+      ]
+    ],
+    "quote_value": [
+      [
+        4
+      ],
+      [
+        1
+      ]
+    ],
+    "ramp": [
+      [
+        8
+      ],
+      [
+        3
+      ]
+    ],
+    "rate_inputs": [
+      [
+        17
+      ],
+      [
+        4
+      ]
+    ],
+    "ratio_lte": [
+      [
+        4
+      ],
+      [
+        1
+      ]
+    ],
+    "rebalancing_swap": [
+      [
+        7
+      ],
+      [
+        1,
+        2
+      ]
+    ],
+    "rebuild": [
+      [
+        6
+      ],
+      [
+        8,
+        16,
+        24
+      ]
+    ],
+    "rebuilt": [
+      [
+        27
+      ],
+      [
+        10
+      ]
+    ],
+    "receipt_value": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "recenter": [
+      [
+        26
+      ],
+      [
+        16
+      ]
+    ],
+    "recognized": [
+      [
+        4
+      ],
+      [
+        1
+      ]
+    ],
+    "recovery": [
+      [
+        7
+      ],
+      [
+        5
+      ]
+    ],
+    "recovery_settled": [
+      [
+        23
+      ],
+      [
+        10
+      ]
+    ],
+    "reduce_collateral": [
+      [
+        5
+      ],
+      [
+        4
+      ]
+    ],
+    "reference": [
+      [
+        5
+      ],
+      [
+        6,
+        14,
+        22
+      ]
+    ],
+    "reference_depth": [
+      [
+        17
+      ],
+      [
+        1
+      ]
+    ],
+    "referral": [
+      [
+        5
+      ],
+      [
+        3
+      ]
+    ],
+    "referral_issue": [
+      [
+        5
+      ],
+      [
+        2
+      ]
+    ],
+    "referral_realize": [
+      [
+        4
+      ],
+      [
+        3
+      ]
+    ],
+    "refill": [
+      [
+        6
+      ],
+      [
+        3
+      ]
+    ],
+    "repayment": [
+      [
+        4
+      ],
+      [
+        4
+      ]
+    ],
+    "rescale": [
+      [
+        4
+      ],
+      [
+        1
+      ]
+    ],
+    "rescue_settled_v2": [
+      [
+        38
+      ],
+      [
+        25
+      ]
+    ],
+    "rescue_terminal": [
+      [
+        11
+      ],
+      [
+        3
+      ]
+    ],
+    "rescue_v2": [
+      [
+        23
+      ],
+      [
+        7
+      ]
+    ],
+    "reshape": [
+      [
+        9
+      ],
+      [
+        2
+      ]
+    ],
+    "restriction": [
+      [
+        5
+      ],
+      [
+        2
+      ]
+    ],
+    "rests": [
+      [
+        4
+      ],
+      [
+        2
+      ]
+    ],
+    "retention_target": [
+      [
+        2
+      ],
+      [
+        4
+      ]
+    ],
+    "risk_rate": [
+      [
+        10
+      ],
+      [
+        2
+      ]
+    ],
+    "risk_refresh": [
+      [
+        22
+      ],
+      [
+        14
+      ]
+    ],
+    "rounded_ratio": [
+      [
+        4
+      ],
+      [
+        1
+      ]
+    ],
+    "seed_compound_v2": [
+      [
+        16
+      ],
+      [
+        9
+      ]
+    ],
+    "seed_entry": [
+      [
+        6
+      ],
+      [
+        5
+      ]
+    ],
+    "settled": [
+      [
+        25
+      ],
+      [
+        10
+      ]
+    ],
+    "shadow": [
+      [
+        8
+      ],
+      [
+        2
+      ]
+    ],
+    "shape": [
+      [
+        3
+      ],
+      [
+        4
+      ]
+    ],
+    "shares_to_debt": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "side_health": [
+      [
+        9
+      ],
+      [
+        4
+      ]
+    ],
+    "signed": [
+      [
+        2
+      ],
+      [
+        4
+      ]
+    ],
+    "solve": [
+      [
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18
+      ],
+      [
+        4
+      ]
+    ],
+    "split": [
+      [
+        4
+      ],
+      [
+        2
+      ]
+    ],
+    "spot": [
+      [
+        2
+      ],
+      [
+        2
+      ]
+    ],
+    "sqrt_u512": [
+      [
+        1
+      ],
+      [
+        1
+      ]
+    ],
+    "start_state": [
+      [
+        26
+      ],
+      [
+        12
+      ]
+    ],
+    "step_claim": [
+      [
+        9
+      ],
+      [
+        10
+      ]
+    ],
+    "step_credit": [
+      [
+        12
+      ],
+      [
+        10
+      ]
+    ],
+    "step_funding": [
+      [
+        12
+      ],
+      [
+        13
+      ]
+    ],
+    "step_net": [
+      [
+        12
+      ],
+      [
+        11
+      ]
+    ],
+    "step_public": [
+      [
+        12
+      ],
+      [
+        11
+      ]
+    ],
+    "surplus_credit": [
+      [
+        4
+      ],
+      [
+        2
+      ]
+    ],
+    "taylor": [
+      [
+        3
+      ],
+      [
+        13,
+        17,
+        25,
+        29
+      ]
+    ],
+    "terminal_close": [
+      [
+        17
+      ],
+      [
+        11
+      ]
+    ],
+    "terminal_flash": [
+      [
+        13
+      ],
+      [
+        7
+      ]
+    ],
+    "terminal_survivor": [
+      [
+        15
+      ],
+      [
+        8
+      ]
+    ],
+    "trade": [
+      [
+        20
+      ],
+      [
+        2
+      ]
+    ],
+    "utilization": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "valid": [
+      [
+        8,
+        18
+      ],
+      [
+        1
+      ]
+    ],
+    "value_at": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ],
+    "vault_checkpoint": [
+      [
+        11
+      ],
+      [
+        8
+      ]
+    ],
+    "volatility_after": [
+      [
+        5
+      ],
+      [
+        1
+      ]
+    ],
+    "weighted": [
+      [
+        8
+      ],
+      [
+        1
+      ]
+    ],
+    "wide_product": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "widening_mul": [
+      [
+        2
+      ],
+      [
+        1
+      ]
+    ],
+    "wind_down_remainder": [
+      [
+        4
+      ],
+      [
+        2
+      ]
+    ],
+    "withdraw": [
+      [
+        21
+      ],
+      [
+        5
+      ]
+    ],
+    "withdraw_liquidity_v2": [
+      [
+        8
+      ],
+      [
+        5
+      ]
+    ],
+    "write_off_exempt": [
+      [
+        3
+      ],
+      [
+        1
+      ]
+    ]
+  },
+  "files": [
+    "seed1/accrual.txt",
+    "seed1/arithmetic.txt",
+    "seed1/borrow_controller.txt",
+    "seed1/center.txt",
+    "seed1/curve.txt",
+    "seed1/debt.txt",
+    "seed1/deposit.txt",
+    "seed1/divergence.txt",
+    "seed1/fee_math.txt",
+    "seed1/fees.txt",
+    "seed1/history.txt",
+    "seed1/hlp.txt",
+    "seed1/interval.txt",
+    "seed1/launch.txt",
+    "seed1/ledger.txt",
+    "seed1/lending.txt",
+    "seed1/leverage.txt",
+    "seed1/limb.txt",
+    "seed1/liquidation.txt",
+    "seed1/margin.txt",
+    "seed1/observed.txt",
+    "seed1/op_gamm.txt",
+    "seed1/orders.txt",
+    "seed1/outflow.txt",
+    "seed1/payout.txt",
+    "seed1/positions.txt",
+    "seed1/price.txt",
+    "seed1/rescue.txt",
+    "seed1/revenue.txt",
+    "seed1/risk.txt",
+    "seed1/swap_fee.txt",
+    "seed1/terminal.txt",
+    "seed1/tranches.txt",
+    "seed2/accrual.txt",
+    "seed2/arithmetic.txt",
+    "seed2/borrow_controller.txt",
+    "seed2/center.txt",
+    "seed2/curve.txt",
+    "seed2/debt.txt",
+    "seed2/deposit.txt",
+    "seed2/divergence.txt",
+    "seed2/fee_math.txt",
+    "seed2/fees.txt",
+    "seed2/history.txt",
+    "seed2/hlp.txt",
+    "seed2/interval.txt",
+    "seed2/launch.txt",
+    "seed2/ledger.txt",
+    "seed2/lending.txt",
+    "seed2/leverage.txt",
+    "seed2/limb.txt",
+    "seed2/liquidation.txt",
+    "seed2/margin.txt",
+    "seed2/observed.txt",
+    "seed2/op_gamm.txt",
+    "seed2/orders.txt",
+    "seed2/outflow.txt",
+    "seed2/payout.txt",
+    "seed2/positions.txt",
+    "seed2/price.txt",
+    "seed2/rescue.txt",
+    "seed2/revenue.txt",
+    "seed2/risk.txt",
+    "seed2/swap_fee.txt",
+    "seed2/terminal.txt",
+    "seed2/tranches.txt",
+    "seed3/accrual.txt",
+    "seed3/arithmetic.txt",
+    "seed3/borrow_controller.txt",
+    "seed3/center.txt",
+    "seed3/curve.txt",
+    "seed3/debt.txt",
+    "seed3/deposit.txt",
+    "seed3/divergence.txt",
+    "seed3/fee_math.txt",
+    "seed3/fees.txt",
+    "seed3/history.txt",
+    "seed3/hlp.txt",
+    "seed3/interval.txt",
+    "seed3/launch.txt",
+    "seed3/ledger.txt",
+    "seed3/lending.txt",
+    "seed3/leverage.txt",
+    "seed3/limb.txt",
+    "seed3/liquidation.txt",
+    "seed3/margin.txt",
+    "seed3/observed.txt",
+    "seed3/op_gamm.txt",
+    "seed3/orders.txt",
+    "seed3/outflow.txt",
+    "seed3/payout.txt",
+    "seed3/positions.txt",
+    "seed3/price.txt",
+    "seed3/rescue.txt",
+    "seed3/revenue.txt",
+    "seed3/risk.txt",
+    "seed3/swap_fee.txt",
+    "seed3/terminal.txt",
+    "seed3/tranches.txt",
+    "seed4/accrual.txt",
+    "seed4/arithmetic.txt",
+    "seed4/borrow_controller.txt",
+    "seed4/center.txt",
+    "seed4/curve.txt",
+    "seed4/debt.txt",
+    "seed4/deposit.txt",
+    "seed4/divergence.txt",
+    "seed4/fee_math.txt",
+    "seed4/fees.txt",
+    "seed4/history.txt",
+    "seed4/hlp.txt",
+    "seed4/interval.txt",
+    "seed4/launch.txt",
+    "seed4/ledger.txt",
+    "seed4/lending.txt",
+    "seed4/leverage.txt",
+    "seed4/limb.txt",
+    "seed4/liquidation.txt",
+    "seed4/margin.txt",
+    "seed4/observed.txt",
+    "seed4/op_gamm.txt",
+    "seed4/orders.txt",
+    "seed4/outflow.txt",
+    "seed4/payout.txt",
+    "seed4/positions.txt",
+    "seed4/price.txt",
+    "seed4/rescue.txt",
+    "seed4/revenue.txt",
+    "seed4/risk.txt",
+    "seed4/swap_fee.txt",
+    "seed4/terminal.txt",
+    "seed4/tranches.txt"
+  ],
+  "input_controls": [
+    "base lag above band",
+    "book liability exceeds reserve",
+    "borrowed leg within one atom",
+    "closed claim changes",
+    "existing wind-down",
+    "frozen offset consumes inventory",
+    "full withdrawal leaving base credit",
+    "full withdrawal leaving quote credit",
+    "initialized with zero EMA",
+    "initialized with zero spot",
+    "invalid adjustment cap",
+    "missing bound reference",
+    "one fee on aggregate exposure",
+    "other sale credit",
+    "position_trade insolvent inventory",
+    "quote vault also needs quote band",
+    "reciprocal below band",
+    "recovery_settled insolvent inventory",
+    "surplus exceeds cash",
+    "survivor already frozen",
+    "unavailable integrated book",
+    "wrong EMA read"
+  ],
+  "panics": {
+    "div_rem": {
+      "count": 8031,
+      "sha256": "ce2bf5e134304cbec8734d4f439ef3902416540ac89b47d652b6bf4d766fddfd"
+    },
+    "less_bps": {
+      "count": 1175,
+      "sha256": "4aaa1692dacda06b068a36ac9d7410d13774fef6bea17a8e14056e6bf8297be1"
+    }
+  },
+  "refusals": {},
+  "seed_counts": {
+    "seed1": 861911,
+    "seed2": 859861,
+    "seed3": 860142,
+    "seed4": 860543
+  },
+  "source_sha256": "c322f47fe0a5eb5b8fda22a6d6d4f3a68bf58d5e82d2f25475d8a6177d010688",
+  "trade_errors": {
+    "seed1": {
+      "count": 14,
+      "sha256": "2b7a01f137ee83e53b9738e786ba581847d62a250f13bee5a299ca324ae372ae"
+    },
+    "seed2": {
+      "count": 15,
+      "sha256": "a20e97cf20869f5e1d827c6b90aae46c1959c657fc29c593dd6a23191de4e9b3"
+    },
+    "seed3": {
+      "count": 12,
+      "sha256": "581d0de185ee4e533e574033dcba978b98782d48b6d1c380a54dcdc71c111eae"
+    },
+    "seed4": {
+      "count": 7,
+      "sha256": "2562e47ff6ffbff0a4fd0e38c679023627a3d8aaddf4960d41ff86fa229fa156"
+    }
+  }
+}

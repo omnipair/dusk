@@ -147,22 +147,22 @@ pub(crate) fn require_leverage_entry_limit(
     Ok(())
 }
 
-use super::{
-    amm::{prepare_concentrated_cache_at_point, DynamicFeePreState},
-    liquidity::reconstruct_hlp_endpoint,
-    DebtClearance, DebtWriteoff, FeesReceipt,
-};
+use super::{amm::DynamicFeePreState, liquidity::reconstruct_hlp_endpoint, DebtClearance, DebtWriteoff, FeesReceipt};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LeverageSwapQuote {
     pub asset_in: u8,
     pub quoted_slot: u64,
+    /// The whole input, `settlement_rounding` included.
     pub amount_in: u64,
+    /// Input atoms that pay for settlement rounding before the quote.
+    pub settlement_rounding: u64,
     pub amount_in_after_fee: u64,
     pub reserve_input_credit: u64,
     /// Net output credited to collateral, repayment, or the trader.
     pub amount_out: u64,
-    /// Curve reserve debit before an output-denominated fee is withheld.
+    /// Curve reserve debit. Fees are paid in the input, so this equals
+    /// `amount_out`.
     pub gross_amount_out: u64,
     pub start_price_e18: u128,
     /// Invariant-preserving trade endpoint; retained principal is excluded.
@@ -433,6 +433,7 @@ fn derive_leverage_lifecycle_plan_from_state(
             debt_shares,
             debt_principal,
             shares_to_burn,
+            ..
         } => {
             require!(debt_asset == asset_in.opposite(), ErrorCode::BrokenInvariant);
             require_gte!(debt_shares, shares_to_burn, ErrorCode::DebtShareMathOverflow);
@@ -730,7 +731,8 @@ impl LeverageSwapQuote {
         Self {
             asset_in: quote.asset_in.code(),
             quoted_slot: current_slot,
-            amount_in: quote.fee.reserve_credit,
+            amount_in: quote.amount_in(),
+            settlement_rounding: quote.settlement_rounding.total(),
             amount_in_after_fee: quote.fee.amount_in_for_quote,
             reserve_input_credit: quote.fee.reserve_input_credit,
             amount_out: quote.amount_out,
@@ -925,6 +927,15 @@ impl Market {
                 )?;
                 transition.protocol_paid = settlement.protocol_paid;
                 transition.protocol_written_off = settlement.protocol_written_off;
+                // The ledger no longer owes the protocol its share of the
+                // interest written off, so the live reserve stops backing it
+                // here too: curve reserves, backing less what is owed, then
+                // move only with the pool's own loss.
+                let reserves = &mut self.side_mut(asset_in.opposite()).reserves;
+                reserves.live_reserve = reserves
+                    .live_reserve
+                    .checked_sub(u128::from(settlement.protocol_written_off))
+                    .ok_or(ErrorCode::ReserveUnderflow)?;
             }
         }
         Ok(transition)
@@ -941,14 +952,8 @@ impl Market {
         }
         self.keep_pricing_point_after_loss(before)?;
         self.bound_unpriced_funding_inventory()?;
-        let ordinary = self.ordinary_curve_point_nad()?;
-        let parameters = self.config.amm.concentrated_curve_parameters()?;
-        self.amm.concentrated_curve_cache = prepare_concentrated_cache_at_point(
-            ordinary.base_reserve,
-            ordinary.quote_reserve,
-            self.current_curve_center_price_e18()?,
-            parameters,
-        )?;
+        self.amm.concentrated_curve_cache =
+            self.fit_curve(self.ordinary_curve_point_nad()?, self.current_curve_center_price_e18()?)?;
         let curve_depth_nad = self
             .amm
             .concentrated_curve_cache
@@ -982,7 +987,7 @@ impl Market {
         &mut self,
         debt_asset: MarketAsset,
         transition: LeverageLifecycleTransition,
-        _current_slot: u64,
+        inventory_start_price_e18: Option<u128>,
         pricing_point: Option<crate::transitions::amm::PricingPoint>,
     ) -> Result<HlpSocializedLossRebase> {
         let loss = transition
@@ -992,18 +997,30 @@ impl Market {
         if transition.socialized_principal_loss == 0 && transition.interest_written_off == 0 {
             return Ok(HlpSocializedLossRebase::default());
         }
+        self.require_no_loss_in_hlp_flash(loss)?;
         require!(self.amm.initialized, ErrorCode::BrokenInvariant);
-        let start_price = self
-            .current_concentrated_spot_price_e18()?
-            .ok_or(ErrorCode::BrokenInvariant)?;
+        // Inventory settlement has updated the ledger but still holds the
+        // old offsets. Its revision-bound preparation saved the actual spot.
+        // A sale through the curve has already installed its own endpoint.
+        let start_price = match inventory_start_price_e18 {
+            Some(mark) => mark,
+            None => self
+                .current_concentrated_spot_price_e18()?
+                .ok_or(ErrorCode::BrokenInvariant)?,
+        };
         let start_prices = hlp_curve_prices_from_base_price_e18(start_price)?;
         let (base_before, quote_before) = current_hlp_signed_navs_with_prices(self, start_prices)?;
 
+        // The lifecycle settlement already took the protocol's share of the
+        // interest written off out of the live reserve.
         let post_loss_live_reserve = self
             .side(debt_asset)
             .reserves
             .live_reserve
-            .checked_sub(u128::from(loss))
+            .checked_sub(u128::from(
+                loss.checked_sub(transition.protocol_written_off)
+                    .ok_or(ErrorCode::BrokenInvariant)?,
+            ))
             .ok_or(ErrorCode::ReserveUnderflow)?;
         self.side_mut(debt_asset).reserves.live_reserve = post_loss_live_reserve;
         // The settlement already dropped the protocol share of the interest
@@ -1022,12 +1039,9 @@ impl Market {
         // transition then restores zero opposite-asset exposure around it.
         let curve_depth_per_share_nad =
             self.rebase_concentrated_curve_at_current_ordinary_point(pricing_point.ok_or(ErrorCode::BrokenInvariant)?)?;
+        // The caller records the oracle's risk depth once its hLP rebuild has
+        // settled the final tail.
         self.amm.checkpoint_recenter_or_loss(curve_depth_per_share_nad);
-        if !self.curve_wiped() {
-            // As after a terminal hLP loss. A liquidation swap records the
-            // final tail again after its hLP rebuild.
-            self.checkpoint_oracle_risk_depth(true)?;
-        }
         self.defer_amm_retention_target()?;
         self.advance_curve_revision()?;
 
@@ -1036,6 +1050,11 @@ impl Market {
             .ok_or(ErrorCode::BrokenInvariant)?;
         let end_prices = hlp_curve_prices_from_base_price_e18(end_price)?;
         let (base_after, quote_after) = current_hlp_signed_navs_with_prices(self, end_prices)?;
+        // The inventory loss can put a previously active vault underwater.
+        // Freeze it at the rebased point before the caller rebuilds the survivor.
+        if inventory_start_price_e18.is_some() && (base_after < 0 || quote_after < 0) && !self.curve_wiped() {
+            self.freeze_negative_hlp_vaults()?;
+        }
         Ok(HlpSocializedLossRebase {
             base_nav_delta_nad: base_after
                 .checked_sub(base_before)
@@ -1056,7 +1075,13 @@ impl Market {
         require!(quote.asset_in == asset_in.code(), ErrorCode::BrokenInvariant);
         require_eq!(quote.quoted_slot, current_slot, ErrorCode::BrokenInvariant);
         require!(quote.amount_in > 0 && quote.amount_out > 0, ErrorCode::BrokenInvariant);
-        require_eq!(fee.reserve_credit, quote.amount_in, ErrorCode::BrokenInvariant);
+        require_eq!(
+            fee.reserve_credit
+                .checked_add(quote.settlement_rounding)
+                .ok_or(ErrorCode::MarketMathOverflow)?,
+            quote.amount_in,
+            ErrorCode::BrokenInvariant
+        );
         require_eq!(
             fee.amount_in_for_quote,
             quote.amount_in_after_fee,
@@ -1071,30 +1096,8 @@ impl Market {
         require_eq!(fee.gross_amount_out, quote.gross_amount_out, ErrorCode::BrokenInvariant);
         require_gte!(BPS_DENOMINATOR, fee.protocol_fee_bps, ErrorCode::BrokenInvariant);
         require_eq!(
-            fee.compounded_base_fee_debit
-                .checked_add(fee.compounded_dynamic_surcharge_debit)
-                .ok_or(ErrorCode::FeeMathOverflow)?,
-            fee.compounded_fee_debit,
-            ErrorCode::BrokenInvariant
-        );
-        require_gte!(
-            fee.base_fee_debit,
-            fee.compounded_base_fee_debit,
-            ErrorCode::BrokenInvariant
-        );
-        require_gte!(
-            fee.distributed_surcharge_debit,
-            fee.compounded_dynamic_surcharge_debit,
-            ErrorCode::BrokenInvariant
-        );
-        require_eq!(
             fee.base_fee_debit
-                .checked_sub(fee.compounded_base_fee_debit)
-                .and_then(|value| {
-                    fee.distributed_surcharge_debit
-                        .checked_sub(fee.compounded_dynamic_surcharge_debit)
-                        .and_then(|dynamic| value.checked_add(dynamic))
-                })
+                .checked_add(fee.distributed_surcharge_debit)
                 .ok_or(ErrorCode::FeeMathOverflow)?,
             fee.claimable_fee_debit,
             ErrorCode::BrokenInvariant
@@ -1113,53 +1116,30 @@ impl Market {
             fee.dynamic_surcharge_debit,
             ErrorCode::BrokenInvariant
         );
-        if self.amm.retain_dynamic_surcharge {
-            require_eq!(
-                fee.retained_surcharge,
-                fee.dynamic_surcharge_debit,
-                ErrorCode::BrokenInvariant
-            );
-            require_eq!(fee.distributed_surcharge_debit, 0, ErrorCode::BrokenInvariant);
-        } else {
-            require_eq!(fee.retained_surcharge, 0, ErrorCode::BrokenInvariant);
-            require_eq!(
-                fee.distributed_surcharge_debit,
-                fee.dynamic_surcharge_debit,
-                ErrorCode::BrokenInvariant
-            );
-        }
-        let fee_asset = MarketAsset::try_from_code(fee.fee_asset)?;
-        if fee_asset == asset_in {
-            require_eq!(quote.amount_out, quote.gross_amount_out, ErrorCode::BrokenInvariant);
-            require_eq!(
-                fee.amount_in_for_quote
-                    .checked_add(fee.total_fee_debit)
-                    .ok_or(ErrorCode::FeeMathOverflow)?,
-                fee.reserve_credit,
-                ErrorCode::BrokenInvariant
-            );
-            require_eq!(
-                fee.reserve_input_credit
-                    .checked_add(fee.claimable_fee_debit)
-                    .ok_or(ErrorCode::FeeMathOverflow)?,
-                fee.reserve_credit,
-                ErrorCode::BrokenInvariant
-            );
-        } else {
-            require!(fee_asset == asset_in.opposite(), ErrorCode::BrokenInvariant);
-            require_eq!(fee.amount_in_for_quote, fee.reserve_credit, ErrorCode::BrokenInvariant);
-            require_eq!(fee.reserve_input_credit, fee.reserve_credit, ErrorCode::BrokenInvariant);
-            require_eq!(
-                quote
-                    .amount_out
-                    .checked_add(fee.claimable_fee_debit)
-                    .and_then(|value| value.checked_add(fee.retained_surcharge))
-                    .and_then(|value| value.checked_add(fee.compounded_fee_debit))
-                    .ok_or(ErrorCode::FeeMathOverflow)?,
-                quote.gross_amount_out,
-                ErrorCode::BrokenInvariant
-            );
-        }
+        require!(
+            MarketAsset::try_from_code(fee.fee_asset)? == asset_in,
+            ErrorCode::BrokenInvariant
+        );
+        require!(
+            (fee.retained_surcharge, fee.distributed_surcharge_debit)
+                == self.split_dynamic_surcharge(asset_in, fee.dynamic_surcharge_debit, fee.amount_in_for_quote)?,
+            ErrorCode::BrokenInvariant
+        );
+        require_eq!(quote.amount_out, quote.gross_amount_out, ErrorCode::BrokenInvariant);
+        require_eq!(
+            fee.amount_in_for_quote
+                .checked_add(fee.total_fee_debit)
+                .ok_or(ErrorCode::FeeMathOverflow)?,
+            fee.reserve_credit,
+            ErrorCode::BrokenInvariant
+        );
+        require_eq!(
+            fee.reserve_input_credit
+                .checked_add(fee.claimable_fee_debit)
+                .ok_or(ErrorCode::FeeMathOverflow)?,
+            fee.reserve_credit,
+            ErrorCode::BrokenInvariant
+        );
         Ok(())
     }
 
@@ -1439,16 +1419,14 @@ impl Market {
             0
         } else {
             let quote = |unwind_credit: u64| -> Result<u64> {
-                Ok(self
-                    .post_swap_closeout_quote_with_quote(
-                        collateral_asset,
-                        swap,
-                        collateral_asset,
-                        unwind_credit,
-                        current_slot,
-                        current_unix_timestamp,
-                    )?
-                    .amount_out)
+                self.post_swap_closeout_value(
+                    collateral_asset,
+                    swap,
+                    collateral_asset,
+                    unwind_credit,
+                    current_slot,
+                    current_unix_timestamp,
+                )
             };
             let unwind_credit = collateral_fee.unwind_credit(collateral_after)?;
             self.at_admitted_depth(unwind_credit, quote)?
@@ -1637,6 +1615,7 @@ impl Market {
             debt_shares: position.debt_shares,
             debt_principal: position.debt_principal,
             shares_to_burn: slice.debt_shares,
+            full: is_full_close,
         };
         let finalized = prepared_swap.apply(
             self,
@@ -1798,14 +1777,7 @@ impl Market {
             // Keep the exact published geometry instead of reconstructing a
             // rounded equivalent at the identical point. Depth/floor, retention,
             // quote invalidation and a fresh risk observation still advance.
-            let depth = self
-                .amm
-                .concentrated_curve_cache
-                .tail_liquidity
-                .checked_add(self.amm.concentrated_curve_cache.concentrated_liquidity)
-                .ok_or(ErrorCode::InvariantOverflow)?;
-            self.amm
-                .checkpoint_neutral_liquidity(self.curve_depth_per_share_nad(depth)?);
+            self.checkpoint_curve_depth_per_share()?;
             self.defer_amm_retention_target()?;
             self.advance_curve_revision()?;
             self.refresh_risk_at_slot(current_slot)?;
@@ -2011,8 +1983,7 @@ impl Market {
             let risk = reads.risk_at_slot(self, current_slot)?;
             let (admitted_depth, settlement_depth) = (risk.pessimistic_depth_nad(), risk.settlement_depth_nad());
             require_gt!(admitted_depth, 0, ErrorCode::InsufficientLiquidity);
-            let mut ema_curve_sale = |collateral: u64| -> Result<u64> {
-                let reserve_credit = collateral_fee.unwind_credit(collateral)?;
+            let mut ema_curve_sale = |reserve_credit: u64| -> Result<u64> {
                 if reserve_credit == 0 {
                     return Ok(0);
                 }
@@ -2029,16 +2000,26 @@ impl Market {
                     reserve_credit: scaled_credit,
                     protocol_fee_bps,
                 }
-                .quote_ema_liquidation(self, &mut scratch, &mut reads)?
-                .amount_out;
+                .ema_liquidation_output(self, &mut scratch, &mut reads)?;
                 u64::try_from(mul_div_u128(u128::from(output), admitted_depth, settlement_depth)?)
                     .map_err(|_| ErrorCode::MarketMathOverflow.into())
             };
-            let exposure_sale = ema_curve_sale(exposure)?;
+            // Emergency settlement sells each position on its own, so each
+            // pays its own transfer fee, capped per transfer. This position's
+            // credit is added to the others' as one transfer: one fee on the
+            // whole side would let a capped fee cover this position's fee, and
+            // the others counted as one pay the least fee they can, which only
+            // leaves this position's sale lower.
+            let others_credit = collateral_fee.unwind_credit(others)?;
+            let exposure_sale = ema_curve_sale(
+                others_credit
+                    .checked_add(unwind_credit)
+                    .ok_or(ErrorCode::MarketMathOverflow)?,
+            )?;
             // Other collateral whose sale rounds to nothing is worth nothing,
             // so a dust position that no longer sells for an atom cannot block
             // the side's entries. This position's own sale stays strict.
-            let others_sale = match ema_curve_sale(others) {
+            let others_sale = match ema_curve_sale(others_credit) {
                 Err(error) if error == anchor_lang::error::Error::from(ErrorCode::InsufficientOutputAmount) => 0,
                 sale => sale?,
             };
@@ -2083,7 +2064,9 @@ impl Market {
         Ok(())
     }
 
-    fn post_swap_closeout_quote_with_quote(
+    /// What selling the collateral returns once `swap` has settled. The sale is
+    /// only valued, so the curve it would leave behind is not built.
+    fn post_swap_closeout_value(
         &self,
         asset_in: MarketAsset,
         swap: LeverageSwapQuote,
@@ -2091,42 +2074,18 @@ impl Market {
         collateral_amount: u64,
         current_slot: u64,
         current_unix_timestamp: i64,
-    ) -> Result<AmmSwapQuote> {
+    ) -> Result<u64> {
         let mut state = self.integrated_curve_state_nad()?;
-        let fee_asset = MarketAsset::try_from_code(swap.fee_breakdown.fee_asset)?;
-        if fee_asset == asset_in {
-            require_eq!(
-                swap.fee_breakdown.reserve_input_credit,
-                swap.fee_breakdown
-                    .amount_in_for_quote
-                    .checked_add(swap.fee_breakdown.retained_surcharge)
-                    .and_then(|value| value.checked_add(swap.fee_breakdown.compounded_fee_debit))
-                    .ok_or(ErrorCode::ReserveOverflow)?,
-                ErrorCode::BrokenInvariant
-            );
-        } else {
-            require_eq!(
-                swap.fee_breakdown.reserve_input_credit,
-                swap.fee_breakdown.amount_in_for_quote,
-                ErrorCode::BrokenInvariant
-            );
-        }
-        let input_principal = swap
-            .amount_in_after_fee
-            .checked_add(if fee_asset == asset_in {
-                swap.fee_breakdown.compounded_fee_debit
-            } else {
-                0
-            })
-            .ok_or(ErrorCode::ReserveOverflow)?;
-        let output_principal = swap
-            .gross_amount_out
-            .checked_sub(if fee_asset == asset_in.opposite() {
-                swap.fee_breakdown.compounded_fee_debit
-            } else {
-                0
-            })
-            .ok_or(ErrorCode::ReserveUnderflow)?;
+        require_eq!(
+            swap.fee_breakdown.reserve_input_credit,
+            swap.fee_breakdown
+                .amount_in_for_quote
+                .checked_add(swap.fee_breakdown.retained_surcharge)
+                .ok_or(ErrorCode::ReserveOverflow)?,
+            ErrorCode::BrokenInvariant
+        );
+        let input_principal = swap.amount_in_after_fee;
+        let output_principal = swap.gross_amount_out;
         let input_nad = self.normalize_amount(input_principal as u128, self.side(asset_in).asset_decimals)?;
         let output_nad =
             self.normalize_amount(output_principal as u128, self.side(asset_in.opposite()).asset_decimals)?;
@@ -2167,16 +2126,15 @@ impl Market {
             current_unix_timestamp,
             pre_state,
         )?;
-        let quote = self
-            .quote_concentrated_integrated_with_fee_from_state(
-                collateral_asset,
-                collateral_amount,
-                preliminary,
-                state,
-                swap.fee_breakdown.protocol_fee_bps,
-            )?
-            .ok_or(ErrorCode::BrokenInvariant)?;
-        Ok(quote.as_swap_quote(collateral_asset))
+        self.evaluate_concentrated_swap(
+            collateral_asset,
+            collateral_amount,
+            preliminary,
+            state,
+            swap.fee_breakdown.protocol_fee_bps,
+            false,
+        )
+        .map(|(amount_out, _)| amount_out)
     }
 }
 

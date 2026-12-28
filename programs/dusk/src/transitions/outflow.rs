@@ -1,11 +1,10 @@
 //! Outflow circuit breaker transitions. See `OutflowState` in `state/market.rs`
 //! and `docs/OUTFLOW_BREAKER.md` for the design and its measured bounds.
 //!
-//! Invariant, per side s and meter m (cash or custody), over a trailing day:
-//! metered outflows ≤ cap(m, s), where the cap is a share of the meter's
-//! pessimistic floor. Inflows never add room, so no deposit can buy room for
-//! a later exit. Swaps, liquidations and hLP rescues are not metered; their
-//! balances only feed the floors. No input of the breaker is a price.
+//! A meter permits its burst plus refill earned over elapsed slots.
+//! Only the stricter of the market and emergency rates can release use.
+//! Inflows never add room. Swaps, liquidations and hLP rescues are not
+//! metered. Their balances only feed the floors. No input is a price.
 // Meters and sides index parallel 2 x 2 arrays.
 #![allow(clippy::needless_range_loop)]
 
@@ -21,17 +20,18 @@ use crate::{
     errors::ErrorCode,
     math::{mul_div_u128, slots_to_ms},
     state::{
-        LeveragePosition, Market, MarketAsset, OutflowKind, OutflowState, OUTFLOW_CASH_METER, OUTFLOW_COLLATERAL_VAULT,
-        OUTFLOW_CUSTODY_METER, OUTFLOW_FLOOR_FALL_HALF_LIFE_MS, OUTFLOW_FLOOR_RISE_HALF_LIFE_MS,
-        OUTFLOW_FLOOR_WARMUP_MS, OUTFLOW_LANE_SHARE_BPS, OUTFLOW_OPERATOR_FLOOR_BPS, OUTFLOW_RESERVE_VAULT,
+        LeveragePosition, Market, MarketAsset, OperatorRiskOverrides, OutflowKind, OutflowState, OUTFLOW_CASH_METER,
+        OUTFLOW_COLLATERAL_VAULT, OUTFLOW_CUSTODY_METER, OUTFLOW_FLOOR_FALL_HALF_LIFE_MS,
+        OUTFLOW_FLOOR_RISE_HALF_LIFE_MS, OUTFLOW_FLOOR_WARMUP_MS, OUTFLOW_LANE_SHARE_BPS, OUTFLOW_OPERATOR_FLOOR_BPS,
+        OUTFLOW_RESERVE_VAULT, RISK_HOUR_MS,
     },
 };
 
 const NAD_U128: u128 = NAD as u128;
 
 // `decay_nad` multiplies a remainder below the half-life by ln 2 in u64,
-// which holds for every breaker half-life (the longest is 2.4 days).
-const _: () = assert!(OUTFLOW_FLOOR_RISE_HALF_LIFE_MS <= u64::MAX / NATURAL_LOG_OF_TWO_NAD);
+// which holds for every breaker half-life (at most 72 protocol hours).
+const _: () = assert!(72 * RISK_HOUR_MS <= u64::MAX / NATURAL_LOG_OF_TWO_NAD);
 
 /// Retained fraction (NAD) of a value decaying with `half_life_ms` over the
 /// elapsed slots, 2^(-dt / half_life), in native u64 arithmetic: whole
@@ -47,10 +47,13 @@ fn decay_nad(last: u64, slot: u64, half_life_ms: u64) -> u64 {
     if halvings >= 64 {
         return 0;
     }
-    let y = (dt % half_life_ms) * NATURAL_LOG_OF_TWO_NAD / half_life_ms;
+    // The assertion above bounds this product; below, `y` and `series` never
+    // exceed NAD, so theirs stays under 2^60. An overflow check would cost a
+    // software multiply per term.
+    let y = (dt % half_life_ms).wrapping_mul(NATURAL_LOG_OF_TWO_NAD) / half_life_ms;
     let mut series = NAD;
     for term in (1..=8u64).rev() {
-        series = NAD - y * series / (term * NAD);
+        series = NAD - y.wrapping_mul(series) / term.wrapping_mul(NAD);
     }
     series >> halvings
 }
@@ -230,17 +233,21 @@ impl<'info> CustodySnapshot<'info> {
 }
 
 impl OutflowState {
-    /// Effective daily cap of one meter times `BPS_DENOMINATOR`, in
+    /// Effective burst cap of one meter times `BPS_DENOMINATOR`, in
     /// billionths of a raw atom, so the cap check needs no division: the
     /// smaller of the share cap and the operator's absolute cap (never below
     /// the operator floor), and at least one atom while the floor is set.
-    fn cap_scaled(&self, meter: usize, side: usize) -> u128 {
+    fn cap_scaled(&self, meter: usize, side: usize, risk: &OperatorRiskOverrides) -> u128 {
         let floor = self.sides[side].meters[meter].floor_nad;
         if floor == 0 {
             return 0;
         }
         let bps = u128::from(BPS_DENOMINATOR);
-        let mut cap = floor.saturating_mul(u128::from(self.cap_bps));
+        let mut share = risk.share_bps();
+        if self.cap_bps != 0 {
+            share = share.min(self.cap_bps);
+        }
+        let mut cap = floor.saturating_mul(u128::from(share));
         let operator_cap = self.sides[side].operator_cap;
         if operator_cap > 0 {
             let operator_floor = floor.saturating_mul(u128::from(OUTFLOW_OPERATOR_FLOOR_BPS));
@@ -253,15 +260,19 @@ impl OutflowState {
         cap.max(NAD_U128 * bps)
     }
 
-    /// Effective daily cap of one meter, in billionths of a raw atom.
-    pub fn cap_nad(&self, meter: usize, side: usize) -> u128 {
-        self.cap_scaled(meter, side) / u128::from(BPS_DENOMINATOR)
+    /// Effective burst cap of one meter, in billionths of a raw atom.
+    pub fn cap_nad(&self, meter: usize, side: usize, risk: &OperatorRiskOverrides) -> u128 {
+        self.cap_scaled(meter, side, risk) / u128::from(BPS_DENOMINATOR)
     }
 
     /// Share of the cap an outflow of `kind` may fill, in basis points.
-    fn limit_share_bps(kind: OutflowKind) -> u128 {
+    fn limit_share_bps(kind: OutflowKind, risk: &OperatorRiskOverrides) -> u128 {
         if matches!(kind, OutflowKind::Borrow | OutflowKind::Payout) {
-            u128::from(OUTFLOW_LANE_SHARE_BPS)
+            u128::from(if risk.lane_share_bps == 0 {
+                OUTFLOW_LANE_SHARE_BPS
+            } else {
+                risk.lane_share_bps
+            })
         } else {
             u128::from(BPS_DENOMINATOR)
         }
@@ -269,14 +280,30 @@ impl OutflowState {
 
     /// Limit an outflow of `kind` may fill the level of one meter to, in
     /// billionths of an atom.
-    pub fn limit_nad(&self, meter: usize, side: usize, kind: OutflowKind) -> u128 {
-        self.cap_nad(meter, side) * Self::limit_share_bps(kind) / u128::from(BPS_DENOMINATOR)
+    pub fn limit_nad(&self, meter: usize, side: usize, kind: OutflowKind, risk: &OperatorRiskOverrides) -> u128 {
+        self.cap_nad(meter, side, risk) * Self::limit_share_bps(kind, risk) / u128::from(BPS_DENOMINATOR)
+    }
+
+    // The emergency percentage caps both the burst and one day's refill.
+    // Compare exact rates before division. A floor holds at most three u64
+    // vaults scaled by NAD, so even the cross-products fit in u128.
+    fn refill_terms(&self, meter: usize, side: usize, risk: &OperatorRiskOverrides) -> (u128, u64) {
+        let cap = self.cap_nad(meter, side, risk);
+        let period = risk.outflow_period_ms();
+        if self.cap_bps != 0 && period < MS_PER_DAY && cap != 0 {
+            let floor = self.sides[side].meters[meter].floor_nad;
+            let emergency = (floor * u128::from(self.cap_bps) / u128::from(BPS_DENOMINATOR)).max(NAD_U128);
+            if emergency * u128::from(period) < cap * u128::from(MS_PER_DAY) {
+                return (emergency, MS_PER_DAY);
+            }
+        }
+        (cap, period)
     }
 
     /// Advance the breaker clock to `slot`: floors and refill. Every step uses
     /// only state stored by earlier instructions, so nothing done in the
     /// current slot moves it.
-    pub fn advance(&mut self, slot: u64) -> Result<()> {
+    pub fn advance(&mut self, slot: u64, risk: &OperatorRiskOverrides) -> Result<()> {
         let last = self.last_slot;
         require_gte!(slot, last, ErrorCode::InvalidArgument);
         let elapsed_ms = if last == 0 {
@@ -287,8 +314,16 @@ impl OutflowState {
 
         if elapsed_ms > 0 {
             // One decay factor per half-life, shared by every meter.
-            let fall_alpha = u128::from(decay_nad(last, slot, OUTFLOW_FLOOR_FALL_HALF_LIFE_MS));
-            let rise_alpha = u128::from(decay_nad(last, slot, OUTFLOW_FLOOR_RISE_HALF_LIFE_MS));
+            let fall_alpha = u128::from(decay_nad(
+                last,
+                slot,
+                OperatorRiskOverrides::hours_ms(risk.floor_fall_hours, OUTFLOW_FLOOR_FALL_HALF_LIFE_MS),
+            ));
+            let rise_alpha = u128::from(decay_nad(
+                last,
+                slot,
+                OperatorRiskOverrides::hours_ms(risk.floor_rise_hours, OUTFLOW_FLOOR_RISE_HALF_LIFE_MS),
+            ));
             for side in 0..2 {
                 let observed = self.sides[side].observed;
                 let cash_obs = u128::from(observed[0]) + u128::from(observed[2]);
@@ -305,11 +340,12 @@ impl OutflowState {
                         }
                     } else if obs < state.floor_nad {
                         let age_ms = slots_to_ms(state.floor_init_slot - 1, slot).unwrap_or(u64::MAX);
-                        state.floor_nad = if age_ms < OUTFLOW_FLOOR_WARMUP_MS {
-                            obs
-                        } else {
-                            obs + (state.floor_nad - obs).saturating_mul(fall_alpha) / NAD_U128
-                        };
+                        state.floor_nad =
+                            if age_ms < OperatorRiskOverrides::hours_ms(risk.warmup_hours, OUTFLOW_FLOOR_WARMUP_MS) {
+                                obs
+                            } else {
+                                obs + (state.floor_nad - obs).saturating_mul(fall_alpha) / NAD_U128
+                            };
                     } else if obs > state.floor_nad {
                         state.floor_nad = obs - (obs - state.floor_nad).saturating_mul(rise_alpha) / NAD_U128;
                     }
@@ -317,8 +353,8 @@ impl OutflowState {
                         state.floor_init_slot = 0;
                     }
                     if self.sides[side].meters[meter].level_nad > 0 {
-                        let cap = self.cap_nad(meter, side);
-                        let released = mul_div_u128(cap, u128::from(elapsed_ms), u128::from(MS_PER_DAY))?;
+                        let (cap, period) = self.refill_terms(meter, side, risk);
+                        let released = mul_div_u128(cap, u128::from(elapsed_ms), u128::from(period))?;
                         let level = &mut self.sides[side].meters[meter].level_nad;
                         *level = level.saturating_sub(released);
                     }
@@ -334,7 +370,7 @@ impl Market {
     /// Advances the breaker clock alone, before a cap changes, so elapsed
     /// refill closes under the cap that applied to it.
     pub(crate) fn advance_outflow_to(&mut self, slot: u64) -> Result<()> {
-        self.outflow.advance(slot)
+        self.outflow.advance(slot, &self.hlp_funding_limit.risk)
     }
 
     /// Operator lowers its absolute cap at once; a side left `None` keeps its
@@ -371,7 +407,7 @@ impl Market {
         if kind == OutflowKind::None {
             return Ok(());
         }
-        self.outflow.advance(slot)?;
+        self.outflow.advance(slot, &self.hlp_funding_limit.risk)?;
         // `[meter][side]` signed raw custody change: the cash meter leaves the
         // lending collateral vault out.
         let mut deltas = [[0i128; 2]; 2];
@@ -411,6 +447,7 @@ impl Market {
         // Every other instruction raises each meter by its raw outflow. An
         // inflow lowers nothing: a deposit cannot buy room for a later exit.
         let bps = u128::from(BPS_DENOMINATOR);
+        let risk = &self.hlp_funding_limit.risk;
         for meter in 0..2 {
             for side in 0..2 {
                 let delta = deltas[meter][side];
@@ -428,13 +465,13 @@ impl Market {
                 let over = level.saturating_mul(bps * bps)
                     > self
                         .outflow
-                        .cap_scaled(meter, side)
-                        .saturating_mul(OutflowState::limit_share_bps(kind));
+                        .cap_scaled(meter, side, risk)
+                        .saturating_mul(OutflowState::limit_share_bps(kind, risk));
                 if over {
-                    let cap = self.outflow.cap_nad(meter, side);
-                    let limit = self.outflow.limit_nad(meter, side, kind);
+                    let (cap, period) = self.outflow.refill_terms(meter, side, risk);
+                    let limit = self.outflow.limit_nad(meter, side, kind, risk);
                     let available = limit.saturating_sub(before) / NAD_U128;
-                    let wait_seconds = ((level - limit) * u128::from(MS_PER_DAY / 1_000))
+                    let wait_seconds = ((level - limit) * u128::from(period / 1_000))
                         .checked_div(cap)
                         .map_or(u64::MAX, |seconds| u64::try_from(seconds).unwrap_or(u64::MAX));
                     msg!(
@@ -479,12 +516,13 @@ impl Market {
     /// under the global `cap_bps`, as the market's next accrual mirrors it.
     pub fn outflow_available(&self, slot: u64, cap_bps: u16, kind: OutflowKind) -> Result<[[u64; 2]; 2]> {
         let mut state = *self.outflow;
-        state.advance(slot)?;
+        let risk = &self.hlp_funding_limit.risk;
+        state.advance(slot, risk)?;
         state.cap_bps = cap_bps;
         let mut available = [[0u64; 2]; 2];
         for side in 0..2 {
             for meter in 0..2 {
-                let limit = state.limit_nad(meter, side, kind);
+                let limit = state.limit_nad(meter, side, kind, risk);
                 let room = limit.saturating_sub(state.sides[side].meters[meter].level_nad) / NAD_U128;
                 available[side][meter] = u64::try_from(room).unwrap_or(u64::MAX);
             }

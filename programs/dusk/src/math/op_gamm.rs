@@ -9,7 +9,7 @@ use crate::{
     errors::ErrorCode,
     math::{mul_div_u128, sqrt_ratio_nad},
     state::ConcentratedCurveParameters,
-    transitions::amm::ConcentratedCurvePoint,
+    transitions::amm::{ConcentratedCurvePoint, ConcentratedCurvePolicy},
 };
 use anchor_lang::prelude::*;
 
@@ -86,7 +86,7 @@ impl TaylorCell {
 #[derive(Clone, Debug)]
 pub(crate) struct BoundedOracleCurve {
     center: u128,
-    parameters: ConcentratedCurveParameters,
+    policy: ConcentratedCurvePolicy,
     book_geometry: std::cell::RefCell<
         Vec<(
             ConcentratedCurvePoint,
@@ -118,7 +118,7 @@ impl BoundedOracleCurve {
     ) -> Result<Self> {
         let mut curve = Self {
             center: 0,
-            parameters,
+            policy: ConcentratedCurvePolicy::CPMM,
             book_geometry: Default::default(),
             lambda: I::ZERO,
             log_reference: I::ZERO,
@@ -151,7 +151,7 @@ impl BoundedOracleCurve {
             center > 0 && reference > 0 && lambda_bps > 0 && lambda_bps < 10_000 && cap_nad > NAD,
             ErrorCode::InvalidMarketConfig
         );
-        parameters.validate(crate::state::MAX_AMM_AMPLIFICATION_NAD)?;
+        let policy = parameters.policy(crate::state::MAX_AMM_AMPLIFICATION_NAD)?;
         let lambda = I::ratio(u128::from(lambda_bps), 10_000)?;
         let log_reference = I::ratio(reference, center)?.ln()?;
         let log_cap = I::ratio(cap_nad as u128, NAD as u128)?.ln()?;
@@ -165,7 +165,8 @@ impl BoundedOracleCurve {
         self.integrals.borrow_mut().clear();
         let mut max_h = I::integer(2)?;
         if !parameters.is_cpmm() {
-            let (tail, concentrated) = parameters.liquidity_shares_nad()?;
+            let concentrated = policy.concentrated_share_nad;
+            let tail = NAD as u128 - concentrated;
             let count = if parameters.fade_width_bps == 0 { 1 } else { 2 };
             let weight = I::ratio(concentrated, tail)?.divide_integer(count)?;
             for index in 0..count {
@@ -197,7 +198,7 @@ impl BoundedOracleCurve {
             log_reference.add(reach)?.divide_integer(2)?,
         ]);
         self.center = center;
-        self.parameters = parameters;
+        self.policy = policy;
         self.lambda = lambda;
         self.log_reference = log_reference;
         self.log_cap = log_cap;
@@ -207,9 +208,13 @@ impl BoundedOracleCurve {
 
     /// Pure native geometry for a book point. Shape and center are immutable
     /// in this authenticated curve; the point is the only varying cache key.
+    /// A fit builds the native solver into the caller's slot, which reuses a
+    /// solver only at its own center and policy, so sharing it changes no
+    /// result.
     pub(crate) fn native_geometry_at(
         &self,
         point: ConcentratedCurvePoint,
+        solver: &mut Option<crate::transitions::amm::ConcentratedCurveSolver>,
     ) -> Result<(
         crate::state::ConcentratedCurveCache,
         crate::transitions::amm::ConcentratedCurveGeometry,
@@ -217,12 +222,12 @@ impl BoundedOracleCurve {
         if let Some((_, cache, geometry)) = self.book_geometry.borrow().iter().find(|(key, _, _)| *key == point) {
             return Ok((*cache, *geometry));
         }
-        let value = crate::transitions::amm::curve::prepare_concentrated_cache_and_geometry_at_point(
-            &mut None,
+        let value = crate::transitions::amm::curve::fit_concentrated_curve(
+            solver,
             point.base_reserve,
             point.quote_reserve,
             self.center,
-            self.parameters,
+            self.policy,
         )?;
         let mut memo = self.book_geometry.borrow_mut();
         if let Some(entry) = memo.first_mut() {
@@ -232,6 +237,26 @@ impl BoundedOracleCurve {
             memo.push((point, value.0, value.1));
         }
         Ok(value)
+    }
+
+    /// Puts a native fit of `point` in the book memo's one entry, when it was
+    /// made at this curve's center and policy: a fit depends on nothing else,
+    /// so the entry equals a fresh fit. Only an entry a book read already made
+    /// is replaced; this never allocates, so no instruction's heap grows.
+    pub(crate) fn remember_native_geometry(
+        &self,
+        point: ConcentratedCurvePoint,
+        center: u128,
+        policy: ConcentratedCurvePolicy,
+        cache: crate::state::ConcentratedCurveCache,
+        geometry: crate::transitions::amm::ConcentratedCurveGeometry,
+    ) {
+        if (center, policy) != (self.center, self.policy) {
+            return;
+        }
+        if let Some(entry) = self.book_geometry.borrow_mut().first_mut() {
+            *entry = (point, cache, geometry);
+        }
     }
 
     // X=A/u+B, Y=A*u+D on each native band. All coefficients share
@@ -332,7 +357,13 @@ impl BoundedOracleCurve {
             point.base_reserve > 0 && point.quote_reserve > 0,
             ErrorCode::InsufficientLiquidity
         );
-        let r = I::ratio(point.quote_reserve, point.base_reserve)?.mul(I::ratio(PRICE_SCALE, self.center)?)?;
+        let mut r = I::ratio(point.quote_reserve, point.base_reserve)?.mul(I::ratio(PRICE_SCALE, self.center)?)?;
+        if r.lo == 0 {
+            // At an extreme price or center one factor rounds to a few units
+            // and the product reaches bands far from the point. The single
+            // quotient keeps the ratio within a unit.
+            r = I::ratio_of_products(point.quote_reserve, PRICE_SCALE, point.base_reserve, self.center)?;
+        }
         if self.layers.is_empty() {
             return r.ln()?.divide_integer(2);
         }
@@ -350,9 +381,9 @@ impl BoundedOracleCurve {
             } else {
                 root.sub(v)?.div(a.scale(2)?)?
             };
-            if u.lo <= 0 {
-                continue;
-            }
+            // A band the interval cannot enclose is refused, never dropped:
+            // the other bands' union need not hold the point.
+            require!(u.lo > 0, ErrorCode::MarketMathOverflow);
             let t = u.ln()?;
             if t.hi >= band.left.lo && t.lo <= band.right.hi {
                 low = low.min(t.lo.max(band.left.lo));

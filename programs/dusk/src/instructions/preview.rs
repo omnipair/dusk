@@ -245,7 +245,10 @@ pub struct PreviewSide {
     pub isolated_debt: u128,
     pub hlp_funding_debt: u128,
     pub total_debt: u128,
+    /// Always `u64::MAX`: borrows have no daily limit (the outflow breaker
+    /// limits them). Kept so the preview layout does not change.
     pub daily_borrow_limit: u64,
+    /// Always `u64::MAX`, as `daily_borrow_limit`.
     pub daily_borrow_remaining: u64,
 }
 
@@ -273,7 +276,7 @@ pub struct PreviewOutflow {
     pub quote_cash: u64,
     pub quote_custody: u64,
     pub quote_borrow: u64,
-    /// Each side's cash-meter cap: how much refills per 24 hours.
+    /// Each side's cash-meter burst cap. The refill period can vary by market.
     pub base_daily_cap: u64,
     pub quote_daily_cap: u64,
 }
@@ -381,8 +384,10 @@ pub struct SwapPreview {
     pub retained_surcharge: u64,
     pub distributed_surcharge_debit: u64,
     pub claimable_fee_debit: u64,
-    /// LP-owned fee converted into reserve principal at the configured rate.
+    /// Always zero: swap fees no longer compound. Kept, with the field after
+    /// it, so the preview layout does not change.
     pub compounded_fee_debit: u64,
+    /// Always zero.
     pub compounding_fee_bps: u16,
     pub amount_in_for_quote: u64,
     pub reserve_input_credit: u64,
@@ -445,6 +450,8 @@ pub struct BorrowCapacityPreview {
     pub collateral_value_nad: u128,
     pub max_debt_by_health: u64,
     pub max_debt_by_cash: u64,
+    /// Always `u64::MAX`: borrows have no daily limit. Kept so the preview
+    /// layout does not change.
     pub max_debt_by_daily_limit: u64,
     pub max_debt: u64,
     pub max_borrow_amount: u64,
@@ -591,7 +598,6 @@ impl<'info> PreviewBorrowPositionCapacity<'info> {
             collateral_asset,
             args.projected_borrow_amount.or(reduce_only.then_some(0)),
             borrow_capacity,
-            Clock::get()?.slot,
             fees,
         )?;
         // Execution rejects every borrow in reduce-only mode and lets
@@ -649,7 +655,7 @@ pub struct PreviewOutflowRoom<'info> {
 }
 
 impl<'info> PreviewOutflowRoom<'info> {
-    /// Outflow circuit breaker room now, under the global cap share the next
+    /// Outflow circuit breaker room now, under the market terms and ceiling the next
     /// metered instruction applies. Reads only the breaker state, so it needs
     /// no oracle.
     pub fn handle(ctx: Context<Self>) -> Result<PreviewOutflow> {
@@ -659,9 +665,10 @@ impl<'info> PreviewOutflowRoom<'info> {
         let outflow = market.outflow_available(slot, cap_bps, crate::state::OutflowKind::Outflow)?;
         let borrow = market.outflow_available(slot, cap_bps, crate::state::OutflowKind::Borrow)?;
         let mut state = *market.outflow;
-        state.advance(slot)?;
+        let risk = &market.hlp_funding_limit.risk;
+        state.advance(slot, risk)?;
         state.cap_bps = cap_bps;
-        let daily_cap = |side: usize| u64::try_from(state.cap_nad(0, side) / u128::from(NAD)).unwrap_or(u64::MAX);
+        let daily_cap = |side: usize| u64::try_from(state.cap_nad(0, side, risk) / u128::from(NAD)).unwrap_or(u64::MAX);
         Ok(PreviewOutflow {
             withdrawals_paused: market.outflow.withdrawals_paused,
             base_cash: outflow[0][0],
@@ -725,8 +732,8 @@ impl<'info> PreviewMarket<'info> {
         };
         Ok(MarketPreview {
             slot,
-            base: preview_side(market, MarketAsset::Base, slot)?,
-            quote: preview_side(market, MarketAsset::Quote, slot)?,
+            base: preview_side(market, MarketAsset::Base)?,
+            quote: preview_side(market, MarketAsset::Quote)?,
             liquidity_nad: geometric_mean_floor(
                 market.normalize_amount(market.base_side.reserves.live_reserve, market.base_side.asset_decimals)?,
                 market.normalize_amount(
@@ -761,8 +768,23 @@ fn preview_leverage_collateral(market: &Market, asset: MarketAsset) -> Result<Pr
 impl<'info> PreviewHlpOrderTrigger<'info> {
     pub fn handle_preview(ctx: Context<Self>, args: PreviewHlpOrderTriggerArgs) -> Result<HlpOrderTriggerPreview> {
         require!(args.hlp_amount > 0, ErrorCode::AmountZero);
-        ctx.accounts.market.update()?;
+        // The same update the exit makes first: accrual, a due funded
+        // recenter and the controller's step.
+        ctx.accounts.market.update_for_liquidity_change()?;
         let target_asset = MarketAsset::try_from_code(args.target_asset)?;
+        // The trigger reads the exit the order then makes with the same
+        // accounts: given the hLP prefix, that exit settles the vaults'
+        // funding first, so the preview does too.
+        if crate::instructions::accounts::HlpSwapAccountLayout::exit_prefix(
+            &ctx.accounts.market,
+            ctx.remaining_accounts,
+        )?
+        .is_some()
+            && !ctx.accounts.market.hlp_terminally_closed(target_asset)
+            && !ctx.accounts.market.curve_wiped()
+        {
+            ctx.accounts.market.settle_hlp_funding()?;
+        }
         Ok(HlpOrderTriggerPreview {
             principal_nav_per_token_nad: ctx
                 .accounts
@@ -781,6 +803,14 @@ impl<'info> PreviewAddLiquidity<'info> {
         require_supported_asset_mint(&ctx.accounts.quote_mint)?;
 
         ctx.accounts.market.update_for_liquidity_change()?;
+        // Given the hLP prefix, the deposit settles a pending vault residual
+        // first; so does its preview.
+        let prefix = crate::instructions::accounts::HlpSwapAccountLayout::exit_prefix(
+            &ctx.accounts.market,
+            ctx.remaining_accounts,
+        )?
+        .is_some();
+        ctx.accounts.market.rebuild_for_share_move(prefix)?;
         let market: &Market = &ctx.accounts.market;
         require_keys_eq!(
             market.base_side.asset_mint,
@@ -808,7 +838,7 @@ impl<'info> PreviewAddLiquidity<'info> {
         // execution. Only the clock update above may persist: hypothetical
         // deposits, LP supply, and first-liquidity authority stay on this copy.
         let mut projected = Box::new(market.clone());
-        let receipt = projected.add_liquidity(max_base_reserve_credit, max_quote_reserve_credit)?;
+        let receipt = projected.add_liquidity_with(max_base_reserve_credit, max_quote_reserve_credit, prefix)?;
         projected.finalize_amm_transition_and_observe_risk(Clock::get()?.slot)?;
         let base_transfer_fee =
             get_transfer_inverse_fee(&ctx.accounts.base_mint.to_account_info(), receipt.base_reserve_credit)?;
@@ -891,23 +921,19 @@ impl<'info> PreviewSwap<'info> {
             .amount_out
             .checked_sub(output_transfer_fee)
             .ok_or(ErrorCode::MarketMathOverflow)?;
-        let concentrated_debt_deltas = prepared
-            .concentrated_transition
-            .as_deref()
-            .map(|transition| transition.debt_deltas())
-            .unwrap_or((0, 0));
         // The one user-to-reserve transfer fee was already removed when
         // deriving `reserve_credit`. Claimable fees stay in that reserve vault,
         // so they must not pay a fictitious second Token-2022 transfer fee.
         let claimable_fee_credit = quote.fee.claimable_fee_debit;
         let (base_fee_credit, distributed_surcharge_credit) =
             split_claimable_fee_credit(&quote.fee, claimable_fee_credit)?;
-        prepared.finalize_state(
+        let settled = prepared.finalize_state(
             quote_market,
             slot,
             ctx.accounts.futarchy_authority.revenue_share.swap_bps,
             ctx.accounts.futarchy_authority.protocol_auction_split,
         )?;
+        let concentrated_debt_deltas = (settled.base_rebalance.debt_delta, settled.quote_rebalance.debt_delta);
         let projected_protected_profit_per_share_nad = quote_market.amm.spendable_protected_profit_nad();
         let market: &Market = quote_market;
         let concentrated_metadata = market.amm_preview_metrics(quote.reserve_end_price_e18)?;
@@ -931,8 +957,8 @@ impl<'info> PreviewSwap<'info> {
             retained_surcharge: quote.fee.retained_surcharge,
             distributed_surcharge_debit: quote.fee.distributed_surcharge_debit,
             claimable_fee_debit: quote.fee.claimable_fee_debit,
-            compounded_fee_debit: quote.fee.compounded_fee_debit,
-            compounding_fee_bps: market.config.amm.compounding_fee_bps,
+            compounded_fee_debit: 0,
+            compounding_fee_bps: 0,
             amount_in_for_quote: quote.fee.amount_in_for_quote,
             reserve_input_credit: quote.fee.reserve_input_credit,
             base_fee_credit,
@@ -988,7 +1014,6 @@ impl<'info> PreviewBorrowCapacity<'info> {
         let collateral_asset = market.asset_for_mint(ctx.accounts.collateral_asset_mint.key())?;
         let debt_asset = market.asset_for_mint(ctx.accounts.debt_asset_mint.key())?;
         require!(debt_asset == collateral_asset.opposite(), ErrorCode::InvalidMint);
-        let slot = Clock::get()?.slot;
         let fees = match collateral_asset {
             MarketAsset::Base => crate::instructions::lending_market_admission_fees(
                 market,
@@ -1011,7 +1036,6 @@ impl<'info> PreviewBorrowCapacity<'info> {
             args.collateral_amount,
             fees,
             args.projected_borrow_amount.or(closed.then_some(0)),
-            slot,
         )?;
         let max_debt = if closed { 0 } else { quote.max_debt };
 
@@ -1022,7 +1046,7 @@ impl<'info> PreviewBorrowCapacity<'info> {
             collateral_value_nad: quote.collateral_value_nad,
             max_debt_by_health: quote.max_debt_by_health,
             max_debt_by_cash: quote.max_debt_by_cash,
-            max_debt_by_daily_limit: quote.max_debt_by_daily_limit,
+            max_debt_by_daily_limit: u64::MAX,
             max_debt,
             max_borrow_amount: max_debt,
             global_health_contribution_cap_bps: market.config.global_health_contribution_cap_bps,
@@ -1080,7 +1104,7 @@ impl<'info> PreviewBorrowPosition<'info> {
     }
 }
 
-fn preview_side(market: &Market, asset: MarketAsset, slot: u64) -> Result<PreviewSide> {
+fn preview_side(market: &Market, asset: MarketAsset) -> Result<PreviewSide> {
     let side = market.side(asset);
     let price_ema_e18 = match asset {
         MarketAsset::Base => market.risk.base_price_ema_e18,
@@ -1113,7 +1137,7 @@ fn preview_side(market: &Market, asset: MarketAsset, slot: u64) -> Result<Previe
             ..PreviewSide::default()
         });
     }
-    let lending = market.lending_side_preview(asset, slot)?;
+    let lending = market.lending_side_preview(asset)?;
     let spot = market
         .current_concentrated_spot_prices_e18()?
         .ok_or(ErrorCode::BrokenInvariant)?;
@@ -1125,7 +1149,7 @@ fn preview_side(market: &Market, asset: MarketAsset, slot: u64) -> Result<Previe
         base_hlp_backing_inventory: side.reserves.base_hlp_backing_inventory,
         quote_hlp_backing_inventory: side.reserves.quote_hlp_backing_inventory,
         srlp_supply: side.shares.srlp_supply,
-        srlp_exchange_rate_nad: side.srlp_exchange_rate_nad()?,
+        srlp_exchange_rate_nad: market.srlp_exchange_rate_nad(asset)?,
         spot_price_e18: prices.spot_price_e18,
         price_ema_e18: prices.price_ema_e18,
         directional_price_ema_e18,
@@ -1137,8 +1161,8 @@ fn preview_side(market: &Market, asset: MarketAsset, slot: u64) -> Result<Previe
         isolated_debt: lending.isolated_debt,
         hlp_funding_debt: lending.hlp_funding_debt,
         total_debt: lending.total_debt,
-        daily_borrow_limit: lending.daily_borrow_limit,
-        daily_borrow_remaining: lending.daily_borrow_remaining,
+        daily_borrow_limit: u64::MAX,
+        daily_borrow_remaining: u64::MAX,
     })
 }
 
@@ -1222,6 +1246,8 @@ pub enum HlpDepositStatus {
     NoFundingCapacity,
     NoNetDeposit,
     Frozen,
+    /// The day's hLP funding limit for the borrowed asset is used up.
+    DailyLimitUsed,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -1379,8 +1405,13 @@ fn preview_hlp_funding_limit(
     // Entry settles the existing hedge atomically. Preview the same endpoint
     // and cash before classifying readiness and calculating the remaining
     // budget.
-    prepare_concentrated_hlp_transition_at_current_state(market)?
+    let (base, quote) = prepare_concentrated_hlp_transition_at_current_state(market)?
         .consume(market, crate::transitions::ProtocolCash::Required)?;
+    if (base.interest_paid > 0 || quote.interest_paid > 0) && !market.curve_wiped() {
+        // Paid funding kept the priced point; refit, as the deposit's final
+        // curve is, so the day's count below reads the same depth.
+        market.checkpoint_amm_neutral_inventory_raw(clock.slot, None)?;
+    }
     market.checkpoint_hlp_vaults()?;
     let prices = current_hlp_curve_prices(market)?;
     let entry = current_hlp_entry_state_with_prices(market, target, prices)?;
@@ -1420,6 +1451,46 @@ fn preview_hlp_funding_limit(
     if headroom == 0 || crate::math::mul_div_u128(u128::from(limit), opposite_reserve, target_reserve)? == 0 {
         return Ok((HlpDepositStatus::NoFundingCapacity, 0, 0));
     }
+    // The deposit also counts against the day's hLP funding limit, at the
+    // value the deposit instruction counts. The count rises with the amount.
+    let borrowed = target.opposite();
+    let daily = market.hlp_daily_funding_limit(target)?;
+    let bucket = match borrowed {
+        MarketAsset::Base => market.hlp_funding_limit.base,
+        MarketAsset::Quote => market.hlp_funding_limit.quote,
+    };
+    let remaining = bucket.remaining(daily, clock.slot, market.hlp_funding_limit.risk.hlp_period_ms())?;
+    if remaining == 0 {
+        return Ok((HlpDepositStatus::DailyLimitUsed, 0, 0));
+    }
+    // The instruction counts on its own final curve, which can differ from
+    // this one by an atom of count; quote one atom inside.
+    // The basis is read once; each step of the search only converts.
+    let basis = market.hlp_basis_at_ema(target).ok();
+    let fits = |amount: u64| {
+        basis.is_some_and(|basis| {
+            market
+                .hlp_funding_on_basis(target, amount, basis)
+                .is_ok_and(|counted| counted < remaining)
+        })
+    };
+    let limit = if fits(limit) {
+        limit
+    } else {
+        let (mut low, mut high) = (0, limit);
+        while high - low > 1 {
+            let mid = low + (high - low) / 2;
+            if fits(mid) {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        low
+    };
+    if limit == 0 {
+        return Ok((HlpDepositStatus::DailyLimitUsed, 0, 0));
+    }
     let open_supply = match target {
         MarketAsset::Base => market.base_hlp_vault.hlp_supply,
         MarketAsset::Quote => market.quote_hlp_vault.hlp_supply,
@@ -1430,7 +1501,7 @@ fn preview_hlp_funding_limit(
         // The first cohort must borrow a debt atom. Back two atoms of the
         // opposite asset, and two srLP shares, at the reserve ratio the
         // funding limit uses, then add the slice the entry pays into the
-        // recenter bucket.
+        // recenter bucket and the settlement rounding it pays for.
         let srlp_supply = u128::from(market.base_side.shares.srlp_supply);
         let backing = crate::math::mul_div_ceil_u128(2, target_reserve, opposite_reserve)?
             .max(crate::math::mul_div_ceil_u128(2, target_reserve, srlp_supply)?)
@@ -1446,6 +1517,9 @@ fn preview_hlp_funding_limit(
             )?,
             None => backing,
         };
+        let net = net
+            .checked_add(market.entry_rounding(target, prices)?.total().into())
+            .ok_or(ErrorCode::MarketMathOverflow)?;
         u64::try_from(net).map_err(|_| ErrorCode::MarketMathOverflow)?
     };
     Ok((HlpDepositStatus::Ready, limit, min_first_deposit))
@@ -1723,11 +1797,13 @@ impl PreviewHlpFlash<'_> {
         );
         require!(a.target_hlp_mint.supply > 0, ErrorCode::InsufficientLiquidity);
         crate::instructions::reconcile_live_hlp_supply(&mut a.market, target, a.target_hlp_mint.supply, false)?;
-        a.market.quote_hlp_flash_recovery(
-            target,
-            leverage_collateral_fee(&a.target_mint, clock.epoch)?,
-            leverage_collateral_fee(&a.borrowed_mint, clock.epoch)?,
-        )
+        a.market
+            .price_hlp_flash_recovery(
+                target,
+                leverage_collateral_fee(&a.target_mint, clock.epoch)?,
+                leverage_collateral_fee(&a.borrowed_mint, clock.epoch)?,
+            )
+            .map(|(quote, _)| quote)
     }
 }
 #[cfg(test)]

@@ -1,0 +1,11 @@
+{
+  "corpus_sha256": "932429ac697785f6187f98a2c188083b799e8000e9e89390d8373756c90ca366",
+  "decision_sha256": "8cc3b5de9e99850c99643bc6a4c2790759894de3fe375f904e68b042a01a23a8",
+  "seed_counts": {
+    "seed1": 861958,
+    "seed2": 859861,
+    "seed3": 860142,
+    "seed4": 860543
+  },
+  "source_sha256": "25dece1ddca40cbb9e95df18187599140f55fa66d8a98fdd9208d51ad4a2dd0c"
+}

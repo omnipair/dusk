@@ -448,3 +448,8 @@ mod tests {
 mod liquidation_policy_tests {
     include!("../tests/transitions/liquidation_policy.rs");
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    include!("../tests/kani/borrow_position.rs");
+}

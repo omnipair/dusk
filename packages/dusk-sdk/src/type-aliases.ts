@@ -41,6 +41,7 @@ type DuskAccountTypes = [
   TypeNamed<"futarchyAuthority">,
   TypeNamed<"guardians">,
   TypeNamed<"hlpCohort">,
+  TypeNamed<"hlpFundingLimit">,
   TypeNamed<"hlpVault">,
   TypeNamed<"riskRateConfig">,
   TypeNamed<"trancheCapital">,
@@ -58,6 +59,7 @@ type DuskAccountTypes = [
   TypeNamed<"marketConfig">,
   TypeNamed<"marketParameterUpdate">,
   TypeNamed<"marketSide">,
+  TypeNamed<"operatorRiskOverrides">,
   TypeNamed<"outflowMeter">,
   TypeNamed<"outflowSide">,
   TypeNamed<"outflowState">,
@@ -143,6 +145,7 @@ type DuskEventTypes = [
   TypeNamed<"marketParameterUpdate">,
   TypeNamed<"marketReduceOnlyUpdated">,
   TypeNamed<"marketSideSnapshot">,
+  TypeNamed<"operatorRiskOverrides">,
   TypeNamed<"proposalMetadataV1">,
   TypeNamed<"protocolAuctionConfigUpdated">,
   TypeNamed<"protocolAuctionRecipientsUpdated">,
@@ -192,6 +195,7 @@ type DuskFlashAmmIdl = {
 
 export type Market = IdlTypes<DuskAccountIdl>["market"];
 export type HlpVault = IdlTypes<DuskAccountIdl>["hlpVault"];
+export type HlpFundingLimit = IdlTypes<DuskAccountIdl>["hlpFundingLimit"];
 export type InterestLedger = IdlTypes<DuskAccountIdl>["interestLedger"];
 export type HlpFlashQuote = IdlTypes<DuskAccountIdl>["hlpFlashQuote"];
 export type FlashLiquidationQuote = IdlTypes<DuskEventIdl>["flashLiquidationQuote"];

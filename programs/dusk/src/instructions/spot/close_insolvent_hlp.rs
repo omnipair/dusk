@@ -143,6 +143,26 @@ impl<'info> CloseInsolventHlp<'info> {
             &ctx.accounts.token_2022_program,
         )?;
         let receipt = plan.consume(&mut ctx.accounts.market, args.max_socialized_loss)?;
+        // The surviving vault was rebuilt inside the close; its srLP mints and
+        // burns need the hLP prefix ahead of any hook accounts.
+        let layout = crate::instructions::accounts::HlpSwapAccountLayout::exit_prefix(
+            &ctx.accounts.market,
+            ctx.remaining_accounts,
+        )?;
+        if let Some(rebuild) = receipt.rebuild {
+            crate::instructions::leverage::settlement::apply_hlp_rebuild(
+                &mut ctx.accounts.market,
+                &ctx.accounts.token_2022_program,
+                ctx.remaining_accounts,
+                layout,
+                rebuild,
+                Some(ctx.accounts.futarchy_authority.protocol_auction_split),
+                ctx.accounts.event_authority.to_account_info(),
+            )?;
+        }
+        let hook_accounts = layout.map_or(ctx.remaining_accounts, |layout| {
+            layout.hook_accounts(ctx.remaining_accounts)
+        });
         // consume already kept the price for its loss; the final checkpoint
         // keeps the same point.
         let pricing_after_consume = ctx.accounts.market.pricing_point_before_loss()?;
@@ -171,7 +191,7 @@ impl<'info> CloseInsolventHlp<'info> {
                 caller_bounty,
                 ctx.accounts.borrowed_mint.decimals,
                 &[&generate_market_seeds!(ctx.accounts.market)[..]],
-                ctx.remaining_accounts,
+                hook_accounts,
             )?;
             ctx.accounts.caller_bounty_account.reload()?;
             ctx.accounts.borrowed_reserve_vault.reload()?;

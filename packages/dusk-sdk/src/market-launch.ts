@@ -7,6 +7,7 @@ import {
   VersionedTransaction,
   type TransactionInstruction,
 } from "@solana/web3.js";
+import { MARKET_CREATION_COMPUTE_UNIT_LIMIT } from "./compute-budget.js";
 
 /** Prepare a lookup table for Dusk's atomic market and three-metadata CPI. */
 export function marketCreationLookupTablePlan(params: {
@@ -56,7 +57,7 @@ export function marketCreationV0Transaction(params: {
   computeUnitLimit?: number;
 }): VersionedTransaction {
   const instructions = [
-    ComputeBudgetProgram.setComputeUnitLimit({ units: params.computeUnitLimit ?? 800_000 }),
+    ComputeBudgetProgram.setComputeUnitLimit({ units: params.computeUnitLimit ?? MARKET_CREATION_COMPUTE_UNIT_LIMIT }),
     ...(params.setupInstructions ?? []),
     params.initializeMarketInstruction,
   ];

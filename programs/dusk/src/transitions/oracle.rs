@@ -21,6 +21,7 @@ impl Market {
         if self.base_side.shares.srlp_supply <= crate::constants::MIN_LIQUIDITY {
             self.oracle.recognized_tail_liquidity = 0;
             self.oracle.recognized_ordinary_supply = 0;
+            self.oracle_ceiling_loss = 0;
             return Ok(());
         }
         let ordinary = self
@@ -32,29 +33,32 @@ impl Market {
             .ok_or(ErrorCode::SupplyUnderflow)?;
         require!(ordinary > 0, ErrorCode::SupplyUnderflow);
         let current = self.amm.concentrated_curve_cache.tail_liquidity;
-        let recognized = if self.oracle.recognized_ordinary_supply == 0 {
-            current
+        let (recognized, loss_record) = if self.oracle.recognized_ordinary_supply == 0 {
+            (current, 0)
         } else {
-            let scaled = if ordinary == self.oracle.recognized_ordinary_supply {
-                self.oracle.recognized_tail_liquidity
-            } else {
-                // A scaled tail too large for u128 falls back to `current`;
-                // the denominator is nonzero here.
-                crate::math::mul_div_u128(
-                    self.oracle.recognized_tail_liquidity,
-                    ordinary as u128,
-                    self.oracle.recognized_ordinary_supply as u128,
-                )
-                .unwrap_or(current)
+            // The ceiling and its loss record scale with the ordinary supply
+            // they are held at; the denominator is nonzero here.
+            let rescale = |value: u128| {
+                if ordinary == self.oracle.recognized_ordinary_supply {
+                    Ok(value)
+                } else {
+                    crate::math::mul_div_u128(value, ordinary as u128, self.oracle.recognized_ordinary_supply as u128)
+                }
             };
+            // A scaled tail too large for u128 falls back to `current`, and a
+            // record too large to scale to zero: it then raises nothing.
+            let scaled = rescale(self.oracle.recognized_tail_liquidity).unwrap_or(current);
+            let record = rescale(self.oracle_ceiling_loss).unwrap_or(0);
             if at_loss {
-                scaled.min(current)
+                let kept = scaled.min(current);
+                (kept, record.saturating_add(scaled - kept))
             } else {
-                scaled
+                (scaled, record)
             }
         };
         self.oracle.recognized_tail_liquidity = recognized;
         self.oracle.recognized_ordinary_supply = ordinary;
+        self.oracle_ceiling_loss = loss_record;
         Ok(())
     }
 
@@ -98,7 +102,7 @@ impl Market {
 
     pub(crate) fn bind_current_oracle(&mut self, accounts: &[AccountInfo]) -> Result<()> {
         if self.oracle.policy.lambda_bps == 0 {
-            self.oracle.runtime = RuntimePricing::default();
+            self.oracle.runtime = RuntimePricing::native();
             return Ok(());
         }
         self.bind_oracle(accounts, &Clock::get()?)
@@ -110,7 +114,7 @@ impl Market {
     pub fn bind_oracle(&mut self, accounts: &[AccountInfo], clock: &Clock) -> Result<()> {
         let policy = self.oracle.policy;
         if policy.lambda_bps == 0 {
-            self.oracle.runtime = RuntimePricing::default();
+            self.oracle.runtime = RuntimePricing::native();
             return Ok(());
         }
         policy.validate()?;
@@ -131,11 +135,7 @@ impl Market {
         let runtime = RuntimePricing::bind(policy, observation);
         let mut amm = *self.amm;
         if revision != self.curve_revision && self.amm.initialized && !self.curve_wiped() {
-            let curve = runtime.curve(
-                self.config.amm.concentrated_curve_parameters()?,
-                self.current_curve_center_price_e18()?,
-                policy,
-            )?;
+            let curve = runtime.curve(self.curve_parameters()?, self.current_curve_center_price_e18()?, policy)?;
             let point = self.ordinary_curve_point_nad()?;
             let before = if previous.price_e18 > 0 {
                 curve.historical_mark_nad(point, previous.price_e18)?
@@ -169,7 +169,7 @@ impl Market {
         self.oracle
             .runtime
             .curve(
-                self.config.amm.concentrated_curve_parameters()?,
+                self.curve_parameters()?,
                 self.current_curve_center_price_e18()?,
                 self.oracle.policy,
             )

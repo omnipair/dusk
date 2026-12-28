@@ -50,10 +50,7 @@ fn ema_emergency_quote_ignores_same_slot_spot_and_observed_depth_in_both_directi
 fn ema_emergency_concentration_hlp_fees_and_real_cash_settle_without_virtual_reserves() {
     let mut count = 0;
     for amp in [1, 4, 10] { for hlp in [false, true] { for asset in [MarketAsset::Base, MarketAsset::Quote] {
-    for fee_mode in [0, 1, 2] { for compounded in [0, 5_000] {
         let mut m = market(amp, hlp);
-        m.config.amm.swap_fee_collect_mode = fee_mode;
-        m.config.amm.compounding_fee_bps = compounded;
         // Emergency settlement writes off an insolvent position whole.
         let mut p = seeded_position(&mut m, asset, 1_100_000, 1_000_000);
         let token_fee = LeverageCollateralFee::new(Some(TransferFee {
@@ -94,8 +91,8 @@ fn ema_emergency_concentration_hlp_fees_and_real_cash_settle_without_virtual_res
         // A prepared reference plan is consumable exactly once.
         assert!(m.apply_emergency_liquidation(&mut Mut::Leverage(&mut p), asset, &mut prepared, 1, 2_000, ProtocolAuctionSplit::default()).is_err());
         count += 1;
-    } } } } }
-    assert_eq!(count, 72);
+    } } }
+    assert_eq!(count, 12);
 }
 
 /// Emergency settlement output for selling `amount` base at `slot`.
@@ -363,11 +360,64 @@ fn native_geometry_memo_returns_each_cache_its_own_geometry() {
         assert_ne!(live, ema);
         let plain = m.clone();
         m.oracle.runtime.memoize_native_geometry();
-        for cache in [live, live, ema, ema, live] {
+        // Two curves are kept; a third replaces the one read longest ago.
+        let mut other = live;
+        other.tail_liquidity += 1;
+        for cache in [live, live, ema, ema, live, ema, other, ema, live, other, other] {
             assert_eq!(m.oracle.runtime.geometry(cache).unwrap(), cache.geometry().unwrap(), "amp={amp} hlp={hlp}");
         }
         assert_eq!(m.current_risk_at_slot(1).unwrap(), plain.current_risk_at_slot(1).unwrap());
     } }
+}
+
+/// The curve settings are checked once per invocation, but a changed setting is
+/// always checked again.
+#[test]
+fn a_kept_curve_check_never_covers_other_settings() {
+    let mut m = market(4, false);
+    let first = m.curve_policy().unwrap();
+    assert_eq!(first, m.config.amm.concentrated_curve_parameters().unwrap().policy(crate::state::MAX_AMM_AMPLIFICATION_NAD).unwrap());
+    assert_eq!(m.curve_policy().unwrap(), first);
+    m.config.amm.fade_width_bps += 1;
+    let second = m.curve_policy().unwrap();
+    assert_ne!(second, first);
+    assert_eq!(second.parameters, m.config.amm.concentrated_curve_parameters().unwrap());
+    m.config.amm.peak_amplification_nad = crate::state::MAX_AMM_AMPLIFICATION_NAD;
+    let refused = m.config.amm.concentrated_curve_parameters().unwrap_err();
+    assert_eq!(m.curve_policy().unwrap_err(), refused);
+    assert_eq!(m.clone().curve_policy().unwrap_err(), refused);
+}
+
+/// A sale that is only valued skips the curve it would leave behind. Whenever
+/// the quote answers, the value is its output, and dust refuses with the same
+/// error. Far past the reserve the quote's end has no representable price and
+/// it refuses; the value is then all the curve holds.
+#[test]
+fn a_valued_liquidation_sale_matches_the_quoted_one() {
+    for amp in [1, 4, 10] { for hlp in [false, true] { for asset in [MarketAsset::Base, MarketAsset::Quote] {
+        let m = market(amp, hlp);
+        let (_, start, _) = m.ema_liquidation_curve(asset, 1, &mut None, &mut Default::default()).unwrap();
+        let (sells, buys) = if asset == MarketAsset::Base { (start.ordinary_base, start.ordinary_quote) } else { (start.ordinary_quote, start.ordinary_base) };
+        let raw = |nad, side| m.denormalize_amount_floor(nad, m.side(side).asset_decimals).unwrap();
+        let (sells, buys) = (raw(sells, asset), raw(buys, asset.opposite()));
+        let (mut sold, mut refused, mut beyond) = (0, 0, 0);
+        let mut credit = 1_u64;
+        while credit < u64::MAX / 3 {
+            let request = SwapRequest { current_slot: 1, current_unix_timestamp: 120, asset_in: asset,
+                reserve_credit: credit, protocol_fee_bps: 2_000 };
+            let quoted = request.quote_ema_liquidation(&m, &mut None, &mut Default::default()).map(|quote| quote.amount_out);
+            let valued = request.ema_liquidation_output(&m, &mut None, &mut Default::default());
+            if quoted.is_err() && valued.is_ok() {
+                assert!(credit / 1_000_000 > sells && valued.unwrap() >= buys - buys / 1_000_000 - 1, "amp={amp} hlp={hlp} side={asset:?} credit={credit}");
+                beyond += 1;
+            } else {
+                if quoted.is_ok() { sold += 1 } else { refused += 1 }
+                assert_eq!(valued, quoted, "amp={amp} hlp={hlp} side={asset:?} credit={credit}");
+            }
+            credit += credit / 3 + 1;
+        }
+        assert!(sold > 50 && refused > 0 && beyond > 0, "{sold} {refused} {beyond}");
+    } } }
 }
 
 #[test]

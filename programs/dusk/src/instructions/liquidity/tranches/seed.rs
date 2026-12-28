@@ -82,7 +82,7 @@ pub struct JuniorSeedCompounded {
 }
 
 impl<'info> CompoundJuniorSeed<'info> {
-    pub fn handle_compound(ctx: Context<'_, '_, '_, 'info, Self>) -> Result<()> {
+    pub fn handle_compound(ctx: Context<'_, '_, 'info, 'info, Self>) -> Result<()> {
         let market = &mut ctx.accounts.market;
         market.assert_current_version()?;
         crate::instructions::accounting::accrue_market_interest(
@@ -92,9 +92,41 @@ impl<'info> CompoundJuniorSeed<'info> {
             &ctx.accounts.futarchy_authority,
         )?;
         market.reconcile_junior_receipts(ctx.accounts.junior_mint.supply)?;
+        // With the hLP prefix and the Token-2022 program after it, a pending
+        // vault residual settles before the compound and after it, as around
+        // an srLP deposit; without them the compound waits while one is pending.
+        let layout = crate::instructions::accounts::HlpSwapAccountLayout::exit_prefix(market, ctx.remaining_accounts)?;
+        let token_2022_program = match layout {
+            Some(_) => Some(Program::<Token2022>::try_from(
+                ctx.remaining_accounts
+                    .get(crate::instructions::accounts::HLP_SWAP_ACCOUNT_PREFIX_LEN)
+                    .ok_or(ErrorCode::NotEnoughAccounts)?,
+            )?),
+            None => None,
+        };
+        let split = ctx.accounts.futarchy_authority.protocol_auction_split;
+        let rebuild = |market: &mut Account<'info, Market>| -> Result<()> {
+            if let (Some(rebuild), Some(program)) = (
+                market.rebuild_for_share_move(layout.is_some())?,
+                token_2022_program.as_ref(),
+            ) {
+                crate::instructions::leverage::settlement::apply_hlp_rebuild(
+                    market,
+                    program,
+                    ctx.remaining_accounts,
+                    layout,
+                    rebuild,
+                    Some(split),
+                    ctx.accounts.event_authority.to_account_info(),
+                )?;
+            }
+            Ok(())
+        };
+        rebuild(market)?;
         // Swap-fee allocation carries forward whenever srLP supply is
         // positive, so no unallocated fee needs flushing before compounding.
-        let receipt = market.compound_junior_seed()?;
+        let receipt = market.compound_junior_seed_with(layout.is_some())?;
+        rebuild(market)?;
         market.finalize_amm_transition_and_observe_risk(Clock::get()?.slot)?;
         market.assert_market_invariants()?;
         emit_cpi!(JuniorSeedCompounded {

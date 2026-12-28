@@ -16,8 +16,9 @@ An uninitialized market with only minimum shares now uses the existing
 terminal checkpoint. That checkpoint still requires equal srLP supplies, no
 public or isolated debt or principal, cash equal to live reserves, and no
 active hLP vault. The new deposit then rebuilds the curve with its added
-liquidity. The deposit's ordinary share calculation still accounts for the
-locked shares and residual reserves.
+liquidity. The checkpoint gives the residual reserves no holder is owed to
+the protocol fee lane, so the new deposit is a first deposit beside the locked
+shares (see the program README, "Emptied pool").
 
 The regression seeds a concentrated market, swaps, withdraws all external
 shares, previews a new deposit, executes it at the previewed share minimum,
@@ -55,7 +56,7 @@ with both vaults. The harness compute ceiling was not increased.
 Native regressions compare cached and canonical integer quotes across curve
 regions and exact small-reserve boundaries. A separate matrix enumerates all
 permitted partial sizes across both debt assets, constant-product and
-concentrated curves, fee-collection modes, capped transfer fees and fractional
+concentrated curves, capped transfer fees and fractional
 interest indexes. A full-close certificate must never override a real
 fee-bearing recovery witness.
 

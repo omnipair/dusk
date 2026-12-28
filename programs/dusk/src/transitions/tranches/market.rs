@@ -117,8 +117,12 @@ impl Market {
     /// redeemed only when a queued junior exit could convert too (no pending
     /// hLP loss), and only while spot is within `settlement_divergence_bps` of
     /// the symmetric EMA: the payout takes the pool's current reserve mix, and
-    /// anyone may call this.
-    pub fn settle_junior_archive_residual(&mut self, observation: Option<(u64, &[AccountInfo])>) -> Result<u64> {
+    /// anyone may call this. `prefix` as in `remove_liquidity_with`.
+    pub fn settle_junior_archive_residual_with(
+        &mut self,
+        observation: Option<(u64, &[AccountInfo])>,
+        prefix: bool,
+    ) -> Result<u64> {
         require!(
             self.tranches.archivable(self.base_side.shares.srlp_supply)?,
             ErrorCode::InvalidArgument
@@ -153,7 +157,7 @@ impl Market {
         self.quote_side.carry_forward_swap_fees()?;
         self.tranches.junior_reserve_shares = 0;
         self.tranches.overburned_loss_value = 0;
-        let redemption = self.remove_liquidity(residual)?;
+        let redemption = self.remove_liquidity_with(residual, prefix)?;
         for (side, amount) in [
             (&mut self.base_side, redemption.base_amount_out),
             (&mut self.quote_side, redemption.quote_amount_out),

@@ -3,7 +3,7 @@ use anchor_lang::prelude::*;
 use crate::{
     constants::{BPS_DENOMINATOR, NAD, NATURAL_LOG_OF_TWO_NAD, TAYLOR_TERMS},
     errors::ErrorCode,
-    math::{div_rem_native, mul_div_u128, slots_to_ms, taylor_exp},
+    math::{div_floor_ceil_i64, div_rem_native, mul_div_u128, slots_to_ms, taylor_exp, widening_mul_u64},
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -36,10 +36,8 @@ pub(crate) fn ema_decay_nad(last_slot: u64, current_slot: u64, half_life_ms: u64
     if dt == 0 || half_life_ms == 0 {
         return NAD;
     }
-    let x = (dt as u128)
-        .saturating_mul(NATURAL_LOG_OF_TWO_NAD as u128)
-        .checked_div(half_life_ms as u128)
-        .unwrap_or(u128::MAX)
+    let x = div_rem_native(widening_mul_u64(dt, NATURAL_LOG_OF_TWO_NAD), half_life_ms as u128)
+        .0
         .min(i64::MAX as u128) as i64;
     taylor_exp(-x, NAD, TAYLOR_TERMS)
 }
@@ -69,14 +67,17 @@ pub(crate) fn price_ema(previous: (u128, i32), observed: u128, alpha_nad: u64) -
     // distance, and the rest stays below NAD² billionths, within i64.
     let (units, sub_unit) = div_rem_native(value.abs_diff(observed), u128::from(NAD));
     let moved = units * u128::from(weight);
-    let toward = sub_unit as i64 * weight as i64;
-    let weighted_remainder = i64::from(remainder) * alpha_nad as i64;
-    let retained = (weighted_remainder + weighted_remainder.signum() * (scale / 2)) / scale;
+    // Neither product below can wrap: `sub_unit`, `weight`, `alpha` and the
+    // remainder's magnitude are all at most one NAD.
+    let toward = (sub_unit as i64).wrapping_mul(weight as i64);
+    let weighted_remainder = i64::from(remainder).wrapping_mul(alpha_nad as i64);
+    // The nearest billionth, ties away from zero.
+    let retained = ((weighted_remainder.unsigned_abs() + NAD / 2) / NAD) as i64 * weighted_remainder.signum();
     let billionths = if observed > value { toward } else { -toward } + retained;
     // The nearest whole unit, ties up. The next EMA lies between the previous
     // one and the observation, so the value stays within [1, max(value,
     // observed)].
-    let whole = (billionths + scale / 2).div_euclid(scale);
+    let whole = div_floor_ceil_i64(billionths + scale / 2, NAD).0 as i64;
     let next_remainder = billionths - whole * scale;
     let base = if observed > value { value + moved } else { value - moved };
     let next_value = if whole >= 0 {
@@ -169,4 +170,9 @@ pub fn realized_interest_split(repaid: u64, total_debt: u128, principal: u128) -
 #[cfg(test)]
 mod tests {
     include!("../tests/math/interest.rs");
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    include!("../tests/kani/risk.rs");
 }

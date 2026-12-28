@@ -166,12 +166,15 @@ pub mod dusk {
         FundJuniorSeed::handle_fund(ctx)
     }
 
-    pub fn compound_junior_seed<'info>(ctx: Context<'_, '_, '_, 'info, CompoundJuniorSeed<'info>>) -> Result<()> {
+    pub fn compound_junior_seed<'info>(ctx: Context<'_, '_, 'info, 'info, CompoundJuniorSeed<'info>>) -> Result<()> {
         ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
         CompoundJuniorSeed::handle_compound(ctx)
     }
 
-    pub fn initialize_junior(ctx: Context<InitializeJunior>, args: InitializeJuniorArgs) -> Result<()> {
+    pub fn initialize_junior<'info>(
+        ctx: Context<'_, '_, '_, 'info, InitializeJunior<'info>>,
+        args: InitializeJuniorArgs,
+    ) -> Result<()> {
         InitializeJunior::handle_initialize(ctx, args)
     }
 
@@ -284,12 +287,18 @@ pub mod dusk {
         InitializeMarket::handle_initialize(ctx, args)
     }
 
+    /// Appends the daily hLP funding limit to a market created before it.
+    /// Anyone may call it, once; run it right after the upgrade.
+    pub fn extend_market(ctx: Context<ExtendMarket>) -> Result<()> {
+        ExtendMarket::handle(ctx)
+    }
+
     #[access_control(ctx.accounts.validate())]
     pub fn set_market_reduce_only(ctx: Context<SetMarketReduceOnly>, args: SetMarketReduceOnlyArgs) -> Result<()> {
         SetMarketReduceOnly::handle_set(ctx, args)
     }
 
-    /// The operator lowers its absolute daily outflow cap at once.
+    /// The operator lowers its absolute outflow burst cap at once.
     pub fn lower_outflow_cap(ctx: Context<LowerOutflowCap>, args: LowerOutflowCapArgs) -> Result<()> {
         LowerOutflowCap::handle(ctx, args)
     }
@@ -342,7 +351,7 @@ pub mod dusk {
     ) -> Result<()> {
         ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
         ctx.accounts.reconcile_direct_srlp_burns()?;
-        ctx.accounts.update_and_validate(&args)?;
+        ctx.accounts.update_and_validate(&args, ctx.remaining_accounts)?;
         ledger_checked!(
             ctx,
             market,
@@ -359,7 +368,7 @@ pub mod dusk {
         args: AddLiquidityArgs,
     ) -> Result<()> {
         ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
-        ctx.accounts.update_and_validate(&args)?;
+        ctx.accounts.update_and_validate(&args, ctx.remaining_accounts)?;
         require_eq!(
             ctx.accounts.market.base_side.shares.srlp_supply,
             0,
@@ -379,7 +388,7 @@ pub mod dusk {
     ) -> Result<()> {
         ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
         ctx.accounts.reconcile_direct_srlp_burns()?;
-        ctx.accounts.update_and_validate(&args)?;
+        ctx.accounts.update_and_validate(&args, ctx.remaining_accounts)?;
         ledger_checked!(
             ctx,
             market,
@@ -997,4 +1006,10 @@ pub mod dusk {
     pub fn finish_legacy_retirement(ctx: Context<PayLegacyRetirement>) -> Result<()> {
         retirement::handle_finish(ctx)
     }
+}
+
+// Kani model-checking support; compiled only by `cargo kani`.
+#[cfg(all(kani, not(feature = "legacy-retirement")))]
+pub(crate) mod kani_stubs {
+    include!("tests/kani/stubs.rs");
 }

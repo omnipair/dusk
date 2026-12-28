@@ -205,3 +205,7 @@ proptest! {
         prop_assert_eq!(Price::sqrt(price), reference_sqrt(price));
     }
 }
+
+mod formal {
+    include!("../formal/price.rs");
+}

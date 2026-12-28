@@ -33,3 +33,7 @@ fn upper_tangent_encloses_random_and_extreme_square_roots() {
         assert_eq!(result.hi, sqrt_q56(value, true).unwrap());
     }
 }
+
+mod formal {
+    include!("../formal/interval.rs");
+}

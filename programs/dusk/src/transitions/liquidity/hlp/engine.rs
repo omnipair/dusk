@@ -10,6 +10,11 @@ mod exit_tests {
     include!("../../../tests/transitions/liquidity_hlp_exit.rs");
 }
 
+#[cfg(test)]
+mod deposit_limit_tests {
+    include!("../../../tests/transitions/hlp_deposit_limit.rs");
+}
+
 /// A deposit restarts a vault that holds nothing only when it is at least
 /// this many times the dust receipts left in it, so those receipts can take
 /// at most about one basis point of the new cohort.
@@ -25,56 +30,53 @@ impl HlpVault {
     }
 }
 
-/// Borrowed atoms one debt share can move at `borrow_index_nad`: indexed debt
-/// is only representable in steps of about index / NAD atoms, so no
-/// reconstruction can land closer than that to a proportional claim.
-fn hlp_debt_step_atoms(borrow_index_nad: u128) -> u128 {
-    (borrow_index_nad / NAD as u128).max(1)
+/// The borrowed atoms by which a rebuild can leave a vault's debt off its claim
+/// with no funding owed: one debt share at the borrow index, and what one srLP
+/// share claims (`Market::settle_hlp_equity`).
+pub(super) fn hlp_rounding_atoms(market: &Market, borrowed: MarketAsset) -> Result<u64> {
+    let side = market.side(borrowed);
+    let share = market.curve_reserve(borrowed)?.div_ceil(side.shares.srlp_supply.max(1));
+    let step = market.debt.borrow_index(borrowed).div_ceil(NAD as u128);
+    Ok(u64::try_from(step).unwrap_or(u64::MAX).saturating_add(share))
 }
 
-/// The residual a coarse borrow index cannot remove: one debt step beyond
-/// the first atom, valued in the target asset. Zero below twice the initial
-/// index, where the ordinary dust allowance (0.00001 target tokens) is meant
-/// to cover it.
-///
-/// Known limit, not yet fixed: that holds only while one borrowed atom is
-/// worth at most the dust allowance. Where one borrowed atom is worth more
-/// (an expensive base against a cheap quote, such as 8-decimal BTC near
-/// 100,000 USDC), a re-certified debt can leave a residual of an atom or two
-/// that no tolerance covers. The vault then reads as granularity-limited, and
-/// hLP entries into the other vault revert with `HlpSettlementUnavailable`
-/// for a window of slots. No value moves; exits and swaps are unaffected.
-/// Fix before such a market opens hLP deposits, by allowing at least one
-/// borrowed atom here at every index.
-fn hlp_debt_step_residual_nad(market: &Market, target_asset: MarketAsset, prices: HlpCurvePrices) -> Result<u128> {
+/// The exposure a settlement in whole atoms can leave, in target NAD: what
+/// `hlp_rounding_atoms` allows, plus one atom of the coarser mint, by which the
+/// vault's floored srLP claim and its target equity round.
+fn hlp_settlement_rounding_nad(market: &Market, target_asset: MarketAsset, prices: HlpCurvePrices) -> Result<u128> {
     let borrowed = target_asset.opposite();
-    let step = hlp_debt_step_atoms(market.debt.borrow_index(borrowed));
-    if step <= 1 {
-        return Ok(0);
-    }
-    let step = u64::try_from(step).map_err(|_| ErrorCode::DebtMathOverflow)?;
-    asset_value_in_target_nad_with_prices(market, prices, borrowed, step, target_asset)
+    let step = hlp_rounding_atoms(market, borrowed)?;
+    let value = |asset, atoms| asset_value_in_target_nad_with_prices(market, prices, asset, atoms, target_asset);
+    // Inventory and debt are floored separately, so their difference can read
+    // one unit above the atoms between them.
+    value(borrowed, step)?
+        .checked_add(value(borrowed, 1)?.max(value(target_asset, 1)?))
+        .and_then(|rounding| rounding.checked_add(1))
+        .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
 }
 
+/// The vault's hedge residual, or zero when it is dust or no more than
+/// settlement rounding. Rounding is compared with the exposure itself:
+/// `ideal_delta` is the trade that would close it, about twice as large in a
+/// 2x vault.
 fn recognized_hlp_residual_exposure(
-    actual_residual_nad: i128,
-    nav_nad: u128,
-    amount_decimals: u8,
-    debt_step_residual_nad: u128,
-) -> i128 {
+    market: &Market,
+    target_asset: MarketAsset,
+    valuation: HlpValuation,
+) -> Result<i128> {
     // Keep the absolute dust allowance at 0.00001 tokens at every market scale.
     // Saturation is exact for this min: an unrepresentable absolute cap can
     // never be tighter than the representable relative NAV cap.
-    let absolute_cap =
-        HLP_REBALANCE_DUST_MAX_NAD.saturating_mul(10_u128.saturating_pow(u32::from(amount_decimals - NAD_DECIMALS)));
-    // A residual within one debt step is the index's granularity, not drift.
-    let tolerance_nad = absolute_cap
-        .min(nav_nad / HLP_REBALANCE_DUST_NAV_DENOMINATOR)
-        .max(debt_step_residual_nad);
-    if actual_residual_nad.unsigned_abs() <= tolerance_nad {
-        0
+    let absolute_cap = HLP_REBALANCE_DUST_MAX_NAD
+        .saturating_mul(10_u128.saturating_pow(u32::from(market.amount_decimals()? - NAD_DECIMALS)));
+    let dust = absolute_cap.min(valuation.nav_nad / HLP_REBALANCE_DUST_NAV_DENOMINATOR);
+    if valuation.ideal_delta.unsigned_abs() <= dust
+        || hlp_opposite_exposure_nad(valuation.values)?.unsigned_abs()
+            <= hlp_settlement_rounding_nad(market, target_asset, valuation.prices)?
+    {
+        Ok(0)
     } else {
-        actual_residual_nad
+        Ok(valuation.ideal_delta)
     }
 }
 
@@ -127,6 +129,37 @@ pub struct HlpRebalanceReceipt {
     pub(crate) preposition_capacity_bound: bool,
 }
 
+impl HlpRebalanceReceipt {
+    /// Folds a receipt settled earlier in the same operation into this one:
+    /// flows add up, srLP mints and burns net, the end state is this
+    /// receipt's and the start state the earlier one's. In place, so a swap
+    /// carries no second pair of receipts on its stack.
+    pub(crate) fn absorb_earlier(&mut self, earlier: &Self) -> Result<()> {
+        require!(self.target_asset == earlier.target_asset, ErrorCode::BrokenInvariant);
+        let add = |a: i128, b: i128| a.checked_add(b).ok_or(ErrorCode::MarketMathOverflow);
+        let add_atoms = |a: u64, b: u64| a.checked_add(b).ok_or(ErrorCode::MarketMathOverflow);
+        let minted = add_atoms(earlier.srlp_mint_amount, self.srlp_mint_amount)?;
+        let burned = add_atoms(earlier.srlp_burn_amount, self.srlp_burn_amount)?;
+        self.ideal_delta = add(earlier.ideal_delta, self.ideal_delta)?;
+        self.executed_delta = add(earlier.executed_delta, self.executed_delta)?;
+        self.srlp_mint_amount = minted.saturating_sub(burned);
+        self.srlp_burn_amount = burned.saturating_sub(minted);
+        self.debt_delta = add(earlier.debt_delta, self.debt_delta)?;
+        self.interest_paid = add_atoms(earlier.interest_paid, self.interest_paid)?;
+        self.protocol_paid = add_atoms(earlier.protocol_paid, self.protocol_paid)?;
+        self.current_swap_fee_eligible_srlp_shares = earlier.current_swap_fee_eligible_srlp_shares;
+        self.tracking_start_nav_nad = earlier.tracking_start_nav_nad;
+        self.tracking_loss_budget_nad = earlier.tracking_loss_budget_nad;
+        self.tracking_base_unrealized_interest = earlier.tracking_base_unrealized_interest;
+        self.tracking_quote_unrealized_interest = earlier.tracking_quote_unrealized_interest;
+        self.tracking_start_srlp_shares = earlier.tracking_start_srlp_shares;
+        self.tracking_start_srlp_supply = earlier.tracking_start_srlp_supply;
+        self.tracking_retained_contribution_nad = earlier.tracking_retained_contribution_nad;
+        self.preposition_capacity_bound = earlier.preposition_capacity_bound;
+        Ok(())
+    }
+}
+
 impl Default for HlpRebalanceReceipt {
     fn default() -> Self {
         Self {
@@ -160,8 +193,6 @@ impl Default for HlpRebalanceReceipt {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ConcentratedHlpTransition {
     frozen_hlp_mask: u8,
-    junior_compound: Option<(u64, u64, u8, u16, u64)>,
-    junior_seed_compound: u64,
     expected_curve_revision: u64,
     expected_srlp_supply: u64,
     expected_base_srlp_shares: u64,
@@ -194,6 +225,14 @@ pub(crate) struct ConcentratedHlpTransition {
     quote_output_rounding_carry: u64,
     base_interest_paid: u64,
     quote_interest_paid: u64,
+    /// What each vault's equity leaves beyond whole srLP shares, in target
+    /// atoms (`Market::hold_exact_hlp_equity`).
+    base_leftover: u64,
+    quote_leftover: u64,
+    // Gross amounts due only after funding and live credits have settled.
+    // Planned reserve identities are measured before this optional payment.
+    base_forfeited: u64,
+    quote_forfeited: u64,
     base_receipt: HlpRebalanceReceipt,
     quote_receipt: HlpRebalanceReceipt,
 }
@@ -239,83 +278,123 @@ fn concentrated_hlp_receipt(
     })
 }
 
-fn canonical_debt_for_proportional_claim_with_carry(
-    non_debt_reserve: u128,
-    hlp_srlp_shares: u64,
-    total_srlp_supply: u64,
-    borrow_index_nad: u128,
-    interest_carried: u64,
-    quoted_debt: Option<u64>,
-) -> Result<(u128, u64)> {
-    if hlp_srlp_shares == 0 {
-        return Ok((0, 0));
-    }
-    let ordinary_and_other_shares = total_srlp_supply
-        .checked_sub(hlp_srlp_shares)
-        .ok_or(ErrorCode::SupplyUnderflow)?;
-    require!(ordinary_and_other_shares > 0, ErrorCode::SupplyUnderflow);
-    require!(borrow_index_nad >= NAD as u128, ErrorCode::DebtShareDivisionOverflow);
+/// The largest indexed debt, in shares and in atoms of `borrowed`, that `claim`
+/// units of it cover.
+fn hlp_debt_within(market: &Market, borrowed: MarketAsset, claim: u128) -> Result<(u128, u64)> {
+    let index = market.debt.borrow_index(borrowed);
+    require!(index >= NAD as u128, ErrorCode::DebtShareDivisionOverflow);
+    let atoms = u128::from(market.denormalize_amount_floor(claim, market.side(borrowed).asset_decimals)?);
+    // Shares are worth the whole atoms below shares * index.
+    let shares = div_rem_native((atoms + 1) * NAD as u128 - 1, index).0;
+    let debt = u64::try_from(Debt::shares_to_debt(shares, index)?).map_err(|_| ErrorCode::DebtMathOverflow)?;
+    Ok((shares, debt))
+}
 
-    let max_live = u128::from(u64::MAX).saturating_sub(non_debt_reserve);
-    let denominator = ordinary_and_other_shares as u128;
-    // Ordinary reserves fit one exact native division. Use full-width products
-    // only when the widened accounting reserve needs them.
-    let continuous_live = if let Some(numerator) = non_debt_reserve.checked_mul(hlp_srlp_shares as u128) {
-        crate::math::div_rem_native(numerator, denominator).0
-    } else {
-        mul_div_rem_u128(non_debt_reserve, hlp_srlp_shares as u128, denominator)?.0
-    }
-    .min(max_live);
-    let continuous = continuous_live
-        .checked_add(u128::from(interest_carried))
-        .ok_or(ErrorCode::DebtMathOverflow)?
-        .min(u128::from(u64::MAX));
-    // Retain a valid quoted endpoint. Otherwise test the indexed debts
-    // bracketing the fixed point, rather than raw amounts that can all round
-    // to the same share count after interest accrues. The signed error
-    // d - floor((R + d) * h / S) is monotone in d and is zero at the floored
-    // continuous solution, so no farther share count can improve either side.
-    // Clipping to reserve capacity also covers a solution near u64::MAX.
-    let shares_for = |debt: u128| {
-        let (whole, fraction) = crate::math::div_rem_native(debt * NAD as u128, borrow_index_nad);
-        whole + u128::from(fraction != 0)
-    };
-    let upper_shares = shares_for(continuous);
-    let quoted_shares = quoted_debt.map(|debt| shares_for(debt as u128));
-    let mut best: Option<(u128, u128, u64)> = None;
-    for debt_shares in [quoted_shares, Some(upper_shares), upper_shares.checked_sub(1)]
-        .into_iter()
-        .flatten()
-    {
-        let debt = Debt::shares_to_debt(debt_shares, borrow_index_nad)?;
-        // An upper candidate may exceed capacity while its predecessor fits.
-        if debt > u128::from(u64::MAX) || debt < u128::from(interest_carried) {
-            continue;
+/// What a vault holds after a rebuild.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct SettledHlp {
+    srlp_shares: u64,
+    debt_shares: u128,
+    debt: u64,
+    /// Target atoms its holders are owed outside the position.
+    leftover: u64,
+    forfeited: u64,
+}
+
+impl Market {
+    /// The position that keeps an active vault's `equity` whole at `prices`, the
+    /// endpoint's own, which the next trade marks it at.
+    ///
+    /// The vault hedges what its srLP claims of the other token with a debt in
+    /// whole steps. Any debt misses the claim by a part of a step, and that part
+    /// can be worth any number of target atoms: a trade many times the pool makes
+    /// one atom of the other token worth as many. So the debt is fixed first,
+    /// just below the claim, and the shares then follow from equity and debt
+    /// together: nothing passes to or from the srLP outside the vault, and the
+    /// vault never owes more than it holds.
+    ///
+    /// Shares are whole too. One is worth about an atom of each token at launch
+    /// and can be worth more later. The part of a share left over
+    /// is split into a live-holder credit and a protocol amount attributable
+    /// to directly burned receipts. Sub-atom dust is outside both amounts.
+    ///
+    /// `outside` is what the `supply` shares outside active vaults claim of the
+    /// base and the quote.
+    fn settle_hlp_equity(
+        &self,
+        target: MarketAsset,
+        prices: HlpCurvePrices,
+        equity: u128,
+        outside: (u128, u128),
+        supply: u64,
+    ) -> Result<SettledHlp> {
+        if equity == 0 {
+            return Ok(SettledHlp::default());
         }
-        let live = debt - u128::from(interest_carried);
-        if live > max_live {
-            continue;
+        let borrowed = target.opposite();
+        let (own, other) = match target {
+            MarketAsset::Base => outside,
+            MarketAsset::Quote => (outside.1, outside.0),
+        };
+        let supply = u128::from(supply);
+        let in_target = |amount: u128| prices.convert(amount, borrowed, target, Rounding::Down);
+        let outside_value = own
+            .checked_add(prices.convert(other, borrowed, target, Rounding::Up)?)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        let borrowed_atom = self.normalize_amount(1, self.side(borrowed).asset_decimals)?;
+        let live = |debt: u64| {
+            u128::from(debt)
+                .checked_mul(borrowed_atom)
+                .ok_or(ErrorCode::MarketMathOverflow)
+        };
+        // Equity and debt together, which the shares must be worth.
+        let worth = |debt: u64| -> Result<u128> {
+            in_target(live(debt)?)?
+                .checked_add(equity)
+                .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
+        };
+        let covered_by = |shares: u128| hlp_debt_within(self, borrowed, mul_div_u128(shares, other, supply)?);
+        let (mut debt_shares, mut debt) = covered_by(mul_div_u128(supply, equity, own)?)?;
+        let value = worth(debt)?;
+        let (mut shares, rest) = mul_div_rem_u128(supply, value, outside_value)?;
+        // The value beyond whole shares, or none where they are worth more.
+        let mut rest = Some(div_rem_native(rest, supply).0);
+        // Where one share claims more than a step of debt, a share fewer no
+        // longer covers that debt. It takes the debt it does cover, unless that
+        // would leave the vault more than its equity.
+        let short = match (checked_product(shares, other), checked_product(live(debt)?, supply)) {
+            (Some(claim), Some(debt)) => claim < debt,
+            _ => true,
+        };
+        if short {
+            let covered = covered_by(shares)?;
+            if covered.1 < debt {
+                let left = rest.and_then(|rest| rest.checked_sub(value - worth(covered.1).ok()?));
+                if left.is_some() || rest > Some(equity / 2) {
+                    (debt_shares, debt) = covered;
+                    rest = left;
+                }
+            }
         }
-        let claim = mul_div_u128(
-            non_debt_reserve + live,
-            hlp_srlp_shares as u128,
-            total_srlp_supply as u128,
-        )?;
-        // A candidate within one atom is exact; keep the first, as before.
-        let error = live.abs_diff(claim);
-        if error <= 1 {
-            return Ok((debt_shares, debt as u64));
+        // Then what is left of a share would leave the position owing what it is
+        // worth, or worth more than the vault. Only a vault of a few shares can
+        // come to that. It holds none, and its holders are owed all of it.
+        if rest.is_none_or(|rest| rest > equity / 2) {
+            (shares, debt_shares, debt, rest) = (0, 0, 0, Some(equity));
         }
-        if best.is_none_or(|(best_error, _, _)| error < best_error) {
-            best = Some((error, debt_shares, debt as u64));
-        }
-    }
-    // A coarse index can leave every bracketing share count more than one
-    // atom from the claim. The certificate then accepts the closest one
-    // within one debt step, the coarsest gap those share counts can leave.
-    match best {
-        Some((error, debt_shares, debt)) if error <= hlp_debt_step_atoms(borrow_index_nad) => Ok((debt_shares, debt)),
-        _ => err!(ErrorCode::BrokenInvariant),
+        let vault = match target {
+            MarketAsset::Base => &self.base_hlp_vault,
+            MarketAsset::Quote => &self.quote_hlp_vault,
+        };
+        let gross = self.denormalize_amount_floor(rest.unwrap_or(0).min(equity), self.side(target).asset_decimals)?;
+        let (leftover, forfeited) = vault.split_hlp_leftover(gross)?;
+        Ok(SettledHlp {
+            srlp_shares: u64::try_from(shares).map_err(|_| ErrorCode::SupplyOverflow)?,
+            debt_shares,
+            debt,
+            leftover,
+            forfeited,
+        })
     }
 }
 
@@ -369,7 +448,7 @@ pub(crate) fn prepare_concentrated_hlp_transition(
         market,
         quote.integrated.executable.end,
         false,
-        quote.recovery.bonus_output > 0,
+        quote.end_price_e18,
         if asset_out == MarketAsset::Base {
             rounding_carry
         } else {
@@ -386,10 +465,12 @@ pub(crate) fn prepare_concentrated_hlp_transition(
 /// Adds the hLP funding-recovery tranche to a Spot quote. The complete
 /// input remains on the ordinary curve; only the incremental price improvement
 /// is paid by the hLP whose borrowed asset matches `asset_in`.
+/// `start_price_e18` is the current spot when the caller already read it.
 pub(crate) fn apply_concentrated_hlp_recovery(
     market: &Market,
     asset_in: MarketAsset,
     start: IntegratedCurveState,
+    start_price_e18: Option<u128>,
     quote: &mut ConcentratedIntegratedAmmQuote,
 ) -> Result<()> {
     let target_asset = asset_in.opposite();
@@ -434,7 +515,11 @@ pub(crate) fn apply_concentrated_hlp_recovery(
     // of the swap. On a concentrated curve the reserve ratio is not the price;
     // off centre it overstated the target paid per unit of input. The
     // opposite-side equivalent rounds up, so the bonus never rounds up.
-    let (target_per_opposite_num, target_per_opposite_den) = match market.current_concentrated_spot_price_e18()? {
+    let spot = match start_price_e18 {
+        Some(price) => Some(price),
+        None => market.current_concentrated_spot_price_e18()?,
+    };
+    let (target_per_opposite_num, target_per_opposite_den) = match spot {
         Some(price) if price > 0 && target_reserve > 0 => {
             let opposite_nad = match target_asset {
                 MarketAsset::Base => Price::value_at(target_reserve_nad, price, Rounding::Up)?,
@@ -446,11 +531,15 @@ pub(crate) fn apply_concentrated_hlp_recovery(
         _ => (target_reserve, ordinary_opposite_reserve),
     };
     // A gap an external write-off opened is not funding drift; the next
-    // rebuild closes it at the vault's cost, so no trader is paid for it.
+    // rebuild closes it at the vault's cost, so no trader is paid for it. Nor
+    // is a gap that rounding leaves: after a push an atom of it can be worth a
+    // real part of the vault.
     let recovery = quote_hlp_recovery(
         actual_debt,
         canonical_opposite_claim,
-        vault.write_off_recovery_exempt,
+        vault
+            .write_off_recovery_exempt
+            .saturating_add(hlp_rounding_atoms(market, asset_in)?),
         quote.fee.amount_in_for_quote,
         target_equity,
         target_per_opposite_num,
@@ -528,6 +617,46 @@ pub(crate) struct HlpTerminalWaterfallReceipt {
     pub socialized_loss: u64,
     pub interest_canceled: u64,
     pub remaining_hlp_supply: u64,
+    /// The surviving vault's rebuild, for the handler to apply to the vaults'
+    /// srLP accounts.
+    pub rebuild: Option<[HlpRebalanceReceipt; 2]>,
+}
+
+/// Burning the closed vault's srLP spreads its claims over the remaining srLP,
+/// the surviving vault's included, while its borrowed leg and the loss leave
+/// the pool in the survivor's own asset; the survivor is rebuilt here at the
+/// mark, as the next swap would. Where the other srLP cannot pay that
+/// rebuild, swaps could no longer price the market; where the loss leaves an
+/// interest deficit, the curve winds down. The cash-free close is then refused
+/// while a flash close could run on cash (`flash_can_run`), so the vault closes
+/// by flash, where a buyer pays the borrowed asset; otherwise it closes as it
+/// always did, so some close always runs. A survivor the close leaves with
+/// negative equity freezes, as a swap would freeze it. A market already in a
+/// deficit winds down as before.
+#[inline(never)]
+fn settle_after_terminal_close(
+    market: &mut Market,
+    wiped_before: bool,
+    flash_can_run: bool,
+) -> Result<Option<[HlpRebalanceReceipt; 2]>> {
+    if wiped_before {
+        return Ok(None);
+    }
+    if market.curve_wiped() {
+        require!(!flash_can_run, ErrorCode::HlpCloseNeedsFlash);
+        return Ok(None);
+    }
+    if market.integrated_curve_state_nad().is_err() {
+        market.freeze_negative_hlp_vaults()?;
+        if market.integrated_curve_state_nad().is_err() {
+            require!(!flash_can_run, ErrorCode::HlpCloseNeedsFlash);
+            return Ok(None);
+        }
+    }
+    if !market.hlp_residual_pending()? {
+        return Ok(None);
+    }
+    market.rebuild_hlp_vaults().map(Some)
 }
 
 impl HlpTerminalWaterfallPlan {
@@ -575,6 +704,18 @@ impl HlpTerminalWaterfallPlan {
     /// interest is canceled and, with the principal shortfall and the caller
     /// bounty paid from pool cash, absorbed junior first.
     pub(crate) fn consume(self, market: &mut Market, max_socialized_loss: u64) -> Result<HlpTerminalWaterfallReceipt> {
+        let wiped_before = market.curve_wiped();
+        // The flash close's own cash test, on the same claims.
+        let flash_can_run = market.side(self.target_asset).reserves.cash_reserve >= self.target_claim;
+        let mut receipt = self.consume_waterfall(market, max_socialized_loss)?;
+        receipt.rebuild = settle_after_terminal_close(market, wiped_before, flash_can_run)?;
+        market.assert_virtual_reserve_invariant(MarketAsset::Base)?;
+        market.assert_virtual_reserve_invariant(MarketAsset::Quote)?;
+        Ok(receipt)
+    }
+
+    // The waterfall ends at the loss rebase. Only consume may finalize a close.
+    fn consume_waterfall(self, market: &mut Market, max_socialized_loss: u64) -> Result<HlpTerminalWaterfallReceipt> {
         let pricing_point = market.pricing_point_before_loss()?;
         require_eq!(
             market.curve_revision,
@@ -704,11 +845,11 @@ impl HlpTerminalWaterfallPlan {
             socialized_loss,
             ErrorCode::LiquidationSocializationExceeded
         );
+        market.require_no_loss_in_hlp_flash(socialized_loss)?;
         market.absorb_funded_credit_loss(borrowed_asset, socialized_loss)?;
         market.rebase_concentrated_curve_after_terminal_hlp_loss(pricing_point)?;
-        market.assert_virtual_reserve_invariant(MarketAsset::Base)?;
-        market.assert_virtual_reserve_invariant(MarketAsset::Quote)?;
         Ok(HlpTerminalWaterfallReceipt {
+            rebuild: None,
             target_asset: self.target_asset,
             srlp_burn_amount: self.expected_srlp_shares,
             debt_closed: self.debt,
@@ -869,8 +1010,7 @@ impl Market {
                 reserve_credit: target_claim,
                 protocol_fee_bps,
             }
-            .quote_ema_liquidation(self, &mut None, &mut Default::default())?
-            .amount_out
+            .ema_liquidation_output(self, &mut None, &mut Default::default())?
         };
         // Interest the frozen vault held for its creditors covers what the
         // sale leaves unrecovered; the rest goes to its holders.
@@ -907,14 +1047,15 @@ impl Market {
 pub(crate) fn prepare_concentrated_hlp_transition_at_current_state(
     market: &Market,
 ) -> Result<ConcentratedHlpTransition> {
-    prepare_concentrated_hlp_transition_from_end(market, market.integrated_curve_state_nad()?, true, false, 0, 0)
+    let price_e18 = current_hlp_curve_prices(market)?.base_in_quote_e18();
+    prepare_concentrated_hlp_transition_from_end(market, market.integrated_curve_state_nad()?, true, price_e18, 0, 0)
 }
 
 pub(crate) fn prepare_concentrated_hlp_transition_from_end(
     market: &Market,
     end: IntegratedCurveState,
     preserve_current_ordinary_reserves: bool,
-    certify_proportional_claim: bool,
+    end_price_e18: u128,
     base_output_rounding_carry: u64,
     quote_output_rounding_carry: u64,
 ) -> Result<ConcentratedHlpTransition> {
@@ -938,7 +1079,6 @@ pub(crate) fn prepare_concentrated_hlp_transition_from_end(
     // receipt and reserve-identity validation without solving zero ownership
     // ratios and zero debts for both hLP vaults.
     if !market.has_active_hlp()
-        && end.junior_compound.is_none()
         && market.base_hlp_vault.srlp_shares == 0
         && market.quote_hlp_vault.srlp_shares == 0
         && market.base_hlp_vault.debt_shares == 0
@@ -951,8 +1091,6 @@ pub(crate) fn prepare_concentrated_hlp_transition_from_end(
         && end.quote_hlp_equity == 0
         && end.base_hlp_quote_debt == 0
         && end.quote_hlp_base_debt == 0
-        && end.base_hlp_quote_carry == 0
-        && end.quote_hlp_base_carry == 0
     {
         require!(start_supply > 0, ErrorCode::SupplyUnderflow);
         let endpoint = integrated::materialized_hlp_endpoint(end)?;
@@ -972,8 +1110,7 @@ pub(crate) fn prepare_concentrated_hlp_transition_from_end(
         };
         let transition = ConcentratedHlpTransition {
             frozen_hlp_mask: 0,
-            junior_compound: None,
-            junior_seed_compound: 0,
+
             expected_curve_revision: market.curve_revision,
             expected_srlp_supply: start_supply,
             expected_base_srlp_shares: 0,
@@ -1002,6 +1139,10 @@ pub(crate) fn prepare_concentrated_hlp_transition_from_end(
             quote_output_rounding_carry,
             base_interest_paid: 0,
             quote_interest_paid: 0,
+            base_leftover: 0,
+            quote_leftover: 0,
+            base_forfeited: 0,
+            quote_forfeited: 0,
             base_receipt: concentrated_hlp_receipt(MarketAsset::Base, 0, 0, 0, 0, 0, 0, start_supply)?,
             quote_receipt: concentrated_hlp_receipt(MarketAsset::Quote, 0, 0, 0, 0, 0, 0, start_supply)?,
         };
@@ -1035,35 +1176,40 @@ pub(crate) fn prepare_concentrated_hlp_transition_from_end(
             })
         })
         .ok_or(ErrorCode::SupplyOverflow)?;
-    // The integrated quote carries its canonical, atom-rounded debts. This is
-    // especially important after fee compounding: recomputing them from the
-    // derived ordinary tranche can lose a few reserve atoms.
-    let endpoint = integrated::materialized_hlp_endpoint(end)?;
     let (book_base, book_quote) = end.book_ordinary()?;
-    let static_supply = if let Some((old, new, _, _, _)) = end.junior_compound {
-        require_eq!(market.tranches.junior_reserve_shares, old, ErrorCode::BrokenInvariant);
-        static_supply
-            .checked_sub(old)
-            .and_then(|v| v.checked_add(new))
-            .ok_or(ErrorCode::SupplyOverflow)?
-    } else {
-        static_supply
-    };
     let (ownership_base, ownership_quote) = end.ownership_basis()?;
-    let (base_backing, quote_backing) = end.backing_equities()?;
-    let mut ownership = reconstruct_hlp_ownership(
-        static_supply,
-        ownership_base,
-        ownership_quote,
-        base_backing,
-        quote_backing,
-    )?;
-    if frozen_mask & 1 != 0 {
-        ownership.base_hlp_srlp_shares = market.base_hlp_vault.srlp_shares;
-    }
-    if frozen_mask & 2 != 0 {
-        ownership.quote_hlp_srlp_shares = market.quote_hlp_vault.srlp_shares;
-    }
+    let prices = hlp_curve_prices_from_base_price_e18(end_price_e18)?;
+    let settle = |target, equity| {
+        market.settle_hlp_equity(target, prices, equity, (ownership_base, ownership_quote), static_supply)
+    };
+    require!(
+        static_supply > 0 && ownership_base > 0 && ownership_quote > 0,
+        ErrorCode::InsufficientLiquidity
+    );
+    let base_vault = if frozen_mask & 1 != 0 {
+        SettledHlp {
+            srlp_shares: market.base_hlp_vault.srlp_shares,
+            debt_shares: market.base_hlp_vault.debt_shares,
+            ..SettledHlp::default()
+        }
+    } else {
+        settle(MarketAsset::Base, end.base_hlp_equity)?
+    };
+    let quote_vault = if frozen_mask & 2 != 0 {
+        SettledHlp {
+            srlp_shares: market.quote_hlp_vault.srlp_shares,
+            debt_shares: market.quote_hlp_vault.debt_shares,
+            ..SettledHlp::default()
+        }
+    } else {
+        settle(MarketAsset::Quote, end.quote_hlp_equity)?
+    };
+    // A frozen vault's shares are part of the static supply.
+    let total_srlp_supply = [(1, base_vault), (2, quote_vault)]
+        .into_iter()
+        .filter(|(bit, _)| frozen_mask & bit == 0)
+        .try_fold(static_supply, |total, (_, vault)| total.checked_add(vault.srlp_shares))
+        .ok_or(ErrorCode::SupplyOverflow)?;
 
     let current_base_debt = u64::try_from(Debt::shares_to_debt(
         market.base_hlp_vault.debt_shares,
@@ -1075,24 +1221,17 @@ pub(crate) fn prepare_concentrated_hlp_transition_from_end(
         market.debt.base_borrow_index_nad,
     )?)
     .map_err(|_| ErrorCode::DebtMathOverflow)?;
-    let base_interest_due = if frozen_mask & 1 != 0 {
+    // Every rebuild settles the whole funding an active vault owes.
+    let base_interest_paid = if frozen_mask & 1 != 0 {
         0
     } else {
         current_base_debt.saturating_sub(market.base_hlp_vault.debt_principal)
     };
-    let quote_interest_due = if frozen_mask & 2 != 0 {
+    let quote_interest_paid = if frozen_mask & 2 != 0 {
         0
     } else {
         current_quote_debt.saturating_sub(market.quote_hlp_vault.debt_principal)
     };
-    let base_interest_carried = end.base_hlp_quote_carry;
-    let quote_interest_carried = end.quote_hlp_base_carry;
-    let base_interest_paid = base_interest_due
-        .checked_sub(base_interest_carried)
-        .ok_or(ErrorCode::BrokenInvariant)?;
-    let quote_interest_paid = quote_interest_due
-        .checked_sub(quote_interest_carried)
-        .ok_or(ErrorCode::BrokenInvariant)?;
 
     // Both branches work in curve coordinates (`curve_reserve`), which
     // already exclude credited interest and the protocol's unpaid share.
@@ -1107,12 +1246,10 @@ pub(crate) fn prepare_concentrated_hlp_transition_from_end(
             u128::from(market.curve_reserve(MarketAsset::Base)?)
                 .checked_sub(u128::from(old_base_hlp_live))
                 .and_then(|value| value.checked_sub(u128::from(quote_interest_paid)))
-                .and_then(|value| value.checked_add(u128::from(quote_interest_carried)))
                 .ok_or(ErrorCode::ReserveUnderflow)?,
             u128::from(market.curve_reserve(MarketAsset::Quote)?)
                 .checked_sub(u128::from(old_quote_hlp_live))
                 .and_then(|value| value.checked_sub(u128::from(base_interest_paid)))
-                .and_then(|value| value.checked_add(u128::from(base_interest_carried)))
                 .ok_or(ErrorCode::ReserveUnderflow)?,
         )
     } else {
@@ -1120,79 +1257,35 @@ pub(crate) fn prepare_concentrated_hlp_transition_from_end(
         // the exact post-swap live reserves from the quoted ordinary point.
         let ordinary_base = market.denormalize_amount_floor(book_base, market.base_side.asset_decimals)?;
         let ordinary_quote = market.denormalize_amount_floor(book_quote, market.quote_side.asset_decimals)?;
-        let base_equity = market.denormalize_amount_floor(base_backing, market.base_side.asset_decimals)?;
-        let quote_equity = market.denormalize_amount_floor(quote_backing, market.quote_side.asset_decimals)?;
-        let mut base = ordinary_base
+        let base_equity = market.denormalize_amount_floor(end.base_hlp_equity, market.base_side.asset_decimals)?;
+        let quote_equity = market.denormalize_amount_floor(end.quote_hlp_equity, market.quote_side.asset_decimals)?;
+        let base = ordinary_base
             .checked_add(base_equity)
             .ok_or(ErrorCode::ReserveUnderflow)?;
-        let mut quote = ordinary_quote
+        let quote = ordinary_quote
             .checked_add(quote_equity)
             .ok_or(ErrorCode::ReserveUnderflow)?;
-        if quote_interest_carried > 0 {
-            base = base
-                .checked_add(quote_interest_carried)
-                .ok_or(ErrorCode::ReserveUnderflow)?;
-        }
-        if base_interest_carried > 0 {
-            quote = quote
-                .checked_add(base_interest_carried)
-                .ok_or(ErrorCode::ReserveUnderflow)?;
-        }
         (u128::from(base), u128::from(quote))
     };
-    // Integer srLP ownership can move the opposite-asset claim by more than
-    // one token atom, especially when the mints have different decimals.
-    // Keep the quoted debt only when it still matches the materialized claim;
-    // otherwise certify the debt against the actual rounded ownership.
     let (final_base_debt_shares, final_base_debt) = if frozen_mask & 1 != 0 {
-        (market.base_hlp_vault.debt_shares, current_base_debt)
+        (base_vault.debt_shares, current_base_debt)
     } else {
-        canonical_debt_for_proportional_claim_with_carry(
-            quote_non_debt_reserve,
-            ownership.base_hlp_srlp_shares,
-            ownership.total_srlp_supply,
-            market.debt.quote_borrow_index_nad,
-            base_interest_carried,
-            if certify_proportional_claim {
-                None
-            } else {
-                Some(market.denormalize_amount_floor(endpoint.base_hlp_quote_debt, market.quote_side.asset_decimals)?)
-            },
-        )?
+        (base_vault.debt_shares, base_vault.debt)
     };
     let (final_quote_debt_shares, final_quote_debt) = if frozen_mask & 2 != 0 {
-        (market.quote_hlp_vault.debt_shares, current_quote_debt)
+        (quote_vault.debt_shares, current_quote_debt)
     } else {
-        canonical_debt_for_proportional_claim_with_carry(
-            base_non_debt_reserve,
-            ownership.quote_hlp_srlp_shares,
-            ownership.total_srlp_supply,
-            market.debt.base_borrow_index_nad,
-            quote_interest_carried,
-            if certify_proportional_claim {
-                None
-            } else {
-                Some(market.denormalize_amount_floor(endpoint.quote_hlp_base_debt, market.base_side.asset_decimals)?)
-            },
-        )?
+        (quote_vault.debt_shares, quote_vault.debt)
     };
     let final_base_hlp_live = if frozen_mask & 1 != 0 {
         market.base_hlp_vault.hlp_live_reserve(MarketAsset::Quote)
-    } else if base_interest_carried == 0 {
-        final_base_debt
     } else {
         final_base_debt
-            .checked_sub(base_interest_carried)
-            .ok_or(ErrorCode::BrokenInvariant)?
     };
     let final_quote_hlp_live = if frozen_mask & 2 != 0 {
         market.quote_hlp_vault.hlp_live_reserve(MarketAsset::Base)
-    } else if quote_interest_carried == 0 {
-        final_quote_debt
     } else {
         final_quote_debt
-            .checked_sub(quote_interest_carried)
-            .ok_or(ErrorCode::BrokenInvariant)?
     };
     // Under the debug flag, print the reconstruction's own inputs. The
     // identity's two sides disagree in the ordinary (non-debt) portion, and
@@ -1201,21 +1294,24 @@ pub(crate) fn prepare_concentrated_hlp_transition_from_end(
     // would make it solver error, or hLP debt, which would make it accounting.
     #[cfg(feature = "debug-hlp-drift")]
     msg!(
-        "hlp-recon base_non_debt={} quote_non_debt={} preserve={} certify={}",
+        "hlp-recon base_non_debt={} quote_non_debt={} preserve={}",
         base_non_debt_reserve,
         quote_non_debt_reserve,
         preserve_current_ordinary_reserves,
-        certify_proportional_claim,
     );
 
     let final_base_curve_reserve = u64::try_from(
         base_non_debt_reserve
+            .checked_sub(u128::from(base_vault.leftover))
+            .ok_or(ErrorCode::ReserveUnderflow)?
             .checked_add(u128::from(final_quote_hlp_live))
             .ok_or(ErrorCode::ReserveOverflow)?,
     )
     .map_err(|_| ErrorCode::ReserveOverflow)?;
     let final_quote_curve_reserve = u64::try_from(
         quote_non_debt_reserve
+            .checked_sub(u128::from(quote_vault.leftover))
+            .ok_or(ErrorCode::ReserveUnderflow)?
             .checked_add(u128::from(final_base_hlp_live))
             .ok_or(ErrorCode::ReserveOverflow)?,
     )
@@ -1224,7 +1320,7 @@ pub(crate) fn prepare_concentrated_hlp_transition_from_end(
     let base_receipt = concentrated_hlp_receipt(
         MarketAsset::Base,
         market.base_hlp_vault.srlp_shares,
-        ownership.base_hlp_srlp_shares,
+        base_vault.srlp_shares,
         current_base_debt,
         final_base_debt,
         base_interest_paid,
@@ -1234,7 +1330,7 @@ pub(crate) fn prepare_concentrated_hlp_transition_from_end(
     let quote_receipt = concentrated_hlp_receipt(
         MarketAsset::Quote,
         market.quote_hlp_vault.srlp_shares,
-        ownership.quote_hlp_srlp_shares,
+        quote_vault.srlp_shares,
         current_quote_debt,
         final_quote_debt,
         quote_interest_paid,
@@ -1244,8 +1340,7 @@ pub(crate) fn prepare_concentrated_hlp_transition_from_end(
 
     let transition = ConcentratedHlpTransition {
         frozen_hlp_mask: frozen_mask,
-        junior_compound: end.junior_compound,
-        junior_seed_compound: end.junior_seed_compound,
+
         expected_curve_revision: market.curve_revision,
         expected_srlp_supply: start_supply,
         expected_base_srlp_shares: market.base_hlp_vault.srlp_shares,
@@ -1258,10 +1353,10 @@ pub(crate) fn prepare_concentrated_hlp_transition_from_end(
         expected_quote_pricing_offset_nad: market.amm.hlp_funding_quote_pricing_offset_nad,
         final_base_pricing_offset_nad: end.base_pricing_offset_nad,
         final_quote_pricing_offset_nad: end.quote_pricing_offset_nad,
-        final_srlp_supply: ownership.total_srlp_supply,
+        final_srlp_supply: total_srlp_supply,
         pricing_translated: false,
-        final_base_srlp_shares: ownership.base_hlp_srlp_shares,
-        final_quote_srlp_shares: ownership.quote_hlp_srlp_shares,
+        final_base_srlp_shares: base_vault.srlp_shares,
+        final_quote_srlp_shares: quote_vault.srlp_shares,
         final_base_debt_shares,
         final_quote_debt_shares,
         final_base_debt,
@@ -1274,6 +1369,10 @@ pub(crate) fn prepare_concentrated_hlp_transition_from_end(
         quote_output_rounding_carry,
         base_interest_paid,
         quote_interest_paid,
+        base_leftover: base_vault.leftover,
+        quote_leftover: quote_vault.leftover,
+        base_forfeited: base_vault.forfeited,
+        quote_forfeited: quote_vault.forfeited,
         base_receipt,
         quote_receipt,
     };
@@ -1325,6 +1424,10 @@ impl ConcentratedHlpTransition {
         }
     }
 
+    pub(crate) fn has_forfeiture(&self) -> bool {
+        self.base_forfeited > 0 || self.quote_forfeited > 0
+    }
+
     /// Whether consuming this plan pays hLP funding out of reserve cash.
     pub(crate) fn pays_funding(&self) -> bool {
         self.base_interest_paid > 0 || self.quote_interest_paid > 0
@@ -1365,10 +1468,6 @@ impl ConcentratedHlpTransition {
         market.frozen_adjusted_inventory(&basis)
     }
 
-    pub(crate) fn debt_deltas(&self) -> (i128, i128) {
-        (self.base_receipt.debt_delta, self.quote_receipt.debt_delta)
-    }
-
     /// Reserve cash each side needs for this plan's funding payments (only
     /// their protocol share leaves cash) and `amount_out` on the output side.
     /// `public` is a public interest settlement `(paid, removed)` in the
@@ -1401,6 +1500,7 @@ impl ConcentratedHlpTransition {
         Ok(floors)
     }
 
+    /// Applies the plan and hands each vault's leftover to its holders.
     /// `protocol` decides how each funding payment's protocol share leaves
     /// cash: `IfCashAllows` only when a spot swap applies its prepared plan.
     pub(crate) fn consume(
@@ -1408,8 +1508,45 @@ impl ConcentratedHlpTransition {
         market: &mut Market,
         protocol: crate::transitions::ProtocolCash,
     ) -> Result<(HlpRebalanceReceipt, HlpRebalanceReceipt)> {
-        let pricing_point = if self.base_interest_paid > 0
-            || self.quote_interest_paid > 0
+        let receipts = self.apply(market, protocol)?;
+        market.publish_hlp_leftovers()?;
+        Ok(receipts)
+    }
+
+    /// `consume` for a trade whose settlement still has a debt to write off.
+    /// The written-off debt has left the debt ledger but not the live reserve,
+    /// so the virtual reserve identity holds only once the caller has booked
+    /// the loss.
+    pub(crate) fn consume_before_write_off(
+        &self,
+        market: &mut Market,
+        protocol: crate::transitions::ProtocolCash,
+    ) -> Result<(HlpRebalanceReceipt, HlpRebalanceReceipt)> {
+        let receipts = self.install(market, protocol)?;
+        market.publish_hlp_leftovers()?;
+        Ok(receipts)
+    }
+
+    /// `consume`, but each leftover waits in its vault: an entry mints first,
+    /// so the entrant holds its part of what its own deposit left over.
+    fn apply(
+        &self,
+        market: &mut Market,
+        protocol: crate::transitions::ProtocolCash,
+    ) -> Result<(HlpRebalanceReceipt, HlpRebalanceReceipt)> {
+        let receipts = self.install(market, protocol)?;
+        market.assert_virtual_reserve_invariant(MarketAsset::Base)?;
+        market.assert_virtual_reserve_invariant(MarketAsset::Quote)?;
+        Ok(receipts)
+    }
+
+    fn install(
+        &self,
+        market: &mut Market,
+        protocol: crate::transitions::ProtocolCash,
+    ) -> Result<(HlpRebalanceReceipt, HlpRebalanceReceipt)> {
+        let pricing_point = if self.pays_funding()
+            || self.has_forfeiture()
             || self.final_base_pricing_offset_nad != 0
             || self.final_quote_pricing_offset_nad != 0
         {
@@ -1478,47 +1615,27 @@ impl ConcentratedHlpTransition {
             ErrorCode::BrokenInvariant
         );
 
-        if let Some((old, new, asset, carry, compound_carry_q64)) = self.junior_compound {
-            require_eq!(market.tranches.junior_reserve_shares, old, ErrorCode::BrokenInvariant);
-            market.tranches.junior_reserve_shares = new;
-            market.tranches.junior_compound_carry_q64 = compound_carry_q64;
-            let side = market.side_mut(MarketAsset::try_from_code(asset)?);
-            side.fees.junior.carry.swap_remainder_bps = carry;
-            let seed = self.junior_seed_compound;
-            if seed > 0 {
-                side.debit_reserve(seed, true)?;
-                side.fees.junior.seed_swap_amount = side
-                    .fees
-                    .junior
-                    .seed_swap_amount
-                    .checked_add(seed)
-                    .ok_or(ErrorCode::MarketMathOverflow)?;
-                side.fees.swap_fee_liability = side
-                    .fees
-                    .swap_fee_liability
-                    .checked_add(seed)
-                    .ok_or(ErrorCode::MarketMathOverflow)?;
-                side.fees.swap_fee_custody_balance = side
-                    .fees
-                    .swap_fee_custody_balance
-                    .checked_add(seed)
-                    .ok_or(ErrorCode::MarketMathOverflow)?;
-            }
-            market.synchronize_tranche_income();
-        }
-
         let mut base_receipt = self.base_receipt;
         let mut quote_receipt = self.quote_receipt;
+        // The protocol's share of a payment that cash cannot pay stays in LP
+        // principal, beside the reserves the plan expects.
+        let (mut base_forgone, mut quote_forgone) = (0, 0);
         if self.quote_interest_paid > 0 {
+            let due = market.base_side.fees.ledger.protocol_share(self.quote_interest_paid)?;
             quote_receipt.protocol_paid = market
                 .settle_funding_interest(MarketAsset::Base, self.quote_interest_paid, 0, protocol)?
                 .protocol_paid;
+            base_forgone = due.saturating_sub(quote_receipt.protocol_paid);
         }
         if self.base_interest_paid > 0 {
+            let due = market.quote_side.fees.ledger.protocol_share(self.base_interest_paid)?;
             base_receipt.protocol_paid = market
                 .settle_funding_interest(MarketAsset::Quote, self.base_interest_paid, 0, protocol)?
                 .protocol_paid;
+            quote_forgone = due.saturating_sub(base_receipt.protocol_paid);
         }
+        market.hold_hlp_leftover(MarketAsset::Base, self.base_leftover)?;
+        market.hold_hlp_leftover(MarketAsset::Quote, self.quote_leftover)?;
         let old_base_hlp_live = market.hlp_live_reserve(MarketAsset::Base)?;
         let old_quote_hlp_live = market.hlp_live_reserve(MarketAsset::Quote)?;
         let identity_base_live = market
@@ -1586,12 +1703,16 @@ impl ConcentratedHlpTransition {
             );
         }
         require!(
-            identity_base_curve_reserve
-                .abs_diff((self.final_base_curve_reserve as u128) + u128::from(self.base_output_rounding_carry))
-                <= MAX_CONCENTRATED_HLP_LIVE_DUST_ATOMS
-                && identity_quote_curve_reserve
-                    .abs_diff((self.final_quote_curve_reserve as u128) + u128::from(self.quote_output_rounding_carry))
-                    <= MAX_CONCENTRATED_HLP_LIVE_DUST_ATOMS,
+            identity_base_curve_reserve.abs_diff(
+                u128::from(self.final_base_curve_reserve)
+                    + u128::from(self.base_output_rounding_carry)
+                    + u128::from(base_forgone)
+            ) <= MAX_CONCENTRATED_HLP_LIVE_DUST_ATOMS
+                && identity_quote_curve_reserve.abs_diff(
+                    u128::from(self.final_quote_curve_reserve)
+                        + u128::from(self.quote_output_rounding_carry)
+                        + u128::from(quote_forgone)
+                ) <= MAX_CONCENTRATED_HLP_LIVE_DUST_ATOMS,
             ErrorCode::BrokenInvariant
         );
         market.base_side.shares.srlp_supply = self.final_srlp_supply;
@@ -1600,6 +1721,7 @@ impl ConcentratedHlpTransition {
         market.amm.hlp_funding_base_pricing_offset_nad = self.final_base_pricing_offset_nad;
         market.amm.hlp_funding_quote_pricing_offset_nad = self.final_quote_pricing_offset_nad;
         market.quote_hlp_vault.srlp_shares = self.final_quote_srlp_shares;
+        market.checkpoint_curve_depth_per_share()?;
         market.base_hlp_vault.debt_shares = self.final_base_debt_shares;
         market.quote_hlp_vault.debt_shares = self.final_quote_debt_shares;
         if self.frozen_hlp_mask & 1 == 0 {
@@ -1614,6 +1736,10 @@ impl ConcentratedHlpTransition {
         market.quote_hlp_vault.quote_hlp_live_reserve = 0;
         market.base_side.reserves.live_reserve = identity_base_live;
         market.quote_side.reserves.live_reserve = identity_quote_live;
+        // Use only the cash remaining after ordinary settlements. No IOU
+        // survives the rebuild. Keep the pre-payment spot on the new inventory.
+        market.base_side.pay_hlp_forfeiture(self.base_forfeited)?;
+        market.quote_side.pay_hlp_forfeiture(self.quote_forfeited)?;
         if let Some(point) = pricing_point {
             market.preserve_hlp_pricing_point(point)?;
         }
@@ -1625,10 +1751,8 @@ impl ConcentratedHlpTransition {
             market.quote_hlp_vault.last_nav_nad = self.quote_receipt.nav_nad;
             market.quote_hlp_vault.residual_exposure = 0;
         }
-        market.assert_virtual_reserve_invariant(MarketAsset::Base)?;
-        market.assert_virtual_reserve_invariant(MarketAsset::Quote)?;
-        // Installed debt above its principal equals the carried funding the
-        // settlement left recognized; recognition absorbs any rounding atom.
+        // An active vault's installed debt is its principal; recognition
+        // absorbs any rounding atom.
         market.recognize_interest(MarketAsset::Base)?;
         market.recognize_interest(MarketAsset::Quote)?;
         Ok((base_receipt, quote_receipt))
@@ -1706,7 +1830,7 @@ impl Market {
                 entry.0 = 0;
             }
         }
-        let nav_before = hlp_share_nav_nad_with_prices(market, target_asset, pre_prices)?;
+        let nav_before = hlp_nav_bounds(market, target_asset, pre_prices)?;
         checkpoint_hlp_yield_from_srlp(market, MarketAsset::Base)?;
         checkpoint_hlp_yield_from_srlp(market, MarketAsset::Quote)?;
         // The vault's new srLP is minted against curve reserves, which exclude
@@ -1726,13 +1850,24 @@ impl Market {
             .map_err(|_| ErrorCode::MarketMathOverflow)?,
             None => 0,
         };
+        let rounding = market.entry_rounding(target_asset, pre_prices)?;
         let backing_amount = deposit_amount
             .checked_sub(bucket_premium)
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-        require!(backing_amount > 0, ErrorCode::AmountZero);
-        // Credit the bucket first: a premium past a full bucket enters LP
-        // principal, and the end state below must include it.
-        market.credit_protected_recenter_reserve(target_asset, bucket_premium)?;
+            .ok_or(ErrorCode::MarketMathOverflow)?
+            .saturating_sub(rounding.total());
+        require!(
+            backing_amount > 0,
+            if supply_before == 0 || restart {
+                ErrorCode::HlpFirstDepositTooSmall
+            } else {
+                ErrorCode::AmountZero
+            }
+        );
+        market.pay_settlement_rounding(target_asset, rounding)?;
+        // The premium buys the entry's share of the bucket, so all of it is
+        // locked there, past the bucket's cap if need be: crediting any of it
+        // to one side's reserve would move the price.
+        market.lock_protected_recenter_reserve(target_asset, bucket_premium)?;
         let mut end = market.integrated_curve_state_nad()?;
         let value = market.normalize_amount(backing_amount as u128, market.side(target_asset).asset_decimals)?;
         let equity = match target_asset {
@@ -1741,13 +1876,13 @@ impl Market {
         };
         *equity = equity.checked_add(value).ok_or(ErrorCode::MarketMathOverflow)?;
         market.side_mut(target_asset).credit_reserve(backing_amount, true)?;
-        let transition = prepare_concentrated_hlp_transition_from_end(market, end, false, true, 0, 0)?;
+        let transition =
+            prepare_concentrated_hlp_transition_from_end(market, end, false, pre_prices.base_in_quote_e18(), 0, 0)?;
         let principal_before = [
             market.quote_hlp_vault.debt_principal,
             market.base_hlp_vault.debt_principal,
         ];
-        let (base_rebalance, quote_rebalance) =
-            transition.consume(market, crate::transitions::ProtocolCash::Required)?;
+        let (base_rebalance, quote_rebalance) = transition.apply(market, crate::transitions::ProtocolCash::Required)?;
         for asset in [MarketAsset::Base, MarketAsset::Quote] {
             let principal_after = match asset {
                 MarketAsset::Base => market.quote_hlp_vault.debt_principal,
@@ -1769,7 +1904,16 @@ impl Market {
                 MarketAsset::Quote => market.quote_hlp_vault.mint_hlp(deposit_amount)?,
             }
         }
-        let nav_after = hlp_share_nav_nad_with_prices(market, target_asset, pre_prices)?;
+        // The leftover is the vault's too, and reaches the holders below.
+        let leftover = match target_asset {
+            MarketAsset::Base => transition.base_leftover,
+            MarketAsset::Quote => transition.quote_leftover,
+        };
+        let leftover = market
+            .normalize_amount(u128::from(leftover), market.side(target_asset).asset_decimals)?
+            .checked_mul(hlp_exact_nav_precision(market)?)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        let nav_after = hlp_nav_bounds(market, target_asset, pre_prices)?;
         let hlp_amount = if supply_before == 0 || restart {
             // The first cohort must borrow. One whose borrowed claim rounds
             // below a debt atom owns srLP without a hedge, and a dust cohort
@@ -1781,55 +1925,19 @@ impl Market {
                 MarketAsset::Quote => market.quote_hlp_vault.debt_shares,
             };
             require!(first_debt_shares > 0, ErrorCode::HlpFirstDepositTooSmall);
-            require!(nav_after > 0, ErrorCode::AmountZero);
+            require!(nav_after.0 > 0 || leftover > 0, ErrorCode::AmountZero);
             deposit_amount
         } else {
-            let delta = nav_after
-                .checked_sub(nav_before)
-                .ok_or(ErrorCode::MarketMathOverflow)?
-                .min(value);
-            require!(delta > 0, ErrorCode::AmountZero);
-            require!(nav_before > 0, ErrorCode::MarketMathOverflow);
-            // Price the new shares against the post-entry NAV net of the
-            // credited value. When the entry's own rebalance rounds extra
-            // value into the vault, that surplus stays with existing holders
-            // instead of being redeemable by the entrant; otherwise this is
-            // the pre-entry NAV.
-            //
-            // Swap fees waiting for the next slot's payout were earned by the
-            // holders of record, but the payout spreads them over every
-            // receipt live at that time. Each new receipt also pays its share
-            // of them into the vault's value, and an entrant that stays into
-            // the payout gets exactly that back.
-            let vault = match target_asset {
-                MarketAsset::Base => &market.base_hlp_vault,
-                MarketAsset::Quote => &market.quote_hlp_vault,
-            };
-            let waiting_nad = if vault.hlp_supply == 0 {
-                0
-            } else {
-                let waiting = asset_value_in_target_nad_with_prices(
-                    market,
-                    pre_prices,
-                    MarketAsset::Base,
-                    vault.unallocated_base_swap_fee_amount,
-                    target_asset,
-                )?
-                .checked_add(asset_value_in_target_nad_with_prices(
-                    market,
-                    pre_prices,
-                    MarketAsset::Quote,
-                    vault.unallocated_quote_swap_fee_amount,
-                    target_asset,
-                )?)
-                .ok_or(ErrorCode::MarketMathOverflow)?;
-                mul_div_ceil_u128(waiting, supply_before as u128, vault.hlp_supply as u128)?
-            };
-            let holder_value = (nav_after - delta)
-                .checked_add(waiting_nad)
-                .ok_or(ErrorCode::MarketMathOverflow)?;
-            let amount = u64::try_from(mul_div_u128(delta, supply_before as u128, holder_value)?)
-                .map_err(|_| ErrorCode::MarketMathOverflow)?;
+            require!(nav_before.0 > 0, ErrorCode::MarketMathOverflow);
+            let amount = hlp_repeat_mint(
+                market,
+                target_asset,
+                pre_prices,
+                nav_before.1,
+                nav_after,
+                leftover,
+                value,
+            )?;
             require!(amount > 0, ErrorCode::AmountZero);
             match target_asset {
                 MarketAsset::Base => market.base_hlp_vault.mint_hlp(amount)?,
@@ -1837,6 +1945,7 @@ impl Market {
             }
             amount
         };
+        market.publish_hlp_leftovers()?;
         require_gte!(hlp_amount, min_hlp_amount, ErrorCode::SlippageExceeded);
         let post_prices = current_hlp_curve_prices(market)?;
         for asset in [MarketAsset::Base, MarketAsset::Quote] {
@@ -1857,42 +1966,27 @@ impl Market {
                 &market.quote_hlp_vault
             };
             let new_supply = vault.principal_supply()?;
-            if old_supply > 0 {
-                if pre_entry.disposition == HlpEntryDisposition::ControllerGranularityLimited {
-                    let pre_residual = pre_entry.residual_exposure.unsigned_abs();
-                    let post_residual = post_entry.residual_exposure.unsigned_abs();
-                    require!(
-                        post_entry.nav_nad >= pre_entry.nav_nad
-                            && post_residual <= pre_residual
-                            && (post_entry.residual_exposure == 0
-                                || post_entry.residual_exposure.is_negative()
-                                    == pre_entry.residual_exposure.is_negative())
-                            && ratio_lte_full_width(
-                                post_residual,
-                                post_entry.nav_nad,
-                                pre_residual,
-                                pre_entry.nav_nad,
-                            )?
-                            && ratio_lte_full_width(
-                                post_residual,
-                                new_supply as u128,
-                                pre_residual,
-                                old_supply as u128,
-                            )?
-                            && ratio_lte_full_width(
-                                pre_entry.nav_nad,
-                                old_supply as u128,
-                                post_entry.nav_nad,
-                                new_supply as u128,
-                            )?,
-                        ErrorCode::HlpSettlementUnavailable
-                    );
-                } else {
-                    require!(
-                        post_entry.disposition == HlpEntryDisposition::Settled,
-                        ErrorCode::HlpSettlementUnavailable
-                    );
-                }
+            // A settled vault moved by whole-atom rounding at most, wherever it
+            // started. One that settlement could not finish must already have
+            // been too coarse to rebalance, and may not end any worse.
+            if old_supply > 0 && post_entry.disposition != HlpEntryDisposition::Settled {
+                let pre_residual = pre_entry.residual_exposure.unsigned_abs();
+                let post_residual = post_entry.residual_exposure.unsigned_abs();
+                require!(
+                    pre_entry.disposition == HlpEntryDisposition::ControllerGranularityLimited
+                        && post_entry.nav_nad >= pre_entry.nav_nad
+                        && post_residual <= pre_residual
+                        && post_entry.residual_exposure.is_negative() == pre_entry.residual_exposure.is_negative()
+                        && ratio_lte_full_width(post_residual, post_entry.nav_nad, pre_residual, pre_entry.nav_nad)?
+                        && ratio_lte_full_width(post_residual, new_supply as u128, pre_residual, old_supply as u128)?
+                        && ratio_lte_full_width(
+                            pre_entry.nav_nad,
+                            old_supply as u128,
+                            post_entry.nav_nad,
+                            new_supply as u128,
+                        )?,
+                    ErrorCode::HlpSettlementUnavailable
+                );
             }
             let vault = if asset == MarketAsset::Base {
                 &mut market.base_hlp_vault
@@ -1964,6 +2058,199 @@ impl Market {
         u64::try_from(value).map_err(|_| ErrorCode::MarketMathOverflow.into())
     }
 
+    /// The funding a vault holds to hedge `amount` of its target asset at the
+    /// symmetric EMA price. A vault hedges on the pool's ownership basis: the
+    /// priced curve plus what lies off it (the unpriced remainder of paid
+    /// funding and a frozen vault's carve-outs). That difference is stored and
+    /// no swap moves it, so it is carried from the curve's point at the spot
+    /// price to its point at the EMA, where the basis's ratio sizes the hedge.
+    /// A swap in the same transaction moves neither the EMA nor the carry; at
+    /// an EMA equal to the spot price this is the deposit's own sizing.
+    pub(crate) fn hlp_funding_at_ema(&self, target: MarketAsset, amount: u64) -> Result<u64> {
+        let basis = self.hlp_basis_at_ema(target)?;
+        self.hlp_funding_on_basis(target, amount, basis)
+    }
+
+    /// The ownership basis `hlp_funding_at_ema` sizes a hedge on, as
+    /// `(target, borrowed)` reserves in market amount units.
+    pub(crate) fn hlp_basis_at_ema(&self, target: MarketAsset) -> Result<(u128, u128)> {
+        if self.oracle.policy.lambda_bps > 0 {
+            // An oracle-guided market: an oracle report moves its price
+            // without moving reserves, which the curve's geometry would
+            // magnify. Count the deposit at its value at the symmetric EMA
+            // price instead (decided with the user, 2026-12-24).
+            let price = match target {
+                MarketAsset::Base => self.risk.base_price_ema_e18,
+                MarketAsset::Quote => self.risk.quote_price_ema_e18,
+            };
+            require!(price > 0, ErrorCode::InvalidSettlementPrice);
+            return Ok((crate::constants::PRICE_SCALE, price));
+        }
+        let ema = self.risk.base_price_ema_e18;
+        let cache = self.amm.concentrated_curve_cache;
+        let geometry = cache.geometry()?;
+        let spot = self
+            .current_concentrated_spot_price_e18()?
+            .ok_or(ErrorCode::InsufficientLiquidity)?;
+        let at_spot = geometry.point_at_price_e18_prevalidated(spot, cache.tail_liquidity)?;
+        let at_ema = geometry.point_at_price_e18_prevalidated(ema, cache.tail_liquidity)?;
+        let (basis_base, basis_quote) = self.integrated_curve_state_nad()?.ownership_basis()?;
+        let carry = |ema: u128, basis: u128, spot: u128| -> Result<u128> {
+            let signed = |value: u128| i128::try_from(value).map_err(|_| ErrorCode::MarketMathOverflow);
+            let value = signed(ema)?
+                .checked_add(signed(basis)?)
+                .and_then(|value| value.checked_sub(signed(spot).ok()?))
+                .ok_or(ErrorCode::MarketMathOverflow)?;
+            u128::try_from(value).map_err(|_| ErrorCode::InsufficientLiquidity.into())
+        };
+        let base = carry(at_ema.base_reserve, basis_base, at_spot.base_reserve)?;
+        let quote = carry(at_ema.quote_reserve, basis_quote, at_spot.quote_reserve)?;
+        let (target_reserve, borrowed_reserve) = match target {
+            MarketAsset::Base => (base, quote),
+            MarketAsset::Quote => (quote, base),
+        };
+        require!(target_reserve > 0, ErrorCode::InsufficientLiquidity);
+        Ok((target_reserve, borrowed_reserve))
+    }
+
+    /// The funding a hedge of `amount` takes on `basis` (see `hlp_basis_at_ema`).
+    pub(crate) fn hlp_funding_on_basis(&self, target: MarketAsset, amount: u64, basis: (u128, u128)) -> Result<u64> {
+        let (target_reserve, borrowed_reserve) = basis;
+        let amount_nad = self.normalize_amount(u128::from(amount), self.side(target).asset_decimals)?;
+        let funding_nad = mul_div_u128(amount_nad, borrowed_reserve, target_reserve)?;
+        self.denormalize_amount_floor(funding_nad, self.side(target.opposite()).asset_decimals)
+    }
+
+    /// The day's hLP funding limit for deposits into `target`'s vault: a share
+    /// of the borrowed asset's borrow depth, as for the borrow limit.
+    pub(crate) fn hlp_daily_funding_limit(&self, target: MarketAsset) -> Result<u64> {
+        self.daily_limit_for_side(target.opposite(), self.hlp_funding_limit.max_daily_bps)
+    }
+
+    /// Frees the day's capacity an hLP exit's payout carries, at the measure a
+    /// deposit counts. Run on the final curve, as the count is. An exit never
+    /// fails on it: without a price to measure at, the capacity drains with
+    /// time instead.
+    pub(crate) fn release_hlp_exit_funding(&mut self, target: MarketAsset, payout: u64) {
+        let freed = self.hlp_funding_at_ema(target, payout).unwrap_or(0);
+        self.hlp_funding_limit
+            .bucket_mut(target.opposite())
+            .record_repayment(freed);
+    }
+
+    /// Counts an hLP deposit against the day's funding limit for the asset its
+    /// vault borrows, on the final curve after the deposit, measured, like the borrow limit, on that asset's borrow
+    /// depth. A deposit past it is refused. It counts the funding the deposit
+    /// carries at the EMA price, and an exit frees the same measure of its
+    /// payout, so a push around either moves nothing.
+    /// `limit` is the day's limit sized on the pool before the deposit
+    /// (`hlp_daily_funding_limit`), so a deposit does not change its own
+    /// allowance and the deposit preview quotes it exactly.
+    pub(crate) fn record_hlp_deposit_funding(
+        &mut self,
+        target: MarketAsset,
+        deposit_credit: u64,
+        slot: u64,
+        limit: u64,
+    ) -> Result<()> {
+        let added = self.hlp_funding_at_ema(target, deposit_credit)?;
+        if added == 0 {
+            return Ok(());
+        }
+        let borrowed = target.opposite();
+        let period_ms = self.hlp_funding_limit.risk.hlp_period_ms();
+        let bucket = self.hlp_funding_limit.bucket_mut(borrowed);
+        require_gte!(
+            bucket.remaining(limit, slot, period_ms)?,
+            added,
+            ErrorCode::HlpDailyLimitExceeded
+        );
+        bucket.record_borrow(added, limit, slot, period_ms)
+    }
+
+    /// Settles all the funding the active vaults owe, as every swap does, with
+    /// no trade: no tokens move and the price stays. An exit that runs it first
+    /// repays its vault's debt from the vault's own claim, with no sale on the
+    /// curve, which a thin ordinary inventory may not take. Returns each
+    /// vault's rebalance, or none when nothing is owed.
+    pub(crate) fn settle_hlp_funding(&mut self) -> Result<Option<[HlpRebalanceReceipt; 2]>> {
+        if !self.hlp_funding_accrued()? {
+            return Ok(None);
+        }
+        self.rebuild_hlp_vaults().map(Some)
+    }
+
+    /// An srLP entry or exit given the vaults' srLP accounts (`prefix`)
+    /// settles a pending vault residual first, as the next swap would, so the
+    /// move is priced pro rata and leaves no residual to settle at a later
+    /// mark; a move that leaves one (an entry beside a held bucket) settles it
+    /// after itself too. Without the accounts the move itself is refused while
+    /// such a rebuild is needed (`ordinary_book_for_share_move`). Returns the
+    /// rebuild for the handler to apply to the vaults' srLP accounts.
+    pub(crate) fn rebuild_for_share_move(&mut self, prefix: bool) -> Result<Option<[HlpRebalanceReceipt; 2]>> {
+        // A pending residual the next swap could settle: the move must not
+        // price it. Where swaps cannot price the market (no book) there is no
+        // rebuild to wait for, and moves are paid pro rata.
+        if !prefix || !self.hlp_residual_pending()? || self.ordinary_book()?.is_none() {
+            return Ok(None);
+        }
+        self.rebuild_hlp_vaults().map(Some)
+    }
+
+    /// Rebuilds the active vaults at the mark, as every swap does, with no
+    /// trade: settles the funding they owe and any residual a write-off,
+    /// close, bucket entry or release left. No tokens move and the price
+    /// stays; the vaults' srLP mints and burns are the caller's to apply.
+    pub(crate) fn rebuild_hlp_vaults(&mut self) -> Result<[HlpRebalanceReceipt; 2]> {
+        checkpoint_hlp_yield_from_srlp(self, MarketAsset::Base)?;
+        checkpoint_hlp_yield_from_srlp(self, MarketAsset::Quote)?;
+        let plan = prepare_concentrated_hlp_transition_at_current_state(self)?;
+        let (mut base, mut quote) = plan.consume(self, crate::transitions::ProtocolCash::IfCashAllows)?;
+        // As after a swap's rebuild: the gap an external write-off opened is
+        // closed, and a held bucket's pricing re-anchors.
+        if !self.hlp_frozen(MarketAsset::Base) {
+            self.base_hlp_vault.write_off_recovery_exempt = 0;
+        }
+        if !self.hlp_frozen(MarketAsset::Quote) {
+            self.quote_hlp_vault.write_off_recovery_exempt = 0;
+        }
+        self.amm.bucket_price_anchor = false;
+        if (plan.pays_funding() || plan.has_forfeiture()) && !self.curve_wiped() {
+            // Paid funding kept the priced point, which can scale it down
+            // after the curve was last fitted. Refit, so what follows (the
+            // exit's quote and its risk observation) reads the final depth.
+            let slot = Clock::get().map(|clock| clock.slot).unwrap_or(self.last_update_slot);
+            self.checkpoint_amm_neutral_inventory_raw(slot, None)?;
+        }
+        self.complete_installed_hedge(self.last_update_slot, None, &mut base, &mut quote)?;
+        Ok([base, quote])
+    }
+
+    /// An hLP exit keeps the price, like every LP exit: the priced point is
+    /// `before`, scaled down its price ray only as far as the inventory left
+    /// requires, and the rest of the inventory stays unpriced remainder. The
+    /// exit's change to the ordinary inventory is off that ray whenever the
+    /// vaults' hedge is stale (a write-off, flash close or terminal close left
+    /// the rebuild to the next swap) or the exit pays funding; pricing it
+    /// would move the price by a non-trade event. A scaled point is refitted
+    /// here, so the vault's NAV and settlement price the exit records next
+    /// read the curve the exit leaves.
+    fn keep_hlp_exit_pricing_point(
+        &mut self,
+        before: crate::transitions::amm::ConcentratedCurvePoint,
+        slot: u64,
+    ) -> Result<()> {
+        // A pool left with only the locked minimum is reset by its checkpoint.
+        if self.curve_wiped() || self.base_side.shares.srlp_supply == MIN_LIQUIDITY {
+            return Ok(());
+        }
+        self.preserve_hlp_pricing_point(before)?;
+        if self.ordinary_curve_point_nad()? != before {
+            self.checkpoint_amm_neutral_inventory_raw(slot, None)?;
+        }
+        Ok(())
+    }
+
     pub fn withdraw_single_sided(
         &mut self,
         target_asset: MarketAsset,
@@ -2013,6 +2300,7 @@ impl Market {
         checkpoint_hlp_yield_from_srlp(market, target_asset)?;
         let pricing_point_before = market.ordinary_curve_point_nad()?;
         let mut final_spot = None;
+        let slot = Clock::get().map(|clock| clock.slot).unwrap_or(market.last_update_slot);
         let vault = match target_asset {
             MarketAsset::Base => &market.base_hlp_vault,
             MarketAsset::Quote => &market.quote_hlp_vault,
@@ -2068,9 +2356,7 @@ impl Market {
                     )?
                     .protocol_paid;
                 market.base_hlp_vault.burn_hlp(hlp_amount)?;
-                if interest_paid > 0 {
-                    market.preserve_hlp_pricing_point(pricing_point_before)?;
-                }
+                market.keep_hlp_exit_pricing_point(pricing_point_before, slot)?;
                 if market.base_hlp_vault.hlp_supply == 0 {
                     require_eq!(
                         market.base_side.reserves.base_hlp_backing_inventory,
@@ -2159,9 +2445,7 @@ impl Market {
                     )?
                     .protocol_paid;
                 market.quote_hlp_vault.burn_hlp(hlp_amount)?;
-                if interest_paid > 0 {
-                    market.preserve_hlp_pricing_point(pricing_point_before)?;
-                }
+                market.keep_hlp_exit_pricing_point(pricing_point_before, slot)?;
                 if market.quote_hlp_vault.hlp_supply == 0 {
                     require_eq!(
                         market.base_side.reserves.quote_hlp_backing_inventory,
@@ -2209,14 +2493,6 @@ impl Market {
         // Share-burn rounding in the debt clearance can leave an atom of
         // funding drift; recognition settles it.
         market.recognize_interest(target_asset.opposite())?;
-        let slot = Clock::get().map(|clock| clock.slot).unwrap_or(market.last_update_slot);
-        if receipt.interest_paid > 0 && !market.curve_wiped() {
-            // Paid funding kept the priced point, which can scale it down
-            // after the curve was last fitted. Refit, so risk observes the
-            // final depth rather than the depth before the payment.
-            market.checkpoint_amm_neutral_inventory_raw(slot, None)?;
-            final_spot = None;
-        }
         if let Some(spot) = final_spot {
             // NAV checkpointing changes no curve inputs. Share its exact price
             // with risk rather than evaluating the identical geometry twice.
@@ -2300,20 +2576,62 @@ fn settled_close_target_amount(
     if borrowed_redeemed == debt_repaid {
         return Ok(target_redeemed);
     }
-
     let start = market.ordinary_curve_point_nad()?;
     let geometry = market
         .current_concentrated_curve_geometry()?
         .ok_or(ErrorCode::BrokenInvariant)?;
     // On a positive-weight market the executable price is the oracle-bounded
-    // mark, not the native curve's. The native quote keeps its price impact;
-    // the bounded mark caps it in the pool's favour, so an exit never converts
-    // its imbalance at a better price than either one.
+    // mark, not the native curve's. The native price caps it in the pool's
+    // favour, so an exit never converts its imbalance at a better price than
+    // either one.
     let bounds = match market.bounded_curve()? {
         Some(curve) => Some(curve.price_bounds_e18(start)?),
         None => None,
     };
     let borrowed_asset = target_asset.opposite();
+    let (borrowed_decimals, target_decimals) = (
+        market.side(borrowed_asset).asset_decimals,
+        market.side(target_asset).asset_decimals,
+    );
+    // The claim differs from the debt by the exit's part of its vault's
+    // residual: what a write-off, close, share move or funding left since the
+    // last rebuild. The next swap settles that residual with the other srLP
+    // at the mark, with no price impact, so the exit settles its part the same
+    // way and is paid what a dust swap first would pay it; the exchange leaves
+    // the ordinary book as it was (the vault's equity at the mark leaves with
+    // its part of the debt). Without an ordinary book (it would be negative on
+    // an axis, and no rebuild could settle there either) the exit trades on
+    // the curve, with its price impact.
+    if market
+        .integrated_curve_state_nad()
+        .and_then(|state| state.book_ordinary())
+        .is_ok()
+    {
+        let native = geometry.spot_price_e18_prevalidated(start)?;
+        // The lower and the higher mark, each in the pool's favour where used.
+        let (low, high) = bounds.map_or((native, native), |(low, high)| (low.min(native), high.max(native)));
+        if borrowed_redeemed > debt_repaid {
+            let surplus_nad =
+                market.normalize_amount(u128::from(borrowed_redeemed - debt_repaid), borrowed_decimals)?;
+            // Selling the surplus: the mark that yields less target.
+            let target_nad = match borrowed_asset {
+                MarketAsset::Base => Price::value_at(surplus_nad, low, Rounding::Down)?,
+                MarketAsset::Quote => Price::amount_for(surplus_nad, high, Rounding::Down)?,
+            };
+            return target_redeemed
+                .checked_add(market.denormalize_amount_floor(target_nad, target_decimals)?)
+                .ok_or_else(|| ErrorCode::MarketMathOverflow.into());
+        }
+        let shortfall_nad = market.normalize_amount(u128::from(debt_repaid - borrowed_redeemed), borrowed_decimals)?;
+        // Covering the shortfall: the mark that retains more target.
+        let target_nad = match target_asset {
+            MarketAsset::Base => Price::amount_for(shortfall_nad, low, Rounding::Up)?,
+            MarketAsset::Quote => Price::value_at(shortfall_nad, high, Rounding::Up)?,
+        };
+        let target_retained = market.denormalize_amount_ceil(target_nad, target_decimals)?;
+        require_gte!(target_redeemed, target_retained, ErrorCode::HlpSettlementUnavailable);
+        return Ok(target_redeemed - target_retained);
+    }
     if borrowed_redeemed > debt_repaid {
         let surplus_borrowed = borrowed_redeemed
             .checked_sub(debt_repaid)
@@ -2324,8 +2642,14 @@ fn settled_close_target_amount(
             MarketAsset::Base => ConcentratedCurveDirection::BaseToQuote,
             MarketAsset::Quote => ConcentratedCurveDirection::QuoteToBase,
         };
-        let quote = geometry.quote_exact_in(start, surplus_nad, direction)?;
-        let mut target_nad = quote.amount_out;
+        // A surplus worth less than one curve unit of the target sells for
+        // nothing: the pool keeps it, as it keeps the floor of every quote,
+        // and the exit goes through. Only a trade that pays nothing is refused.
+        let mut target_nad = match geometry.quote_exact_in(start, surplus_nad, direction) {
+            Ok(quote) => quote.amount_out,
+            Err(error) if error == anchor_lang::error::Error::from(ErrorCode::InsufficientOutputAmount) => 0,
+            Err(error) => return Err(error),
+        };
         if let Some((low, high)) = bounds {
             // Selling the surplus: the bound that yields less target.
             let bounded = match borrowed_asset {
@@ -2375,6 +2699,15 @@ pub(crate) struct HlpCurvePrices {
 impl HlpCurvePrices {
     pub(super) const fn base_in_quote_e18(self) -> u128 {
         self.base_in_quote_e18
+    }
+
+    /// The value of `amount` of one asset in the other's unit, or itself.
+    pub(super) fn convert(self, amount: u128, from: MarketAsset, to: MarketAsset, rounding: Rounding) -> Result<u128> {
+        match (from, to) {
+            (MarketAsset::Base, MarketAsset::Quote) => Price::value_at(amount, self.base_in_quote_e18, rounding),
+            (MarketAsset::Quote, MarketAsset::Base) => Price::amount_for(amount, self.base_in_quote_e18, rounding),
+            _ => Ok(amount),
+        }
     }
 }
 
@@ -2471,12 +2804,7 @@ pub(crate) fn current_hlp_entry_state_with_prices(
     prices: HlpCurvePrices,
 ) -> Result<HlpEntryState> {
     let valuation = current_hlp_valuation_with_prices(market, target_asset, prices)?;
-    let residual_exposure = recognized_hlp_residual_exposure(
-        valuation.ideal_delta,
-        valuation.nav_nad,
-        market.amount_decimals()?,
-        hlp_debt_step_residual_nad(market, target_asset, prices)?,
-    );
+    let residual_exposure = recognized_hlp_residual_exposure(market, target_asset, valuation)?;
     let disposition = if residual_exposure == 0 {
         HlpEntryDisposition::Settled
     } else if !valuation.proportional_hedge_available || valuation.nav_nad == 0 {
@@ -2659,12 +2987,7 @@ pub(crate) fn checkpoint_one_hlp_with_prices(
 ) -> Result<i128> {
     let valuation = current_hlp_valuation_with_prices(market, target_asset, prices)?;
     let nav = valuation.nav_nad;
-    let ideal_delta = recognized_hlp_residual_exposure(
-        valuation.ideal_delta,
-        nav,
-        market.amount_decimals()?,
-        hlp_debt_step_residual_nad(market, target_asset, prices)?,
-    );
+    let ideal_delta = recognized_hlp_residual_exposure(market, target_asset, valuation)?;
     let vault = match target_asset {
         MarketAsset::Base => &mut market.base_hlp_vault,
         MarketAsset::Quote => &mut market.quote_hlp_vault,
@@ -2755,6 +3078,159 @@ pub(super) fn hlp_share_nav_nad_with_prices(
         .ok_or_else(|| ErrorCode::Undercollateralized.into())
 }
 
+/// Parts of one market unit an entry reads the vault's value in. The atoms of a
+/// mint with twelve or more decimals are the market's unit, so whole units
+/// would round like whole atoms. Where the mints' decimals are further apart
+/// than that, the largest amounts leave no room for parts, and a unit is worth
+/// nothing.
+fn hlp_exact_nav_precision(market: &Market) -> Result<u128> {
+    let coarser = market.base_side.asset_decimals.min(market.quote_side.asset_decimals);
+    let fits = market.amount_decimals()? - coarser <= MIN_AMOUNT_DECIMALS;
+    Ok(if fits { 1 << 20 } else { 1 })
+}
+
+/// Both bounds use the same pre-entry mark and the indexed whole-atom debt.
+/// Round claims and liabilities in opposite directions at each conversion.
+#[inline(never)]
+fn hlp_nav_bounds(market: &Market, target_asset: MarketAsset, prices: HlpCurvePrices) -> Result<(u128, u128)> {
+    let vault = match target_asset {
+        MarketAsset::Base => &market.base_hlp_vault,
+        MarketAsset::Quote => &market.quote_hlp_vault,
+    };
+    if vault.hlp_supply == 0 {
+        return Ok((0, 0));
+    }
+    let precision = hlp_exact_nav_precision(market)?;
+    let precise = |value_nad: u128| -> Result<u128> {
+        value_nad
+            .checked_mul(precision)
+            .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
+    };
+    let claim = |asset: MarketAsset| -> Result<(u128, u128)> {
+        if vault.srlp_shares == 0 {
+            return Ok((0, 0));
+        }
+        let side = market.side(asset);
+        let reserve = market.normalize_amount(u128::from(market.curve_reserve(asset)?), side.asset_decimals)?;
+        let (lo, rem) = mul_div_rem_u128(
+            precise(reserve)?,
+            u128::from(vault.srlp_shares),
+            u128::from(side.shares.srlp_supply),
+        )?;
+        let hi = lo
+            .checked_add(u128::from(rem != 0))
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        Ok((
+            prices.convert(lo, asset, target_asset, Rounding::Down)?,
+            prices.convert(hi, asset, target_asset, Rounding::Up)?,
+        ))
+    };
+    let borrowed = target_asset.opposite();
+    let debt = precise(market.normalize_amount(
+        Debt::shares_to_debt(vault.debt_shares, market.debt.borrow_index(borrowed))?,
+        market.side(borrowed).asset_decimals,
+    )?)?;
+    let own = claim(target_asset)?;
+    let other = claim(borrowed)?;
+    let net = |x: u128, y: u128, rounding| -> Result<u128> {
+        let owed = prices.convert(debt, borrowed, target_asset, rounding)?;
+        x.checked_add(y)
+            .ok_or(ErrorCode::MarketMathOverflow)?
+            .checked_sub(owed)
+            .ok_or_else(|| ErrorCode::Undercollateralized.into())
+    };
+    Ok((net(own.0, other.0, Rounding::Up)?, net(own.1, other.1, Rounding::Down)?))
+}
+
+/// Price an additional mint at the frozen mark. Principal uses all P receipts.
+/// Waiting fees and the live leftover use only H live receipts. The mint
+/// satisfies separate limits for the incumbent cohort and the entrant.
+/// See Dusk.Accounting.EntryCheck for both inequalities.
+#[inline(never)]
+fn hlp_repeat_mint(
+    market: &Market,
+    target: MarketAsset,
+    prices: HlpCurvePrices,
+    before: u128,
+    after: (u128, u128),
+    leftover: u128,
+    backing_nad: u128,
+) -> Result<u64> {
+    let vault = match target {
+        MarketAsset::Base => &market.base_hlp_vault,
+        MarketAsset::Quote => &market.quote_hlp_vault,
+    };
+    let principal = u128::from(vault.principal_supply()?);
+    let live = u128::from(vault.hlp_supply);
+    require!(before > 0 && live > 0 && live <= principal, ErrorCode::BrokenInvariant);
+    let precision = hlp_exact_nav_precision(market)?;
+    let fee = |asset, raw: u64| -> Result<u128> {
+        let amount = market
+            .normalize_amount(u128::from(raw), market.side(asset).asset_decimals)?
+            .checked_mul(precision)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        prices.convert(amount, asset, target, Rounding::Up)
+    };
+    let waiting = fee(MarketAsset::Base, vault.unallocated_base_swap_fee_amount)?
+        .checked_add(fee(MarketAsset::Quote, vault.unallocated_quote_swap_fee_amount)?)
+        .ok_or(ErrorCode::MarketMathOverflow)?;
+    let lower = after.0.checked_add(leftover).ok_or(ErrorCode::MarketMathOverflow)?;
+    let paid = backing_nad
+        .checked_mul(precision)
+        .ok_or(ErrorCode::MarketMathOverflow)?;
+    let growth = lower.checked_sub(before).ok_or(ErrorCode::AmountZero)?;
+    let credit = growth.min(paid);
+    require!(credit > 0, ErrorCode::AmountZero);
+    let pooled = waiting.checked_add(leftover).ok_or(ErrorCode::MarketMathOverflow)?;
+    let cost = after
+        .1
+        .checked_add(pooled)
+        .and_then(|v| v.checked_sub(credit))
+        .ok_or(ErrorCode::MarketMathOverflow)?;
+    let burned = principal - live;
+    if burned == 0 || pooled == 0 {
+        return u64::try_from(mul_div_u128(credit, principal, cost)?).map_err(|_| ErrorCode::MarketMathOverflow.into());
+    }
+
+    // Growth is divided among live receipts. A single P/H estimate can
+    // needlessly withhold a receipt. Tighten the bound at most twice,
+    // keeping the largest independently safe whole mint. The bound at
+    // every r is valid, even if the iterations do not converge.
+    let incumbent = before
+        .checked_add(mul_div_ceil_u128(waiting, principal, live)?)
+        .ok_or(ErrorCode::MarketMathOverflow)?;
+    let mut r = 0;
+    for _ in 0..3 {
+        let total = live.checked_add(r).ok_or(ErrorCode::SupplyOverflow)?;
+        // For n new receipts, n/(H+n) <= (r^2 + H*n)/(H+r)^2.
+        // X covers the constant part of the live payout, C the slope
+        // multiplied by (P-H)*(H+r)/H. Round both against the entrant.
+        let project = |v| mul_div_ceil_u128(v, r, total);
+        let x = project(project(pooled)?)?;
+        let c = mul_div_ceil_u128(pooled, burned, total)?;
+        let old_credit = if leftover >= x {
+            growth
+                .checked_add(mul_div_u128(leftover - x, burned, live)?)
+                .ok_or(ErrorCode::MarketMathOverflow)?
+        } else {
+            growth.saturating_sub(mul_div_ceil_u128(x - leftover, burned, live)?)
+        };
+        let new_credit = credit.saturating_sub(mul_div_ceil_u128(x, burned, principal)?);
+        let limit = |value: u128, base: u128, count: u128| {
+            let price = base
+                .checked_add(mul_div_ceil_u128(c, count, total)?)
+                .ok_or(ErrorCode::MarketMathOverflow)?;
+            mul_div_u128(value, principal, price)
+        };
+        let n = limit(old_credit, incumbent, principal)?.min(limit(new_credit, cost, live)?);
+        if n <= r {
+            break;
+        }
+        r = n;
+    }
+    u64::try_from(r).map_err(|_| ErrorCode::MarketMathOverflow.into())
+}
+
 fn hlp_nav_nad_with_prices(market: &Market, target_asset: MarketAsset, prices: HlpCurvePrices) -> Result<u128> {
     let values = current_hlp_inventory_values_nad_with_prices(market, target_asset, prices)?;
     let collateral = values
@@ -2832,13 +3308,7 @@ pub(super) fn asset_value_in_target_nad_with_prices(
         return Ok(0);
     }
     let amount_nad = market.normalize_amount(amount as u128, market.side(asset).asset_decimals)?;
-    if asset == target_asset {
-        return Ok(amount_nad);
-    }
-    match asset {
-        MarketAsset::Base => Price::value_at(amount_nad, prices.base_in_quote_e18(), Rounding::Down),
-        MarketAsset::Quote => Price::amount_for(amount_nad, prices.base_in_quote_e18(), Rounding::Down),
-    }
+    prices.convert(amount_nad, asset, target_asset, Rounding::Down)
 }
 
 fn current_hlp_inventory_values_nad_with_prices(
@@ -3041,3 +3511,6 @@ fn hlp_exit_debt_repaid(vault_debt_shares: u128, shares_burned: u128, borrow_ind
 
 #[cfg(test)]
 include!("../../../tests/support/hlp_engine.rs");
+
+#[path = "installed_hedge.rs"]
+mod installed_hedge;

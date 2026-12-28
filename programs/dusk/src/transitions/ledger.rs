@@ -70,7 +70,7 @@ impl Reserves {
 }
 
 impl FeesReceipt {
-    fn from_side(market_side: &MarketSide) -> Result<Self> {
+    pub(crate) fn from_side(market_side: &MarketSide) -> Result<Self> {
         let fees = &market_side.fees;
         Ok(Self {
             swap_fee_growth_index_q64: fees.swap_fee_growth_index_q64,
@@ -192,23 +192,17 @@ impl MarketSide {
         Ok(())
     }
 
-    /// Records the claimable remainder of a swap fee after a separately
-    /// materialized principal-compounding credit. Protocol revenue is always
-    /// split from the full base fee before any LP-owned atoms compound.
-    #[allow(clippy::too_many_arguments)]
+    /// Records a swap fee as claimable: the protocol's share of the base fee,
+    /// and the LPs' remainder with the distributed dynamic surcharge.
     pub fn record_swap_fee_allocation(
         &mut self,
         base_fee_credit: u64,
         distributed_dynamic_surcharge_credit: u64,
-        compounded_base_fee_credit: u64,
-        compounded_dynamic_surcharge_credit: u64,
         protocol_fee_bps: u16,
         protocol_auction_split: ProtocolAuctionSplit,
         eligible_srlp_supply: u64,
     ) -> Result<FeesReceipt> {
         if base_fee_credit == 0 && distributed_dynamic_surcharge_credit == 0 {
-            require_eq!(compounded_base_fee_credit, 0, ErrorCode::BrokenInvariant);
-            require_eq!(compounded_dynamic_surcharge_credit, 0, ErrorCode::BrokenInvariant);
             return FeesReceipt::from_side(self);
         }
         require_gte!(
@@ -223,20 +217,8 @@ impl MarketSide {
         let base_lp_fee = base_fee_credit
             .checked_sub(protocol_fee)
             .ok_or(ErrorCode::MarketMathOverflow)?;
-        require_gte!(base_lp_fee, compounded_base_fee_credit, ErrorCode::BrokenInvariant);
-        require_gte!(
-            distributed_dynamic_surcharge_credit,
-            compounded_dynamic_surcharge_credit,
-            ErrorCode::BrokenInvariant
-        );
-        let claimable_base_lp_fee = base_lp_fee
-            .checked_sub(compounded_base_fee_credit)
-            .ok_or(ErrorCode::FeeMathOverflow)?;
-        let claimable_dynamic_surcharge = distributed_dynamic_surcharge_credit
-            .checked_sub(compounded_dynamic_surcharge_credit)
-            .ok_or(ErrorCode::FeeMathOverflow)?;
-        let lp_fee = claimable_base_lp_fee
-            .checked_add(claimable_dynamic_surcharge)
+        let lp_fee = base_lp_fee
+            .checked_add(distributed_dynamic_surcharge_credit)
             .ok_or(ErrorCode::MarketMathOverflow)?;
         let claimable_fee_credit = protocol_fee.checked_add(lp_fee).ok_or(ErrorCode::MarketMathOverflow)?;
         let (fee_auction_amount, buyback_auction_amount) = split_protocol_auction_fee(

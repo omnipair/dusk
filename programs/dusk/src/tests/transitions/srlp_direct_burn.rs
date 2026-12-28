@@ -43,3 +43,7 @@ fn a_live_supply_above_the_identity_is_never_treated_as_a_burn() {
     empty.reconcile_live_srlp_supply(0).unwrap();
     assert_eq!(empty.base_side.shares.forfeited_srlp_supply, 0);
 }
+
+mod formal {
+    include!("../formal/deposit.rs");
+}

@@ -34,6 +34,8 @@ export * from "./write.js";
 export * from "./instruction-args.js";
 export * from "./virtual-book/index.js";
 export * from "./protection.js";
+export * from "./fee-orders.js";
+export * from "./transaction-size.js";
 
 export * from "./operator-client.js";
 
@@ -45,10 +47,13 @@ export * from "./yield-client.js";
 
 export * from "./hlp-liquidation-client.js";
 
+export * from "./hlp-exit-unblock.js";
+
 export * from "./risk-pricing.js";
 
 export * from "./tranche-client.js";
 
 export * from "./oracle.js";
+export * from "./compute-budget.js";
 
 export * from "./protocol-auctions.js";

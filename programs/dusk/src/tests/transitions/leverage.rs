@@ -121,7 +121,6 @@ fn test_market(base_cash: u64, quote_cash: u64) -> Market {
             swap_fee_bps: 0,
             divergence_fee_share_cap_bps: 2_000,
             volatility_fee_share_cap_bps: 2_000,
-            max_daily_borrow_bps: 3_000,
             ..MarketConfig::default()
         },
         amm: Default::default(),
@@ -149,40 +148,12 @@ fn test_market(base_cash: u64, quote_cash: u64) -> Market {
         reduce_only: false,
         bump: 255,
         outflow: Default::default(),
+        hlp_funding_limit: Default::default(),
+        oracle_ceiling_loss: 0,
     };
     market.prepare_amm_for_swap(0).unwrap();
     market.refresh_risk().unwrap();
     market
-}
-
-fn empty_position() -> LeveragePosition {
-    LeveragePosition {
-        active_liquidation_session: Pubkey::default(),
-        close_approval: Default::default(),
-        owner: Pubkey::default(),
-        market: Pubkey::default(),
-        namespace_authority: Pubkey::default(),
-        position_id: Pubkey::default(),
-        referral_partner: Pubkey::default(),
-        referral_interest_share_bps: 0,
-        debt_asset: 0,
-        collateral_amount: 0,
-        parked_payout: 0,
-        margin_terms: crate::state::LeverageMarginTerms::default(),
-        margin_amount: 0,
-        open_notional: 0,
-        margin_remainder_q64: 0,
-        notional_remainder_q64: 0,
-        debt_principal: 0,
-        debt_shares: 0,
-        multiplier_bps: 0,
-        opened_at: 0,
-        opened_slot: 0,
-        open_curve_revision: 0,
-        grant_generation: 0,
-        referral_debt_basis: Default::default(),
-        bump: 0,
-    }
 }
 
 #[test]
@@ -306,6 +277,7 @@ fn prepared_leverage_swap(
             post_success_volatility_nad: swap.post_success_volatility_nad,
             fee: swap.fee_breakdown,
             recovery: Default::default(),
+            settlement_rounding: Default::default(),
         },
         base_pre_rebalance: HlpRebalanceReceipt::default(),
         quote_pre_rebalance: HlpRebalanceReceipt {
@@ -372,6 +344,7 @@ fn apply_leverage_lifecycle_transition_reference(
             debt_shares,
             debt_principal,
             shares_to_burn,
+            ..
         } => {
             require!(debt_asset == asset_in.opposite(), ErrorCode::BrokenInvariant);
             let mut shares = debt_shares;
@@ -577,6 +550,7 @@ fn leverage_lifecycle_cases(asset_in: MarketAsset) -> Vec<(Market, SwapCashPolic
             debt_shares: close_position.debt_shares,
             debt_principal: close_position.debt_principal,
             shares_to_burn: close_position.debt_shares,
+            full: true,
         },
         81_011,
         close_debt + 10_007,
@@ -889,7 +863,13 @@ fn concentrated_hlp_deposit_rebases_curve_without_legacy_solver() {
         .deposit_single_sided(MarketAsset::Base, 100_000 * scale, 1)
         .unwrap();
     market.finalize_amm_transition_and_observe_risk(2).unwrap();
-    assert_eq!(market.amm.concentrated_curve_cache, before);
+    // The deposit leaves the curve where it was, to the part of an atom the new
+    // vault's whole debt misses its claim by.
+    let after = market.amm.concentrated_curve_cache;
+    assert_eq!((after.peak_amplification_nad, after.core_half_width_bps, after.fade_width_bps),
+        (before.peak_amplification_nad, before.core_half_width_bps, before.fade_width_bps));
+    assert!(after.tail_liquidity.abs_diff(before.tail_liquidity) <= before.tail_liquidity / 1_000_000_000);
+    assert!(after.concentrated_liquidity.abs_diff(before.concentrated_liquidity) <= before.concentrated_liquidity / 1_000_000_000);
     assert_eq!(market.base_hlp_vault.residual_exposure, 0);
     market.assert_market_invariants().unwrap();
 }
@@ -963,50 +943,6 @@ fn assert_final_leverage_risk_observation(market: &Market, current_slot: u64, re
         "observed={observed_e18} final={final_price_e18}"
     );
     assert!(market.amm.concentrated_curve_cache.tail_liquidity > 0);
-}
-
-#[test]
-fn compounded_leverage_observes_final_reserve_price() {
-    for asset in [MarketAsset::Base, MarketAsset::Quote] {
-        let mut market = concentrated_market();
-        market.config.amm.compounding_fee_bps = 10_000;
-        let mut position = empty_position();
-        let prepared = prepare_leverage_swap_with_policy(
-            &mut market,
-            asset,
-            20_000,
-            1,
-            SwapCashPolicy::Borrow { asset, amount: 10_000 },
-        );
-        let quote = prepared.leverage_quote();
-        assert_ne!(quote.end_price_e18, quote.reserve_end_price_e18);
-        market
-            .open_leverage(
-                &mut position,
-                Pubkey::new_unique(),
-                Pubkey::new_unique(),
-                Pubkey::new_unique(),
-                Pubkey::new_unique(),
-                Pubkey::default(),
-                0,
-                asset,
-                10_000,
-                20_000,
-                quote.amount_out,
-                prepared,
-                full_fee_credit(&quote),
-                0,
-                1,
-                255,
-                0,
-                ProtocolAuctionSplit::default(),
-                LeverageCollateralFee::default(),
-            )
-            .unwrap();
-        assert_eq!(market.amm.last_trade_price_e18, quote.reserve_end_price_e18);
-        assert_eq!(market.risk.cached_spot_base_price_e18, quote.reserve_end_price_e18);
-        assert_eq!(market.amm.volatility_accumulator_nad, quote.post_success_volatility_nad);
-    }
 }
 
 #[test]
@@ -1111,7 +1047,6 @@ fn referred_leverage_records_exact_debt_and_binds_partner() {
     assert_eq!(position.referral_interest_share_bps, 2_500);
     assert_eq!(position.debt_principal, 1_000);
     assert_eq!(market.debt.isolated_base_principal, 1_000);
-    assert_eq!(market.base_side.daily_borrow_bucket.borrowed_bucket, 0);
 
     let increase_quote = market.quote_leverage_swap(MarketAsset::Base, 100, 2).unwrap();
     let increase_fee_credit = full_fee_credit(&increase_quote);
@@ -1141,21 +1076,6 @@ fn referred_leverage_records_exact_debt_and_binds_partner() {
     assert_eq!(increase.debt_delta, 100);
     assert_eq!(position.referral_partner, referral_partner);
     assert_eq!(position.referral_interest_share_bps, 2_500);
-    assert_eq!(market.base_side.daily_borrow_bucket.borrowed_bucket, 0);
-}
-
-#[test]
-fn isolated_leverage_ignores_capacity_used_by_public_borrowers() {
-    let mut market = test_market(1_000_000, 1_000_000);
-    let mut position = seeded_position(&mut market, MarketAsset::Base, 100, 1_000);
-    let limit = market.daily_limit_for_side(MarketAsset::Base, market.config.max_daily_borrow_bps).unwrap();
-    market.side_mut(MarketAsset::Base).daily_borrow_bucket.record_borrow(limit - 9, limit, 0).unwrap();
-    let quote = market.quote_leverage_swap(MarketAsset::Base, 10, 0).unwrap();
-    let prepared = prepared_leverage_swap(&market, quote, SwapCashPolicy::Borrow { asset: MarketAsset::Base, amount: 10 });
-    let receipt = market.increase_leverage(&mut position, 10, 0, quote.amount_out, prepared,
-        full_fee_credit(&quote), 0, ProtocolAuctionSplit::default(), 0, 0, LeverageCollateralFee::default()).unwrap();
-    assert_eq!(receipt.borrowed_amount, 10);
-    assert_eq!(market.base_side.daily_borrow_bucket.borrowed_bucket, limit - 9);
 }
 
 #[test]
@@ -1207,6 +1127,7 @@ fn close_leverage_clears_isolated_debt_and_residual_cash() {
             debt_shares: position.debt_shares,
             debt_principal: position.debt_principal,
             shares_to_burn: position.debt_shares,
+            full: true,
         },
     );
 
@@ -1305,6 +1226,7 @@ fn partial_close_leverage_pays_equity_and_keeps_the_remainder_open() {
             debt_shares: position.debt_shares,
             debt_principal: position.debt_principal,
             shares_to_burn: slice.debt_shares,
+            full: slice.collateral_amount == position.collateral_amount,
         },
     );
 
@@ -1418,6 +1340,7 @@ fn full_close_executor_incentive_uses_margin_still_held_after_partial_close() {
             debt_shares: position.debt_shares,
             debt_principal: position.debt_principal,
             shares_to_burn: slice.debt_shares,
+            full: slice.collateral_amount == position.collateral_amount,
         },
     );
     let receipt = market
@@ -1527,6 +1450,7 @@ fn repeated_partial_closes_preserve_repayable_principal() {
                 debt_shares: position.debt_shares,
                 debt_principal: position.debt_principal,
                 shares_to_burn: slice.debt_shares,
+                full: slice.collateral_amount == position.collateral_amount,
             },
         );
         let quote = prepared.leverage_quote();
@@ -1708,6 +1632,48 @@ fn fixed_transfer_fee_is_charged_again_for_leverage_health() {
     );
 }
 
+/// Emergency settlement sells each position alone, so each pays its own
+/// transfer fee, capped per transfer. A new position is admitted on its sale
+/// after the side's other collateral, with that fee: exactly as if each
+/// position's collateral were already net of its own fee and no fee applied.
+/// Charging one capped fee on the whole side instead would let the new
+/// position skip its own fee.
+#[test]
+fn a_capped_transfer_fee_is_charged_to_each_position_on_its_own() {
+    let capped = LeverageCollateralFee::new(Some(TransferFee {
+        epoch: 0_u64.into(),
+        maximum_fee: 10_000_u64.into(),
+        transfer_fee_basis_points: 9_000_u16.into(),
+    }));
+    let largest_debt = |fee: LeverageCollateralFee, other: u64, own: u64| {
+        let admitted = |debt: u64| {
+            let mut market = test_market(1_000_000, 1_000_000);
+            seeded_position(&mut market, MarketAsset::Quote, 1, other);
+            let position = seeded_position(&mut market, MarketAsset::Quote, debt, own);
+            market.require_position_initial_leverage_health(&position, 1, 0, fee, 0).is_ok()
+        };
+        let (mut low, mut high) = (1_u64, own);
+        assert!(admitted(low));
+        while low < high {
+            let mid = low + (high - low).div_ceil(2);
+            if admitted(mid) {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        low
+    };
+    // The side's other collateral is large enough that the sale after it,
+    // not the initial margin, limits the new debt.
+    for (other, own) in [(600_000, 300_000), (600_000, 20_000), (15_000, 300_000)] {
+        let charged = largest_debt(capped, other, own);
+        let net = |gross: u64| capped.unwind_credit(gross).unwrap();
+        let expected = largest_debt(LeverageCollateralFee::default(), net(other), net(own));
+        assert_eq!(charged, expected, "other {other}, own {own}");
+    }
+}
+
 /// A partial close pays its residual out, so the handler values what
 /// stays open with the announced fee as well. The same close that passes under
 /// the effective fee alone is refused once a 90% fee is announced; a full
@@ -1733,6 +1699,7 @@ fn partial_close_checks_the_remainder_against_an_announced_fee() {
                 debt_shares: position.debt_shares,
                 debt_principal: position.debt_principal,
                 shares_to_burn: slice.debt_shares,
+                full: slice.collateral_amount == position.collateral_amount,
             },
         );
         let quote = prepared.leverage_quote();
@@ -2085,48 +2052,6 @@ fn concentrated_socialized_loss_rebases_curve_then_restores_exact_hlp_hedges() {
 }
 
 #[test]
-fn compounded_fees_after_socialized_loss_preserve_junior_ownership() {
-    let scale = 1_000_000;
-    let mut market = active_reconfigured_concentrated_hlp_market_with_decimals(6);
-    // A native 20% junior tranche, then a swap that both collects fees and
-    // crystallizes bad debt. The prepared pre-loss ownership must be discarded.
-    let total = market.base_side.shares.srlp_supply;
-    market.tranches.enter(total / 5 - market.tranches.junior_reserve_shares, total).unwrap();
-    market.synchronize_tranche_income();
-    market.config.amm.compounding_fee_bps = 10_000;
-    market.config.swap_fee_bps = 100;
-    let mut position = seeded_position(&mut market, MarketAsset::Base, 1_000 * scale, 100 * scale);
-    let revision_before = market.curve_revision;
-    let prepared = prepare_leverage_swap_with_policy(
-        &mut market,
-        MarketAsset::Quote,
-        position.collateral_amount,
-        2,
-        SwapCashPolicy::Liquidate {
-            debt_asset: MarketAsset::Base,
-            debt_shares: position.debt_shares,
-            debt_principal: position.debt_principal,
-
-        },
-    );
-    assert!(prepared.quote.fee.compounded_fee_debit > 0);
-    let fee_credit = full_fee_credit(&prepared.leverage_quote());
-    let measured_unwind_credit = prepared.leverage_quote().amount_in;
-    let receipt = market
-        .liquidate_leverage_position(&mut position, Some(prepared), measured_unwind_credit, fee_credit, 0, ProtocolAuctionSplit::default(), 2)
-        .unwrap();
-
-    assert!(receipt.principal_written_off > 0);
-    assert!(market.curve_revision > revision_before);
-    assert_eq!(receipt.base_hlp_rebalance.residual_exposure, 0);
-    assert_eq!(receipt.quote_hlp_rebalance.residual_exposure, 0);
-    assert_eq!(market.base_hlp_vault.residual_exposure, 0);
-    assert_eq!(market.quote_hlp_vault.residual_exposure, 0);
-    assert!(market.current_concentrated_spot_price_e18().unwrap().is_some());
-    market.assert_market_invariants().unwrap();
-}
-
-#[test]
 fn concentrated_increase_leverage_checkpoints_active_hlp_exposure() {
     let scale = 1_000_000;
     let mut market = active_concentrated_hlp_market_with_decimals(6);
@@ -2264,6 +2189,7 @@ fn concentrated_close_leverage_checkpoints_active_hlp_exposure() {
             debt_shares: position.debt_shares,
             debt_principal: position.debt_principal,
             shares_to_burn: position.debt_shares,
+            full: true,
         },
     );
     let quote = prepared.leverage_quote();
@@ -2481,58 +2407,51 @@ fn shared_swap_matches_spot_with_the_same_borrow_cash_and_debt() {
     };
     for concentrated in [false, true] {
         for asset in [MarketAsset::Base, MarketAsset::Quote] {
-            for fee_mode in [
-                crate::state::SWAP_FEE_COLLECT_INPUT_ASSET,
-                crate::state::SWAP_FEE_COLLECT_QUOTE_ONLY,
-            ] {
-                let mut financed = if concentrated {
-                    concentrated_market()
-                } else {
-                    test_market(1_000_000, 1_000_000)
-                };
-                financed.config.swap_fee_bps = 100;
-                financed.config.amm.compounding_fee_bps = 4_000;
-                financed.config.amm.swap_fee_collect_mode = fee_mode;
-                financed.debt.base_last_accrual_slot = 1;
-                financed.debt.quote_last_accrual_slot = 1;
-                // The instruction's accrual records the slot principal before any change.
-                financed.record_slot_principal(1);
-                let mut spot = financed.clone();
-                // Apply the same borrowing before the spot entry point. At this
-                // slot it changes cash and debt, but not executable principal.
-                spot.debit_leverage_cash(asset, 1_000).unwrap();
-                spot.add_isolated_borrow_debt(asset, 1_000).unwrap();
-                let request = SwapRequest {
-                    current_slot: 1,
-                    current_unix_timestamp: 0,
-                    asset_in: asset,
-                    reserve_credit: 20_000,
-                    protocol_fee_bps: 0,
-                };
-                let policy = SwapCashPolicy::Borrow { asset, amount: 1_000 };
-                let mut financed_plan = request.prepare_with_cash_policy(&mut financed, policy).unwrap();
-                let mut spot_plan = request.prepare(&mut spot).unwrap();
-                assert_eq!(financed_plan.quote, spot_plan.quote);
-                let credit = full_fee_credit(&financed_plan.leverage_quote());
-                let financed_receipt = financed_plan
-                    .apply(
-                        &mut financed,
-                        policy,
-                        credit,
-                        1,
-                        0,
-                        ProtocolAuctionSplit::default(),
-                        None,
-                    )
-                    .unwrap();
-                let spot_receipt = spot_plan
-                    .finalize_state(&mut spot, 1, 0, ProtocolAuctionSplit::default())
-                    .unwrap();
-                assert_eq!(bytes(&financed), bytes(&spot));
-                assert_eq!(financed_receipt.fees, spot_receipt.fees);
-                assert_eq!(financed_receipt.base_rebalance, spot_receipt.base_rebalance);
-                assert_eq!(financed_receipt.quote_rebalance, spot_receipt.quote_rebalance);
-            }
+            let mut financed = if concentrated {
+                concentrated_market()
+            } else {
+                test_market(1_000_000, 1_000_000)
+            };
+            financed.config.swap_fee_bps = 100;
+            financed.debt.base_last_accrual_slot = 1;
+            financed.debt.quote_last_accrual_slot = 1;
+            // The instruction's accrual records the slot principal before any change.
+            financed.record_slot_principal(1);
+            let mut spot = financed.clone();
+            // Apply the same borrowing before the spot entry point. At this
+            // slot it changes cash and debt, but not executable principal.
+            spot.debit_leverage_cash(asset, 1_000).unwrap();
+            spot.add_isolated_borrow_debt(asset, 1_000).unwrap();
+            let request = SwapRequest {
+                current_slot: 1,
+                current_unix_timestamp: 0,
+                asset_in: asset,
+                reserve_credit: 20_000,
+                protocol_fee_bps: 0,
+            };
+            let policy = SwapCashPolicy::Borrow { asset, amount: 1_000 };
+            let mut financed_plan = request.prepare_with_cash_policy(&mut financed, policy).unwrap();
+            let mut spot_plan = request.prepare(&mut spot).unwrap();
+            assert_eq!(financed_plan.quote, spot_plan.quote);
+            let credit = full_fee_credit(&financed_plan.leverage_quote());
+            let financed_receipt = financed_plan
+                .apply(
+                    &mut financed,
+                    policy,
+                    credit,
+                    1,
+                    0,
+                    ProtocolAuctionSplit::default(),
+                    None,
+                )
+                .unwrap();
+            let spot_receipt = spot_plan
+                .finalize_state(&mut spot, 1, 0, ProtocolAuctionSplit::default())
+                .unwrap();
+            assert_eq!(bytes(&financed), bytes(&spot));
+            assert_eq!(financed_receipt.fees, spot_receipt.fees);
+            assert_eq!(financed_receipt.base_rebalance, spot_receipt.base_rebalance);
+            assert_eq!(financed_receipt.quote_rebalance, spot_receipt.quote_rebalance);
         }
     }
 }
@@ -2713,6 +2632,7 @@ fn close_and_decrease_preflight_count_only_cash_after_principal_netting() {
                 debt_shares: position.debt_shares,
                 debt_principal: position.debt_principal,
                 shares_to_burn: position.debt_shares,
+                full: true,
             }
         } else {
             SwapCashPolicy::Decrease {
@@ -2790,36 +2710,28 @@ fn repayment_finalization_matches_full_curve_checkpoint() {
 }
 
 #[test]
-fn protection_closeout_matches_full_swap_quote_across_fee_modes() {
+fn protection_closeout_matches_full_swap_quote() {
     for lambda in [0, 2500, 5000, 9999] {
-    for concentrated in [false, true] {
-        for fee_mode in [crate::state::SWAP_FEE_COLLECT_INPUT_ASSET,
-            crate::state::SWAP_FEE_COLLECT_BASE_ONLY, crate::state::SWAP_FEE_COLLECT_QUOTE_ONLY] {
-            for compounding in [0, 5_000, 10_000] {
-                let mut market = if concentrated { concentrated_market() } else { test_market(1_000_000, 1_000_000) };
-                market.config.swap_fee_bps = 30;
-                market.config.amm.swap_fee_collect_mode = fee_mode;
-                market.config.amm.compounding_fee_bps = compounding;
-                market.deposit_single_sided(MarketAsset::Base, 100_000, 1).unwrap();
-                market.finalize_amm_transition_and_observe_risk(1).unwrap();
-                market.oracle.policy = OraclePolicy {lambda_bps: lambda, adjustment_cap_nad: 2*NAD,
-                    ..OraclePolicy::default()};
-                market.oracle.runtime = RuntimePricing::bind(market.oracle.policy, OracleObservation {
-                    price_e18: 3 * PRICE_SCALE / 2, ..OracleObservation::default()
-                });
-                for asset in [MarketAsset::Base, MarketAsset::Quote] {
-                    let position = seeded_position(&mut market, asset, 1_000, 2_000);
-                    market.prepare_position_protection_snapshot(100_000).unwrap();
-                    for timestamp in [0, 86_400] {
-                        assert_eq!(market.leverage_protection_closeout_value(&position, 100_000, timestamp).unwrap(),
-                            market.leverage_closeout_value_at_time(&position, 100_000, timestamp).unwrap());
-                    }
+        for concentrated in [false, true] {
+            let mut market = if concentrated { concentrated_market() } else { test_market(1_000_000, 1_000_000) };
+            market.config.swap_fee_bps = 30;
+            market.deposit_single_sided(MarketAsset::Base, 100_000, 1).unwrap();
+            market.finalize_amm_transition_and_observe_risk(1).unwrap();
+            market.oracle.policy = OraclePolicy {lambda_bps: lambda, adjustment_cap_nad: 2*NAD,
+                ..OraclePolicy::default()};
+            market.oracle.runtime = RuntimePricing::bind(market.oracle.policy, OracleObservation {
+                price_e18: 3 * PRICE_SCALE / 2, ..OracleObservation::default()
+            });
+            for asset in [MarketAsset::Base, MarketAsset::Quote] {
+                let position = seeded_position(&mut market, asset, 1_000, 2_000);
+                market.prepare_position_protection_snapshot(100_000).unwrap();
+                for timestamp in [0, 86_400] {
+                    assert_eq!(market.leverage_protection_closeout_value(&position, 100_000, timestamp).unwrap(),
+                        market.leverage_closeout_value_at_time(&position, 100_000, timestamp).unwrap());
                 }
             }
         }
     }
-}
-
 }
 
 #[test]
@@ -3135,4 +3047,8 @@ fn depth_the_admission_ema_has_not_admitted_cannot_underwrite_entry() {
         open_sole_market_long(&mut market, 902_093, 16_628, opened).map(drop).unwrap_err(),
         ErrorCode::LeverageInitialMarginTooLow.into()
     );
+}
+
+mod formal {
+    include!("../formal/leverage.rs");
 }

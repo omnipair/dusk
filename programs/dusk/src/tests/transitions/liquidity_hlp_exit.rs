@@ -86,6 +86,12 @@ fn hlp_entry_then_exit_returns_at_most_the_deposit() {
                             continue;
                         }
                         let context = format!("{} {quote_tokens} concentrated={concentrated} {target:?} {deposit}", pair.name);
+                        // A deposit that mostly pays settlement rounding is dust too.
+                        let rounding = market
+                            .entry_rounding(target, current_hlp_curve_prices(&market).unwrap())
+                            .unwrap()
+                            .total();
+                        let dust = dust || deposit <= 2 * rounding;
                         let mut entered = market.clone();
                         let entry = match entered.deposit_single_sided(target, deposit, 1) {
                             Ok(entry) => entry,
@@ -132,7 +138,6 @@ fn hlp_entry_then_exit_returns_at_most_the_deposit() {
 #[test]
 fn hlp_exit_is_not_gated_on_market_health() {
     let mut market = hlp_market(EXIT_PAIRS[1], 50_000_000.0, false);
-    market.config.max_daily_borrow_bps = crate::state::MAX_DAILY_BORROW_BPS;
     market.config.global_health_contribution_cap_bps = 15_000;
     market.observe_current_risk(1).unwrap();
     let mut position = BorrowPosition::default();
@@ -181,5 +186,15 @@ proptest! {
         if hlp_amount == supply {
             prop_assert_eq!(burned, debt_shares);
         }
+    }
+}
+
+mod formal {
+    include!("../formal/hlp.rs");
+    mod positions {
+        include!("../formal/positions.rs");
+    }
+    mod terminal {
+        include!("../formal/terminal.rs");
     }
 }

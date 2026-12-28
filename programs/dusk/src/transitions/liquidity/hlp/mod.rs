@@ -6,11 +6,13 @@ pub(crate) use flash_terminal::HlpFlashTerminalSettlement;
 mod harvest;
 pub(crate) mod integrated;
 pub(crate) mod recovery;
+mod rounding;
 pub(crate) mod solver;
 
 pub use engine::*;
 pub(crate) use integrated::*;
 pub(crate) use recovery::*;
+pub use rounding::SettlementRounding;
 pub(crate) use solver::*;
 
 use super::*;
@@ -22,8 +24,9 @@ use crate::{constants::*, math::*, state::*};
 
 /// Post-transition exposure is protocol dust only when it is no more than
 /// 0.00001 target tokens and no more than one part per million of current hLP
-/// NAV. Coarse assets and small vaults therefore fail closed rather than hide
-/// a meaningful constrained gap.
+/// NAV. Beyond that only the rounding of a whole-atom settlement is accepted
+/// (`hlp_settlement_rounding_nad`), so coarse assets and small vaults never
+/// hide a larger constrained gap.
 const HLP_REBALANCE_DUST_MAX_NAD: u128 = 10_000;
 const HLP_REBALANCE_DUST_NAV_DENOMINATOR: u128 = 1_000_000;
 

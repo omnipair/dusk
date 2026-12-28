@@ -276,6 +276,7 @@ fn settle_netted(
         debt_shares: next.debt_shares,
         debt_principal: next.debt_principal,
         shares_to_burn: slice.shares_to_burn,
+        full: true,
     };
     prepared.cash_policy = policy;
     let finalized = prepared.apply(

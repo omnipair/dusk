@@ -10,6 +10,7 @@ import { DUSK_PROGRAM_ID, deriveEventAuthorityAddress, deriveLeveragePositionAdd
 import { createLeverageDelegateProgram, deriveLeverageOrderAddress, DuskLeverageOrders } from "../dist/delegate.js";
 import { DuskInstructionInputError, normalizeInstructionArgs } from "../dist/instruction-args.js";
 import { deriveProtectionOrderAddress, DuskProtectionOrders, PROTECTION_ACTION } from "../dist/protection.js";
+import { DuskWrite } from "../dist/write.js";
 
 const { BN } = anchor;
 const key = (byte) => new PublicKey(new Uint8Array(32).fill(byte));
@@ -112,6 +113,16 @@ test("cancelOrderInstruction encodes the same bytes as before, however the order
     }
   }
   await assert.rejects(orders.cancelOrderInstruction({ owner, orderId: 9n }), /needs `order`, or `leveragePosition`/);
+});
+
+test("closeOrphanedOrderInstruction names the closed position and needs no signature", async () => {
+  const order = deriveLeverageOrderAddress(leveragePosition, owner, 9n, program.programId)[0];
+  const expected = await program.methods.closeOrphanedLeverageOrder().accounts({ order, owner, leveragePosition }).instruction();
+  assert.equal(expected.keys.some(meta => meta.isSigner), false);
+  for (const located of [{ leveragePosition }, { market, positionId }, { leveragePosition, order }]) {
+    assertSameInstruction(await orders.closeOrphanedOrderInstruction({ owner, orderId: 9n, ...located }), expected);
+  }
+  await assert.rejects(orders.closeOrphanedOrderInstruction({ owner, orderId: 9n, order }), /leveragePosition/);
 });
 
 test("yield settlement requires the owner's signature only when requested", async () => {
@@ -398,7 +409,8 @@ test("protection execution checks its inputs before reading the order", async ()
     positionOwner: owner,
     baseMint: debtMint,
     quoteMint: collateralMint,
-    lpMint: key(11),
+    // An srLP order paying collateral: its exit takes the hLP prefix too.
+    lpMint: key(23),
     srlpMint: key(23),
     baseReserveVault: key(24),
     quoteReserveVault: key(25),
@@ -440,18 +452,30 @@ test("protection execution checks its inputs before reading the order", async ()
 
     // Market oracle reads need a live connection; this client's market has none.
     protection.oracleAccounts = async (_market, remaining) => remaining;
-    const expected = await program.methods
-      .executeProtectionOrder({ lpAmount: new BN(3), paymentAmount: new BN(4) })
-      .accountsStrict({
-        ...accounts,
-        duskProgram: DUSK_PROGRAM_ID,
-        duskEventAuthority: deriveEventAuthorityAddress()[0],
-        tokenProgram: TOKEN_PROGRAM_ID,
-        token2022Program: TOKEN_2022_PROGRAM_ID,
-      })
-      .instruction();
-    assertSameInstruction(await protection.executeInstruction({ lpAmount: 3n, paymentAmount: "4" }, accounts), expected);
-    assert.equal(reads, 1);
+    // Beside hLP vaults an srLP exit can need the vaults' srLP accounts to
+    // settle a residual, so every order passes them; no order read is needed.
+    const vaultPrefix = [key(40), key(41), key(42)].map((pubkey) => ({ pubkey, isSigner: false, isWritable: true }));
+    const hlpRemainingAccounts = DuskWrite.prototype.hlpRemainingAccounts;
+    for (const prefix of [[], vaultPrefix]) {
+      DuskWrite.prototype.hlpRemainingAccounts = async () => prefix;
+      try {
+        const expected = await program.methods
+          .executeProtectionOrder({ lpAmount: new BN(3), paymentAmount: new BN(4) })
+          .accountsStrict({
+            ...accounts,
+            duskProgram: DUSK_PROGRAM_ID,
+            duskEventAuthority: deriveEventAuthorityAddress()[0],
+            tokenProgram: TOKEN_PROGRAM_ID,
+            token2022Program: TOKEN_2022_PROGRAM_ID,
+          })
+          .remainingAccounts(prefix)
+          .instruction();
+        assertSameInstruction(await protection.executeInstruction({ lpAmount: 3n, paymentAmount: "4" }, accounts), expected);
+      } finally {
+        DuskWrite.prototype.hlpRemainingAccounts = hlpRemainingAccounts;
+      }
+    }
+    assert.equal(reads, 0);
   } finally {
     program.account.protectionOrder.fetch = fetch;
   }

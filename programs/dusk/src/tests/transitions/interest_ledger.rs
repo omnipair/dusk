@@ -264,7 +264,7 @@ impl Model {
                 let curve = self.curve(code);
                 let ledger_before = self.market.side(a).fees.ledger;
                 let aggregate = self.market.debt.fixed_debt_reduction_for_shares(a, quote.shares_to_burn).unwrap();
-                let (interest_paid, _) = self
+                let interest_paid = self
                     .market
                     .clear_fixed_position_principal(&mut p, a, quote.cash_repaid, quote.shares_to_burn, aggregate)
                     .unwrap();
@@ -769,4 +769,8 @@ fn both_hlp_vaults_receive_their_quarter_of_one_atom_accruals() {
         quote += vaults - first;
     }
     assert_eq!((base, quote), (100, 100));
+}
+
+mod formal {
+    include!("../formal/ledger.rs");
 }

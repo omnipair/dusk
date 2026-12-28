@@ -90,6 +90,69 @@ fn inn(side: usize, vault: usize, amount: i64) -> [[i64; 3]; 2] {
 const POOL: [[u64; 3]; 2] = [[1_000_000, 0, 0], [1_000_000, 0, 0]];
 
 #[test]
+fn emergency_ceiling_only_tightens_and_clearing_preserves_usage() {
+    let mut f = Fixture::new(POOL);
+    let room = |f: &Fixture, global, kind| f.market.outflow_available(f.slot, global, kind).unwrap()[BASE][0];
+    assert_eq!(room(&f, 0, OutflowKind::Outflow), 100_000);
+    assert_eq!(room(&f, 10_000, OutflowKind::Outflow), 100_000);
+    f.market.hlp_funding_limit.risk.outflow_cap_bps = 2_000;
+    f.market.hlp_funding_limit.risk.lane_share_bps = 5_000;
+    assert_eq!(room(&f, 1_000, OutflowKind::Outflow), 100_000);
+    assert_eq!(room(&f, 1_000, OutflowKind::Borrow), 50_000);
+    assert_eq!(room(&f, 1_000, OutflowKind::Payout), 50_000);
+    f.apply(out(BASE, R, 50_000), OutflowKind::Payout).unwrap();
+    assert!(f.apply(out(BASE, R, 1), OutflowKind::Borrow).is_err());
+    assert_eq!(room(&f, 0, OutflowKind::Outflow), 150_000);
+    assert_eq!(room(&f, 300, OutflowKind::Outflow), 0);
+    f.market.outflow.cap_bps = 0;
+    f.apply(out(BASE, R, 150_000), OutflowKind::Outflow).unwrap();
+    assert!(f.apply(out(BASE, R, 1), OutflowKind::Outflow).is_err());
+}
+
+#[test]
+fn short_refill_respects_a_slower_emergency_rate_even_when_burst_is_smaller() {
+    let mut f = Fixture::new(POOL);
+    f.market.hlp_funding_limit.risk = OperatorRiskOverrides {
+        outflow_cap_bps: 750,
+        outflow_refill_hours: 6,
+        ..Default::default()
+    };
+    f.apply(out(BASE, R, 75_000), OutflowKind::Outflow).unwrap();
+    f.apply(inn(BASE, R, 75_000), OutflowKind::Outflow).unwrap();
+    f.wait(6 * HOUR);
+    // Preview closes the first six hours at the previous 10% daily ceiling.
+    assert_eq!(f.market.outflow_available(f.slot, 0, OutflowKind::Outflow).unwrap()[BASE], [25_000; 2]);
+    f.market.advance_outflow_to(f.slot).unwrap();
+    f.market.outflow.cap_bps = 0;
+    assert_eq!(f.level_atoms(BASE, 0), 50_000);
+    f.wait(3 * HOUR);
+    assert_eq!(f.market.outflow_available(f.slot, 0, OutflowKind::Outflow).unwrap()[BASE], [62_500; 2]);
+    f.apply(out(BASE, R, 62_500), OutflowKind::Outflow).unwrap();
+    assert!(f.apply(out(BASE, R, 1), OutflowKind::Outflow).is_err());
+}
+
+#[test]
+fn floor_smoothing_and_warmup_use_operator_hours() {
+    let mut f = Fixture::new(POOL);
+    f.market.hlp_funding_limit.risk = OperatorRiskOverrides {
+        floor_rise_hours: 72, floor_fall_hours: 1, warmup_hours: 6, ..Default::default()
+    };
+    let floor = |f: &Fixture| f.market.outflow.sides[0].meters[0].floor_nad / NAD_U128;
+    f.market.outflow.sides[0].observed[0] = 800_000;
+    f.wait(5 * HOUR);
+    f.market.advance_outflow_to(f.slot).unwrap();
+    assert_eq!(floor(&f), 800_000);
+    f.market.outflow.sides[0].observed[0] = 400_000;
+    f.wait(HOUR);
+    f.market.advance_outflow_to(f.slot).unwrap();
+    assert_eq!(floor(&f), 600_000);
+    f.market.outflow.sides[0].observed[0] = 1_000_000;
+    f.wait(72 * HOUR);
+    f.market.advance_outflow_to(f.slot).unwrap();
+    assert_eq!(floor(&f), 800_000);
+}
+
+#[test]
 fn outflow_up_to_the_daily_cap_passes_and_one_atom_more_reverts() {
     let mut f = Fixture::new(POOL);
     // 10% of a 1,000,000 floor.
@@ -136,44 +199,44 @@ fn a_deposit_adds_no_room_even_for_its_own_withdrawal() {
 }
 
 #[test]
-fn borrows_may_fill_only_half_the_cap() {
+fn borrows_may_fill_only_three_quarters_of_the_cap() {
     let mut f = Fixture::new(POOL);
     assert_eq!(
-        f.apply(out(BASE, R, 50_001), OutflowKind::Borrow).unwrap_err(),
+        f.apply(out(BASE, R, 75_001), OutflowKind::Borrow).unwrap_err(),
         error!(ErrorCode::OutflowLimitExceeded)
     );
-    f.apply(out(BASE, R, 50_000), OutflowKind::Borrow).unwrap();
-    // Exits still have the other half.
-    f.apply(out(BASE, R, 50_000), OutflowKind::Outflow).unwrap();
+    f.apply(out(BASE, R, 75_000), OutflowKind::Borrow).unwrap();
+    // Exits still have the last quarter.
+    f.apply(out(BASE, R, 25_000), OutflowKind::Outflow).unwrap();
 }
 
 #[test]
-fn payouts_may_fill_only_half_the_cap() {
+fn payouts_may_fill_only_three_quarters_of_the_cap() {
     let mut f = Fixture::new(POOL);
-    // A claim or repaid leverage withdrawal pays at most half the cap...
-    assert_eq!(f.market.payout_room(MarketAsset::Base, f.slot).unwrap(), 50_000);
+    // A claim or repaid leverage withdrawal pays at most 75% of the cap...
+    assert_eq!(f.market.payout_room(MarketAsset::Base, f.slot).unwrap(), 75_000);
     assert_eq!(
-        f.apply(out(BASE, R, 50_001), OutflowKind::Payout).unwrap_err(),
+        f.apply(out(BASE, R, 75_001), OutflowKind::Payout).unwrap_err(),
         error!(ErrorCode::OutflowLimitExceeded)
     );
-    f.apply(out(BASE, R, 50_000), OutflowKind::Payout).unwrap();
+    f.apply(out(BASE, R, 75_000), OutflowKind::Payout).unwrap();
     assert_eq!(
         f.market.payout_room(MarketAsset::Base, f.slot).unwrap_err(),
         error!(ErrorCode::OutflowLimitExceeded)
     );
     // ...so a stream of payouts leaves LP exits and collateral withdrawals the
-    // other half.
-    f.apply(out(BASE, R, 50_000), OutflowKind::Outflow).unwrap();
+    // last quarter, whichever of the two filled the rest.
+    f.apply(out(BASE, R, 25_000), OutflowKind::Outflow).unwrap();
 }
 
 #[test]
 fn a_close_payout_room_is_the_payout_room_and_zero_while_paused() {
     let mut f = Fixture::new(POOL);
-    assert_eq!(f.market.close_payout_room(MarketAsset::Base, f.slot).unwrap(), 50_000);
-    f.apply(out(BASE, R, 50_000), OutflowKind::Payout).unwrap();
+    assert_eq!(f.market.close_payout_room(MarketAsset::Base, f.slot).unwrap(), 75_000);
+    f.apply(out(BASE, R, 75_000), OutflowKind::Payout).unwrap();
     // Nothing fits: a close parks everything instead of reverting.
     assert_eq!(f.market.close_payout_room(MarketAsset::Base, f.slot).unwrap(), 0);
-    assert_eq!(f.market.close_payout_room(MarketAsset::Quote, f.slot).unwrap(), 50_000);
+    assert_eq!(f.market.close_payout_room(MarketAsset::Quote, f.slot).unwrap(), 75_000);
     // A pause pays nothing out of a close either.
     f.market.outflow.withdrawals_paused = true;
     assert_eq!(f.market.close_payout_room(MarketAsset::Quote, f.slot).unwrap(), 0);
@@ -225,7 +288,7 @@ fn a_swap_moves_the_floor_without_being_metered() {
     // 10% of 250,000, not of the pre-swap million.
     f.wait(48 * HOUR);
     f.market.advance_outflow_to(f.slot).unwrap();
-    assert_eq!(f.market.outflow.cap_nad(OUTFLOW_CASH_METER, BASE), 25_000 * NAD as u128);
+    assert_eq!(f.market.outflow.cap_nad(OUTFLOW_CASH_METER, BASE, &f.market.hlp_funding_limit.risk), 25_000 * NAD as u128);
     // The swap handler records its reserves after every swap.
     let swap = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/instructions/spot/swap.rs"));
     assert!(swap.contains(".observe_swap_reserves(reserves, current_slot)?;"));
@@ -264,12 +327,12 @@ fn collateral_exits_use_custody_room_and_cash_outflows_need_both() {
 #[test]
 fn a_payout_room_is_the_smaller_meter_room_and_an_exact_payout_fits() {
     // Collateral three times the reserve: cash cap 100,000, custody cap
-    // 400,000, so a payout may fill 50,000 and 200,000 of them.
+    // 400,000, so a payout may fill 75,000 and 300,000 of them.
     let mut f = Fixture::new([[1_000_000, 3_000_000, 0], [1_000_000, 0, 0]]);
-    f.apply(out(BASE, C, 175_000), OutflowKind::Outflow).unwrap();
+    f.apply(out(BASE, C, 275_000), OutflowKind::Outflow).unwrap();
     // A reserve payout must fit both meters: custody has 25,000 left.
     assert_eq!(f.market.payout_room(MarketAsset::Base, f.slot).unwrap(), 25_000);
-    assert_eq!(f.market.payout_room(MarketAsset::Quote, f.slot).unwrap(), 50_000);
+    assert_eq!(f.market.payout_room(MarketAsset::Quote, f.slot).unwrap(), 75_000);
     f.apply(out(BASE, R, 25_000), OutflowKind::Payout).unwrap();
     assert_eq!(
         f.market.payout_room(MarketAsset::Base, f.slot).unwrap_err(),
@@ -344,14 +407,16 @@ fn during_warmup_the_floor_falls_at_once_then_on_a_half_life() {
 }
 
 #[test]
-fn a_rise_recovers_about_87_percent_in_seven_days() {
+fn a_rise_recovers_half_in_a_day_and_seven_eighths_in_three() {
     let mut f = Fixture::new(POOL);
     f.wait(25 * HOUR);
     f.apply(inn(BASE, R, 1_000_000), OutflowKind::Outflow).unwrap();
-    f.wait(7 * 24 * HOUR);
-    f.apply([[0; 3]; 2], OutflowKind::Outflow).unwrap();
-    let floor = f.market.outflow.sides[BASE].meters[0].floor_nad / NAD as u128;
-    assert!((1_860_000..=1_880_000).contains(&floor), "{floor}");
+    for (days, expected) in [(1, 1_500_000_u128), (2, 1_875_000)] {
+        f.wait(days * 24 * HOUR);
+        f.apply([[0; 3]; 2], OutflowKind::Outflow).unwrap();
+        let floor = f.market.outflow.sides[BASE].meters[0].floor_nad / NAD as u128;
+        assert!(floor.abs_diff(expected) <= 1, "{floor}");
+    }
 }
 
 #[test]
@@ -519,8 +584,10 @@ fn the_guardian_switches_guards_on_only() {
     assert_eq!(guard_role(Pubkey::new_unique(), &authority), None);
     // An unused slot never makes the default key a guardian.
     assert_eq!(guard_role(Pubkey::default(), &authority), None);
-    assert_eq!(authority.outflow_cap_bps, DEFAULT_OUTFLOW_CAP_BPS);
-    authority.outflow_cap_bps = 0;
+    assert_eq!(authority.outflow_cap_bps, 0);
+    authority.outflow_cap_bps = DEFAULT_OUTFLOW_CAP_BPS;
+    authority.validate().unwrap();
+    authority.outflow_cap_bps = 10_001;
     assert_eq!(authority.validate().unwrap_err(), error!(ErrorCode::InvalidOutflowCap));
 }
 
@@ -732,4 +799,8 @@ fn the_batched_breaker_codec_is_the_derived_borsh_layout() {
     let mut invalid = derived;
     invalid[0] = 2;
     assert!(OutflowState::try_from_slice(&invalid).is_err());
+}
+
+mod formal {
+    include!("../formal/outflow.rs");
 }

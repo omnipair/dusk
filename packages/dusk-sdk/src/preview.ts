@@ -135,7 +135,7 @@ export function decodePreviewOutflowReturnData(returnData: PreviewReturnData): O
 
 /** Room a payout of `asset` its holder cannot size (a harvest, a referral
  * claim, a repaid leverage withdrawal) has now. Payouts share the borrow
- * lane, half of each meter's cap, so this is the side's borrow room: the
+ * lane, 75% of each meter's cap, so this is the side's borrow room: the
  * smaller of its two meters. Such a payout pays at most this and leaves the rest
  * owed; with no room it reverts `OutflowLimitExceeded`. `preview_outflow`
  * applies the futarchy authority's current share, which a market adopts at

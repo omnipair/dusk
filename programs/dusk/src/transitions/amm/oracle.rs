@@ -1,7 +1,6 @@
 //! Oracle-adjusted execution over Dusk's existing ownership ledger.
 //!
-//! Quotes certify the rounded shares/debts that settlement will expose. The
-//! raw cash endpoint alone is insufficient when funding interest is carried.
+//! Quotes certify the rounded shares/debts that settlement will expose.
 
 use super::*;
 use crate::math::op_gamm::BoundedOracleCurve;
@@ -38,17 +37,14 @@ impl Market {
         }
     }
 
-    /// Carry cover is backing, not net NAV. Solve it at the materialized
-    /// endpoint mark so a later quote does not charge the same interest twice.
     #[inline(never)]
     fn oracle_ownership_endpoint(
         &self,
-        curve: &BoundedOracleCurve,
         state: IntegratedCurveState,
         input: u128,
         output: u128,
         asset_in: MarketAsset,
-        initial_mark: u128,
+        mark: u128,
     ) -> Result<(IntegratedCurveState, ConcentratedCurvePoint)> {
         let mut cash = state;
         match asset_in {
@@ -73,47 +69,44 @@ impl Market {
                     .ok_or(ErrorCode::InsufficientLiquidity)?;
             }
         }
-        self.reprice_oracle_endpoint(curve, cash, initial_mark)
+        self.reprice_oracle_endpoint(cash, mark)
     }
 
     #[inline(never)]
     pub(super) fn reprice_oracle_endpoint(
         &self,
-        curve: &BoundedOracleCurve,
         cash: IntegratedCurveState,
-        initial_mark: u128,
+        mark: u128,
     ) -> Result<(IntegratedCurveState, ConcentratedCurvePoint)> {
-        let mut mark = initial_mark;
-        // The cover two steps back. At PRICE_SCALE two neighbouring marks can
-        // alternate, each giving the other's cover one unit apart; such a
-        // cycle settles on its larger cover, whichever side the loop entered
-        // it from, so a quote and its settlement reach the same endpoint.
-        let mut earlier_cover = None;
-        for _ in 0..32 {
-            let mut end = cash.with_funding_carry_cover(mark)?;
-            let endpoint = reconstruct_hlp_endpoint(end)?;
-            end.base_hlp_quote_debt = endpoint.base_hlp_quote_debt;
-            end.quote_hlp_base_debt = endpoint.quote_hlp_base_debt;
-            let plan = prepare_concentrated_hlp_transition_from_end(self, end, false, false, 0, 0)?;
-            // Price the trade at the spot-preserving point; consume scales it
-            // into inventory, as the native quote does.
-            let point = plan.trade_pricing_point_nad(self, end)?;
-            if cash.base_hlp_quote_carry == 0 && cash.quote_hlp_base_carry == 0 {
-                return Ok((end, point));
-            }
-            let next_mark = curve.spot_price_e18(point)?;
-            let cover = end.funding_carry_cover;
-            let next_cover = cash.with_funding_carry_cover(next_mark)?.funding_carry_cover;
-            if next_cover == cover
-                || (earlier_cover == Some(next_cover)
-                    && (cover.base, cover.quote) > (next_cover.base, next_cover.quote))
-            {
-                return Ok((end, point));
-            }
-            earlier_cover = Some(cover);
-            mark = next_mark;
-        }
-        err!(ErrorCode::HlpSettlementUnavailable)
+        let mut end = cash;
+        let endpoint = reconstruct_hlp_endpoint(end)?;
+        end.base_hlp_quote_debt = endpoint.base_hlp_quote_debt;
+        end.quote_hlp_base_debt = endpoint.quote_hlp_base_debt;
+        let plan = prepare_concentrated_hlp_transition_from_end(self, end, false, mark, 0, 0)?;
+        // Price the trade at the spot-preserving point; consume scales it
+        // into inventory, as the native quote does.
+        let point = plan.trade_pricing_point_nad(self, end)?;
+        Ok((end, point))
+    }
+
+    /// `end` settled in whole atoms, shares and debt steps, with its priced
+    /// point, if that point still clears the bar the trade's output was
+    /// certified against: never below the start or the no-trade baseline.
+    #[inline(never)]
+    pub(super) fn oracle_endpoint_within_certificate(
+        &self,
+        curve: &BoundedOracleCurve,
+        trade: &IntegratedExactInQuote,
+        end: IntegratedCurveState,
+        mark: u128,
+    ) -> Result<Option<(IntegratedCurveState, ConcentratedCurvePoint)>> {
+        let (end, point) = self.reprice_oracle_endpoint(end, mark)?;
+        let movement = curve.invariant_delta_bounds(trade.pricing_end, point)?.0;
+        let clears = movement
+            .checked_add(trade.oracle_slack_q56)
+            .ok_or(ErrorCode::MarketMathOverflow)?
+            >= 0;
+        Ok(clears.then_some((end, point)))
     }
 
     #[inline(never)]
@@ -132,7 +125,7 @@ impl Market {
         let mark = curve.spot_price_e18(start)?;
         // Preparation gains belong to LPs. Neither a continuous ownership
         // reset nor its integer rounding may subsidize the next trade.
-        let (baseline, rounded_baseline) = self.oracle_ownership_endpoint(curve, state, 0, 0, asset_in, mark)?;
+        let (baseline, rounded_baseline) = self.oracle_ownership_endpoint(state, 0, 0, asset_in, mark)?;
         let continuous_baseline = baseline
             .reconstructed_curve_point()?
             .ok_or(ErrorCode::InsufficientLiquidity)?;
@@ -155,14 +148,14 @@ impl Market {
             limit,
             required,
             |output| {
-                let endpoint = self.oracle_ownership_endpoint(curve, state, input, output, asset_in, mark)?;
+                let endpoint = self.oracle_ownership_endpoint(state, input, output, asset_in, mark)?;
                 last_endpoint = Some((output, endpoint));
                 Ok(endpoint.1)
             },
         )?;
         let (end, verified_point) = match last_endpoint {
             Some((last, endpoint)) if last == output => endpoint,
-            _ => self.oracle_ownership_endpoint(curve, state, input, output, asset_in, mark)?,
+            _ => self.oracle_ownership_endpoint(state, input, output, asset_in, mark)?,
         };
         require!(pricing_end == verified_point, ErrorCode::BrokenInvariant);
         let hlp = materialized_hlp_endpoint(end)?;

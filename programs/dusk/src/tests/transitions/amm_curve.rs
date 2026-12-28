@@ -794,6 +794,37 @@ fn point_near_boundary(boundary: ConcentratedCurvePoint, offset: i128) -> Option
     (point.base_reserve > 0 && point.quote_reserve > 0).then_some(point)
 }
 
+/// A start sits a few atoms off its curve, and near a boundary the way there and
+/// the way back can price it on neighbouring segments. On an enormous pool with
+/// the thinnest tails, one frozen curve then returns 726 atoms more than the
+/// 9.5 * 10^23 it took. No trade does that: each one rebuilds the curve at its
+/// end, and the way back loses far more than those atoms.
+#[test]
+fn a_frozen_curve_can_overpay_where_a_rebuilt_one_does_not() {
+    let parameters = ConcentratedCurveParameters {
+        peak_amplification_nad: MAX_AMM_AMPLIFICATION_NAD,
+        core_half_width_bps: 1,
+        fade_width_bps: 1,
+    };
+    parameters.validate(MAX_AMM_AMPLIFICATION_NAD).unwrap();
+    let center_price_e18 = 125_252_250_000_000_000_000_000;
+    let (base, quote) = (10_308_508_431_845_216_185_586_586, 954_324_360_970_328_531_311_334_243_139);
+    let input = 954_324_360_970_328_531_311_335;
+    let start = ConcentratedCurvePoint { base_reserve: base, quote_reserve: quote };
+    let curve_at = |point: ConcentratedCurvePoint| {
+        prepare_concentrated_cache_and_geometry_at_point(&mut None, point.base_reserve, point.quote_reserve, center_price_e18, parameters)
+            .unwrap()
+            .1
+    };
+    let frozen = curve_at(start);
+    let forward = frozen.quote_exact_in(start, input, ConcentratedCurveDirection::QuoteToBase).unwrap();
+    let back = |curve: ConcentratedCurveGeometry| {
+        curve.quote_exact_in(forward.end, forward.amount_out, ConcentratedCurveDirection::BaseToQuote).unwrap().amount_out
+    };
+    assert_eq!(back(frozen) - input, 726);
+    assert!(back(curve_at(forward.end)) < input - 60_000_000);
+}
+
 fn is_error(result: &Result<impl core::fmt::Debug>, code: ErrorCode) -> bool {
     matches!(
         result,
@@ -1101,6 +1132,9 @@ proptest! {
         }
     }
 
+    // One frozen curve, on pools whose smaller side holds up to 10^24 atoms.
+    // Larger ones can return a little more than they took; see
+    // `a_frozen_curve_can_overpay_where_a_rebuilt_one_does_not`.
     #[test]
     fn round_trips_from_nested_boundary_points_return_at_most_their_input(
         (parameters, base, quote, center_price_e18) in nested_curve_inputs(),
@@ -1143,11 +1177,13 @@ proptest! {
     // Every transition rebuilds the curve at its endpoint, so a live round
     // trip prices its way back on a rebuilt curve. Integer reserves sit a few
     // atoms off any curve, and the rebuild can then return slightly more than
-    // the input. The excess grows as the tails thin. The minimum fee must cover
-    // it on every admitted curve once the smaller side holds 10^8 atoms (0.1
-    // token at nine decimals). Below that, whole-atom rounding outweighs a fee
-    // that itself floors to zero on small trades: such dust pools can return
-    // up to a few thousand atoms per round trip.
+    // the input. The excess grows as the tails thin. On the bands sampled here
+    // (core up to 5,000 bps, fade up to 10,000 bps) the minimum fee covers it
+    // once the smaller side holds 10^8 atoms (0.1 token at nine decimals).
+    // Wider bands can return a few atoms past it (11 on a trade of 1,178,105 at
+    // a 47,662 bps core). Below 10^8, whole-atom rounding outweighs a fee that
+    // itself floors to zero on small trades, and dust pools can return far
+    // more than the fee.
     #[test]
     fn rebuilt_round_trips_never_gain_more_than_the_minimum_fee(
         (parameters, base, quote, center_price_e18) in curve_inputs(
@@ -1537,4 +1573,8 @@ fn a_point_at_a_sub_unit_band_center_stays_in_the_band() {
         }
     }
     assert!(checked > 5_000, "{checked}");
+}
+
+mod formal {
+    include!("../formal/curve.rs");
 }

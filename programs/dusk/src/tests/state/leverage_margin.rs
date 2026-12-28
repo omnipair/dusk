@@ -49,3 +49,7 @@ fn crowding_tail_keeps_growing_and_cannot_be_capped_into_cheaper_admission() {
     terms.admission_equity_collateral_nad = f(930_000) - f(920_000);
     assert!(terms.initial_bps(10_000).is_err());
 }
+
+mod formal {
+    include!("../formal/margin.rs");
+}

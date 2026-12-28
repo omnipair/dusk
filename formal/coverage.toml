@@ -1,0 +1,2055 @@
+# Every function that rounds, and what checks it. See coverage.py, which compares this file with the code.
+#
+#   code   fingerprint of the function, stored with --record
+#   lean   theorems about it, or its model where the definition is all there is to say
+#   kani   Kani harnesses that cover its rounding
+#   run    how much of its rounding the recorders run, stored with --measure. Without it, all of it.
+#   why    the reason that nothing more is needed
+#   gap    what no theorem, harness or reason covers
+
+[[function]]
+file = "dusk/src/events.rs"
+name = "from_receipts"
+code = "3d3b637d342cff25"
+run = "never"
+why = "fills an event; nothing reads it back"
+
+[[function]]
+file = "dusk/src/instructions/flash_liquidation.rs"
+name = "realized_referral_protocol"
+code = "29add19a8aaa533f"
+lean = ["Dusk.Referral.afterLoss", "Dusk.Referral.afterLoss_le"]
+run = "never"
+why = "needs the instruction's accounts, so no recorder can call it; the model follows its code"
+
+[[function]]
+file = "dusk/src/instructions/leverage/close_leverage.rs"
+name = "quote_delegated_close_payout"
+code = "b54c9f06deb4ef9b"
+lean = ["Dusk.Orders.payout", "Dusk.Orders.payout_conserved", "Dusk.Orders.payout_paid", "Dusk.Orders.payout_fees", "Dusk.Orders.payout_owner"]
+
+[[function]]
+file = "dusk/src/instructions/preview.rs"
+name = "gross_funding_limit"
+code = "c589b0cb6ed6382f"
+run = "never"
+why = "a preview; searches the largest gross amount, and the credit it tests is Fee.net_mono"
+
+[[function]]
+file = "dusk/src/instructions/preview.rs"
+name = "handle"
+code = "8601472718078b36"
+run = "never"
+why = "a preview; the instruction computes everything again"
+
+[[function]]
+file = "dusk/src/instructions/preview.rs"
+name = "preview_hlp_funding_limit"
+code = "e126441922bc9b14"
+run = "never"
+why = "a preview; the instruction computes everything again"
+
+[[function]]
+file = "dusk/src/math/arithmetic.rs"
+name = "ceil_div"
+code = "34dc534e9c92ed6c"
+lean = ["Dusk.cdiv", "Dusk.cdiv_le_iff", "Dusk.Limb.divRemNative_eq", "Dusk.Rounding.add_div_eq", "Dusk.Rounding.checkedCeil", "Dusk.Rounding.checkedCeil_eq"]
+
+[[function]]
+file = "dusk/src/math/arithmetic.rs"
+name = "checked_mul_div"
+code = "c5de9c5d4098bec5"
+lean = ["Dusk.Limb.checkedMulDiv", "Dusk.Limb.checkedMulDiv_eq"]
+
+[[function]]
+file = "dusk/src/math/arithmetic.rs"
+name = "distribute_growth_q64"
+code = "953fda0aa046b7ee"
+lean = ["Dusk.Limb.distributeGrowth", "Dusk.Limb.distributeGrowth_eq", "Dusk.Growth.distribute", "Dusk.Growth.distribute_exact"]
+
+[[function]]
+file = "dusk/src/math/arithmetic.rs"
+name = "div_floor_ceil_i64"
+code = "3c08d7f425bb406e"
+kani = ["interval_integer_division_never_panics"]
+lean = ["Dusk.Rounding.signedPair", "Dusk.Rounding.signedPair_eq"]
+
+[[function]]
+file = "dusk/src/math/arithmetic.rs"
+name = "div_rem_digit"
+code = "d63e3caca61bf976"
+lean = ["Dusk.Limb.divRemDigit", "Dusk.Limb.divRemDigit_eq"]
+kani = ["div_rem_native_never_panics"]
+
+[[function]]
+file = "dusk/src/math/arithmetic.rs"
+name = "div_rem_native"
+code = "5be82a46a15b7b3d"
+lean = ["Dusk.Limb.divRemNative", "Dusk.Limb.divRemNative_eq", "Dusk.Limb.divRemNative_zero", "Dusk.Limb.divRemNative_eq_old"]
+kani = ["div_rem_native_never_panics"]
+
+[[function]]
+file = "dusk/src/math/arithmetic.rs"
+name = "div_rem_u64"
+code = "31c9b6ca82cb9863"
+lean = ["Dusk.Limb.divRemU64", "Dusk.Limb.divRemU64_eq", "Dusk.Limb.digit2_eq"]
+kani = ["div_rem_native_never_panics"]
+
+[[function]]
+file = "dusk/src/math/arithmetic.rs"
+name = "div_rem_wide"
+code = "29044bd3cdd28df3"
+lean = ["Dusk.Limb.divRemWide", "Dusk.Limb.divRemWide_eq"]
+kani = ["mul_div_rem_u128_is_exact_beyond_u128"]
+
+[[function]]
+file = "dusk/src/math/arithmetic.rs"
+name = "isqrt"
+code = "4eb2598d32ccf093"
+lean = ["Dusk.isqrt_eq", "Dusk.sqrt_le_newton"]
+
+[[function]]
+file = "dusk/src/math/arithmetic.rs"
+name = "mul_div_ceil_u128"
+code = "a6a0ce89b09c2764"
+lean = ["Dusk.mulDivCeil_eq"]
+
+[[function]]
+file = "dusk/src/math/arithmetic.rs"
+name = "mul_div_rem_u128"
+code = "dc5af4a92d0f0d77"
+lean = ["Dusk.Limb.mulDivRem", "Dusk.Limb.mulDivRem_eq", "Dusk.Limb.mulDivRem_eq_old"]
+kani = ["mul_div_rem_u128_meets_its_contract", "mul_div_rem_u128_is_exact_beyond_u128"]
+
+[[function]]
+file = "dusk/src/math/arithmetic.rs"
+name = "mul_div_u128"
+code = "a0496b1ba1422b3b"
+lean = ["Dusk.mulDiv_eq"]
+
+[[function]]
+file = "dusk/src/math/arithmetic.rs"
+name = "rescale_amount"
+code = "f4e04b9fabcb882d"
+lean = ["Dusk.Limb.rescaleAmount", "Dusk.Limb.rescaleAmount_eq", "Dusk.Price.rescale", "Dusk.Price.rescale_roundTrip", "Dusk.Price.rescale_down"]
+kani = ["rescale_amount_rounds_exactly"]
+
+[[function]]
+file = "dusk/src/math/arithmetic.rs"
+name = "sqrt"
+code = "e4c5f95db925cf32"
+lean = ["Dusk.isqrt_eq"]
+
+[[function]]
+file = "dusk/src/math/arithmetic.rs"
+name = "sqrt_ratio_nad"
+code = "1d381754e2e848f1"
+lean = ["Dusk.Native.Parameters.width", "Dusk.Native.width_bounds"]
+
+[[function]]
+file = "dusk/src/math/arithmetic.rs"
+name = "taylor_exp"
+code = "36e85b15f6365813"
+lean = ["Dusk.Risk.decay", "Dusk.Risk.decay_bounds", "Dusk.Limb.checkedMulDiv_eq", "Dusk.Limb.divRemNative_eq"]
+kani = ["taylor_exp_is_a_bounded_decay_factor"]
+
+[[function]]
+file = "dusk/src/math/borrow_controller.rs"
+name = "accrue_risk_rate"
+code = "f151569c7f9107e4"
+lean = ["Dusk.Rate.accrueRes_eq", "Dusk.Rate.accrue_rate", "Dusk.Rate.accrue_direction", "Dusk.Rate.accrue_area", "Dusk.Rate.cut_accrual_eq"]
+why = "The early exit preserves the interval, bound comparison and resulting accrual in the configured domain."
+
+[[function]]
+file = "dusk/src/math/borrow_controller.rs"
+name = "coverage_signal_nad"
+code = "2877f438c7378e98"
+lean = ["Dusk.Rate.coverage", "Dusk.Junior.coverage_mono"]
+
+[[function]]
+file = "dusk/src/math/borrow_controller.rs"
+name = "evolve"
+code = "202f7e458cb50bb7"
+lean = ["Dusk.Rate.evolveRes", "Dusk.Rate.growthFactor_bounds"]
+
+[[function]]
+file = "dusk/src/math/borrow_controller.rs"
+name = "fractional_factor"
+code = "35c4026a058c0953"
+lean = ["Dusk.Rate.factorRes", "Dusk.Rate.factorRes_eq", "Dusk.Rate.growthFactor_bounds", "Dusk.Limb.mulDivRem_eq"]
+
+[[function]]
+file = "dusk/src/math/borrow_controller.rs"
+name = "half_life_crossing_ms"
+code = "84eab077b6ae025b"
+lean = ["Dusk.Rate.crossing", "Dusk.Rate.crossing_le", "Dusk.Rate.crossingRes", "Dusk.Rate.crossingRes_eq", "Dusk.Limb.divRemNative_eq", "Dusk.Rate.cutBits_spec", "Dusk.Rate.cutCrossing_spec"]
+kani = ["half_life_crossing_counts_whole_doublings"]
+why = "The time sentinel and exact-power break have a bounded model for all elapsed times in the configured rate domain."
+
+[[function]]
+file = "dusk/src/math/op_gamm.rs"
+name = "analytic_residual"
+code = "b6e0f1d4a773fe10"
+lean = ["Dusk.Oracle.Stored.analytic", "Dusk.Oracle.Stored.deltaBounds_has"]
+
+[[function]]
+file = "dusk/src/math/op_gamm.rs"
+name = "build_bands"
+code = "6cb1a7634223880e"
+lean = ["Dusk.Oracle.buildBands", "Dusk.Oracle.Stored.coefficients_has"]
+
+[[function]]
+file = "dusk/src/math/op_gamm.rs"
+name = "coordinate_uncached"
+code = "71dd0eba60204567"
+lean = ["Dusk.Oracle.Stored.coordinate", "Dusk.Oracle.Stored.coordinate_has", "Dusk.Oracle.reserveRatio_has"]
+
+[[function]]
+file = "dusk/src/math/op_gamm.rs"
+name = "elasticity"
+code = "774cd65afd07e1f3"
+why = "only steers which output solve_output tries next; the certificate decides"
+
+[[function]]
+file = "dusk/src/math/op_gamm.rs"
+name = "historical_mark_nad"
+code = "92b31fbd18110d5b"
+lean = ["Dusk.Oracle.Stored.pastPrice_has"]
+
+[[function]]
+file = "dusk/src/math/op_gamm.rs"
+name = "integral_cached"
+code = "6c084b9aecefce8d"
+lean = ["Dusk.Oracle.Stored.integral_has"]
+
+[[function]]
+file = "dusk/src/math/op_gamm.rs"
+name = "invariant_delta_bounds"
+code = "725d915acf0ae34b"
+lean = ["Dusk.Oracle.Stored.deltaBounds_has"]
+
+[[function]]
+file = "dusk/src/math/op_gamm.rs"
+name = "invariant_point_at_price_e18"
+code = "0e5b8b78ed569f71"
+lean = ["Dusk.Oracle.Stored.pointAt", "Dusk.Oracle.Stored.pointAt_level"]
+
+[[function]]
+file = "dusk/src/math/op_gamm.rs"
+name = "native_seed"
+code = "8641ce6953c31e83"
+why = "only picks the first output solve_output tries; the certificate decides"
+
+[[function]]
+file = "dusk/src/math/op_gamm.rs"
+name = "price_bounds_e18"
+code = "308bd95e799c3f50"
+lean = ["Dusk.Oracle.Stored.priceBounds_has"]
+
+[[function]]
+file = "dusk/src/math/op_gamm.rs"
+name = "reconfigure"
+code = "bf716f3df0d2f7bf"
+lean = ["Dusk.Oracle.Stored.configure", "Dusk.Oracle.Stored.coefficients_has"]
+
+[[function]]
+file = "dusk/src/math/op_gamm.rs"
+name = "solve_output"
+code = "00044d6948dbedcc"
+lean = ["Dusk.Oracle.Stored.accepted_noLoss", "Dusk.Oracle.Stored.no_free_output", "Dusk.Oracle.Stored.market_no_free_output"]
+
+[[function]]
+file = "dusk/src/math/op_gamm.rs"
+name = "spot_price_e18"
+code = "bc4edc4dd2edba99"
+lean = ["Dusk.Oracle.Stored.spotPrice", "Dusk.Oracle.Stored.priceAt_has"]
+
+[[function]]
+file = "dusk/src/math/op_gamm.rs"
+name = "taylor_cell"
+code = "cca7df6fe6233030"
+lean = ["Dusk.Oracle.taylorCell", "Dusk.Oracle.Stored.taylor_has"]
+
+[[function]]
+file = "dusk/src/math/op_gamm.rs"
+name = "taylor_quotient_integral"
+code = "d09ed58013c376e8"
+lean = ["Dusk.Oracle.quotientIntegral", "Dusk.Oracle.quotientIntegral_has"]
+
+[[function]]
+file = "dusk/src/math/op_gamm/interval.rs"
+name = "divide_integer"
+code = "abf21f54cb71163c"
+lean = ["Dusk.Interval.divideInteger", "Dusk.Interval.divideInteger_has", "Dusk.Rounding.signedPair_eq"]
+kani = ["interval_integer_division_never_panics"]
+
+[[function]]
+file = "dusk/src/math/op_gamm/interval.rs"
+name = "exp"
+code = "b8125581dd1f27fb"
+lean = ["Dusk.Interval.exp_has"]
+
+[[function]]
+file = "dusk/src/math/op_gamm/interval.rs"
+name = "exp_point"
+code = "8e28de1c1787beba"
+lean = ["Dusk.Interval.expPoint_has"]
+
+[[function]]
+file = "dusk/src/math/op_gamm/interval.rs"
+name = "ln_point"
+code = "f880528b170b9c76"
+lean = ["Dusk.Interval.lnPoint_has", "Dusk.Interval.lnPoint_width"]
+
+[[function]]
+file = "dusk/src/math/op_gamm/interval.rs"
+name = "ratio"
+code = "b903d5a1a1ec5211"
+lean = ["Dusk.Interval.singleRatio", "Dusk.Interval.singleRatio_eq", "Dusk.Interval.singleRatio_has", "Dusk.Interval.singleRatio_legacy", "Dusk.Interval.ratio_caller", "Dusk.Interval.singleRatio_checked"]
+
+[[function]]
+file = "dusk/src/math/op_gamm/interval.rs"
+name = "rounded_ratio"
+code = "3c5f40a18e60ed22"
+kani = ["interval_product_never_panics"]
+lean = ["Dusk.Interval.selectMagnitude", "Dusk.Interval.selectMagnitude_eq", "Dusk.Interval.division_eq", "Dusk.Interval.signedOne_eq", "Dusk.Interval.signedOne_bound", "Dusk.Interval.corners_narrow", "Dusk.Interval.div_checked_iff", "Dusk.Interval.div_checked_has", "Dusk.Interval.all_refines", "Dusk.Interval.mul_refines", "Dusk.Interval.checked_mul_has", "Dusk.Interval.mul_caller", "Dusk.Interval.div_caller", "Dusk.Interval.fast_eq", "Dusk.Interval.fast_corners"]
+
+[[function]]
+file = "dusk/src/math/op_gamm/interval.rs"
+name = "sqrt"
+code = "97a03350210cfebe"
+lean = ["Dusk.Interval.sqrt", "Dusk.Interval.upperRoot", "Dusk.Interval.sqrt_has", "Dusk.wideningMul_eq", "Dusk.Limb.divRemNative_eq"]
+
+[[function]]
+file = "dusk/src/math/op_gamm/interval.rs"
+name = "sqrt_q56"
+code = "0bceced3064216f2"
+lean = ["Dusk.Interval.sqrtQ56", "Dusk.Interval.sqrtQ56_eq", "Dusk.isqrt_eq"]
+
+[[function]]
+file = "dusk/src/math/op_gamm/interval.rs"
+name = "unsigned_div_rem"
+code = "56d10e02ba192866"
+kani = ["interval_ratio_rounds_as_asked", "interval_product_never_panics"]
+lean = ["Dusk.Interval.oneDivision", "Dusk.Interval.division_eq", "Dusk.Interval.branchDivision_eq", "Dusk.Interval.quotient_bit_eq"]
+gap = "The quotient and remainder bit, including all modeled refusal branches, agree with mathematical division. Rust source and compiler refinement remain outside the proof."
+
+[[function]]
+file = "dusk/src/math/op_gamm/interval.rs"
+name = "unsigned_ratio_wide"
+code = "fdb26fb03625f369"
+lean = ["Dusk.Limb.mulDivRem", "Dusk.Limb.mulDivRem_eq"]
+
+[[function]]
+file = "dusk/src/math/price.rs"
+name = "round"
+code = "760666ebb038d158"
+lean = ["Dusk.Price.round"]
+
+[[function]]
+file = "dusk/src/math/price.rs"
+name = "scaled_quotient"
+code = "cad36c1e7e534c36"
+lean = ["Dusk.Price.scaled_eq"]
+
+[[function]]
+file = "dusk/src/math/price.rs"
+name = "sqrt"
+code = "60982ef838565575"
+lean = ["Dusk.Price.sqrt_eq"]
+
+[[function]]
+file = "dusk/src/math/price.rs"
+name = "value_at"
+code = "9c7faec14e8c2a48"
+lean = ["Dusk.Price.price_eq", "Dusk.Price.value_amount_le"]
+
+[[function]]
+file = "dusk/src/math/risk.rs"
+name = "ema_decay_nad"
+code = "cf163fd67960d2be"
+lean = ["Dusk.Observed.weight", "Dusk.Risk.decay_bounds", "Dusk.wideningMul_eq", "Dusk.Limb.divRemNative_eq"]
+
+[[function]]
+file = "dusk/src/math/risk.rs"
+name = "ema_u128"
+code = "a44d86b2ed20d4dd"
+lean = ["Dusk.Risk.ema", "Dusk.Risk.ema_between"]
+
+[[function]]
+file = "dusk/src/math/risk.rs"
+name = "health_bps"
+code = "79480f53418a5fa5"
+lean = ["Dusk.Risk.health_eq"]
+
+[[function]]
+file = "dusk/src/math/risk.rs"
+name = "price_ema"
+code = "c57e691b88878443"
+lean = ["Dusk.Risk.priceEma", "Dusk.Risk.priceEma_between", "Dusk.Risk.priceEma_remainder", "Dusk.Observed.track_between", "Dusk.Rounding.signedPair_eq", "Dusk.Rounding.retained_eq"]
+
+[[function]]
+file = "dusk/src/math/risk.rs"
+name = "realized_interest_split"
+code = "80cfbdb119923ac9"
+lean = ["Dusk.Debt.principalPaid", "Dusk.Debt.principalPaid_le", "Dusk.Debt.principalPaid_remaining"]
+
+[[function]]
+file = "dusk/src/math/risk.rs"
+name = "utilization_bps"
+code = "c017a1079a6035d2"
+lean = ["Dusk.Junior.Owed.utilization_le"]
+
+[[function]]
+file = "dusk/src/oracle.rs"
+name = "ratio_price"
+code = "938026777972dc22"
+lean = ["Dusk.Feed.ratioPrice_eq"]
+
+[[function]]
+file = "dusk/src/oracle.rs"
+name = "read"
+code = "24dc3f99225c9909"
+lean = ["Dusk.Feed.observe", "Dusk.Feed.observe_covers", "Dusk.Feed.estimates_cover"]
+
+[[function]]
+file = "dusk/src/retirement/freeze.rs"
+name = "handle_freeze"
+code = "de792fb3fedb3362"
+run = "never"
+why = "only in the one-off retirement build"
+
+[[function]]
+file = "dusk/src/retirement/mod.rs"
+name = "handle_begin"
+code = "82de8fb4ed197268"
+run = "never"
+why = "only in the one-off retirement build"
+
+[[function]]
+file = "dusk/src/retirement/mod.rs"
+name = "minimum_net"
+code = "cf172be991bbf733"
+run = "never"
+why = "only in the one-off retirement build"
+
+[[function]]
+file = "dusk/src/state/borrow_position.rs"
+name = "distress_progress_bps"
+code = "f1553e5395000acf"
+lean = ["Dusk.Liquidation.progress", "Dusk.Liquidation.rates_bounds"]
+
+[[function]]
+file = "dusk/src/state/borrow_position.rs"
+name = "fixed_base_debt"
+code = "7ffffdec181ecfa8"
+lean = ["Dusk.Debt.ofShares"]
+
+[[function]]
+file = "dusk/src/state/borrow_position.rs"
+name = "fixed_quote_debt"
+code = "b7cfb8da1481af11"
+lean = ["Dusk.Debt.ofShares"]
+
+[[function]]
+file = "dusk/src/state/borrow_position.rs"
+name = "liquidation_close_factor_cap"
+code = "84da69783b5c5078"
+lean = ["Dusk.Liquidation.closeFactor_eq"]
+
+[[function]]
+file = "dusk/src/state/borrow_position.rs"
+name = "liquidation_fee"
+code = "4de5bc2e4a02ea84"
+lean = ["Dusk.Liquidation.fee", "Dusk.Liquidation.fee_split"]
+
+[[function]]
+file = "dusk/src/state/borrow_position.rs"
+name = "principal_for_share_burn"
+code = "326a029eaeed730f"
+lean = ["Dusk.Debt.principalFor_rest", "Dusk.Debt.principalFor_le", "Dusk.Debt.principal_le_debt"]
+
+[[function]]
+file = "dusk/src/state/borrow_position.rs"
+name = "rates"
+code = "15169b754e04b793"
+lean = ["Dusk.Liquidation.rates_bounds"]
+
+[[function]]
+file = "dusk/src/state/leverage_position.rs"
+name = "debt_amount"
+code = "7d560f20c9770a0b"
+lean = ["Dusk.Debt.ofShares"]
+
+[[function]]
+file = "dusk/src/state/leverage_position.rs"
+name = "initial_bps"
+code = "a0837b143fda8edb"
+lean = ["Dusk.Margin.Terms.le_initial"]
+
+[[function]]
+file = "dusk/src/state/leverage_position.rs"
+name = "leverage_crowding_rate_nad"
+code = "9fb9434e13722f9a"
+lean = ["Dusk.Margin.crowding", "Dusk.Margin.potential_split"]
+
+[[function]]
+file = "dusk/src/state/leverage_position.rs"
+name = "maintenance_bps"
+code = "15967085093af9a4"
+lean = ["Dusk.Margin.Terms.maintenance_mono", "Dusk.Margin.Terms.maintenance_bounds"]
+
+[[function]]
+file = "dusk/src/state/leverage_position.rs"
+name = "own_initial_equity_nad"
+code = "c82369780863ed40"
+lean = ["Dusk.Margin.Terms.ownEquity"]
+
+[[function]]
+file = "dusk/src/state/leverage_position.rs"
+name = "release_opening_basis"
+code = "827fbfded61c9825"
+lean = ["Dusk.Leverage.heldBasis"]
+
+[[function]]
+file = "dusk/src/state/market.rs"
+name = "default"
+code = "339ee1194c8135a6"
+why = "constants"
+
+[[function]]
+file = "dusk/src/state/operator.rs"
+name = "candidate"
+code = "1ed8d426e86c6515"
+lean = ["Dusk.Native.candidate_some", "Dusk.Native.candidate_between", "Dusk.Native.steps_end"]
+
+[[function]]
+file = "dusk/src/state/referral_partner.rs"
+name = "issue"
+code = "7072153805813539"
+lean = ["Dusk.Referral.issue_owed", "Dusk.Referral.life_exact"]
+
+[[function]]
+file = "dusk/src/state/referral_partner.rs"
+name = "with_protocol_revenue"
+code = "450603b5b61ecccd"
+run = "never"
+why = "fills an event; every caller passes no share"
+
+[[function]]
+file = "dusk/src/state/referral_partner.rs"
+name = "with_protocol_revenue_and_carry"
+code = "72fe8d3cf74dad87"
+lean = ["Dusk.Referral.pay_exact", "Dusk.Referral.pay_le"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "approximate_quotient"
+code = "7cf682283ca3cd5e"
+why = "proposes a root that exact arithmetic confirms"
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "build_in"
+code = "5ecaa9f8fa5a6a4f"
+lean = ["Dusk.Native.Parameters.frame", "Dusk.Native.Parameters.bounds_apart"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "concentrated_total_liquidity_root"
+code = "754182b7a0fce713"
+lean = ["Dusk.Native.Frame.solve", "Dusk.Native.rebuild_rounds"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "confirmed_quadratic_root"
+code = "aae1ecdfa76a8318"
+lean = ["Dusk.Quadratic.confirm", "Dusk.Quadratic.rootFloor_sound"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "cpmm_amount_in_nad"
+code = "d8eb26e9d22aa51f"
+lean = ["Dusk.cpmmIn_rounding", "Dusk.cpmm_roundTrip"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "cpmm_amount_out_nad"
+code = "b97cbcaa585d564b"
+lean = ["Dusk.cpmmOut_rounding", "Dusk.cpmmOut_total"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "div_floor_u512"
+code = "fb538403806efa48"
+lean = ["Dusk.divFloorU512_eq"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "fit_concentrated_curve"
+code = "250207e295f5192c"
+lean = ["Dusk.Native.rebuild", "Dusk.Native.rebuild_rounds", "Dusk.Native.rebuild_valid"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "fit_concentrated_curve_at_depth"
+code = "89af7d26c87e79db"
+lean = ["Dusk.Native.reference", "Dusk.Native.reference_kept", "Dusk.Native.reference_sells_base", "Dusk.Native.reference_sells_quote", "Dusk.Native.reference_deeper", "Dusk.SaleReview.sale_kept", "Dusk.SaleReview.reference_value"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "from_base_mark"
+code = "e9d4f5e7bf00b6a5"
+lean = ["Dusk.Price.price_eq"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "from_reserves"
+code = "1b0327a6a79b0311"
+lean = ["Dusk.Price.price_eq"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "geometric_mean_floor"
+code = "2d064131bba7dae3"
+lean = ["Dusk.geometricMean_exact", "Dusk.geometricMean_eq"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "geometry"
+code = "801baa1bfcd9aa44"
+lean = ["Dusk.Native.Frame.geometry", "Dusk.Native.Frame.start_backed"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "nested_point_at_sqrt_price"
+code = "d5b88cbfa9780ac0"
+lean = ["Dusk.Native.Geometry.pointIn"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "point_at_price_e18_prevalidated"
+code = "34982f0522cb6d0f"
+lean = ["Dusk.Native.Geometry.pointAt", "Dusk.Rounded.start"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "policy"
+code = "473f7b3bac9ee525"
+lean = ["Dusk.Native.Parameters.share", "Dusk.Native.Parameters.Valid", "Dusk.Native.share_near", "Dusk.Native.peak_amplification"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "prepare"
+code = "ff1aa3e692cedc45"
+lean = ["Dusk.Native.Frame.geometry"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "products_rounding_compatible"
+code = "80a3cccd9e5b3725"
+lean = ["Dusk.Native.compatible", "Dusk.Native.compatible_div"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "quadratic_root_floor"
+code = "0a0358fc2f1c91d3"
+lean = ["Dusk.Quadratic.rootFloor_sound", "Dusk.Quadratic.rootFloor_complete"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "quote_exact_in"
+code = "15dfe0cbe7f73d6e"
+lean = ["Dusk.Directed.loopOut_walk", "Dusk.Native.Quoted.value_kept", "Dusk.Native.History.value_kept"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "range_prices_e18"
+code = "bdd8a95a8aefa737"
+run = "never"
+why = "a preview; only fills the pool's displayed metrics"
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "shifted_low_u128"
+code = "4acff381c032f728"
+why = "proposes a root that exact arithmetic confirms"
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "spot_price_e18_prevalidated"
+code = "c2ca024e07326f7d"
+lean = ["Dusk.Price.price_eq"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "sqrt_floor_u512"
+code = "5c7866dfc9131697"
+lean = ["Dusk.sqrtFloorU512_eq"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "sqrt_widths_nad"
+code = "2f9c25234398e6f5"
+lean = ["Dusk.Native.Parameters.width", "Dusk.Native.width_bounds"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "validate"
+code = "a7d84bcbb6bcc734"
+lean = ["Dusk.Native.Frame.Accepts.checks_pass", "Dusk.Native.rebuild_valid", "Dusk.Native.compatible_div"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "width_ratio_nad"
+code = "bc14c6c1a1c84e3c"
+lean = ["Dusk.Native.Parameters.width", "Dusk.Native.width_bounds"]
+
+[[function]]
+file = "dusk/src/transitions/amm/curve.rs"
+name = "within_inventory"
+code = "017330b62b260f39"
+lean = ["Dusk.Refill.within"]
+
+[[function]]
+file = "dusk/src/transitions/amm/fees.rs"
+name = "asymptotic_scaled_rate_nad"
+code = "07084c6a9019771c"
+lean = ["Dusk.Fees.asymptotic_eq"]
+
+[[function]]
+file = "dusk/src/transitions/amm/fees.rs"
+name = "base_fee_amount_ceil"
+code = "d30d8fcfc9e40fc4"
+lean = ["Dusk.Fees.components_le", "Dusk.Fees.base_split"]
+
+[[function]]
+file = "dusk/src/transitions/amm/fees.rs"
+name = "capped_divergence_outward_raw"
+code = "5fc6dd1358482d46"
+lean = ["Dusk.Divergence.cappedOutward", "Dusk.Divergence.cappedOutward_spec", "Dusk.Divergence.search_spec", "Dusk.Divergence.within_iff"]
+
+[[function]]
+file = "dusk/src/transitions/amm/fees.rs"
+name = "decay_volatility_nad"
+code = "1c7fe6c396a241ad"
+lean = ["Dusk.Risk.decay", "Dusk.Risk.decay_bounds", "Dusk.wideningMul_eq", "Dusk.Limb.divRemNative_eq", "Dusk.Limb.checkedMulDiv_eq"]
+
+[[function]]
+file = "dusk/src/transitions/amm/fees.rs"
+name = "effective_rate_floor_nad"
+code = "a1eba32c795a1f08"
+why = "the volatility and divergence rates it gives are capped by Fees.components_le; the rest fills the quote's reported rates"
+
+[[function]]
+file = "dusk/src/transitions/amm/fees.rs"
+name = "fee_share_cap_to_marginal_rate_nad"
+code = "cb1e988279463bf1"
+why = "sets how steep the divergence fee may be; the fee itself is capped again by Fees.components_le"
+
+[[function]]
+file = "dusk/src/transitions/amm/fees.rs"
+name = "gross_fee_budget_floor"
+code = "11ebaaa1e64ea461"
+lean = ["Dusk.Fees.components_le"]
+
+[[function]]
+file = "dusk/src/transitions/amm/fees.rs"
+name = "hard_total_fee_budget_floor"
+code = "f413612409bb3830"
+lean = ["Dusk.Fees.components_le"]
+
+[[function]]
+file = "dusk/src/transitions/amm/fees.rs"
+name = "state_potential"
+code = "d925136791117624"
+lean = ["Dusk.Fees.huber_mono"]
+
+[[function]]
+file = "dusk/src/transitions/amm/fees.rs"
+name = "uncapped_divergence_marginal_rate_raw_nad"
+code = "0236430043b6135c"
+lean = ["Dusk.Divergence.rate", "Dusk.Divergence.rate_eq", "Dusk.Fees.marginalRate", "Dusk.Fees.marginalRate_mono"]
+
+[[function]]
+file = "dusk/src/transitions/amm/fees.rs"
+name = "uncapped_divergence_state_potential_raw_saturating"
+code = "f8e07d6f712f5330"
+lean = ["Dusk.Fees.potential", "Dusk.Fees.potential_eq", "Dusk.Limb.divRemNative_eq"]
+
+[[function]]
+file = "dusk/src/transitions/amm/fees.rs"
+name = "volatility_after_success_nad"
+code = "7ab756a9fb5a1088"
+lean = ["Dusk.Fees.volatilityAfter_bounds"]
+
+[[function]]
+file = "dusk/src/transitions/amm/mod.rs"
+name = "advance_one_concentrated_controller_target"
+code = "17540a82ca4838db"
+lean = ["Dusk.Center.State.advance_between", "Dusk.Center.State.advance_kept", "Dusk.Center.State.advance_paid", "Dusk.Center.State.advance_once"]
+
+[[function]]
+file = "dusk/src/transitions/amm/mod.rs"
+name = "apply_concentrated_curve_parameter_update"
+code = "1eb0026b7ee0fe15"
+lean = ["Dusk.Center.Budget.reshaped", "Dusk.Observed.Ceiling.reshape_share", "Dusk.Observed.Depths.rescale_share", "Dusk.Clamps.shapeRecord_eq", "Dusk.Clamps.shapeRecord_dust"]
+why = "The checked rescalings and subsequent neutral checkpoint are modeled. FV_DEPTH reads both nonzero balances across four shape changes."
+
+[[function]]
+file = "dusk/src/transitions/amm/mod.rs"
+name = "bound_unpriced_funding_inventory"
+code = "0b966bf825dea1a9"
+lean = ["Dusk.Refill.boundRest"]
+
+[[function]]
+file = "dusk/src/transitions/amm/mod.rs"
+name = "cap_at_trade_start"
+code = "ea936ff8c022389c"
+lean = ["Dusk.Observed.capped_value", "Dusk.Observed.capStart_le"]
+
+[[function]]
+file = "dusk/src/transitions/amm/mod.rs"
+name = "concentrated_recenter_target_e18"
+code = "284a07df76803762"
+lean = ["Dusk.Center.aim_between"]
+
+[[function]]
+file = "dusk/src/transitions/amm/mod.rs"
+name = "current_concentrated_spot_price_e18"
+code = "6e2ba37307f80a21"
+lean = ["Dusk.Price.price_eq", "Dusk.Oracle.Stored.spotPrice"]
+
+[[function]]
+file = "dusk/src/transitions/amm/mod.rs"
+name = "current_curve_center_price_e18"
+code = "031a73d844550a57"
+lean = ["Dusk.Price.price_eq"]
+
+[[function]]
+file = "dusk/src/transitions/amm/mod.rs"
+name = "curve_depth_per_share_nad"
+code = "c9d90525a7666c2a"
+lean = ["Dusk.Native.scale_of_record"]
+
+[[function]]
+file = "dusk/src/transitions/amm/mod.rs"
+name = "evaluate_concentrated_swap_with_mark"
+code = "984a3fd3d4401a41"
+lean = ["Dusk.Fees.components_le", "Dusk.Native.Quoted.value_kept"]
+
+[[function]]
+file = "dusk/src/transitions/amm/mod.rs"
+name = "finish_concentrated_swap"
+code = "1aec2b9806e1c9b9"
+lean = ["Dusk.Native.Quoted.mono", "Dusk.Native.Quoted.value_kept"]
+
+[[function]]
+file = "dusk/src/transitions/amm/mod.rs"
+name = "from_inventory"
+code = "4bfe45740dcd3737"
+lean = ["Dusk.Hedge.inventory_conserved", "Dusk.Hedge.read_back"]
+
+[[function]]
+file = "dusk/src/transitions/amm/mod.rs"
+name = "hlp_funding_accrued"
+code = "e6657f9d638a2a03"
+why = "a comparison; Debt.ofShares gives the debt"
+
+[[function]]
+file = "dusk/src/transitions/amm/mod.rs"
+name = "integrated_hlp_curve_state_with_mark_nad"
+code = "c625965520db93ff"
+lean = ["Dusk.Hedge.Recorded.start_worth", "Dusk.Hedge.Recorded.start_kept"]
+
+[[function]]
+file = "dusk/src/transitions/amm/mod.rs"
+name = "kept_lp_fee"
+code = "8a6e17b18c88969e"
+lean = ["Dusk.Refill.kept", "Dusk.Refill.kept_zero", "Dusk.TradeRounding.kept", "Dusk.TradeRounding.kept_mono"]
+why = "FV_FEES compares the kept fee with base minus the independently floored protocol part across 384 cases."
+
+[[function]]
+file = "dusk/src/transitions/amm/mod.rs"
+name = "mul_bps_ceil"
+code = "744aa7cfbccd2beb"
+lean = ["Dusk.Center.part", "Dusk.Center.part_pos"]
+
+[[function]]
+file = "dusk/src/transitions/amm/mod.rs"
+name = "preliminary_swap_inputs_at_reference_price"
+code = "c53cc23114a33f23"
+lean = ["Dusk.Fees.components_le", "Dusk.Fees.base_split", "Dusk.Launch.sized_bounds"]
+
+[[function]]
+file = "dusk/src/transitions/amm/mod.rs"
+name = "refill_depth_from_fee"
+code = "a0e13ce43ca17d6a"
+lean = ["Dusk.Refill.step", "Dusk.Refill.two_step_le", "Dusk.Refill.Traded.lp_kept", "Dusk.Clamps.refillStep_spec"]
+
+[[function]]
+file = "dusk/src/transitions/amm/mod.rs"
+name = "scale_frozen_hlp_carve_out"
+code = "5fae244f50343ba1"
+lean = ["Dusk.Deposit.carve_priced"]
+
+[[function]]
+file = "dusk/src/transitions/amm/mod.rs"
+name = "sync_stale_retention_cap"
+code = "5fca6e20378ee04f"
+lean = ["Dusk.Center.syncCap", "Dusk.Center.syncCap_eq"]
+
+[[function]]
+file = "dusk/src/transitions/amm/swap.rs"
+name = "split_claimable_fee_credit"
+code = "e213b7a54a2cd521"
+lean = ["Dusk.Fees.claimable_split"]
+kani = ["claimable_fee_credit_split_conserves_every_atom", "claimable_fee_credit_split_stays_within_each_source"]
+
+[[function]]
+file = "dusk/src/transitions/amm_liquidation.rs"
+name = "prepare_emergency_candidate"
+code = "3944e4cbe08de74c"
+lean = ["Dusk.Liquidation.emergency_split"]
+
+[[function]]
+file = "dusk/src/transitions/flash_liquidation.rs"
+name = "bounded_repayment"
+code = "d6a563787c0352c3"
+lean = ["Dusk.Liquidation.repayment_le"]
+
+[[function]]
+file = "dusk/src/transitions/flash_liquidation.rs"
+name = "bounded_share_repayment"
+code = "04eca4d87cecfcec"
+lean = ["Dusk.Liquidation.cash_near"]
+
+[[function]]
+file = "dusk/src/transitions/flash_liquidation.rs"
+name = "flash_collateral_debit_at_price"
+code = "2195f26aa68f36c6"
+lean = ["Dusk.Liquidation.debit"]
+
+[[function]]
+file = "dusk/src/transitions/flash_liquidation.rs"
+name = "flash_liquidation_health_with"
+code = "f9d8bc32dca1cc35"
+lean = ["Dusk.Liquidation.eligible", "Dusk.Liquidation.rates_bounds"]
+
+[[function]]
+file = "dusk/src/transitions/flash_liquidation.rs"
+name = "liquidation_value"
+code = "1a76c265b554206d"
+lean = ["Dusk.Lending.Reading.worth", "Dusk.Liquidation.Scene.worth"]
+
+[[function]]
+file = "dusk/src/transitions/flash_liquidation.rs"
+name = "liquidation_value_at"
+code = "b5696e6bb1714f5f"
+lean = ["Dusk.Lending.Reading.worth", "Dusk.Liquidation.Scene.worth"]
+
+[[function]]
+file = "dusk/src/transitions/flash_liquidation.rs"
+name = "partial_flash_fill"
+code = "77b43b7c859ee97b"
+lean = ["Dusk.Liquidation.partialOffer_spec", "Dusk.Liquidation.partial_helps_iff"]
+
+[[function]]
+file = "dusk/src/transitions/flash_liquidation.rs"
+name = "quote_flash_liquidation"
+code = "187cb9eb81a020a9"
+lean = ["Dusk.Liquidation.partialOffer_spec", "Dusk.Liquidation.always_liquidatable", "Dusk.Liquidation.full_gap_le"]
+
+[[function]]
+file = "dusk/src/transitions/flash_settlement.rs"
+name = "apply_liquidation_position"
+code = "19d8f07baf6fbd50"
+lean = ["Dusk.Debt.ofShares"]
+run = "never"
+why = "its only step is an argument of `require_eq!`, which the compiler counts by its failure; the recorders do run it"
+
+[[function]]
+file = "dusk/src/transitions/flash_settlement.rs"
+name = "liquidation_debt_allocation"
+code = "495bdb34bb7c737c"
+lean = ["Dusk.Debt.principalFor_le", "Dusk.Trade.settled_isSome"]
+
+[[function]]
+file = "dusk/src/transitions/interest_ledger.rs"
+name = "net_vault_funding"
+code = "4481fc98f9e2be36"
+lean = ["Dusk.Interest.net_within"]
+
+[[function]]
+file = "dusk/src/transitions/interest_ledger.rs"
+name = "plan_held_hlp_interest"
+code = "40de2ef42af8c88f"
+lean = ["Dusk.Terminal.plan_le", "Dusk.Terminal.plan_value", "Dusk.Terminal.plan_near"]
+
+[[function]]
+file = "dusk/src/transitions/interest_ledger.rs"
+name = "protocol_share_bound"
+code = "3fe2fa7c589431c5"
+lean = ["Dusk.Interest.share_bound"]
+
+[[function]]
+file = "dusk/src/transitions/interest_ledger.rs"
+name = "protocol_shares"
+code = "8e2fa63662450f6a"
+lean = ["Dusk.Interest.shares_spec", "Dusk.Interest.shares_drain"]
+
+[[function]]
+file = "dusk/src/transitions/interest_ledger.rs"
+name = "split_with_fraction"
+code = "48322f6c6c5ec56a"
+lean = ["Dusk.Interest.split_exact", "Dusk.Interest.split_le"]
+kani = ["split_with_fraction_never_fails_at_bps_rates"]
+
+[[function]]
+file = "dusk/src/transitions/ledger.rs"
+name = "record_swap_fee_allocation"
+code = "f12982227e950c14"
+lean = ["Dusk.Revenue.swapFee_conserved", "Dusk.TradeRounding.kept"]
+why = "FV_FEES measures LP liability, auction and treasury liabilities, carry and total custody changes separately."
+
+[[function]]
+file = "dusk/src/transitions/ledger.rs"
+name = "reserve_for_burn"
+code = "ab4275d8dd752eb7"
+lean = ["Dusk.Shares.burn_price"]
+
+[[function]]
+file = "dusk/src/transitions/ledger.rs"
+name = "shares_for_deposit"
+code = "4390084d7c148ab0"
+lean = ["Dusk.Deposit.Pool.paid"]
+
+[[function]]
+file = "dusk/src/transitions/ledger.rs"
+name = "srlp_exchange_rate_nad"
+code = "f4fabdfa9c878332"
+run = "never"
+why = "a view; no instruction reads it"
+
+[[function]]
+file = "dusk/src/transitions/lending/accrual.rs"
+name = "bounded_accrual_index"
+code = "b04160e4125f4d76"
+lean = ["Dusk.Debt.boundedRes", "Dusk.Debt.index_ceiling_iff", "Dusk.Accrual.step_total"]
+
+[[function]]
+file = "dusk/src/transitions/lending/accrual.rs"
+name = "check_borrow_debt_domain"
+code = "221893916571ac1f"
+lean = ["Dusk.Debt.ofShares"]
+
+[[function]]
+file = "dusk/src/transitions/lending/accrual.rs"
+name = "unbounded_accrual_index"
+code = "c0d1fc5ac4f24943"
+lean = ["Dusk.Debt.accrue", "Dusk.Debt.accrue_exact", "Dusk.Accrual.step_total"]
+
+[[function]]
+file = "dusk/src/transitions/lending/debt.rs"
+name = "add_isolated_debt"
+code = "04628985aa2d066b"
+lean = ["Dusk.Debt.principal_le_after_borrow", "Dusk.Leverage.borrow_grows"]
+run = "partly"
+why = "the step left out is an argument of `require_gte!`, which the compiler counts by its failure"
+
+[[function]]
+file = "dusk/src/transitions/lending/debt.rs"
+name = "aggregate_debt_reduction_for_shares"
+code = "f0ab5f7f43808808"
+lean = ["Dusk.Debt.reduction_split", "Dusk.Debt.position_reduction_near"]
+
+[[function]]
+file = "dusk/src/transitions/lending/debt.rs"
+name = "debt_to_shares"
+code = "028f0e465a288f50"
+lean = ["Dusk.Debt.toShares", "Dusk.Debt.le_ofShares_toShares"]
+
+[[function]]
+file = "dusk/src/transitions/lending/debt.rs"
+name = "fixed_base_debt"
+code = "004e899d8957a4fa"
+lean = ["Dusk.Debt.ofShares"]
+
+[[function]]
+file = "dusk/src/transitions/lending/debt.rs"
+name = "fixed_debt_increase_for_shares"
+code = "6f4aec9d9dcb613f"
+lean = ["Dusk.Debt.ofShares", "Dusk.Leverage.borrow_grows"]
+
+[[function]]
+file = "dusk/src/transitions/lending/debt.rs"
+name = "fixed_quote_debt"
+code = "b8fe8e4a8c9ec697"
+lean = ["Dusk.Debt.ofShares"]
+
+[[function]]
+file = "dusk/src/transitions/lending/debt.rs"
+name = "isolated_clearance_for_max"
+code = "4f93b67da688aa89"
+lean = ["Dusk.Debt.clearance_guard", "Dusk.Leverage.clear_isSome"]
+
+[[function]]
+file = "dusk/src/transitions/lending/debt.rs"
+name = "isolated_debt"
+code = "b0218b55862d0ac3"
+lean = ["Dusk.Debt.ofShares"]
+
+[[function]]
+file = "dusk/src/transitions/lending/debt.rs"
+name = "repayment_for_max"
+code = "176d2cd00de858c1"
+lean = ["Dusk.Debt.burnFor_cash_le", "Dusk.Debt.burnFor_max"]
+
+[[function]]
+file = "dusk/src/transitions/lending/debt.rs"
+name = "shares_to_debt"
+code = "6ea9ad3c52baf817"
+lean = ["Dusk.Debt.ofShares", "Dusk.Debt.sum_ofShares_le"]
+
+[[function]]
+file = "dusk/src/transitions/lending/liquidation.rs"
+name = "liquidation_reference_price_e18"
+code = "0534e57f203162dd"
+run = "never"
+why = "a preview; the instruction computes everything again"
+
+[[function]]
+file = "dusk/src/transitions/lending/liquidation.rs"
+name = "liquidation_terms_with_pricing_and_credit"
+code = "982b06cc9987b2ea"
+run = "never"
+why = "a preview; the instruction computes everything again"
+
+[[function]]
+file = "dusk/src/transitions/lending/liquidation.rs"
+name = "max_cf_bps_from_liquidation_cf"
+code = "81a605164a4ea2e2"
+lean = ["Dusk.Lending.maxCf"]
+
+[[function]]
+file = "dusk/src/transitions/lending/liquidation.rs"
+name = "position_collateral_value_with_pricing_amount"
+code = "85717e168a20081f"
+run = "never"
+why = "a preview; the instruction computes everything again"
+
+[[function]]
+file = "dusk/src/transitions/lending/mod.rs"
+name = "accrue_side"
+code = "7ac3b2088e2ce0bc"
+lean = ["Dusk.Accrual.step_total", "Dusk.Interest.protocolStep_exact"]
+run = "partly"
+why = "the two steps left out fill an event"
+
+[[function]]
+file = "dusk/src/transitions/lending/mod.rs"
+name = "borrow_protection_health_bps_with_credit"
+code = "55d745ae07cf4ba0"
+lean = ["Dusk.Orders.health_le"]
+
+[[function]]
+file = "dusk/src/transitions/lending/mod.rs"
+name = "collateral_curve_base_price_e18"
+code = "089ece5a7970d3c5"
+lean = ["Dusk.Lending.atPrice_quote"]
+
+[[function]]
+file = "dusk/src/transitions/lending/mod.rs"
+name = "collateral_value_nad"
+code = "05d2fceb6efe85ca"
+lean = ["Dusk.Lending.Shadow.sell"]
+
+[[function]]
+file = "dusk/src/transitions/lending/mod.rs"
+name = "daily_limit_for_side"
+code = "51e2fcd9cd23db3e"
+lean = ["Dusk.Bucket.sideLimit", "Dusk.Bucket.funding_rate", "Dusk.Bucket.sideLimit_bounds", "Dusk.Bucket.sideLimit_saturation", "Dusk.Bucket.remaining_mono", "Dusk.Bucket.capacity_le_of_depth_le", "Dusk.FundingReview.both_sides", "Dusk.FundingReview.fixed_cache", "Dusk.Bucket.Supplement.raw_capacity_iff", "Dusk.Bucket.Supplement.for_all_buckets"]
+gap = "The same-slot model now connects initialized readings, both directional prices, observed depth, tail scaling and clipped reserves to remaining capacity. Establish the cache and real-reserve conditions or the exact rounded comparison for every swap. Derive the shared bucket and time update from the instruction."
+
+[[function]]
+file = "dusk/src/transitions/lending/mod.rs"
+name = "debt_capped_global_health_contribution"
+code = "2a863ee34b45bb09"
+lean = ["Dusk.Lending.contribution_value"]
+
+[[function]]
+file = "dusk/src/transitions/lending/mod.rs"
+name = "decay_to_slot"
+code = "2ee167a65499baab"
+lean = ["Dusk.Bucket.decay_level", "Dusk.Bucket.decay_split"]
+
+[[function]]
+file = "dusk/src/transitions/lending/mod.rs"
+name = "dynamic_borrow_terms"
+code = "988067fee3e97565"
+lean = ["Dusk.Lending.terms_spec", "Dusk.Lending.terms_le_value", "Dusk.Lending.terms_cover"]
+
+[[function]]
+file = "dusk/src/transitions/lending/mod.rs"
+name = "external_fixed_debt_nad"
+code = "4ee429c73b0e2ff1"
+lean = ["Dusk.Debt.ofShares"]
+
+[[function]]
+file = "dusk/src/transitions/lending/mod.rs"
+name = "fee_discounted_contribution"
+code = "d01adcc3c563d1d1"
+lean = ["Dusk.Lending.discounted"]
+
+[[function]]
+file = "dusk/src/transitions/lending/mod.rs"
+name = "global_side_health_with_virtual_reserves"
+code = "07e9ee1b62904e58"
+lean = ["Dusk.Lending.sideHealth", "Dusk.Lending.counted_worth"]
+
+[[function]]
+file = "dusk/src/transitions/lending/mod.rs"
+name = "linear_liquidation_collateral_value_nad"
+code = "6e97e7089fbbc246"
+lean = ["Dusk.Lending.Reading.worth", "Dusk.Lending.issued_safe"]
+
+[[function]]
+file = "dusk/src/transitions/lending/mod.rs"
+name = "liquidation_crowding_nad"
+code = "d614787522ae85f3"
+lean = ["Dusk.Lending.crowding", "Dusk.Lending.reissue_le"]
+
+[[function]]
+file = "dusk/src/transitions/lending/mod.rs"
+name = "pessimistic_borrow_cpmm"
+code = "300ff7a09b044d86"
+lean = ["Dusk.Lending.Shadow.Priced", "Dusk.Lending.atPrice_base", "Dusk.Lending.atPrice_quote", "Dusk.Lending.tailAt_le"]
+
+[[function]]
+file = "dusk/src/transitions/lending/mod.rs"
+name = "pessimistic_concentrated_curve"
+code = "ba028d410dc16dbb"
+run = "never"
+why = "a preview; no instruction calls it"
+
+[[function]]
+file = "dusk/src/transitions/lending/mod.rs"
+name = "position_borrow_projection"
+code = "8d9328ebc6548ed0"
+lean = ["Dusk.Lending.borrow_safe"]
+
+[[function]]
+file = "dusk/src/transitions/lending/mod.rs"
+name = "position_withdrawal_projection"
+code = "b7e9f1fb59efff64"
+lean = ["Dusk.Lending.withdraw_safe"]
+
+[[function]]
+file = "dusk/src/transitions/lending/mod.rs"
+name = "saturating_raw_atoms"
+code = "e5bdc7f84f18c073"
+why = "the caller takes the smaller of this and a raw amount, so the largest value never counts"
+
+[[function]]
+file = "dusk/src/transitions/lending/mod.rs"
+name = "total_cash_backed_borrowed"
+code = "b346feae5d7ed771"
+lean = ["Dusk.Leverage.run_kept", "Dusk.Junior.Owed.lent"]
+
+[[function]]
+file = "dusk/src/transitions/lending/preview.rs"
+name = "borrow_capacity_quote_with_market_fees"
+code = "853a62a4f364fa88"
+run = "never"
+why = "a preview; it returns the last amount that borrow's own checks accept"
+
+[[function]]
+file = "dusk/src/transitions/lending/preview.rs"
+name = "position_capacity_quote_with_market_fees"
+code = "38ec6a334e46fe04"
+run = "never"
+why = "a preview; the instruction computes everything again"
+
+[[function]]
+file = "dusk/src/transitions/lending/preview.rs"
+name = "projection"
+code = "c8d44f885fab74a1"
+run = "never"
+why = "a preview; the instruction computes everything again"
+
+[[function]]
+file = "dusk/src/transitions/lending/preview.rs"
+name = "terms"
+code = "55242ae0cd6b6975"
+run = "never"
+why = "a preview; the instruction computes everything again"
+
+[[function]]
+file = "dusk/src/transitions/leverage.rs"
+name = "at_admitted_depth"
+code = "fa9c056f413dc4f6"
+lean = ["Dusk.Leverage.atDepth_le"]
+
+[[function]]
+file = "dusk/src/transitions/leverage.rs"
+name = "equity_bps_u128"
+code = "a073802af33d2a77"
+lean = ["Dusk.Leverage.le_equityBps", "Dusk.Leverage.required_iff"]
+
+[[function]]
+file = "dusk/src/transitions/leverage.rs"
+name = "leverage_close_slice"
+code = "8a5bf34c18216d24"
+lean = ["Dusk.Leverage.closeSlice_fair", "Dusk.Leverage.closeSlice_clears"]
+
+[[function]]
+file = "dusk/src/transitions/leverage.rs"
+name = "leverage_closeout_value_with_fee"
+code = "a468bfca742afc6f"
+run = "never"
+why = "fills a receipt"
+
+[[function]]
+file = "dusk/src/transitions/leverage.rs"
+name = "leverage_debt_from_margin"
+code = "eab7c064123b2dfa"
+lean = ["Dusk.Leverage.debtFromMargin_bounds"]
+
+[[function]]
+file = "dusk/src/transitions/leverage.rs"
+name = "require_leverage_entry_limit"
+code = "6d7c84887c556c97"
+lean = ["Dusk.Leverage.entryLimit"]
+
+[[function]]
+file = "dusk/src/transitions/leverage.rs"
+name = "require_position_initial_leverage_health"
+code = "e47f05ba179a2c6c"
+lean = ["Dusk.Leverage.admits_spec", "Dusk.Leverage.symmetric_follows", "Dusk.Leverage.covered_sum"]
+why = "admission_v2 applies both transfer fees separately and checks both sale inputs on 8,000 cases. The two quoted outputs remain observations."
+
+[[function]]
+file = "dusk/src/transitions/leverage_margins.rs"
+name = "admitted_cash"
+code = "149ea2c0e147c00a"
+lean = ["Dusk.Leverage.admittedCash"]
+
+[[function]]
+file = "dusk/src/transitions/leverage_margins.rs"
+name = "leverage_reference_depth"
+code = "fae6967e28ed8b3e"
+lean = ["Dusk.Leverage.referenceDepth_le"]
+
+[[function]]
+file = "dusk/src/transitions/leverage_margins.rs"
+name = "leverage_reference_protection_health"
+code = "97b8a05766fee72b"
+lean = ["Dusk.Orders.health_le"]
+
+[[function]]
+file = "dusk/src/transitions/leverage_margins.rs"
+name = "reduce_leverage_collateral"
+code = "0b66053c9c04dab6"
+lean = ["Dusk.Margin.reduce_equity"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "apply_concentrated_hlp_recovery"
+code = "85290ff7982e5b8e"
+lean = ["Dusk.Recovery.bonus_le", "Dusk.Recovery.bonus_fair"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "asset_value_in_target_nad_with_prices"
+code = "9d02c840b4cd8870"
+lean = ["Dusk.Entry.value"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "consume_waterfall"
+code = "2da88c902ea2b700"
+lean = ["Dusk.Terminal.close", "Dusk.Terminal.Close.conserved", "Dusk.Retry.inventory_retry", "Dusk.Retry.inventory_implies_book", "Dusk.ExecutionBounds.frozen_inventory", "Dusk.SettlementComposition.waterfall_cap", "Dusk.EndpointReview.freeze_own", "Dusk.EndpointReview.freeze_opposite", "Dusk.EndpointReview.waterfall"]
+gap = "The model proves the two frozen adjustments cancel at freeze and characterizes cap plus clipping success on the supplied live inventory. Connect subsequent changes, unfreezing, offsets and a completed ledger rebuild to that inventory."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "convert"
+code = "bf252099492e0c39"
+lean = ["Dusk.Settlement.conv", "Dusk.Settlement.conv_mono", "Dusk.Settlement.conv_part"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "current_hlp_entry_state_with_prices"
+code = "7a02e8770df816e3"
+lean = ["Dusk.Debt.ofShares"]
+why = "only sorts a vault into a disposition, which decides whether an entry is refused; Debt.ofShares gives the debt"
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "current_hlp_inventory_values_nad_with_prices"
+code = "3cc4625f0cb65d19"
+lean = ["Dusk.Entry.value"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "deposit_single_sided"
+code = "6c9bb77ee4bd2f0e"
+lean = ["Dusk.Entry.premium_covers", "Dusk.EntryCheck.repeat_safe", "Dusk.EntryCheck.conservative_live", "Dusk.EntryCheck.receipt_cutoff", "Dusk.SettlementComposition.bracket", "Dusk.SettlementComposition.entry_from_books", "Dusk.EntryReview.deposit"]
+gap = "The repeat-mint comparison now includes ledger inputs, live and forfeited supply, premium, rounding and waiting fees. Join snapshot selection, actual fee carries and final payments across the instruction. First entry and restart remain separate."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "hlp_debt_within"
+code = "ace0952e930c69af"
+lean = ["Dusk.Settlement.within", "Dusk.Settlement.within_le", "Dusk.Settlement.within_ge"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "hlp_ema_collateral_value_in_borrowed"
+code = "dab5db91ded91b1d"
+lean = ["Dusk.Terminal.mark"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "hlp_nav_bounds"
+code = "2c1f4bbc39790f0f"
+lean = ["Dusk.VaultRounding.nav", "Dusk.VaultRounding.nav_conservative", "Dusk.VaultRounding.nav_precision", "Dusk.VaultRounding.nav_subatom", "Dusk.EntryCheck.upperNav", "Dusk.EntryCheck.upper_ok", "Dusk.SettlementComposition.bracket", "Dusk.SettlementComposition.entry_from_books", "Dusk.EntryReview.parts_safe", "Dusk.EntryReview.nav_at_mark"]
+gap = "The two bounds use raw ledger snapshots, a common mark, normalized units and indexed whole debt. Their spread is bounded in precision parts. Derive both snapshots, consistent supply and the pre-entry mark from execution."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "hlp_repeat_mint"
+code = "eaee5631ea5c905a"
+lean = ["Dusk.EntryCheck.refineMint", "Dusk.EntryCheck.repeatMint", "Dusk.EntryCheck.payout_line", "Dusk.EntryCheck.step_safe", "Dusk.EntryCheck.repeat_safe", "Dusk.EntryCheck.exact_protection"]
+run = "partly"
+why = "The integer model bounds both cohorts for every iteration and the direct branch. The successful four-seed recordings compare both branches. An extra unit test checks the lower precision scale."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "hlp_exit_debt_shares"
+code = "0bef38a772960e66"
+lean = ["Dusk.HlpDebt.exitShares"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "hlp_funding_on_basis"
+code = "985c3d637b4a6d53"
+run = "never"
+lean = ["Dusk.Ownership.funding", "Dusk.Ownership.funding_bounds", "Dusk.ExecutionBounds.daily_measure", "Dusk.ChargeReview.native_ok", "Dusk.ChargeReview.guided_ok", "Dusk.ChargeReview.admission", "Dusk.ChargeReview.same_guided"]
+gap = "Successful signed translations and the selected basis give the exact fee-free funding floor and admission test. Derive book offsets and EMA and spot points from each full instruction. Include checked normalization and token conversion."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "hlp_principal_nav_per_token_nad"
+code = "52fa952020a9b7dd"
+why = "a preview and a stop-loss trigger: the exit's value over the receipts, rounded down"
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "hlp_recovery_gaps"
+code = "cb6c1aa1c76beb38"
+lean = ["Dusk.Recovery.gap"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "hlp_rounding_atoms"
+code = "7813d0744b7cbe22"
+lean = ["Dusk.Recovery.roundingAtoms", "Dusk.Recovery.roundingAtoms_covers", "Dusk.ShareMove.allowance_eq", "Dusk.Settlement.shortfall_change", "Dusk.SettlementComposition.allowance_recognized", "Dusk.SettlementComposition.side_limit", "Dusk.SettlementComposition.controller_iff", "Dusk.CloseReview.raw"]
+gap = "A one-share and one-debt-share deviation from a common balanced pair implies the raw allowance. Prove when this premise follows from reconstruction and characterize residuals that require the separate value or dust tests."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "hlp_terminal_marks"
+code = "3834d37900b0c971"
+lean = ["Dusk.Terminal.mark"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "hlp_valuation_from_values"
+code = "79f1bc9520555d39"
+why = "only sorts a vault: the trade that would close its exposure is compared with tolerances and stored, never paid out"
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "prepare_concentrated_hlp_transition"
+code = "d3b15ad42fd1fc2e"
+lean = ["Dusk.VaultRounding.carry", "Dusk.VaultRounding.carry_exact", "Dusk.ExecutionBounds.cash_carry", "Dusk.EndpointReview.trade_ready", "Dusk.EndpointReview.execute"]
+gap = "The trade model links a ready anchored hedge, positive translated endpoint, gross payment and carry. Prove the quote and final installed state refine this trade including every cover, bonus and refit."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "prepare_concentrated_hlp_transition_from_end"
+code = "e2d9c54fd512cc93"
+lean = ["Dusk.Settlement.Start.reserves", "Dusk.Settlement.Start.ownAfterTrade", "Dusk.Settlement.Start.ownInPlace", "Dusk.Settlement.Start.reserves_accounts", "Dusk.Settlement.Start.frozen_kept"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "proportional"
+code = "1212f09b1fc313bd"
+lean = ["Dusk.Exit.claim"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "proportional_rebalance_amounts"
+code = "044ce5cd48c0c688"
+why = "only sorts a refused deposit into its reason"
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "raw_amount_from_target_value_nad_with_prices"
+code = "34be137139e2c926"
+why = "only sorts a refused deposit into its reason"
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "recognized_hlp_residual_exposure"
+code = "996380e8c043ea8f"
+lean = ["Dusk.VaultRounding.tolerance", "Dusk.VaultRounding.recognize", "Dusk.VaultRounding.recognized_zero", "Dusk.VaultRounding.recognized_step", "Dusk.InstalledHedge.converted_gap", "Dusk.InstalledHedge.recognized_raw", "Dusk.SettlementComposition.controller_iff", "Dusk.SettlementComposition.side_limit", "Dusk.CloseReview.suppressed"]
+gap = "The share-perturbation result implies suppression under its assumptions. Derive marks, shares and debts from the entire handler, including cases outside the raw allowance."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "return_wind_down_remainder"
+code = "23122b5675ab0ff4"
+lean = ["Dusk.Terminal.returned_covers", "Dusk.Terminal.returned_near"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "settle_hlp_equity"
+code = "1c754f14190e7039"
+lean = ["Dusk.Settlement.Input.settle", "Dusk.Settlement.leftover", "Dusk.Settlement.Input.settle_accounts", "Dusk.Settlement.outside_lt", "Dusk.Settlement.Input.settle_debt_le", "Dusk.Settlement.Input.settle_claim_le", "Dusk.Settlement.leftover_le", "Dusk.Settlement.unfunded_cases", "Dusk.Settlement.outside_with_forfeiture", "Dusk.Settlement.retained_components", "Dusk.Settlement.split_credit", "Dusk.EntryCheck.cash_split"]
+run = "partly"
+why = "The independent replay checks 42,960 plans, 12 unfunded cases above half and 1,915 at or below it. The proof separates live credit and the forfeited remainder before bounding arithmetic dust. The protocol receives only funded whole units. Unfunded units stay in the pool."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "settled_close_target_amount"
+code = "7b99fba7719e9495"
+lean = ["Dusk.Exit.settle", "Dusk.Exit.sell", "Dusk.Exit.settle_swap", "Dusk.Exit.caps_fair", "Dusk.Exit.exit_kept", "Dusk.Exit.settleMark", "Dusk.Exit.settleMark_kept", "Dusk.SettlementComposition.settle_either", "Dusk.CloseReview.close_preserves"]
+gap = "Given the integrated state, checked book-coordinate bounds choose the modeled branch at the native mark. Derive integrated state success or failure, the execution prices and caps. A curve-only exit sample is still missing."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/engine.rs"
+name = "srlp_live_underlying_amount_from_values"
+code = "4991b2b2dcfb5d6a"
+lean = ["Dusk.Exit.claim"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/flash.rs"
+name = "hlp_flash_claims_nad"
+code = "02f7ad4201146955"
+lean = ["Dusk.VaultRounding.flashClaim", "Dusk.VaultRounding.flashClaim_bounds", "Dusk.ExecutionBounds.flash_pair_bounds", "Dusk.CloseReview.frozen_native"]
+gap = "Native flash claim bounds use a supplied geometry, region and point at the EMA. Derive the first geometry, position, observation and bounded-curve alternative from the preceding state."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/flash.rs"
+name = "price_hlp_flash_recovery"
+code = "aaa0f68297b7d994"
+lean = ["Dusk.Recovery.Rescue.quote", "Dusk.Recovery.Rescue.quote_spec", "Dusk.Recovery.Rescue.quote_covers", "Dusk.Recovery.Rescue.nav_floor", "Dusk.Recovery.terminalQuote", "Dusk.Recovery.terminalQuote_pays", "Dusk.Recovery.terminalQuote_within", "Dusk.Recovery.terminalQuote_allowance", "Dusk.FrozenBand.accepts_iff", "Dusk.FrozenBand.lower_iff"]
+why = "The partial frozen price condition is modeled with both checked quotient limits. rescue_terminal passes the actual rounding allowance on 486 full quote comparisons. The supplied EMA point remains an input."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/flash.rs"
+name = "require_frozen_hlp_rescue_price"
+code = "34eb7e6a73cef7ef"
+lean = ["Dusk.Observed.Side.refresh_same_slot", "Dusk.Observed.capStart_le"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/flash_terminal.rs"
+name = "settle_terminal_hlp_flash"
+code = "b4d2b4933535de22"
+lean = ["Dusk.Terminal.flash_conserved"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/harvest.rs"
+name = "credit_hlp_terminal_surplus"
+code = "9544be4c94f31c9a"
+lean = ["Dusk.Terminal.credit_split"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/harvest.rs"
+name = "split_hlp_leftover"
+code = "734a308db757951d"
+lean = ["Dusk.Settlement.complementary_floor", "Dusk.Settlement.leftover_split", "Dusk.Settlement.retained_components", "Dusk.Settlement.funded_allocation"]
+run = "partly"
+why = "The split and first-deposit case have a model and direct tests. Cash availability and routing across full rebuilds are separate obligations."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/installed_hedge.rs"
+name = "acceptable"
+code = "b5d5e408cdf229e4"
+lean = ["Dusk.Recovery.roundingAtoms", "Dusk.ShareMove.allowance_eq", "Dusk.InstalledHedge.gap_numerator"]
+run = "partly"
+why = "The existing normalized and whole-atom checks use separate inputs. Compared against both controller outcomes in the four-seed replay."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/installed_hedge.rs"
+name = "conditional"
+code = "54fc8e5d6412de57"
+lean = ["Dusk.InstalledHedge.conditional_match", "Dusk.InstalledHedge.gap_numerator"]
+run = "partly"
+why = "One conditional solve and at most two fixed-share steps. No completeness assumption is made about this search."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/installed_hedge.rs"
+name = "exchange"
+code = "5d7b1c1968419901"
+lean = ["Dusk.InstalledHedge.dust_from_floor", "Dusk.InstalledHedge.static_preserved", "Dusk.InstalledHedge.holder_bound", "Dusk.InstalledHedge.booked"]
+run = "partly"
+why = "Checks an outward bound before committing any credit. Exact marked changes independently compared in the installed replay."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/installed_hedge.rs"
+name = "leg"
+code = "976c17fe2c0df749"
+lean = ["Dusk.InstalledHedge.joint"]
+run = "partly"
+why = "The real-valued joint solution supplies the debt target. Discrete proposals must pass the value check."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/installed_hedge.rs"
+name = "nearest"
+code = "d2b773047e0ac26a"
+lean = ["Dusk.Settlement.within_le", "Dusk.Settlement.within_ge", "Dusk.InstalledHedge.nearest_bracket"]
+run = "partly"
+why = "Nearest reachable indexed debt including ties. Upper endpoints exceeding u64 are unavailable."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/installed_hedge.rs"
+name = "from_ledger"
+code = "48af1d2a7a118e01"
+lean = ["Dusk.InstalledHedge.outside_claim", "Dusk.Debt.ofShares"]
+run = "partly"
+why = "Normalized equity bounds use the settled mark. Checked on recorded books, with frozen offsets supplied by Rust."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/integrated.rs"
+name = "quote_integrated_exact_in"
+code = "2152c7db44c0e629"
+lean = ["Dusk.Hedge.State.anchored", "Dusk.Hedge.State.Ready.point_eq"]
+run = "partly"
+why = "the steps left out belong to a search whose first try, the curve's own quote, is accepted: the point moves one for one with the traded reserves (Dusk.Hedge.State.Ready.point_eq, Dusk.Hedge.State.anchored)"
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/integrated.rs"
+name = "reconstruct_hlp_endpoint"
+code = "ad0afe3a1a6e69cb"
+lean = ["Dusk.Hedge.State.baseDebt", "Dusk.Hedge.Book.price_kept"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/integrated.rs"
+name = "reconstructed_curve_point"
+code = "7df5219c3c7ab537"
+lean = ["Dusk.Hedge.State.pointBase", "Dusk.Hedge.State.Ready.point_eq"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/mod.rs"
+name = "clear_debt_repay"
+code = "dcbd469d4c43c198"
+lean = ["Dusk.Debt.ofShares"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/mod.rs"
+name = "fee_srlp_shares"
+code = "bf1391195ede6206"
+lean = ["Dusk.SlotFees.Vault.eligible_le_shares", "Dusk.SlotFees.Steps.eligible_le"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/mod.rs"
+name = "hlp_funding_debt"
+code = "2e0b47eb704bf61f"
+lean = ["Dusk.Debt.ofShares"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/mod.rs"
+name = "hlp_funding_headroom"
+code = "f880bc2c7a9b31e4"
+lean = ["Dusk.Shares.headroom"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/recovery.rs"
+name = "quote_hlp_recovery"
+code = "0231459c4682c82b"
+lean = ["Dusk.Recovery.bonus_le", "Dusk.Recovery.bonus_fair", "Dusk.Recovery.bonus_split"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/rounding.rs"
+name = "settlement_rounding_atoms"
+code = "9f2c1093c7b82d77"
+lean = ["Dusk.FeeOrder.selfRounding_eq", "Dusk.Settlement.rounding_covers", "Dusk.TradeRounding.atoms", "Dusk.TradeRounding.atoms_both", "Dusk.SettlementComposition.end_price_iff", "Dusk.SettlementComposition.end_price_covered", "Dusk.SettlementComposition.end_rate_limit", "Dusk.SwapCost.gross_dust", "Dusk.SwapCost.marked_loss", "Dusk.SwapCost.shortfall_bound", "Dusk.SwapCost.gap_upper", "Dusk.WalletReview.cost_le"]
+gap = "The bound uses a supplied share-dependent cap and credit. Establish subsequent changes from the installed book and final refit."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/hlp/rounding.rs"
+name = "trade_rounding"
+code = "65f179c58962caa0"
+lean = ["Dusk.Rounding.charge", "Dusk.Rounding.charge_covered", "Dusk.Rounding.sureSenior_le", "Dusk.TradeRounding.lower", "Dusk.TradeRounding.lower_le", "Dusk.TradeRounding.pair", "Dusk.TradeRounding.pair_le", "Dusk.TradeRounding.pair_covered", "Dusk.TradeRounding.disjoint", "Dusk.TradeRounding.direct_burn", "Dusk.SettlementComposition.end_price_iff", "Dusk.SettlementComposition.end_price_covered", "Dusk.SettlementComposition.trade_pair_at_end", "Dusk.SwapCost.current_credit", "Dusk.SwapCost.gap_at_most", "Dusk.WalletReview.variable_marks"]
+gap = "Separate bounds may be summed across changing end marks when converted to the same asset. Prove the inputs for every rebuild, including distinct allocation of fee credit. The accepted up-front rule and the four measured differences are unchanged."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/mod.rs"
+name = "first_deposit_quote_credit"
+code = "eda6ccc87e9db99c"
+lean = ["Dusk.Deposit.Launch.charge_near"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/mod.rs"
+name = "first_deposit_seed_price"
+code = "68e9939727c83bf3"
+lean = ["Dusk.Deposit.Launch.start_price", "Dusk.Deposit.Launch.bootstrap_accepts", "Dusk.Deposit.Launch.oracle_accepts"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/mod.rs"
+name = "hlp_residual_pending"
+code = "01afec72bc23143d"
+lean = ["Dusk.Survivor.Leg.pending", "Dusk.Survivor.active_bounds", "Dusk.Survivor.at_boundary", "Dusk.ShareMove.prefix_iff", "Dusk.ShareMove.leg_iff"]
+why = "The exact combined decision is proved for normalized legs and checked across 288 market states, including 84 with both legs active. Account parsing and the preceding rebuild are separate."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/mod.rs"
+name = "ordinary_book"
+code = "4cdad614f3106ae2"
+lean = ["Dusk.Ownership.adjust", "Dusk.Ownership.adjust_value", "Dusk.ExecutionBounds.book_at_mark", "Dusk.ExecutionBounds.no_funding", "Dusk.WalletReview.no_read", "Dusk.WalletReview.active_book"]
+gap = "The stored mark or supplied fallback is reused for both funding legs in the model. Establish that the actual fallback is the correct execution price and that active legs and book offsets are selected correctly."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/mod.rs"
+name = "preview_add_liquidity_with"
+code = "6d1f5a0619ed3979"
+lean = ["Dusk.Deposit.Pool.add_spec", "Dusk.Deposit.Pool.add_kept", "Dusk.Deposit.Pool.add_again", "Dusk.Deposit.Moves.kept", "Dusk.Deposit.Launch.amounts_within", "Dusk.Deposit.Launch.start_again", "Dusk.ShareMove.mint_iff", "Dusk.ShareMove.book_spread", "Dusk.ExecutionBounds.deposit_iff", "Dusk.ExecutionBounds.senior_supply", "Dusk.WalletReview.funded_mint"]
+gap = "Two capped transfer fees give exact minimal gross transfers for a supplied positive book. Derive the book after the complete prefix or reset and the actual mint fee schedules."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/mod.rs"
+name = "protected_recenter_value"
+code = "08934cb05c1c9737"
+lean = ["Dusk.Deposit.waiting", "Dusk.Price.price_eq"]
+run = "partly"
+why = "the step left out prices the surcharge of a pool whose curve has no price; Dusk.Price.price_eq covers it"
+
+[[function]]
+file = "dusk/src/transitions/liquidity/mod.rs"
+name = "remove_liquidity_with"
+code = "e8063c628335446d"
+lean = ["Dusk.Shares.burn_price", "Dusk.ShareMove.book_spread", "Dusk.ShareMove.preview_payout", "Dusk.ExecutionBounds.withdrawal_iff", "Dusk.ExecutionBounds.senior_supply", "Dusk.WalletReview.paid_minimum", "Dusk.WalletReview.after_funding"]
+gap = "Both net wallet minima are characterized for the supplied funded book and fee schedules. Derive the prefix, token schedules and final transfers from the withdrawal instruction."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/mod.rs"
+name = "reserve_for_srlp_mint_ceil"
+code = "33339ada67bb9334"
+lean = ["Dusk.Shares.mint_price"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/mod.rs"
+name = "scale_hlp_pricing_point"
+code = "c26b350b44b4f29e"
+run = "never"
+lean = ["Dusk.Ownership.scale", "Dusk.Ownership.scale_price", "Dusk.ShareMove.scaled_clip"]
+why = "In addition to the conditional scaling proof, FV_MOVE records both ownership counts and checks the clipped point on both axes for 288 exits and 276 entries including 32 clips."
+
+[[function]]
+file = "dusk/src/transitions/liquidity/mod.rs"
+name = "srlp_exchange_rate_nad"
+code = "21b8d493a8cadd09"
+lean = ["Dusk.Ownership.rate", "Dusk.Ownership.rate_bounds", "Dusk.Ownership.reserve_rate", "Dusk.ShareMove.preview_payout", "Dusk.ExecutionBounds.changed_preview", "Dusk.ExecutionBounds.book_change", "Dusk.ExecutionBounds.quote_after_prefix", "Dusk.ExecutionBounds.fallback_rate"]
+
+[[function]]
+file = "dusk/src/transitions/liquidity/mod.rs"
+name = "srlp_for_deposit"
+code = "8f68645aa2fa38eb"
+lean = ["Dusk.Deposit.Pool.paid", "Dusk.Deposit.Pool.paid_again", "Dusk.Deposit.Launch.start", "Dusk.Deposit.Launch.start_supply"]
+
+[[function]]
+file = "dusk/src/transitions/market_config.rs"
+name = "apply_risk_limits"
+code = "fa5370389c0af7e1"
+lean = ["Dusk.Bucket.rebase_bounds", "Dusk.Bucket.checkpoint_bound", "Dusk.Outflow.policy_rate", "Dusk.Bucket.funding_rate"]
+run = "never"
+why = "Rounding model for the fraction and supplied rates. The operator transition, including checkpoint order, is exercised in Rust and LiteSVM."
+
+[[function]]
+file = "dusk/src/transitions/market_config.rs"
+name = "effective_base_fee_bps_at"
+code = "555f7f264389cdf9"
+lean = ["Dusk.Launch.Schedule.fee_bounds", "Dusk.Launch.Schedule.fee_antitone"]
+
+[[function]]
+file = "dusk/src/transitions/market_config.rs"
+name = "effective_base_fee_bps_for_swap_at"
+code = "2b67c11094c330d9"
+lean = ["Dusk.Launch.Limits.fee_bounds", "Dusk.Launch.sized_next"]
+
+[[function]]
+file = "dusk/src/transitions/market_config.rs"
+name = "effective_market_cap_fee_bps_at"
+code = "2ad90462ad8363d0"
+lean = ["Dusk.Launch.Schedule.priced_antitone", "Dusk.Launch.Schedule.priced_bounds"]
+
+[[function]]
+file = "dusk/src/transitions/oracle.rs"
+name = "checkpoint_oracle_risk_depth"
+code = "83f313868cc607ac"
+lean = ["Dusk.Observed.Ceiling.run_share", "Dusk.Observed.Ceiling.checkpoint_same", "Dusk.Clamps.checkpoint_spec"]
+why = "FV_DEPTH checks the tail and loss record together for 18 checkpoints with changes in supply. The existing theorem covers overflow fallback and saturation."
+
+[[function]]
+file = "dusk/src/transitions/oracle.rs"
+name = "recognized_oracle_depth"
+code = "c273fbb51c27c63e"
+lean = ["Dusk.Observed.Ceiling.depth_le", "Dusk.Observed.Ceiling.depth_ceiling"]
+
+[[function]]
+file = "dusk/src/transitions/outflow.rs"
+name = "advance"
+code = "ba7d45b949a16f8f"
+lean = ["Dusk.Outflow.Meter.configured", "Dusk.Outflow.Meter.default_eq", "Dusk.Outflow.Meter.configured_same", "Dusk.Outflow.window_le", "Dusk.Outflow.policy_window"]
+
+[[function]]
+file = "dusk/src/transitions/outflow.rs"
+name = "cap_nad"
+code = "351f80972f865955"
+lean = ["Dusk.Outflow.cap_le", "Dusk.Outflow.cap_operator", "Dusk.Outflow.share_bounds", "Dusk.Outflow.emergency_burst"]
+
+[[function]]
+file = "dusk/src/transitions/outflow.rs"
+name = "commit_outflows"
+code = "96d11a7be62c7c23"
+lean = ["Dusk.Outflow.over_iff", "Dusk.Outflow.lane_bounds", "Dusk.Outflow.outflow_le"]
+
+[[function]]
+file = "dusk/src/transitions/outflow.rs"
+name = "decay_nad"
+code = "8fc83e3983321411"
+lean = ["Dusk.Outflow.decay_near", "Dusk.Clamps.decayNad_eq", "Dusk.Clamps.decayNad_near"]
+
+[[function]]
+file = "dusk/src/transitions/outflow.rs"
+name = "limit_nad"
+code = "9fc41754a6a488e4"
+lean = ["Dusk.Outflow.limit", "Dusk.Outflow.over_iff", "Dusk.Outflow.lane_bounds"]
+
+[[function]]
+file = "dusk/src/transitions/outflow.rs"
+name = "outflow_available"
+code = "e8e371f3d196eefc"
+lean = ["Dusk.Outflow.room_iff"]
+
+[[function]]
+file = "dusk/src/transitions/outflow.rs"
+name = "refill_terms"
+code = "b9abdb3023646cb6"
+lean = ["Dusk.Outflow.release_eq_min", "Dusk.Outflow.long_period", "Dusk.Outflow.emergency_burst"]
+run = "never"
+why = "Retained vectors use 24-hour periods. Short-period emergency selection is exercised by Rust tests. Proof assumes positive periods and already supplied terms."
+
+[[function]]
+file = "dusk/src/transitions/revenue.rs"
+name = "carry_bps_share"
+code = "28ecf8f3e67a6145"
+lean = ["Dusk.Revenue.bpsShare_exact", "Dusk.Revenue.bpsShare_split"]
+
+[[function]]
+file = "dusk/src/transitions/revenue.rs"
+name = "quote_protocol_auction_settlement"
+code = "786ae3119e7b1e66"
+lean = ["Dusk.Revenue.sale_product", "Dusk.Revenue.sale_split", "Dusk.Revenue.stream_exact"]
+
+[[function]]
+file = "dusk/src/transitions/tranches/junior_exit.rs"
+name = "default"
+code = "a60da6c91eacaf85"
+why = "constants"
+
+[[function]]
+file = "dusk/src/transitions/tranches/junior_exit.rs"
+name = "request"
+code = "a238e611246025ea"
+lean = ["Dusk.Junior.exitFee_eq", "Dusk.Junior.exitFee_total", "Dusk.Junior.Tranche.request_valid"]
+
+[[function]]
+file = "dusk/src/transitions/tranches/market.rs"
+name = "absorb_funded_credit_loss"
+code = "fd7112e9695bd539"
+lean = ["Dusk.Junior.creditLoss_senior"]
+
+[[function]]
+file = "dusk/src/transitions/tranches/market.rs"
+name = "funded_reserve_value"
+code = "bfbabca706c9d92a"
+lean = ["Dusk.Price.value_amount_le"]
+
+[[function]]
+file = "dusk/src/transitions/tranches/market.rs"
+name = "funded_reserve_value_at"
+code = "3816da220b936bd5"
+lean = ["Dusk.Price.value_amount_le"]
+
+[[function]]
+file = "dusk/src/transitions/tranches/market.rs"
+name = "settle_junior_archive_residual_with"
+code = "3f4d9406717622f3"
+lean = ["Dusk.Junior.archive_fair"]
+
+[[function]]
+file = "dusk/src/transitions/tranches/market.rs"
+name = "tranche_rate_inputs"
+code = "8681c4eb62436c83"
+lean = ["Dusk.Junior.signal", "Dusk.Junior.coverage_mono", "Dusk.Junior.wiped_rises"]
+
+[[function]]
+file = "dusk/src/transitions/tranches/risk_rate_book.rs"
+name = "apply"
+code = "a54e792632c34b58"
+run = "never"
+why = "only used by tests"
+
+[[function]]
+file = "dusk/src/transitions/tranches/risk_rate_book.rs"
+name = "new"
+code = "4090b2c7a16b754d"
+run = "never"
+why = "only used by tests"
+
+[[function]]
+file = "dusk/src/transitions/tranches/risk_rate_model.rs"
+name = "default"
+code = "898dd79843ba905f"
+why = "constants"
+
+[[function]]
+file = "dusk/src/transitions/tranches/seed.rs"
+name = "compound_junior_seed_with"
+code = "db000baa77487a4c"
+lean = ["Dusk.Junior.Tranche.seed_valid", "Dusk.Junior.Tranche.seed_opening", "Dusk.Junior.Tranche.seed_price"]
+
+[[function]]
+file = "dusk/src/transitions/tranches/tranche_capital.rs"
+name = "absorb_loss"
+code = "6f7ad507b4fa8d20"
+lean = ["Dusk.Shares.Capital.absorb_sequence"]
+
+[[function]]
+file = "dusk/src/transitions/tranches/tranche_capital.rs"
+name = "archivable"
+code = "7b34a1c5806420ea"
+lean = ["Dusk.Junior.archivable"]
+
+[[function]]
+file = "dusk/src/transitions/tranches/tranche_capital.rs"
+name = "convert_queued"
+code = "417852a02f580fff"
+lean = ["Dusk.Junior.Tranche.convert_valid", "Dusk.Junior.Tranche.convert_alive"]
+
+[[function]]
+file = "dusk/src/transitions/tranches/tranche_capital.rs"
+name = "issue"
+code = "436939c6a4f718ef"
+lean = ["Dusk.Shares.issue_price", "Dusk.Shares.Pool.enter_exit"]
+
+[[function]]
+file = "dusk/src/transitions/tranches/tranche_capital.rs"
+name = "junior_value"
+code = "8aade60289f5b29f"
+lean = ["Dusk.Shares.burn_price"]
+
+[[function]]
+file = "dusk/src/transitions/tranches/tranche_capital.rs"
+name = "seed_from_creator"
+code = "77a239e83daa5b47"
+lean = ["Dusk.Junior.Tranche.opened"]
+kani = ["tranche_creator_seed_never_fails"]
+
+[[function]]
+file = "dusk/src/transitions/tranches/tranche_income.rs"
+name = "sure_senior_swap_fee"
+code = "fca8c0069f5d81ec"
+lean = ["Dusk.Rounding.sureSenior", "Dusk.Rounding.sureSenior_le"]
+
+[[function]]
+file = "dusk/src/transitions/tranches/tranche_revenue.rs"
+name = "allocate"
+code = "bca6689b6a9c3f91"
+lean = ["Dusk.Revenue.bpsShare_exact"]
+kani = ["tranche_revenue_split_conserves_every_atom"]
+
+[[function]]
+file = "leverage_delegate/src/instructions/entry/create.rs"
+name = "handle_create"
+code = "461527042f61a162"
+lean = ["Dusk.Orders.notional_le", "Dusk.Orders.Entry.funded"]
+run = "never"
+why = "the handler moves tokens, so no recorder can call it; the model follows its code"
+
+[[function]]
+file = "leverage_delegate/src/instructions/fee/execute.rs"
+name = "pay_shares"
+code = "884bf18043593f8e"
+run = "never"
+lean = ["Dusk.Ownership.split", "Dusk.Ownership.split_conserves"]
+why = "The split theorem conserves each mint. Fee order creation requires both assets to be fee free (including no TransferFeeConfig). Five classic SPL fixtures reconcile 362 per-mint splits to actual executor and treasury balance changes. This is sampled receipt evidence, not a proof of CPI execution."
+
+[[function]]
+file = "leverage_delegate/src/instructions/fee/execute.rs"
+name = "price_in_band"
+code = "33109e5ed491528b"
+run = "never"
+why = "needs the instruction's accounts, so no recorder can call it; its one step is mul_div_floor (FeeOrder.mulDivFloor_eq), and rounding the gap down only narrows the owner's band"
+
+[[function]]
+file = "leverage_delegate/src/instructions/fee/math.rs"
+name = "base_value"
+code = "5d73fe0aef1281ec"
+lean = ["Dusk.FeeOrder.baseValue_eq"]
+
+[[function]]
+file = "leverage_delegate/src/instructions/fee/math.rs"
+name = "less_bps"
+code = "18dad8c325b8dd5f"
+lean = ["Dusk.FeeOrder.lessBps_eq", "Dusk.FeeOrder.lessBps_bounds", "Dusk.FeeOrder.lessBps_panic"]
+
+[[function]]
+file = "leverage_delegate/src/instructions/fee/math.rs"
+name = "mul_div_floor"
+code = "93d1ab2f915df133"
+lean = ["Dusk.FeeOrder.mulDivFloor_eq"]
+
+[[function]]
+file = "leverage_delegate/src/instructions/fee/math.rs"
+name = "proportional_srlp"
+code = "7be836ad8dd1ac6b"
+lean = ["Dusk.FeeOrder.proportionalSrlp_eq", "Dusk.FeeOrder.proportionalSrlp_le_dusk"]
+
+[[function]]
+file = "leverage_delegate/src/instructions/fee/math.rs"
+name = "quote_value"
+code = "606b4c7d20cba14b"
+lean = ["Dusk.FeeOrder.quoteValue_eq"]
+
+[[function]]
+file = "leverage_delegate/src/instructions/fee/math.rs"
+name = "rebalancing_swap"
+code = "43e6bbc5588f3008"
+lean = ["Dusk.FeeOrder.rebalancingSwap_base", "Dusk.FeeOrder.rebalancingSwap_quote", "Dusk.FeeOrder.rebalancingSwap_none", "Dusk.FeeOrder.base_residual", "Dusk.FeeOrder.quote_residual"]
+
+[[function]]
+file = "leverage_delegate/src/instructions/fees.rs"
+name = "order_protocol_fee"
+code = "e6def81a4c475d5b"
+lean = ["Dusk.Orders.part_bounds", "Dusk.Orders.part_add"]
+
+[[function]]
+file = "leverage_delegate/src/instructions/hlp/execute.rs"
+name = "handle_execute"
+code = "9cf4263f91b14c01"
+lean = ["Dusk.Orders.exit_spec", "Dusk.Orders.exit_isSome"]
+run = "never"
+why = "the handler moves tokens, so no recorder can call it; the model follows its code"
+
+[[function]]
+file = "leverage_delegate/src/instructions/protection/execute.rs"
+name = "handle"
+code = "3f8c4b6d3131aa50"
+lean = ["Dusk.Orders.spend_keeper", "Dusk.Orders.spend_required"]
+run = "never"
+why = "the handler moves tokens, so no recorder can call it; the model follows its code"

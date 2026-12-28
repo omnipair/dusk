@@ -6,6 +6,8 @@ Current loss and fee specification: [junior-first credit loss waterfall](docs/CR
 
 > **Experimental software.** Omnipair V2 (Dusk) is unaudited, incomplete, and under active development. It is published for research, review, and testing only. Do not deploy it to mainnet, integrate it in production, or use it with real funds until the implementation, tests, audits, and launch process are complete.
 
+> **2026-12-27:** the warning above predates launch. Dusk and its leverage delegate now run on Solana mainnet (program IDs below) and remain experimental; audit rounds and open items are recorded in [docs/AUDIT_CLOSEOUT.md](docs/AUDIT_CLOSEOUT.md). Release 2.1.0 is the next upgrade: see [CHANGELOG.md](CHANGELOG.md) and [docs/releases/2.1.0.md](docs/releases/2.1.0.md).
+
 # Omnipair V2 (Dusk)
 
 **Dusk** is the Omnipair V2 protocol architecture: an oracle-less lending
@@ -29,7 +31,7 @@ Dusk keeps that core Omnipair GAMM idea and rebuilds it around a market-native a
 - **Isolated leverage**: traders can open market-local leverage positions that borrow one side, swap through the GAMM, hold the opposite side as collateral, delegate TP/SL close execution, and liquidate through the same reserve accounting.
 - **Permissioned referral revenue sharing**: Futarchy-listed referrers can bind to new borrow or leverage debt and earn a configured share of the DAO's realized interest revenue without changing borrower debt or rates.
 - **Cached risk books**: risk checks roll EMA values from cached observations so settlement does not depend on a same-instruction manipulated spot.
-- **Permissionless atomic liquidation**: buyers receive collateral and owe a fixed net payment in the same transaction. Useful partial fills come first, with a 0.5–5% discount based only on current health, without a registration transaction. At critical EMA health, partial-first internal AMM recovery uses a caller reward capped at 1%, junior-first credit-loss absorption; there is no mandatory auction wait.
+- **Permissionless atomic liquidation**: buyers receive collateral and owe a fixed net payment in the same transaction. Partial fills of at most half the debt come first, with a 0.5–5% discount based only on current health, without a registration transaction. A position insolvent at the EMA price can also be written off whole through the internal AMM, for a caller reward capped at 1%, with junior-first credit-loss absorption; there is no mandatory auction wait. No write-off moves the executable price.
 
 ## How It Works
 
@@ -43,7 +45,7 @@ Liquidity providers
 
 Traders
   swap base <-> quote
-  split LP-owned fees between configured reserve compounding and claimable yield
+  pay swap fees in the input asset; the LP-owned share is claimable yield
   trigger O(1) hLP vault checkpoints when needed
 
 Borrowers
@@ -91,7 +93,7 @@ Normal LPs enter with `add_liquidity`, depositing both assets at the current mar
 asset_claim = user_srlp_shares * live_reserve / total_srlp_supply
 ```
 
-An operator-configured share of the LP-owned base fee and non-retained dynamic surcharge may compound into ordinary reserve principal. The remainder is claimable yield: swap-fee liabilities stay physically in the reserve vault as `swap_fee_custody_balance`, outside executable `cash_reserve`, while the interest ledger records claims payable from available reserve cash. Public-borrow interest uses the all-srLP growth lane, while hLP funding interest uses a separate non-hLP denominator and source-specific rounding carry. The LP owner, designated yield recipient, or separately designated harvest authority may trigger `harvest`; payment goes only to the recipient's canonical associated token account. Only the LP owner may change the recipient or set, rotate, and revoke the harvest authority. Dynamic surcharge retained while recenter protection is being funded enters a custody-backed, non-quoteable Base/Quote bucket; a later admitted recenter deploys that bucket, and ordinary srLP withdrawals cannot claim it.
+Swap fees are paid in the asset the trade pays in. The LP-owned base fee and non-retained dynamic surcharge are claimable yield, never reserve principal; LPs who want to reinvest claim and deposit again. Swap-fee liabilities stay physically in the reserve vault as `swap_fee_custody_balance`, outside executable `cash_reserve`, while the interest ledger records claims payable from available reserve cash. Public-borrow interest uses the all-srLP growth lane, while hLP funding interest uses a separate non-hLP denominator and source-specific rounding carry. The LP owner, designated yield recipient, or separately designated harvest authority may trigger `harvest`; payment goes only to the recipient's canonical associated token account. Only the LP owner may change the recipient or set, rotate, and revoke the harvest authority. Dynamic surcharge retained while recenter protection is being funded enters a custody-backed, non-quoteable Base/Quote bucket; a later admitted recenter deploys that bucket, and ordinary srLP withdrawals cannot claim it.
 
 ## Isolated Leverage
 
@@ -174,15 +176,52 @@ with eligibility determined by its current-slot linear symmetric-EMA value. Nati
 recovery values the target claim through the same symmetric-EMA,
 `curve_depth_ema_nad`, configured-concentration and full-fee reference curve as
 other internal emergency liquidations; it does not use the live reserve ratio
-to determine repayment or writeoff. The real inventory endpoint is still
-rebuilt after close, so the accepted post-settlement inventory/arbitrage risk
-remains. External flash terminal recovery instead uses the buyer's actual fixed
+to determine repayment or writeoff. Since 2026-12-16 the close keeps the
+priced point it found: the absorbed collateral stays as unpriced inventory,
+which the depth refill returns through trading, so no post-close arbitrage is
+opened (`programs/dusk/README.md`, "Losses never move the price"). External flash terminal recovery instead uses the buyer's actual fixed
 payment and the borrowed-token srLP claim frozen at begin, so routing collateral
 through Dusk in the middle cannot move the session's recovery accounting. Once closed, holders can burn their hLP receipts for zero principal
 payout; the SDK can compose the close and burn in one transaction. A frozen
 vault whose value recovers can use funded flash rescue to restore its hedge and
 permit an ordinary holder exit, even if its debt gap is below the usual rescue
-threshold.
+threshold. srLP deposits wait while a vault is frozen; srLP exits never do.
+
+**2026-12-27 (release 2.1.0).** Each rebuild settles a vault exactly: its debt is
+fixed first, in whole debt steps just below what its srLP claims of the borrowed
+asset, and its srLP shares then follow from equity and debt together at the
+trade's end price, so its equity is conserved and nothing passes to or from the
+other LPs. The part of a share it cannot hold is credited to its holders as
+interest. The trade that makes a vault rebuild pays the last part of an atom of
+rounding; hLP entries are priced on the vault's exact NAV; every swap settles all
+the funding the vaults owe, and an exit given both vaults' srLP accounts settles
+it first. hLP deposits have a daily funding limit (30% of the borrowed asset's
+borrow depth). See `programs/dusk/README.md`, "Exact settlement", "Settlement
+rounding" and "Daily hLP funding limit".
+
+Between rebuilds a vault's srLP claim follows the reserves while its debt does
+not, so after a write-off, a flash close, a bucket entry or a release it holds
+more or less of its borrowed token than it owes (its residual) until a rebuild
+settles it at the mark. srLP entries and exits beside a vault are priced
+against the ordinary srLP's book at the mark, and an hLP exit settles its part
+of the residual at the mark instead of selling it on the curve: each is paid
+what it would be after a dust swap, and no exit leaves a vault's residual
+without the tokens to settle it. Pro-rata exits could halt swaps
+(`programs/dusk/README.md`, "srLP Liquidity").
+
+So that no move prices a residual at a mark the mover picks, an srLP entry or
+exit (and the junior seed compound and archive) passes the srLP mint and both
+vaults' srLP accounts first in its remaining accounts: it then rebuilds the
+vaults first, and an entry that leaves a residual (beside a held bucket)
+rebuilds after itself. Without them it is refused while a residual is pending,
+until any swap rebuilds; the SDK always passes them. A terminal close
+rebuilds the surviving vault the same way, and refuses only where it would
+halt swaps or leave an interest deficit while a flash close could run on cash
+right now; otherwise it closes as on 2.0.0, so some close always runs. One limit
+remains: where the funding a vault owes exceeds what ordinary srLP holds of its
+borrowed token, swaps and that vault's exits wait for an srLP deposit of about
+the owed funding per side (accepted; anyone can make it, and the holder can
+deposit, exit and withdraw in one transaction).
 
 A direct Token-2022 hLP burn forfeits the principal backing those receipts. Dusk checkpoints holder yield, reconciles the live mint supply and counts the forfeited units separately when pricing deposits and redemptions. On the last withdrawal it closes the hedge, pays the holder their share of principal and books the forfeited share as protocol revenue. A terminal liquidation credits live holders only their fraction of any surplus. Forfeited surplus that cannot be collected in cash stays in the pool. If all receipts are burned directly, anyone can settle the orphaned vault for protocol revenue. Use Dusk's withdrawal instruction to redeem principal.
 
@@ -194,19 +233,15 @@ Dusk is designed around market-local risk accounting:
 - Individual health and liquidation use all collateral held by the position and its stored liquidation CF, which `borrow` and `withdraw_collateral` re-issue for the collateral that remains.
 - No action is gated on market health; there is no market health floor. Market-wide risk is priced: new borrowers' CFs shrink as existing debt crowds the pessimistic curve, the borrow rate rises with utilization, and junior takes losses first. LP exits are cash-gated, and the LPs who stay carry what an exit leaves behind, junior first (`programs/dusk/README.md`, "Market health is priced, not gated").
 - Debt-capped global-health contributions improve new-borrow underwriting without locking collateral or changing existing terms.
-- Pessimistic depth is the lowest of observed curve depth, its EMA and a one-way admission depth that falls with depth at once and recovers with at least a one-hour half-life, so liquidity added for a transaction or a few minutes cannot underwrite new debt. Public borrowing uses only the full-range CPMM tail at the lower of symmetric and directional price EMAs. Borrowing and leverage liquidatability use linear symmetric-EMA value. Ordinary flash payment is fixed from that value and the bounded discount. Emergency AMM execution is separately gated at 70% of maintenance; its execution price does not make a reference-healthy position liquidatable.
+- Pessimistic depth is the lowest of observed curve depth, its EMA and a one-way admission depth that falls with depth at once and recovers with at least a six-hour half-life, so liquidity added for a transaction or a few minutes cannot underwrite new debt and liquidity held for hours underwrites only part of it. Public borrowing uses only the full-range CPMM tail at the lower of symmetric and directional price EMAs. Borrowing and leverage liquidatability use linear symmetric-EMA value. Ordinary flash payment is fixed from that value and the bounded discount. Emergency AMM settlement opens only for positions insolvent at the EMA price; its execution price does not make a reference-healthy position liquidatable.
 - Isolated leverage has its own position state and debt buckets.
 - Price and risk books use cached EMA state to reduce same-transaction spot manipulation.
 - hLP entries price shares from current economic NAV. The hedge-state and funding checks still apply; accrued public interest is included in share value but excluded from executable AMM reserves.
 - Swaps stay live when hLP leverage-up is cash-constrained; unexecuted rebalance is stored as `residual_exposure`.
-- Each debt asset has one shared 24-hour leaky/token bucket for gross new
-  principal issued through public lending `borrow`. Isolated leverage and
-  direct or automatic hLP funding do not consume it because they do not lend
-  cash out. For a fixed absolute limit, refill is independent of
-  checkpoint frequency; repayments and exits do not refund flow capacity, and
-  the bucket is not an exact trailing-window sum. Changes in conservative
-  market depth may resize the bps-derived absolute limit.
-- The borrow admission floor, shared borrow-flow limits, junior backing, and LP
+- Public lending `borrow` has no daily limit of its own: the outflow circuit
+  breaker meters it, and borrows share a capped part of each day's outflow
+  with payouts. hLP deposits have their own daily funding limit.
+- The borrow admission floor, the outflow breaker, junior backing, and LP
   socialization bound how losses move through the system.
 
 ## Instruction Surface
@@ -296,7 +331,7 @@ checks the immutable intent, operator epoch, settings revisions, execution windo
 and both sides' utilization below 80%.
 
 Seven typed families cover fees, concentration, interest-controller dynamics,
-price/depth EMA half-lives, daily borrow limits, adaptive centering and junior
+price/depth EMA half-lives, daily limits (outflow cap and hLP funding), adaptive centering and junior
 income allocation. Oracle sources/policy and initial APR are creation-only.
 Borrowing has a fixed 1% APR floor, no configurable economic ceiling and a
 12-hour–30-day adaptation half-life. Concentration changes ramp over at least one
@@ -462,8 +497,8 @@ The core GAMM reserve/lending relationship is preserved, while the swap invarian
 - Normal borrow and repay paths still preserve `R_live = R_cash + D_cash_backed`.
 - Cash constraints still matter: virtual depth can quote, but only cash can leave vaults or settle realized liabilities.
 - LP minting and burning still use the V1-style proportional reserve math with permanently locked minimum liquidity.
-- The configured compounded share of LP-owned base and distributed dynamic fees enters ordinary principal. The remaining claimable swap fees stay reserve-custodied outside executable cash, while borrow-interest claims are paid from reserve cash.
-- Dynamic surcharge may be retained for protected recentering, compounded under the fee profile, or distributed as claimable yield; those buckets are accounted separately.
+- LP-owned base and distributed dynamic fees are claimable and never enter ordinary principal. Claimable swap fees stay reserve-custodied outside executable cash, while borrow-interest claims are paid from reserve cash.
+- Dynamic surcharge may be retained for protected recentering or distributed as claimable yield; those buckets are accounted separately.
 
 Dusk extends the invariant set where hLP needs curve-aware one-sided hedging:
 
@@ -477,8 +512,10 @@ Dusk extends the invariant set where hLP needs curve-aware one-sided hedging:
 
 | Status | Program ID |
 | --- | --- |
-| Dusk source / layout-16 devnet | `9gEvWS1Vqxmd9qr9w5KpEN2PGcn9DN1rE5NptD1ZcqXH` |
-| Leverage delegate source / layout-16 devnet | `5yeZJw1bNer5jq4GVNa7ifsgnM7ivxXQLCK6ro8EJ3Ue` |
+| Dusk mainnet (declared in source) | `Duskgc8p91jVZV5h9BrUitdZmLjqSVFakoWoW4sKTjcr` |
+| Leverage delegate mainnet (declared in source) | `DeLeg2Ls6rAdG8z3tgt8u8XKJh3La96zVFX2GFYaRsim` |
+| Dusk layout-16 devnet | `9gEvWS1Vqxmd9qr9w5KpEN2PGcn9DN1rE5NptD1ZcqXH` |
+| Leverage delegate layout-16 devnet | `5yeZJw1bNer5jq4GVNa7ifsgnM7ivxXQLCK6ro8EJ3Ue` |
 | Devnet faucet | `EMmV9HKeQndxFd4duqp65rUSjikVWCPakBH1UjJJ32dz` |
 
 ## Verification
@@ -509,6 +546,8 @@ For a Dusk or leverage-delegate interface change, run
 `npm run prepare-idl --prefix packages/dusk-sdk` after both Anchor builds and
 commit the regenerated SDK IDL and type files after `npm run check:dusk-sdk`
 passes.
+
+Formal verification (Lean proofs of the arithmetic and the hLP settlement, recorded comparisons of the models with the shipped Rust, Kani harnesses and Z3 width proofs) lives in `formal/`; [the formal verification report](docs/FORMAL_VERIFICATION.md) gives every result, what is proved, bounded, tested or assumed, what is not covered, and how to reproduce it.
 
 On a clean checkout, run `node scripts/prepare_build.js` before any Anchor command. [Anchor 0.31.1's configuration discovery](https://github.com/coral-xyz/anchor/blob/47284f8f/cli/src/config.rs#L543) otherwise creates new program keys and rewrites the declared IDs when `target/deploy` is absent. The `yarn build:litesvm` and `yarn v2:build-*-devnet` commands include this preparation. `yarn check:build-identity` exercises Anchor in a disposable fresh workspace and verifies that the source declarations and devnet configuration stay unchanged. No local RPC or validator is required.
 

@@ -1,5 +1,16 @@
-mod compounding;
+// Verification observes inputs only in the test build. The normal build
+// expands every checkpoint to an empty statement, including its arguments.
+#[cfg(not(test))]
+macro_rules! observe_loss {
+    ($name:ident($($arg:expr),*)) => {};
+}
+
 mod liquidation;
+#[cfg(test)]
+#[macro_use]
+pub(crate) mod loss_inputs {
+    include!("../../tests/formal/loss_inputs.rs");
+}
 mod oracle;
 mod swap;
 pub use swap::PreparedSwap;
@@ -16,8 +27,7 @@ use anchor_lang::prelude::*;
 use crate::{constants::*, errors::ErrorCode, math::*, state::*};
 
 use super::liquidity::{
-    apply_compounded_srlp_fee_to_end, quote_integrated_exact_in_with_frozen_fee, IntegratedCurveState,
-    IntegratedFrozenFeeQuote, IntegratedSwapDirection,
+    quote_integrated_exact_in_with_frozen_fee, IntegratedCurveState, IntegratedFrozenFeeQuote, IntegratedSwapDirection,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -69,38 +79,132 @@ impl Market {
 }
 
 impl Market {
-    /// Locks retained toxicity surcharge outside executable/srLP inventory.
-    /// The physical reserve vault already received these atoms from the
-    /// trader; this ledger is the exclusive ownership claim until a funded
-    /// recenter deploys the bucket. At credit time, the cap is the side's live
-    /// LP reserve: any excess is credited to cash as ordinary LP principal.
-    /// Returns that excess. It changes curve reserves after a caller may have
-    /// prepared its hLP transition, so a caller that gets a nonzero excess
-    /// must rebuild from the settled reserves.
-    pub(crate) fn credit_protected_recenter_reserve(&mut self, asset: MarketAsset, amount: u64) -> Result<u64> {
+    /// The configured curve parameters, checked, with what the check derives.
+    /// Stored settings are checked on every read; one invocation checks each
+    /// setting once.
+    pub(crate) fn curve_policy(&self) -> Result<ConcentratedCurvePolicy> {
+        self.oracle
+            .runtime
+            .curve_policy(self.config.amm.stored_curve_parameters()?)
+    }
+
+    pub(crate) fn curve_parameters(&self) -> Result<ConcentratedCurveParameters> {
+        Ok(self.curve_policy()?.parameters)
+    }
+
+    /// The configured curve through `point` at `center_price_e18`. Its
+    /// geometry is remembered: the curve just fitted is the next one read.
+    #[inline(never)]
+    pub(crate) fn fit_curve_with(
+        &self,
+        solver: &mut Option<ConcentratedCurveSolver>,
+        point: ConcentratedCurvePoint,
+        center_price_e18: u128,
+    ) -> Result<(ConcentratedCurveCache, ConcentratedCurveGeometry)> {
+        let (cache, geometry) = fit_concentrated_curve(
+            solver,
+            point.base_reserve,
+            point.quote_reserve,
+            center_price_e18,
+            self.curve_policy()?,
+        )?;
+        self.oracle.runtime.remember_geometry(cache, geometry);
+        // On an oracle-guided market, the curve already built in this
+        // invocation keeps the fit for its own book reads. None is built here:
+        // a fit never needs the oracle. A native-priced copy (a liquidation's
+        // reference curve) shares the runtime but leaves the memo alone.
+        if self.oracle.policy.lambda_bps > 0 {
+            if let Some(curve) = self.oracle.runtime.built_curve() {
+                curve.remember_native_geometry(point, center_price_e18, self.curve_policy()?, cache, geometry);
+            }
+        }
+        Ok((cache, geometry))
+    }
+
+    pub(crate) fn fit_curve(
+        &self,
+        point: ConcentratedCurvePoint,
+        center_price_e18: u128,
+    ) -> Result<ConcentratedCurveCache> {
+        self.fit_curve_with(&mut None, point, center_price_e18)
+            .map(|(cache, _)| cache)
+    }
+
+    /// Locks retained surcharge, or an entry's bucket premium, outside
+    /// executable and srLP inventory. The reserve vault already holds the
+    /// atoms; this ledger is their exclusive claim until a funded recenter
+    /// deploys the bucket.
+    pub(crate) fn lock_protected_recenter_reserve(&mut self, asset: MarketAsset, amount: u64) -> Result<()> {
         if amount == 0 {
-            return Ok(0);
+            return Ok(());
         }
         let side = self.side_mut(asset);
-        let cap = u64::try_from(side.reserves.live_reserve).unwrap_or(u64::MAX);
-        let room = cap.saturating_sub(side.reserves.protected_recenter_reserve);
-        let locked = amount.min(room);
         side.reserves.protected_recenter_reserve = side
             .reserves
             .protected_recenter_reserve
-            .checked_add(locked)
+            .checked_add(amount)
             .ok_or(ErrorCode::ReserveOverflow)?;
-        side.credit_reserve(amount - locked, true)?;
-        self.amm.bucket_price_anchor |= locked > 0;
+        self.amm.bucket_price_anchor = true;
         self.amm.mark_retention_target_stale();
-        Ok(amount - locked)
+        Ok(())
+    }
+
+    /// Splits a swap's dynamic surcharge into the part the recenter bucket
+    /// keeps and the part LPs are paid. While a center move is pending the
+    /// bucket keeps what fits beside the live reserve the trade leaves; what
+    /// does not fit is paid like any surcharge outside retention. Splitting at
+    /// the quote leaves nothing to add to reserves after it.
+    pub(crate) fn split_dynamic_surcharge(
+        &self,
+        asset_in: MarketAsset,
+        surcharge: u64,
+        amount_in_for_quote: u64,
+    ) -> Result<(u64, u64)> {
+        if surcharge == 0 || !self.amm.retain_dynamic_surcharge {
+            return Ok((0, surcharge));
+        }
+        let live = self
+            .side(asset_in)
+            .reserves
+            .live_reserve
+            .checked_add(u128::from(amount_in_for_quote))
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        let room = u64::try_from(live)
+            .unwrap_or(u64::MAX)
+            .saturating_sub(self.side(asset_in).reserves.protected_recenter_reserve);
+        let retained = surcharge.min(room);
+        Ok((retained, surcharge - retained))
     }
 
     /// Release unused recenter custody when the operator removes its
-    /// controller. Entrants pay for the bucket as reserve principal held pro
-    /// rata by srLP share, so it is released the same way: into cash, owned
-    /// by every srLP share, not through the swap-fee lanes.
+    /// controller or a ramp step reaches CPMM. Entrants pay for the bucket as
+    /// reserve principal held pro rata by srLP share, so it is released the
+    /// same way: into cash, owned by every srLP share, not through the
+    /// swap-fee lanes.
+    ///
+    /// Retained surcharge becomes priced depth only in the center move it
+    /// funds, so the release keeps the priced point: the bucket joins the
+    /// unpriced remainder (`hlp_funding_*_pricing_offset_nad`), and the depth
+    /// refill returns it with trading fees. Priced at once, a one-sided bucket
+    /// would move the price by its imbalance at a scheduled slot, and
+    /// arbitrage would collect the jump from the LPs. The point is scaled down
+    /// its price ray only where the hLP split leaves less ordinary inventory
+    /// (a one-sided release revalues the vaults' opposite claims), so a shape
+    /// change that follows the release reshapes the point the old shape
+    /// priced, never one grown by the bucket.
     pub(crate) fn release_protected_recenter_reserves(&mut self) -> Result<()> {
+        require!(!self.hlp_flash_open(), ErrorCode::LiquidationSessionActive);
+        let held = self.base_side.reserves.protected_recenter_reserve > 0
+            || self.quote_side.reserves.protected_recenter_reserve > 0;
+        // Without a curve there is no price to keep; a pool of only the
+        // locked minimum is reset by its checkpoint.
+        let priced =
+            if held && self.amm.initialized && !self.curve_wiped() && self.base_side.shares.srlp_supply > MIN_LIQUIDITY
+            {
+                Some(self.ordinary_curve_point_nad()?)
+            } else {
+                None
+            };
         for asset in [MarketAsset::Base, MarketAsset::Quote] {
             let side = self.side_mut(asset);
             let amount = side.reserves.protected_recenter_reserve;
@@ -110,6 +214,9 @@ impl Market {
             side.reserves.protected_recenter_reserve = 0;
             side.credit_reserve(amount, true)?;
             self.amm.bucket_price_anchor = true;
+        }
+        if let Some(point) = priced {
+            self.preserve_hlp_pricing_point(point)?;
         }
         Ok(())
     }
@@ -158,7 +265,7 @@ impl Market {
         if !self.amm.initialized {
             return Ok(());
         }
-        self.defer_amm_retention_target_for(self.config.amm.concentrated_curve_parameters()?)
+        self.defer_amm_retention_target_for(self.curve_parameters()?)
     }
 
     /// `defer_amm_retention_target` on an initialized AMM whose validated
@@ -191,14 +298,7 @@ impl Market {
         require!(self.base_side.shares.srlp_supply > 0, ErrorCode::SupplyUnderflow);
 
         let center_price_e18 = self.current_curve_center_price_e18()?;
-        let parameters = self.config.amm.concentrated_curve_parameters()?;
-        let ordinary = self.ordinary_curve_point_nad()?;
-        let concentrated_curve_cache = prepare_concentrated_cache_at_point(
-            ordinary.base_reserve,
-            ordinary.quote_reserve,
-            center_price_e18,
-            parameters,
-        )?;
+        let concentrated_curve_cache = self.fit_curve(self.ordinary_curve_point_nad()?, center_price_e18)?;
         let curve_depth_nad = concentrated_curve_cache
             .tail_liquidity
             .checked_add(concentrated_curve_cache.concentrated_liquidity)
@@ -241,13 +341,7 @@ impl Market {
         if loss {
             self.bound_unpriced_funding_inventory()?;
         }
-        let ordinary = self.ordinary_curve_point_nad()?;
-        let cache = prepare_concentrated_cache_at_point(
-            ordinary.base_reserve,
-            ordinary.quote_reserve,
-            self.current_curve_center_price_e18()?,
-            self.config.amm.concentrated_curve_parameters()?,
-        )?;
+        let cache = self.fit_curve(self.ordinary_curve_point_nad()?, self.current_curve_center_price_e18()?)?;
         let curve_depth_nad = cache
             .tail_liquidity
             .checked_add(cache.concentrated_liquidity)
@@ -263,10 +357,26 @@ impl Market {
         Ok(curve_depth_nad)
     }
 
+    /// Records the stored curve's depth per share at the current srLP supply. A
+    /// hedge that mints or burns srLP changes depth per share without changing
+    /// the curve, so it neither funds a recenter nor charges one.
+    pub(crate) fn checkpoint_curve_depth_per_share(&mut self) -> Result<()> {
+        if self.amm.initialized {
+            let cache = self.amm.concentrated_curve_cache;
+            let depth = cache
+                .tail_liquidity
+                .checked_add(cache.concentrated_liquidity)
+                .ok_or(ErrorCode::InvariantOverflow)?;
+            self.amm
+                .checkpoint_neutral_liquidity(self.curve_depth_per_share_nad(depth)?);
+        }
+        Ok(())
+    }
+
     /// Same accounting checkpoint without recomputing the forward protection
     /// target. Composite transitions use this between internal legs and
     /// refresh once after their final reserve state is known. A swap may pass
-    /// the exact cache already prepared from its compounded-fee endpoint.
+    /// the exact cache already prepared at its final endpoint.
     pub(crate) fn checkpoint_amm_neutral_inventory_raw(
         &mut self,
         current_slot: u64,
@@ -279,7 +389,7 @@ impl Market {
         }
         if let Some(cache) = prepared_cache {
             require!(
-                cache.parameters() == self.config.amm.concentrated_curve_parameters()?,
+                cache.parameters() == self.curve_parameters()?,
                 ErrorCode::BrokenInvariant
             );
             require_eq!(
@@ -451,15 +561,35 @@ impl Market {
                     && self.amm.frozen_hlp_mask == 0,
                 ErrorCode::InsufficientLiquidity
             );
-            // No LP ownership survives the reset, so the retained bucket
-            // returns to cash beside the minimum liquidity, where the first
-            // swap can take most of it; no holder loses it (accepted).
+            // No LP ownership survives the reset. Cash first pays what holders
+            // are owed (credited interest and the protocol's unpaid share),
+            // the retained bucket included; the rest has no owner and goes to
+            // the protocol fee lane. The pool is left empty, so the next
+            // deposit is a first deposit and nothing the departed LPs left
+            // prices it.
             for asset in [MarketAsset::Base, MarketAsset::Quote] {
                 let side = self.side_mut(asset);
                 let bucket = side.reserves.protected_recenter_reserve;
                 side.reserves.protected_recenter_reserve = 0;
                 side.credit_reserve(bucket, true)?;
+                let owed = side
+                    .fees
+                    .ledger
+                    .credited
+                    .checked_add(side.fees.ledger.protocol_unpaid)
+                    .ok_or(ErrorCode::MarketMathOverflow)?;
+                let ownerless = u64::try_from(u128::from(side.reserves.cash_reserve).saturating_sub(owed))
+                    .map_err(|_| ErrorCode::MarketMathOverflow)?;
+                side.debit_reserve(ownerless, true)?;
+                side.fees.interest_protocol_fee_liability = side
+                    .fees
+                    .interest_protocol_fee_liability
+                    .checked_add(ownerless)
+                    .ok_or(ErrorCode::MarketMathOverflow)?;
             }
+            // A relaunch is priced like a launch: a guided market at its
+            // oracle, any other at its first deposit's own price.
+            self.amm.launch_reference_price_e18 = 0;
             self.amm.concentrated_curve_cache = Default::default();
             self.amm.initialized = false;
             self.amm.bucket_price_anchor = false;
@@ -479,6 +609,7 @@ impl Market {
             // at its own live tail.
             self.oracle.recognized_tail_liquidity = 0;
             self.oracle.recognized_ordinary_supply = 0;
+            self.oracle_ceiling_loss = 0;
             self.advance_curve_revision()?;
             self.risk_revision = self.curve_revision;
             self.last_update_slot = current_slot;
@@ -539,8 +670,7 @@ impl Market {
     /// exit, but no depth. A settled spot swap returns part of it to the
     /// priced point, at the swap's endpoint, from the remainder of the asset
     /// its fee was paid in: at most half the swap's base fee, and never more
-    /// than the part of the LPs' share kept as claimable fees (not
-    /// compounded). It reads no price and no clock.
+    /// than the LPs' share of it. It reads no price and no clock.
     ///
     /// A step hands everyone else at most its own size in value, and the
     /// trade that funded it already paid twice that in fees, so no sequence
@@ -586,16 +716,8 @@ impl Market {
         }
         // Fit the step before anything is written.
         let fitted = (|| {
-            let lp_fee = base_fee
-                .checked_sub(fee_bps_floor(base_fee, protocol_fee_bps)?)
-                .ok_or(ErrorCode::FeeMathOverflow)?;
-            // Only the LP fee kept at face funds a step. A compounded fee
-            // lands in the curve at the trade's endpoint, where a pusher who
-            // unwinds takes part of it back, so it cannot cover a step; the
-            // compounded share is rounded up to stay on the safe side.
-            let compounded = u64::try_from(mul_bps_ceil(u128::from(lp_fee), self.config.amm.compounding_fee_bps)?)
-                .map_err(|_| ErrorCode::FeeMathOverflow)?;
-            let kept_lp_fee = lp_fee.saturating_sub(compounded);
+            // Only the LP fee kept at face funds a step.
+            let kept_lp_fee = self.kept_lp_fee(base_fee, protocol_fee_bps)?;
             let decimals = self.side(fee_asset).asset_decimals;
             let funded = (self.normalize_amount(u128::from(base_fee), decimals)? / 2)
                 .min(self.normalize_amount(u128::from(kept_lp_fee), decimals)?);
@@ -613,16 +735,11 @@ impl Market {
             };
             let point = self.ordinary_inventory_point_nad()?.shifted(base, quote)?;
             let center_price_e18 = self.current_curve_center_price_e18()?;
-            let parameters = self.config.amm.concentrated_curve_parameters()?;
+            let parameters = self.curve_parameters()?;
             let mut built = None;
             let mut kept = self.oracle.runtime.solver_slot(false);
-            let (cache, geometry) = prepare_concentrated_cache_and_geometry_at_point(
-                kept.as_deref_mut().unwrap_or(&mut built),
-                point.base_reserve,
-                point.quote_reserve,
-                center_price_e18,
-                parameters,
-            )?;
+            let (cache, geometry) =
+                self.fit_curve_with(kept.as_deref_mut().unwrap_or(&mut built), point, center_price_e18)?;
             let curve_depth_per_share_nad = self.curve_depth_per_share_nad(
                 cache
                     .tail_liquidity
@@ -651,19 +768,25 @@ impl Market {
             };
         // The depth a step returns is LP inventory the pool already held, so
         // the protected floor moves with it (neutral): it funds no recenter.
-        // The fitted geometry is remembered, so later curve reads in the same
-        // instruction do not rebuild it.
+        let tail_before = self.amm.concentrated_curve_cache.tail_liquidity;
         self.amm.hlp_funding_base_pricing_offset_nad = base;
         self.amm.hlp_funding_quote_pricing_offset_nad = quote;
         self.amm.concentrated_curve_cache = cache;
-        self.oracle.runtime.remember_geometry(cache, geometry);
         self.amm.checkpoint_neutral_liquidity(curve_depth_per_share_nad);
-        // On an oracle market the step is a neutral checkpoint for the
-        // recognized-depth ceiling: it restores executable depth, not
-        // recognized risk depth. The tail a step adds depends on where the
-        // native point sits, which an oracle-priced trade moves at no cost,
-        // so it cannot bound a raise by what the loss took.
         self.checkpoint_oracle_risk_depth(false)?;
+        // On an oracle market a step gives the recognized-depth ceiling back
+        // the tail it returned, at most what losses took from it. The tail a
+        // step adds depends on where the native point sits, which an
+        // oracle-priced trade moves at no cost, so only that stored record
+        // keeps the ceiling at or below its level before the losses.
+        if self.oracle.policy.lambda_bps > 0 && self.oracle.recognized_ordinary_supply > 0 {
+            let raise = cache
+                .tail_liquidity
+                .saturating_sub(tail_before)
+                .min(self.oracle_ceiling_loss);
+            self.oracle.recognized_tail_liquidity = self.oracle.recognized_tail_liquidity.saturating_add(raise);
+            self.oracle_ceiling_loss -= raise;
+        }
         self.defer_amm_retention_target_for(parameters)?;
         self.advance_curve_revision()?;
         // `current_concentrated_spot_prices_e18` at the state just written:
@@ -732,7 +855,7 @@ impl Market {
         if !self.amm.initialized {
             return Ok(false);
         }
-        let parameters = self.config.amm.concentrated_curve_parameters()?;
+        let parameters = self.curve_parameters()?;
         self.advance_one_concentrated_controller_target(current_slot, parameters)
     }
 
@@ -863,12 +986,7 @@ impl Market {
                 // Quotes evaluate the frozen-adjusted point; admit and cache
                 // the deployed inventory at that same point.
                 let point = self.frozen_adjusted_ordinary(&self.hlp_curve_basis_from_reserves_nad(reserves)?)?;
-                prepare_concentrated_cache_at_point(
-                    point.base_reserve,
-                    point.quote_reserve,
-                    candidate_center,
-                    parameters,
-                )
+                self.fit_curve(point, candidate_center)
             })()
             .ok()
         } else {
@@ -877,12 +995,7 @@ impl Market {
         let deploying_protected = bucket_cache.is_some();
         let mut candidate_cache = match bucket_cache {
             Some(cache) => cache,
-            None => prepare_concentrated_cache_at_point(
-                ordinary.base_reserve,
-                ordinary.quote_reserve,
-                candidate_center,
-                parameters,
-            )?,
+            None => self.fit_curve(ordinary, candidate_center)?,
         };
         let candidate_curve_depth = candidate_cache
             .tail_liquidity
@@ -899,12 +1012,7 @@ impl Market {
             // The bucket pays for impairment only. A move that keeps depth
             // per share at the ordinary inventory commits there unfunded and
             // leaves the bucket locked for a move that needs it.
-            let ordinary_cache = prepare_concentrated_cache_at_point(
-                ordinary.base_reserve,
-                ordinary.quote_reserve,
-                candidate_center,
-                parameters,
-            )?;
+            let ordinary_cache = self.fit_curve(ordinary, candidate_center)?;
             let ordinary_curve_depth_per_share = self.curve_depth_per_share_nad(
                 ordinary_cache
                     .tail_liquidity
@@ -935,8 +1043,8 @@ impl Market {
             // Validate the fallible commit domain before making the physical
             // bucket executable. On-chain rollback is still the outer atomic
             // boundary; these checks also keep native callers disciplined.
+            // Fitting the candidate already validated its geometry.
             self.config.amm.validate()?;
-            candidate_cache.geometry()?;
             require!(current_slot > self.amm.last_adjustment_slot, ErrorCode::InvalidArgument);
             if protected_funds_move {
                 let new_base_live = self
@@ -1035,7 +1143,6 @@ impl Market {
     /// Depth is a shape-dependent coordinate: rebase its protection floor at
     /// the same ratio, rounding toward less spendable profit.
     pub(crate) fn apply_concentrated_curve_parameter_update(&mut self, current_slot: u64) -> Result<()> {
-        let parameters = self.config.amm.concentrated_curve_parameters()?;
         let prior_cache = self.amm.concentrated_curve_cache;
         let prior_depth_nad = prior_cache
             .tail_liquidity
@@ -1046,13 +1153,7 @@ impl Market {
         } else {
             self.recognized_oracle_depth(prior_depth_nad)?
         };
-        let ordinary = self.ordinary_curve_point_nad()?;
-        let cache = prepare_concentrated_cache_at_point(
-            ordinary.base_reserve,
-            ordinary.quote_reserve,
-            self.amm.center_price_e18,
-            parameters,
-        )?;
+        let cache = self.fit_curve(self.ordinary_curve_point_nad()?, self.amm.center_price_e18)?;
         self.amm.concentrated_curve_cache = cache;
         let spot = self
             .current_concentrated_spot_prices_e18()?
@@ -1075,16 +1176,19 @@ impl Market {
         self.amm.concentrated_curve_cache = cache;
         // The oracle's recognized tail moves with the shape too, or a shallower
         // shape (a larger tail) would read as unrecognized depth until shares
-        // arrive. Rounding down keeps it conservative.
+        // arrive. Its loss record is held in the same tail units, so it moves
+        // with it, or a refill could lift the ceiling past its level before the
+        // losses. Rounding down keeps both conservative.
         if self.oracle.policy.lambda_bps > 0
             && self.oracle.recognized_ordinary_supply > 0
             && prior_cache.tail_liquidity > 0
         {
-            self.oracle.recognized_tail_liquidity = mul_div_u128(
-                self.oracle.recognized_tail_liquidity,
-                cache.tail_liquidity,
-                prior_cache.tail_liquidity,
-            )?;
+            for value in [
+                &mut self.oracle.recognized_tail_liquidity,
+                &mut self.oracle_ceiling_loss,
+            ] {
+                *value = mul_div_u128(*value, cache.tail_liquidity, prior_cache.tail_liquidity)?;
+            }
         }
         self.checkpoint_oracle_risk_depth(false)?;
         // The shape changed at unchanged reserves, so no money arrived. Rescale
@@ -1116,8 +1220,8 @@ impl Market {
     /// Finalizes a trade whose complete post-trade executable inventory was
     /// already checkpointed by the immediately preceding reserve mutation.
     ///
-    /// Observations use the final executable price after fee compounding and
-    /// hLP settlement, shared with risk and the next quote. The caller reuses
+    /// Observations use the final executable price after hLP settlement,
+    /// shared with risk and the next quote. The caller reuses
     /// its prepared price unless a subsequent loss changed the reserve point.
     pub(crate) fn finalize_amm_trade_after_inventory_checkpoint(
         &mut self,
@@ -1150,7 +1254,7 @@ mod amm_engine_tests {
 
 /// Executable AMM inventory. Unlike `live_reserve`, these coordinates exclude
 /// accrued-but-unpaid lending interest because interest is claimable yield,
-/// not compounding swap principal.
+/// not swap principal.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CurveReservesNad {
     pub base: u128,
@@ -1160,7 +1264,7 @@ pub(crate) struct CurveReservesNad {
 // Curve extraction must not value hLP receivables at the marginal price:
 // that price is itself derived from these coordinates. Full book valuation
 // is added only when constructing an integrated settlement state.
-type IntegratedCurveMark = Option<(ConcentratedCurveGeometry, u128)>;
+pub(crate) type IntegratedCurveMark = Option<(ConcentratedCurveGeometry, u128)>;
 
 pub(crate) struct HlpCurveBasis {
     // Pricing decomposes recorded reserve backing, not indexed liabilities.
@@ -1612,7 +1716,7 @@ impl Market {
     }
 
     #[inline(never)]
-    fn integrated_curve_state_with_mark_nad(&self) -> Result<(IntegratedCurveState, IntegratedCurveMark)> {
+    pub(crate) fn integrated_curve_state_with_mark_nad(&self) -> Result<(IntegratedCurveState, IntegratedCurveMark)> {
         let reserves = self.curve_reserves_nad()?;
         if !self.has_active_hlp()
             && self.base_hlp_vault.srlp_shares == 0
@@ -1717,13 +1821,8 @@ impl Market {
             let geometry = if self.amm.initialized {
                 self.oracle.runtime.geometry(self.amm.concentrated_curve_cache)?
             } else {
-                prepare_concentrated_cache_at_point(
-                    ordinary.base_reserve,
-                    ordinary.quote_reserve,
-                    self.current_curve_center_price_e18()?,
-                    self.config.amm.concentrated_curve_parameters()?,
-                )?
-                .geometry()?
+                self.fit_curve_with(&mut None, ordinary, self.current_curve_center_price_e18()?)?
+                    .1
             };
             Some((geometry, self.execution_spot_at(&geometry, ordinary)?))
         } else {
@@ -1731,6 +1830,7 @@ impl Market {
         };
         // Without an opposite residual the mark is unused; one unit is a placeholder.
         let price = mark.map(|(_, price)| price).unwrap_or(PRICE_SCALE);
+        observe_loss!(book(self, price));
         let full_base_equity = as_signed(base_book_claim)?
             .checked_add(signed_value(base_opposite_book_net, PRICE_SCALE, price)?)
             .ok_or(ErrorCode::MarketMathOverflow)?;
@@ -1793,7 +1893,6 @@ impl Market {
                 .ok_or(ErrorCode::MarketMathOverflow)?
         };
         let mut state = IntegratedCurveState {
-            funding_carry_cover: Default::default(),
             base_pricing_offset_nad: self.amm.hlp_funding_base_pricing_offset_nad,
             quote_pricing_offset_nad: self.amm.hlp_funding_quote_pricing_offset_nad,
             ordinary_base: ordinary.base_reserve,
@@ -1818,8 +1917,6 @@ impl Market {
             } else {
                 quote_hlp_base_debt
             },
-            base_hlp_quote_carry: 0,
-            quote_hlp_base_carry: 0,
             ordinary_base_book_offset: base_book_offset,
             ordinary_quote_book_offset: quote_book_offset,
             base_atom_nad: self.normalize_amount(1, self.base_side.asset_decimals)?,
@@ -1827,8 +1924,6 @@ impl Market {
             frozen_hlp_mask: self.amm.frozen_hlp_mask,
             frozen_base_curve_offset_nad: self.frozen_curve_offsets()?.0,
             frozen_quote_curve_offset_nad: self.frozen_curve_offsets()?.1,
-            junior_compound: None,
-            junior_seed_compound: 0,
         };
         state.book_ordinary()?;
         let has_funding = (!self.hlp_frozen(MarketAsset::Base)
@@ -1979,20 +2074,16 @@ impl Market {
         if self.curve_wiped() {
             return Ok(());
         }
+        observe_loss!(inventory(self));
         self.preserve_hlp_pricing_point(before.0)
     }
 
     pub(crate) fn current_concentrated_curve_geometry(&self) -> Result<Option<ConcentratedCurveGeometry>> {
-        let parameters = self.config.amm.concentrated_curve_parameters()?;
+        let parameters = self.curve_parameters()?;
         if !self.amm.initialized {
             let ordinary = self.ordinary_curve_point_nad()?;
-            let cache = prepare_concentrated_cache_at_point(
-                ordinary.base_reserve,
-                ordinary.quote_reserve,
-                self.current_curve_center_price_e18()?,
-                parameters,
-            )?;
-            return Ok(Some(cache.geometry()?));
+            let (_, geometry) = self.fit_curve_with(&mut None, ordinary, self.current_curve_center_price_e18()?)?;
+            return Ok(Some(geometry));
         }
         require!(
             self.amm.concentrated_curve_cache.parameters() == parameters,
@@ -2007,7 +2098,7 @@ impl Market {
         if let Some(curve) = self.bounded_curve()? {
             return curve.spot_price_e18(self.ordinary_curve_point_nad()?).map(Some);
         }
-        let parameters = self.config.amm.concentrated_curve_parameters()?;
+        let parameters = self.curve_parameters()?;
         if self.amm.initialized && parameters.is_cpmm() {
             let cache = &self.amm.concentrated_curve_cache;
             require!(
@@ -2031,7 +2122,7 @@ impl Market {
         if let Some(curve) = self.bounded_curve()? {
             return SpotPrices::from_base_mark(curve.spot_price_e18(self.ordinary_curve_point_nad()?)?).map(Some);
         }
-        let parameters = self.config.amm.concentrated_curve_parameters()?;
+        let parameters = self.curve_parameters()?;
         if self.amm.initialized && parameters.is_cpmm() {
             let cache = &self.amm.concentrated_curve_cache;
             require!(
@@ -2047,18 +2138,6 @@ impl Market {
         };
         let ordinary = self.ordinary_curve_point_nad()?;
         geometry.spot_prices_e18_prevalidated(ordinary).map(Some)
-    }
-
-    pub(crate) fn quote_concentrated_integrated_with_fee_from_state(
-        &self,
-        asset_in: MarketAsset,
-        reserve_credit: u64,
-        preliminary: PreliminarySwapInputs,
-        state: IntegratedCurveState,
-        protocol_fee_bps: u16,
-    ) -> Result<Option<ConcentratedIntegratedAmmQuote>> {
-        self.evaluate_concentrated_swap(asset_in, reserve_credit, preliminary, state, protocol_fee_bps, true)
-            .map(|(_, transition)| transition)
     }
 
     pub(crate) fn evaluate_concentrated_swap(
@@ -2089,33 +2168,8 @@ impl Market {
         reserve_credit: u64,
         preliminary: PreliminarySwapInputs,
         protocol_fee_bps: u16,
-        carry_interest: bool,
     ) -> Result<(IntegratedCurveState, Box<ConcentratedIntegratedAmmQuote>)> {
-        let (mut state, mark) = self.integrated_curve_state_with_mark_nad()?;
-        if carry_interest {
-            let base_debt = Debt::shares_to_debt(self.base_hlp_vault.debt_shares, self.debt.quote_borrow_index_nad)?;
-            let quote_debt = Debt::shares_to_debt(self.quote_hlp_vault.debt_shares, self.debt.base_borrow_index_nad)?;
-            if !self.hlp_frozen(MarketAsset::Base) {
-                state.base_hlp_quote_carry =
-                    u64::try_from(base_debt.saturating_sub(u128::from(self.base_hlp_vault.debt_principal)))
-                        .map_err(|_| ErrorCode::DebtMathOverflow)?;
-            }
-            if !self.hlp_frozen(MarketAsset::Quote) {
-                state.quote_hlp_base_carry =
-                    u64::try_from(quote_debt.saturating_sub(u128::from(self.quote_hlp_vault.debt_principal)))
-                        .map_err(|_| ErrorCode::DebtMathOverflow)?;
-            }
-            let funding_mark = match mark {
-                Some((_, price)) => price,
-                None => self
-                    .current_concentrated_spot_price_e18()?
-                    .ok_or(ErrorCode::BrokenInvariant)?,
-            };
-            // Carry retains the entire liability. Its cover is a gross
-            // ownership claim, not a second deduction from net hLP equity.
-            state = state.with_funding_carry_cover(funding_mark)?;
-            state.anchor_pricing_point()?;
-        }
+        let (state, mark) = self.integrated_curve_state_with_mark_nad()?;
         let quote = self
             .evaluate_concentrated_swap_with_mark(
                 asset_in,
@@ -2142,7 +2196,7 @@ impl Market {
         preliminary: PreliminarySwapInputs,
         protocol_fee_bps: u16,
     ) -> Result<(IntegratedCurveState, Box<ConcentratedIntegratedAmmQuote>)> {
-        match self.prepare_current_hlp_quote(asset_in, reserve_credit, preliminary, protocol_fee_bps, false) {
+        match self.prepare_current_hlp_quote(asset_in, reserve_credit, preliminary, protocol_fee_bps) {
             Ok(quote) => Ok(quote),
             Err(original_error) => {
                 let before = self.amm.frozen_hlp_mask;
@@ -2150,7 +2204,7 @@ impl Market {
                 if self.amm.frozen_hlp_mask == before {
                     return Err(original_error);
                 }
-                self.prepare_current_hlp_quote(asset_in, reserve_credit, preliminary, protocol_fee_bps, false)
+                self.prepare_current_hlp_quote(asset_in, reserve_credit, preliminary, protocol_fee_bps)
             }
         }
     }
@@ -2178,14 +2232,8 @@ impl Market {
             )
         } else {
             match self.bounded_curve()? {
-                Some(curve) => curve.native_geometry_at(point)?,
-                None => prepare_concentrated_cache_and_geometry_at_point(
-                    solver,
-                    point.base_reserve,
-                    point.quote_reserve,
-                    self.current_curve_center_price_e18()?,
-                    self.config.amm.concentrated_curve_parameters()?,
-                )?,
+                Some(curve) => curve.native_geometry_at(point, solver)?,
+                None => self.fit_curve_with(solver, point, self.current_curve_center_price_e18()?)?,
             }
         };
         let center = cache.center_point_with_geometry(self.current_curve_center_price_e18()?, geometry)?;
@@ -2226,14 +2274,8 @@ impl Market {
                 None => return Ok((0, None)),
             },
         };
-        let fee_asset = self.config.swap_fee_asset(asset_in)?;
-        let fees_on_input = fee_asset == asset_in;
         let input_decimals = self.side(asset_in).asset_decimals;
-        let curve_input_raw = if fees_on_input {
-            preliminary.amount_in_for_quote
-        } else {
-            reserve_credit
-        };
+        let curve_input_raw = preliminary.amount_in_for_quote;
         let gross_curve_input_nad = self.normalize_amount(curve_input_raw as u128, input_decimals)?;
         let center = match book_center {
             _ if self.oracle.policy.lambda_bps > 0 && !needs_native_center => ConcentratedCurvePoint {
@@ -2276,11 +2318,7 @@ impl Market {
                 .min(remaining_total_budget)
         };
         require!(divergence_surcharge < curve_input_raw, ErrorCode::InvalidSwapFeeBps);
-        let divergence_nad = if fees_on_input {
-            self.normalize_amount(divergence_surcharge as u128, input_decimals)?
-        } else {
-            0
-        };
+        let divergence_nad = self.normalize_amount(divergence_surcharge as u128, input_decimals)?;
         let direction = match asset_in {
             MarketAsset::Base => IntegratedSwapDirection::BaseToQuote,
             MarketAsset::Quote => IntegratedSwapDirection::QuoteToBase,
@@ -2320,42 +2358,24 @@ impl Market {
         let gross_amount_out =
             self.denormalize_amount_floor(curve_amount_out_nad, self.side(asset_in.opposite()).asset_decimals)?;
         require!(gross_amount_out > 0, ErrorCode::InsufficientOutputAmount);
-        let dynamic = if fees_on_input {
-            let mut dynamic = preliminary.fee;
-            dynamic.divergence_surcharge_amount = divergence_surcharge;
-            dynamic.dynamic_surcharge_amount = dynamic
-                .volatility_surcharge_amount
-                .checked_add(divergence_surcharge)
-                .ok_or(ErrorCode::FeeMathOverflow)?;
-            dynamic.total_fee_amount = dynamic
-                .base_fee_amount
-                .checked_add(dynamic.dynamic_surcharge_amount)
-                .ok_or(ErrorCode::FeeMathOverflow)?;
-            dynamic.divergence_rate_nad = effective_rate_floor_nad(divergence_surcharge, reserve_credit)?;
-            dynamic.total_rate_nad = dynamic
-                .base_rate_nad
-                .checked_add(dynamic.volatility_rate_nad)
-                .and_then(|value| value.checked_add(dynamic.divergence_rate_nad))
-                .ok_or(ErrorCode::FeeMathOverflow)?;
-            dynamic
-        } else {
-            output_denominated_dynamic_fee(
-                gross_amount_out,
-                reserve_credit,
-                divergence_surcharge,
-                preliminary.fee.decayed_volatility_nad,
-                preliminary.base_fee_bps,
-                config,
-            )?
-        };
-        let amount_out = if fees_on_input {
-            gross_amount_out
-        } else {
-            gross_amount_out
-                .checked_sub(dynamic.total_fee_amount)
-                .ok_or(ErrorCode::FeeMathOverflow)?
-        };
-        require!(amount_out > 0, ErrorCode::InsufficientOutputAmount);
+        // Every fee is paid in the input asset, so the output is the curve's.
+        let mut dynamic = preliminary.fee;
+        dynamic.divergence_surcharge_amount = divergence_surcharge;
+        dynamic.dynamic_surcharge_amount = dynamic
+            .volatility_surcharge_amount
+            .checked_add(divergence_surcharge)
+            .ok_or(ErrorCode::FeeMathOverflow)?;
+        dynamic.total_fee_amount = dynamic
+            .base_fee_amount
+            .checked_add(dynamic.dynamic_surcharge_amount)
+            .ok_or(ErrorCode::FeeMathOverflow)?;
+        dynamic.divergence_rate_nad = effective_rate_floor_nad(divergence_surcharge, reserve_credit)?;
+        dynamic.total_rate_nad = dynamic
+            .base_rate_nad
+            .checked_add(dynamic.volatility_rate_nad)
+            .and_then(|value| value.checked_add(dynamic.divergence_rate_nad))
+            .ok_or(ErrorCode::FeeMathOverflow)?;
+        let amount_out = gross_amount_out;
         let Some(integrated) = integrated else {
             return Ok((amount_out, None));
         };
@@ -2381,7 +2401,7 @@ impl Market {
         &self,
         state: &IntegratedCurveState,
         geometry: &ConcentratedCurveGeometry,
-        mut integrated: Box<IntegratedFrozenFeeQuote>,
+        integrated: Box<IntegratedFrozenFeeQuote>,
         asset_in: MarketAsset,
         reserve_credit: u64,
         preliminary: PreliminarySwapInputs,
@@ -2392,19 +2412,11 @@ impl Market {
         materialize_transition: bool,
         solver: &mut Option<ConcentratedCurveSolver>,
     ) -> Result<Box<ConcentratedIntegratedAmmQuote>> {
-        let fee_asset = self.config.swap_fee_asset(asset_in)?;
-        let fees_on_input = fee_asset == asset_in;
         let gross_amount_out = self.denormalize_amount_floor(
             integrated.executable.amount_out,
             self.side(asset_in.opposite()).asset_decimals,
         )?;
-        let amount_out = if fees_on_input {
-            gross_amount_out
-        } else {
-            gross_amount_out
-                .checked_sub(dynamic.total_fee_amount)
-                .ok_or(ErrorCode::FeeMathOverflow)?
-        };
+        let amount_out = gross_amount_out;
         let start_price_e18 = match start_mark {
             Some(price) => price,
             None => self.execution_spot_at(
@@ -2421,98 +2433,33 @@ impl Market {
             start_price_e18 > 0 && end_price_e18 > 0,
             ErrorCode::InvalidSettlementPrice
         );
-        let (retained_surcharge, distributed_surcharge_debit) = if self.amm.retain_dynamic_surcharge {
-            (dynamic.dynamic_surcharge_amount, 0)
-        } else {
-            (0, dynamic.dynamic_surcharge_amount)
-        };
-        let amount_in_for_quote = if fees_on_input {
-            preliminary
-                .amount_in_for_quote
-                .checked_sub(divergence_surcharge)
-                .ok_or(ErrorCode::FeeMathOverflow)?
-        } else {
-            reserve_credit
-        };
-        let fee_allocation = split_compounded_swap_fee(
-            dynamic.base_fee_amount,
-            distributed_surcharge_debit,
-            protocol_fee_bps,
-            self.config.amm.compounding_fee_bps,
-        )?;
-        let claimable_fee_debit = fee_allocation
-            .claimable_base_fee
-            .checked_add(fee_allocation.claimable_dynamic_surcharge)
+        let amount_in_for_quote = preliminary
+            .amount_in_for_quote
+            .checked_sub(divergence_surcharge)
             .ok_or(ErrorCode::FeeMathOverflow)?;
-        let compounded_fee_debit = fee_allocation
-            .compounded_base_fee
-            .checked_add(fee_allocation.compounded_dynamic_surcharge)
+        let (retained_surcharge, distributed_surcharge_debit) =
+            self.split_dynamic_surcharge(asset_in, dynamic.dynamic_surcharge_amount, amount_in_for_quote)?;
+        // The whole base fee and distributed surcharge are claimable fees:
+        // the protocol's share and the LPs'. None becomes reserve principal.
+        let claimable_fee_debit = dynamic
+            .base_fee_amount
+            .checked_add(distributed_surcharge_debit)
             .ok_or(ErrorCode::FeeMathOverflow)?;
-        if compounded_fee_debit > 0 {
-            self.apply_compounded_tranche_fee(
-                state,
-                &mut integrated.executable.end,
-                compounding::CompoundedTrancheFee {
-                    asset: fee_asset,
-                    amount: compounded_fee_debit,
-                    claimable_lp: claimable_fee_debit - fee_bps_floor(dynamic.base_fee_amount, protocol_fee_bps)?,
-                    price: end_price_e18,
-                },
-            )?;
-            integrated.refresh_hlp_endpoint(state)?;
-        }
-        let reserve_input_credit = if fees_on_input {
-            amount_in_for_quote
-                .checked_add(retained_surcharge)
-                .and_then(|value| value.checked_add(compounded_fee_debit))
-                .ok_or(ErrorCode::ReserveOverflow)?
-        } else {
-            reserve_credit
-        };
-        if fees_on_input {
-            require_eq!(
-                reserve_input_credit
-                    .checked_add(claimable_fee_debit)
-                    .ok_or(ErrorCode::MarketMathOverflow)?,
-                reserve_credit,
-                ErrorCode::BrokenInvariant
-            );
-        } else {
-            require_eq!(
-                amount_out
-                    .checked_add(claimable_fee_debit)
-                    .and_then(|value| value.checked_add(retained_surcharge))
-                    .and_then(|value| value.checked_add(compounded_fee_debit))
-                    .ok_or(ErrorCode::MarketMathOverflow)?,
-                gross_amount_out,
-                ErrorCode::BrokenInvariant
-            );
-        }
-        // Retained surcharge remains outside executable reserves. Compounded
-        // LP fees are instead ordinary principal, so they rebase the same
-        // tail+band parameters through the post-fee reserve point.
-        // Book ownership and oracle settlement reconstruct the final rounded
-        // endpoint below. An intermediate cash-only cache would be discarded
-        // before it can authorize a quote or update any market state.
-        let finalizes_ownership = state.uses_book_hedge() || self.oracle.policy.lambda_bps > 0;
-        let (reserve_end_prices, post_fee_curve_cache) = if compounded_fee_debit == 0 || finalizes_ownership {
-            (end_prices, None)
-        } else {
-            let compounded_cache = prepare_concentrated_cache_at_point(
-                integrated.executable.end.ordinary_base,
-                integrated.executable.end.ordinary_quote,
-                self.current_curve_center_price_e18()?,
-                self.config.amm.concentrated_curve_parameters()?,
-            )?;
-            let reserve_end_prices = self.execution_spot_prices_at(
-                &compounded_cache.geometry()?,
-                ConcentratedCurvePoint {
-                    base_reserve: integrated.executable.end.ordinary_base,
-                    quote_reserve: integrated.executable.end.ordinary_quote,
-                },
-            )?;
-            (reserve_end_prices, Some(compounded_cache))
-        };
+        let reserve_input_credit = amount_in_for_quote
+            .checked_add(retained_surcharge)
+            .ok_or(ErrorCode::ReserveOverflow)?;
+        require_eq!(
+            reserve_input_credit
+                .checked_add(claimable_fee_debit)
+                .ok_or(ErrorCode::MarketMathOverflow)?,
+            reserve_credit,
+            ErrorCode::BrokenInvariant
+        );
+        // Retained surcharge and claimable fees stay outside executable
+        // reserves, so the trade's endpoint is the reserve endpoint. Book
+        // ownership and oracle settlement reconstruct the final rounded
+        // endpoint below.
+        let reserve_end_prices = end_prices;
         let post_success_volatility_nad = volatility_after_success_nad(
             dynamic.decayed_volatility_nad,
             start_price_e18,
@@ -2528,11 +2475,11 @@ impl Market {
             end_price_e18,
             reserve_end_price_e18: reserve_end_prices.base_e18,
             reserve_end_quote_price_e18: reserve_end_prices.quote_e18,
-            post_fee_curve_cache,
+            post_fee_curve_cache: None,
             decayed_volatility_nad: dynamic.decayed_volatility_nad,
             post_success_volatility_nad,
             fee: SwapFeeBreakdown {
-                fee_asset: fee_asset.code(),
+                fee_asset: asset_in.code(),
                 reserve_credit,
                 gross_amount_out,
                 base_fee_debit: dynamic.base_fee_amount,
@@ -2542,9 +2489,6 @@ impl Market {
                 total_fee_debit: dynamic.total_fee_amount,
                 retained_surcharge,
                 distributed_surcharge_debit,
-                compounded_base_fee_debit: fee_allocation.compounded_base_fee,
-                compounded_dynamic_surcharge_debit: fee_allocation.compounded_dynamic_surcharge,
-                compounded_fee_debit,
                 amount_in_for_quote,
                 reserve_input_credit,
                 claimable_fee_debit,
@@ -2563,14 +2507,12 @@ impl Market {
                 critical: false,
             },
         });
-        // Without compounding, the solver's already certified ownership
-        // endpoint is unchanged. A value-only caller needs no second copy of
-        // that same certificate. Claimable/retained fees are not curve cash.
-        // Execution still builds its final cache; compounded value-only quotes
-        // must certify the altered endpoint before exposing a closeout value.
-        if materialize_transition || compounded_fee_debit > 0 {
-            let certified_point = (self.oracle.policy.lambda_bps > 0 && compounded_fee_debit == 0)
-                .then_some(quote.integrated.executable.pricing_end);
+        // Execution builds its final cache on the certified endpoint, the
+        // oracle solver's own. A valuation keeps only its output, so it needs
+        // none. Claimable/retained fees are not curve cash.
+        if materialize_transition {
+            let certified_point =
+                (self.oracle.policy.lambda_bps > 0).then_some(quote.integrated.executable.pricing_end);
             self.finalize_concentrated_book_curve(
                 *state,
                 &mut quote,
@@ -2597,18 +2539,15 @@ impl Market {
     ) -> Result<()> {
         if certified_point.is_none() {
             if let Some(curve) = self.bounded_curve()? {
-                let (end, point) =
-                    self.reprice_oracle_endpoint(&curve, quote.integrated.executable.end, quote.end_price_e18)?;
-                let movement = curve
-                    .invariant_delta_bounds(quote.integrated.executable.pricing_end, point)?
-                    .0;
-                require!(
-                    movement
-                        .checked_add(quote.integrated.executable.oracle_slack_q56)
-                        .ok_or(ErrorCode::MarketMathOverflow)?
-                        >= 0,
-                    ErrorCode::BrokenInvariant
-                );
+                let Some((end, _)) = self.oracle_endpoint_within_certificate(
+                    &curve,
+                    &quote.integrated.executable,
+                    quote.integrated.executable.end,
+                    quote.end_price_e18,
+                )?
+                else {
+                    return err!(ErrorCode::BrokenInvariant);
+                };
                 let hlp = super::liquidity::materialized_hlp_endpoint(end)?;
                 quote.integrated.executable.end = end;
                 quote.integrated.executable.hlp = hlp;
@@ -2640,17 +2579,10 @@ impl Market {
                 _ => super::liquidity::prepare_concentrated_hlp_transition(self, &state, quote, asset_in)?
                     .final_ordinary_point_nad(self)?,
             };
-            let (cache, geometry) = prepare_concentrated_cache_and_geometry_at_point(
-                solver,
-                point.base_reserve,
-                point.quote_reserve,
-                self.current_curve_center_price_e18()?,
-                self.config.amm.concentrated_curve_parameters()?,
-            )?;
+            let (cache, geometry) = self.fit_curve_with(solver, point, self.current_curve_center_price_e18()?)?;
             let reserve_end_prices = self.execution_spot_prices_at(&geometry, point)?;
             quote.reserve_end_price_e18 = reserve_end_prices.base_e18;
             quote.reserve_end_quote_price_e18 = reserve_end_prices.quote_e18;
-            self.oracle.runtime.remember_geometry(cache, geometry);
             // A remainder, or funding this trade pays, can fund a depth
             // refill step, which refits the curve at this center and policy.
             // Swapped in place: this frame never holds a second solver, and
@@ -2688,6 +2620,23 @@ impl Market {
         Price::from_reserves(reserves.quote, reserves.base, Rounding::Down)
     }
 
+    /// The LPs' part of a base fee, which they keep at face as claimable fees.
+    pub(crate) fn kept_lp_fee(&self, base_fee: u64, protocol_fee_bps: u16) -> Result<u64> {
+        require_gte!(BPS_DENOMINATOR, protocol_fee_bps, ErrorCode::InvalidMarketConfig);
+        let protocol_fee = u64::try_from(
+            checked_mul_div(
+                u128::from(base_fee),
+                u128::from(protocol_fee_bps),
+                u128::from(BPS_DENOMINATOR),
+            )
+            .ok_or(ErrorCode::FeeMathOverflow)?,
+        )
+        .map_err(|_| ErrorCode::FeeMathOverflow)?;
+        base_fee
+            .checked_sub(protocol_fee)
+            .ok_or_else(|| ErrorCode::FeeMathOverflow.into())
+    }
+
     pub(crate) fn curve_depth_per_share_nad(&self, curve_depth_nad: u128) -> Result<u128> {
         let supply = self.base_side.shares.srlp_supply;
         require_eq!(supply, self.quote_side.shares.srlp_supply, ErrorCode::BrokenInvariant);
@@ -2718,93 +2667,6 @@ fn native_valuation_amount_out_nad(
     )
 }
 
-fn output_denominated_dynamic_fee(
-    gross_amount_out: u64,
-    gross_amount_in: u64,
-    input_divergence_signal: u64,
-    decayed_volatility_nad: u64,
-    base_fee_bps: u16,
-    config: DynamicFeeConfig,
-) -> Result<DynamicFeeQuote> {
-    let hard_total_budget = hard_total_fee_budget_floor(gross_amount_out);
-    let base_fee_amount = base_fee_amount_ceil(gross_amount_out, base_fee_bps)?;
-    let after_base = gross_amount_out
-        .checked_sub(base_fee_amount)
-        .ok_or(ErrorCode::FeeMathOverflow)?;
-    require!(after_base > 0, ErrorCode::InsufficientOutputAmount);
-
-    let volatility_signal_rate_nad =
-        asymptotic_scaled_rate_nad(u128::from(decayed_volatility_nad), config.volatility_coefficient_nad)?;
-    let uncapped_volatility = u64::try_from(
-        u128::from(after_base)
-            .checked_mul(u128::from(volatility_signal_rate_nad))
-            .ok_or(ErrorCode::MarketMathOverflow)?
-            .div_ceil(u128::from(NAD)),
-    )
-    .map_err(|_| ErrorCode::MarketMathOverflow)?;
-    let volatility_surcharge_amount = uncapped_volatility
-        .min(gross_fee_budget_floor(
-            gross_amount_out,
-            config.volatility_fee_share_cap_bps,
-        )?)
-        .min(
-            hard_total_budget
-                .checked_sub(base_fee_amount)
-                .ok_or(ErrorCode::FeeMathOverflow)?,
-        );
-    let after_volatility = after_base
-        .checked_sub(volatility_surcharge_amount)
-        .ok_or(ErrorCode::FeeMathOverflow)?;
-    require!(after_volatility > 0, ErrorCode::InsufficientOutputAmount);
-
-    let divergence_signal_rate_nad = effective_rate_floor_nad(input_divergence_signal, gross_amount_in)?;
-    let uncapped_divergence = u64::try_from(
-        u128::from(after_volatility)
-            .checked_mul(u128::from(divergence_signal_rate_nad))
-            .ok_or(ErrorCode::MarketMathOverflow)?
-            / u128::from(NAD),
-    )
-    .map_err(|_| ErrorCode::MarketMathOverflow)?;
-    let divergence_surcharge_amount = uncapped_divergence
-        .min(gross_fee_budget_floor(
-            gross_amount_out,
-            config.divergence_fee_share_cap_bps,
-        )?)
-        .min(
-            hard_total_budget
-                .checked_sub(base_fee_amount)
-                .and_then(|value| value.checked_sub(volatility_surcharge_amount))
-                .ok_or(ErrorCode::FeeMathOverflow)?,
-        );
-    let dynamic_surcharge_amount = volatility_surcharge_amount
-        .checked_add(divergence_surcharge_amount)
-        .ok_or(ErrorCode::FeeMathOverflow)?;
-    let total_fee_amount = base_fee_amount
-        .checked_add(dynamic_surcharge_amount)
-        .ok_or(ErrorCode::FeeMathOverflow)?;
-    require!(total_fee_amount < gross_amount_out, ErrorCode::InvalidSwapFeeBps);
-    let base_rate_nad = effective_rate_floor_nad(base_fee_amount, gross_amount_out)?;
-    let volatility_rate_nad = effective_rate_floor_nad(volatility_surcharge_amount, gross_amount_out)?;
-    let divergence_rate_nad = effective_rate_floor_nad(divergence_surcharge_amount, gross_amount_out)?;
-    let total_rate_nad = base_rate_nad
-        .checked_add(volatility_rate_nad)
-        .and_then(|value| value.checked_add(divergence_rate_nad))
-        .ok_or(ErrorCode::FeeMathOverflow)?;
-    Ok(DynamicFeeQuote {
-        base_rate_nad,
-        divergence_rate_nad,
-        volatility_rate_nad,
-        total_rate_nad,
-        base_fee_amount,
-        divergence_surcharge_amount,
-        volatility_surcharge_amount,
-        dynamic_surcharge_amount,
-        total_fee_amount,
-        decayed_volatility_nad,
-        post_success_volatility_nad: decayed_volatility_nad,
-    })
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SwapFeeBreakdown {
     pub fee_asset: u8,
@@ -2817,63 +2679,15 @@ pub struct SwapFeeBreakdown {
     pub total_fee_debit: u64,
     pub retained_surcharge: u64,
     pub distributed_surcharge_debit: u64,
-    /// LP-owned base-fee atoms converted into ordinary reserve principal.
-    pub compounded_base_fee_debit: u64,
-    /// LP-owned distributed-surcharge atoms converted into principal.
-    pub compounded_dynamic_surcharge_debit: u64,
-    pub compounded_fee_debit: u64,
     pub amount_in_for_quote: u64,
     pub reserve_input_credit: u64,
     pub claimable_fee_debit: u64,
-    /// Global protocol share frozen into this quote before compounding.
+    /// Global protocol share frozen into this quote.
     pub protocol_fee_bps: u16,
     pub base_fee_rate_nad: u64,
     pub divergence_fee_rate_nad: u64,
     pub volatility_fee_rate_nad: u64,
     pub total_fee_rate_nad: u64,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct CompoundedSwapFeeAllocation {
-    claimable_base_fee: u64,
-    claimable_dynamic_surcharge: u64,
-    compounded_base_fee: u64,
-    compounded_dynamic_surcharge: u64,
-}
-
-fn fee_bps_floor(amount: u64, bps: u16) -> Result<u64> {
-    require_gte!(BPS_DENOMINATOR, bps, ErrorCode::InvalidMarketConfig);
-    u64::try_from(
-        (amount as u128)
-            .checked_mul(bps as u128)
-            .and_then(|value| value.checked_div(BPS_DENOMINATOR as u128))
-            .ok_or(ErrorCode::FeeMathOverflow)?,
-    )
-    .map_err(|_| ErrorCode::FeeMathOverflow.into())
-}
-
-/// Protocol revenue remains claimable. Only the LP-owned remainder of the
-/// base fee and the distributed dynamic surcharge may become pool principal.
-fn split_compounded_swap_fee(
-    base_fee: u64,
-    distributed_dynamic_surcharge: u64,
-    protocol_fee_bps: u16,
-    compounding_fee_bps: u16,
-) -> Result<CompoundedSwapFeeAllocation> {
-    let protocol_fee = fee_bps_floor(base_fee, protocol_fee_bps)?;
-    let base_lp_fee = base_fee.checked_sub(protocol_fee).ok_or(ErrorCode::FeeMathOverflow)?;
-    let compounded_base_fee = fee_bps_floor(base_lp_fee, compounding_fee_bps)?;
-    let compounded_dynamic_surcharge = fee_bps_floor(distributed_dynamic_surcharge, compounding_fee_bps)?;
-    Ok(CompoundedSwapFeeAllocation {
-        claimable_base_fee: base_fee
-            .checked_sub(compounded_base_fee)
-            .ok_or(ErrorCode::FeeMathOverflow)?,
-        claimable_dynamic_surcharge: distributed_dynamic_surcharge
-            .checked_sub(compounded_dynamic_surcharge)
-            .ok_or(ErrorCode::FeeMathOverflow)?,
-        compounded_base_fee,
-        compounded_dynamic_surcharge,
-    })
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2891,13 +2705,12 @@ pub struct AmmSwapQuote {
     pub asset_in: MarketAsset,
     /// Net output transferred or credited to the trader/position.
     pub amount_out: u64,
-    /// Curve output before an output-denominated fee is withheld.
+    /// Curve output. Fees are paid in the input, so this equals `amount_out`.
     pub gross_amount_out: u64,
     pub start_price_e18: u128,
-    /// Marginal price at the invariant-preserving trader endpoint, before
-    /// compounded fees change executable inventory.
+    /// Marginal price at the invariant-preserving trader endpoint.
     pub end_price_e18: u128,
-    /// Final executable marginal price after fee compounding. This endpoint
+    /// Final executable marginal price after hLP settlement. This endpoint
     /// drives trade observations, risk, and the next quote. Protected retained
     /// surcharge remains outside executable inventory.
     pub reserve_end_price_e18: u128,
@@ -2905,8 +2718,18 @@ pub struct AmmSwapQuote {
     pub reserve_end_quote_price_e18: u128,
     pub decayed_volatility_nad: u64,
     pub post_success_volatility_nad: u64,
+    /// Priced on the input left after `settlement_rounding`.
     pub fee: SwapFeeBreakdown,
     pub recovery: HlpRecoveryBreakdown,
+    /// Input atoms taken before the quote to pay for settlement rounding.
+    pub settlement_rounding: super::liquidity::SettlementRounding,
+}
+
+impl AmmSwapQuote {
+    /// The whole input: what the quote was priced on and the rounding paid.
+    pub(crate) fn amount_in(&self) -> u64 {
+        self.fee.reserve_credit.saturating_add(self.settlement_rounding.total())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2920,8 +2743,9 @@ pub(crate) struct ConcentratedIntegratedAmmQuote {
     pub end_price_e18: u128,
     pub reserve_end_price_e18: u128,
     pub reserve_end_quote_price_e18: u128,
-    /// Exact cache rebased through the compounded-fee endpoint. Preparation
-    /// carries this to finalization so the same root is never solved twice.
+    /// Exact cache at the final endpoint, built by book or oracle settlement.
+    /// Preparation carries this to finalization so the same root is never
+    /// solved twice.
     pub post_fee_curve_cache: Option<ConcentratedCurveCache>,
     pub decayed_volatility_nad: u64,
     pub post_success_volatility_nad: u64,
@@ -2943,6 +2767,7 @@ impl ConcentratedIntegratedAmmQuote {
             post_success_volatility_nad: self.post_success_volatility_nad,
             fee: self.fee,
             recovery: self.recovery,
+            settlement_rounding: Default::default(),
         }
     }
 }
@@ -3157,17 +2982,20 @@ impl AmmConfig {
     /// Typed view of the one production curve configuration. CPMM is the
     /// concentrated curve at one-times peak amplification with zero widths.
     pub fn concentrated_curve_parameters(&self) -> Result<ConcentratedCurveParameters> {
-        require!(
-            self.reserved.iter().all(|byte| *byte == 0),
-            ErrorCode::InvalidMarketConfig
-        );
-        let parameters = ConcentratedCurveParameters {
+        let parameters = self.stored_curve_parameters()?;
+        parameters.validate(MAX_AMM_AMPLIFICATION_NAD)?;
+        Ok(parameters)
+    }
+
+    /// The curve parameters as stored, not yet checked against the limits.
+    /// `reserved` is not read: a market created before the removed settings
+    /// still holds their values there.
+    fn stored_curve_parameters(&self) -> Result<ConcentratedCurveParameters> {
+        Ok(ConcentratedCurveParameters {
             peak_amplification_nad: self.peak_amplification_nad,
             core_half_width_bps: self.core_half_width_bps,
             fade_width_bps: self.fade_width_bps,
-        };
-        parameters.validate(MAX_AMM_AMPLIFICATION_NAD)?;
-        Ok(parameters)
+        })
     }
 
     pub fn set_concentrated_curve_parameters(&mut self, parameters: ConcentratedCurveParameters) -> Result<()> {
@@ -3175,24 +3003,11 @@ impl AmmConfig {
         self.peak_amplification_nad = parameters.peak_amplification_nad;
         self.core_half_width_bps = parameters.core_half_width_bps;
         self.fade_width_bps = parameters.fade_width_bps;
-        self.reserved = [0; AMM_CONFIG_RESERVED_BYTES];
         Ok(())
     }
 
     pub fn validate(&self) -> Result<()> {
         self.concentrated_curve_parameters()?;
-        require!(
-            matches!(
-                self.swap_fee_collect_mode,
-                SWAP_FEE_COLLECT_INPUT_ASSET | SWAP_FEE_COLLECT_BASE_ONLY | SWAP_FEE_COLLECT_QUOTE_ONLY
-            ),
-            ErrorCode::InvalidMarketConfig
-        );
-        require_gte!(
-            BPS_DENOMINATOR,
-            self.compounding_fee_bps,
-            ErrorCode::InvalidMarketConfig
-        );
         require!(
             (MIN_HALF_LIFE_MS..=MAX_PRICE_EMA_HALF_LIFE_MS).contains(&self.center_ema_half_life_ms)
                 && (MIN_HALF_LIFE_MS..=MAX_HALF_LIFE_MS).contains(&self.volatility_half_life_ms),
@@ -3324,8 +3139,8 @@ impl AmmState {
 
     /// Commits the price movement of one fully settled AMM swap.
     ///
-    /// `end_price_e18` is the final executable price after fee compounding and
-    /// hLP settlement. Volatility and the EMA anchor use that same endpoint
+    /// `end_price_e18` is the final executable price after hLP settlement.
+    /// Volatility and the EMA anchor use that same endpoint
     /// as risk and the next quote. The start price is frozen after any earlier
     /// controller move, so that prior move is not charged again as swap movement.
     ///
@@ -3427,8 +3242,8 @@ impl AmmState {
         }
         let denominator = BPS_DENOMINATOR as u128;
         let cap_bps = PROTECTED_LIQUIDITY_CAP_BPS as u128;
-        let hard_cap_nad = (self.curve_depth_per_share_nad / denominator) * cap_bps
-            + ((self.curve_depth_per_share_nad % denominator) * cap_bps).div_ceil(denominator);
+        let (whole, rest) = div_rem_native(self.curve_depth_per_share_nad, denominator);
+        let hard_cap_nad = whole * cap_bps + (rest * cap_bps).div_ceil(denominator);
         if self.retention_required_nad > hard_cap_nad {
             self.retention_required_nad = hard_cap_nad;
             self.retention_target_saturated = true;
@@ -3437,6 +3252,7 @@ impl AmmState {
         self.retention_hard_cap_nad = hard_cap_nad;
     }
 
+    /// `new_cache` comes from a curve fit, which validated its geometry.
     pub(crate) fn commit_concentrated_recenter(
         &mut self,
         config: &AmmConfig,
@@ -3448,7 +3264,6 @@ impl AmmState {
     ) -> Result<()> {
         config.validate()?;
         require!(new_center_price_e18 > 0, ErrorCode::InvalidSettlementPrice);
-        new_cache.geometry()?;
         require!(
             self.recenter_is_funded(covered_actual_impairment_nad),
             ErrorCode::BrokenInvariant

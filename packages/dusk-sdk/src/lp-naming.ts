@@ -6,10 +6,14 @@
  * scheme for both creation and repair. No brand in the name: tokens identify
  * what it is and which market it belongs to.
  *
- *   srLP        name `META/USDC srLP`   symbol `srME/US`
- *   jrLP       name `META/USDC jrLP`  symbol `jrME/US`
- *   base hLP   name `META hLP`        symbol `hMETA`
- *   quote hLP  name `USDC hLP`        symbol `hUSDC`
+ *   srLP       name `META/USDC Senior LP`  symbol `srME/US`
+ *   jrLP       name `META/USDC Junior LP`  symbol `jrME/US`
+ *   base hLP   name `META hLP`             symbol `hMETA`
+ *   quote hLP  name `USDC hLP`             symbol `hUSDC`
+ *
+ * A pair too long for "Senior LP" is named `<pair> srLP` and `<pair> jrLP`,
+ * shortened further only if that does not fit either. The program derives the
+ * junior name from the srLP record by the same suffixes, so both agree.
  *
  * Metaplex caps names at 32 and symbols at 10 bytes. Asset symbols are cleaned
  * and restricted to ASCII before deterministic shortening, so character and
@@ -69,7 +73,10 @@ export function lpTokenNaming(params: LpTokenNamingParams): LpTokenNaming {
   if (params.kind === "srlp" || params.kind === "junior") {
     const junior = params.kind === "junior";
     const symbolPrefix = junior ? "jr" : "sr";
-    const nameSuffix = junior ? " jrLP" : " srLP";
+    const longSuffix = junior ? " Junior LP" : " Senior LP";
+    const nameSuffix = market.length + longSuffix.length <= MAX_LP_NAME_LENGTH
+      ? longSuffix
+      : junior ? " jrLP" : " srLP";
     const [na, nb] = fitPair(base, quote, MAX_LP_NAME_LENGTH - 1 - nameSuffix.length);
     const a = base.slice(0, 2).toUpperCase();
     const b = quote.slice(0, 2).toUpperCase();

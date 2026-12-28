@@ -16,6 +16,10 @@ pub(crate) fn require_supported_launch_price(price_e18: u128) -> Result<()> {
 
 impl FeeProfile {
     pub fn validate(&self) -> Result<()> {
+        require!(
+            self.reserved == [0; AMM_CONFIG_RESERVED_BYTES],
+            ErrorCode::InvalidParameterUpdate
+        );
         validate_fee_share_caps(
             self.base_fee_bps,
             self.divergence_fee_share_cap_bps,
@@ -52,18 +56,6 @@ impl FeeProfile {
             self.volatility_fee_coefficient_nad == 0 || volatility_signal_valid,
             ErrorCode::InvalidMarketConfig
         );
-        require!(
-            matches!(
-                self.swap_fee_collect_mode,
-                SWAP_FEE_COLLECT_INPUT_ASSET | SWAP_FEE_COLLECT_BASE_ONLY | SWAP_FEE_COLLECT_QUOTE_ONLY
-            ),
-            ErrorCode::InvalidMarketConfig
-        );
-        require_gte!(
-            BPS_DENOMINATOR,
-            self.compounding_fee_bps,
-            ErrorCode::InvalidMarketConfig
-        );
 
         let launch_fee_disabled = self.launch_fee_start_bps == 0
             && self.launch_fee_duration_seconds == 0
@@ -98,15 +90,6 @@ impl FeeProfile {
                 market_schedule_disabled || market_schedule_enabled,
                 ErrorCode::InvalidMarketConfig
             );
-            if market_schedule_enabled {
-                require!(
-                    matches!(
-                        self.swap_fee_collect_mode,
-                        SWAP_FEE_COLLECT_BASE_ONLY | SWAP_FEE_COLLECT_QUOTE_ONLY
-                    ),
-                    ErrorCode::InvalidMarketConfig
-                );
-            }
         }
 
         let rate_limit_disabled = self.launch_rate_limit_asset == LAUNCH_RATE_LIMIT_ASSET_DISABLED
@@ -152,15 +135,6 @@ mod market_tests {
 }
 
 impl MarketConfig {
-    pub fn swap_fee_asset(&self, asset_in: MarketAsset) -> Result<MarketAsset> {
-        match self.amm.swap_fee_collect_mode {
-            SWAP_FEE_COLLECT_INPUT_ASSET => Ok(asset_in),
-            SWAP_FEE_COLLECT_BASE_ONLY => Ok(MarketAsset::Base),
-            SWAP_FEE_COLLECT_QUOTE_ONLY => Ok(MarketAsset::Quote),
-            _ => err!(ErrorCode::InvalidMarketConfig),
-        }
-    }
-
     pub const fn fee_profile(&self) -> FeeProfile {
         FeeProfile {
             base_fee_bps: self.swap_fee_bps,
@@ -171,8 +145,7 @@ impl MarketConfig {
             volatility_half_life_ms: self.amm.volatility_half_life_ms,
             volatility_shock_cap_nad: self.amm.volatility_shock_cap_nad,
             volatility_accumulator_cap_nad: self.amm.volatility_cap_nad,
-            swap_fee_collect_mode: self.amm.swap_fee_collect_mode,
-            compounding_fee_bps: self.amm.compounding_fee_bps,
+            reserved: [0; AMM_CONFIG_RESERVED_BYTES],
             launch_fee_start_bps: self.amm.launch_fee_start_bps,
             launch_fee_duration_seconds: self.amm.launch_fee_duration_seconds,
             launch_fee_decay_mode: self.amm.launch_fee_decay_mode,
@@ -207,8 +180,7 @@ impl MarketConfig {
         self.amm.volatility_half_life_ms = profile.volatility_half_life_ms;
         self.amm.volatility_shock_cap_nad = profile.volatility_shock_cap_nad;
         self.amm.volatility_cap_nad = profile.volatility_accumulator_cap_nad;
-        self.amm.swap_fee_collect_mode = profile.swap_fee_collect_mode;
-        self.amm.compounding_fee_bps = profile.compounding_fee_bps;
+
         self.amm.launch_fee_start_bps = profile.launch_fee_start_bps;
         self.amm.launch_fee_duration_seconds = profile.launch_fee_duration_seconds;
         self.amm.launch_fee_decay_mode = profile.launch_fee_decay_mode;
@@ -298,15 +270,9 @@ impl MarketConfig {
         if elapsed >= amm.launch_fee_duration_seconds {
             return Ok(self.swap_fee_bps);
         }
-        let (current, reference) = match amm.swap_fee_collect_mode {
-            // Quote-only fees identify Base as the launch asset. Its price is
-            // already expressed as Quote per Base.
-            SWAP_FEE_COLLECT_QUOTE_ONLY => (current_base_price_e18, reference_base_price_e18),
-            // Base-only fees identify Quote as the launch asset, so compare
-            // the reciprocal price without materializing a rounded inverse.
-            SWAP_FEE_COLLECT_BASE_ONLY => (reference_base_price_e18, current_base_price_e18),
-            _ => return err!(ErrorCode::InvalidMarketConfig),
-        };
+        // Base is the launch asset: its price, in quote per base, steps the
+        // fee down as it rises above the launch price.
+        let (current, reference) = (current_base_price_e18, reference_base_price_e18);
         let price_steps = if current <= reference {
             0
         } else {
@@ -428,8 +394,7 @@ impl MarketConfig {
             ErrorCode::InvalidMarketConfig
         );
         require!(
-            self.max_daily_borrow_bps <= MAX_DAILY_BORROW_BPS
-                && (1..=BPS_DENOMINATOR).contains(&self.settlement_divergence_bps),
+            (1..=BPS_DENOMINATOR).contains(&self.settlement_divergence_bps),
             ErrorCode::InvalidMarketConfig
         );
         require!(
@@ -450,7 +415,9 @@ impl MarketConfig {
             ErrorCode::InvalidMarketConfig
         );
         // A round trip across curve reconstruction can return slightly more
-        // than its input. The base fee must exceed that excess.
+        // than its input. The minimum base fee exceeds that excess on bands up
+        // to a 5,000 bps core and a 10,000 bps fade once the smaller side holds
+        // 10^8 atoms; wider bands can leave a few atoms past it.
         require!(
             curve.is_cpmm() || self.swap_fee_bps >= MIN_CONCENTRATED_SWAP_FEE_BPS,
             ErrorCode::ConcentratedSwapFeeBelowMinimum
@@ -737,17 +704,8 @@ impl Market {
                     next.curve_depth_ema_half_life_ms = *curve_depth_ms;
                     next.amm.center_ema_half_life_ms = *center_price_ms;
                 }
-                MarketParameterUpdate::DailyBorrowLimit { max_daily_borrow_bps } => {
-                    require!(
-                        *max_daily_borrow_bps <= MAX_DAILY_BORROW_BPS,
-                        ErrorCode::InvalidParameterUpdate
-                    );
-                    require!(
-                        self.config.max_daily_borrow_bps != *max_daily_borrow_bps,
-                        ErrorCode::ParameterUpdateNotMeaningful
-                    );
-                    next.max_daily_borrow_bps = *max_daily_borrow_bps;
-                }
+
+                MarketParameterUpdate::Reserved { .. } => return err!(ErrorCode::InvalidParameterUpdate),
                 MarketParameterUpdate::OutflowCap {
                     base_amount,
                     quote_amount,
@@ -755,6 +713,26 @@ impl Market {
                     require!(
                         self.outflow.sides[0].operator_cap != *base_amount
                             || self.outflow.sides[1].operator_cap != *quote_amount,
+                        ErrorCode::ParameterUpdateNotMeaningful
+                    );
+                }
+                MarketParameterUpdate::DailyHlpFundingLimit {
+                    max_daily_hlp_funding_bps,
+                } => {
+                    self.hlp_funding_limit.risk.validate(*max_daily_hlp_funding_bps)?;
+                    require!(
+                        self.hlp_funding_limit.max_daily_bps != *max_daily_hlp_funding_bps,
+                        ErrorCode::ParameterUpdateNotMeaningful
+                    );
+                }
+                MarketParameterUpdate::RiskLimits {
+                    overrides,
+                    max_hlp_funding_bps,
+                } => {
+                    overrides.validate(*max_hlp_funding_bps)?;
+                    require!(
+                        self.hlp_funding_limit.risk != *overrides
+                            || self.hlp_funding_limit.max_daily_bps != *max_hlp_funding_bps,
                         ErrorCode::ParameterUpdateNotMeaningful
                     );
                 }
@@ -779,6 +757,35 @@ impl Market {
         }
         next.validate()?;
         Ok(next)
+    }
+
+    /// Finish elapsed time at the outgoing terms. Changing the denominator
+    /// preserves the fraction of one atom already earned, rounded down.
+    fn apply_risk_limits(&mut self, risk: OperatorRiskOverrides, funding: u16, slot: u64) -> Result<()> {
+        let old = self.hlp_funding_limit.risk;
+        let old_bps = self.hlp_funding_limit.max_daily_bps;
+        let old_ms = old.hlp_period_ms();
+        let new_ms = risk.hlp_period_ms();
+        if risk != old {
+            self.advance_outflow_to(slot)?;
+        }
+        if funding != old_bps || new_ms != old_ms {
+            for asset in [MarketAsset::Base, MarketAsset::Quote] {
+                let limit = self.daily_limit_for_side(asset, old_bps)?;
+                let bucket = self.hlp_funding_limit.bucket_mut(asset);
+                bucket.decay_to_slot(limit, slot, old_ms)?;
+                if new_ms != old_ms {
+                    bucket.decay_remainder_ms = bucket
+                        .decay_remainder_ms
+                        .checked_mul(new_ms)
+                        .ok_or(ErrorCode::MarketMathOverflow)?
+                        / old_ms;
+                }
+            }
+        }
+        self.hlp_funding_limit.max_daily_bps = funding;
+        self.hlp_funding_limit.risk = risk;
+        Ok(())
     }
 
     /// Authenticate the immutable creation-time oracle policy, then checkpoint
@@ -815,6 +822,8 @@ impl Market {
         let previous_risk_revision = self.risk_revision;
         let previous_last_update_slot = self.last_update_slot;
         let previous_outflow = *self.outflow;
+        let previous_hlp_funding_limit = self.hlp_funding_limit;
+        let previous_oracle_ceiling_loss = self.oracle_ceiling_loss;
 
         let apply_result = (|| {
             // No elapsed interest, EMA decay, or risk integration may be
@@ -832,19 +841,6 @@ impl Market {
             // back into another's accounting.
             for update in updates {
                 match update {
-                    MarketParameterUpdate::DailyBorrowLimit { .. } => {
-                        // Close elapsed refill under the old governed rate. The
-                        // newly selected rate applies only from this slot onward.
-                        let old_limit_bps = self.config.max_daily_borrow_bps;
-                        let base_limit = self.daily_limit_for_side(MarketAsset::Base, old_limit_bps)?;
-                        let quote_limit = self.daily_limit_for_side(MarketAsset::Quote, old_limit_bps)?;
-                        self.base_side
-                            .daily_borrow_bucket
-                            .decay_to_slot(base_limit, current_slot)?;
-                        self.quote_side
-                            .daily_borrow_bucket
-                            .decay_to_slot(quote_limit, current_slot)?;
-                    }
                     MarketParameterUpdate::OutflowCap {
                         base_amount,
                         quote_amount,
@@ -853,6 +849,17 @@ impl Market {
                         self.advance_outflow_to(current_slot)?;
                         self.outflow.sides[0].operator_cap = *base_amount;
                         self.outflow.sides[1].operator_cap = *quote_amount;
+                    }
+                    MarketParameterUpdate::DailyHlpFundingLimit {
+                        max_daily_hlp_funding_bps,
+                    } => {
+                        self.apply_risk_limits(self.hlp_funding_limit.risk, *max_daily_hlp_funding_bps, current_slot)?;
+                    }
+                    MarketParameterUpdate::RiskLimits {
+                        overrides,
+                        max_hlp_funding_bps,
+                    } => {
+                        self.apply_risk_limits(*overrides, *max_hlp_funding_bps, current_slot)?;
                     }
                     MarketParameterUpdate::Tranche {
                         junior_income_share_bps,
@@ -944,6 +951,8 @@ impl Market {
             self.risk_revision = previous_risk_revision;
             self.last_update_slot = previous_last_update_slot;
             *self.outflow = previous_outflow;
+            self.hlp_funding_limit = previous_hlp_funding_limit;
+            self.oracle_ceiling_loss = previous_oracle_ceiling_loss;
         }
         apply_result
     }

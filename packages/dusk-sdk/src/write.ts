@@ -1,6 +1,10 @@
 import { deriveJuniorCohortAddress } from "./constants.js";
+import {
+  COMPUTE_UNIT_LIMITS, MARKET_CREATION_COMPUTE_UNIT_LIMIT, computeBudgetAction, computeBudgetInstructions, nativeComputeBudget,
+  type ComputeBudgetMarket,
+} from "./compute-budget.js";
 import { oracleComputeBudgetInstructions, oraclePolicy, oracleReadAccounts, type OraclePolicyInput } from "./oracle.js";
-import type { BN, Program } from "@coral-xyz/anchor";
+import type { BN, BorshInstructionCoder, Program } from "@coral-xyz/anchor";
 import {
   getAssociatedTokenAddressSync,
   getMint,
@@ -246,6 +250,8 @@ type AnchorMethods = Record<string, (...args: unknown[]) => AnchorMethodBuilder>
 // What the public signatures narrow down to once the name is known.
 interface UncheckedBuildOptions extends DuskBuildOptionsBase {
   accounts?: DuskAccounts;
+  /** Sized from the market when the builder has read it. */
+  computeBudget?: TransactionInstruction[];
 }
 
 export class DuskWrite {
@@ -311,9 +317,18 @@ export class DuskWrite {
       if (!remaining.some(existing => existing.pubkey.equals(meta.pubkey))) remaining.push(meta);
     }
     if (remaining.length) builder = builder.remainingAccounts(remaining);
-    const budgets = oracleComputeBudgetInstructions(options.oraclePolicy);
+    const budgets = options.computeBudget ?? this.unsizedComputeBudget(name, options.oraclePolicy);
     if (budgets.length) builder = builder.preInstructions(budgets);
     return builder;
+  }
+
+  /** The budget of an instruction built without its market: the largest one. */
+  private unsizedComputeBudget(name: DuskInstructionName, policy?: OraclePolicyInput): TransactionInstruction[] {
+    const oracle = oracleComputeBudgetInstructions(policy);
+    const action = computeBudgetAction(name);
+    return oracle.length > 0 || action === undefined
+      ? oracle
+      : nativeComputeBudget(action, COMPUTE_UNIT_LIMITS[action].concentratedHlp);
   }
 
   async instruction<N extends DuskInstructionName>(
@@ -346,41 +361,22 @@ export class DuskWrite {
   }
 
   /**
-   * One built instruction as a transaction, led by the compute budget the
-   * market's positive oracle weight requires. A bare instruction cannot carry
-   * that budget, so every transaction helper over an oracle-reading
-   * instruction adds it here.
+   * Built instructions as a transaction, led by the compute budget the last
+   * one requires on its market (`computeBudgetInstructions`). A bare
+   * instruction cannot carry that budget, so every transaction helper over an
+   * instruction that can exceed the default 200k compute units adds it here.
+   * The action is read from the instruction itself, so a helper cannot size
+   * its transaction for another one.
    */
-  private async oracleBudgetedTransaction(
+  private async budgetedTransaction(
     market: AddressLike,
-    instruction: TransactionInstruction
+    ...instructions: TransactionInstruction[]
   ): Promise<Transaction> {
-    const state = await this.fetchMarketAccount(address(market)) as { oracle?: { policy: OraclePolicyInput } };
-    return new Transaction().add(...oracleComputeBudgetInstructions(state.oracle?.policy), instruction);
-  }
-
-  /**
-   * Add and remove liquidity first apply a due, funded recenter, which costs
-   * about as much as a recentering swap and exceeds the default 200k compute
-   * units. Concentrated markets with a centre controller get a limit sized
-   * for it; positive-weight oracle markets keep their larger oracle budget.
-   */
-  private async liquidityBudgetedTransaction(
-    market: AddressLike,
-    instruction: TransactionInstruction
-  ): Promise<Transaction> {
-    const state = await this.fetchMarketAccount(address(market)) as {
-      oracle?: { policy: OraclePolicyInput };
-      config: { amm: { peakAmplificationNad: BN; adjustmentStepNad: BN } };
-    };
-    const oracleBudget = oracleComputeBudgetInstructions(state.oracle?.policy);
-    // A peak amplification of one (NAD) is the CPMM, which never recenters.
-    const recenters = BigInt(state.config.amm.peakAmplificationNad.toString()) > 1_000_000_000n
-      && !state.config.amm.adjustmentStepNad.isZero();
-    const budget = oracleBudget.length > 0 || !recenters
-      ? oracleBudget
-      : [ComputeBudgetProgram.setComputeUnitLimit({ units: LIQUIDITY_RECENTER_COMPUTE_UNIT_LIMIT })];
-    return new Transaction().add(...budget, instruction);
+    const name = (this.program.coder.instruction as BorshInstructionCoder).decode(instructions.at(-1)!.data)?.name;
+    const action = name && computeBudgetAction(name);
+    if (!action) throw new Error(`No compute budget is defined for ${name ?? "this instruction"}`);
+    const state = await this.fetchMarketAccount(address(market)) as ComputeBudgetMarket;
+    return new Transaction().add(...computeBudgetInstructions(action, state), ...instructions);
   }
 
   private async withOraclePolicy(
@@ -388,8 +384,8 @@ export class DuskWrite {
     options: UncheckedBuildOptions = {},
     args?: unknown,
   ): Promise<UncheckedBuildOptions> {
-    const action = Array.isArray(args) ? args[0] : args;
-    const convertsJuniorExit = name === "convertTranche" && typeof action === "object" && action !== null && "convertExit" in action;
+    const argument = Array.isArray(args) ? args[0] : args;
+    const convertsJuniorExit = name === "convertTranche" && typeof argument === "object" && argument !== null && "convertExit" in argument;
     const replacesJuniorCohort = name === "initializeJunior" && options.accounts?.previousCohort != null;
     const readsOracle = ORACLE_READ_INSTRUCTIONS.has(name) || convertsJuniorExit || replacesJuniorCohort;
     if (!readsOracle || options.oraclePolicy) return options;
@@ -398,8 +394,14 @@ export class DuskWrite {
     const market = options.accounts?.market ?? nested?.market ?? preview?.market;
     if (!market) return options;
 
-    const state = await this.fetchMarketAccount(address(market as AddressLike)) as { oracle?: {policy: OraclePolicyInput} };
-    return {...options, oraclePolicy: state.oracle?.policy};
+    const state = await this.fetchMarketAccount(address(market as AddressLike)) as
+      ComputeBudgetMarket & { oracle?: {policy: OraclePolicyInput} };
+    const action = computeBudgetAction(name);
+    return {
+      ...options,
+      oraclePolicy: state.oracle?.policy,
+      ...(action && { computeBudget: computeBudgetInstructions(action, state) }),
+    };
   }
 
   /**
@@ -468,7 +470,8 @@ export class DuskWrite {
     options: SwapBuildOptions
   ): Promise<AnchorMethodBuilder> {
     const market = address(options.market);
-    const state = (await this.fetchMarketAccount(market)) as {
+    const state = (await this.fetchMarketAccount(market)) as ComputeBudgetMarket & {
+      oracle?: { policy: OraclePolicyInput };
       srlpMint: AccountMeta["pubkey"];
       baseHlpVault: {
         hlpSupply: { toString(): string };
@@ -486,6 +489,7 @@ export class DuskWrite {
       BigInt(state.quoteHlpVault.hlpSupply.toString()) !== 0n ||
       BigInt(state.baseHlpVault.residualExposure.toString()) !== 0n ||
       BigInt(state.quoteHlpVault.residualExposure.toString()) !== 0n;
+    const policy = options.oraclePolicy ?? state.oracle?.policy;
     const prefix: AccountMeta[] = hlpActive
       ? [
           { pubkey: state.srlpMint, isSigner: false, isWritable: true },
@@ -494,8 +498,9 @@ export class DuskWrite {
         ]
       : [];
 
-    return this.builder("swap", args, {
-      oraclePolicy: options.oraclePolicy ?? (state as typeof state & {oracle?: {policy: OraclePolicyInput}}).oracle?.policy,
+    return this.uncheckedBuilder("swap", args, {
+      oraclePolicy: policy,
+      computeBudget: computeBudgetInstructions("swap", { ...state, oracle: policy && { policy } }),
       accounts: {
         ...options.accounts,
         // The market whose state chose the hLP prefix above.
@@ -612,9 +617,7 @@ export class DuskWrite {
   }
 
   async buildBorrowTransaction(params: BorrowParams): Promise<Transaction> {
-    const options = await this.withOraclePolicy("borrow", { accounts: {market: address(params.market)} });
-    return new Transaction().add(...oracleComputeBudgetInstructions(options.oraclePolicy),
-      await this.buildBorrowInstruction(params));
+    return this.budgetedTransaction(params.market, await this.buildBorrowInstruction(params));
   }
 
   /**
@@ -718,10 +721,7 @@ export class DuskWrite {
   async buildOpenLeverageTransaction(
     params: OpenLeverageParams
   ): Promise<Transaction> {
-    const options = await this.withOraclePolicy("openLeverage", { accounts: {market: address(params.market)} });
-    return new Transaction().add(...oracleComputeBudgetInstructions(options.oraclePolicy),
-      await this.buildOpenLeverageInstruction(params)
-    );
+    return this.budgetedTransaction(params.market, await this.buildOpenLeverageInstruction(params));
   }
 
   /**
@@ -1061,7 +1061,10 @@ export class DuskWrite {
   async initializeMarketTransaction(
     params: Parameters<DuskWrite["initializeMarketInstruction"]>[0]
   ): Promise<Transaction> {
-    return new Transaction().add(await this.initializeMarketInstruction(params));
+    return new Transaction().add(
+      ComputeBudgetProgram.setComputeUnitLimit({ units: MARKET_CREATION_COMPUTE_UNIT_LIMIT }),
+      await this.initializeMarketInstruction(params)
+    );
   }
 
   /** Update a current LP mint's cosmetic metadata, signed by the market operator.
@@ -1156,9 +1159,12 @@ export class DuskWrite {
         baseYieldAccount,
         quoteYieldAccount,
       },
-      remainingAccounts: name === "depositSingleSided"
-        ? mergeAccountMetas(await this.hlpRemainingAccounts(market, options.marketSnapshot, true), options.remainingAccounts ?? [])
-        : options.remainingAccounts,
+      // Both vaults' srLP accounts lead: a deposit needs them, and an exit with
+      // them settles the funding the vaults owe instead of selling for it.
+      remainingAccounts: mergeAccountMetas(
+        await this.hlpRemainingAccounts(market, options.marketSnapshot, true),
+        options.remainingAccounts ?? [],
+      ),
       oraclePolicy: options.oraclePolicy,
     });
     return {
@@ -1381,7 +1387,7 @@ export class DuskWrite {
       referralAccrual: referral.referralAccrual,
       setupInstruction,
       actionInstruction,
-      transaction: new Transaction().add(setupInstruction, actionInstruction),
+      transaction: await this.budgetedTransaction(market, setupInstruction, actionInstruction),
     };
   }
 
@@ -1621,7 +1627,7 @@ export class DuskWrite {
   async depositCollateralTransaction(
     params: DepositCollateralParams
   ): Promise<Transaction> {
-    return this.oracleBudgetedTransaction(params.market, await this.depositCollateralInstruction(params));
+    return this.budgetedTransaction(params.market, await this.depositCollateralInstruction(params));
   }
 
   /**
@@ -1670,7 +1676,7 @@ export class DuskWrite {
   async withdrawCollateralTransaction(
     params: WithdrawCollateralParams
   ): Promise<Transaction> {
-    return this.oracleBudgetedTransaction(params.market, await this.withdrawCollateralInstruction(params));
+    return this.budgetedTransaction(params.market, await this.withdrawCollateralInstruction(params));
   }
 
   /**
@@ -1724,12 +1730,15 @@ export class DuskWrite {
   }
 
   async repayTransaction(params: RepayParams): Promise<Transaction> {
-    return this.oracleBudgetedTransaction(params.market, await this.repayInstruction(params));
+    return this.budgetedTransaction(params.market, await this.repayInstruction(params));
   }
 
   /**
    * Add balanced srLP liquidity. `minSrlpAmount` is the caller's slippage floor;
-   * the program rejects the deposit rather than minting fewer shares.
+   * the program rejects the deposit rather than minting fewer shares. Beside
+   * hLP vaults the srLP mint and both vaults' srLP accounts lead the remaining
+   * accounts: with them a deposit right after a loss event settles the vaults'
+   * residual first; without them the program refuses it until a swap.
    */
   async addLiquidityInstruction(
     params: AddLiquidityParams
@@ -1753,7 +1762,7 @@ export class DuskWrite {
           ...common,
           futarchyAuthority: deriveFutarchyAuthorityAddress(this.program.programId)[0],
         },
-        remainingAccounts: params.remainingAccounts,
+        remainingAccounts: withLeadingAccounts(await this.hlpRemainingAccounts(params.market), params.remainingAccounts ?? []),
       }
     );
   }
@@ -1761,13 +1770,14 @@ export class DuskWrite {
   async addLiquidityTransaction(
     params: AddLiquidityParams
   ): Promise<Transaction> {
-    return this.liquidityBudgetedTransaction(params.market, await this.addLiquidityInstruction(params));
+    return this.budgetedTransaction(params.market, await this.addLiquidityInstruction(params));
   }
 
   /**
    * Burn srLP for the underlying pair. Both minimums are enforced by the
    * program, so a partially-filled withdrawal fails instead of silently
-   * returning less of one side.
+   * returning less of one side. Beside hLP vaults the hLP prefix leads the
+   * remaining accounts, as for `addLiquidityInstruction`.
    */
   async removeLiquidityInstruction(
     params: RemoveLiquidityParams
@@ -1786,14 +1796,17 @@ export class DuskWrite {
           "minQuoteAmountOut"
         ),
       },
-      { accounts: common, remainingAccounts: params.remainingAccounts }
+      {
+        accounts: common,
+        remainingAccounts: withLeadingAccounts(await this.hlpRemainingAccounts(params.market), params.remainingAccounts ?? []),
+      }
     );
   }
 
   async removeLiquidityTransaction(
     params: RemoveLiquidityParams
   ): Promise<Transaction> {
-    return this.liquidityBudgetedTransaction(params.market, await this.removeLiquidityInstruction(params));
+    return this.budgetedTransaction(params.market, await this.removeLiquidityInstruction(params));
   }
 
   /**
@@ -1813,7 +1826,7 @@ export class DuskWrite {
   }
 
   async addToLeverageTransaction(params: AddToLeverageParams): Promise<Transaction> {
-    return this.oracleBudgetedTransaction(params.market, await this.addToLeverageInstruction(params));
+    return this.budgetedTransaction(params.market, await this.addToLeverageInstruction(params));
   }
 
   private async fundLeverageInstruction(
@@ -1859,7 +1872,7 @@ export class DuskWrite {
   async increaseLeverageTransaction(
     params: IncreaseLeverageParams
   ): Promise<Transaction> {
-    return this.oracleBudgetedTransaction(params.market, await this.increaseLeverageInstruction(params));
+    return this.budgetedTransaction(params.market, await this.increaseLeverageInstruction(params));
   }
 
   /** Sell collateral to repay debt without closing the position. */
@@ -1909,7 +1922,7 @@ export class DuskWrite {
   async decreaseLeverageTransaction(
     params: DecreaseLeverageParams
   ): Promise<Transaction> {
-    return this.oracleBudgetedTransaction(params.market, await this.decreaseLeverageInstruction(params));
+    return this.budgetedTransaction(params.market, await this.decreaseLeverageInstruction(params));
   }
 
   /** Repay anyone’s leverage debt from `owner`’s tokens; collateral stays with the position owner. */
@@ -1954,13 +1967,13 @@ export class DuskWrite {
   }
 
   async repayLeverageTransaction(params: LeverageMarginParams): Promise<Transaction> {
-    return this.oracleBudgetedTransaction(params.market, await this.repayLeverageInstruction(params));
+    return this.budgetedTransaction(params.market, await this.repayLeverageInstruction(params));
   }
 
   async addLeverageMarginTransaction(
     params: LeverageMarginParams
   ): Promise<Transaction> {
-    return this.oracleBudgetedTransaction(params.market, await this.repayLeverageInstruction(params));
+    return this.budgetedTransaction(params.market, await this.repayLeverageInstruction(params));
   }
 
   /**
@@ -2025,7 +2038,7 @@ export class DuskWrite {
   async closeLeverageTransaction(
     params: CloseLeverageParams
   ): Promise<Transaction> {
-    return this.oracleBudgetedTransaction(params.market, await this.closeLeverageInstruction(params));
+    return this.budgetedTransaction(params.market, await this.closeLeverageInstruction(params));
   }
 
   /**
@@ -2376,7 +2389,8 @@ function anchorMarketConfig(config: MarketLaunchConfig): DuskDefinedInput<"marke
       "directionalEmaHalfLifeMs"
     ),
     curveDepthEmaHalfLifeMs: bn(config.curveDepthEmaHalfLifeMs, "curveDepthEmaHalfLifeMs"),
-    maxDailyBorrowBps: config.maxDailyBorrowBps,
+    // Reserved configuration bytes; a new market stores zeros.
+    reserved: [0, 0],
     globalHealthContributionCapBps: config.globalHealthContributionCapBps,
     // `MarketLaunchConfig` keeps these two loosely typed, so the IDL check
     // validates their fields at run time instead.
@@ -2492,10 +2506,8 @@ export interface WithdrawRepaidLeverageParams {
 }
 
 // Kept in step with the on-chain instruction binding boundary.
-/** Compute limit for an add or remove that first applies a due recenter on
- * a concentrated market: 327,068 CU measured on the finished binary, plus
- * margin. */
-export const LIQUIDITY_RECENTER_COMPUTE_UNIT_LIMIT = 400_000;
+/** @deprecated Use `COMPUTE_UNIT_LIMITS.liquidity` or `computeBudgetInstructions`. */
+export const LIQUIDITY_RECENTER_COMPUTE_UNIT_LIMIT = COMPUTE_UNIT_LIMITS.liquidity.concentratedHlp;
 
 const ORACLE_READ_INSTRUCTIONS = new Set<string>([
   "addLiquidity",
