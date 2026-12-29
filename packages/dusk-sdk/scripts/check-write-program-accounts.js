@@ -233,6 +233,22 @@ const policy = (lambdaBps = 2500) => ({
   maxAgeSlots: new anchor.BN(100), maxConfidenceBps: 100, maxPublishSkewSeconds: 0,
 });
 
+test("trusted Pyth catalog checks the ordered mints and every feed id", async () => {
+  const { PYTH_RECEIVER_PROGRAM } = await import("../dist/oracle.js");
+  const direct = { ...policy(), format: 3, provider: PYTH_RECEIVER_PROGRAM };
+  const ratio = { ...direct, format: 2, quoteAccount: key(22), quoteFeedId: Array(32).fill(2), maxPublishSkewSeconds: 3 };
+  const pair = { baseMint, quoteMint, baseFeedId: direct.baseFeedId };
+  const feeds = { ...pair, quoteFeedId: ratio.quoteFeedId };
+  const create = (oracle, ...pythCatalog) => write.initializeMarketInstruction({ ...creationParams(oracle), pythCatalog });
+  assert.ok(await create(direct, pair));
+  assert.ok(await create(ratio, feeds));
+  await assert.rejects(create(direct), /Unverified Pyth/);
+  await assert.rejects(create(direct, { ...pair, baseMint: quoteMint, quoteMint: baseMint }), /Unverified Pyth/);
+  await assert.rejects(create(direct, feeds), /Unverified Pyth/);
+  await assert.rejects(create(ratio, pair), /Unverified Pyth/);
+  await assert.rejects(create(ratio, { ...feeds, quoteFeedId: Array(32).fill(3) }), /Unverified Pyth/);
+});
+
 test("oracle policy wire encoding matches Anchor and rejects ambiguous feed identities", async () => {
   const { encodeOraclePolicy, oraclePolicy, oracleReadAccounts, oracleUsesTwoFeeds, PYTH_RECEIVER_PROGRAM } = await import("../dist/oracle.js");
   for (const input of [policy(), {...policy(), format: 2, provider: PYTH_RECEIVER_PROGRAM,
@@ -414,6 +430,7 @@ test("hLP liquidity actions preserve a caller-supplied oracle policy", async () 
   writer.initializeYieldAccountsInstruction = async () => action;
   writer.instruction = async (name, _args, options) => {
     assert.equal(name,"depositSingleSided");
+    assert.ok(options.accounts.oppositeHlpMint.equals(key(26)));
     assert.deepEqual(options.oraclePolicy,policy());
     // Exactly the program's three-account hLP prefix leads the list.
     assert.deepEqual(options.remainingAccounts.slice(0, 3).map(x => x.pubkey.toBase58()), [7, 13, 14].map(x => key(x).toBase58()));
@@ -425,8 +442,8 @@ test("hLP liquidity actions preserve a caller-supplied oracle policy", async () 
     payer:owner,owner,market,targetHlpMint:key(25),baseMint,quoteMint,
     accounts:{},oraclePolicy:policy(),marketSnapshot: {
       srlpMint:key(7),
-      baseSide:{assetMint:baseMint,reserveVault:key(17)},
-      quoteSide:{assetMint:quoteMint,reserveVault:key(18)},
+      baseSide:{assetMint:baseMint,hlpMint:key(25),reserveVault:key(17)},
+      quoteSide:{assetMint:quoteMint,hlpMint:key(26),reserveVault:key(18)},
       baseHlpVault:{srlpVault:key(13),hlpSupply:new anchor.BN(0),residualExposure:new anchor.BN(0)},
       quoteHlpVault:{srlpVault:key(14),hlpSupply:new anchor.BN(0),residualExposure:new anchor.BN(0)},
     },

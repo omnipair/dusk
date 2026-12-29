@@ -252,11 +252,12 @@ test("hLP capacity helper binds all mints and preserves native status, ceilings 
   const { default: anchor } = await import("@coral-xyz/anchor");
   const baseMint = new PublicKey(new Uint8Array(32).fill(3));
   const quoteMint = new PublicKey(new Uint8Array(32).fill(4));
+  const oppositeHlpMint = new PublicKey(new Uint8Array(32).fill(6));
   const targetHlpMint = new PublicKey(new Uint8Array(32).fill(5));
   const rpcValue = { err: null, logs: [], returnData: null };
   const { connection, calls } = fixture(rpcValue);
   const program = createDuskProgram({ connection, programId });
-  program.account.market.fetch = async () => ({ version: MARKET_LAYOUT_VERSION, oracle: {policy: { lambdaBps: 0 }} });
+  program.account.market.fetch = async () => ({ version: MARKET_LAYOUT_VERSION, baseSide: {hlpMint: targetHlpMint}, quoteSide: {hlpMint: oppositeHlpMint}, oracle: {policy: { lambdaBps: 0 }} });
   const expected = {
     market: payer, targetAsset: { base: {} }, hlpMint: targetHlpMint,
     slot: new anchor.BN(123), epoch: new anchor.BN(9), status: { ready: {} },
@@ -279,7 +280,7 @@ test("hLP capacity helper binds all mints and preserves native status, ceilings 
   const ix = tx.message.compiledInstructions.at(-1);
   assert.equal(tx.message.staticAccountKeys[ix.programIdIndex].toBase58(), programId.toBase58());
   assert.deepEqual(Array.from(ix.accountKeyIndexes, (i) => tx.message.staticAccountKeys[i].toBase58()), [
-    payer, deriveFutarchyAuthorityAddress(programId)[0], baseMint, quoteMint, targetHlpMint,
+    payer, deriveFutarchyAuthorityAddress(programId)[0], baseMint, quoteMint, targetHlpMint, oppositeHlpMint,
   ].map((key) => key.toBase58()));
 });
 

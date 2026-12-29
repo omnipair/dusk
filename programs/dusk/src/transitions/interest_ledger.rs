@@ -114,9 +114,9 @@ impl InterestLedger {
     }
 
     /// Protocol shares `(paid, written off)` of removing `removed` outstanding
-    /// interest of which `paid` was paid. The paid share rounds down and the
-    /// written-off share up; when every outstanding atom leaves, the protocol
-    /// bucket drains exactly.
+    /// interest of which `paid` was paid. Partial settlements round both
+    /// shares down unless the remaining interest cannot back the unpaid
+    /// protocol balance. A final settlement drains that balance exactly.
     fn protocol_shares(&self, removed: u128, paid: u64) -> Result<(u128, u128)> {
         require!(u128::from(paid) <= removed, ErrorCode::BrokenInvariant);
         let interest = self.interest()?;
@@ -130,7 +130,11 @@ impl InterestLedger {
             return Ok((unpaid - written, written));
         }
         let paid_share = mul_div_u128(u128::from(paid), unpaid, interest)?;
-        let written = mul_div_ceil_u128(written_off, unpaid, interest)?.min(unpaid - paid_share);
+        // In a mixed settlement the two floors can leave one more protocol
+        // atom than there is interest left. Remove only that excess.
+        let pending = unpaid.checked_sub(paid_share).ok_or(ErrorCode::BrokenInvariant)?;
+        let remaining = interest.saturating_sub(removed);
+        let written = mul_div_u128(written_off, unpaid, interest)?.clamp(pending.saturating_sub(remaining), pending);
         Ok((paid_share, written))
     }
 

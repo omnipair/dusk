@@ -163,22 +163,27 @@ impl Debt {
     /// Add principal borrowed within the slot to the slot's starting
     /// principal, so the leverage reference takes only repayments off cash
     /// and an in-slot borrow cannot cancel one.
-    pub(crate) fn note_slot_borrow(&mut self, asset: MarketAsset, amount: u64) {
+    pub(crate) fn note_slot_borrow(&mut self, asset: MarketAsset, amount: u64) -> Result<()> {
         let slot_principal = match asset {
             MarketAsset::Base => &mut self.slot_base_principal,
             MarketAsset::Quote => &mut self.slot_quote_principal,
         };
-        *slot_principal = slot_principal.saturating_add(amount);
+        *slot_principal = slot_principal.checked_add(amount).ok_or(ErrorCode::DebtMathOverflow)?;
+        Ok(())
     }
 
     /// Increase tracked margin principal when new fixed margin debt is taken on.
     pub fn add_margin_principal(&mut self, asset: MarketAsset, amount: u64) -> Result<()> {
         let principal = match asset {
-            MarketAsset::Base => &mut self.fixed_base_principal,
-            MarketAsset::Quote => &mut self.fixed_quote_principal,
+            MarketAsset::Base => self.fixed_base_principal,
+            MarketAsset::Quote => self.fixed_quote_principal,
         };
-        *principal = principal.checked_add(amount).ok_or(ErrorCode::DebtMathOverflow)?;
-        self.note_slot_borrow(asset, amount);
+        let next = principal.checked_add(amount).ok_or(ErrorCode::DebtMathOverflow)?;
+        self.note_slot_borrow(asset, amount)?;
+        match asset {
+            MarketAsset::Base => self.fixed_base_principal = next,
+            MarketAsset::Quote => self.fixed_quote_principal = next,
+        }
         Ok(())
     }
 

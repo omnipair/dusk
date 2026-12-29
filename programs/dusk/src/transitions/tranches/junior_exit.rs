@@ -48,11 +48,9 @@ impl JuniorExitTicket {
         require!(self.receipts == 0, ErrorCode::InvalidArgument);
         require!(capital.junior_reserve_shares > 0, ErrorCode::InvalidArgument);
         require!(receipts > 0, ErrorCode::AmountZero);
-        // The fee rounds up, so splitting an exit across requests never
-        // lowers its total fee. The one exception keeps exits open: the last
-        // receipt is never taken, so a one-receipt request pays nothing.
-        let fee = mul_div_ceil_u128(receipts as u128, crate::constants::JUNIOR_EXIT_FEE_BPS as u128, 10_000)?
-            .min(u128::from(receipts - 1));
+        // Charge the full rounded-up fee for every request. A request too small
+        // to leave a convertible receipt must be combined with other receipts.
+        let fee = mul_div_ceil_u128(receipts as u128, crate::constants::JUNIOR_EXIT_FEE_BPS as u128, 10_000)?;
         let fee = u64::try_from(fee).map_err(|_| ErrorCode::MarketMathOverflow)?;
         let net = receipts.checked_sub(fee).ok_or(ErrorCode::InsufficientBalance)?;
         require!(net > 0, ErrorCode::AmountZero);

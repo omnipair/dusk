@@ -3,7 +3,10 @@ import {
   COMPUTE_UNIT_LIMITS, MARKET_CREATION_COMPUTE_UNIT_LIMIT, computeBudgetAction, computeBudgetInstructions, nativeComputeBudget,
   type ComputeBudgetMarket,
 } from "./compute-budget.js";
-import { oracleComputeBudgetInstructions, oraclePolicy, oracleReadAccounts, type OraclePolicyInput } from "./oracle.js";
+import {
+  assertPythMarketBinding, oracleComputeBudgetInstructions, oraclePolicy, oracleReadAccounts,
+  type OraclePolicyInput, type PythMarketBinding,
+} from "./oracle.js";
 import type { BN, BorshInstructionCoder, Program } from "@coral-xyz/anchor";
 import {
   getAssociatedTokenAddressSync,
@@ -212,7 +215,7 @@ export type HlpLiquidityParams<N extends HlpLiquidityName = HlpLiquidityName> = 
 export type HlpLiquidityAccounts<N extends HlpLiquidityName = HlpLiquidityName> = N extends HlpLiquidityName
   ? WithOptionalAccounts<
       DuskInstructionAccounts<N>,
-      "market" | "owner" | "targetHlpMint" | "baseMint" | "quoteMint" | "baseYieldAccount" | "quoteYieldAccount"
+      "market" | "owner" | "targetHlpMint" | "oppositeHlpMint" | "baseMint" | "quoteMint" | "baseYieldAccount" | "quoteYieldAccount"
     >
   : never;
 
@@ -226,6 +229,12 @@ export interface HlpLiquidityBuildOptions<out N extends HlpLiquidityName = HlpLi
   baseMint: AddressLike;
   quoteMint: AddressLike;
   marketSnapshot?: Market;
+}
+
+export function oppositeHlpMint(market: Market, target: PublicKey): PublicKey {
+  if (target.equals(market.baseSide.hlpMint)) return market.quoteSide.hlpMint;
+  if (target.equals(market.quoteSide.hlpMint)) return market.baseSide.hlpMint;
+  throw new Error("Target hLP mint does not belong to this market");
 }
 
 export interface HlpLiquidityBuild {
@@ -988,6 +997,9 @@ export class DuskWrite {
     /** Installed atomically at creation. Omit or pass null for native pricing.
      * Guided first liquidity derives its ratio from the validated current feed. */
     oracle?: OraclePolicyInput | null;
+    /** Pass a trusted catalog to require a verified Pyth pair. An empty
+     * catalog rejects every pair. Omission retains permissionless creation. */
+    pythCatalog?: readonly PythMarketBinding[];
     /** Native launch-adapter price, quote per base at `PRICE_SCALE`, from
      * `MIN_LAUNCH_PRICE_E18` to `MAX_LAUNCH_PRICE_E18`. Zero leaves the price
      * to the first deposit; guided creation requires zero. */
@@ -1004,6 +1016,10 @@ export class DuskWrite {
     const baseMint = address(params.baseMint);
     const quoteMint = address(params.quoteMint);
     const oracle = params.oracle == null ? null : oraclePolicy(params.oracle);
+    if (params.pythCatalog !== undefined) {
+      if (!oracle) throw new Error("Expected a Pyth oracle policy");
+      assertPythMarketBinding(oracle, baseMint, quoteMint, params.pythCatalog);
+    }
     const bootstrapPriceE18 = integerU128BN(params.bootstrapPriceE18 ?? 0, "bootstrapPriceE18");
     if (oracle && oracle.lambdaBps > 0 && !bootstrapPriceE18.isZero())
       throw new Error("Oracle-guided markets derive the initial price from the feed; omit bootstrapPriceE18");
@@ -1148,12 +1164,17 @@ export class DuskWrite {
     // TypeScript cannot narrow from a comparison.
     const args: HlpLiquidityParams = params;
     const accounts: HlpLiquidityAccounts = options.accounts;
+    const state = options.marketSnapshot ?? await this.fetchMarketAccount(market) as Market;
+    const opposite = name === "depositSingleSided"
+      ? { oppositeHlpMint: oppositeHlpMint(state, lpMint) }
+      : {};
     const actionInstruction = await this.instruction<HlpLiquidityName>(name, { ...args }, {
       accounts: {
         ...accounts,
         market,
         owner,
         targetHlpMint: lpMint,
+        ...opposite,
         baseMint,
         quoteMint,
         baseYieldAccount,
@@ -1162,7 +1183,7 @@ export class DuskWrite {
       // Both vaults' srLP accounts lead: a deposit needs them, and an exit with
       // them settles the funding the vaults owe instead of selling for it.
       remainingAccounts: mergeAccountMetas(
-        await this.hlpRemainingAccounts(market, options.marketSnapshot, true),
+        await this.hlpRemainingAccounts(market, state, true),
         options.remainingAccounts ?? [],
       ),
       oraclePolicy: options.oraclePolicy,

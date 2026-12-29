@@ -27,8 +27,8 @@ test("coverage signal distinguishes capital conversion, borrowing and senior cas
   assert.equal(signal(10, 80, 20), 25_000_000n);
   assert.equal(signal(20, 90, 10), 22_222_222n);
   assert.equal(signal(20, 70, 30), 85_714_285n);
-  assert.equal(signal(20, 80, 40), 83_350_000n);
-  assert.equal(signal(20, 80, 10), 27_800_000n);
+  assert.equal(signal(20, 80, 40), 83_325_000n);
+  assert.equal(signal(20, 80, 10), 27_775_000n);
 });
 
 test("both assets share one junior budget while using their own cash constraint", () => {

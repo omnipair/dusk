@@ -1484,6 +1484,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         quoteMint: fixture.quoteMint,
         srlpMint: fixture.srlpMint,
         targetHlpMint: fixture.baseHlpMint,
+        oppositeHlpMint: fixture.quoteHlpMint,
         baseReserveVault: fixture.baseReserveVault,
         quoteReserveVault: fixture.quoteReserveVault,
         ownerTargetAccount: fixture.ownerBaseAccount,
@@ -1552,6 +1553,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         quoteMint: fixture.quoteMint,
         srlpMint: fixture.srlpMint,
         targetHlpMint: fixture.quoteHlpMint,
+        oppositeHlpMint: fixture.baseHlpMint,
         baseReserveVault: fixture.baseReserveVault,
         quoteReserveVault: fixture.quoteReserveVault,
         ownerTargetAccount: fixture.ownerQuoteAccount,
@@ -2723,9 +2725,20 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     expect(final.baseSide.shares.srlpSupply.toString()).to.equal(initial.baseSide.shares.srlpSupply.toString());
     expect(final.baseSide.reserves.cashReserve.toString()).to.equal(initial.baseSide.reserves.cashReserve.toString());
     expect(final.quoteSide.reserves.cashReserve.toString()).to.equal(initial.quoteSide.reserves.cashReserve.toString());
+    // Direct burns bypass the receipt hook. A conversion must recognize the
+    // missing senior units before it checkpoints the holder in either asset.
+    const seniorMint = await getMint(connection as any, f.srlpMint, undefined, TOKEN_2022_PROGRAM_ID);
+    await connection.sendTransaction(new Transaction().add(createBurnCheckedInstruction(
+      f.ownerSrlpAccount, f.srlpMint, payer.publicKey, 7n, seniorMint.decimals, [], TOKEN_2022_PROGRAM_ID,
+    )), [payer]);
     const second = await tranches.convert({ market: f.market, owner: payer.publicKey,
       action: { kind: "requestExit", juniorAmount: 1_000 } });
     await connection.sendTransaction(second.transaction, [payer]);
+    const reconciled = await sdkProgram.account.market.fetch(f.market);
+    for (const side of [reconciled.baseSide, reconciled.quoteSide]) {
+      expect(side.shares.forfeitedSrlpSupply.toString()).to.equal("7");
+      expect(side.shares.srlpSupply.toString()).to.equal(initial.baseSide.shares.srlpSupply.toString());
+    }
     const secondQueue = await sdkProgram.account.juniorExitAccount.fetch(second.exit);
     svm.warpToSlot(BigInt(secondQueue.ticket.expiresAt.toString()));
     svm.expireBlockhash();
@@ -2857,12 +2870,24 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
     // Funding the seed moves its credited interest, as reserve cash allows,
     // into seed-owned custody without a token transfer.
     const seedCredits: bigint[] = [];
-    for (const asset of ["base", "quote"] as const) {
-      const funding = (await tranches.fundSeed({ market: f.market, asset })).transaction;
-      await connection.sendTransaction(funding, [payer]);
-      const funded = cpiEvent(funding, "juniorSeedFunded");
-      expect(BigInt(funded.interestDebit.toString()) > 0n).to.equal(true);
-      seedCredits.push(BigInt(funded.interestDebit.toString()));
+    const savedAuthority = svm.getAccount(futarchyAuthority)!;
+    const authority = accountCoder.decode("FutarchyAuthority", Buffer.from(savedAuthority.data)) as any;
+    try {
+      for (const asset of ["base", "quote"] as const) {
+        // The checkpoint must mirror a changed markup even in the same slot.
+        const markup = asset === "base" ? 500 : 750;
+        authority.revenue_share.interest_bps = markup;
+        svm.setAccount(futarchyAuthority, { ...savedAuthority,
+          data: new Uint8Array(await accountCoder.encode("FutarchyAuthority", authority)) });
+        const funding = (await tranches.fundSeed({ market: f.market, asset })).transaction;
+        await connection.sendTransaction(funding, [payer]);
+        const funded = cpiEvent(funding, "juniorSeedFunded");
+        expect(BigInt(funded.interestDebit.toString()) > 0n).to.equal(true);
+        seedCredits.push(BigInt(funded.interestDebit.toString()));
+        expect((await sdkProgram.account.market.fetch(f.market)).protocolInterestMarkupBps).to.equal(markup);
+      }
+    } finally {
+      svm.setAccount(futarchyAuthority, savedAuthority);
     }
     trackV2Instruction("fundJuniorSeed", this.test?.title);
     const seeded = await sdkProgram.account.market.fetch(f.market);
@@ -4261,6 +4286,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
         baseMint: fixture.baseMint,
         quoteMint: fixture.quoteMint,
         targetHlpMint,
+        oppositeHlpMint: side === "base" ? fixture.quoteHlpMint : fixture.baseHlpMint,
       }).transaction();
       expect(tx.instructions.every((ix: any) => ix.keys.every((meta: any) => !meta.isWritable))).to.equal(true);
       const preview = decodePreviewHlpDepositCapacityReturnData(await simulateReturnData(tx));
@@ -8804,6 +8830,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       market: fixture.market, futarchyAuthority, owner: payer.publicKey,
       baseMint: fixture.baseMint, quoteMint: fixture.quoteMint, srlpMint: fixture.srlpMint,
       targetHlpMint: freshMint, baseReserveVault: fixture.baseReserveVault,
+      oppositeHlpMint: fixture.quoteHlpMint,
       quoteReserveVault: fixture.quoteReserveVault, ownerTargetAccount: fixture.ownerBaseAccount,
       ownerHlpAccount: freshOwnerAccount,
       hlpSrlpAccount: deriveHlpSrlpVaultAddress(fixture.market, freshMint, fixture.srlpMint)[0],
@@ -10931,6 +10958,7 @@ describe("Omnipair V2 (Dusk) final model smoke", () => {
       svm.expireBlockhash();
       const tx = await program.methods.previewHlpDepositCapacity().accountsStrict({
         market: f.market, futarchyAuthority, baseMint: f.baseMint, quoteMint: f.quoteMint, targetHlpMint: f.baseHlpMint,
+        oppositeHlpMint: f.quoteHlpMint,
       }).transaction();
       tx.instructions.unshift(ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }));
       return tx;

@@ -18,6 +18,37 @@ mod deficit_recheck {
     include!("deficit_recheck.rs");
 }
 
+#[test]
+fn partial_write_offs_floor_the_protocol_loss_and_drain_at_final_settlement() {
+    let mut ledger = InterestLedger {
+        public_recognized: 100,
+        protocol_unpaid: 10,
+        ..InterestLedger::default()
+    };
+    assert_eq!(ledger.protocol_shares(10, 0).unwrap(), (0, 1));
+    for _ in 0..10 {
+        assert_eq!(ledger.settle(InterestSource::Public, 1, 0).unwrap(), (0, 0));
+    }
+    assert_eq!(ledger.protocol_unpaid, 10);
+    assert_eq!(ledger.settle(InterestSource::Public, 90, 45).unwrap(), (5, 5));
+    assert_eq!((ledger.protocol_unpaid, ledger.interest().unwrap()), (0, 0));
+}
+
+#[test]
+fn mixed_settlements_never_leave_more_protocol_interest_than_total_interest() {
+    let mut ledger = InterestLedger {
+        public_recognized: 4,
+        funding_recognized: 1,
+        protocol_unpaid: 2,
+        ..InterestLedger::default()
+    };
+    // Both proportional shares are 0.8. Only one more unit remains payable.
+    assert_eq!(ledger.settle(InterestSource::Public, 4, 2).unwrap(), (0, 1));
+    assert_eq!((ledger.protocol_unpaid, ledger.interest().unwrap()), (1, 1));
+    assert_eq!(ledger.settle(InterestSource::Funding, 1, 1).unwrap(), (1, 0));
+    assert_eq!(ledger.protocol_unpaid, 0);
+}
+
 const ASSETS: [MarketAsset; 2] = [MarketAsset::Base, MarketAsset::Quote];
 const LIQUIDITY: u64 = 10_000_000;
 

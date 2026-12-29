@@ -8,9 +8,9 @@ use anchor_spl::{
 use super::settlement::{
     invoke_delegated_approval_callback, leverage_collateral_admission_fee, leverage_collateral_credit,
     leverage_collateral_fee, leverage_swap_fee_credit, prepare_leverage_swap, record_interest_paid,
-    settle_inline_leverage_hlp, split_delegated_accounts, validate_leverage_futarchy_pda, validate_leverage_market_pda,
-    validate_leverage_mints, validate_leverage_reserve_accounts, DelegatedCallbackBuffers, DelegatedCpiArgs,
-    LEVERAGE_DELEGATE_CLOSE, LEVERAGE_DELEGATE_CLOSE_SETTLED,
+    settle_inline_leverage_hlp, split_delegated_accounts, split_payout_credit, validate_leverage_futarchy_pda,
+    validate_leverage_market_pda, validate_leverage_mints, validate_leverage_reserve_accounts,
+    DelegatedCallbackBuffers, DelegatedCpiArgs, LEVERAGE_DELEGATE_CLOSE, LEVERAGE_DELEGATE_CLOSE_SETTLED,
 };
 use crate::{
     constants::*,
@@ -74,8 +74,8 @@ pub struct DelegatedClosePayoutQuote {
     /// Residual the payout room could not take now: owed to the owner as a
     /// parked payout, unpaid fees included.
     pub parked: u64,
-    /// What the owner realizes, paid now plus parked, net of one transfer
-    /// fee on the sum: the amount an order's minimum payout is checked on.
+    /// Net immediate credit plus one net withdrawal of the parked amount
+    /// at the current epoch's fees. Orders check this against their minimum.
     pub owner_realized_credit: u64,
 }
 
@@ -136,10 +136,7 @@ pub fn quote_delegated_close_payout(
         .checked_sub(get_transfer_fee_for_epoch(mint_info, owner_debit, epoch)?)
         .ok_or(ErrorCode::MarketMathOverflow)?;
     let parked = owner_share - owner_debit;
-    let owner_realized = owner_share;
-    let owner_realized_credit = owner_realized
-        .checked_sub(get_transfer_fee_for_epoch(mint_info, owner_realized, epoch)?)
-        .ok_or(ErrorCode::MarketMathOverflow)?;
+    let owner_realized_credit = split_payout_credit(mint_info, owner_credit, parked, epoch)?;
     Ok(DelegatedClosePayoutQuote {
         protocol_debit,
         protocol_credit,
@@ -830,19 +827,14 @@ impl<'info> CloseLeverage<'info> {
         if let Some(payout) = expected_payout {
             require_eq!(residual_credit, payout.owner_credit, ErrorCode::BrokenInvariant);
         }
-        // The minimum bounds what the close realized, paid now or parked: the
-        // breaker only times the payout. One transfer fee on the whole.
         let realized_credit = match expected_payout {
             Some(payout) => payout.owner_realized_credit,
-            None if parked == 0 => residual_credit,
-            None => receipt
-                .residual
-                .checked_sub(get_transfer_fee_for_epoch(
-                    &ctx.accounts.debt_mint.to_account_info(),
-                    receipt.residual,
-                    current_epoch,
-                )?)
-                .ok_or(ErrorCode::MarketMathOverflow)?,
+            None => split_payout_credit(
+                &ctx.accounts.debt_mint.to_account_info(),
+                residual_credit,
+                parked,
+                current_epoch,
+            )?,
         };
         require_gte!(realized_credit, args.min_amount_out, ErrorCode::SlippageExceeded);
         ctx.accounts

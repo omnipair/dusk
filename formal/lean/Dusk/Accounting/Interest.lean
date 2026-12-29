@@ -74,7 +74,9 @@ def shares (unpaid interest removed paid : ℕ) : ℕ × ℕ :=
     if removed = interest then (unpaid - written, written)
     else
       let share := paid * unpaid / interest
-      (share, min written (unpaid - share))
+      let pending := unpaid - share
+      let lower := pending - (interest - removed)
+      (share, min (max ((removed - paid) * unpaid / interest) lower) pending)
 
 section Shares
 
@@ -131,7 +133,37 @@ theorem shares_spec (hu : unpaid ≤ interest) (hr : removed ≤ interest) (hp :
     have hsu : paid * unpaid / interest ≤ unpaid :=
       Nat.div_le_of_le_mul (Nat.mul_le_mul_right _ (hp.trans hr))
     have hleave := split_leaves hi hu (p := paid) (w := removed - paid) (by omega)
+    have hf : (removed - paid) * unpaid / interest ≤ removed - paid :=
+      Nat.div_le_of_le_mul (by rw [mul_comm]; exact Nat.mul_le_mul_right _ hu)
     dsimp only
+    omega
+
+/-- The guard adds at most one unit to the partial floor. It chooses the
+least write-off at or above the floor that leaves enough interest to cover
+the protocol claim, keeping the cash payment rounded down. -/
+theorem partial_minimal (hu : unpaid ≤ interest) (hr : removed < interest)
+    (hp : paid ≤ removed) (hpos : 0 < removed) :
+    let floor := (removed - paid) * unpaid / interest
+    let write := (shares unpaid interest removed paid).2
+    floor ≤ write ∧ write ≤ floor + 1 ∧
+      ∀ other, floor ≤ other → unpaid - (paid * unpaid / interest + other) ≤ interest - removed → write ≤ other := by
+  have hi : 0 < interest := hpos.trans hr
+  have hsum : paid * unpaid / interest + (removed - paid) * unpaid / interest ≤ unpaid := by
+    apply Nat.le_of_mul_le_mul_right _ hi
+    rw [Nat.add_mul]
+    refine (Nat.add_le_add (Nat.div_mul_le_self _ _) (Nat.div_mul_le_self _ _)).trans ?_
+    rw [← Nat.add_mul, Nat.add_sub_of_le hp, Nat.mul_comm unpaid]
+    exact Nat.mul_le_mul_right _ hr.le
+  have hleave := split_leaves hi hu (p := paid) (w := removed - paid) (by omega)
+  dsimp only [shares]
+  rw [ite_eq_right (by omega), ite_eq_right hr.ne]
+  dsimp only
+  unfold cdiv at hleave
+  refine ⟨by omega, ?_, ?_⟩
+  · refine le_trans (min_le_left _ _) (max_le (Nat.le_succ _) ?_)
+    rw [Nat.sub_le_iff_le_add, Nat.sub_le_iff_le_add]
+    split at hleave <;> omega
+  · intro other hfloor hcover
     omega
 
 /-- When every outstanding unit leaves, the protocol bucket empties exactly. -/

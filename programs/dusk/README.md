@@ -170,6 +170,12 @@ The price stays exact: the priced point is the owners' share of it, scaled down 
 
 Those buckets belong to the holders of record until a recenter deploys them, so new ownership is priced including them. `add_liquidity` takes reserve credits for the curve reserves alone and mints shares valued against reserves plus buckets at the executable price. Beside an hLP vault the premium the entrant pays stays unpriced remainder until the depth refill returns it, so the entry keeps the price; without vaults it is on the reserves' ray and adds depth at once. An hLP entry pays into the bucket the slice its vault's new srLP will claim: `deposit × bucket / (target reserve + bucket)`, in target units, because its backing buys only the target side. An entrant ahead of a deployment therefore recovers about what it paid. A deployment moves spot, and an hLP exit converts its vault's claim at the moved price, so an hLP entrant that deposits in one slot and exits in the next, deploying the bucket on its way out, can recover slightly more: at most about 0.04% of the deposit in a sweep (+30 on 100,000). Ordinary srLP entrants do not gain. This is accepted, not a vulnerability; do not report it. Before `add_liquidity`, `remove_liquidity`, `deposit_single_sided` and `withdraw_single_sided` change ownership, they apply a due, funded recenter through the one-per-slot controller path swaps use. A deployable bucket then reaches the holders who earned it and the entrant pays no premium, and a failed attempt schedules the target for a later slot, so no later operation in that slot deploys a bucket an entrant did not pay for.
 
+When an instruction accrues interest, it closes elapsed intervals at the
+market's stored markup, then adopts the current global markup for future
+intervals. Junior rollover, junior seed funding and operator revenue claims
+use the same checkpoint. All three instructions take the canonical read-only
+`futarchy_authority` account immediately after `market`.
+
 Governance can set the protocol's share of a swap's base fee to at most 4,999 bps (`MAX_PROTOCOL_SWAP_SHARE_BPS`, below half; initialization, `update_protocol_revenue` and `FutarchyAuthority::validate` all refuse more with `InvalidSwapFeeBps`), so the LPs keep more of every fee than its depth refill step can cost them. Deploy prerequisite: `validate()` checks the stored share, so an existing authority at 5,000 bps or more fails the protocol-auction paths after the upgrade until `update_protocol_revenue` lowers it (swaps keep working); lower it before upgrading. The protocol's share of each swap's base fee is rounded down per swap with no carried remainder, so a swap whose fee is too small to yield a whole atom pays the protocol nothing and its LPs everything; traders pay the same either way (accepted). Every swap fee is paid in the asset the trade pays in. The LP-owned base fee and non-retained dynamic surcharge become a claimable swap-fee liability held in reserve-vault custody outside executable `cash_reserve`; none of it becomes reserve principal. LPs who want to reinvest claim and deposit again. Borrower interest is credited to holders at accrual through the side's interest ledger and per-lane Q64 indexes, and claims are paid from reserve cash as it allows (see `docs/LP_INTEREST_ACCOUNTING.md`). Senior public interest is split pro rata across ordinary srLP and the two hLP vaults' srLP; hLP funding interest credits ordinary srLP and junior only, with both vaults' srLP excluded from the denominator. The ordinary lane's sub-atom carry is cleared when only `MIN_LIQUIDITY` remains outside junior and the hLP vaults. While recenter protection is being funded, retained dynamic surcharge accumulates in side-specific, non-quoteable protected reserves. A funded recenter deploys those atoms once; ordinary srLP withdrawals cannot claim them. `YieldAccount` stores its LP mint, owner checkpoints, Q64 remainders, accrued revenue, and an optional external revenue recipient for treasury or protocol-owned liquidity flows.
 
 A direct Token-2022 burn bypasses the receipt transfer hook. On srLP add or remove, Dusk compares the live mint supply with its ledger and records forfeited units. Those units continue to back principal and leave the eligible yield supply when reconciled. On hLP reconciliation, the vault records forfeited units separately from live holders. The final exit pays the live holders their proportional principal and books the forfeited share as protocol revenue. If all hLP receipts were burned, anyone can use the orphan close to unwind the vault.
@@ -525,6 +531,11 @@ difference. The hLP entry controller separately values that difference at
 the installed mark and checks rounding and dust. The srLP rebuild check
 compares the recorded leg with the normalized claim.
 
+Both `deposit_single_sided` and `preview_hlp_deposit_capacity` read both
+hLP mints. Each reconciles direct burns on both vaults before computing
+the allocation. If a backed vault has no live receipts, close that orphan
+cohort before depositing into either vault.
+
 **Repeat hLP deposits.** Price an additional deposit at the mark from before entry. Principal belongs to all principal receipts. Only live receipts share the waiting swap fees and the live credit from this rebuild. Use the upper value of existing equity and the lower value of post-entry equity to cap the entrant's credit. Check both the value retained by live holders and the value received by the entrant, using the upper post-entry valuation for the latter. This can reduce the number of receipts issued. The caller's minimum output still applies. The first deposit and the existing dust restart have separate rules.
 
 **Rebuild leftovers and free exits.** A rebuild assigns whole shares and debt to each vault. It rounds the remaining value down to whole target atoms. With 50 live receipts out of 100 principal receipts and three whole atoms left, the live holders are credited one atom. The approved destination for the other two is protocol revenue. A first deposit has no prior cohort, so its credit waits for the first mint. The fraction smaller than one atom is separate from the ownership split. After funding settles, the protocol receives the smaller of the two atoms due and the available cash. With only one cash atom available, one goes to the protocol and the other stays in the pool. No future payment is owed. The ordinary rebuild books the funded amount once and preserves the pricing point within the resulting inventory.
@@ -603,6 +614,18 @@ Market-wide risk is priced instead:
 - Junior: junior absorbs losses before senior, and its income share pays it for that.
 
 The cost: price moves, interest growth, LP exits, collateral withdrawals and concentration steps can take market health under 100% with no action refused. The LPs who stay carry that, junior first.
+
+## Junior exits and interest write-offs
+
+Every new junior exit request pays 50 bps rounded up in receipt units.
+A one-receipt request reverts before any fee or ticket change. Two receipts
+pay one and queue one. An existing ticket keeps its original net amount.
+
+For a partial interest settlement, round the protocol shares of both payment
+and write-off down. If this would leave more protocol interest than total
+interest outstanding, increase the written-off share by the excess. LPs
+bear the remaining rounding loss. The last settlement clears the protocol
+balance exactly. See `docs/LP_INTEREST_ACCOUNTING.md` for the calculation.
 
 ## LP exits and market health
 
@@ -1099,6 +1122,20 @@ cannot be seeded until that price rises: a base eight or more decimals above
 the quote at a low price, for example 18/6 below 5.4e-8 or 9/0 below 5.4e-11.
 The deposit reverts and no funds are at risk.
 
+## Asset and feed verification
+
+Market creators may choose any supported assets and Pyth feeds. Review issuer
+controls for both assets, including any permanent delegate with authority to
+move or burn vault tokens. The table below describes the powers users accept.
+The SDK returns these controls in `fetchTransferFeeNotices`.
+
+A verified Pyth listing requires an independent catalog entry for the exact
+ordered base and quote mint addresses and the matching direct feed ID or
+ordered pair of ratio feed IDs. Call `assertPythMarketBinding` on the current
+market policy. Missing entries and mismatches must remain unverified. The
+program authenticates the configured Pyth reports. The listing service
+maintains the mapping to SPL mints.
+
 ## Token-2022 asset extensions
 
 Asset mints may use exactly the extensions in `SUPPORTED_ASSET_EXTENSIONS`
@@ -1116,6 +1153,11 @@ stated trust assumption:
 | `Pausable` | Issuer availability power: a pause blocks every transfer that touches the mint. |
 | `DefaultAccountState` | Issuer availability power: new token accounts may start frozen until thawed. |
 | `TransferHook` | Admitted only with no hook program set. The mint is re-validated on every instruction that uses it, so if its authority later sets a program, those instructions fail until it is cleared again. |
+
+A live mint authority can increase supply. An issuer can dilute the asset
+or mint collateral and borrow against it. Participants in that market bear
+the issuer risk. Review mint and freeze authorities, default freeze state, permanent delegate,
+pause state and authority, and transfer-hook settings for both assets.
 
 The issuer-control extensions (`PermanentDelegate`, `Pausable`,
 `DefaultAccountState`, a hook authority) and an issuer freeze authority are the

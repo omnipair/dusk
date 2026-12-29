@@ -265,7 +265,7 @@ fn margin_debt_uses_cash_while_hlp_funding_accrues_at_the_same_rate() {
     market.quote_side.reserves.live_reserve = 1_000;
     market.debt.fixed_quote_shares = 480;
     market.base_hlp_vault.debt_shares = 480;
-    assert_eq!(market.tranche_rate_inputs().unwrap()[1].utilization_bps, 9_230);
+    assert_eq!(market.tranche_rate_inputs().unwrap()[1].utilization_bps, 9_231);
     market.base_hlp_vault.quote_hlp_live_reserve = 480;
     market.assert_virtual_reserve_invariant(MarketAsset::Quote).unwrap();
     market.accrue_interest_to_slot(slots_for_ms(MS_PER_YEAR)).unwrap();
@@ -552,6 +552,23 @@ fn final_numeric_limit_handles_a_demand_beyond_the_u128_index_range() {
     assert!(market.debt.fixed_base_debt().unwrap() <= u64::MAX as u128);
     assert!(market.debt.base_last_accrual_slot < slot);
     market.assert_virtual_reserve_invariant(MarketAsset::Base).unwrap();
+}
+
+#[test]
+fn funding_ema_and_debt_share_the_bounded_checkpoint() {
+    let mut market = numeric_limit_market();
+    market.quote_hlp_vault.debt_shares = 100;
+    market.quote_hlp_vault.debt_principal = 100;
+    market.quote_hlp_vault.funding_apr_ema_last_slot = 1;
+    let slot = slots_for_ms(60 * crate::constants::MS_PER_DAY);
+    accrue_side::<false>(&mut market, MarketAsset::Base, slot, rate_input(Some(0))).unwrap();
+    let reached = market.debt.base_last_accrual_slot;
+    assert!(reached > 1 && reached < slot);
+    assert_eq!(market.quote_hlp_vault.funding_apr_ema_last_slot, reached);
+    let saved = market.quote_hlp_vault.funding_apr_ema_nad;
+    accrue_side::<false>(&mut market, MarketAsset::Base, slot, rate_input(Some(0))).unwrap();
+    assert_eq!(market.quote_hlp_vault.funding_apr_ema_last_slot, reached);
+    assert_eq!(market.quote_hlp_vault.funding_apr_ema_nad, saved);
 }
 
 #[test]

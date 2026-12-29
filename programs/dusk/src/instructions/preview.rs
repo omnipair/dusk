@@ -4,7 +4,7 @@ use anchor_spl::token_interface::Mint;
 
 use super::{
     accounts::{require_supported_asset_mint, validate_lp_mint},
-    leverage_collateral_fee, leverage_collateral_liquidation_fee, reconcile_live_hlp_supply,
+    leverage_collateral_fee, leverage_collateral_liquidation_fee, reconcile_hlp_entry_supplies,
     validate_hlp_authority_pdas,
 };
 
@@ -1232,6 +1232,7 @@ pub struct PreviewHlpDepositCapacity<'info> {
     pub base_mint: Box<InterfaceAccount<'info, Mint>>,
     pub quote_mint: Box<InterfaceAccount<'info, Mint>>,
     pub target_hlp_mint: Box<InterfaceAccount<'info, Mint>>,
+    pub opposite_hlp_mint: Box<InterfaceAccount<'info, Mint>>,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -1304,11 +1305,19 @@ impl<'info> PreviewHlpDepositCapacity<'info> {
             MarketAsset::Quote => &accounts.quote_mint,
         };
         validate_lp_mint(&accounts.target_hlp_mint, market_key, target_mint.decimals)?;
+        let opposite = accounts.market.side(target.opposite());
+        require_keys_eq!(
+            accounts.opposite_hlp_mint.key(),
+            opposite.hlp_mint,
+            ErrorCode::InvalidLpMintKey
+        );
+        validate_lp_mint(&accounts.opposite_hlp_mint, market_key, opposite.asset_decimals)?;
         let clock = Clock::get()?;
         let (mut status, mut funding_limit_net, min_first_deposit_net) = preview_hlp_funding_limit(
             &mut accounts.market,
             target,
             accounts.target_hlp_mint.supply,
+            accounts.opposite_hlp_mint.supply,
             accounts.futarchy_authority.global_reduce_only,
             &clock,
         )?;
@@ -1375,6 +1384,7 @@ fn preview_hlp_funding_limit(
     market: &mut Market,
     target: MarketAsset,
     live_supply: u64,
+    opposite_supply: u64,
     global_reduce_only: bool,
     clock: &Clock,
 ) -> Result<(HlpDepositStatus, u64, u64)> {
@@ -1388,7 +1398,7 @@ fn preview_hlp_funding_limit(
         return Ok((HlpDepositStatus::ReduceOnly, 0, 0));
     }
     market.accrue_interest_to_slot(clock.slot)?;
-    reconcile_live_hlp_supply(market, target, live_supply, false)?;
+    reconcile_hlp_entry_supplies(market, target, live_supply, opposite_supply)?;
     if market.base_side.reserves.live_reserve == 0 || market.quote_side.reserves.live_reserve == 0 {
         return Ok((HlpDepositStatus::NoLiquidity, 0, 0));
     }

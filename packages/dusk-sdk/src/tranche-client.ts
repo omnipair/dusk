@@ -2,7 +2,7 @@ import type { Program } from "@coral-xyz/anchor";
 import { PublicKey, SystemProgram, Transaction, SYSVAR_INSTRUCTIONS_PUBKEY, type AccountMeta } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { address, type AddressLike } from "./address.js";
-import { deriveJuniorMintAddress, deriveJuniorCohortAddress, deriveJuniorExitAddress, deriveYieldAccountAddress, deriveTokenMetadataAddress, TOKEN_METADATA_PROGRAM_ID } from "./constants.js";
+import { deriveFutarchyAuthorityAddress, deriveJuniorMintAddress, deriveJuniorCohortAddress, deriveJuniorExitAddress, deriveYieldAccountAddress, deriveTokenMetadataAddress, TOKEN_METADATA_PROGRAM_ID } from "./constants.js";
 import { integerBN, type IntegerLike } from "./parameters.js";
 import { computeBudgetInstructions } from "./compute-budget.js";
 import { oracleComputeBudgetInstructions, oracleReadAccounts } from "./oracle.js";
@@ -49,7 +49,8 @@ export class DuskTranches {
     const state = await this.marketState(market);
     const side = params.asset === "base" ? state.baseSide : state.quoteSide;
     const instruction = await this.write.instruction("fundJuniorSeed", undefined, { accounts: {
-      market, assetMint: side.assetMint, reserveVault: side.reserveVault,
+      market, futarchyAuthority: deriveFutarchyAuthorityAddress(this.program.programId)[0],
+      assetMint: side.assetMint, reserveVault: side.reserveVault,
       tokenProgram: TOKEN_PROGRAM_ID, token2022Program: TOKEN_2022_PROGRAM_ID,
     }, remainingAccounts: params.remainingAccounts });
     return { instruction, transaction: new Transaction().add(instruction) };
@@ -104,7 +105,7 @@ export class DuskTranches {
     const initialize = await this.write.instruction("initializeJunior", {
       generation: integerBN(generation, "generation"),
     }, { accounts: {
-      payer, market, juniorMint, cohort,
+      payer, market, juniorMint, cohort, futarchyAuthority: deriveFutarchyAuthorityAddress(this.program.programId)[0],
       tokenMetadata: deriveTokenMetadataAddress(juniorMint)[0],
       srlpTokenMetadata: deriveTokenMetadataAddress(state.srlpMint)[0], sysvarInstructions: SYSVAR_INSTRUCTIONS_PUBKEY, tokenMetadataProgram: TOKEN_METADATA_PROGRAM_ID,
       previousCohort: first ? null : deriveJuniorCohortAddress(market, state.juniorMint, this.program.programId)[0],

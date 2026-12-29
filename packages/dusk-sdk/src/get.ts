@@ -1,5 +1,5 @@
 import type { DuskInstructionName } from "./instruction-args.js";
-import { DuskWrite, type DuskBuildCall } from "./write.js";
+import { DuskWrite, oppositeHlpMint, type DuskBuildCall } from "./write.js";
 import type { BN, Program } from "@coral-xyz/anchor";
 import { previewLeverageAction, type PreviewLeverageActionParams } from "./leverage-preview.js";
 import { PublicKey, TransactionInstruction, type Commitment } from "@solana/web3.js";
@@ -327,13 +327,15 @@ export class DuskGet {
    * completed deposit transaction to check rounding, slippage and custody.
    */
   async previewHlpDepositCapacity(params: PreviewHlpDepositCapacityParams): Promise<HlpDepositCapacityPreview> {
+    const state = await this.market(params.market);
     const instruction = await this.previewInstruction("previewHlpDepositCapacity", [], { accounts: normalizeAccountKeys({
       market: params.market,
       futarchyAuthority: params.futarchyAuthority ?? deriveFutarchyAuthorityAddress(this.program.programId)[0],
       baseMint: params.baseMint,
       quoteMint: params.quoteMint,
       targetHlpMint: params.targetHlpMint,
-    }) });
+      oppositeHlpMint: oppositeHlpMint(state, address(params.targetHlpMint)),
+    }), oraclePolicy: state.oracle.policy });
     return decodePreviewHlpDepositCapacityReturnData(await this.simulateReturnData(instruction, params));
   }
 

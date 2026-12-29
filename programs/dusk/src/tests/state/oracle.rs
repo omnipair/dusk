@@ -351,7 +351,10 @@ fn normalized_reports_under_one_millionth_do_not_launch_a_market() {
         feed.price_nad=price_nad;feed.confidence_nad=0;
         fixture.data=feed.try_to_vec().unwrap();
         assert_eq!(market.bind_oracle(&[fixture.info()],&clock()).is_ok(),launches);
-        market.base_side.shares.srlp_supply=1;
+        market.base_side.shares.srlp_supply=crate::constants::MIN_LIQUIDITY;
+        assert_eq!(market.bind_oracle(&[fixture.info()],&clock()).is_ok(),launches);
+        // Once there is circulating supply a subsequent price drop still binds.
+        market.base_side.shares.srlp_supply=crate::constants::MIN_LIQUIDITY + 1;
         market.bind_oracle(&[fixture.info()],&clock()).unwrap();
     }
     let (market,base,mut a)=normalized();
