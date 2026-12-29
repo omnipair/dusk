@@ -39,7 +39,7 @@ proof = ["z3"]
 file = "instructions/leverage/close_leverage.rs"
 function = "quote_delegated_close_payout"
 clamp = 2
-code = "b54c9f06deb4ef9b"
+code = "2929143f77ed36b3"
 clamped = "Both sums go straight into a minimum with the u64 residual, so the result is the same."
 
 [[site]]
@@ -59,7 +59,7 @@ proof = ["word"]
 file = "instructions/operator_revenue.rs"
 function = "handle"
 cast = 1
-code = "6fc753e303d4daa8"
+code = "769680b77855e934"
 proof = ["z3"]
 
 [[site]]
@@ -638,13 +638,6 @@ clamped = "The request goes into a minimum with a u64, and the remainder is a re
 
 [[site]]
 file = "transitions/lending/debt.rs"
-function = "note_slot_borrow"
-clamp = 1
-code = "b8176a6538bea3d8"
-clamped = "It counts borrows within one slot. Saturating reads as the most repaid, so leverage gets less depth."
-
-[[site]]
-file = "transitions/lending/debt.rs"
 function = "principal"
 clamp = 2
 code = "2e1e68a58d27d9c2"
@@ -673,7 +666,7 @@ file = "transitions/lending/mod.rs"
 function = "accrue_side"
 cast = 2
 shift = 2
-code = "7ac3b2088e2ce0bc"
+code = "536339f6d4e25f72"
 proof = ["z3"]
 
 [[site]]
@@ -759,13 +752,6 @@ clamped = "Stands for no cap, in a minimum with a u64 loss."
 
 [[site]]
 file = "transitions/leverage.rs"
-function = "commit_leverage_lifecycle_state"
-clamp = 2
-code = "32b02045936f10ad"
-clamped = "Principal is part of a debt that must fit u64. Past that it only feeds the leverage depth, which reads lower."
-
-[[site]]
-file = "transitions/leverage.rs"
 function = "leverage_closeout_value_with_fee"
 cast = 1
 clamp = 1
@@ -838,13 +824,6 @@ code = "996380e8c043ea8f"
 clamped = "The value goes into a minimum with a share of the vault's value, so the result is the same."
 
 [[site]]
-file = "transitions/liquidity/hlp/harvest.rs"
-function = "split_hlp_leftover"
-cast = 1
-code = "734a308db757951d"
-proof = ["z3"]
-
-[[site]]
 file = "transitions/liquidity/hlp/flash.rs"
 function = "price_hlp_flash_recovery"
 cast = 1
@@ -852,6 +831,13 @@ clamp = 1
 code = "aaa0f68297b7d994"
 proof = ["z3"]
 clamped = "The sum only enters gap.saturating_sub(..), with a u64 gap: past u64::MAX both give zero (z3)."
+
+[[site]]
+file = "transitions/liquidity/hlp/harvest.rs"
+function = "split_hlp_leftover"
+cast = 1
+code = "734a308db757951d"
+proof = ["z3"]
 
 [[site]]
 file = "transitions/liquidity/hlp/integrated.rs"
@@ -972,8 +958,8 @@ clamped = "No product saturates."
 [[site]]
 file = "transitions/outflow.rs"
 function = "commit_outflows"
-clamp = 4
-code = "96d11a7be62c7c23"
+clamp = 3
+code = "89eadd326ba90163"
 proof = ["z3"]
 clamped = "The limit never saturates and a saturated level is over it. The wait is only logged."
 
@@ -983,6 +969,13 @@ function = "decay_nad"
 wrap = 3
 code = "8fc83e3983321411"
 proof = ["z3"]
+
+[[site]]
+file = "transitions/outflow.rs"
+function = "limit_scaled"
+clamp = 1
+code = "76756539a8e82cda"
+clamped = "The scaled limit fits u128 for a floor of up to three u64 balances and every supported lane share, as checked in widths.py for commit_outflows."
 
 [[site]]
 file = "transitions/outflow.rs"
@@ -1011,6 +1004,13 @@ function = "absorb_funded_credit_loss"
 cast = 1
 code = "fd7112e9695bd539"
 proof = ["z3"]
+
+[[site]]
+file = "transitions/tranches/market.rs"
+function = "tranche_rate_inputs"
+cast = 1
+code = "ffd76b5894a4946c"
+proof = ["Dusk.Junior.Owed.utilization_le"]
 
 [[site]]
 file = "transitions/tranches/risk_rate_model.rs"

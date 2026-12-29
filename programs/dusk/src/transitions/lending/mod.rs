@@ -1265,10 +1265,10 @@ pub(crate) fn accrue_side<const REPORT: bool>(
             vault.funding_apr_ema_nad,
             rate,
             vault.funding_apr_ema_last_slot,
-            current_slot,
+            accrued_to_slot,
             HLP_FUNDING_APR_EMA_HALF_LIFE_MS,
         );
-        vault.funding_apr_ema_last_slot = current_slot;
+        vault.funding_apr_ema_last_slot = accrued_to_slot;
     }
     let (next_index, next_remainder, debt_after) = bounded;
     let markup = u128::from(market.protocol_interest_markup_bps);

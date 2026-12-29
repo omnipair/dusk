@@ -77,6 +77,18 @@ pub(crate) fn validate_hlp_yield_account_pda(
     Ok(())
 }
 
+// A deposit settles both vaults, including the side that does not mint.
+// Keep the order and complete-burn policy identical in simulation and execution.
+pub(crate) fn reconcile_hlp_entry_supplies(
+    market: &mut Market,
+    target: MarketAsset,
+    live_supply: u64,
+    opposite_supply: u64,
+) -> Result<()> {
+    reconcile_live_hlp_supply(market, target, live_supply, false)?;
+    reconcile_live_hlp_supply(market, target.opposite(), opposite_supply, false)
+}
+
 /// Checkpoint holder yield before recognizing a direct burn. Burned receipts
 /// forfeit principal, so their backed units stay in the principal denominator.
 /// A complete burn of a backed cohort is settled by the orphan close.

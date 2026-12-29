@@ -148,7 +148,11 @@ fn rejected_request_does_not_mutate_capital_or_ticket() {
     assert!(ticket.request(&mut capital, &config, 200_000, 0).is_err());
     assert_eq!(capital, original);
     assert_eq!(ticket, JuniorExitTicket::default());
-    assert_eq!(ticket.request(&mut capital, &config, 1, 0).unwrap(), 0);
+    assert!(ticket.request(&mut capital, &config, 1, 0).is_err());
+    assert_eq!(capital, original);
+    assert_eq!(ticket, JuniorExitTicket::default());
+    assert_eq!(ticket.request(&mut capital, &config, 2, 0).unwrap(), 1);
+    assert_eq!(ticket.receipts, 1);
     assert_eq!(ticket.convert(&mut capital, ticket.ready_at, 0, false).unwrap(), 1);
     assert_eq!(capital.junior_reserve_shares, original.junior_reserve_shares - 1);
 }
@@ -210,9 +214,7 @@ fn wiped_generation_keeps_queued_receipts_until_it_is_archived() {
     assert_eq!(capital.generation, 2);
 }
 
-/// The fee rounds up per request, so splitting an exit into
-/// smaller requests never lowers its total fee. Only a one-receipt request
-/// is free: its last receipt is never taken, so every holder can still exit.
+/// Every accepted request pays the full rounded fee, even at the minimum size.
 #[test]
 fn splitting_an_exit_never_lowers_its_total_fee() {
     let fee = |receipts: u64| {
@@ -226,5 +228,5 @@ fn splitting_an_exit_never_lowers_its_total_fee() {
             assert!(fee(a) + fee(b) >= fee(a + b), "a={a}, b={b}");
         }
     }
-    assert_eq!([fee(1), fee(2)], [0, 1]);
+    assert_eq!(fee(2), 1);
 }

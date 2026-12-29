@@ -3,7 +3,7 @@ use crate::{
     errors::ErrorCode,
     math::{
         borrow_controller::{coverage_signal_nad, RiskRateInput},
-        mul_div_u128, Price, Rounding,
+        mul_div_ceil_u128, mul_div_u128, Price, Rounding,
     },
     state::{Market, MarketAsset},
     transitions::lending::total_cash_backed_borrowed,
@@ -250,6 +250,7 @@ impl Market {
     pub fn borrow_cash_headroom(&self, asset: MarketAsset) -> Result<u64> {
         Ok(self.side(asset).reserves.cash_reserve)
     }
+
     /// Consolidated borrower exposure, including opposite-vault hLP funding.
     pub fn covered_debt(&self, asset: MarketAsset) -> Result<u128> {
         total_cash_backed_borrowed(self, asset, self.debt.borrow_index(asset))?
@@ -295,7 +296,17 @@ impl Market {
         for asset in [MarketAsset::Base, MarketAsset::Quote] {
             let i = asset.code() as usize;
             debts[i] = self.covered_debt(asset)?;
-            inputs[i].utilization_bps = self.lending_utilization_bps(asset)?;
+            let public = debts[i]
+                .checked_sub(self.hlp_funding_debt(asset)?)
+                .ok_or(ErrorCode::MarketMathOverflow)?;
+            // Round only the controller input upward. Display and governance
+            // keep their existing floor, including exact execution thresholds.
+            if public > 0 {
+                let supplied = public
+                    .checked_add(u128::from(self.side(asset).reserves.cash_reserve))
+                    .ok_or(ErrorCode::MarketMathOverflow)?;
+                inputs[i].utilization_bps = mul_div_ceil_u128(public, u128::from(BPS_DENOMINATOR), supplied)? as u64;
+            }
         }
         if self.tranches.junior_reserve_shares == 0 {
             for i in 0..2 {
@@ -319,7 +330,7 @@ impl Market {
         require!(mark > 0, ErrorCode::InvalidSettlementPrice);
         let base_debt = self.normalize_amount(debts[0], self.base_side.asset_decimals)?;
         let quote_debt = self.normalize_amount(debts[1], self.quote_side.asset_decimals)?;
-        let total_debt_value = Price::value_at(base_debt, mark, Rounding::Down)?
+        let total_debt_value = Price::value_at(base_debt, mark, Rounding::Up)?
             .checked_add(quote_debt)
             .ok_or(ErrorCode::MarketMathOverflow)?;
         let junior_value = self

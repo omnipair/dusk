@@ -2053,6 +2053,21 @@ fn gross_limit_includes_transfer_fee_plateaus_and_caps() {
     assert_eq!(gross_funding_limit(u64::MAX, |_| Ok(0)).unwrap(), u64::MAX);
 }
 
+#[test]
+fn deposit_preview_reconciles_the_other_vault_before_settlement() {
+    let (mut market, clock) = snapshot();
+    let (status, _, _) =
+        preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, 9_000_000, false, &clock).unwrap();
+    assert_eq!(status, HlpDepositStatus::Ready);
+    assert_eq!(market.base_hlp_vault.hlp_supply, 9_000_000);
+    assert_eq!(market.base_hlp_vault.forfeited_hlp_supply, 1_000_000);
+    let (mut market, clock) = snapshot();
+    assert_eq!(
+        preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, 0, false, &clock).unwrap_err(),
+        error!(ErrorCode::InvalidHlpMintSupply)
+    );
+}
+
 /// The preview's ceiling stops where the day's hLP funding limit does, at the
 /// funding the deposit instruction counts, and reports a used-up day.
 #[test]
@@ -2063,7 +2078,7 @@ fn preview_caps_hlp_deposits_at_what_the_day_has_left() {
         let supply = if target == MarketAsset::Base { 10_000_000 } else { 0 };
         let (mut market, clock) = snapshot();
         market.hlp_funding_limit.max_daily_bps = 100;
-        let (status, limit, _) = preview_hlp_funding_limit(&mut market, target, supply, false, &clock).unwrap();
+        let (status, limit, _) = preview_hlp_funding_limit(&mut market, target, supply, 10_000_000 - supply, false, &clock).unwrap();
         assert_eq!(status, HlpDepositStatus::Ready);
         let daily = market.daily_limit_for_side(borrowed, 100).unwrap();
         // One count atom inside the day, for the instruction's own final curve.
@@ -2086,13 +2101,13 @@ fn preview_caps_hlp_deposits_at_what_the_day_has_left() {
         market.hlp_funding_limit.max_daily_bps = 100;
         let daily = {
             let mut probe = market.clone();
-            preview_hlp_funding_limit(&mut probe, target, supply, false, &clock).unwrap();
+            preview_hlp_funding_limit(&mut probe, target, supply, 10_000_000 - supply, false, &clock).unwrap();
             probe.daily_limit_for_side(borrowed, 100).unwrap()
         };
         let bucket = market.hlp_funding_limit.bucket_mut(borrowed);
         bucket.borrowed_bucket = daily * 2;
         bucket.last_decay_slot = clock.slot;
-        let (status, limit, _) = preview_hlp_funding_limit(&mut market, target, supply, false, &clock).unwrap();
+        let (status, limit, _) = preview_hlp_funding_limit(&mut market, target, supply, 10_000_000 - supply, false, &clock).unwrap();
         assert_eq!((status, limit), (HlpDepositStatus::DailyLimitUsed, 0));
     }
 }
@@ -2101,7 +2116,7 @@ fn preview_caps_hlp_deposits_at_what_the_day_has_left() {
 fn native_preview_uses_full_value_hedge_and_quotes_both_funding_limits() {
     let (mut market, clock) = snapshot();
     let (status, limit, _) =
-        preview_hlp_funding_limit(&mut market, MarketAsset::Base, 10_000_000, false, &clock).unwrap();
+        preview_hlp_funding_limit(&mut market, MarketAsset::Base, 10_000_000, 0, false, &clock).unwrap();
     assert_eq!(status, HlpDepositStatus::Ready);
     assert!(limit > 0);
     market.assert_hlp_entry_available(MarketAsset::Base).unwrap();
@@ -2111,7 +2126,7 @@ fn native_preview_uses_full_value_hedge_and_quotes_both_funding_limits() {
     // With the day's hLP funding limit out of the way, cash binds exactly.
     let (mut market, clock) = snapshot();
     market.hlp_funding_limit.max_daily_bps = u16::MAX;
-    let (status, limit, _) = preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, false, &clock).unwrap();
+    let (status, limit, _) = preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, 10_000_000, false, &clock).unwrap();
     assert_eq!(status, HlpDepositStatus::Ready);
     assert!(limit > 0);
     let target = market.curve_reserve(MarketAsset::Quote).unwrap() as u128;
@@ -2139,12 +2154,12 @@ fn native_preview_uses_full_value_hedge_and_quotes_both_funding_limits() {
 fn preview_preserves_native_identity_supply_and_market_restrictions() {
     let (mut market, clock) = snapshot();
     assert_eq!(
-        preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, true, &clock).unwrap(),
+        preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, 10_000_000, true, &clock).unwrap(),
         (HlpDepositStatus::ReduceOnly, 0, 0)
     );
     market.reduce_only = true;
     assert_eq!(
-        preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, false, &clock)
+        preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, 10_000_000, false, &clock)
             .unwrap()
             .0,
         HlpDepositStatus::ReduceOnly
@@ -2152,21 +2167,21 @@ fn preview_preserves_native_identity_supply_and_market_restrictions() {
     market.reduce_only = false;
     market.config.start_time = clock.unix_timestamp + 1;
     assert_eq!(
-        preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, false, &clock)
+        preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, 10_000_000, false, &clock)
             .unwrap()
             .0,
         HlpDepositStatus::NotStarted
     );
     market.version = 0;
-    assert!(preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, false, &clock).is_err());
+    assert!(preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, 10_000_000, false, &clock).is_err());
     let (mut market, clock) = snapshot();
-    assert!(preview_hlp_funding_limit(&mut market, MarketAsset::Base, 10_000_001, false, &clock).is_err());
+    assert!(preview_hlp_funding_limit(&mut market, MarketAsset::Base, 10_000_001, 0, false, &clock).is_err());
     let (mut market, clock) = snapshot();
-    assert!(preview_hlp_funding_limit(&mut market, MarketAsset::Base, 0, false, &clock).is_err());
+    assert!(preview_hlp_funding_limit(&mut market, MarketAsset::Base, 0, 0, false, &clock).is_err());
     let (mut market, clock) = snapshot();
     market.base_side.reserves.cash_reserve = 0;
     assert_eq!(
-        preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, false, &clock)
+        preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, 10_000_000, false, &clock)
             .unwrap()
             .0,
         HlpDepositStatus::NoFundingCapacity
@@ -2184,10 +2199,10 @@ fn preview_quotes_a_first_deposit_that_borrows() {
     };
     let (mut market, clock) = snapshot();
     let (status, _, minimum) =
-        preview_hlp_funding_limit(&mut market, MarketAsset::Base, 10_000_000, false, &clock).unwrap();
+        preview_hlp_funding_limit(&mut market, MarketAsset::Base, 10_000_000, 0, false, &clock).unwrap();
     assert_eq!((status, minimum), (HlpDepositStatus::Ready, 0));
     let (mut market, clock) = snapshot();
-    let (status, _, minimum) = preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, false, &clock).unwrap();
+    let (status, _, minimum) = preview_hlp_funding_limit(&mut market, MarketAsset::Quote, 0, 10_000_000, false, &clock).unwrap();
     assert_eq!(status, HlpDepositStatus::Ready);
     let mut entry = market.clone();
     entry.deposit_single_sided(MarketAsset::Quote, minimum, 1).unwrap();
@@ -2207,7 +2222,7 @@ fn preview_quotes_a_first_deposit_that_borrows() {
             market.add_liquidity(base, quote).unwrap();
             market.hlp_funding_limit.max_daily_bps = u16::MAX;
             let (status, limit, minimum) =
-                preview_hlp_funding_limit(&mut market, target, 0, false, &Clock::default()).unwrap();
+                preview_hlp_funding_limit(&mut market, target, 0, 0, false, &Clock::default()).unwrap();
             assert_eq!(status, HlpDepositStatus::Ready);
             assert!(minimum > 0 && minimum <= limit, "{base}/{quote} {target:?}: {minimum} {limit}");
             let opens = |amount: u64| market.clone().deposit_single_sided(target, amount, 1).is_ok();
@@ -2505,7 +2520,7 @@ fn preview_ceiling_deposits_with_unpaid_funding_and_an_ema_lag() {
                 m.risk.quote_price_ema_e18 = PRICE_SCALE * PRICE_SCALE / ema;
                 let mut preview = m.clone();
                 let Ok((HlpDepositStatus::Ready, limit, _)) =
-                    preview_hlp_funding_limit(&mut preview, target, supply, false, &clock)
+                    preview_hlp_funding_limit(&mut preview, target, supply, 10_000_000 - supply, false, &clock)
                 else {
                     continue;
                 };
@@ -2517,7 +2532,7 @@ fn preview_ceiling_deposits_with_unpaid_funding_and_an_ema_lag() {
                 // The instruction: its validation, the day sized before the
                 // deposit, the deposit, its final curve, the count.
                 let mut n = m.clone();
-                reconcile_live_hlp_supply(&mut n, target, supply, false).unwrap();
+                reconcile_hlp_entry_supplies(&mut n, target, supply, 10_000_000 - supply).unwrap();
                 n.prepare_amm_for_swap(clock.slot).unwrap();
                 n.advance_one_amm_controller_target(clock.slot).unwrap();
                 n.checkpoint_hlp_vaults().unwrap();

@@ -1639,7 +1639,7 @@ def orderLine (name : String) (input : List ℕ) : Reply :=
     let fits (n : ℕ) : Bool := rate == 10000 || f.gross n < 2 ^ 64
     if fits (Orders.part value 10) && fits (Orders.part basis 500) then
       values [p.protocol, f.net p.protocol, p.executor, f.net p.executor, p.owner, f.net p.owner, p.parked,
-        f.net (p.owner + p.parked)]
+        p.ownerCredit f]
     else .reject
   | "order_fee", [value] => values [Orders.part value 10]
   | "order_debit", [rate, most, n] => within 64 true [Orders.debit ⟨rate, most⟩ n]

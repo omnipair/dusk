@@ -24,8 +24,8 @@ const provider = {
 const program = new anchor.Program(IDL, provider);
 program.account.market.fetch = async () => ({ version: MARKET_LAYOUT_VERSION, config: { amm: { peakAmplificationNad: 1_000_000_000n } },
   srlpMint: key(7),
-  baseSide: { assetMint: baseMint, reserveVault: key(17) },
-  quoteSide: { assetMint: quoteMint, reserveVault: key(18) },
+  baseSide: { assetMint: baseMint, hlpMint: key(39), reserveVault: key(17) },
+  quoteSide: { assetMint: quoteMint, hlpMint: key(40), reserveVault: key(18) },
   baseHlpVault: { srlpVault: key(13), hlpSupply: new BN(0), residualExposure: new BN(0) },
   quoteHlpVault: { srlpVault: key(14), hlpSupply: new BN(0), residualExposure: new BN(0) },
 });

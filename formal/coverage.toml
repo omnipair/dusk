@@ -25,8 +25,8 @@ why = "needs the instruction's accounts, so no recorder can call it; the model f
 [[function]]
 file = "dusk/src/instructions/leverage/close_leverage.rs"
 name = "quote_delegated_close_payout"
-code = "b54c9f06deb4ef9b"
-lean = ["Dusk.Orders.payout", "Dusk.Orders.payout_conserved", "Dusk.Orders.payout_paid", "Dusk.Orders.payout_fees", "Dusk.Orders.payout_owner"]
+code = "2929143f77ed36b3"
+lean = ["Dusk.Orders.payout", "Dusk.Orders.payout_conserved", "Dusk.Orders.payout_paid", "Dusk.Orders.payout_fees", "Dusk.Orders.payout_owner", "Dusk.Orders.payout_split_credit"]
 
 [[function]]
 file = "dusk/src/instructions/preview.rs"
@@ -45,7 +45,7 @@ why = "a preview; the instruction computes everything again"
 [[function]]
 file = "dusk/src/instructions/preview.rs"
 name = "preview_hlp_funding_limit"
-code = "e126441922bc9b14"
+code = "f3984c9c138dbbf4"
 run = "never"
 why = "a preview; the instruction computes everything again"
 
@@ -995,8 +995,8 @@ lean = ["Dusk.Interest.share_bound"]
 [[function]]
 file = "dusk/src/transitions/interest_ledger.rs"
 name = "protocol_shares"
-code = "8e2fa63662450f6a"
-lean = ["Dusk.Interest.shares_spec", "Dusk.Interest.shares_drain"]
+code = "ca377fa5c7039075"
+lean = ["Dusk.Interest.shares_spec", "Dusk.Interest.shares_drain", "Dusk.Interest.partial_minimal"]
 
 [[function]]
 file = "dusk/src/transitions/interest_ledger.rs"
@@ -1141,7 +1141,7 @@ why = "a preview; the instruction computes everything again"
 [[function]]
 file = "dusk/src/transitions/lending/mod.rs"
 name = "accrue_side"
-code = "7ac3b2088e2ce0bc"
+code = "536339f6d4e25f72"
 lean = ["Dusk.Accrual.step_total", "Dusk.Interest.protocolStep_exact"]
 run = "partly"
 why = "the two steps left out fill an event"
@@ -1814,7 +1814,7 @@ lean = ["Dusk.Outflow.cap_le", "Dusk.Outflow.cap_operator", "Dusk.Outflow.share_
 [[function]]
 file = "dusk/src/transitions/outflow.rs"
 name = "commit_outflows"
-code = "96d11a7be62c7c23"
+code = "89eadd326ba90163"
 lean = ["Dusk.Outflow.over_iff", "Dusk.Outflow.lane_bounds", "Dusk.Outflow.outflow_le"]
 
 [[function]]
@@ -1826,7 +1826,7 @@ lean = ["Dusk.Outflow.decay_near", "Dusk.Clamps.decayNad_eq", "Dusk.Clamps.decay
 [[function]]
 file = "dusk/src/transitions/outflow.rs"
 name = "limit_nad"
-code = "9fc41754a6a488e4"
+code = "a10685aabef4c1d0"
 lean = ["Dusk.Outflow.limit", "Dusk.Outflow.over_iff", "Dusk.Outflow.lane_bounds"]
 
 [[function]]
@@ -1864,7 +1864,7 @@ why = "constants"
 [[function]]
 file = "dusk/src/transitions/tranches/junior_exit.rs"
 name = "request"
-code = "a238e611246025ea"
+code = "9ed4202ad3ec37f1"
 lean = ["Dusk.Junior.exitFee_eq", "Dusk.Junior.exitFee_total", "Dusk.Junior.Tranche.request_valid"]
 
 [[function]]
@@ -1894,8 +1894,8 @@ lean = ["Dusk.Junior.archive_fair"]
 [[function]]
 file = "dusk/src/transitions/tranches/market.rs"
 name = "tranche_rate_inputs"
-code = "8681c4eb62436c83"
-lean = ["Dusk.Junior.signal", "Dusk.Junior.coverage_mono", "Dusk.Junior.wiped_rises"]
+code = "ffd76b5894a4946c"
+lean = ["Dusk.Junior.signal", "Dusk.Junior.Owed.above_band", "Dusk.Junior.coverage_mono", "Dusk.Junior.wiped_rises"]
 
 [[function]]
 file = "dusk/src/transitions/tranches/risk_rate_book.rs"

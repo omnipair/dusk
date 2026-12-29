@@ -1538,6 +1538,36 @@ export type Dusk = {
           }
         },
         {
+          "name": "futarchyAuthority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  117,
+                  116,
+                  97,
+                  114,
+                  99,
+                  104,
+                  121,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
           "name": "revenue",
           "writable": true,
           "optional": true
@@ -3669,6 +3699,9 @@ export type Dusk = {
           "writable": true
         },
         {
+          "name": "oppositeHlpMint"
+        },
+        {
           "name": "baseReserveVault",
           "writable": true
         },
@@ -4406,6 +4439,36 @@ export type Dusk = {
           }
         },
         {
+          "name": "futarchyAuthority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  117,
+                  116,
+                  97,
+                  114,
+                  99,
+                  104,
+                  121,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
           "name": "assetMint"
         },
         {
@@ -5047,6 +5110,36 @@ export type Dusk = {
         {
           "name": "market",
           "writable": true
+        },
+        {
+          "name": "futarchyAuthority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  117,
+                  116,
+                  97,
+                  114,
+                  99,
+                  104,
+                  121,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
         },
         {
           "name": "juniorMint",
@@ -7398,6 +7491,9 @@ export type Dusk = {
         },
         {
           "name": "targetHlpMint"
+        },
+        {
+          "name": "oppositeHlpMint"
         }
       ],
       "args": [],

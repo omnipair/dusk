@@ -1,4 +1,7 @@
-import { calculateFee, getTransferFeeConfig, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, unpackMint, type TransferFee } from "@solana/spl-token";
+import {
+  AccountState, calculateFee, getDefaultAccountState, getPausableConfig, getPermanentDelegate, getTransferFeeConfig, getTransferHook,
+  TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, unpackMint, type TransferFee,
+} from "@solana/spl-token";
 import { SYSVAR_CLOCK_PUBKEY, type Commitment, type Connection } from "@solana/web3.js";
 import { address, type AddressLike } from "./address.js";
 
@@ -76,6 +79,17 @@ export interface MintTransferFeeNotice extends TransferFeeNotice {
   mint: string;
   tokenProgram: string;
   feeAuthority: string | null;
+  /** Issuer controls at this slot. An authority address conveys no trust rating. */
+  issuer: {
+    mintAuthority: string | null;
+    freezeAuthority: string | null;
+    defaultFrozen: boolean;
+    permanentDelegate: string | null;
+    pauseAuthority: string | null;
+    paused: boolean;
+    hookAuthority: string | null;
+    hookProgram: string | null;
+  };
   /** Changes on epoch rollover, scheduling, cancellation or authority changes. */
   refreshKey: string;
 }
@@ -108,10 +122,25 @@ export async function fetchTransferFeeNotices(
     if (!mint.isInitialized) throw new Error("Uninitialized mint");
     const config = getTransferFeeConfig(mint);
     const notice = transferFeeNotice(config, epoch);
-    const authority = config?.transferFeeConfigAuthority?.toBase58();
-    const feeAuthority = authority && authority !== "11111111111111111111111111111111" ? authority : null;
+    const optionalKey = (key?: { toBase58(): string } | null) => {
+      const encoded = key?.toBase58();
+      return encoded && encoded !== "11111111111111111111111111111111" ? encoded : null;
+    };
+    const feeAuthority = optionalKey(config?.transferFeeConfigAuthority);
+    const pause = getPausableConfig(mint);
+    const hook = getTransferHook(mint);
+    const issuer = {
+      mintAuthority: mint.mintAuthority?.toBase58() ?? null,
+      freezeAuthority: mint.freezeAuthority?.toBase58() ?? null,
+      defaultFrozen: getDefaultAccountState(mint)?.state === AccountState.Frozen,
+      permanentDelegate: optionalKey(getPermanentDelegate(mint)?.delegate),
+      pauseAuthority: optionalKey(pause?.authority),
+      paused: pause?.paused ?? false,
+      hookAuthority: optionalKey(hook?.authority),
+      hookProgram: optionalKey(hook?.programId),
+    };
     const fees = config ? [config.olderTransferFee, config.newerTransferFee].map(f => `${f.epoch}:${f.transferFeeBasisPoints}:${f.maximumFee}`).join("/") : "none";
-    return { ...notice, mint: key.toBase58(), tokenProgram: info.owner.toBase58(), feeAuthority,
-      refreshKey: `${key.toBase58()}/${info.owner.toBase58()}/${epoch}/${feeAuthority}/${fees}` };
+    return { ...notice, mint: key.toBase58(), tokenProgram: info.owner.toBase58(), feeAuthority, issuer,
+      refreshKey: `${key.toBase58()}/${info.owner.toBase58()}/${epoch}/${feeAuthority}/${fees}/${Object.values(issuer).join("/")}` };
   }) };
 }

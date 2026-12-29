@@ -22,7 +22,7 @@ impl Market {
         let aggregate_debt_before = self.debt.isolated_debt(debt_asset)?;
         let shares = self.debt.add_isolated_debt(debt_asset, cash_debit)?;
         // Production notes the borrow when it commits the lifecycle state.
-        self.debt.note_slot_borrow(debt_asset, cash_debit);
+        self.debt.note_slot_borrow(debt_asset, cash_debit)?;
         let aggregate_debt_after = self.debt.isolated_debt(debt_asset)?;
         let aggregate_debt_increase = u64::try_from(
             aggregate_debt_after
@@ -154,6 +154,21 @@ fn test_market(base_cash: u64, quote_cash: u64) -> Market {
     market.prepare_amm_for_swap(0).unwrap();
     market.refresh_risk().unwrap();
     market
+}
+
+#[test]
+fn fixed_and_isolated_borrows_require_exact_slot_principal() {
+    let mut market = test_market(1_000_000, 1_000_000);
+    market.debt.slot_base_principal = u64::MAX - 1;
+    market.debt.add_margin_principal(MarketAsset::Base, 1).unwrap();
+    assert_eq!(market.debt.slot_base_principal, u64::MAX);
+    assert_eq!(market.debt.add_margin_principal(MarketAsset::Base, 1).unwrap_err(), error!(ErrorCode::DebtMathOverflow));
+    assert_eq!(market.debt.fixed_base_principal, 1);
+    market.debt.slot_quote_principal = u64::MAX;
+    let mut post = LeverageLifecycleState::capture(&market);
+    post.isolated_quote_principal += 1;
+    assert_eq!(commit_leverage_lifecycle_state(&mut market, post).unwrap_err(), error!(ErrorCode::DebtMathOverflow));
+    assert_eq!(market.debt.isolated_quote_principal, 0);
 }
 
 #[test]

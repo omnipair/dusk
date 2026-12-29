@@ -24,6 +24,28 @@ whole unit with a signed remainder in billionths of a unit beside it
 `*SqrtPriceE18`, `sqrt(price) * 1e18` (they were `*SqrtPriceNad` at 1e9).
 Rates, ratios and `*Nad` quantities keep their scales.
 
+## Market checks and instruction accounts
+
+For Pyth markets, pass a trusted `pythCatalog` to
+`write.initializeMarketInstruction` to require an ordered mint and feed match.
+Before marking an existing Pyth market as verified, call
+`assertPythMarketBinding(state.oracle.policy, state.baseSide.assetMint, state.quoteSide.assetMint, catalog)`.
+Each entry has `baseMint`, `quoteMint` and a 32-byte `baseFeedId`. Ratio entries
+also need a 32-byte `quoteFeedId`. Source the catalog independently. A valid
+Pyth signature alone cannot establish which SPL mints a feed represents.
+Omitting the catalog leaves the choice with the market creator.
+
+`fetchTransferFeeNotices(connection, [baseMint, quoteMint])` returns
+`mints[i].issuer` alongside each fee notice. Review mint, freeze, pause,
+permanent delegate, default account state and transfer-hook settings before accepting an asset.
+Those controls can change after launch.
+
+The deposit and hLP capacity preview builders now resolve the other vault's
+mint. Raw clients must supply read-only `oppositeHlpMint` after `targetHlpMint`
+on both instructions. Raw `initializeJunior`, `fundJuniorSeed` and
+`claimOperatorRevenue` calls need the canonical read-only `futarchyAuthority`
+after `market`. Use the SDK and program from the same revision.
+
 ## Bounded oracle markets
 
 Market creation selects native or oracle-guided pricing in the same

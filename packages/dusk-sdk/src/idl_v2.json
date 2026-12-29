@@ -1532,6 +1532,36 @@
           }
         },
         {
+          "name": "futarchy_authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  117,
+                  116,
+                  97,
+                  114,
+                  99,
+                  104,
+                  121,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
           "name": "revenue",
           "writable": true,
           "optional": true
@@ -3663,6 +3693,9 @@
           "writable": true
         },
         {
+          "name": "opposite_hlp_mint"
+        },
+        {
           "name": "base_reserve_vault",
           "writable": true
         },
@@ -4400,6 +4433,36 @@
           }
         },
         {
+          "name": "futarchy_authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  117,
+                  116,
+                  97,
+                  114,
+                  99,
+                  104,
+                  121,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
           "name": "asset_mint"
         },
         {
@@ -5041,6 +5104,36 @@
         {
           "name": "market",
           "writable": true
+        },
+        {
+          "name": "futarchy_authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  117,
+                  116,
+                  97,
+                  114,
+                  99,
+                  104,
+                  121,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
         },
         {
           "name": "junior_mint",
@@ -7392,6 +7485,9 @@
         },
         {
           "name": "target_hlp_mint"
+        },
+        {
+          "name": "opposite_hlp_mint"
         }
       ],
       "args": [],

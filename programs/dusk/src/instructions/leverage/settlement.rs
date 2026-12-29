@@ -520,6 +520,19 @@ pub fn validate_leverage_mints<'info>(
     Ok(())
 }
 
+// A parked payout is a second transfer. Quote one withdrawal at the
+// current epoch's fee. The immediate leg has already paid its own fee.
+pub(super) fn split_payout_credit(mint: &AccountInfo, immediate_credit: u64, parked: u64, epoch: u64) -> Result<u64> {
+    if parked == 0 {
+        return Ok(immediate_credit);
+    }
+    let fee = get_transfer_fee_for_epoch(mint, parked, epoch)?;
+    parked
+        .checked_sub(fee)
+        .and_then(|net| immediate_credit.checked_add(net))
+        .ok_or_else(|| ErrorCode::MarketMathOverflow.into())
+}
+
 /// The fee a collateral transfer pays at `epoch`. Use it for exits, repayment,
 /// and liquidation, which must not react to a change that has not happened.
 pub fn leverage_collateral_fee(mint: &InterfaceAccount<Mint>, epoch: u64) -> Result<LeverageCollateralFee> {

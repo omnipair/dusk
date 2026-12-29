@@ -144,7 +144,54 @@ pub(crate) fn accrue_market_interest<'info>(
     futarchy_authority: &FutarchyAuthority,
 ) -> Result<()> {
     let key = market.key();
-    accrue_market_interest_data(market, key, current_slot, event_authority.clone())?;
+    checkpoint_market_interest(market, key, current_slot, event_authority, futarchy_authority)
+}
+
+// The transfer hook holds a borrowed Market instead of an Anchor Account.
+// Share the complete checkpoint so no caller can omit authority synchronization.
+pub(crate) fn checkpoint_market_interest<'info>(
+    market: &mut Market,
+    key: Pubkey,
+    current_slot: u64,
+    event_authority: AccountInfo<'info>,
+    futarchy_authority: &FutarchyAuthority,
+) -> Result<()> {
+    if market.debt.base_last_accrual_slot == current_slot && market.debt.quote_last_accrual_slot == current_slot {
+        market.accrue_interest_to_slot(current_slot)?;
+    } else {
+        market.record_slot_principal(current_slot);
+        market.sync_junior_restriction(current_slot)?;
+        let inputs = market.tranche_rate_inputs()?;
+        let mut instruction = Instruction {
+            program_id: crate::ID,
+            accounts: Vec::with_capacity(1),
+            data: Vec::with_capacity(std::mem::size_of::<BorrowInterestAccrued>() + 16),
+        };
+        for asset in [MarketAsset::Base, MarketAsset::Quote] {
+            if let Some(receipt) = accrue_side::<true>(market, asset, current_slot, inputs[asset.code() as usize])? {
+                emit_cpi_event_with_instruction(
+                    &BorrowInterestAccrued {
+                        market: key,
+                        asset_mint: market.side(asset).asset_mint,
+                        asset_side: receipt.asset.code(),
+                        from_slot: receipt.from_slot,
+                        to_slot: receipt.to_slot,
+                        borrow_index_before_nad: receipt.index_before,
+                        borrow_index_after_nad: receipt.index_after,
+                        credit_interest: receipt.credit_interest,
+                        margin_interest: receipt.margin_interest,
+                        hlp_interest: receipt.hlp_interest,
+                        protocol_credit: receipt.credit.protocol,
+                        operator_credit: receipt.credit.operator,
+                        lp_credit: receipt.credit.lp,
+                        vault_netted: receipt.credit.netted,
+                    },
+                    event_authority.clone(),
+                    &mut instruction,
+                )?;
+            }
+        }
+    }
     market.book_protocol_interest(futarchy_authority.protocol_auction_split)?;
     // The outflow cap share is a protocol setting each market mirrors, so the
     // instructions that do not take the futarchy account still read it.
@@ -172,50 +219,6 @@ pub(crate) fn accrue_market_interest<'info>(
             },
             event_authority,
         )?;
-    }
-    Ok(())
-}
-
-pub(crate) fn accrue_market_interest_data<'info>(
-    market: &mut Market,
-    market_key: Pubkey,
-    current_slot: u64,
-    event_authority: AccountInfo<'info>,
-) -> Result<()> {
-    if market.debt.base_last_accrual_slot == current_slot && market.debt.quote_last_accrual_slot == current_slot {
-        return market.accrue_interest_to_slot(current_slot);
-    }
-    market.record_slot_principal(current_slot);
-    market.sync_junior_restriction(current_slot)?;
-    let inputs = market.tranche_rate_inputs()?;
-    let mut instruction = Instruction {
-        program_id: crate::ID,
-        accounts: Vec::with_capacity(1),
-        data: Vec::with_capacity(std::mem::size_of::<BorrowInterestAccrued>() + 16),
-    };
-    for asset in [MarketAsset::Base, MarketAsset::Quote] {
-        if let Some(receipt) = accrue_side::<true>(market, asset, current_slot, inputs[asset.code() as usize])? {
-            emit_cpi_event_with_instruction(
-                &BorrowInterestAccrued {
-                    market: market_key,
-                    asset_mint: market.side(asset).asset_mint,
-                    asset_side: receipt.asset.code(),
-                    from_slot: receipt.from_slot,
-                    to_slot: receipt.to_slot,
-                    borrow_index_before_nad: receipt.index_before,
-                    borrow_index_after_nad: receipt.index_after,
-                    credit_interest: receipt.credit_interest,
-                    margin_interest: receipt.margin_interest,
-                    hlp_interest: receipt.hlp_interest,
-                    protocol_credit: receipt.credit.protocol,
-                    operator_credit: receipt.credit.operator,
-                    lp_credit: receipt.credit.lp,
-                    vault_netted: receipt.credit.netted,
-                },
-                event_authority.clone(),
-                &mut instruction,
-            )?;
-        }
     }
     Ok(())
 }

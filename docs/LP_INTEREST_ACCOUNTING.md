@@ -58,8 +58,14 @@ unchanged. Depth absorbs claims and repayments.
 - **Protocol share.** The protocol is paid only. Each interest payment moves
   `floor(paid × Pu / I)` from cash to `protocol_pending`, which is booked to
   the referral, fee and buyback liabilities by the instruction (referral
-  first). A write-off drops `ceil(w × Pu / I)`; removing every outstanding
-  atom drains `Pu` exactly. A spot swap, an hLP exit and both hLP terminal
+  first). For a partial settlement, let `P = floor(paid × Pu / I)` and
+  `R = I - paid - w`. The protocol writes off
+  `max(floor(w × Pu / I), Pu - P - R)`. The second term keeps the remaining
+  protocol claim within the remaining interest. LPs bear the fractional
+  rounding loss. If `I = 5`, `Pu = 2`, `paid = 2` and `w = 2`, each floor
+  is zero but only one unit remains. The protocol writes off one unit.
+  At final settlement, the protocol writes off `ceil(w × Pu / I)` and
+  collects the rest of `Pu`. A spot swap, an hLP exit and both hLP terminal
   closes pay the protocol share of funding as cash allows;
   leverage and liquidation paths require it.
 - **Operator share.** Credited at accrual into `operator_claimable` and paid
@@ -394,9 +400,9 @@ interest before any checkpoint holds time back. Under that bound
 swap never fails in recognition, netting or funding settlement. Growth
 indexes overflow only above 2^64 atoms per share.
 
-Rounding: the protocol share of a payment rounds down and of a write-off
-rounds up; Q64 carries keep the accrual split and lane distributions exact
-over time; a share burn that moves a phantom atom between principal and
+The protocol shares use the partial and final settlement rules above.
+Q64 carries keep the accrual split and lane distributions exact over time.
+A share burn that moves a phantom atom between principal and
 interest is recognized like any accrued atom. `credited` exceeds the sum of
 holder entitlements only by sub-atom index carries.
 

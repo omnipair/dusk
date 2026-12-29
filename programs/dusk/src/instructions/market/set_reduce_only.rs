@@ -88,6 +88,7 @@ impl<'info> SetMarketReduceOnly<'info> {
             guarded_flag(market.outflow.withdrawals_paused, args.withdrawals_paused, is_authority);
         if args.clear_operator_cap {
             market.advance_outflow_to(Clock::get()?.slot)?;
+            market.invalidate_pending_outflow_caps()?;
             market.outflow.sides[0].operator_cap = 0;
             market.outflow.sides[1].operator_cap = 0;
             emit_cpi!(OutflowCapUpdated {

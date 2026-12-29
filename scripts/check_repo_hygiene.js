@@ -142,7 +142,7 @@ for (const file of trackedFiles) {
     !silentAccrualAllowedInstructionFiles.has(normalized) &&
     /\baccrue_interest_to_slot\s*\(/.test(text)
   ) {
-    failures.push(`${file}: accrues interest without the BorrowInterestAccrued event; use accounting::accrue_market_interest_data`);
+    failures.push(`${file}: accrues interest without the BorrowInterestAccrued event; use accounting::accrue_market_interest`);
   }
 
   if (isCurrentBorrowControllerSurface(normalized)) {

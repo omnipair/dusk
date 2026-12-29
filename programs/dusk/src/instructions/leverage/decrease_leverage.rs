@@ -11,14 +11,14 @@ use crate::{
     events::{LeveragePositionUpdated, LeverageSwapReceipt, MarketEventMetadata, SwapExecuted, SwapOrigin},
     generate_market_seeds,
     state::{FutarchyAuthority, LeveragePosition, Market, MarketAsset, ReferralAccrual, ReferralPartner},
-    token::{get_transfer_fee_for_epoch, transfer_checked_with_remaining_accounts},
+    token::transfer_checked_with_remaining_accounts,
     transitions::liquidity::SwapCashPolicy,
 };
 
 use super::settlement::{
-    leverage_collateral_fee, leverage_swap_fee_credit, prepare_leverage_swap, record_interest_paid,
-    settle_inline_leverage_hlp, validate_leverage_futarchy_pda, validate_leverage_market_pda, validate_leverage_mints,
-    validate_leverage_reserve_accounts,
+    leverage_collateral_admission_fee, leverage_swap_fee_credit, prepare_leverage_swap, record_interest_paid,
+    settle_inline_leverage_hlp, split_payout_credit, validate_leverage_futarchy_pda, validate_leverage_market_pda,
+    validate_leverage_mints, validate_leverage_reserve_accounts,
 };
 use crate::instructions::accounts::{
     require_reserve_custody, token_account_credit, token_program_for_mint, HlpSwapAccountLayout,
@@ -216,6 +216,7 @@ impl<'info> DecreaseLeverage<'info> {
         let swap_fee_credit = leverage_swap_fee_credit(&swap)?;
 
         // Commit position accounting and settle hLP exposure and interest.
+        let epoch = Clock::get()?.epoch;
         let receipt = ctx.accounts.market.decrease_leverage(
             &mut ctx.accounts.leverage_position,
             args.collateral_amount,
@@ -227,7 +228,7 @@ impl<'info> DecreaseLeverage<'info> {
             ctx.accounts.futarchy_authority.protocol_auction_split,
             current_slot,
             current_unix_timestamp,
-            leverage_collateral_fee(&ctx.accounts.collateral_mint, Clock::get()?.epoch)?,
+            leverage_collateral_admission_fee(&ctx.accounts.collateral_mint, epoch)?,
         )?;
 
         settle_inline_leverage_hlp(
@@ -291,20 +292,8 @@ impl<'info> DecreaseLeverage<'info> {
         }
         ctx.accounts.owner_debt_account.reload()?;
         let owner_credit = token_account_credit(owner_before, &ctx.accounts.owner_debt_account)?;
-        // The owner bounds the surplus leg independently of the repayment: what
-        // it realized, paid now or parked, net of one transfer fee.
-        let realized_credit = if parked == 0 {
-            owner_credit
-        } else {
-            receipt
-                .owner_residual
-                .checked_sub(get_transfer_fee_for_epoch(
-                    &ctx.accounts.debt_mint.to_account_info(),
-                    receipt.owner_residual,
-                    Clock::get()?.epoch,
-                )?)
-                .ok_or(ErrorCode::MarketMathOverflow)?
-        };
+        let realized_credit =
+            split_payout_credit(&ctx.accounts.debt_mint.to_account_info(), owner_credit, parked, epoch)?;
         require_gte!(realized_credit, args.min_surplus_credit, ErrorCode::SlippageExceeded);
         ctx.accounts
             .market

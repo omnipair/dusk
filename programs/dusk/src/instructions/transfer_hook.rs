@@ -101,6 +101,17 @@ pub fn handle_transfer_hook<'info>(
         StateWithExtensions::<SplMint>::unpack(&data)?.base.supply
     };
 
+    // Keep authority deserialization out of the Market mutation stack frame.
+    let authority = {
+        let global = &accounts[14];
+        let global_key =
+            Pubkey::find_program_address(&[crate::constants::FUTARCHY_AUTHORITY_SEED_PREFIX], program_id).0;
+        require_keys_eq!(global.key(), global_key, ErrorCode::InvalidArgument);
+        require_keys_eq!(*global.owner, *program_id, ErrorCode::InvalidArgument);
+        let data = global.try_borrow_data()?;
+        Box::new(crate::state::FutarchyAuthority::try_deserialize(&mut data.as_ref())?)
+    };
+
     // Snapshot the current yield indexes while the market account is borrowed.
     let (base_context, _quote_context) =
         mutate_program_owned_account::<Market, _, _>(&accounts[5], ErrorCode::InvalidMarket, |market| {
@@ -109,37 +120,13 @@ pub fn handle_transfer_hook<'info>(
             require_keys_eq!(*accounts[7].key, market.quote_side.asset_mint, ErrorCode::InvalidMint);
             let event_authority = &accounts[12];
             require_keys_eq!(*accounts[13].key, *program_id, ErrorCode::InvalidArgument);
-            crate::instructions::accounting::accrue_market_interest_data(
+            crate::instructions::accounting::checkpoint_market_interest(
                 market,
                 market_key,
                 Clock::get()?.slot,
                 event_authority.clone(),
+                &authority,
             )?;
-            let global = &accounts[14];
-            let global_key =
-                Pubkey::find_program_address(&[crate::constants::FUTARCHY_AUTHORITY_SEED_PREFIX], program_id).0;
-            require_keys_eq!(global.key(), global_key, ErrorCode::InvalidArgument);
-            require_keys_eq!(*global.owner, *program_id, ErrorCode::InvalidArgument);
-            let data = global.try_borrow_data()?;
-            let authority = crate::state::FutarchyAuthority::try_deserialize(&mut data.as_ref())?;
-            require!(
-                authority.revenue_share.interest_bps <= crate::constants::BPS_DENOMINATOR,
-                ErrorCode::InvalidInterestFeeBps
-            );
-            market.book_protocol_interest(authority.protocol_auction_split)?;
-            if market.protocol_interest_markup_bps != authority.revenue_share.interest_bps {
-                let previous_bps = market.protocol_interest_markup_bps;
-                market.protocol_interest_markup_bps = authority.revenue_share.interest_bps;
-                emit_accounting_event(
-                    &crate::events::ProtocolInterestMarkupCheckpointed {
-                        market: market_key,
-                        previous_bps,
-                        markup_bps: market.protocol_interest_markup_bps,
-                        slot: Clock::get()?.slot,
-                    },
-                    event_authority.clone(),
-                )?;
-            }
             market.assert_interest_ledgers()?;
             // A direct Token-2022 burn skips this hook. Recognize it now so
             // growth published from here on is spread over live receipts only.

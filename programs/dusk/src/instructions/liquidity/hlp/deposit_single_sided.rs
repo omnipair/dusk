@@ -19,7 +19,7 @@ use crate::instructions::accounts::{
     HlpSwapAccountLayout,
 };
 
-use super::{reconcile_live_hlp_supply, validate_hlp_authority_pdas, validate_hlp_yield_account_pda};
+use super::{reconcile_hlp_entry_supplies, validate_hlp_authority_pdas, validate_hlp_yield_account_pda};
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
 pub struct DepositSingleSidedArgs {
@@ -45,6 +45,7 @@ pub struct DepositSingleSided<'info> {
     pub srlp_mint: Box<InterfaceAccount<'info, Mint>>,
     #[account(mut)]
     pub target_hlp_mint: Box<InterfaceAccount<'info, Mint>>,
+    pub opposite_hlp_mint: Box<InterfaceAccount<'info, Mint>>,
 
     #[account(mut)]
     pub base_reserve_vault: Box<InterfaceAccount<'info, TokenAccount>>,
@@ -106,6 +107,13 @@ impl<'info> DepositSingleSided<'info> {
         validate_owner_asset_account(self.owner.key(), target_mint, &self.owner_target_account)?;
         validate_owner_lp_account(self.owner.key(), &self.target_hlp_mint, &self.owner_hlp_account)?;
         validate_lp_mint(&self.target_hlp_mint, self.market.key(), target_mint.decimals)?;
+        let opposite = self.market.side(target_asset.opposite());
+        require_keys_eq!(
+            self.opposite_hlp_mint.key(),
+            opposite.hlp_mint,
+            ErrorCode::InvalidLpMintKey
+        );
+        validate_lp_mint(&self.opposite_hlp_mint, self.market.key(), opposite.asset_decimals)?;
         validate_lp_mint(&self.srlp_mint, self.market.key(), self.base_mint.decimals)?;
         validate_hlp_yield_account_pda(
             self.base_yield_account.key(),
@@ -174,7 +182,12 @@ impl<'info> DepositSingleSided<'info> {
             self.event_authority.to_account_info(),
             &self.futarchy_authority,
         )?;
-        reconcile_live_hlp_supply(&mut self.market, target_asset, self.target_hlp_mint.supply, false)?;
+        reconcile_hlp_entry_supplies(
+            &mut self.market,
+            target_asset,
+            self.target_hlp_mint.supply,
+            self.opposite_hlp_mint.supply,
+        )?;
         self.market.assert_current_version()?;
         self.market.require_no_interest_deficit()?;
         if self.market.base_side.reserves.live_reserve > 0 && self.market.quote_side.reserves.live_reserve > 0 {
