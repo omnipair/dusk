@@ -18,7 +18,7 @@ and caps are in billionths of an atom.
 * `nextFloor_between`, `nextFloor_rise`: a floor stays between its old value and the balance that
   stood, and moves up only by the part that the elapsed time allows.
 * `cap_operator`: an operator can slow exits but not stop them.
-* `over_iff`, `over_limit`, `over_of_limit`: the comparison without division against the published limit: exact for exits, within one unit on the default lane. `lane_bounds` covers all configured shares.
+* `over_iff`, `over_limit`, `over_of_limit`: the comparison without division agrees with the published limit on every lane. `lane_bounds` bounds the single rounding step.
 * `room_iff`: a payout passes the meter exactly when it is at most `payout_room`.
 * `decay_near`: the breaker's own decay factor is within 115 billionths of the exact one.
 -/
@@ -41,34 +41,23 @@ def capScaled (N share operator floor : ℕ) : ℕ :=
 /-- `cap_nad`. -/
 def cap (N share operator floor : ℕ) : ℕ := capScaled N share operator floor / 10000
 
-/-- `limit_nad`; `lane` is 10,000 or, for borrows and payouts, 7,500 basis points. -/
-def limit (N share operator floor lane : ℕ) : ℕ := cap N share operator floor * lane / 10000
+/-- `limit_nad` rounds only after the lane share is applied. -/
+def limit (N share operator floor lane : ℕ) : ℕ :=
+  capScaled N share operator floor * lane / (10000 * 10000)
 
-/-- The check in `commit_outflows` compares without dividing. For exits (the whole cap) it refuses
-exactly the levels above the limit that users are shown. -/
-theorem over_iff {share operator floor level : ℕ} :
-    capScaled N share operator floor * 10000 < level * (10000 * 10000) ↔ limit N share operator floor 10000 < level := by
-  unfold limit cap
-  generalize capScaled N share operator floor = c
-  omega
+/-- The scaled commit check and the quoted limit agree on every lane. -/
+theorem over_iff {share operator floor lane level : ℕ} :
+    capScaled N share operator floor * lane < level * (10000 * 10000) ↔ limit N share operator floor lane < level := by
+  unfold limit
+  exact (Nat.div_lt_iff_lt_mul (by decide : 0 < 10000 * 10000)).symm
 
-/-- On either lane the check never refuses a level at or below the limit users are shown. -/
-theorem over_limit {share operator floor lane level : ℕ} (hl : lane = 10000 ∨ lane = 7500) :
-    capScaled N share operator floor * lane < level * (10000 * 10000) → limit N share operator floor lane < level := by
-  unfold limit cap
-  generalize capScaled N share operator floor = c
-  rcases hl with rfl | rfl <;> omega
+theorem over_limit {share operator floor lane level : ℕ} :
+    capScaled N share operator floor * lane < level * (10000 * 10000) → limit N share operator floor lane < level :=
+  over_iff.mp
 
-/-- On the 75% lane the shown limit is floored twice, so the check refuses every level more than one
-unit above it, and may accept a level one unit above it. -/
-theorem over_of_limit {share operator floor lane level : ℕ} (hl : lane = 10000 ∨ lane = 7500) :
-    limit N share operator floor lane + 1 < level → capScaled N share operator floor * lane < level * (10000 * 10000) := by
-  unfold limit cap
-  generalize capScaled N share operator floor = c
-  rcases hl with rfl | rfl <;> omega
-
-/-- That unit is real: at 75% a level one unit above the shown limit passes the check. -/
-example : ¬ (15000 * 7500 < 1 * (10000 * 10000)) ∧ 15000 / 10000 * 7500 / 10000 < 1 := by decide
+theorem over_of_limit {share operator floor lane level : ℕ} :
+    limit N share operator floor lane < level → capScaled N share operator floor * lane < level * (10000 * 10000) :=
+  over_iff.mpr
 
 /-- However low the operator sets its cap, each burst keeps 5% of the floor, or the protocol's share
 if that is lower. -/
@@ -198,15 +187,12 @@ theorem policy_rate {bps period maxDaily : ℕ} (hp : 0 < period)
     bps * hours / period * 24 ≤ maxDaily * hours :=
   rate_bound hp valid hours
 
-/-- The lane comparison can differ from the twice-rounded displayed
-limit by at most one internal unit for any allowed lane share. -/
-theorem lane_bounds {scaled lane : ℕ} (hl : lane ≤ 10000) :
-    scaled / 10000 * lane / 10000 ≤ scaled * lane / 100000000 ∧
-    scaled * lane / 100000000 ≤ scaled / 10000 * lane / 10000 + 1 := by
-  have lo := Nat.mul_le_mul_right lane (Nat.div_mul_le_self scaled 10000)
-  have hi := Nat.mul_le_mul_right lane (Nat.lt_div_mul_add (a := scaled) (b := 10000) (by decide)).le
-  rw [Nat.add_mul, Nat.mul_right_comm (scaled / 10000)] at hi
-  rw [Nat.mul_right_comm (scaled / 10000)] at lo
+/-- The published limit is the largest level admitted by the scaled lane. -/
+theorem lane_bounds (scaled lane : ℕ) :
+    let q := scaled * lane / (10000 * 10000)
+    q * (10000 * 10000) ≤ scaled * lane ∧ scaled * lane < (q + 1) * (10000 * 10000) := by
+  dsimp
+  generalize scaled * lane = c
   omega
 
 /-- A changing market policy can be bounded by two independent maxima.

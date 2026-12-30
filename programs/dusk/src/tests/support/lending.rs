@@ -101,3 +101,30 @@ impl Market {
             .map(|quote| quote.amount_out)
     }
 }
+
+// Legacy bucket vectors are retained for accounting replay.
+impl DailyBorrowBucket {
+    pub fn record_borrow(&mut self, amount: u64, limit: u64, current_slot: u64, period_ms: u64) -> Result<()> {
+        self.decay_to_slot(limit, current_slot, period_ms)?;
+        let next_bucket = self
+            .borrowed_bucket
+            .checked_add(amount)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        require_gte!(limit, next_bucket, ErrorCode::DailyLimitExceeded);
+        self.borrowed_bucket = next_bucket;
+        Ok(())
+    }
+
+    /// Repaid funding frees today's capacity again. Subtracting before the
+    /// next decay gives the same bucket as decaying first: both equal
+    /// max(0, bucket - released - repaid).
+    pub fn record_repayment(&mut self, principal: u64) {
+        self.borrowed_bucket = self.borrowed_bucket.saturating_sub(principal);
+    }
+
+    pub fn remaining(&self, limit: u64, current_slot: u64, period_ms: u64) -> Result<u64> {
+        let mut decayed = *self;
+        decayed.decay_to_slot(limit, current_slot, period_ms)?;
+        Ok(limit.saturating_sub(decayed.borrowed_bucket))
+    }
+}

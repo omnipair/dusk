@@ -1,0 +1,9 @@
+curve,base_deposit,quote_deposit,input_asset,mode,stop_bps,trades,reason,prior_base_close,prior_quote_close
+bands,499500,500,base,shared,0,80,joint,9174.118410,367.694220
+bands,499500,500,base,direct,0,80,joint,9174.118410,367.694220
+bands,500,499500,quote,shared,0,80,joint,367.694220,9174.118396
+bands,500,499500,quote,direct,0,80,joint,367.694220,9174.118396
+bands,500000,0,base,shared,0,80,joint,8226.607353,0.000000
+bands,500000,0,base,direct,0,80,joint,8226.607353,0.000000
+bands,0,500000,quote,shared,0,80,joint,0.000000,8226.607353
+bands,0,500000,quote,direct,0,80,joint,0.000000,8226.607353

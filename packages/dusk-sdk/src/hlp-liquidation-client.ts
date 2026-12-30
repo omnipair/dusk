@@ -9,10 +9,24 @@ import { integerBN, type IntegerLike } from "./parameters.js";
 import { previewReturnDataBytes } from "./preview.js";
 import { tokenProgramForMint } from "./referral.js";
 import type { Dusk as DuskIdl } from "./types_v2.js";
-import type { HlpFlashQuote } from "./type-aliases.js";
+import type { HlpExitPreview } from "./preview.js";
+import type { HlpFlashQuote, HlpFundingLimit } from "./type-aliases.js";
 import { DuskWrite, type HlpLiquidityBuildOptions } from "./write.js";
 
 export type { HlpFlashQuote };
+
+/** Signed customer inventory in mint atoms, separate from the indexed LP.
+ * A negative balance is owed by that vault. Historical bucket values are
+ * never balances. Use previewExit for a specific holder, including fees. */
+export function hlpSpotPosition(ledger: HlpFundingLimit, target: "base" | "quote") {
+  if (ledger.padding === 0) return { base: 0n, quote: 0n };
+  if (ledger.padding !== 0x4851) throw new Error("Unsupported hLP inventory version");
+  const position = ledger[target];
+  const flags = BigInt(position.decayRemainderMs.toString());
+  const base = BigInt(position.borrowedBucket.toString());
+  const quote = BigInt(position.lastDecaySlot.toString());
+  return { base: (flags & 1n) ? -base : base, quote: (flags & 2n) ? -quote : quote };
+}
 export interface HlpRecoveryParams { market: AddressLike; targetAsset: "base" | "quote" }
 export interface HlpFlashRouteContext {
   quote: HlpFlashQuote;
@@ -112,6 +126,18 @@ export class DuskHlpLiquidations {
       accounts: { market: r.market, futarchyAuthority: r.futarchyAuthority, targetHlpMint: r.collateral.hlpMint, targetMint: r.collateral.assetMint, borrowedMint: r.debt.assetMint },
     });
     return this.program.coder.types.decode("hlpFlashQuote", previewReturnDataBytes(await this.get.simulateReturnData(instruction))) as HlpFlashQuote;
+  }
+
+  /** Principal in both assets after funding and transfer fees. Positive
+   * oppositeNet is received, negative means the holder must pay. */
+  async previewExit(params: HlpRecoveryParams & {hlpAmount: IntegerLike}): Promise<HlpExitPreview> {
+    const r = await this.resolve(params);
+    const instruction = await this.write.instruction("previewHlpExit", [r.target, integerBN(params.hlpAmount)], {
+      accounts: { market: r.market, futarchyAuthority: r.futarchyAuthority, targetHlpMint: r.collateral.hlpMint,
+        targetMint: r.collateral.assetMint, borrowedMint: r.debt.assetMint },
+    });
+    const data = previewReturnDataBytes(await this.get.simulateReturnData(instruction));
+    return this.program.coder.types.decode("hlpExitPreview", data) as HlpExitPreview;
   }
 
   async isFrozen(params: HlpRecoveryParams): Promise<boolean> {

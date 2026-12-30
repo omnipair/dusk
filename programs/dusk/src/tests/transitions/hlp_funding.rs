@@ -35,7 +35,8 @@ fn funding_market_with_shape(vaults: u8, above: bool, shape: ConcentratedCurvePa
     };
     let (boundary_asset, boundary_input) = input_to_reach(&market, boundary).unwrap();
     assert_eq!(boundary_asset, asset);
-    let (mut low, mut high) = (1, boundary_input * 2);
+    // Allow for the temporary fee and the portion filled by either vault.
+    let (mut low, mut high) = (1, boundary_input * 4);
     while low < high {
         let amount = low + (high - low) / 2;
         let mut candidate = market.clone();
@@ -173,7 +174,7 @@ fn both_hlp_vaults_settle_idle_funding_once_without_losing_nav_or_hedges() {
                 };
                 let expected = before.side(asset).reserves.cash_reserve as i128
                     + if asset == asset_in {
-                        quote.fee.amount_in_for_quote as i128
+                        i128::from(quote.fee.reserve_input_credit - quote.fee.retained_surcharge)
                     } else {
                         -(quote.gross_amount_out as i128)
                     }
@@ -669,7 +670,7 @@ fn cash_constrained_both_hlp_vaults_pay_funding_and_keep_nav() {
         );
         assert_eq!(
             market.quote_side.reserves.cash_reserve,
-            before.quote_side.reserves.cash_reserve + quote.fee.amount_in_for_quote
+            before.quote_side.reserves.cash_reserve + quote.fee.reserve_input_credit - quote.fee.retained_surcharge
                 - receipt.base_rebalance.protocol_paid
         );
         for (i, vault, opposite, index) in [

@@ -11,7 +11,7 @@ import Dusk.Accounting.Margin
 `sync_junior_restriction`, `reconcile_junior_receipts` and `absorb_funded_credit_loss` in `market.rs`.
 
 * Splitting an exit never lowers its fee, down to requests of two receipts (`exitFee_total`). A request
-  for a single receipt pays nothing.
+  for a single receipt is rejected before any fee is collected.
 * Requests, conversions and entries keep the counts of permanent and queued receipts inside the supply
   (`Tranche.request_valid`, `convert_valid`), and a conversion cannot empty a tranche that has permanent
   receipts (`Tranche.convert_alive`).
@@ -45,48 +45,38 @@ def Tranche.Valid (t : Tranche) : Prop :=
 
 /-! ## Leaving -/
 
-/-- The fee of `JuniorExitTicket::request`: half a percent, rounded up, but never the last receipt. -/
-def exitFee (n : ℕ) : ℕ := min (cdiv (n * 50) 10000) (n - 1)
+/-- `JuniorExitTicket::request` charges half a percent, rounded up. -/
+def exitFee (n : ℕ) : ℕ := cdiv (n * 50) 10000
 
-theorem exitFee_eq {n : ℕ} (h : 2 ≤ n) : exitFee n = cdiv n 200 := by
-  have h1 : cdiv (n * 50) 10000 = cdiv n 200 := by unfold cdiv; split <;> split <;> omega
-  unfold exitFee
-  rw [h1]
-  apply min_eq_left
-  rw [cdiv_le_iff (by norm_num)]
-  omega
+theorem exitFee_eq (n : ℕ) : exitFee n = cdiv n 200 := by
+  unfold exitFee cdiv
+  split <;> split <;> omega
 
-/-- Leaving always returns something. -/
-theorem exitFee_lt {n : ℕ} (h : 0 < n) : exitFee n < n := by
-  have : exitFee n ≤ n - 1 := min_le_right _ _
-  omega
+/-- A request leaves a positive convertible balance exactly from two receipts. -/
+theorem exitFee_lt {n : ℕ} : exitFee n < n ↔ 2 ≤ n := by
+  rw [exitFee_eq]
+  unfold cdiv
+  split <;> omega
 
-theorem exitFee_ge {n : ℕ} (h : 2 ≤ n) : n ≤ exitFee n * 200 := by
-  rw [exitFee_eq h]; exact (cdiv_le_iff (by norm_num)).1 le_rfl
+theorem exitFee_ge (n : ℕ) : n ≤ exitFee n * 200 := by
+  rw [exitFee_eq]
+  exact (cdiv_le_iff (by norm_num)).1 le_rfl
 
-theorem exitFee_split {a b : ℕ} (ha : 2 ≤ a) (hb : 2 ≤ b) : exitFee (a + b) ≤ exitFee a + exitFee b := by
-  rw [exitFee_eq (show 2 ≤ a + b by omega), cdiv_le_iff (by norm_num), Nat.add_mul]
-  exact Nat.add_le_add (exitFee_ge ha) (exitFee_ge hb)
+theorem exitFee_split {a b : ℕ} : exitFee (a + b) ≤ exitFee a + exitFee b := by
+  rw [exitFee_eq (a + b), cdiv_le_iff (by norm_num), Nat.add_mul]
+  exact Nat.add_le_add (exitFee_ge a) (exitFee_ge b)
 
-/-- **Splitting an exit never lowers its fee**, however many requests it is split into, unless some are
-for a single receipt. -/
-theorem exitFee_total (l : List ℕ) (h : ∀ n ∈ l, 2 ≤ n) : exitFee l.sum ≤ (l.map exitFee).sum := by
+/-- **Splitting an exit never lowers its fee**, for any number of requests. -/
+theorem exitFee_total (l : List ℕ) : exitFee l.sum ≤ (l.map exitFee).sum := by
   induction l with
-  | nil => exact Nat.zero_le _
+  | nil => exact le_rfl
   | cons a l ih =>
-    have ha := h a List.mem_cons_self
-    have hl := fun n hn => h n (List.mem_cons_of_mem a hn)
     rw [List.sum_cons, List.map_cons, List.sum_cons]
-    cases l with
-    | nil => exact le_rfl
-    | cons b l =>
-      have hb : 2 ≤ (b :: l).sum := by
-        rw [List.sum_cons]; exact (hl b List.mem_cons_self).trans (Nat.le_add_right _ _)
-      exact (exitFee_split ha hb).trans (Nat.add_le_add_left (ih hl) _)
+    exact exitFee_split.trans (Nat.add_le_add_left ih _)
 
 /-- `request`: the fee stays with the permanent receipts, the rest waits. -/
 def Tranche.request (t : Tranche) (n : ℕ) : Option Tranche :=
-  if 0 < t.backing ∧ 0 < n ∧ t.permanent + t.queued + n ≤ t.receipts then
+  if 0 < t.backing ∧ 2 ≤ n ∧ t.permanent + t.queued + n ≤ t.receipts then
     some ⟨t.backing, t.receipts, t.permanent + exitFee n, t.queued + (n - exitFee n)⟩
   else none
 
@@ -108,7 +98,7 @@ theorem Tranche.request_valid (h : t.request n = some t') (ht : t.Valid) :
   split at h
   · rename_i hc
     cases h
-    have h1 := exitFee_lt hc.2.1
+    have h1 := exitFee_lt.mpr hc.2.1
     unfold Valid at *
     dsimp only
     omega
@@ -392,8 +382,8 @@ structure Owed where
 def Owed.lent (N : ℕ) (d : Owed) : ℕ := Debt.ofShares N d.borrowed d.index + Debt.ofShares N d.isolated d.index
 /-- `covered_debt` -/
 def Owed.covered (N : ℕ) (d : Owed) : ℕ := d.lent N + Debt.ofShares N d.funding d.index
-/-- `lending_utilization_bps` -/
-def Owed.utilization (N : ℕ) (d : Owed) : ℕ := d.lent N * 10000 / (d.lent N + d.cash)
+/-- The utilization input to `tranche_rate_inputs`. Governance still uses a floor. -/
+def Owed.utilization (N : ℕ) (d : Owed) : ℕ := cdiv (d.lent N * 10000) (d.lent N + d.cash)
 
 /-- `tranche_rate_inputs` for the token with debt `d`: junior's part of the reserves over all debt, both at
 `mark`, times the part of the token that is not lent. `base` and `quote` are the reserves. -/
@@ -402,11 +392,21 @@ def signal (N S W : ℕ) (u : Deposit.Units) (mark : ℕ) (p : Deposit.Pool) (ju
   else if junior = 0 then some 0
   else
     Rate.coverage W ((p.base * u.base * mark / S + p.quote * u.quote) * junior / p.supply)
-      (b.covered N * u.base * mark / S + q.covered N * u.quote) (d.utilization N)
+      (cdiv (b.covered N * u.base * mark) S + q.covered N * u.quote) (d.utilization N)
 
 theorem Owed.utilization_le {N : ℕ} {d : Owed} : d.utilization N ≤ 10000 := by
   unfold utilization
-  exact Nat.div_le_of_le_mul (Nat.mul_le_mul_right _ (Nat.le_add_right _ _))
+  by_cases h : d.lent N = 0
+  · simp [h, cdiv]
+  rw [cdiv_le_iff (by omega), Nat.mul_comm 10000]
+  exact Nat.mul_le_mul_right _ (Nat.le_add_right _ _)
+
+/-- The controller crosses the upper utilization threshold exactly when the
+unrounded fraction does, even if the excess is less than one basis point. -/
+theorem Owed.above_band {N upper : ℕ} {d : Owed} (h : 0 < d.lent N) :
+    upper < d.utilization N ↔ upper * (d.lent N + d.cash) < d.lent N * 10000 := by
+  unfold utilization
+  rw [← not_le, cdiv_le_iff (by omega), not_le]
 
 /-- More junior value, less debt or a less lent token never lower the signal. -/
 theorem coverage_mono {W junior junior' debt debt' lent lent' s s' : ℕ} (hj : junior ≤ junior') (hd : debt' ≤ debt)

@@ -81,7 +81,9 @@ change and repayments can release usage separately from timed refill.
   bound is 5% of the floor. An emergency ceiling can go lower. The historical
   minimum of one atom applies to every positive floor. The operator can
   lower an absolute cap immediately. Raising or removing it requires notice.
-  Futarchy may clear the absolute caps separately.
+  Futarchy may clear the absolute caps separately. Either immediate action
+  advances the `DailyLimits` revision, so pending proposals in that family
+  must be proposed again and serve their notice again.
 - The floor follows the balances recorded by previous instructions. No
   same-slot time elapses. During warmup a lower observation immediately
   lowers the floor. Afterwards each direction uses its own half-life.
@@ -129,8 +131,10 @@ Each meter keeps one level of used room in billionths of an atom.
   pay goes to the owner's parked balance. During a pause a close pays nothing
   and parks everything. A full close keeps the position account until its
   parked payout is withdrawn. `min_amount_out` and an order's
-  `min_owner_payout` bound what the close realized, paid now or parked, net
-  of one transfer fee.
+  `min_owner_payout` count immediate net credit plus the net amount of one
+  withdrawal of the parked balance at the current epoch's fee. The same rule
+  applies to `min_surplus_credit` on a decrease. A later fee change or several
+  smaller withdrawals can change the amount the owner ultimately receives.
 - A move between two canonical vaults of one side (a leverage open or close)
   nets to zero even when the mint charges a transfer fee: an instruction's
   change counts the fee the destination withholds. Custody and the floors

@@ -325,6 +325,21 @@ fn collateral_exits_use_custody_room_and_cash_outflows_need_both() {
 }
 
 #[test]
+fn fractional_caps_match_the_committed_payout_to_the_atom() {
+    let mut f = Fixture::new(POOL);
+    // The 10% cap times the 75% lane leaves 1.05 billionths extra.
+    // Both meters have already spent one billionth.
+    for meter in &mut f.market.outflow.sides[BASE].meters {
+        meter.floor_nad = 1_000_000 * NAD_U128 + 14;
+        meter.level_nad = 1;
+    }
+    let room = f.market.payout_room(MarketAsset::Base, f.slot).unwrap();
+    assert_eq!(room, 75_000);
+    assert!(f.apply(out(BASE, R, room as i64 + 1), OutflowKind::Payout).is_err());
+    f.apply(out(BASE, R, room as i64), OutflowKind::Payout).unwrap();
+}
+
+#[test]
 fn a_payout_room_is_the_smaller_meter_room_and_an_exact_payout_fits() {
     // Collateral three times the reserve: cash cap 100,000, custody cap
     // 400,000, so a payout may fill 75,000 and 300,000 of them.
@@ -448,9 +463,14 @@ fn the_pause_stops_outflows_and_hlp_rescues_but_not_liquidations_or_deposits() {
 #[test]
 fn the_operator_cap_is_the_smaller_cap_and_only_lowers_at_once() {
     let mut f = Fixture::new(POOL);
+    let family = crate::state::ParameterFamily::DailyLimits.code() as usize;
+    let original = f.market.parameter_revisions;
     f.market
         .lower_outflow_operator_caps([Some(60_000), None], f.slot)
         .unwrap();
+    let mut expected = original;
+    expected[family] += 1;
+    assert_eq!(f.market.parameter_revisions, expected);
     assert_eq!(
         f.apply(out(BASE, R, 60_001), OutflowKind::Outflow).unwrap_err(),
         error!(ErrorCode::OutflowLimitExceeded)
@@ -469,6 +489,9 @@ fn the_operator_cap_is_the_smaller_cap_and_only_lowers_at_once() {
             .unwrap_err(),
         error!(ErrorCode::InvalidParameterUpdate)
     );
+    assert_eq!(f.market.parameter_revisions, expected);
+    f.market.invalidate_pending_outflow_caps().unwrap();
+    assert_eq!(f.market.parameter_revisions[family], original[family] + 2);
 }
 
 #[test]

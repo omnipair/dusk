@@ -103,6 +103,9 @@ pub(crate) struct BoundedOracleCurve {
     max_h: I,
     coordinates: std::cell::RefCell<Vec<(ConcentratedCurvePoint, I)>>,
     prices: std::cell::RefCell<Vec<(I, I)>>,
+    // One immutable curve is bound to one observation, policy and shape.
+    // Quote, risk and settlement repeatedly ask for the same exact mark.
+    last_mark: std::cell::Cell<Option<(ConcentratedCurvePoint, u128)>>,
     primitives: std::cell::RefCell<Vec<(I, I)>>,
     integrals: std::cell::RefCell<Vec<TaylorCell>>,
     integration_scratch: std::cell::RefCell<IntegrationScratch>,
@@ -127,8 +130,10 @@ impl BoundedOracleCurve {
             bands: Vec::with_capacity(5),
             breaks: Vec::with_capacity(6),
             max_h: I::ZERO,
-            coordinates: std::cell::RefCell::new(Vec::with_capacity(16)),
-            prices: std::cell::RefCell::new(Vec::with_capacity(16)),
+            // Bound the scratch heap even when liquidation prepares several endpoints.
+            coordinates: std::cell::RefCell::new(Vec::with_capacity(12)),
+            prices: std::cell::RefCell::new(Vec::with_capacity(12)),
+            last_mark: Default::default(),
             primitives: Default::default(),
             integrals: Default::default(),
             integration_scratch: Default::default(),
@@ -161,6 +166,7 @@ impl BoundedOracleCurve {
         self.book_geometry.borrow_mut().clear();
         self.coordinates.borrow_mut().clear();
         self.prices.borrow_mut().clear();
+        self.last_mark.set(None);
         self.primitives.borrow_mut().clear();
         self.integrals.borrow_mut().clear();
         let mut max_h = I::integer(2)?;
@@ -345,7 +351,7 @@ impl BoundedOracleCurve {
         }
         let value = self.coordinate_uncached(point)?;
         let mut cache = self.coordinates.borrow_mut();
-        if cache.len() >= 16 {
+        if cache.len() >= 12 {
             cache.clear();
         }
         cache.push((point, value));
@@ -411,7 +417,7 @@ impl BoundedOracleCurve {
             .normalized_price(t, self.log_reference)?
             .mul(I::ratio(self.center, PRICE_SCALE)?)?;
         let mut cache = self.prices.borrow_mut();
-        if cache.len() >= 16 {
+        if cache.len() >= 12 {
             cache.clear();
         }
         cache.push((t, value));
@@ -427,8 +433,15 @@ impl BoundedOracleCurve {
     }
 
     pub(crate) fn spot_price_e18(&self, point: ConcentratedCurvePoint) -> Result<u128> {
+        if let Some((last, mark)) = self.last_mark.get() {
+            if last == point {
+                return Ok(mark);
+            }
+        }
         let (lower, upper) = self.price_bounds_e18(point)?;
-        Ok(lower + (upper - lower) / 2)
+        let mark = lower + (upper - lower) / 2;
+        self.last_mark.set(Some((point, mark)));
+        Ok(mark)
     }
 
     /// Historical reference is used only for volatility attribution. The

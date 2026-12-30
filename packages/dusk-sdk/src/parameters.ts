@@ -548,7 +548,10 @@ export function riskLimitsParameterUpdate(input: {
   return { kind: "riskLimits", overrides, maxHlpFundingBps };
 }
 
-/** Only change the hLP burst. The program checks it against the market's existing refill period. */
+/**
+ * @deprecated Retained for older markets. The inventory-aware program ignores
+ * this legacy value on admission. Cash and debt checks still apply.
+ */
 export function dailyHlpFundingLimitParameterUpdate(maxDailyHlpFundingBps: number): ParameterUpdate {
   assertBps(maxDailyHlpFundingBps, "maxDailyHlpFundingBps", MAX_DAILY_HLP_FUNDING_BPS);
   return { kind: "dailyHlpFundingLimit", maxDailyHlpFundingBps };

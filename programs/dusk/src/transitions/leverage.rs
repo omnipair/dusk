@@ -320,19 +320,17 @@ impl LeverageLifecycleState {
     }
 }
 
-fn commit_leverage_lifecycle_state(market: &mut Market, post: LeverageLifecycleState) {
-    // A lifecycle transition either borrows or repays, so its net principal
-    // increase is what it borrowed.
+fn commit_leverage_lifecycle_state(market: &mut Market, post: LeverageLifecycleState) -> Result<()> {
+    // Only isolated principal can increase here. A liquidation may instead
+    // reduce fixed principal. Avoid saturating the sum of the two books.
     let base_borrowed = post
-        .fixed_base_principal
-        .saturating_add(post.isolated_base_principal)
-        .saturating_sub(market.debt.principal(MarketAsset::Base));
+        .isolated_base_principal
+        .saturating_sub(market.debt.isolated_base_principal);
     let quote_borrowed = post
-        .fixed_quote_principal
-        .saturating_add(post.isolated_quote_principal)
-        .saturating_sub(market.debt.principal(MarketAsset::Quote));
-    market.debt.note_slot_borrow(MarketAsset::Base, base_borrowed);
-    market.debt.note_slot_borrow(MarketAsset::Quote, quote_borrowed);
+        .isolated_quote_principal
+        .saturating_sub(market.debt.isolated_quote_principal);
+    market.debt.note_slot_borrow(MarketAsset::Base, base_borrowed)?;
+    market.debt.note_slot_borrow(MarketAsset::Quote, quote_borrowed)?;
     market.debt.fixed_base_shares = post.fixed_base_shares;
     market.debt.fixed_quote_shares = post.fixed_quote_shares;
     market.debt.fixed_base_principal = post.fixed_base_principal;
@@ -345,6 +343,7 @@ fn commit_leverage_lifecycle_state(market: &mut Market, post: LeverageLifecycleS
     market.debt.isolated_quote_shares = post.isolated_quote_shares;
     market.debt.isolated_base_principal = post.isolated_base_principal;
     market.debt.isolated_quote_principal = post.isolated_quote_principal;
+    Ok(())
 }
 
 fn derive_leverage_lifecycle_plan(
@@ -721,7 +720,7 @@ fn apply_leverage_lifecycle_plan(
     if let SwapCashPolicy::Borrow { asset, .. } = plan.policy {
         market.check_borrow_debt_domain(asset, &plan.post.debt())?;
     }
-    commit_leverage_lifecycle_state(market, plan.post);
+    commit_leverage_lifecycle_state(market, plan.post)?;
     Ok(plan.transition)
 }
 
@@ -1109,9 +1108,13 @@ impl Market {
             fee.total_fee_debit,
             ErrorCode::BrokenInvariant
         );
+        let premium = fee.spot_fills.premium[0]
+            .checked_add(fee.spot_fills.premium[1])
+            .ok_or(ErrorCode::FeeMathOverflow)?;
         require_eq!(
             fee.retained_surcharge
                 .checked_add(fee.distributed_surcharge_debit)
+                .and_then(|v| v.checked_add(premium))
                 .ok_or(ErrorCode::FeeMathOverflow)?,
             fee.dynamic_surcharge_debit,
             ErrorCode::BrokenInvariant
@@ -1120,9 +1123,24 @@ impl Market {
             MarketAsset::try_from_code(fee.fee_asset)? == asset_in,
             ErrorCode::BrokenInvariant
         );
+        let ordinary_dynamic = fee
+            .dynamic_surcharge_debit
+            .checked_sub(premium)
+            .and_then(|v| v.checked_sub(fee.maturity_debit))
+            .ok_or(ErrorCode::FeeMathOverflow)?;
+        let distributed = fee
+            .distributed_surcharge_debit
+            .checked_sub(fee.maturity_debit)
+            .ok_or(ErrorCode::FeeMathOverflow)?;
         require!(
-            (fee.retained_surcharge, fee.distributed_surcharge_debit)
-                == self.split_dynamic_surcharge(asset_in, fee.dynamic_surcharge_debit, fee.amount_in_for_quote)?,
+            (fee.retained_surcharge, distributed)
+                == self.split_dynamic_surcharge(
+                    asset_in,
+                    ordinary_dynamic,
+                    fee.amount_in_for_quote
+                        .checked_add(premium)
+                        .ok_or(ErrorCode::FeeMathOverflow)?
+                )?,
             ErrorCode::BrokenInvariant
         );
         require_eq!(quote.amount_out, quote.gross_amount_out, ErrorCode::BrokenInvariant);

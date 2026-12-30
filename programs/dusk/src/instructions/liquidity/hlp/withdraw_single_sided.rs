@@ -202,6 +202,14 @@ impl<'info> WithdrawSingleSided<'info> {
     }
 
     pub fn handle_withdraw(ctx: Context<'_, '_, '_, 'info, Self>, args: WithdrawSingleSidedArgs) -> Result<()> {
+        Self::withdraw(ctx, args, None)
+    }
+
+    pub(crate) fn withdraw(
+        ctx: Context<'_, '_, '_, 'info, Self>,
+        args: WithdrawSingleSidedArgs,
+        min_opposite_net: Option<i128>,
+    ) -> Result<()> {
         let market_key = ctx.accounts.market.key();
         let owner_key = ctx.accounts.owner.key();
         let target_asset = ctx
@@ -224,6 +232,9 @@ impl<'info> WithdrawSingleSided<'info> {
             &ctx.accounts.market,
             ctx.remaining_accounts,
         )?;
+        if min_opposite_net.is_some() {
+            require!(layout.is_some(), ErrorCode::NotEnoughAccounts);
+        }
         if let Some(layout) = layout {
             let settled = if terminal_burn || ctx.accounts.market.curve_wiped() {
                 None
@@ -255,6 +266,15 @@ impl<'info> WithdrawSingleSided<'info> {
         let hook_accounts = match layout {
             Some(layout) => layout.hook_accounts(ctx.remaining_accounts),
             None => ctx.remaining_accounts,
+        };
+
+        // An explicit opt-in and a signed bound are required before an exit
+        // may spend the owner's other token. Old clients cannot authorize it.
+        let (other_account, hook_accounts) = if min_opposite_net.is_some() {
+            let (account, rest) = hook_accounts.split_first().ok_or(ErrorCode::NotEnoughAccounts)?;
+            (Some(account), rest)
+        } else {
+            (None, hook_accounts)
         };
 
         // Checkpoint all yield earned before reducing the owner's hLP balance.
@@ -341,9 +361,6 @@ impl<'info> WithdrawSingleSided<'info> {
             ctx.accounts
                 .market
                 .finalize_amm_transition_and_observe_risk(current_slot)?;
-            ctx.accounts
-                .market
-                .release_hlp_exit_funding(target_asset, receipt.target_amount_out);
         }
 
         // Burn backing srLP and transfer the released target asset to the owner.
@@ -398,6 +415,44 @@ impl<'info> WithdrawSingleSided<'info> {
                 srlp_supply,
             )?;
         }
+        if orphan_close {
+            require!(receipt.opposite_amount_out >= 0, ErrorCode::HlpSettlementUnavailable);
+        }
+        let other_revenue = receipt
+            .forfeited_opposite
+            .checked_add(if orphan_close {
+                receipt.opposite_amount_out as u64
+            } else {
+                0
+            })
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        if other_revenue > 0 {
+            let supply = ctx.accounts.market.yield_eligible_srlp_supply()?;
+            ctx.accounts
+                .market
+                .side_mut(target_asset.opposite())
+                .record_swap_fee_allocation(
+                    other_revenue,
+                    0,
+                    BPS_DENOMINATOR,
+                    ctx.accounts.futarchy_authority.protocol_auction_split,
+                    supply,
+                )?;
+        }
+        if !orphan_close {
+            match (other_account, min_opposite_net) {
+                (Some(account), Some(bound)) => {
+                    ctx.accounts.settle_opposite(
+                        target_asset.opposite(),
+                        receipt.opposite_amount_out,
+                        bound,
+                        account,
+                        hook_accounts,
+                    )?;
+                }
+                _ => require_eq!(receipt.opposite_amount_out, 0, ErrorCode::HlpSettlementUnavailable),
+            }
+        }
         if !orphan_close && receipt.target_amount_out > 0 {
             transfer_checked_with_remaining_accounts(
                 ctx.accounts.market.to_account_info(),
@@ -449,5 +504,90 @@ impl<'info> WithdrawSingleSided<'info> {
         });
 
         Ok(())
+    }
+}
+
+impl<'info> WithdrawSingleSided<'info> {
+    #[inline(never)]
+    fn settle_opposite(
+        &self,
+        asset: MarketAsset,
+        delta: i128,
+        min_net: i128,
+        owner: &AccountInfo<'info>,
+        hooks: &[AccountInfo<'info>],
+    ) -> Result<()> {
+        use crate::instructions::accounts::token_account_info_amount;
+        let (mint, reserve) = match asset {
+            MarketAsset::Base => (&self.base_mint, &self.base_reserve_vault),
+            MarketAsset::Quote => (&self.quote_mint, &self.quote_reserve_vault),
+        };
+        require_keys_eq!(
+            *owner.owner,
+            *mint.to_account_info().owner,
+            ErrorCode::InvalidTokenProgram
+        );
+        require!(owner.is_writable, ErrorCode::InvalidTokenAccount);
+        let prior = {
+            let data = owner.try_borrow_data()?;
+            let token = TokenAccount::try_deserialize(&mut &data[..])?;
+            require_keys_eq!(token.owner, self.owner.key(), ErrorCode::InvalidTokenAccount);
+            require_keys_eq!(token.mint, mint.key(), ErrorCode::InvalidMint);
+            token.amount
+        };
+        let program = token_program_for_mint(mint, &self.token_program, &self.token_2022_program)?;
+        let reserve_info = reserve.to_account_info();
+        let initial = token_account_info_amount(&reserve_info)?;
+        let net = opposite_after_transfer(&mint.to_account_info(), delta, Clock::get()?.epoch)?;
+        require!(net >= min_net, ErrorCode::SlippageExceeded);
+        if delta < 0 {
+            transfer_checked_with_remaining_accounts(
+                self.owner.to_account_info(),
+                owner.clone(),
+                reserve_info.clone(),
+                mint.to_account_info(),
+                program,
+                (-net) as u64,
+                mint.decimals,
+                &[],
+                hooks,
+            )?;
+        } else if delta > 0 {
+            transfer_checked_with_remaining_accounts(
+                self.market.to_account_info(),
+                reserve_info.clone(),
+                owner.clone(),
+                mint.to_account_info(),
+                program,
+                delta as u64,
+                mint.decimals,
+                &[&generate_market_seeds!(self.market)[..]],
+                hooks,
+            )?;
+        }
+        require_eq!(
+            i128::from(token_account_info_amount(&reserve_info)?) + delta,
+            i128::from(initial),
+            ErrorCode::BrokenInvariant
+        );
+        require_eq!(
+            i128::from(token_account_info_amount(owner)?) - i128::from(prior),
+            net,
+            ErrorCode::BrokenInvariant
+        );
+        Ok(())
+    }
+}
+
+pub(crate) fn opposite_after_transfer(mint: &AccountInfo, delta: i128, epoch: u64) -> Result<i128> {
+    use crate::token::{get_transfer_fee_for_epoch, get_transfer_inverse_fee_for_epoch};
+    let n = u64::try_from(delta.unsigned_abs()).map_err(|_| ErrorCode::MarketMathOverflow)?;
+    if delta < 0 {
+        let debit = n
+            .checked_add(get_transfer_inverse_fee_for_epoch(mint, n, epoch)?)
+            .ok_or(ErrorCode::MarketMathOverflow)?;
+        Ok(-i128::from(debit))
+    } else {
+        Ok(delta - i128::from(get_transfer_fee_for_epoch(mint, n, epoch)?))
     }
 }

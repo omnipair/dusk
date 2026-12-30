@@ -29,6 +29,8 @@ pub struct InitializeJunior<'info> {
     pub payer: Signer<'info>,
     #[account(mut, constraint = market.assert_current_version().is_ok() @ ErrorCode::InvalidVersion)]
     pub market: Box<Account<'info, Market>>,
+    #[account(seeds = [crate::constants::FUTARCHY_AUTHORITY_SEED_PREFIX], bump = futarchy_authority.bump)]
+    pub futarchy_authority: Box<Account<'info, crate::state::FutarchyAuthority>>,
     #[account(init, payer = payer, seeds = [b"junior_mint", market.key().as_ref(), &args.generation.to_le_bytes()], bump,
         mint::decimals = market.base_side.asset_decimals, mint::authority = market,
         mint::token_program = token_2022_program, extensions::transfer_hook::program_id = crate::ID)]
@@ -66,12 +68,11 @@ impl<'info> InitializeJunior<'info> {
             let slot = Clock::get()?.slot;
             // Close the elapsed interval with its accounting event, as every
             // other accrual path does.
-            let market_key = market.key();
-            crate::instructions::accounting::accrue_market_interest_data(
+            crate::instructions::accounting::accrue_market_interest(
                 market,
-                market_key,
                 slot,
                 ctx.accounts.event_authority.to_account_info(),
+                &ctx.accounts.futarchy_authority,
             )?;
             // Authenticate the pre-redemption curve before changing its reserves and supply.
             if market.tranches.junior_reserve_shares > 0 && !market.curve_wiped() {

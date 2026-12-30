@@ -118,8 +118,10 @@ struct Q {
     rounding: u64,
 }
 
-/// The executable quote: the swap's own preparation on a scratch copy. Each
-/// instruction binds its oracle report afresh (`bind_oracle`), so a guided
+/// Keep the original curve-depth certificate on the full ordinary sale.
+/// Check the live route alongside it. Gross customer proceeds can change in
+/// either direction when vault participation or the maturity fee changes.
+/// Each instruction binds its oracle report afresh (`bind_oracle`), so a guided
 /// quote starts from a fresh runtime here too: clones share the bound
 /// context's curve memo, and the certified solver's output can depend, by a
 /// few atoms within its certification slack, on what that memo already holds.
@@ -133,15 +135,63 @@ fn quote_result(m: &Market, slot: u64, probe: Probe) -> Result<Q> {
         let observation = scratch.oracle.runtime.observation()?;
         scratch.oracle.runtime = RuntimePricing::bind(scratch.oracle.policy, observation);
     }
-    SwapRequest {
+    let request = SwapRequest {
         current_slot: slot,
         current_unix_timestamp: 0,
         asset_in: probe.asset_in,
         reserve_credit: probe.amount,
         protocol_fee_bps: 0,
+    };
+    // A routed spot fill cannot change its opening mark or create a fee
+    // outside the three destinations. Check the actual cash debits after
+    // settlement too. A guided quote gets an independent observation cache.
+    let mut live = scratch.clone();
+    fresh_runtime(&mut live);
+    let routed = request.prepare(&mut live);
+    let ordinary = request.prepare_ordinary_reference(&mut scratch);
+    if let Ok(mut trade) = routed {
+        let q = trade.quote;
+        let fee = q.fee;
+        assert_eq!(
+            fee.total_fee_debit,
+            fee.claimable_fee_debit + fee.retained_surcharge + fee.spot_fills.premium.iter().sum::<u64>()
+        );
+        assert_eq!(
+            probe.amount,
+            fee.amount_in_for_quote + fee.total_fee_debit + q.settlement_rounding.total()
+        );
+        if let Ok(ref control) = ordinary {
+            assert_eq!(q.start_price_e18, control.quote.start_price_e18);
+            if fee.maturity_debit == 0 && fee.spot_fills == Default::default() {
+                assert_eq!(q.amount_out, control.quote.amount_out);
+            }
+        }
+        let input = probe.asset_in;
+        let (cash_in, cash_out) = (
+            live.side(input).reserves.cash_reserve,
+            live.side(input.opposite()).reserves.cash_reserve,
+        );
+        let receipt = trade
+            .finalize_state(&mut live, slot, 0, ProtocolAuctionSplit::default())
+            .unwrap_or_else(|e| panic!("prepared {probe:?} could not settle: {e:?}"));
+        let paid = |asset| {
+            if asset == MarketAsset::Base {
+                receipt.quote_rebalance.protocol_paid
+            } else {
+                receipt.base_rebalance.protocol_paid
+            }
+        };
+        assert_eq!(
+            live.side(input).reserves.cash_reserve + paid(input),
+            cash_in + fee.reserve_input_credit - fee.retained_surcharge
+        );
+        assert_eq!(
+            live.side(input.opposite()).reserves.cash_reserve + paid(input.opposite()) + q.gross_amount_out,
+            cash_out
+        );
+        live.assert_market_invariants().unwrap();
     }
-    .prepare(&mut scratch)
-    .map(|prepared| Q {
+    ordinary.map(|prepared| Q {
         slot,
         out: prepared.quote.amount_out,
         net: prepared.quote.fee.amount_in_for_quote,
@@ -1435,24 +1485,43 @@ fn assert_no_quote_growth(
 /// A spot swap at `slot` with the depth refill on or off. Returns the settled
 /// market and the quote it settled.
 fn settle_swap(m: &Market, slot: u64, asset_in: MarketAsset, amount: u64, refill: bool) -> Option<(Market, AmmSwapQuote)> {
+    settle_book(m, slot, asset_in, amount, refill, true)
+}
+
+// Leverage and liquidation use the ordinary book. Compare their sale
+// endpoint against the same book, without customer inventory or aging.
+fn settle_book(
+    m: &Market,
+    slot: u64,
+    asset_in: MarketAsset,
+    amount: u64,
+    refill: bool,
+    routed: bool,
+) -> Option<(Market, AmmSwapQuote)> {
     let mut t = m.clone();
     // A fresh invocation's runtime, as in `quote`.
     if t.oracle.policy.lambda_bps > 0 {
         let observation = t.oracle.runtime.observation().ok()?;
         t.oracle.runtime = RuntimePricing::bind(t.oracle.policy, observation);
     }
-    let mut prepared = SwapRequest {
+    let request = SwapRequest {
         current_slot: slot,
         current_unix_timestamp: 0,
         asset_in,
         reserve_credit: amount,
         protocol_fee_bps: 0,
+    };
+    let mut prepared = if routed {
+        request.prepare(&mut t)
+    } else {
+        request.prepare_ordinary_reference(&mut t)
     }
-    .prepare(&mut t)
     .ok()?;
     prepared.funds_depth_refill &= refill;
     let quote = prepared.quote;
-    prepared.finalize_state(&mut t, slot, 0, ProtocolAuctionSplit::default()).ok()?;
+    prepared
+        .finalize_state(&mut t, slot, 0, ProtocolAuctionSplit::default())
+        .ok()?;
     Some((t, quote))
 }
 
@@ -1873,7 +1942,7 @@ fn curve_sold_liquidations_and_leverage_trades_end_at_the_sale_endpoint() {
                     let mut t = m.clone();
                     if let Ok((end, loss, sold)) = curve_sold_at(&mut t, &position, debt_asset, slot) {
                         t.assert_market_invariants().unwrap();
-                        if let Some((plain, _)) = settle_swap(&m, slot, debt_asset.opposite(), sold, false) {
+                        if let Some((plain, _)) = settle_book(&m, slot, debt_asset.opposite(), sold, false, false) {
                             let label = format!("{} curve-sold close {debt_asset:?}", case.label);
                             assert_sale_endpoint(&label, &mut ledger, "curve-sold close", &t, &plain, Some(end));
                             if loss > 0 && m.has_active_hlp() && !t.curve_wiped() {
@@ -1919,7 +1988,7 @@ fn curve_sold_liquidations_and_leverage_trades_end_at_the_sale_endpoint() {
                     .is_ok();
                 if opened {
                     t.assert_market_invariants().unwrap();
-                    if let Some((plain, _)) = settle_swap(&base, slot, debt_asset, 2 * margin, false) {
+                    if let Some((plain, _)) = settle_book(&base, slot, debt_asset, 2 * margin, false, false) {
                         let label = format!("{} leverage open {debt_asset:?}", case.label);
                         assert_sale_endpoint(&label, &mut ledger, "leverage open", &t, &plain, Some(quote.reserve_end_price_e18));
                         *ran.entry("leverage open").or_default() += 1;
@@ -1963,7 +2032,7 @@ fn curve_sold_liquidations_and_leverage_trades_end_at_the_sale_endpoint() {
                 continue;
             }
             t.assert_market_invariants().unwrap();
-            if let Some((plain, _)) = settle_swap(&m, slot, debt_asset.opposite(), slice.collateral_amount, false) {
+            if let Some((plain, _)) = settle_book(&m, slot, debt_asset.opposite(), slice.collateral_amount, false, false) {
                 let family = if close_bps == 10_000 { "leverage close (full)" } else { "leverage close (partial)" };
                 let label = format!("{} {family} {debt_asset:?}", case.label);
                 assert_sale_endpoint(&label, &mut ledger, family, &t, &plain, Some(quote.reserve_end_price_e18));
@@ -3546,7 +3615,15 @@ fn hlp_exit(m: &Market, target: MarketAsset, receipts: u64, settle_first: bool) 
         t.finalize_amm_transition_and_observe_risk(SLOT)?;
     }
     t.assert_market_invariants()?;
-    Ok((t, receipt.target_amount_out))
+    // The target leg alone omits the exiting holder's signed payment.
+    let other = receipt.opposite_amount_out;
+    let value = if other == 0 { 0 } else {
+        let mark = m.current_concentrated_spot_price_e18()?.unwrap();
+        m.spot_convert(target.opposite(), other.unsigned_abs() as u64, mark,
+            if other < 0 { crate::math::Rounding::Up } else { crate::math::Rounding::Down })?
+    };
+    let net = i128::from(receipt.target_amount_out) + other.signum() * i128::from(value);
+    Ok((t, net.try_into().unwrap()))
 }
 
 /// Beside a vault holding a residual (the part of the reserves the next swap's

@@ -54,6 +54,7 @@ This isn't every statement in the documentation. One that is missing here has no
 | A write-off lowers LP principal by the loss less the protocol's part of it | `Interest.Side.settlePublic_curve` |
 | Splits stay within one atom of their exact share | `Interest.split_exact`, `Interest.protocolStep_exact`, `Growth.distribute_exact` |
 | Netting never cancels more funding than the credit | `Interest.net_within` |
+| For a partial settlement, the protocol writes off the least amount at or above its proportional floor that keeps its residual claim covered. The adjustment is at most one atom. | `Interest.partial_minimal`, `Interest.shares_spec` |
 | Removing every outstanding atom drains the protocol's bucket exactly | `Interest.shares_spec`, `Interest.shares_drain` |
 | Held interest lowers the unrecovered debt by exactly its value and never creates a surplus | `Terminal.plan_le`, `Terminal.plan_value`, `Terminal.surplus_unheld` |
 | Junior pays before senior | `Junior.creditLoss_senior` |
@@ -67,7 +68,7 @@ This isn't every statement in the documentation. One that is missing here has no
 | `docs/LIQUIDATION_CLOSE_FACTOR.md` | A partial burns at most half the shares, rounded down, and never all | `Liquidation.closeFactor_eq` |
 | | Partials help above 4.15, 4.78, 5.41 and 6.02% equity | `Liquidation.partial_helps_iff`; the table by hand |
 | | At every equity the half partial helps or the full close is open | `Liquidation.always_liquidatable` |
-| `docs/CREDIT_LOSS_WATERFALL.md` | Splitting a junior exit never lowers its total fee | `Junior.exitFee_total`, for requests of at least two receipts each. A request for one receipt pays no fee |
+| `docs/CREDIT_LOSS_WATERFALL.md` | Splitting a junior exit never lowers its total fee | `Junior.exitFee_total` covers every split. `Junior.exitFee_lt` shows that at least two receipts are needed to leave a positive balance |
 | | Junior absorbs a loss before senior does | `Junior.creditLoss_senior`, `Shares.Capital.absorb_sequence` |
 | | Holders of an archived generation get its fair value | `Junior.archive_fair` |
 
@@ -143,5 +144,5 @@ Paths are under `programs/dusk/src`.
 | `transitions/leverage.rs` | An order fills only when its true price respects its limit | `Leverage.entryLimit_iff` |
 | `transitions/liquidity/hlp/engine.rs` | Dust left in a restarted vault takes about one basis point at most | `Entry.restart_dust` |
 | | Those who stay never owe more per receipt after an exit | `HlpDebt.exit_protects_remaining` |
-| `transitions/outflow.rs` | The cap check without a division refuses exactly the levels above the limit | `Outflow.over_iff` for exits (the whole cap). For configured lanes `Outflow.lane_bounds` bounds the rounding difference by one internal unit. On the default 75% lane of borrows and payouts the shown limit is floored twice: the check never refuses a level at or below it and refuses every level more than one unit (a billionth of an atom) above it, and may accept that one unit (`Outflow.over_limit`, `Outflow.over_of_limit`) |
+| `transitions/outflow.rs` | The scaled cap check refuses exactly the levels above the published limit on every lane | `Outflow.over_iff` covers arbitrary lane shares. `Outflow.lane_bounds` proves the largest accepted level and `Outflow.room_iff` converts remaining room to whole atoms. |
 | `transitions/revenue.rs` | Finite precision never permits a free purchase | `Revenue.sale_price_pos` |

@@ -4979,7 +4979,10 @@ export type LeverageDelegate = {
     {
       "name": "hlpFundingLimit",
       "docs": [
-        "Funding that deposits add, with a separate bucket per borrowed asset."
+        "Fixed-layout hLP configuration. The old daily allowance is retired.",
+        "Tag 0x4851 in _padding identifies the two signed customer positions.",
+        "Each bucket then stores absolute base and quote atoms and sign bits",
+        "(1 = negative base, 2 = negative quote), indexed by vault target."
       ],
       "type": {
         "kind": "struct",
@@ -4987,15 +4990,14 @@ export type LeverageDelegate = {
           {
             "name": "maxDailyBps",
             "docs": [
-              "Share of the borrowed asset's borrow depth that hLP deposits may add as",
-              "funding per refill period. Zero is an explicit zero allowance."
+              "Legacy configuration for wire compatibility. No admission effect."
             ],
             "type": "u16"
           },
           {
             "name": "base",
             "docs": [
-              "Base funding added by the quote vault's deposits."
+              "Base hLP position when tagged, otherwise an unused legacy bucket."
             ],
             "type": {
               "defined": {
@@ -5006,7 +5008,7 @@ export type LeverageDelegate = {
           {
             "name": "quote",
             "docs": [
-              "Quote funding added by the base vault's deposits."
+              "Quote hLP position when tagged, otherwise an unused legacy bucket."
             ],
             "type": {
               "defined": {
@@ -5031,6 +5033,9 @@ export type LeverageDelegate = {
           },
           {
             "name": "reserved",
+            "docs": [
+              "Pending shares and start slots, each ordered srLP, base hLP, quote hLP."
+            ],
             "type": {
               "array": [
                 "u64",
@@ -6318,10 +6323,6 @@ export type LeverageDelegate = {
           },
           {
             "name": "reserved",
-            "docs": [
-              "Where the daily borrow bucket was. Nothing reads it; new markets store",
-              "zeros. The outflow breaker limits borrows."
-            ],
             "type": {
               "array": [
                 "u64",

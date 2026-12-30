@@ -1,7 +1,7 @@
 import type { Program } from "@coral-xyz/anchor";
 import { ComputeBudgetProgram, SYSVAR_CLOCK_PUBKEY, SystemProgram, Transaction, type AccountMeta, type PublicKey } from "@solana/web3.js";
 import { address, type AddressLike } from "./address.js";
-import { deriveOperatorProposalAddress, deriveOperatorRevenueAddress, MANAGER_NONCE_FLAG, MAX_OPERATOR_INTEREST_SHARE_BPS, OPERATOR_POLICY_VERSION } from "./constants.js";
+import { deriveFutarchyAuthorityAddress, deriveOperatorProposalAddress, deriveOperatorRevenueAddress, MANAGER_NONCE_FLAG, MAX_OPERATOR_INTEREST_SHARE_BPS, OPERATOR_POLICY_VERSION } from "./constants.js";
 import { transferFeeNotice, transferFeeCredit, transferInverseFee } from "./transfer-fees.js";
 import { sha256 } from "./hash.js";
 import {
@@ -156,7 +156,7 @@ export class DuskOperator {
     },...(sponsor && sponsorAccount && sponsorDebit>0n ? [{mint,source:sponsorAccount,destination:ata,authority:sponsor,amount:sponsorDebit,decimals:mintState.decimals,tokenProgram}] : [])]);
     const instruction=await this.write.instruction("claimOperatorRevenue",{revenueEpoch:epoch,
       maxSponsorDebit:integerBN(sponsorDebit,"maxSponsorDebit"),maxDebit:integerBN(debit,"maxDebit"),minimumCredit:integerBN(params.minimumCredit??0,"minimumCredit")},
-      {accounts:{market,revenue,recipient,feeSponsor:sponsor,sponsorAssetAccount:sponsorAccount,assetMint:mint,reserveVault:side.reserveVault,recipientAssetAccount:ata,
+      {accounts:{market,futarchyAuthority:deriveFutarchyAuthorityAddress(this.program.programId)[0],revenue,recipient,feeSponsor:sponsor,sponsorAssetAccount:sponsorAccount,assetMint:mint,reserveVault:side.reserveVault,recipientAssetAccount:ata,
         tokenProgram:TOKEN_PROGRAM_ID,token2022Program:TOKEN_2022_PROGRAM_ID},remainingAccounts:[...hook,...(params.remainingAccounts??[])]});
     const recipientMustSign=!sponsor && shortfall>0n;
     if(recipientMustSign)instruction.keys.find(key=>key.pubkey.equals(recipient))!.isSigner=true;

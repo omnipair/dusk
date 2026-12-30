@@ -33,8 +33,10 @@ and fee.
 
 Each fresh junior exit request charges a fixed **50 bps** in receipt units,
 rounded up, so splitting an exit across requests or owners never lowers its
-total fee. The fee never takes the last receipt: a one-receipt request pays
-nothing, so every holder can still exit. Every request matures after **ten
+total fee. A request must leave at least one receipt after the fee. One
+receipt reverts without charge. Two pay one and queue one. A holder with
+one receipt must combine it with more to request an exit. Existing tickets
+retain their net amounts. Every request matures after **ten
 protocol days** (4,320,000 slots), regardless of request size or queue depth.
 Tickets requested in the same slot share a maturity and a two-day exercise
 window. The short-notice devnet build uses 2,500 slots for notice.

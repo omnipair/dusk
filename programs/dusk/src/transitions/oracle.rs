@@ -119,8 +119,8 @@ impl Market {
         }
         policy.validate()?;
         let observation = policy.read(accounts, clock, self.base_side.asset_mint, self.quote_side.asset_mint)?;
-        if self.base_side.shares.srlp_supply == 0 {
-            // Before the guided first deposit only.
+        if self.awaits_first_liquidity() {
+            // A reset retains locked receipts but needs a new launch price.
             policy.require_launch_resolution(accounts)?;
         }
         let previous = self.oracle.last_observation;

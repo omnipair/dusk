@@ -24,8 +24,9 @@ export function riskCoverageSignalNad(
   if (assetHlpFundingDebt > assetDebt) throw new Error("Asset funding exceeds total asset debt");
   if (assetDebt === 0n) return null;
   if (totalCoveredDebtValue === 0n) throw new Error("Covered debt value is zero for an indebted asset");
-  // Match the native bps utilization input, including its floor rounding.
+  // The controller rounds utilization up. Display and governance still round down.
   const publicDebt = assetDebt - assetHlpFundingDebt;
-  const utilizationBps = publicDebt === 0n ? 0n : publicDebt * 10_000n / (publicDebt + assetCash);
+  const supplied = publicDebt + assetCash;
+  const utilizationBps = publicDebt === 0n ? 0n : (publicDebt * 10_000n + supplied - 1n) / supplied;
   return juniorFundedValue * ((10_000n - utilizationBps) * 100_000n) / totalCoveredDebtValue;
 }

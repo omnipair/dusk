@@ -1070,30 +1070,6 @@ impl DailyBorrowBucket {
         self.last_decay_slot = current_slot;
         Ok(())
     }
-
-    pub fn record_borrow(&mut self, amount: u64, limit: u64, current_slot: u64, period_ms: u64) -> Result<()> {
-        self.decay_to_slot(limit, current_slot, period_ms)?;
-        let next_bucket = self
-            .borrowed_bucket
-            .checked_add(amount)
-            .ok_or(ErrorCode::MarketMathOverflow)?;
-        require_gte!(limit, next_bucket, ErrorCode::DailyLimitExceeded);
-        self.borrowed_bucket = next_bucket;
-        Ok(())
-    }
-
-    /// Repaid funding frees today's capacity again. Subtracting before the
-    /// next decay gives the same bucket as decaying first: both equal
-    /// max(0, bucket - released - repaid).
-    pub fn record_repayment(&mut self, principal: u64) {
-        self.borrowed_bucket = self.borrowed_bucket.saturating_sub(principal);
-    }
-
-    pub fn remaining(&self, limit: u64, current_slot: u64, period_ms: u64) -> Result<u64> {
-        let mut decayed = *self;
-        decayed.decay_to_slot(limit, current_slot, period_ms)?;
-        Ok(limit.saturating_sub(decayed.borrowed_bucket))
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1171,16 +1147,8 @@ pub(crate) fn accrue_side<const REPORT: bool>(
         return Ok(None);
     }
     let dt_ms = slots_to_ms(last_accrual_slot, current_slot).ok_or(ErrorCode::MarketMathOverflow)?;
-    let (cash, live) = match asset {
-        MarketAsset::Base => (
-            market.base_side.reserves.cash_reserve as u128,
-            market.base_side.reserves.live_reserve,
-        ),
-        MarketAsset::Quote => (
-            market.quote_side.reserves.cash_reserve as u128,
-            market.quote_side.reserves.live_reserve,
-        ),
-    };
+    let cash = u128::from(market.side(asset).reserves.cash_reserve);
+    let live = market.live_with_spot_inventory(asset)?;
     let hlp_live = market.hlp_live_reserve(asset)?;
     let cash_backed_before = live
         .checked_sub(cash)
@@ -1265,10 +1233,10 @@ pub(crate) fn accrue_side<const REPORT: bool>(
             vault.funding_apr_ema_nad,
             rate,
             vault.funding_apr_ema_last_slot,
-            current_slot,
+            accrued_to_slot,
             HLP_FUNDING_APR_EMA_HALF_LIFE_MS,
         );
-        vault.funding_apr_ema_last_slot = current_slot;
+        vault.funding_apr_ema_last_slot = accrued_to_slot;
     }
     let (next_index, next_remainder, debt_after) = bounded;
     let markup = u128::from(market.protocol_interest_markup_bps);
@@ -1437,6 +1405,8 @@ impl Market {
     /// Record each side's principal at the slot's first accrual, before the
     /// slot's first instruction changes it.
     pub(crate) fn record_slot_principal(&mut self, current_slot: u64) {
+        self.base_side.mature_spot_fees(current_slot);
+        self.quote_side.mature_spot_fees(current_slot);
         if self.debt.slot_principal_slot != current_slot {
             self.debt.slot_base_principal = self.debt.principal(MarketAsset::Base);
             self.debt.slot_quote_principal = self.debt.principal(MarketAsset::Quote);

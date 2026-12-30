@@ -82,6 +82,7 @@ impl<'info> ConvertTranche<'info> {
             a.event_authority.to_account_info(),
             &a.futarchy_authority,
         )?;
+        a.market.reconcile_live_srlp_supply(a.senior_mint.supply)?;
         a.market.reconcile_junior_receipts(a.junior_mint.supply)?;
         a.market.checkpoint_junior_seed()?;
         // No fee flush is needed first: swap-fee allocation carries forward

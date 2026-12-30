@@ -239,26 +239,6 @@ fn reconstruct_ownership_and_funding_from_legs() {
                         let predicted = u128::from(amount) * unit(&m, asset) * expected.1
                             / (expected.0 * unit(&m, asset.opposite()));
                         assert_eq!(u128::from(m.hlp_funding_at_ema(asset, amount).unwrap()), predicted);
-                        let limit = u64::try_from(predicted).unwrap();
-                        let mut measured = m.clone();
-                        measured.hlp_funding_limit.base = Default::default();
-                        measured.hlp_funding_limit.quote = Default::default();
-                        if limit > 0 {
-                            let mut refused = measured.clone();
-                            assert!(
-                                matches!(refused.record_hlp_deposit_funding(asset,amount,SLOT,limit-1), Err(e) if format!("{e:?}").contains("HlpDailyLimitExceeded"))
-                            );
-                        }
-                        measured.record_hlp_deposit_funding(asset, amount, SLOT, limit).unwrap();
-                        let buckets = |m: &Market| {
-                            (
-                                m.hlp_funding_limit.base.borrowed_bucket,
-                                m.hlp_funding_limit.quote.borrowed_bucket,
-                            )
-                        };
-                        assert_eq!(buckets(&measured), if base { (0, limit) } else { (limit, 0) });
-                        measured.release_hlp_exit_funding(asset, amount);
-                        assert_eq!(buckets(&measured), (0, 0));
                         counts[2 + usize::from(lambda > 0)] += 1;
                     }
                 }

@@ -104,6 +104,15 @@ def payout (f : Fee) (residual value basis room : ℕ) : Payout :=
 
 variable {residual value basis room : ℕ}
 
+/-- Net immediate credit plus one withdrawal at the quoted transfer fee. -/
+def Payout.ownerCredit (p : Payout) (fee : Fee) : ℕ := fee.net p.owner + fee.net p.parked
+
+/-- The single-transfer quote is an upper bound on what the two legs pay. -/
+theorem payout_split_credit (hr : f.rate ≤ 10000) (p : Payout) :
+    p.ownerCredit f ≤ f.net (p.owner + p.parked) ∧
+    f.net (p.owner + p.parked) ≤ p.ownerCredit f + max 1 f.most :=
+  net_two hr
+
 /-- **The whole residual is handed out.** -/
 theorem payout_conserved :
     let p := payout f residual value basis room

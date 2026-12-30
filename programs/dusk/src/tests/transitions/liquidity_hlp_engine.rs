@@ -373,14 +373,19 @@ fn h_lp_exit_survives_stale_reference_after_concentrated_swap() {
 
                 let preview = market.quote_hlp_withdrawal(target, slice).unwrap();
                 let exit = market.withdraw_single_sided(target, slice).unwrap();
-                assert_eq!(exit.target_amount_out, preview);
+                let units = exit.opposite_amount_out;
+                let mark = current_hlp_curve_prices(&market).unwrap().base_in_quote_e18();
+                let value = market.spot_convert(target.opposite(),units.unsigned_abs() as u64,mark,
+                    if units < 0 {Rounding::Up} else {Rounding::Down}).unwrap();
+                let net = i128::from(exit.target_amount_out) + units.signum()*i128::from(value);
+                assert_eq!(net, i128::from(preview));
                 // What the trade's rounding took from the vault, the trade paid
                 // its holders; it waits with their swap fees.
                 let paid = match target {
                     MarketAsset::Base => swap.quote.settlement_rounding.base_vault,
                     MarketAsset::Quote => swap.quote.settlement_rounding.quote_vault,
                 };
-                assert!((exit.target_amount_out + paid).abs_diff(baseline) <= 4);
+                assert!((preview + paid).abs_diff(baseline) <= 4);
 
                 // A trader who moves the price, exits their hLP, then reverses
                 // the trade does not extract value in this zero/30-bps fixture.
@@ -410,7 +415,7 @@ fn h_lp_exit_survives_stale_reference_after_concentrated_swap() {
                         None,
                     )
                     .unwrap();
-                let gain_at_initial_price = i128::from(exit.target_amount_out) - i128::from(baseline)
+                let gain_at_initial_price = i128::from(exit.target_amount_out) + units - i128::from(baseline)
                     + i128::from(reverse_quote.amount_out)
                     - i128::from(amount_in);
                 assert!(gain_at_initial_price <= 0, "fee={fee_bps}, target={target:?}, input={asset_in:?}");
@@ -1180,7 +1185,18 @@ fn hlp_entries_never_fail_on_whole_atom_rounding() {
                             MarketAsset::Quote => before.quote_hlp_vault.hlp_supply,
                         });
                         let supply_after = if vault == target { u128::from(receipt.hlp_supply) } else { supply };
-                        let nav = |m: &Market| hlp_share_nav_nad_with_prices(m, vault, prices).unwrap();
+                        // New receipts own part of both the neutral claim and
+                        // the signed spot balance, at the same pre-entry mark.
+                        let nav = |m: &Market| {
+                            let mut value = i128::try_from(hlp_share_nav_nad_with_prices(m, vault, prices).unwrap()).unwrap();
+                            let held = m.hlp_funding_limit.spot_position(vault);
+                            for asset in [MarketAsset::Base, MarketAsset::Quote] {
+                                let n = held.amount(asset);
+                                let marked = asset_value_in_target_nad_with_prices(m, prices, asset, n.unsigned_abs() as u64, vault).unwrap();
+                                value += n.signum() * i128::try_from(marked).unwrap();
+                            }
+                            u128::try_from(value).unwrap()
+                        };
                         let atom = |asset| asset_value_in_target_nad_with_prices(&before, prices, asset, 1, vault).unwrap();
                         let coarser_atom = atom(MarketAsset::Base).max(atom(MarketAsset::Quote)).max(1);
                         assert!(nav(&market) * supply / supply_after + 3 * coarser_atom >= nav(&before));
@@ -1324,7 +1340,11 @@ fn an_hlp_exit_whose_borrowed_surplus_sells_for_nothing_goes_through() {
                 let amount = next(exiting.quote_hlp_vault.hlp_supply / 2).max(1);
                 let quoted = exiting.quote_hlp_withdrawal(MarketAsset::Quote, amount).unwrap();
                 let receipt = exiting.withdraw_single_sided(MarketAsset::Quote, amount).unwrap();
-                assert_eq!(receipt.target_amount_out, quoted);
+                let units = receipt.opposite_amount_out;
+                let mark = current_hlp_curve_prices(&market).unwrap().base_in_quote_e18();
+                let value = market.spot_convert(MarketAsset::Base, units.unsigned_abs() as u64,mark,
+                    if units < 0 {Rounding::Up} else {Rounding::Down}).unwrap();
+                assert_eq!(i128::from(receipt.target_amount_out) + units.signum()*i128::from(value), i128::from(quoted));
                 exiting.assert_market_invariants().unwrap();
                 exits += 1;
             }

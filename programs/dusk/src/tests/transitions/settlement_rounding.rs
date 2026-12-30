@@ -115,12 +115,12 @@ fn enter(market: &Market, target: MarketAsset, amount: u64) -> Option<(Market, u
     Some((market, receipt.hlp_amount))
 }
 
-fn leave(market: &Market, target: MarketAsset, hlp: u64) -> Option<(Market, u64)> {
+fn leave(market: &Market, target: MarketAsset, hlp: u64) -> Option<(Market, u64, i64)> {
     let mut market = ready(market);
     let receipt = market.withdraw_single_sided(target, hlp).ok()?;
     market.finalize_amm_transition_and_observe_risk(SLOT).ok()?;
     market.assert_market_invariants().unwrap();
-    Some((market, receipt.target_amount_out))
+    Some((market, receipt.target_amount_out, receipt.opposite_amount_out.try_into().ok()?))
 }
 
 /// A two times position on `margin` of the debt asset.
@@ -173,11 +173,24 @@ fn rescue(market: &Market, target: MarketAsset, times: u64) -> Option<(Market, [
     for _ in 0..times {
         let mut next = market.clone();
         let Ok((quote, resumed)) = next.price_hlp_flash_recovery(target, fee, fee) else { break };
-        assert!(!quote.full);
+        // This comparison covers partial rescues only. Full terminal
+        // settlements require the separate loss waterfall.
+        if quote.full {break;}
+        // A paired purchase pays a declared inventory incentive. Check
+        // the price at both references, then debit that explicit reward
+        // from the keeper cash used by this *rounding* comparison.
+        let mut incentive = 0;
+        if resumed == 0 {
+            assert!(quote.discount_bps <= 5);
+            let fair = next.spot_convert(target.opposite(), quote.payment,
+                next.current_concentrated_spot_price_e18().unwrap().unwrap(), Rounding::Up).unwrap();
+            incentive = quote.collateral_credit.saturating_sub(fair);
+            assert!(u128::from(incentive) * 10_000 <= u128::from(quote.collateral_credit) * u128::from(quote.discount_bps));
+        }
         next.begin_hlp_flash_recovery(quote).ok()?;
         next.settle_hlp_flash_recovery(quote, resumed, SLOT).ok()?;
         next.assert_market_invariants().unwrap();
-        cash[usize::from(target == Quote)] += quote.collateral_credit as i64;
+        cash[usize::from(target == Quote)] += (quote.collateral_credit - incentive) as i64;
         cash[usize::from(target == Base)] -= quote.payment as i64;
         market = next;
     }
@@ -302,7 +315,8 @@ impl Mark {
         let vault = if target == Base { &market.base_hlp_vault } else { &market.quote_hlp_vault };
         let share = vault.srlp_shares as f64 / market.base_side.shares.srlp_supply as f64;
         let debt = Debt::shares_to_debt(vault.debt_shares, market.debt.borrow_index(target.opposite())).unwrap() as f64;
-        let claim = |asset| market.curve_reserve(asset).unwrap() as f64 * share;
+        let claim = |asset| market.curve_reserve(asset).unwrap() as f64 * share
+            + market.hlp_funding_limit.spot_position(target).amount(asset) as f64;
         self.pair(market, claim(Base), claim(Quote)) - self.value(market, target.opposite(), debt)
     }
 
@@ -312,7 +326,9 @@ impl Mark {
         let junior = market.tranches.junior_reserve_shares as f64;
         let principal = |part: f64| {
             // Funding a vault owes is the LPs' already, as interest.
-            let backed = |asset| market.curve_reserve(asset).unwrap() as f64 - market.hlp_funding_debt(asset).unwrap() as f64;
+            let backed = |asset| market.curve_reserve(asset).unwrap() as f64 - market.hlp_funding_debt(asset).unwrap() as f64
+                + market.hlp_funding_limit.spot_position(Base).amount(asset) as f64
+                + market.hlp_funding_limit.spot_position(Quote).amount(asset) as f64;
             (self.pair(market, backed(Base), backed(Quote)) - self.vault(market, Base) - self.vault(market, Quote)) * part / shares
         };
         self.pair(market, fees(market, owner, Base), fees(market, owner, Quote))
@@ -366,7 +382,10 @@ fn round_trip(market: &Market, kind: u64, asset: MarketAsset, amount: u64, part:
     let (market, back) = match kind {
         0 => {
             let (market, hlp) = enter(market, asset, amount)?;
-            leave(&market, asset, hlp)?
+            let (market,back,opposite) = leave(&market, asset, hlp)?;
+            let mut net = own(back as i64 - amount as i64);
+            net[usize::from(asset == Base)] = opposite;
+            return Some((market,net));
         }
         1 => {
             let (market, out) = swap(market, asset, amount)?;
@@ -431,6 +450,17 @@ fn no_round_trip_earns_the_settlement_rounding() {
         Shape { pushed: Some((Base, 2)), vaults: [4, 4], ..BTC },
         Shape { decimals: [2, 2], pool: [100_137_123, 100_137_077], pushed: Some((Quote, 3)), vaults: [5, 5], fee_bps: 1, ..BTC },
         Shape { decimals: [2, 2], pool: [100_137_123, 100_137_077], pushed: Some((Base, 3)), vaults: [5, 5], fee_bps: 1, ..BTC },
+        // Include uncovered, balanced and mirror-image books. Exercise
+        // leveraged closes even when an earlier extreme swap on another
+        // book would have exhausted its available cash.
+        Shape { vaults: [0, 0], ..BTC },
+        Shape { vaults: [4, 4], ..BTC },
+        Shape { vaults: [0, 4], ..BTC },
+        Shape { vaults: [4, 0], ..BTC },
+        Shape { vaults: [4, 40], amplification: 4, ..BTC },
+        Shape { vaults: [40, 4], amplification: 4, ..BTC },
+        Shape { decimals: [6,6], pool: [1_000_000_000_000,1_000_000_000_000], vaults: [4,4], ..BTC },
+        Shape { decimals: [6,6], pool: [1_000_000_000_000,1_000_000_000_000], vaults: [4,4], amplification: 4, ..BTC },
     ];
     let mut ran = [0_u32; ROUND_TRIPS];
     for (index, shape) in shapes.iter().enumerate() {

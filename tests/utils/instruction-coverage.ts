@@ -147,7 +147,7 @@ const COMPUTE_SCENARIO_BASELINES: Partial<
   deep_recenter_hlp: { measuredMaximum: 557_379n, ceiling: 613_117n },
   concentrated_hlp_active: { measuredMaximum: 322_198n, ceiling: 354_418n },
   concentrated_hlp_funding_interest: { measuredMaximum: 322_198n, ceiling: 354_418n },
-  joint_shock_hlp_same_slot: { measuredMaximum: 162_340n, ceiling: 178_574n },
+  joint_shock_hlp_same_slot: { measuredMaximum: 178_881n, ceiling: 196_770n },
   joint_shock_hlp_one_day: { measuredMaximum: 339_771n, ceiling: 373_749n },
   hlp_active: { measuredMaximum: 135_825n, ceiling: 149_408n },
   token_2022_swap: { measuredMaximum: 109_412n, ceiling: 120_354n },
@@ -241,6 +241,7 @@ const DUSK_INSTRUCTIONS = [
   "removeLiquidity",
   "setYieldRecipient",
   "setHarvestAuthority",
+  "previewHlpExit",
   "previewHlpFlash",
   "beginHlpFlash",
   "settleHlpFlash",
@@ -283,6 +284,7 @@ const DUSK_INSTRUCTIONS = [
   "previewBorrowPositionCapacity",
   "depositSingleSided",
   "withdrawSingleSided",
+  "withdrawSingleSidedInKind",
 ];
 
 const ALL_INSTRUCTIONS = DUSK_INSTRUCTIONS;

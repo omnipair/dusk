@@ -150,6 +150,7 @@ async function main() {
         quoteMint,
         srlpMint,
         targetHlpMint: baseHlpMint,
+        oppositeHlpMint: quoteHlpMint,
         baseReserveVault: new PublicKey(market.baseReserveVault),
         quoteReserveVault: new PublicKey(market.quoteReserveVault),
         ownerTargetAccount: traderBaseAccount.address,

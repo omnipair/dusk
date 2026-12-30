@@ -88,6 +88,9 @@ pub struct SingleSidedLiquidityReceipt {
     pub hlp_amount: u64,
     pub hlp_supply: u64,
     pub target_amount_out: u64,
+    /// Raw reserve movement to the holder. Negative requires owner payment.
+    pub opposite_amount_out: i128,
+    pub forfeited_opposite: u64,
     // Released principal retained in custody for protocol revenue.
     pub forfeited_principal: u64,
     pub debt_repaid: u64,
@@ -784,6 +787,7 @@ impl HlpTerminalWaterfallPlan {
         )
         .map_err(|_| ErrorCode::MarketMathOverflow)?
         .min(market.side(borrowed_asset).reserves.cash_reserve);
+        market.retire_spot_position(self.target_asset)?;
         market.base_side.shares.burn(self.expected_srlp_shares)?;
         market.quote_side.shares.burn(self.expected_srlp_shares)?;
         if self.expected_target_hlp_live > 0 {
@@ -923,9 +927,17 @@ impl Market {
             MarketAsset::Base => self.base_hlp_vault,
             MarketAsset::Quote => self.quote_hlp_vault,
         };
-        let target_claim = hlp_full_underlying_amount(self, target_asset, target_asset)?;
+        let target_claim = self.spot_claim(
+            target_asset,
+            target_asset,
+            hlp_full_underlying_amount(self, target_asset, target_asset)?,
+        )?;
         let borrowed_asset = target_asset.opposite();
-        let borrowed_claim = hlp_full_underlying_amount(self, target_asset, borrowed_asset)?;
+        let borrowed_claim = self.spot_claim(
+            target_asset,
+            borrowed_asset,
+            hlp_full_underlying_amount(self, target_asset, borrowed_asset)?,
+        )?;
         let value =
             self.hlp_ema_collateral_value_in_borrowed(target_asset, target_claim, borrowed_claim, observation_slot)?;
         let debt = u64::try_from(Debt::shares_to_debt(
@@ -966,6 +978,9 @@ impl Market {
         protocol_fee_bps: u16,
     ) -> Result<HlpTerminalWaterfallPlan> {
         self.require_hlp_flash_idle(target_asset)?;
+        if self.hlp_funding_limit.spot_position(target_asset) != Default::default() {
+            self.require_hlp_flash_idle(target_asset.opposite())?;
+        }
         checkpoint_hlp_yield_from_srlp(self, target_asset)?;
         let vault = match target_asset {
             MarketAsset::Base => self.base_hlp_vault,
@@ -1811,7 +1826,10 @@ impl Market {
                 MarketAsset::Base => &market.base_hlp_vault,
                 MarketAsset::Quote => &market.quote_hlp_vault,
             };
-            supply_before > 0 && !vault.terminal_settled && vault.holds_nothing()
+            supply_before > 0
+                && !vault.terminal_settled
+                && vault.holds_nothing()
+                && market.hlp_funding_limit.spot_position(target_asset) == Default::default()
         };
         require!(
             !restart || u128::from(supply_before) * HLP_DUST_RESTART_DEPOSIT_MULTIPLE <= u128::from(deposit_amount),
@@ -1947,6 +1965,7 @@ impl Market {
         };
         market.publish_hlp_leftovers()?;
         require_gte!(hlp_amount, min_hlp_amount, ErrorCode::SlippageExceeded);
+        market.record_spot_liquidity(Some(target_asset), hlp_amount, true);
         let post_prices = current_hlp_curve_prices(market)?;
         for asset in [MarketAsset::Base, MarketAsset::Quote] {
             let Some((old_supply, reference, pre_entry)) = before[asset.code() as usize] else {
@@ -2046,7 +2065,28 @@ impl Market {
         )?;
         let debt_repaid = hlp_exit_debt_repaid(vault.debt_shares, debt_shares, self.debt.borrow_index(borrowed_asset))?;
         let gross = settled_close_target_amount(self, target_asset, target_redeemed, borrowed_redeemed, debt_repaid)?;
-        proportional(gross, hlp_amount, redeemed)
+        let position = self
+            .hlp_funding_limit
+            .spot_position(target_asset)
+            .portion(redeemed, supply)?;
+        let units = position.amount(borrowed_asset);
+        let value = if units == 0 {
+            0
+        } else {
+            let price = current_hlp_curve_prices(self)?.base_in_quote_e18();
+            self.spot_convert(
+                borrowed_asset,
+                units.unsigned_abs() as u64,
+                price,
+                if units < 0 { Rounding::Up } else { Rounding::Down },
+            )?
+        };
+        let marked = i128::from(gross) + position.amount(target_asset) + units.signum() * i128::from(value);
+        proportional(
+            u64::try_from(marked.max(0)).map_err(|_| ErrorCode::MarketMathOverflow)?,
+            hlp_amount,
+            redeemed,
+        )
     }
 
     /// Withdrawable principal NAV per hLP token in NAD. hLP token decimals
@@ -2056,116 +2096,6 @@ impl Market {
         let output = self.quote_hlp_withdrawal(target_asset, hlp_amount)?;
         let value = mul_div_u128(output as u128, NAD as u128, hlp_amount as u128)?;
         u64::try_from(value).map_err(|_| ErrorCode::MarketMathOverflow.into())
-    }
-
-    /// The funding a vault holds to hedge `amount` of its target asset at the
-    /// symmetric EMA price. A vault hedges on the pool's ownership basis: the
-    /// priced curve plus what lies off it (the unpriced remainder of paid
-    /// funding and a frozen vault's carve-outs). That difference is stored and
-    /// no swap moves it, so it is carried from the curve's point at the spot
-    /// price to its point at the EMA, where the basis's ratio sizes the hedge.
-    /// A swap in the same transaction moves neither the EMA nor the carry; at
-    /// an EMA equal to the spot price this is the deposit's own sizing.
-    pub(crate) fn hlp_funding_at_ema(&self, target: MarketAsset, amount: u64) -> Result<u64> {
-        let basis = self.hlp_basis_at_ema(target)?;
-        self.hlp_funding_on_basis(target, amount, basis)
-    }
-
-    /// The ownership basis `hlp_funding_at_ema` sizes a hedge on, as
-    /// `(target, borrowed)` reserves in market amount units.
-    pub(crate) fn hlp_basis_at_ema(&self, target: MarketAsset) -> Result<(u128, u128)> {
-        if self.oracle.policy.lambda_bps > 0 {
-            // An oracle-guided market: an oracle report moves its price
-            // without moving reserves, which the curve's geometry would
-            // magnify. Count the deposit at its value at the symmetric EMA
-            // price instead (decided with the user, 2026-12-24).
-            let price = match target {
-                MarketAsset::Base => self.risk.base_price_ema_e18,
-                MarketAsset::Quote => self.risk.quote_price_ema_e18,
-            };
-            require!(price > 0, ErrorCode::InvalidSettlementPrice);
-            return Ok((crate::constants::PRICE_SCALE, price));
-        }
-        let ema = self.risk.base_price_ema_e18;
-        let cache = self.amm.concentrated_curve_cache;
-        let geometry = cache.geometry()?;
-        let spot = self
-            .current_concentrated_spot_price_e18()?
-            .ok_or(ErrorCode::InsufficientLiquidity)?;
-        let at_spot = geometry.point_at_price_e18_prevalidated(spot, cache.tail_liquidity)?;
-        let at_ema = geometry.point_at_price_e18_prevalidated(ema, cache.tail_liquidity)?;
-        let (basis_base, basis_quote) = self.integrated_curve_state_nad()?.ownership_basis()?;
-        let carry = |ema: u128, basis: u128, spot: u128| -> Result<u128> {
-            let signed = |value: u128| i128::try_from(value).map_err(|_| ErrorCode::MarketMathOverflow);
-            let value = signed(ema)?
-                .checked_add(signed(basis)?)
-                .and_then(|value| value.checked_sub(signed(spot).ok()?))
-                .ok_or(ErrorCode::MarketMathOverflow)?;
-            u128::try_from(value).map_err(|_| ErrorCode::InsufficientLiquidity.into())
-        };
-        let base = carry(at_ema.base_reserve, basis_base, at_spot.base_reserve)?;
-        let quote = carry(at_ema.quote_reserve, basis_quote, at_spot.quote_reserve)?;
-        let (target_reserve, borrowed_reserve) = match target {
-            MarketAsset::Base => (base, quote),
-            MarketAsset::Quote => (quote, base),
-        };
-        require!(target_reserve > 0, ErrorCode::InsufficientLiquidity);
-        Ok((target_reserve, borrowed_reserve))
-    }
-
-    /// The funding a hedge of `amount` takes on `basis` (see `hlp_basis_at_ema`).
-    pub(crate) fn hlp_funding_on_basis(&self, target: MarketAsset, amount: u64, basis: (u128, u128)) -> Result<u64> {
-        let (target_reserve, borrowed_reserve) = basis;
-        let amount_nad = self.normalize_amount(u128::from(amount), self.side(target).asset_decimals)?;
-        let funding_nad = mul_div_u128(amount_nad, borrowed_reserve, target_reserve)?;
-        self.denormalize_amount_floor(funding_nad, self.side(target.opposite()).asset_decimals)
-    }
-
-    /// The day's hLP funding limit for deposits into `target`'s vault: a share
-    /// of the borrowed asset's borrow depth, as for the borrow limit.
-    pub(crate) fn hlp_daily_funding_limit(&self, target: MarketAsset) -> Result<u64> {
-        self.daily_limit_for_side(target.opposite(), self.hlp_funding_limit.max_daily_bps)
-    }
-
-    /// Frees the day's capacity an hLP exit's payout carries, at the measure a
-    /// deposit counts. Run on the final curve, as the count is. An exit never
-    /// fails on it: without a price to measure at, the capacity drains with
-    /// time instead.
-    pub(crate) fn release_hlp_exit_funding(&mut self, target: MarketAsset, payout: u64) {
-        let freed = self.hlp_funding_at_ema(target, payout).unwrap_or(0);
-        self.hlp_funding_limit
-            .bucket_mut(target.opposite())
-            .record_repayment(freed);
-    }
-
-    /// Counts an hLP deposit against the day's funding limit for the asset its
-    /// vault borrows, on the final curve after the deposit, measured, like the borrow limit, on that asset's borrow
-    /// depth. A deposit past it is refused. It counts the funding the deposit
-    /// carries at the EMA price, and an exit frees the same measure of its
-    /// payout, so a push around either moves nothing.
-    /// `limit` is the day's limit sized on the pool before the deposit
-    /// (`hlp_daily_funding_limit`), so a deposit does not change its own
-    /// allowance and the deposit preview quotes it exactly.
-    pub(crate) fn record_hlp_deposit_funding(
-        &mut self,
-        target: MarketAsset,
-        deposit_credit: u64,
-        slot: u64,
-        limit: u64,
-    ) -> Result<()> {
-        let added = self.hlp_funding_at_ema(target, deposit_credit)?;
-        if added == 0 {
-            return Ok(());
-        }
-        let borrowed = target.opposite();
-        let period_ms = self.hlp_funding_limit.risk.hlp_period_ms();
-        let bucket = self.hlp_funding_limit.bucket_mut(borrowed);
-        require_gte!(
-            bucket.remaining(limit, slot, period_ms)?,
-            added,
-            ErrorCode::HlpDailyLimitExceeded
-        );
-        bucket.record_borrow(added, limit, slot, period_ms)
     }
 
     /// Settles all the funding the active vaults owe, as every swap does, with
@@ -2306,6 +2236,7 @@ impl Market {
             MarketAsset::Quote => &market.quote_hlp_vault,
         };
         let (redeemed, supply) = vault.exit_principal_shares(hlp_amount)?;
+        let position = market.take_spot_position(target_asset, redeemed, supply)?;
         let mut receipt = match target_asset {
             MarketAsset::Base => {
                 let srlp_amount = proportional(market.base_hlp_vault.srlp_shares, redeemed, supply)?;
@@ -2485,7 +2416,19 @@ impl Market {
                 }
             }
         };
+        receipt.target_amount_out =
+            u64::try_from(i128::from(receipt.target_amount_out) + position.amount(target_asset))
+                .map_err(|_| ErrorCode::HlpSettlementUnavailable)?;
+        receipt.opposite_amount_out = position.amount(target_asset.opposite());
+        market.record_spot_liquidity(Some(target_asset), hlp_amount, false);
         if redeemed != hlp_amount {
+            // A forfeited debt cannot be billed to the last live owner.
+            // Counterflow or paid inventory rescue must settle it first.
+            require!(receipt.opposite_amount_out >= 0, ErrorCode::HlpSettlementUnavailable);
+            let opposite = receipt.opposite_amount_out as u64;
+            let owner = proportional(opposite, hlp_amount, redeemed)?;
+            receipt.forfeited_opposite = opposite - owner;
+            receipt.opposite_amount_out = owner.into();
             let holder_out = proportional(receipt.target_amount_out, hlp_amount, redeemed)?;
             receipt.forfeited_principal = receipt.target_amount_out - holder_out;
             receipt.target_amount_out = holder_out;
@@ -3133,9 +3076,32 @@ fn hlp_nav_bounds(market: &Market, target_asset: MarketAsset, prices: HlpCurvePr
     let own = claim(target_asset)?;
     let other = claim(borrowed)?;
     let net = |x: u128, y: u128, rounding| -> Result<u128> {
-        let owed = prices.convert(debt, borrowed, target_asset, rounding)?;
-        x.checked_add(y)
-            .ok_or(ErrorCode::MarketMathOverflow)?
+        let mut owed = prices.convert(debt, borrowed, target_asset, rounding)?;
+        let mut assets = x.checked_add(y).ok_or(ErrorCode::MarketMathOverflow)?;
+        let position = market.hlp_funding_limit.spot_position(target_asset);
+        for asset in [target_asset, borrowed] {
+            let n = position.amount(asset);
+            if n == 0 {
+                continue;
+            }
+            let units = precise(market.normalize_amount(n.unsigned_abs(), market.side(asset).asset_decimals)?)?;
+            let (balance, round) = if n < 0 {
+                (&mut owed, rounding)
+            } else {
+                (
+                    &mut assets,
+                    if rounding == Rounding::Up {
+                        Rounding::Down
+                    } else {
+                        Rounding::Up
+                    },
+                )
+            };
+            *balance = balance
+                .checked_add(prices.convert(units, asset, target_asset, round)?)
+                .ok_or(ErrorCode::MarketMathOverflow)?;
+        }
+        assets
             .checked_sub(owed)
             .ok_or_else(|| ErrorCode::Undercollateralized.into())
     };
@@ -3514,3 +3480,6 @@ include!("../../../tests/support/hlp_engine.rs");
 
 #[path = "installed_hedge.rs"]
 mod installed_hedge;
+
+#[cfg(test)]
+include!("../../../tests/support/legacy_hlp_capacity.rs");

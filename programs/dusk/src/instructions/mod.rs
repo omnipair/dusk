@@ -34,3 +34,6 @@ pub use hlp_flash::*;
 
 mod operator_revenue;
 pub use operator_revenue::*;
+
+#[cfg(test)]
+include!("../tests/support/reserve_custody.rs");

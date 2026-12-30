@@ -4,7 +4,7 @@ use anchor_spl::token_interface::Mint;
 
 use super::{
     accounts::{require_supported_asset_mint, validate_lp_mint},
-    leverage_collateral_fee, leverage_collateral_liquidation_fee, reconcile_live_hlp_supply,
+    leverage_collateral_fee, leverage_collateral_liquidation_fee, reconcile_hlp_entry_supplies,
     validate_hlp_authority_pdas,
 };
 
@@ -440,6 +440,14 @@ pub struct SwapPreview {
     pub output_transfer_fee: u64,
     /// Spendable output credited to the recipient; the value checked by `min_asset_out`.
     pub net_amount_out: u64,
+    /// Included in the divergence and total input debits. Paid to LPs.
+    pub maturity_fee_debit: u64,
+    /// Base and quote vault input charged for new risk. Included in the
+    /// divergence and total input debits, credited only to the owning vault.
+    pub inventory_fee_debit: [u64; 2],
+    pub hlp_input: [u64; 2],
+    pub hlp_output: [u64; 2],
+    pub hlp_carry_output: [u64; 2],
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -1000,6 +1008,12 @@ impl<'info> PreviewSwap<'info> {
             hlp_recovery_critical: quote.recovery.critical,
             output_transfer_fee,
             net_amount_out,
+            maturity_fee_debit: quote.fee.maturity_debit,
+            inventory_fee_debit: quote.fee.spot_fills.premium,
+            hlp_input: quote.fee.spot_fills.input,
+            hlp_output: quote.fee.spot_fills.output,
+            // Retain the wire field. Existing positions no longer charge subsequent orders.
+            hlp_carry_output: [0; 2],
         })
     }
 }
@@ -1232,6 +1246,7 @@ pub struct PreviewHlpDepositCapacity<'info> {
     pub base_mint: Box<InterfaceAccount<'info, Mint>>,
     pub quote_mint: Box<InterfaceAccount<'info, Mint>>,
     pub target_hlp_mint: Box<InterfaceAccount<'info, Mint>>,
+    pub opposite_hlp_mint: Box<InterfaceAccount<'info, Mint>>,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -1304,11 +1319,19 @@ impl<'info> PreviewHlpDepositCapacity<'info> {
             MarketAsset::Quote => &accounts.quote_mint,
         };
         validate_lp_mint(&accounts.target_hlp_mint, market_key, target_mint.decimals)?;
+        let opposite = accounts.market.side(target.opposite());
+        require_keys_eq!(
+            accounts.opposite_hlp_mint.key(),
+            opposite.hlp_mint,
+            ErrorCode::InvalidLpMintKey
+        );
+        validate_lp_mint(&accounts.opposite_hlp_mint, market_key, opposite.asset_decimals)?;
         let clock = Clock::get()?;
         let (mut status, mut funding_limit_net, min_first_deposit_net) = preview_hlp_funding_limit(
             &mut accounts.market,
             target,
             accounts.target_hlp_mint.supply,
+            accounts.opposite_hlp_mint.supply,
             accounts.futarchy_authority.global_reduce_only,
             &clock,
         )?;
@@ -1375,6 +1398,7 @@ fn preview_hlp_funding_limit(
     market: &mut Market,
     target: MarketAsset,
     live_supply: u64,
+    opposite_supply: u64,
     global_reduce_only: bool,
     clock: &Clock,
 ) -> Result<(HlpDepositStatus, u64, u64)> {
@@ -1388,7 +1412,7 @@ fn preview_hlp_funding_limit(
         return Ok((HlpDepositStatus::ReduceOnly, 0, 0));
     }
     market.accrue_interest_to_slot(clock.slot)?;
-    reconcile_live_hlp_supply(market, target, live_supply, false)?;
+    reconcile_hlp_entry_supplies(market, target, live_supply, opposite_supply)?;
     if market.base_side.reserves.live_reserve == 0 || market.quote_side.reserves.live_reserve == 0 {
         return Ok((HlpDepositStatus::NoLiquidity, 0, 0));
     }
@@ -1402,6 +1426,15 @@ fn preview_hlp_funding_limit(
     if market.side(target.opposite()).reserves.cash_reserve == 0 {
         return Ok((HlpDepositStatus::NoFundingCapacity, 0, 0));
     }
+    // Entry sizes the *combined* vault before settling accrued funding.
+    // Preserve that ownership ratio and equity. A refit of just the old
+    // cohort below can round down an atom of debt, overstating capacity.
+    let initial = market.integrated_curve_state_nad()?;
+    let (base_basis, quote_basis) = initial.ownership_basis()?;
+    let (own, other, equity) = match target {
+        MarketAsset::Base => (base_basis, quote_basis, initial.base_hlp_equity),
+        MarketAsset::Quote => (quote_basis, base_basis, initial.quote_hlp_equity),
+    };
     // Entry settles the existing hedge atomically. Preview the same endpoint
     // and cash before classifying readiness and calculating the remaining
     // budget.
@@ -1409,7 +1442,7 @@ fn preview_hlp_funding_limit(
         .consume(market, crate::transitions::ProtocolCash::Required)?;
     if (base.interest_paid > 0 || quote.interest_paid > 0) && !market.curve_wiped() {
         // Paid funding kept the priced point; refit, as the deposit's final
-        // curve is, so the day's count below reads the same depth.
+        // curve is, so the headroom calculation uses the final reserves.
         market.checkpoint_amm_neutral_inventory_raw(clock.slot, None)?;
     }
     market.checkpoint_hlp_vaults()?;
@@ -1448,48 +1481,21 @@ fn preview_hlp_funding_limit(
         let ceiling = crate::math::mul_div_ceil_u128(u128::from(headroom) + 1, target_reserve, opposite_reserve)?;
         u64::try_from(ceiling.saturating_sub(1)).map_err(|_| ErrorCode::MarketMathOverflow)?
     };
+    // The rounded debt never exceeds floor(total equity * other / own).
+    // Bound the final debt as well as the incremental share headroom.
+    let borrowed = market.side(target.opposite());
+    let cash = market.normalize_amount(u128::from(borrowed.reserves.cash_reserve) + 1, borrowed.asset_decimals)?;
+    let limit = if other == 0 || own == 0 {
+        0
+    } else if crate::math::ratio_lte_full_width(cash, other, u128::MAX, own)? {
+        let total = crate::math::mul_div_ceil_u128(cash, own, other)?.saturating_sub(1);
+        let atom = market.normalize_amount(1, market.side(target).asset_decimals)?;
+        limit.min(u64::try_from(total.saturating_sub(equity) / atom).unwrap_or(u64::MAX))
+    } else {
+        limit
+    };
     if headroom == 0 || crate::math::mul_div_u128(u128::from(limit), opposite_reserve, target_reserve)? == 0 {
         return Ok((HlpDepositStatus::NoFundingCapacity, 0, 0));
-    }
-    // The deposit also counts against the day's hLP funding limit, at the
-    // value the deposit instruction counts. The count rises with the amount.
-    let borrowed = target.opposite();
-    let daily = market.hlp_daily_funding_limit(target)?;
-    let bucket = match borrowed {
-        MarketAsset::Base => market.hlp_funding_limit.base,
-        MarketAsset::Quote => market.hlp_funding_limit.quote,
-    };
-    let remaining = bucket.remaining(daily, clock.slot, market.hlp_funding_limit.risk.hlp_period_ms())?;
-    if remaining == 0 {
-        return Ok((HlpDepositStatus::DailyLimitUsed, 0, 0));
-    }
-    // The instruction counts on its own final curve, which can differ from
-    // this one by an atom of count; quote one atom inside.
-    // The basis is read once; each step of the search only converts.
-    let basis = market.hlp_basis_at_ema(target).ok();
-    let fits = |amount: u64| {
-        basis.is_some_and(|basis| {
-            market
-                .hlp_funding_on_basis(target, amount, basis)
-                .is_ok_and(|counted| counted < remaining)
-        })
-    };
-    let limit = if fits(limit) {
-        limit
-    } else {
-        let (mut low, mut high) = (0, limit);
-        while high - low > 1 {
-            let mid = low + (high - low) / 2;
-            if fits(mid) {
-                low = mid;
-            } else {
-                high = mid;
-            }
-        }
-        low
-    };
-    if limit == 0 {
-        return Ok((HlpDepositStatus::DailyLimitUsed, 0, 0));
     }
     let open_supply = match target {
         MarketAsset::Base => market.base_hlp_vault.hlp_supply,
@@ -1763,7 +1769,75 @@ pub struct PreviewHlpFlash<'info> {
     pub target_mint: Box<InterfaceAccount<'info, Mint>>,
     pub borrowed_mint: Box<InterfaceAccount<'info, Mint>>,
 }
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug)]
+pub struct HlpExitPreview {
+    pub target_net: u64,
+    pub opposite_net: i128,
+    pub target_debit: u64,
+    pub opposite_debit: i128,
+    pub debt_repaid: u64,
+}
+
 impl PreviewHlpFlash<'_> {
+    pub fn exit(ctx: Context<Self>, target_asset: u8, hlp_amount: u64) -> Result<HlpExitPreview> {
+        let a = ctx.accounts;
+        let target = MarketAsset::try_from_code(target_asset)?;
+        validate_hlp_authority_pdas(
+            &a.market,
+            a.market.key(),
+            &a.futarchy_authority,
+            a.futarchy_authority.key(),
+        )?;
+        a.market.assert_current_version()?;
+        a.market.assert_started()?;
+        require_keys_eq!(
+            a.target_hlp_mint.key(),
+            a.market.side(target).hlp_mint,
+            ErrorCode::InvalidLpMintKey
+        );
+        require_keys_eq!(
+            a.target_mint.key(),
+            a.market.side(target).asset_mint,
+            ErrorCode::InvalidMint
+        );
+        require_keys_eq!(
+            a.borrowed_mint.key(),
+            a.market.side(target.opposite()).asset_mint,
+            ErrorCode::InvalidMint
+        );
+        require_supported_asset_mint(&a.target_mint)?;
+        require_supported_asset_mint(&a.borrowed_mint)?;
+        require!(a.target_hlp_mint.supply > 0, ErrorCode::InsufficientLiquidity);
+        let clock = Clock::get()?;
+        crate::instructions::reconcile_live_hlp_supply(&mut a.market, target, a.target_hlp_mint.supply, false)?;
+        if !a.market.hlp_terminally_closed(target) {
+            a.market.accrue_interest_to_slot(clock.slot)?;
+            a.market.update_for_liquidity_change()?;
+            a.market.settle_hlp_funding()?;
+        }
+        let receipt = a.market.withdraw_single_sided(target, hlp_amount)?;
+        let fee = crate::token::get_transfer_fee_for_epoch(
+            &a.target_mint.to_account_info(),
+            receipt.target_amount_out,
+            clock.epoch,
+        )?;
+        let opposite_net = crate::instructions::opposite_after_transfer(
+            &a.borrowed_mint.to_account_info(),
+            receipt.opposite_amount_out,
+            clock.epoch,
+        )?;
+        Ok(HlpExitPreview {
+            target_net: receipt
+                .target_amount_out
+                .checked_sub(fee)
+                .ok_or(ErrorCode::MarketMathOverflow)?,
+            opposite_net,
+            target_debit: receipt.target_amount_out,
+            opposite_debit: receipt.opposite_amount_out,
+            debt_repaid: receipt.debt_repaid,
+        })
+    }
+
     pub fn handle(ctx: Context<Self>, target_asset: u8) -> Result<HlpFlashQuote> {
         let a = ctx.accounts;
         let target = MarketAsset::try_from_code(target_asset)?;
@@ -1789,13 +1863,22 @@ impl PreviewHlpFlash<'_> {
         require_supported_asset_mint(&a.borrowed_mint)?;
         let clock = Clock::get()?;
         a.market.accrue_interest_to_slot(clock.slot)?;
-        a.market.advance_amm_clock(clock.slot)?;
+        a.market.prepare_amm_for_swap(clock.slot)?;
+        a.market.advance_one_amm_controller_target(clock.slot)?;
         require_keys_eq!(
             a.target_hlp_mint.key(),
             a.market.side(target).hlp_mint,
             ErrorCode::InvalidLpMintKey
         );
-        require!(a.target_hlp_mint.supply > 0, ErrorCode::InsufficientLiquidity);
+        require!(
+            a.target_hlp_mint.supply > 0
+                || a.market
+                    .hlp_funding_limit
+                    .spot_position(target.opposite())
+                    .amount(target)
+                    > 0,
+            ErrorCode::InsufficientLiquidity
+        );
         crate::instructions::reconcile_live_hlp_supply(&mut a.market, target, a.target_hlp_mint.supply, false)?;
         a.market
             .price_hlp_flash_recovery(

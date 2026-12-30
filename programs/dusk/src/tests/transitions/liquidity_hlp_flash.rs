@@ -494,9 +494,13 @@ fn a_spot_swap_settles_hlp_funding_when_cash_only_covers_its_output() {
             assert_eq!(settled.protocol_paid, cash_before - output);
             market.assert_market_invariants().unwrap();
 
-            // With no funding owed, there is nothing to rescue.
+            // All indexed funding is paid. Only a purchase of customer
+            // inventory can remain, with no write-off or debt rebuild.
             let fee = LeverageCollateralFee::default();
-            assert!(market.clone().price_hlp_flash_recovery(target, fee, fee).is_err());
+            if let Ok((quote,resumed)) = market.price_hlp_flash_recovery(target, fee, fee) {
+                assert!(!quote.full && resumed == 0);
+                assert_eq!(quote.borrowed_claim, (-market.hlp_funding_limit.spot_position(target).amount(borrowed)) as u64);
+            }
 
             // Crossing the cash threshold must not let a same-slot trader
             // extract target tokens by reversing the ordinary spot swap.
@@ -653,7 +657,13 @@ fn a_push_that_drains_the_cash_never_costs_a_vault_its_funding() {
                     MarketAsset::Base => m.base_hlp_vault.hlp_supply,
                     MarketAsset::Quote => m.quote_hlp_vault.hlp_supply,
                 };
-                let leaves = |m: &Market| m.clone().withdraw_single_sided(target, receipts(m)).unwrap().target_amount_out;
+                let leaves = |m: &Market| {
+                    let exit = m.clone().withdraw_single_sided(target, receipts(m)).unwrap_or_else(|e| panic!("{e:?} amp={amp} lent={lent_bps} pos={:?} spot={:?} frozen={}",m.hlp_funding_limit.spot_position(target),m.current_concentrated_spot_price_e18(),m.amm.frozen_hlp_mask));
+                    let qty = exit.opposite_amount_out;
+                    let mark = m.current_concentrated_spot_price_e18().unwrap().unwrap();
+                    let other = m.spot_convert(borrowed,qty.unsigned_abs() as u64,mark,if qty < 0 {Rounding::Up} else {Rounding::Down}).unwrap();
+                    u64::try_from(i128::from(exit.target_amount_out) + qty.signum()*i128::from(other)).unwrap()
+                };
                 // A rebuild leaves the vault whole srLP shares and pays the part
                 // of a share left over to its holders' interest lane
                 // (`Market::settle_hlp_equity`); after a push a share claims

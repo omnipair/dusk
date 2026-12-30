@@ -24,6 +24,11 @@ quote numeraire. Internal hedge adjustments can increase the debt junior capital
 backs without drawing principal from executable cash. A side with only hLP funding
 has zero public utilization and still accrues at the rate set by junior coverage.
 
+The rate controller rounds public utilization up to a whole basis point and
+rounds base debt up when valuing it in quote units. Junior backing rounds down.
+For example, 80.001% utilization enters the controller as 8,001 bps. The lending
+preview and the governance execution check retain their floor rounding.
+
 Junior capital already queued for exit remains funded, earns junior income, and absorbs losses until conversion,
 so it remains in the signal until it actually leaves the tranche.
 

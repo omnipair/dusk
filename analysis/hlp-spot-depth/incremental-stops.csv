@@ -1,0 +1,5 @@
+curve,base_deposit,quote_deposit,input_asset,horizon,peak_bps,resale_cap_bps,trades,reason,previous_joint_input_vault,previous_mark_input_vault,previous_last_input_vault
+bands,499500,500,base,100000,100,7500,80,joint,9174.118410,124388.239584,8984.483492
+bands,500,499500,quote,100000,100,7500,80,joint,9174.118396,124388.239572,8984.483476
+bands,500000,0,base,100000,100,7500,80,joint,8226.607353,124016.722118,8226.607353
+bands,0,500000,quote,100000,100,7500,80,joint,8226.607353,124016.722118,8226.607353

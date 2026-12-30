@@ -151,7 +151,7 @@ fn full_value_hlp_swap_rehedges_without_losing_unpaid_interest() {
                         "quoted endpoint differs from settled price: amp={amplification} interest={interest_asset:?} in={asset_in:?} fee={fee_bps}: quote={}, settled={reconstructed_price}", amm_quote.reserve_end_price_e18);
                     for (side, before) in [(MarketAsset::Base, before_cash.0), (MarketAsset::Quote, before_cash.1)] {
                         let trader_flow = if side == asset_in {
-                            i128::from(amm_quote.fee.amount_in_for_quote)
+                            i128::from(amm_quote.fee.amount_in_for_quote) + i128::from(amm_quote.fee.spot_fills.premium.iter().sum::<u64>())
                         } else {
                             -i128::from(amm_quote.gross_amount_out)
                         };

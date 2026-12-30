@@ -265,23 +265,25 @@ impl OutflowState {
         self.cap_scaled(meter, side, risk) / u128::from(BPS_DENOMINATOR)
     }
 
-    /// Share of the cap an outflow of `kind` may fill, in basis points.
-    fn limit_share_bps(kind: OutflowKind, risk: &OperatorRiskOverrides) -> u128 {
-        if matches!(kind, OutflowKind::Borrow | OutflowKind::Payout) {
-            u128::from(if risk.lane_share_bps == 0 {
+    // Retain both basis-point factors until the lane share has been applied.
+    fn limit_scaled(&self, meter: usize, side: usize, kind: OutflowKind, risk: &OperatorRiskOverrides) -> u128 {
+        let share = if matches!(kind, OutflowKind::Borrow | OutflowKind::Payout) {
+            if risk.lane_share_bps == 0 {
                 OUTFLOW_LANE_SHARE_BPS
             } else {
                 risk.lane_share_bps
-            })
+            }
         } else {
-            u128::from(BPS_DENOMINATOR)
-        }
+            BPS_DENOMINATOR
+        };
+        self.cap_scaled(meter, side, risk).saturating_mul(u128::from(share))
     }
 
     /// Limit an outflow of `kind` may fill the level of one meter to, in
     /// billionths of an atom.
     pub fn limit_nad(&self, meter: usize, side: usize, kind: OutflowKind, risk: &OperatorRiskOverrides) -> u128 {
-        self.cap_nad(meter, side, risk) * Self::limit_share_bps(kind, risk) / u128::from(BPS_DENOMINATOR)
+        let bps = u128::from(BPS_DENOMINATOR);
+        self.limit_scaled(meter, side, kind, risk) / (bps * bps)
     }
 
     // The emergency percentage caps both the burst and one day's refill.
@@ -373,6 +375,13 @@ impl Market {
         self.outflow.advance(slot, &self.hlp_funding_limit.risk)
     }
 
+    // Queued cap proposals must be reannounced after an immediate change.
+    pub(crate) fn invalidate_pending_outflow_caps(&mut self) -> Result<()> {
+        let revision = &mut self.parameter_revisions[crate::state::ParameterFamily::DailyLimits.code() as usize];
+        *revision = revision.checked_add(1).ok_or(ErrorCode::MarketMathOverflow)?;
+        Ok(())
+    }
+
     /// Operator lowers its absolute cap at once; a side left `None` keeps its
     /// cap. Unset (zero) counts as no cap, so any positive value lowers it.
     pub(crate) fn lower_outflow_operator_caps(&mut self, caps: [Option<u64>; 2], slot: u64) -> Result<()> {
@@ -388,7 +397,12 @@ impl Market {
                     cap > 0 && (current == 0 || cap < current),
                     ErrorCode::InvalidParameterUpdate
                 );
-                self.outflow.sides[side].operator_cap = cap;
+            }
+        }
+        self.invalidate_pending_outflow_caps()?;
+        for (side, cap) in self.outflow.sides.iter_mut().zip(caps) {
+            if let Some(cap) = cap {
+                side.operator_cap = cap;
             }
         }
         Ok(())
@@ -462,11 +476,7 @@ impl Market {
                     .ok_or(ErrorCode::MarketMathOverflow)?;
                 self.outflow.sides[side].meters[meter].level_nad = level;
                 // level > limit_nad, compared without dividing.
-                let over = level.saturating_mul(bps * bps)
-                    > self
-                        .outflow
-                        .cap_scaled(meter, side, risk)
-                        .saturating_mul(OutflowState::limit_share_bps(kind, risk));
+                let over = level.saturating_mul(bps * bps) > self.outflow.limit_scaled(meter, side, kind, risk);
                 if over {
                     let (cap, period) = self.outflow.refill_terms(meter, side, risk);
                     let limit = self.outflow.limit_nad(meter, side, kind, risk);

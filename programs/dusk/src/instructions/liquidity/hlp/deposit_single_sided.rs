@@ -19,7 +19,7 @@ use crate::instructions::accounts::{
     HlpSwapAccountLayout,
 };
 
-use super::{reconcile_live_hlp_supply, validate_hlp_authority_pdas, validate_hlp_yield_account_pda};
+use super::{reconcile_hlp_entry_supplies, validate_hlp_authority_pdas, validate_hlp_yield_account_pda};
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
 pub struct DepositSingleSidedArgs {
@@ -45,6 +45,7 @@ pub struct DepositSingleSided<'info> {
     pub srlp_mint: Box<InterfaceAccount<'info, Mint>>,
     #[account(mut)]
     pub target_hlp_mint: Box<InterfaceAccount<'info, Mint>>,
+    pub opposite_hlp_mint: Box<InterfaceAccount<'info, Mint>>,
 
     #[account(mut)]
     pub base_reserve_vault: Box<InterfaceAccount<'info, TokenAccount>>,
@@ -106,6 +107,13 @@ impl<'info> DepositSingleSided<'info> {
         validate_owner_asset_account(self.owner.key(), target_mint, &self.owner_target_account)?;
         validate_owner_lp_account(self.owner.key(), &self.target_hlp_mint, &self.owner_hlp_account)?;
         validate_lp_mint(&self.target_hlp_mint, self.market.key(), target_mint.decimals)?;
+        let opposite = self.market.side(target_asset.opposite());
+        require_keys_eq!(
+            self.opposite_hlp_mint.key(),
+            opposite.hlp_mint,
+            ErrorCode::InvalidLpMintKey
+        );
+        validate_lp_mint(&self.opposite_hlp_mint, self.market.key(), opposite.asset_decimals)?;
         validate_lp_mint(&self.srlp_mint, self.market.key(), self.base_mint.decimals)?;
         validate_hlp_yield_account_pda(
             self.base_yield_account.key(),
@@ -174,7 +182,12 @@ impl<'info> DepositSingleSided<'info> {
             self.event_authority.to_account_info(),
             &self.futarchy_authority,
         )?;
-        reconcile_live_hlp_supply(&mut self.market, target_asset, self.target_hlp_mint.supply, false)?;
+        reconcile_hlp_entry_supplies(
+            &mut self.market,
+            target_asset,
+            self.target_hlp_mint.supply,
+            self.opposite_hlp_mint.supply,
+        )?;
         self.market.assert_current_version()?;
         self.market.require_no_interest_deficit()?;
         if self.market.base_side.reserves.live_reserve > 0 && self.market.quote_side.reserves.live_reserve > 0 {
@@ -267,7 +280,6 @@ impl<'info> DepositSingleSided<'info> {
 
         // Apply hLP accounting and checkpoint the immutable post-deposit curve.
         let current_slot = Clock::get()?.slot;
-        let hlp_daily_limit = ctx.accounts.market.hlp_daily_funding_limit(target_asset)?;
         let receipt = ctx
             .accounts
             .market
@@ -300,10 +312,6 @@ impl<'info> DepositSingleSided<'info> {
         ctx.accounts
             .market
             .finalize_amm_transition_and_observe_risk(current_slot)?;
-        // The day's hLP funding limit measures the deposit on the final curve.
-        ctx.accounts
-            .market
-            .record_hlp_deposit_funding(target_asset, deposit_credit, current_slot, hlp_daily_limit)?;
         require_reserve_custody(ctx.accounts.base_reserve_vault.amount, &ctx.accounts.market.base_side)?;
         require_reserve_custody(ctx.accounts.quote_reserve_vault.amount, &ctx.accounts.market.quote_side)?;
         let (base_swap_growth, base_interest_growth) = ctx

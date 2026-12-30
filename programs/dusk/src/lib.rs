@@ -958,6 +958,32 @@ pub mod dusk {
         )
     }
 
+    /// Redeem both assets, with a signed lower bound on the owner's net
+    /// opposite-token change. A negative bound caps the authorized payment.
+    pub fn withdraw_single_sided_in_kind<'info>(
+        ctx: Context<'_, '_, '_, 'info, WithdrawSingleSided<'info>>,
+        args: WithdrawSingleSidedArgs,
+        min_opposite_net: i128,
+    ) -> Result<()> {
+        ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
+        ctx.accounts.update_and_validate(&args)?;
+        ledger_checked!(
+            ctx,
+            market,
+            OutflowKind::Outflow,
+            WithdrawSingleSided::withdraw(ctx, args, Some(min_opposite_net))
+        )
+    }
+
+    pub fn preview_hlp_exit(
+        ctx: Context<PreviewHlpFlash>,
+        target_asset: u8,
+        hlp_amount: u64,
+    ) -> Result<HlpExitPreview> {
+        ctx.accounts.market.bind_current_oracle(ctx.remaining_accounts)?;
+        PreviewHlpFlash::exit(ctx, target_asset, hlp_amount)
+    }
+
     pub fn fallback<'info>(program_id: &Pubkey, accounts: &'info [AccountInfo<'info>], data: &[u8]) -> Result<()> {
         crate::instructions::transfer_hook::handle_transfer_hook(program_id, accounts, data)
     }

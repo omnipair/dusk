@@ -769,7 +769,7 @@ impl Market {
         if risk != old {
             self.advance_outflow_to(slot)?;
         }
-        if funding != old_bps || new_ms != old_ms {
+        if !self.hlp_funding_limit.has_spot_ledger() && (funding != old_bps || new_ms != old_ms) {
             for asset in [MarketAsset::Base, MarketAsset::Quote] {
                 let limit = self.daily_limit_for_side(asset, old_bps)?;
                 let bucket = self.hlp_funding_limit.bucket_mut(asset);

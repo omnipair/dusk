@@ -276,7 +276,13 @@ impl MarketSide {
         {
             return Ok(());
         }
-        let allocated = self.fees.unallocated_swap_fee_liability;
+        // This slot's maturity charge is already backed in custody. Keep
+        // it outside the growth index until a later slot has been observed.
+        let allocated = self
+            .fees
+            .unallocated_swap_fee_liability
+            .checked_sub(self.deferred_spot_fees())
+            .ok_or(ErrorCode::BrokenInvariant)?;
         let senior = self
             .fees
             .junior
@@ -442,7 +448,7 @@ impl Market {
         // 1. x_virtual * y_virtual = k (Constant product invariant)
         // 2. r_virtual >= r_cash_backed_debt (Solvency invariant)
         // with a state transition:
-        // ΔR_virtual = ΔR_cash + ΔR_cash_backed_debt + ΔR_hlp_live.
+        // ΔR_virtual + Δinventory = ΔR_cash + ΔR_cash_backed_debt + ΔR_hlp_live.
         // hLP funding affects junior coverage and hLP NAV. Its principal stays inside the pool.
         let expected_live_reserve = (side.reserves.cash_reserve as u128)
             .checked_add(cash_backed_debt)
@@ -450,7 +456,7 @@ impl Market {
             .and_then(|value| value.checked_add(hlp_live))
             .ok_or(ErrorCode::MarketMathOverflow)?;
         require_eq!(
-            side.reserves.live_reserve,
+            self.live_with_spot_inventory(asset)?,
             expected_live_reserve,
             ErrorCode::BrokenInvariant
         );

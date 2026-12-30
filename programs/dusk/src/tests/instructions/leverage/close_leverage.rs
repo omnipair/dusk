@@ -71,6 +71,13 @@ fn delegated_executor_incentive_is_grossed_up_for_transfer_fees() {
     let mut lamports = 1;
     let mint = AccountInfo::new(&mint_key, false, false, &mut lamports, &mut mint_data, &owner, false, 0);
 
+    // Ten percent rounds up separately on the immediate and parked legs.
+    for (room, net) in [(0, 9), (5, 8), (10, 9)] {
+        let payout = quote_delegated_close_payout(&mint, 10, 0, 0, 0, room).unwrap();
+        assert_eq!(payout.owner_realized_credit, net);
+        assert_eq!(payout.parked, 10 - room);
+    }
+
     // 5% of a 10,000 basis is 500 net to the executor.
     let payout = quote_delegated_close_payout(&mint, 100_000, 10_000, 10_000, 0, u64::MAX).unwrap();
     assert!(payout.executor_credit >= 500, "executor received {}", payout.executor_credit);

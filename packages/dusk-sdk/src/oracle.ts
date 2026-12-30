@@ -84,6 +84,38 @@ export function oraclePolicy(input: OraclePolicyInput): OraclePolicy {
   return policy;
 }
 
+/** One trusted catalog entry. Direct feeds price the ordered pair. Ratio
+ * entries specify both feeds in the same denomination and in market order. */
+export interface PythMarketBinding {
+  baseMint: AddressLike;
+  quoteMint: AddressLike;
+  baseFeedId: readonly number[] | Uint8Array;
+  quoteFeedId?: readonly number[] | Uint8Array;
+}
+
+/** Check a market against a catalog supplied independently of its creator.
+ * A signed Pyth report authenticates the feed ID. It carries no SPL mint. */
+export function assertPythMarketBinding(
+  input: OraclePolicyInput,
+  baseMint: AddressLike,
+  quoteMint: AddressLike,
+  catalog: readonly PythMarketBinding[],
+): void {
+  const p = oraclePolicy(input);
+  if (p.format !== PYTH_DIRECT_V3 && p.format !== PYTH_RATIO_V2)
+    throw new Error("Expected a Pyth oracle policy");
+  const base = address(baseMint), quote = address(quoteMint);
+  const matches = (id: readonly number[] | Uint8Array, expected: number[]) =>
+    id.length === 32 && expected.every((byte, i) => id[i] === byte);
+  const verified = catalog.some(row =>
+    base.equals(address(row.baseMint)) && quote.equals(address(row.quoteMint))
+    && matches(row.baseFeedId, p.baseFeedId)
+    && (p.format === PYTH_DIRECT_V3
+      ? row.quoteFeedId === undefined
+      : row.quoteFeedId !== undefined && matches(row.quoteFeedId, p.quoteFeedId)));
+  if (!verified) throw new Error("Unverified Pyth feeds for this ordered mint pair");
+}
+
 /** Zero weight has no feed-account dependency, even with a retained source policy. */
 export function oracleReadAccounts(policy?: OraclePolicyInput): AccountMeta[] {
   if (!policy || policy.lambdaBps === 0) return [];

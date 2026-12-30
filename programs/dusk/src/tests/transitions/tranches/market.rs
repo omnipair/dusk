@@ -19,6 +19,33 @@ fn market() -> Market {
 }
 
 #[test]
+fn controller_sees_fractional_utilization_above_the_band() {
+    let mut m = market();
+    m.base_side.reserves.cash_reserve -= 1;
+    m.debt.fixed_base_shares += 1;
+    m.debt.fixed_base_principal += 1;
+    assert_eq!(m.lending_utilization_bps(MarketAsset::Base).unwrap(), 8_000);
+    let [base, quote] = m.tranche_rate_inputs().unwrap();
+    assert_eq!(base.utilization_bps, 8_001);
+    assert_eq!(quote.utilization_bps, 8_000);
+}
+
+#[test]
+fn covered_debt_rounds_up_even_when_the_price_has_one_fractional_tick() {
+    let mut m = market();
+    m.base_side.asset_decimals = crate::constants::MIN_AMOUNT_DECIMALS;
+    m.quote_side.asset_decimals = crate::constants::MIN_AMOUNT_DECIMALS;
+    m.amm.price_ema_e18 = PRICE_SCALE + 1;
+    // The backing stays at 200,000. The debt is just above 160,000.
+    assert_eq!(m.funded_reserve_value().unwrap(), 200_000);
+    let expected = Some(40_000_u128 * 200_000_000 / 160_001);
+    for side in m.tranche_rate_inputs().unwrap() {
+        assert_eq!(side.signal_nad, expected);
+        assert!(side.signal_nad.unwrap() < 50_000_000);
+    }
+}
+
+#[test]
 fn one_shared_junior_budget_produces_reference_signal_on_both_sides() {
     let market = market();
     assert_eq!(
@@ -68,7 +95,7 @@ fn senior_exit_changes_cash_signal_without_changing_junior_value() {
     let inputs = market.tranche_rate_inputs().unwrap();
     assert!(inputs[0].signal_nad.unwrap() < 28_000_000 && inputs[0].signal_nad.unwrap() > 27_700_000);
     assert_eq!(inputs[0], inputs[1]);
-    assert_eq!(inputs[0].utilization_bps, 8_888);
+    assert_eq!(inputs[0].utilization_bps, 8_889);
 }
 
 #[test]
