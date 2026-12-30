@@ -6,6 +6,9 @@ use MarketAsset::{Base, Quote};
 
 // Avoid opening exposures too small for independent whole-atom fees.
 const MIN_OPEN_ATOMS: u64 = 256;
+// Limits are fractions of each vault's own equity, independent of LP fees.
+const CORE_LIMIT_BPS: u64 = 12;
+const TAIL_LIMIT_BPS: u64 = 4;
 const INVENTORY_V1: u16 = 0x4851;
 const VAULTS: [MarketAsset; 2] = [Base, Quote];
 
@@ -159,6 +162,9 @@ impl Market {
         input: MarketAsset,
         price: u128,
         state: &IntegratedCurveState,
+        geometry: &ConcentratedCurveGeometry,
+        start: ConcentratedCurvePoint,
+        amount_in: u64,
     ) -> Result<SpotRoute> {
         let mut route = SpotRoute::default();
         if state.frozen_hlp_mask != 0 || self.ordinary_spot_shares() == 0 {
@@ -177,6 +183,49 @@ impl Market {
             if debt.saturating_sub(principal) > threshold + atom {
                 route.resume_next_slot = true;
                 return Ok(route);
+            }
+        }
+        // The input reserve alone selects the branch. Project the whole order
+        // before splitting and before maturity so crossing a boundary cannot
+        // unlock the more generous side of it. Reuse the quote's fitted point.
+        let rate = u64::from(self.config.swap_fee_bps);
+        let floor = rate.min(TAIL_LIMIT_BPS);
+        let mut exposure_nad = floor * (NAD / 10_000);
+        if rate > 0 && self.oracle.policy.lambda_bps == 0 && !geometry.is_cpmm() {
+            let mut end = start;
+            let amount = self.normalize_amount(amount_in.into(), self.side(input).asset_decimals)?;
+            let direction = match input {
+                Base => {
+                    end.base_reserve = end.base_reserve.checked_add(amount).ok_or(ErrorCode::ReserveOverflow)?;
+                    ConcentratedCurveDirection::BaseToQuote
+                }
+                Quote => {
+                    end.quote_reserve = end
+                        .quote_reserve
+                        .checked_add(amount)
+                        .ok_or(ErrorCode::ReserveOverflow)?;
+                    ConcentratedCurveDirection::QuoteToBase
+                }
+            };
+            let peak = CORE_LIMIT_BPS;
+            let limit = |point| match geometry.branch_for_direction(point, direction) {
+                ConcentratedCurveBranch::Inner => peak,
+                ConcentratedCurveBranch::LowerShoulder | ConcentratedCurveBranch::UpperShoulder => {
+                    floor + (peak - floor) / 2
+                }
+                ConcentratedCurveBranch::LowerTail | ConcentratedCurveBranch::UpperTail => floor,
+            };
+            // Large orders can strand exposure beyond the concentrated range.
+            // Taper only the extra room to zero at 1% of the input reserve.
+            let reserve = if input == Base {
+                start.base_reserve
+            } else {
+                start.quote_reserve
+            };
+            let threshold = reserve / 100;
+            if amount < threshold {
+                let extra = (limit(start).min(limit(end)) - floor) * (NAD / 10_000);
+                exposure_nad += mul_div_u128(extra.into(), threshold - amount, threshold)? as u64;
             }
         }
         for (i, target) in VAULTS.into_iter().enumerate() {
@@ -206,12 +255,7 @@ impl Market {
             } else {
                 0
             };
-            // Size unhedged inventory in proportion to the market's base
-            // fee rate, capped at four bp of equity. Zero-fee markets
-            // can clear inventory but have no income to back new risk.
-            // No LP fee balances are spent.
-            let exposure_bps = u64::from(self.config.swap_fee_bps).min(4);
-            let limit = fraction(equity, exposure_bps, 10_000);
+            let limit = fraction(equity, exposure_nad, NAD);
             if limit < MIN_OPEN_ATOMS {
                 continue;
             }

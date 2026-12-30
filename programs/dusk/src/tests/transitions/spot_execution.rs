@@ -48,6 +48,53 @@ fn fill(m: &mut Market, asset: MarketAsset, size: u64) -> AmmSwapQuote {
 }
 
 #[test]
+fn concentrated_orders_get_extra_room_only_while_small_and_inside_the_band() {
+    for input in [Base, Quote] {
+        let mut m = ready(concentrated_config(), 250_000 * UNIT, 250_000 * UNIT);
+        m.config.swap_fee_bps = 4;
+        // Half of four bp of each vault's equity at parity.
+        let ordinary_cap = 50 * UNIT;
+        let small = fill(&mut m.clone(), input, 2_000 * UNIT);
+        let large = fill(&mut m.clone(), input, 25_000 * UNIT);
+        let mut cpmm = ready(AmmConfig::default(), 250_000 * UNIT, 250_000 * UNIT);
+        cpmm.config.swap_fee_bps = 4;
+        let flat = fill(&mut cpmm, input, 2_000 * UNIT);
+        for i in 0..2 {
+            assert!(small.fee.spot_fills.input[i] > ordinary_cap);
+            assert!(large.fee.spot_fills.input[i] <= ordinary_cap + 1);
+            assert!(flat.fee.spot_fills.input[i] <= ordinary_cap + 1);
+        }
+        // Moving into the tail puts the input-side vault above its limit.
+        // The other vault marks the same input lower and can still have room.
+        fill(&mut m, input, 2_000 * UNIT);
+        fill(&mut m, input, 200_000 * UNIT);
+        assert_eq!(fill(&mut m, input, 2_000 * UNIT).fee.spot_fills.input[input.code() as usize], 0);
+        assert!(fill(&mut m, input.opposite(), 2_000 * UNIT).fee.spot_fills.total_input() > 0);
+    }
+}
+
+#[test]
+fn repeated_small_orders_cannot_reopen_the_full_limit_on_each_fill() {
+    for input in [Base, Quote] {
+        let mut m = ready(concentrated_config(), 250_000 * UNIT, 250_000 * UNIT);
+        m.config.swap_fee_bps = 4;
+        let mut opened = 0_u64;
+        for _ in 0..400 {
+            let trade = fill(&mut m, input, 2_500 * UNIT);
+            opened += trade.fee.spot_fills.input[input.code() as usize];
+        }
+        // Only the vault denominated in the input can be compared directly
+        // with cumulative input. Bound both marked losses in their own asset.
+        assert!(opened > 50 * UNIT && opened <= 300 * UNIT);
+        for target in [Base, Quote] {
+            assert!(m.spot_pnl(target, spot(&m)).unwrap() > -i128::from(800 * UNIT));
+        }
+        assert_eq!(fill(&mut m, input, 2_500 * UNIT).fee.spot_fills.input[input.code() as usize], 0);
+        m.assert_market_invariants().unwrap();
+    }
+}
+
+#[test]
 fn real_depth_survives_settlement_and_opposing_orders_clear_inventory() {
     for config in [AmmConfig::default(), concentrated_config()] {
         for (b, q) in [(250_000, 250_000), (499_500, 500), (500_000, 0), (0, 500_000)] {

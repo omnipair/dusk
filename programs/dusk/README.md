@@ -208,11 +208,15 @@ the ordinary curve. Each vault owns its signed inventory and any adverse
 movement on it. The next order owes no carry. The preview retains a zero
 `hlp_carry_output` field. Leverage and liquidation keep their existing paths.
 
-Open inventory is limited at entry by the base fee rate, up to four basis
-points of vault equity. Orders can use up to half the remaining room,
-rounded up. Participation tapers with exposure and loss. Fee-free pools
-can clear positions but do not open new ones. See the [pricing decision and
-replay](../../analysis/hlp-spot-depth/pricing.md) for the benchmark and limits.
+Each native concentrated vault can open up to 12 bp of equity in the
+core. The tail limit is the lesser of four bp and the market's base fee
+rate. The shoulder limit is halfway between the two, rounded down.
+The smaller limit at the start and projected end of the full order applies.
+Extra room above the tail limit falls linearly to zero at 1% of the
+starting input reserve. Oracle and CPMM markets keep the tail limit.
+A fee-free pool can clear positions but cannot open new ones.
+Each order can use half the remaining room, rounded up. Participation
+tapers with exposure and loss. See the [calibration and stress tests](../../analysis/hlp-spot-depth/concentration.md).
 
 Additional ordinary and hLP deposits become live on entry. Pending amounts
 are aggregate shares per mint. Each deposit adds to the remaining pending
@@ -843,6 +847,13 @@ with the base fee, configured component caps must sum to at most 5,000 bps.
 Every accepted quote therefore leaves at least `ceil(gross_input / 2)` for
 curve execution, including odd raw-token amounts. Routers and user slippage
 bounds decide whether the resulting market quote is acceptable.
+
+If a native center move still cannot be funded on retry with a usable
+protected bucket, the controller can schedule half the distance for a
+later slot. The smaller target must improve the funded fit and stay at or
+above the configured minimum step. The controller recomputes retention
+at the smaller target and checks direction, funding and depth again before
+execution. Band widths remain market parameters.
 
 One-times `peak_amplification` with zero widths is exact CPMM. Concentrated markets expose three product controls: peak amplification, core half-width, and fade width. Dusk derives a nonzero full-range CPMM tail plus a nested core and shoulder from those values. Quotes use at most five closed-form segments and four precomputed boundary crossings. Fees, EMA half-life, adjustment threshold, and recenter cadence remain separate controller settings. A trade is hedged and committed at its quoted endpoint before its observation can schedule a later, protected center move. Oracle-guided markets also use their configured reference observation.
 

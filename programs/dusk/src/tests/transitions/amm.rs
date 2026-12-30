@@ -897,6 +897,42 @@ fn a_decided_slot_keeps_an_older_pending_target() {
 }
 
 #[test]
+fn partially_funded_recenter_retries_once_per_slot_and_preserves_depth() {
+    for input in [MarketAsset::Base, MarketAsset::Quote] {
+        let mut m = market_with_liquidity(controller_config(NAD / 1_000));
+        m.ensure_amm_initialized(10).unwrap();
+        let center = m.amm.center_price_e18;
+        swap_in(&mut m, input, 150_000 * NAD, 10);
+        let spot = m.current_concentrated_spot_price_e18().unwrap().unwrap();
+        m.amm.price_ema_e18 = spot;
+        let depth = m.amm.curve_depth_per_share_nad;
+        m.credit_protected_recenter_reserve(input, 100 * NAD).unwrap();
+        assert!(!m.advance_one_amm_controller_target(11).unwrap());
+        let original = m.amm.deferred_controller_target.center_price_e18;
+        let mut distance = center.abs_diff(original);
+        for slot in 12..=24 {
+            let moved = m.advance_one_amm_controller_target(slot).unwrap();
+            assert!(!m.advance_one_amm_controller_target(slot).unwrap());
+            if moved {
+                assert!(m.amm.curve_depth_per_share_nad >= depth);
+                assert!(m.amm.center_price_e18.abs_diff(spot) < center.abs_diff(spot));
+                assert!(m.amm.center_price_e18.abs_diff(center) < center.abs_diff(original));
+                assert!(!m.amm.deferred_controller_target.is_active());
+                assert_eq!(m.side(input).reserves.protected_recenter_reserve, 0);
+                break;
+            }
+            let next = center.abs_diff(m.amm.deferred_controller_target.center_price_e18);
+            assert!(next < distance, "{input:?} {slot} {distance} {next}");
+            distance = next;
+            assert_eq!(m.amm.center_price_e18, center);
+            assert_eq!(m.side(input).reserves.protected_recenter_reserve, 100 * NAD);
+        }
+        assert_ne!(m.amm.center_price_e18, center);
+        m.assert_market_invariants().unwrap();
+    }
+}
+
+#[test]
 fn concentrated_center_move_deploys_locked_bucket_only_when_it_preserves_srlp_principal() {
     let mut market = market_with_liquidity(controller_config(NAD / 100));
     market.ensure_amm_initialized(10).unwrap();

@@ -989,22 +989,26 @@ impl Market {
                 // Quotes evaluate the frozen-adjusted point; admit and cache
                 // the deployed inventory at that same point.
                 let point = self.frozen_adjusted_ordinary(&self.hlp_curve_basis_from_reserves_nad(reserves)?)?;
-                self.fit_curve(point, candidate_center)
+                Ok((point, self.fit_curve(point, candidate_center)?))
             })()
             .ok()
         } else {
             None
         };
+        let depth = |cache: ConcentratedCurveCache| {
+            self.curve_depth_per_share_nad(
+                cache
+                    .tail_liquidity
+                    .checked_add(cache.concentrated_liquidity)
+                    .ok_or(ErrorCode::InvariantOverflow)?,
+            )
+        };
         let deploying_protected = bucket_cache.is_some();
         let mut candidate_cache = match bucket_cache {
-            Some(cache) => cache,
+            Some((_, cache)) => cache,
             None => self.fit_curve(ordinary, candidate_center)?,
         };
-        let candidate_curve_depth = candidate_cache
-            .tail_liquidity
-            .checked_add(candidate_cache.concentrated_liquidity)
-            .ok_or(ErrorCode::InvariantOverflow)?;
-        let mut candidate_curve_depth_per_share = self.curve_depth_per_share_nad(candidate_curve_depth)?;
+        let mut candidate_curve_depth_per_share = depth(candidate_cache)?;
         // A protected bucket is sufficient only when deploying every locked
         // atom leaves srLP curve principal no lower than before the center
         // move. This avoids assigning a fungible token-value conversion to
@@ -1016,12 +1020,7 @@ impl Market {
             // per share at the ordinary inventory commits there unfunded and
             // leaves the bucket locked for a move that needs it.
             let ordinary_cache = self.fit_curve(ordinary, candidate_center)?;
-            let ordinary_curve_depth_per_share = self.curve_depth_per_share_nad(
-                ordinary_cache
-                    .tail_liquidity
-                    .checked_add(ordinary_cache.concentrated_liquidity)
-                    .ok_or(ErrorCode::InvariantOverflow)?,
-            )?;
+            let ordinary_curve_depth_per_share = depth(ordinary_cache)?;
             if ordinary_curve_depth_per_share >= self.amm.curve_depth_per_share_nad {
                 candidate_cache = ordinary_cache;
                 candidate_curve_depth_per_share = ordinary_curve_depth_per_share;
@@ -1096,13 +1095,36 @@ impl Market {
             return Ok(true);
         }
 
-        let impairment = self
-            .amm
-            .curve_depth_per_share_nad
-            .saturating_sub(candidate_curve_depth_per_share);
+        // A displaced native market can wait indefinitely for the entire
+        // adaptive step. After a funded bucket still falls short on retry,
+        // schedule half the distance (no smaller than the configured step).
+        // Value retention at that exact fit. Only a later slot may deploy it,
+        // after rechecking spot, EMA, the inventory split and srLP depth.
+        let mut next_impairment = impairment;
+        if let Some((point, _)) = bucket_cache {
+            if pending.is_active() && self.oracle.policy.lambda_bps == 0 {
+                let center = self.amm.center_price_e18;
+                let delta = center.abs_diff(candidate_center);
+                let minimum = mul_div_ceil_u128(center, self.config.amm.adjustment_step_nad.into(), NAD.into())?;
+                let step = minimum.max(delta / 2);
+                if step < delta {
+                    let retry = if candidate_center > center {
+                        center + step
+                    } else {
+                        center - step
+                    };
+                    if let Ok(smaller_depth) = self.fit_curve(point, retry).and_then(depth) {
+                        if smaller_depth > candidate_curve_depth_per_share {
+                            candidate_center = retry;
+                            next_impairment = self.amm.curve_depth_per_share_nad.saturating_sub(smaller_depth);
+                        }
+                    }
+                }
+            }
+        }
         let target = self
             .amm
-            .refresh_retention_target(self.amm.curve_depth_per_share_nad, impairment)?;
+            .refresh_retention_target(self.amm.curve_depth_per_share_nad, next_impairment)?;
         self.amm.deferred_controller_target = DeferredControllerTarget {
             kind: DeferredControllerTarget::RECENTER,
             center_price_e18: candidate_center,
@@ -2220,7 +2242,7 @@ impl Market {
         state: &IntegratedCurveState,
         mark: &mut IntegratedCurveMark,
         solver: &mut Option<ConcentratedCurveSolver>,
-    ) -> Result<ConcentratedCurvePoint> {
+    ) -> Result<(ConcentratedCurvePoint, ConcentratedCurvePoint)> {
         let point = state
             .reconstructed_curve_point()?
             .ok_or(ErrorCode::InsufficientLiquidity)?;
@@ -2241,7 +2263,7 @@ impl Market {
         };
         let center = cache.center_point_with_geometry(self.current_curve_center_price_e18()?, geometry)?;
         *mark = Some((geometry, self.execution_spot_at(&geometry, point)?));
-        Ok(center)
+        Ok((center, point))
     }
 
     // A supplied mark is produced with this exact state in the same immutable
@@ -2265,7 +2287,7 @@ impl Market {
         // The OP price is independent of native curve scale. With divergence
         // disabled, rebuilding a book-scaled native center has no consumer.
         // Native quotes still need that geometry for execution itself.
-        let book_center = if state.uses_book_hedge() && (self.oracle.policy.lambda_bps == 0 || needs_native_center) {
+        let book_points = if state.uses_book_hedge() && (self.oracle.policy.lambda_bps == 0 || needs_native_center) {
             Some(self.prepare_book_curve_mark(state, &mut start_mark, &mut solver)?)
         } else {
             None
@@ -2279,12 +2301,12 @@ impl Market {
         };
         let input_decimals = self.side(asset_in).asset_decimals;
         let curve_input_raw = preliminary.amount_in_for_quote;
-        let center = match book_center {
+        let center = match book_points {
             _ if self.oracle.policy.lambda_bps > 0 && !needs_native_center => ConcentratedCurvePoint {
                 base_reserve: state.ordinary_base,
                 quote_reserve: state.ordinary_quote,
             },
-            Some(center) => center,
+            Some((center, _)) => center,
             None => self
                 .amm
                 .concentrated_curve_cache
@@ -2347,7 +2369,18 @@ impl Market {
                 )?,
             };
             start_price = Some(price);
-            self.spot_route(asset_in, price, state)?
+            let point = book_points.map(|(_, point)| point).unwrap_or(ConcentratedCurvePoint {
+                base_reserve: state.ordinary_base,
+                quote_reserve: state.ordinary_quote,
+            });
+            self.spot_route(
+                asset_in,
+                price,
+                state,
+                &geometry,
+                point,
+                curve_input_raw - divergence_surcharge,
+            )?
         } else {
             Default::default()
         };

@@ -1,5 +1,7 @@
 # hLP spot pricing and inventory limits
 
+> **Historical baseline at `0f18b382`.** The [concentration and inventory update](concentration.md) supersedes the fixed four bp limit, comparison figures and compute measurements below.
+
 **Decision for review** — Protect the customer's ordinary Dusk quote, keep prior risk in the vault that owns it and reduce new positions as that risk builds. The change closes the measured trader gap. It also spends much of the additional depth that the previous design offered.
 
 ## What the quote promises
