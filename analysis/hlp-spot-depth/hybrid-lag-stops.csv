@@ -1,0 +1,6 @@
+base_deposit,quote_deposit,customer_bps,arb_interval,arb_capacity,premium_cap_bps,fade_stop_bps,inventory_fade_bps,trim_bps,phase,attempted_gross_input,reason
+250000,250000,0,0,0,0,1000,0,0,after,1535000,last_exit
+250000,250000,0,0,0,100,500,0,0,after,1795000,last_exit
+250000,250000,0,0,0,100,1000,0,0,after,1545000,last_exit
+499500,500,0,0,0,100,1000,0,0,after,1470000,joint
+500,499500,0,0,0,100,1000,0,0,after,1630000,last_exit
