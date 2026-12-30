@@ -2373,7 +2373,7 @@ impl Market {
             ErrorCode::InvalidSwapFeeBps
         );
         let net = curve_input_raw - divergence_surcharge;
-        let ordinary_input = if route_spot && !route.resume_next_slot {
+        let mut ordinary_input = if route_spot && !route.resume_next_slot {
             route.partition(
                 net,
                 self.ordinary_spot_shares(),
@@ -2382,90 +2382,151 @@ impl Market {
         } else {
             net
         };
-        let gross_curve_input_nad =
-            self.normalize_amount((ordinary_input + divergence_surcharge).into(), input_decimals)?;
-        let divergence_nad = self.normalize_amount(divergence_surcharge as u128, input_decimals)?;
-        let direction = match asset_in {
-            MarketAsset::Base => IntegratedSwapDirection::BaseToQuote,
-            MarketAsset::Quote => IntegratedSwapDirection::QuoteToBase,
-        };
-        // A native valuation returns before finishing the swap, so its quote is
-        // never boxed: SBF's bump heap never reclaims a dropped block, and a
-        // liquidation proof values one candidate after another.
-        let valuation_only = !materialize_transition && self.oracle.policy.lambda_bps == 0;
-        let integrated = if valuation_only {
-            None
-        } else {
-            Some(Box::new(if let Some(curve) = self.bounded_curve()? {
-                self.quote_oracle_integrated(
-                    &curve,
-                    *state,
-                    &geometry,
-                    gross_curve_input_nad,
-                    divergence_nad,
-                    asset_in,
-                )?
+        let mut oracle_reference: Option<Box<IntegratedFrozenFeeQuote>> = None;
+        // At most two attempts. If rounding or a refit makes the split
+        // worse, settle the original order entirely on the ordinary book.
+        loop {
+            let gross_curve_input_nad =
+                self.normalize_amount((ordinary_input + divergence_surcharge).into(), input_decimals)?;
+            let divergence_nad = self.normalize_amount(divergence_surcharge as u128, input_decimals)?;
+            let direction = match asset_in {
+                MarketAsset::Base => IntegratedSwapDirection::BaseToQuote,
+                MarketAsset::Quote => IntegratedSwapDirection::QuoteToBase,
+            };
+            // A native valuation returns before finishing the swap, so its quote is
+            // never boxed: SBF's bump heap never reclaims a dropped block, and a
+            // liquidation proof values one candidate after another.
+            let valuation_only = !materialize_transition && self.oracle.policy.lambda_bps == 0;
+            let integrated = if valuation_only {
+                None
+            } else if let Some(full) = oracle_reference.take() {
+                // The failed split already certified the exact ordinary order.
+                Some(full)
             } else {
-                quote_integrated_exact_in_with_frozen_fee(
-                    *state,
-                    geometry,
-                    gross_curve_input_nad,
-                    divergence_nad,
-                    direction,
-                )?
-            }))
-        };
-        let curve_amount_out_nad = match &integrated {
-            Some(integrated) => integrated.executable.amount_out,
-            None => {
-                native_valuation_amount_out_nad(state, &geometry, gross_curve_input_nad, divergence_nad, direction)?
+                Some(Box::new(if let Some(curve) = self.bounded_curve()? {
+                    self.quote_oracle_integrated(
+                        &curve,
+                        *state,
+                        &geometry,
+                        gross_curve_input_nad,
+                        divergence_nad,
+                        asset_in,
+                        if ordinary_input == net {
+                            None
+                        } else {
+                            Some((
+                                self.normalize_amount(net.into(), input_decimals)?,
+                                &mut oracle_reference,
+                            ))
+                        },
+                    )?
+                } else {
+                    quote_integrated_exact_in_with_frozen_fee(
+                        *state,
+                        geometry,
+                        gross_curve_input_nad,
+                        divergence_nad,
+                        direction,
+                    )?
+                }))
+            };
+            let curve_amount_out_nad = match &integrated {
+                Some(integrated) => integrated.executable.amount_out,
+                None => {
+                    native_valuation_amount_out_nad(state, &geometry, gross_curve_input_nad, divergence_nad, direction)?
+                }
+            };
+            let gross_amount_out =
+                self.denormalize_amount_floor(curve_amount_out_nad, self.side(asset_in.opposite()).asset_decimals)?;
+            require!(gross_amount_out > 0, ErrorCode::InsufficientOutputAmount);
+            // Every fee is paid in the input asset, so the output is the curve's.
+            let mut dynamic = preliminary.fee;
+            dynamic.divergence_surcharge_amount = divergence_surcharge;
+            dynamic.dynamic_surcharge_amount = dynamic
+                .volatility_surcharge_amount
+                .checked_add(divergence_surcharge)
+                .ok_or(ErrorCode::FeeMathOverflow)?;
+            dynamic.total_fee_amount = dynamic
+                .base_fee_amount
+                .checked_add(dynamic.dynamic_surcharge_amount)
+                .ok_or(ErrorCode::FeeMathOverflow)?;
+            dynamic.divergence_rate_nad = effective_rate_floor_nad(divergence_surcharge, reserve_credit)?;
+            dynamic.total_rate_nad = dynamic
+                .base_rate_nad
+                .checked_add(dynamic.volatility_rate_nad)
+                .and_then(|value| value.checked_add(dynamic.divergence_rate_nad))
+                .ok_or(ErrorCode::FeeMathOverflow)?;
+            let amount_out = gross_amount_out;
+            let Some(integrated) = integrated else {
+                return Ok((amount_out, None));
+            };
+            let mut quote = self.finish_concentrated_swap(
+                state,
+                &geometry,
+                integrated,
+                asset_in,
+                reserve_credit,
+                preliminary,
+                protocol_fee_bps,
+                start_price,
+                divergence_surcharge,
+                maturity,
+                dynamic,
+                materialize_transition,
+                &mut solver,
+            )?;
+            if route.resume_next_slot {
+                quote.fee.resume_next_slot = true;
+            } else if ordinary_input != net {
+                let reference = if let Some(full) = &oracle_reference {
+                    self.denormalize_amount_floor(
+                        full.executable.amount_out,
+                        self.side(asset_in.opposite()).asset_decimals,
+                    )?
+                } else {
+                    self.ordinary_spot_output(state, &geometry, asset_in, net)?
+                };
+                if !route.price(self, asset_in, ordinary_input, &mut quote, reference)? {
+                    ordinary_input = net;
+                    continue;
+                }
             }
-        };
-        let gross_amount_out =
-            self.denormalize_amount_floor(curve_amount_out_nad, self.side(asset_in.opposite()).asset_decimals)?;
-        require!(gross_amount_out > 0, ErrorCode::InsufficientOutputAmount);
-        // Every fee is paid in the input asset, so the output is the curve's.
-        let mut dynamic = preliminary.fee;
-        dynamic.divergence_surcharge_amount = divergence_surcharge;
-        dynamic.dynamic_surcharge_amount = dynamic
-            .volatility_surcharge_amount
-            .checked_add(divergence_surcharge)
-            .ok_or(ErrorCode::FeeMathOverflow)?;
-        dynamic.total_fee_amount = dynamic
-            .base_fee_amount
-            .checked_add(dynamic.dynamic_surcharge_amount)
-            .ok_or(ErrorCode::FeeMathOverflow)?;
-        dynamic.divergence_rate_nad = effective_rate_floor_nad(divergence_surcharge, reserve_credit)?;
-        dynamic.total_rate_nad = dynamic
-            .base_rate_nad
-            .checked_add(dynamic.volatility_rate_nad)
-            .and_then(|value| value.checked_add(dynamic.divergence_rate_nad))
-            .ok_or(ErrorCode::FeeMathOverflow)?;
-        let amount_out = gross_amount_out;
-        let Some(integrated) = integrated else {
-            return Ok((amount_out, None));
-        };
-        let mut quote = self.finish_concentrated_swap(
-            state,
-            &geometry,
-            integrated,
-            asset_in,
-            reserve_credit,
-            preliminary,
-            protocol_fee_bps,
-            start_price,
-            divergence_surcharge,
-            maturity,
-            dynamic,
-            materialize_transition,
-            &mut solver,
-        )?;
-        if route.resume_next_slot {
-            quote.fee.resume_next_slot = true;
-        } else if route_spot && (ordinary_input != net || self.hlp_funding_limit.has_spot_ledger()) {
-            route.price(self, asset_in, ordinary_input, &mut quote)?;
+            return Ok((amount_out, materialize_transition.then_some(quote)));
         }
-        Ok((amount_out, materialize_transition.then_some(quote)))
+    }
+
+    // Use the exact same gross-path fees, maturity, geometry and starting
+    // coordinates. Native markets need only the price traversal. The oracle
+    // path must also certify its ownership endpoint to price whole atoms.
+    #[inline(never)]
+    fn ordinary_spot_output(
+        &self,
+        state: &IntegratedCurveState,
+        geometry: &ConcentratedCurveGeometry,
+        input: MarketAsset,
+        net: u64,
+    ) -> Result<u64> {
+        let amount = self.normalize_amount(net.into(), self.side(input).asset_decimals)?;
+        let out = {
+            let start = if state.uses_book_hedge() {
+                state
+                    .reconstructed_curve_point()?
+                    .ok_or(ErrorCode::InsufficientLiquidity)?
+            } else {
+                ConcentratedCurvePoint {
+                    base_reserve: state.ordinary_base,
+                    quote_reserve: state.ordinary_quote,
+                }
+            };
+            let direction = match input {
+                MarketAsset::Base => ConcentratedCurveDirection::BaseToQuote,
+                MarketAsset::Quote => ConcentratedCurveDirection::QuoteToBase,
+            };
+            geometry
+                .quote_exact_in_prevalidated(start, amount, direction)?
+                .amount_out
+        };
+        self.denormalize_amount_floor(out, self.side(input.opposite()).asset_decimals)
     }
 
     #[inline(never)]

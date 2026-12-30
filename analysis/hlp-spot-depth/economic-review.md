@@ -1,5 +1,7 @@
 # Economic review of hLP spot participation
 
+> Historical results before the trader pricing change. See [current pricing and replay](pricing.md) for the revised policy and measurements.
+
 **Recommendation — hold the release.** The measured depth benefit survives settlement and the reported exit values reconcile. The experiments leave material exposure to the price at which holders can actually close. The cost to a trader can also be large when no one buys the inventory. Neither successful settlement nor a small tracking difference at the pool mark establishes a reliable hedge.
 
 This is an independent calculation by the implementing assistant. It reuses program-generated balances and a separate Decimal model. It does not constitute independent human sign-off, a second implementation of the market or a verification of every recorded input.

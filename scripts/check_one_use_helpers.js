@@ -750,7 +750,7 @@ for (const [file, names] of [
   // its endpoint, and only the completed transition exposes the composite
   // fill. Exits retire an independently rounded signed position.
   ["programs/dusk/src/transitions/amm/spot_inventory.rs",
-    ["resumed_this_slot", "spot_route", "partition", "price", "price_carry", "include_spot_fills", "take_spot_position"]],
+    ["resumed_this_slot", "spot_route", "partition", "price", "include_spot_fills", "take_spot_position"]],
   // Authenticated begin and settlement have different custody obligations.
   ["programs/dusk/src/transitions/liquidity/hlp/spot_flash.rs", ["price_spot_flash", "settle_spot_flash"]],
   // Historical untagged governance updates still checkpoint the outgoing
@@ -777,6 +777,9 @@ acceptedOneUseHelpers.get("programs/dusk/src/transitions/amm/mod.rs").add("finis
 // A native valuation's 696-byte quote needs its own SBF frame. On the swap
 // evaluation frame it overlapped the stack-argument slots of that frame's calls.
 acceptedOneUseHelpers.get("programs/dusk/src/transitions/amm/mod.rs").add("native_valuation_amount_out_nad");
+// Keep the full-order price comparison and the oracle certificate temporary
+// in a separate SBF frame from settlement of the smaller ordinary leg.
+acceptedOneUseHelpers.get("programs/dusk/src/transitions/amm/mod.rs").add("ordinary_spot_output");
 // The settled-endpoint certificate check keeps its own SBF frame, apart from
 // the quote finisher that calls it.
 acceptedOneUseHelpers.set(

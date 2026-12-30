@@ -4,6 +4,8 @@
 use super::*;
 use MarketAsset::{Base, Quote};
 
+// Avoid opening exposures too small for independent whole-atom fees.
+const MIN_OPEN_ATOMS: u64 = 256;
 const INVENTORY_V1: u16 = 0x4851;
 const VAULTS: [MarketAsset; 2] = [Base, Quote];
 
@@ -104,20 +106,12 @@ pub(crate) struct SpotFills {
     pub input: [u64; 2],
     pub output: [u64; 2],
     pub premium: [u64; 2],
-    /// Output bought with the inventory carry charge at the exact rate of
-    /// the ordinary leg. It belongs to the exposed vault, never the fee pool.
-    pub carry_output: [u64; 2],
 }
 
 impl SpotFills {
     pub(super) fn total_input(self) -> u64 {
         // The route partitions one u64 input.
         self.input[0] + self.input[1]
-    }
-
-    pub(super) fn carry(self) -> u64 {
-        // Bounded by the ordinary curve output during pricing.
-        self.carry_output[0] + self.carry_output[1]
     }
 
     pub(super) fn total_output(self) -> Result<u64> {
@@ -212,10 +206,13 @@ impl Market {
             } else {
                 0
             };
-            // Bound open inventory to 1/8 of equity and reduce new flow
-            // linearly as exposure builds or net loss reaches 10%.
-            let limit = equity / 8;
-            if limit == 0 {
+            // Size unhedged inventory in proportion to the market's base
+            // fee rate, capped at four bp of equity. Zero-fee markets
+            // can clear inventory but have no income to back new risk.
+            // No LP fee balances are spent.
+            let exposure_bps = u64::from(self.config.swap_fee_bps).min(4);
+            let limit = fraction(equity, exposure_bps, 10_000);
+            if limit < MIN_OPEN_ATOMS {
                 continue;
             }
             let pnl = position.amount(target) + other.signum() * i128::from(risk);
@@ -268,15 +265,12 @@ impl Market {
 
     pub(crate) fn record_spot_fills(&mut self, input: MarketAsset, fills: SpotFills) -> Result<()> {
         for (i, target) in VAULTS.into_iter().enumerate() {
-            if fills.input[i] == 0 && fills.output[i] == 0 && fills.carry_output[i] == 0 {
+            if fills.input[i] == 0 && fills.output[i] == 0 {
                 continue;
             }
             let mut p = self.hlp_funding_limit.spot_position(target);
             p.add(input, i128::from(fills.input[i]))?;
-            p.add(
-                input.opposite(),
-                i128::from(fills.carry_output[i]) - i128::from(fills.output[i]),
-            )?;
+            p.add(input.opposite(), -i128::from(fills.output[i]))?;
             self.hlp_funding_limit.set_spot_position(target, p)?;
         }
         Ok(())
@@ -301,7 +295,8 @@ impl SpotRoute {
             .ok_or(ErrorCode::SupplyOverflow)?;
         for i in 0..2 {
             if self.matching[i] == 0 {
-                self.opening[i] = fraction(rest, self.shares[i], supply).min(self.room[i]);
+                // Leave room for subsequent orders during one-way flow.
+                self.opening[i] = fraction(rest, self.shares[i], supply).min(self.room[i].div_ceil(2));
             }
         }
         // Do not promise more risk on a large order than even its
@@ -313,15 +308,21 @@ impl SpotRoute {
                 *dx = fraction(*dx, opening_budget, fresh);
             }
         }
+        // Keep dust on the ordinary book. A new position needs enough
+        // input atoms to account for its premium separately.
+        for dx in &mut self.opening {
+            if *dx < MIN_OPEN_ATOMS {
+                *dx = 0;
+            }
+        }
         Ok(rest - self.opening[0] - self.opening[1])
     }
 }
 
 impl SpotRoute {
-    /// Charge each opening leg for the difference between its average
-    /// execution and the post-trade mark, and the adverse move on inventory
-    /// already held. The small buffer pays for a later keeper. All amounts
-    /// stay in the originating vault, outside the common fee index.
+    /// Match opposite inventory at the starting mark. Price new risk at
+    /// the ending mark and share only the improvement over a full ordinary
+    /// order. Decline the split when even the two marks cannot cover it.
     #[inline(never)]
     pub(super) fn price(
         self,
@@ -329,55 +330,72 @@ impl SpotRoute {
         input: MarketAsset,
         ordinary_input: u64,
         quote: &mut ConcentratedIntegratedAmmQuote,
-    ) -> Result<()> {
-        let mut fills = SpotFills::default();
+        reference: u64,
+    ) -> Result<bool> {
         let ordinary_out = quote.gross_amount_out;
-        let start = quote.start_price_e18;
-        let end = quote.reserve_end_price_e18;
+        let mut fills = SpotFills::default();
+        let mut matched = 0u64;
+        let mut fresh = 0u64;
+        for (i, target) in VAULTS.into_iter().enumerate() {
+            let dx = self.matching[i] + self.opening[i];
+            fills.input[i] = dx;
+            if self.matching[i] > 0 {
+                let mut out = market.spot_convert(input, dx, quote.start_price_e18, Rounding::Down)?;
+                if input == target {
+                    let surplus = market.hlp_funding_limit.spot_position(target).amount(input.opposite());
+                    out = out.min(surplus.max(0) as u64);
+                }
+                fills.output[i] = out;
+                matched = matched.checked_add(out).ok_or(ErrorCode::ReserveOverflow)?;
+            } else if dx > 0 {
+                let out = market.spot_convert(input, dx, quote.reserve_end_price_e18, Rounding::Down)?;
+                fills.output[i] = out;
+                fresh = fresh.checked_add(out).ok_or(ErrorCode::ReserveOverflow)?;
+            }
+        }
+        let needed = reference.saturating_sub(ordinary_out).saturating_sub(matched);
+        // The ordinary quote rounds once. A split can lose one whole
+        // output atom per opening to independent floors. Round up only as
+        // far as each leg's own ceiling, without touching a matched surplus.
+        if fresh < needed {
+            for (i, dx) in self.opening.into_iter().enumerate() {
+                if dx == 0 || fresh == needed {
+                    continue;
+                }
+                let ceil = market.spot_convert(input, dx, quote.reserve_end_price_e18, Rounding::Up)?;
+                if fills.output[i] >= 16 && ceil > fills.output[i] {
+                    fills.output[i] += 1;
+                    fresh += 1;
+                }
+            }
+        }
+        let Some(gain) = fresh.checked_sub(needed) else {
+            return Ok(false);
+        };
         let fee = &mut quote.fee;
         let budget = hard_total_fee_budget_floor(fee.reserve_credit)
             .checked_sub(fee.total_fee_debit)
             .ok_or(ErrorCode::FeeMathOverflow)?;
         let opening = self.opening[0] + self.opening[1];
-        for (i, target) in VAULTS.into_iter().enumerate() {
-            let dx = self.opening[i];
-            if self.matching[i] > 0 {
-                let paid = self.matching[i];
-                let mut out = market.spot_convert(input, paid, start, Rounding::Down)?;
-                if input == target {
-                    let surplus = market.hlp_funding_limit.spot_position(target).amount(input.opposite());
-                    out = out.min(surplus.max(0) as u64);
-                }
-                fills.input[i] = paid;
-                fills.output[i] = out;
-            } else if dx > 0 {
-                let at_end = market.spot_convert(input, dx, end, Rounding::Down)?;
-                let fair = mul_div_u128(at_end.into(), ordinary_input.into(), ordinary_out.into())?;
-                let mark_cost = dx - fair.min(dx.into()) as u64;
-                // A large move can cost over half of this *leg*. The
-                // market-wide fee cap applies to the entire order. Charge
-                // the keeper buffer only on inventory actually delivered.
-                let charge = mark_cost
-                    .saturating_add((dx - mark_cost).div_ceil(2_000))
-                    .min(fraction(budget, dx, opening));
-                fills.input[i] = dx;
-                fills.premium[i] = charge;
-                fills.output[i] = u64::try_from(mul_div_u128(
-                    (dx - charge).into(),
-                    ordinary_out.into(),
-                    ordinary_input.into(),
-                )?)
-                .map_err(|_| ErrorCode::ReserveOverflow)?;
+        for (i, dx) in self.opening.into_iter().enumerate() {
+            if dx == 0 {
+                continue;
             }
-        }
-        let available = (budget - fills.premium[0] - fills.premium[1]).min(ordinary_input / 2);
-        if available > 0 && market.hlp_funding_limit.has_spot_ledger() {
-            fills.price_carry(market, input, start, end, ordinary_input, ordinary_out, available)?;
+            // Round each vault's share down, leaving all residual atoms
+            // with the trader. Never take output from the ordinary leg.
+            let fair = fills.output[i];
+            let retained = if fresh == 0 { 0 } else { fraction(gain / 2, fair, fresh) };
+            let offer = fair - retained;
+            let paid = mul_div_ceil_u128(offer.into(), ordinary_input.into(), ordinary_out.into())?;
+            let charge = (dx - paid.min(dx.into()) as u64).min(fraction(budget, dx, opening));
+            fills.premium[i] = charge;
+            let out = mul_div_u128((dx - charge).into(), ordinary_out.into(), ordinary_input.into())?;
+            fills.output[i] = offer.max(u64::try_from(out).map_err(|_| ErrorCode::ReserveOverflow)?);
         }
         fee.spot_fills = fills;
         // Only the ordinary input is eligible for legacy funding recovery.
         fee.amount_in_for_quote = ordinary_input;
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -388,7 +406,7 @@ impl ConcentratedIntegratedAmmQuote {
     pub(super) fn include_spot_fills(&mut self) -> Result<()> {
         let fee = &mut self.fee;
         let fills = fee.spot_fills;
-        if fills.total_input() == 0 && fills.carry() == 0 {
+        if fills.total_input() == 0 {
             return Ok(());
         }
         let premium = fills.premium[0] + fills.premium[1];
@@ -409,8 +427,7 @@ impl ConcentratedIntegratedAmmQuote {
             .ok_or(ErrorCode::ReserveOverflow)?;
         self.gross_amount_out = self
             .gross_amount_out
-            .checked_sub(fills.carry())
-            .and_then(|v| v.checked_add(fills.total_output().ok()?))
+            .checked_add(fills.total_output()?)
             .ok_or(ErrorCode::ReserveOverflow)?;
         self.amount_out = self.gross_amount_out;
         fee.gross_amount_out = self.gross_amount_out;
@@ -479,70 +496,5 @@ impl Market {
         }
         self.hlp_funding_limit
             .set_spot_position(target, SpotPosition::default())
-    }
-}
-
-impl SpotFills {
-    /// Price the adverse move on *existing* inventory independently of
-    /// participation. This part of the customer's input already trades on
-    /// the ordinary leg. Assign its output to the exposed owner instead of
-    /// accumulating more of the token it is long. No second trade, curve
-    /// solve, revaluation at a reserve ratio or debit to ordinary principal.
-    #[inline(never)]
-    fn price_carry(
-        &mut self,
-        market: &Market,
-        input: MarketAsset,
-        start: u128,
-        end: u128,
-        ordinary_in: u64,
-        ordinary_out: u64,
-        available: u64,
-    ) -> Result<()> {
-        let mut cost = [0u64; 2];
-        let mut required = [0u64; 2];
-        let (from, to) = if input == Base { (start, end) } else { (end, start) };
-        if from <= to {
-            return Ok(());
-        }
-        for (i, target) in VAULTS.into_iter().enumerate() {
-            let other = target.opposite();
-            let balance = market.hlp_funding_limit.spot_position(target).amount(other);
-            let adverse = if target == input && balance < 0 {
-                // Preserve target equity by retiring the increment in the
-                // borrowed-token liability at this trade's terminal price.
-                // Apply the relative move before rounding. Converting twice
-                // through a coarser input mint can overstate this by many atoms.
-                mul_div_ceil_u128(balance.unsigned_abs(), from - to, from)? as u64
-            } else if target != input && balance > 0 {
-                let held = balance as u64;
-                let prior = market.spot_convert(input, held, start, Rounding::Up)?;
-                prior.saturating_sub(market.spot_convert(input, held, end, Rounding::Down)?)
-            } else {
-                0
-            };
-            required[i] = adverse;
-            let charge = mul_div_ceil_u128(adverse.into(), ordinary_in.into(), ordinary_out.into())?;
-            cost[i] = charge.min(u128::from(u64::MAX)) as u64;
-        }
-        let needed = u128::from(cost[0]) + u128::from(cost[1]);
-        if needed == 0 {
-            return Ok(());
-        }
-        for (i, amount) in cost.into_iter().enumerate() {
-            let payment = if needed > u128::from(available) {
-                (u128::from(available) * u128::from(amount) / needed) as u64
-            } else {
-                amount
-            };
-            let bought = (u128::from(payment) * u128::from(ordinary_out) / u128::from(ordinary_in)) as u64;
-            if bought != 0 {
-                self.premium[i] += payment;
-                // Rounding the input up must never reverse a short. Any
-                // extra output atom still goes to the trader.
-                self.carry_output[i] = bought.min(required[i]);
-            }
-        }
-        Ok(())
     }
 }

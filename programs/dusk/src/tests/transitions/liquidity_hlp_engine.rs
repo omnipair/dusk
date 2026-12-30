@@ -1185,7 +1185,18 @@ fn hlp_entries_never_fail_on_whole_atom_rounding() {
                             MarketAsset::Quote => before.quote_hlp_vault.hlp_supply,
                         });
                         let supply_after = if vault == target { u128::from(receipt.hlp_supply) } else { supply };
-                        let nav = |m: &Market| hlp_share_nav_nad_with_prices(m, vault, prices).unwrap();
+                        // New receipts own part of both the neutral claim and
+                        // the signed spot balance, at the same pre-entry mark.
+                        let nav = |m: &Market| {
+                            let mut value = i128::try_from(hlp_share_nav_nad_with_prices(m, vault, prices).unwrap()).unwrap();
+                            let held = m.hlp_funding_limit.spot_position(vault);
+                            for asset in [MarketAsset::Base, MarketAsset::Quote] {
+                                let n = held.amount(asset);
+                                let marked = asset_value_in_target_nad_with_prices(m, prices, asset, n.unsigned_abs() as u64, vault).unwrap();
+                                value += n.signum() * i128::try_from(marked).unwrap();
+                            }
+                            u128::try_from(value).unwrap()
+                        };
                         let atom = |asset| asset_value_in_target_nad_with_prices(&before, prices, asset, 1, vault).unwrap();
                         let coarser_atom = atom(MarketAsset::Base).max(atom(MarketAsset::Quote)).max(1);
                         assert!(nav(&market) * supply / supply_after + 3 * coarser_atom >= nav(&before));

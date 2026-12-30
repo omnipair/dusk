@@ -118,6 +118,7 @@ impl Market {
         gross_input: u128,
         frozen_fee: u128,
         asset_in: MarketAsset,
+        reference: Option<(u128, &mut Option<Box<IntegratedFrozenFeeQuote>>)>,
     ) -> Result<IntegratedFrozenFeeQuote> {
         require!(frozen_fee < gross_input, ErrorCode::InvalidSwapFeeBps);
         let input = gross_input - frozen_fee;
@@ -139,6 +140,33 @@ impl Market {
             MarketAsset::Base => (state.ordinary_quote.min(book_quote), state.quote_atom_nad),
             MarketAsset::Quote => (state.ordinary_base.min(book_base), state.base_atom_nad),
         };
+        // The split and full order share a starting point, ownership
+        // baseline and output bounds. Certify both endpoints independently.
+        if let Some((net, slot)) = reference {
+            *slot = Some(Box::new(self.solve_oracle_order(
+                curve, state, geometry, net, frozen_fee, asset_in, start, mark, required, quantum, limit,
+            )?));
+        }
+        self.solve_oracle_order(
+            curve, state, geometry, input, frozen_fee, asset_in, start, mark, required, quantum, limit,
+        )
+    }
+
+    #[inline(never)]
+    fn solve_oracle_order(
+        &self,
+        curve: &BoundedOracleCurve,
+        state: IntegratedCurveState,
+        geometry: &ConcentratedCurveGeometry,
+        input: u128,
+        frozen_fee: u128,
+        asset_in: MarketAsset,
+        start: ConcentratedCurvePoint,
+        mark: u128,
+        required: i128,
+        quantum: u128,
+        limit: u128,
+    ) -> Result<IntegratedFrozenFeeQuote> {
         let mut last_endpoint = None;
         let (output, pricing_end, oracle_slack_q56) = curve.solve_output(
             start,

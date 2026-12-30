@@ -1012,7 +1012,8 @@ impl<'info> PreviewSwap<'info> {
             inventory_fee_debit: quote.fee.spot_fills.premium,
             hlp_input: quote.fee.spot_fills.input,
             hlp_output: quote.fee.spot_fills.output,
-            hlp_carry_output: quote.fee.spot_fills.carry_output,
+            // Retain the wire field. Existing positions no longer charge subsequent orders.
+            hlp_carry_output: [0; 2],
         })
     }
 }

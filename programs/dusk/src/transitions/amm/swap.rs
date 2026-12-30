@@ -248,7 +248,7 @@ impl PreparedSwap {
                 quote.gross_amount_out,
                 ErrorCode::InsufficientLiquidity
             );
-            if fills.total_input() == 0 && fills.carry() == 0 {
+            if fills.total_input() == 0 {
                 side_in.credit_reserve(quote.fee.amount_in_for_quote, true)?;
                 side_out.debit_reserve(quote.gross_amount_out, true)?;
             } else {
@@ -262,12 +262,10 @@ impl PreparedSwap {
                 let ordinary_out = quote
                     .gross_amount_out
                     .checked_sub(fills.total_output()?)
-                    .and_then(|v| v.checked_add(fills.carry()))
                     .ok_or(ErrorCode::BrokenInvariant)?;
                 side_in.credit_reserve(ordinary_in, true)?;
                 side_out.debit_reserve(ordinary_out, false)?;
-                // Only the composite output leaves custody. A carry award
-                // never needs temporary cash to transfer out and back.
+                // Debit the combined output from custody exactly once.
                 side_out.reserves.cash_reserve -= quote.gross_amount_out;
                 market.record_spot_fills(quote.asset_in, fills)?;
                 market.apply_spot_cash(quote.asset_in, fills.total_input().into())?;

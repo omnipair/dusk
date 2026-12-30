@@ -22,6 +22,7 @@ fn market(limit_bps: u16) -> Market {
 fn legacy_usage_is_never_an_inventory_balance_or_an_admission_gate() {
     for target in [Base, Quote] {
         let mut m = market(1);
+        m.config.swap_fee_bps = 30;
         for side in [Base, Quote] {
             let bucket = m.hlp_funding_limit.bucket_mut(side);
             bucket.borrowed_bucket = 98_765 * T;

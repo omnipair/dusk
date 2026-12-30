@@ -1,5 +1,7 @@
 # hLP spot execution on the local branch
 
+> Historical results before the trader pricing change. See [current pricing and replay](pricing.md) for the revised policy and measurements.
+
 **Review status** — The new spot route settles on the program and the next swap starts from the resulting mark. The main economic concern is the cost to the trader when directional inventory stays open. The main compute concern is an oracle-guided swap that applies a concentration ramp. Neither a release nor a deployment was performed.
 
 [Exit valuation and economic review](economic-review.md) · [Acceptance criteria and prior changes](implementation.md) · [Protocol and storage](../../programs/dusk/README.md#hlp-vaults) · [SDK exits](../../packages/dusk-sdk/README.md#spot-inventory-and-two-token-hlp-exits) · [Rust checks and replay](../../programs/dusk/src/tests/transitions/spot_execution.rs)

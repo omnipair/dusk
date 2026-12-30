@@ -201,19 +201,18 @@ accepted endpoint.
 
 Spot orders first match opposing vault inventory at the starting mark.
 The remainder splits by eligible hLP shares and all ordinary srLP shares.
-The ordinary leg runs once through the applied curve. Fresh hLP fills use
-its average execution with a charge for ending inventory risk. This leaves
-a smaller price move for the next trade. The input and output differences
-are signed token amounts in reserve custody belonging to each vault.
-They are counted once in the cash identity and excluded from the ordinary
-pricing coordinates. Leverage and liquidation retain their original paths.
+A split must cover the full ordinary quote at the same common fees.
+New inventory uses the ending mark. The exposed vaults keep at most half
+the improvement when opening risk. Otherwise the whole order can settle on
+the ordinary curve. Each vault owns its signed inventory and any adverse
+movement on it. The next order owes no carry. The preview retains a zero
+`hlp_carry_output` field. Leverage and liquidation keep their existing paths.
 
-The inventory charge compensates the exposed vault for opening at the
-endpoint and for adverse movement on existing inventory. The latter buys
-output on the ordinary leg and credits that output to its owner. Neither
-component enters the shared fee index. New participation falls with exposure
-and marked loss. Limits, exceptions and measured costs are in the
-[execution results](../../analysis/hlp-spot-depth/execution-results.md).
+Open inventory is limited at entry by the base fee rate, up to four basis
+points of vault equity. Orders can use up to half the remaining room,
+rounded up. Participation tapers with exposure and loss. Fee-free pools
+can clear positions but do not open new ones. See the [pricing decision and
+replay](../../analysis/hlp-spot-depth/pricing.md) for the benchmark and limits.
 
 Additional ordinary and hLP deposits become live on entry. Pending amounts
 are aggregate shares per mint. Each deposit adds to the remaining pending

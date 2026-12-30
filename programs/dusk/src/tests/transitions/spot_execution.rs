@@ -59,19 +59,22 @@ fn real_depth_survives_settlement_and_opposing_orders_clear_inventory() {
                 let mut total = 0;
                 for _ in 0..2 {
                     let mark = spot(&m);
+                    let prior = m.clone();
+                    let reference = request(asset, 25_000 * UNIT).prepare_ordinary_reference(&mut m.clone()).unwrap();
                     let trade = fill(&mut m, asset, 25_000 * UNIT);
                     assert!(trade.start_price_e18.abs_diff(mark) < PRICE_SCALE / 100_000_000);
                     fill(&mut plain, asset, 25_000 * UNIT);
                     assert!(start.abs_diff(spot(&m)) < start.abs_diff(spot(&plain)));
                     assert!(book_scale(&m) + 8 * u128::from(UNIT) >= before);
                     assert_eq!(trade.fee.maturity_debit, 0);
+                    assert!(trade.amount_out >= reference.quote.amount_out);
                     for (i, target) in [Base, Quote].into_iter().enumerate() {
                         if [b, q][i] == 0 {
                             continue;
                         }
                         assert!(trade.fee.spot_fills.premium[i] > 0);
                         assert!(
-                            m.spot_pnl(target, spot(&m)).unwrap() >= -10,
+                            m.spot_pnl(target, spot(&m)).unwrap() >= prior.spot_pnl(target, spot(&m)).unwrap() - 10,
                             "pnl={} target={target:?}",
                             m.spot_pnl(target, spot(&m)).unwrap()
                         );
@@ -79,12 +82,16 @@ fn real_depth_survives_settlement_and_opposing_orders_clear_inventory() {
                     total += trade.fee.spot_fills.input.iter().sum::<u64>();
                 }
                 assert!(total > 0);
+                let prior = m.clone();
+                let control = request(asset.opposite(), 40_000 * UNIT).prepare_ordinary_reference(&mut m.clone()).unwrap();
                 let reverse = fill(&mut m, asset.opposite(), 40_000 * UNIT);
+                assert!(reverse.amount_out > control.quote.amount_out);
                 assert_eq!(reverse.fee.spot_fills.premium, [0, 0]);
                 for target in [Base, Quote] {
                     let p = m.hlp_funding_limit.spot_position(target);
                     assert_eq!(p.amount(target.opposite()), 0);
-                    assert!(p.amount(target) >= -10);
+                    // Closing at the current mark realizes the prior inventory's P&L.
+                    assert!(p.amount(target) >= prior.spot_pnl(target, spot(&prior)).unwrap() - 10);
                 }
                 assert!(book_scale(&m) + 24 * u128::from(UNIT) >= before);
             }
@@ -195,13 +202,20 @@ fn replay(label: &str, flow: &[Order], b: u64, q: u64, interval: usize) {
     let mut paid = 0f64;
     let mut last = 0;
     let mut worst = [0.0f64; 2];
+    let mut adverse = [0i128; 2];
     for (index, &order) in flow.iter().enumerate() {
         assert!(order.ms > last);
         last = order.ms;
         let input = [Base, Quote][order.side];
         let point = m.ordinary_curve_point_nad().unwrap();
         let geometry = m.current_concentrated_curve_geometry().unwrap().unwrap();
+        let prior = m.clone();
         let trade = fill(&mut m, input, order.gross);
+        for (i, target) in [Base, Quote].into_iter().enumerate() {
+            let old = prior.spot_pnl(target, spot(&prior)).unwrap();
+            let moved = prior.spot_pnl(target, spot(&m)).unwrap();
+            adverse[i] += (old - moved).max(0);
+        }
         let total = trade.fee.reserve_input_credit - trade.fee.retained_surcharge;
         let direct = trade.fee.spot_fills.input.iter().sum::<u64>();
         let scale = if input == Base {
@@ -227,6 +241,7 @@ fn replay(label: &str, flow: &[Order], b: u64, q: u64, interval: usize) {
             .quote_exact_in_prevalidated(point, m.normalize_amount(total.into(), 6).unwrap(), direction)
             .unwrap();
         let out = m.denormalize_amount_floor(plain.amount_out, 6).unwrap();
+        assert!(trade.amount_out >= out, "{label} at {index}");
         let price = geometry.spot_price_e18_prevalidated(plain.end).unwrap();
         let relative = |p: u128| (p as f64 / trade.start_price_e18 as f64).ln().abs();
         plain_move += relative(price);
@@ -322,7 +337,14 @@ fn replay(label: &str, flow: &[Order], b: u64, q: u64, interval: usize) {
         paid > 0. && actual_move < plain_move,
         "{label} {actual_move} >= {plain_move}"
     );
-    assert!(principal.iter().all(|&p| p > -0.01), "{label} {principal:?}");
+    // Mark losses on already-open inventory stay with its owner. Keep the
+    // one-bp bound on all other principal drift, and check actual returns
+    // including the same vault's earned fees even with no keeper.
+    for i in 0..2 {
+        let risk = 100. * adverse[i] as f64 / ([b, q][i] * UNIT) as f64;
+        assert!(principal[i] + risk > -0.01, "{label} {principal:?} {risk}");
+        assert!(net[i] >= 0., "{label} {net:?}");
+    }
     println!(
         "FLOW {label} {} {b} {interval} {rescue} {:.3} {:.3} {:.3} {:.3} {:.5} {:.5} {:.5} {:.5} {:.5} {:.5}",
         flow.len(),
@@ -378,13 +400,54 @@ fn trading_replay() {
 }
 
 #[test]
+fn oracle_and_native_depth_preserve_the_ordinary_quote_in_both_directions() {
+    for config in [AmmConfig::default(), concentrated_config()] {
+        for lambda in [0, 2_500, 9_999] {
+            for asset in [Base, Quote] {
+                let mut m = ready(config, 250_000 * UNIT, 250_000 * UNIT);
+                bind_test_oracle(&mut m, lambda, 3 * PRICE_SCALE / 2);
+                let initial = 1_000 * UNIT;
+                let mut amount = initial;
+                let mut active = false;
+                for side in [asset, asset.opposite()] {
+                    let r = request(side, amount);
+                    let reference = r.prepare_ordinary_reference(&mut m.clone()).unwrap();
+                    let mut swap = r.prepare(&mut m).unwrap();
+                    assert!(swap.quote.amount_out >= reference.quote.amount_out);
+                    assert_eq!(swap.quote.fee.claimable_fee_debit, reference.quote.fee.claimable_fee_debit);
+                    active |= swap.quote.fee.spot_fills.total_input() > 0;
+                    amount = swap.quote.amount_out;
+                    swap.finalize_state(&mut m, SLOT, 0, Default::default()).unwrap();
+                    m.assert_market_invariants().unwrap();
+                }
+                assert!(active && amount <= initial, "lambda={lambda} {asset:?} active={active} out={amount}");
+            }
+        }
+    }
+}
+
+#[test]
+fn zero_fee_markets_can_close_but_never_open_spot_exposure() {
+    let mut m = ready(concentrated_config(), 250_000 * UNIT, 250_000 * UNIT);
+    let first = fill(&mut m, Base, 25_000 * UNIT);
+    assert!(first.fee.spot_fills.total_input() > 0);
+    m.config.swap_fee_bps = 0;
+    let next = fill(&mut m, Base, 25_000 * UNIT);
+    assert_eq!(next.fee.spot_fills.total_input(), 0);
+    let reverse = fill(&mut m, Quote, 25_000 * UNIT);
+    assert!(reverse.fee.spot_fills.total_input() > 0);
+    for target in [Base, Quote] {
+        assert_eq!(m.hlp_funding_limit.spot_position(target).amount(target.opposite()), 0);
+    }
+}
+
+#[test]
 fn ordinary_holders_keep_the_exact_same_inventory_after_an_equivalent_funded_leg() {
     // Force actual interest, retain the usual settlement rounding, and
     // give the control identical hLPs. Only customer fills are different.
     for (b, q) in [(250_000, 250_000), (499_500, 500), (500, 499_500)] {
         for input in [Base, Quote] {
             let mut m = ready(concentrated_config(), b * UNIT, q * UNIT);
-            m.config.swap_fee_bps = 0;
             for step in 1..=4 {
                 let mut control = m.clone();
                 let mut order = request(input, 25_000 * UNIT);
@@ -392,16 +455,28 @@ fn ordinary_holders_keep_the_exact_same_inventory_after_an_equivalent_funded_leg
                 let mut live = order.prepare(&mut m).unwrap();
                 let dx = live.quote.fee.spot_fills.total_input();
                 assert!(dx > 0);
-                order.reserve_credit -= dx;
-                let mut plain = order.prepare_ordinary_reference(&mut control).unwrap();
+                // Match the exact funded leg. The live order has already
+                // paid its entire base fee, including on the hLP input.
                 let fees = live.quote.fee;
+                let net = fees.reserve_input_credit - fees.retained_surcharge - dx;
+                control.config.swap_fee_bps = 0;
+                order.reserve_credit = net;
+                let probe = order.prepare_ordinary_reference(&mut control.clone()).unwrap();
+                order.reserve_credit += probe.quote.settlement_rounding.total();
+                let mut plain = order.prepare_ordinary_reference(&mut control).unwrap();
+                control.config.swap_fee_bps = m.config.swap_fee_bps;
+                // Give both books the identical LP fee and depth-refill budget.
+                plain.quote.fee.reserve_credit += fees.base_fee_debit;
+                plain.quote.fee.base_fee_debit = fees.base_fee_debit;
+                plain.quote.fee.claimable_fee_debit = fees.claimable_fee_debit;
+                plain.quote.fee.total_fee_debit = fees.claimable_fee_debit;
                 assert_eq!(
                     plain.quote.fee.amount_in_for_quote,
                     fees.reserve_input_credit - fees.retained_surcharge - dx
                 );
                 assert_eq!(
                     plain.quote.gross_amount_out,
-                    live.quote.gross_amount_out - fees.spot_fills.total_output().unwrap() + fees.spot_fills.carry()
+                    live.quote.gross_amount_out - fees.spot_fills.total_output().unwrap()
                 );
                 for (market, swap) in [(&mut m, &mut live), (&mut control, &mut plain)] {
                     swap.finalize_state(market, order.current_slot, 0, Default::default())
@@ -458,6 +533,7 @@ fn timed_spot_orders_with_indexed_funding() {
                     let mut p = req.prepare(&mut m).unwrap();
                     let mut c = req.prepare_ordinary_reference(&mut control).unwrap();
                     assert_eq!(p.quote.start_price_e18, c.quote.start_price_e18);
+                    assert!(p.quote.amount_out >= c.quote.amount_out, "{label} at {last}");
                     let scale = if input == Base {
                         p.quote.start_price_e18 as f64 / PRICE_SCALE as f64
                     } else {

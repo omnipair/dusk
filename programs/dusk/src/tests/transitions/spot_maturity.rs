@@ -102,6 +102,7 @@ fn aging_an_hlp_entry_and_a_second_ordinary_deposit_does_not_move_the_mark() {
     for config in [AmmConfig::default(), concentrated_config()] {
         for asset in [MarketAsset::Base, MarketAsset::Quote] {
             let mut m = market_with_liquidity(config);
+            m.config.swap_fee_bps = 30;
             m.ensure_amm_initialized(10).unwrap();
             m.last_update_slot = 10;
             let deposit = 100_000 * NAD;
