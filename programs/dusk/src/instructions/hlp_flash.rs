@@ -202,7 +202,15 @@ impl<'info> BeginHlpFlash<'info> {
         a.market.advance_one_amm_controller_target(clock.slot)?;
         // Price recovery over live receipts only.
         let live_hlp_supply = a.target_hlp_mint.supply;
-        require!(live_hlp_supply > 0, ErrorCode::InsufficientLiquidity);
+        require!(
+            live_hlp_supply > 0
+                || a.market
+                    .hlp_funding_limit
+                    .spot_position(target.opposite())
+                    .amount(target)
+                    > 0,
+            ErrorCode::InsufficientLiquidity
+        );
         crate::instructions::reconcile_live_hlp_supply(&mut a.market, target, live_hlp_supply, false)?;
         let (quote, resumed_equity_nad) = a.market.price_hlp_flash_recovery(
             target,

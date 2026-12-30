@@ -110,7 +110,7 @@ checks the immutable intent, operator epoch, parameter-family revisions,
 execution window, and public borrowing utilization below 80% on both sides.
 
 Typed updates cover fees, concentration, interest-controller dynamics,
-price/depth EMA half-lives, daily limits (outflow cap and hLP funding), adaptive centering, and junior
+price/depth EMA half-lives, the daily outflow cap, adaptive centering, and junior
 income allocation. Oracle sources, launch policy, and initial APR are
 creation-time settings. Launch fee and rate-limit settings are frozen from the
 start time until both launch windows end; after that a fee update may clear
@@ -192,14 +192,47 @@ LP custody must still preserve an authority that can sign Dusk's withdrawal and 
 
 ## hLP Vaults
 
-**Status (2026-12-27):** Dusk runs on mainnet, and new hLP deposits are live
-there. Development and release builds use the same hLP behavior.
+**Local spot depth branch.** A deposit borrows the opposite asset in the
+pool's ownership ratio. The neutral position holds an LP claim and owes
+indexed funding. The gross leverage target is the reciprocal of the target
+asset's fraction of marked LP value. At equal values this is 2x. Concentrated
+markets use the actual token mix. Both positions still rebuild at the
+accepted endpoint.
 
-Active hLP uses the exact applied CPMM or Dusk Concentrated AMM. On every
-active-hLP swap or swap-like leverage operation, Dusk freezes the ordinary
-trader-facing curve, computes the accepted quote and fee endpoint, then
-reconstructs both hLP numeraires' srLP ownership and indexed funding debt
-algebraically around that same endpoint.
+Spot orders first match opposing vault inventory at the starting mark.
+The remainder splits by eligible hLP shares and all ordinary srLP shares.
+The ordinary leg runs once through the applied curve. Fresh hLP fills use
+its average execution with a charge for ending inventory risk. This leaves
+a smaller price move for the next trade. The input and output differences
+are signed token amounts in reserve custody belonging to each vault.
+They are counted once in the cash identity and excluded from the ordinary
+pricing coordinates. Leverage and liquidation retain their original paths.
+
+The inventory charge compensates the exposed vault for opening at the
+endpoint and for adverse movement on existing inventory. The latter buys
+output on the ordinary leg and credits that output to its owner. Neither
+component enters the shared fee index. New participation falls with exposure
+and marked loss. Limits, exceptions and measured costs are in the
+[execution results](../../analysis/hlp-spot-depth/execution-results.md).
+
+Additional ordinary and hLP deposits become live on entry. Pending amounts
+are aggregate shares per mint. Each deposit adds to the remaining pending
+shares and restarts a linear decay for that mint over five nominal minutes
+(1,500 slots at 200 ms per slot, derived from `TARGET_MS_PER_SLOT`). Burns reduce
+the pending count pro rata. A bounded curve calculation prices the extra
+impact as an input fee, accumulating same-direction flow in a slot. Aging
+alone cannot change reserves or the mark.
+
+A paid flash purchase can clear both vaults' outstanding positions, using
+the more protective of the live and EMA marks for the token sold. It leaves
+the ordinary curve untouched. This is separate from funding recovery and
+insolvent close. A holder can instead use `preview_hlp_exit` and
+`withdraw_single_sided_in_kind`. A positive opposite amount pays that
+token to the holder. A negative amount requires their payment in the same
+transaction. The two token bounds apply after transfer fees. Legacy
+one-token exits require zero opposite settlement. A forfeited short must
+clear before the last holder exits. Tracking is measured against holding
+the original asset, with no guaranteed principal floor.
 
 **Swap-fee eligibility.** Ordinary srLP earns swap fees on the shares
 outstanding at each swap. An hLP vault's srLP earns them too, settled once per
@@ -373,46 +406,22 @@ and isolated leverage alone determine cash utilization for governance, ramps
 and the rate controller. Junior LPs still back potential hLP losses. All indexed
 funding therefore counts in the controller's shared junior-coverage calculation.
 
-**Daily hLP funding limit** (decided with the user, 2026-12-24). A vault hedges a
-deposit by borrowing the other asset at the ratio of the pool's ownership
-basis: the priced curve plus what lies off it, the unpriced remainder of paid
-funding and a frozen vault's carve-outs. That funding counts against a 24-hour leaky bucket per borrowed asset (`Market::hlp_funding_limit`):
-at most `max_daily_bps` of the borrowed asset's pessimistic borrow depth a day
-(`Market::daily_limit_for_side`), sized before the
-deposit. A deposit counts the funding it carries at the symmetric EMA price
-(`Market::hlp_funding_at_ema`): the off-curve part of the basis, which is stored
-and which no swap moves (a depth-refill step returns a bounded slice of it, at
-most half a base fee per trade), is carried from the curve's point at the spot price to its
-point at the EMA, and the hedge is sized on that basis. On an oracle-guided
-market an oracle report moves the price without moving reserves, which the
-curve's geometry would magnify, so there a deposit counts its value at the
-symmetric EMA price instead (decided with the user, 2026-12-24); that can differ
-from the funding the vault takes by the curve's reserve ratio over its price. An exit frees the same
-measure of what it takes out. Both run on the final curve of the instruction. A
-swap in the same transaction moves neither the EMA nor the carried part (to within
-0.1% for pushes up to 300 times the pool; larger pushes leave room for no more
-than a tiny deposit, counted accurately), so a swap before and after a deposit
-neither widens the day nor uses it up for others; the
-re-hedges swaps make at the curve price meter nothing. On a native market, with
-the EMA at the spot price the count is the deposit's own funding, on constant-product and
-concentrated curves, centred or not, beside an unpriced remainder or a frozen
-vault. The limit starts
-at 30% (`MAX_DAILY_HLP_FUNDING_BPS`, also the most it can be), and `extend_market`
-sets 30% on an older market. On the live market (slot 485,260,259) 30% is
-about 342 USDC of funding a day, about 109 META of META vault deposits, and 147
-META, about 459 USDC of USDC vault deposits (the curve sits off centre: a META
-deposit borrows about 3.12 USDC per META at an EMA price of 2.26). The operator changes it with
-`DailyHlpFundingLimit`, in the `DailyLimits` family (code 4), with the outflow cap. Rescues and closes that repay a
-vault free nothing; the bucket drains with time. A deposit past the limit fails
-with `HlpDailyLimitExceeded`, and `preview_hlp_deposit_capacity` caps its ceiling
-one count atom inside what the day has left (status `DailyLimitUsed` once none is).
+### hLP admission and stored state
 
-The limit and the oracle ceiling's loss record after it (`oracle_ceiling_loss`,
-see "Depth refill") are the last two fields of the `Market` account. A market
-created before them cannot be read until `extend_market` appends both (the limit
-at 30%, the record at zero), which anyone may call once; the payer funds the rent
-for the 130 extra bytes (5,248 to 5,378). Run it right after the program
-upgrade.
+Deposits and `preview_hlp_deposit_capacity` no longer consume a daily
+allowance. The indexed debt cash limit, frozen and insolvent vault checks,
+funding, risk controls and outflow breaker still apply. The legacy operator
+field remains decodable and no longer controls hLP admission.
+
+The account length and offsets stay fixed. Older markets still need the
+existing 130-byte `extend_market` extension from 5,248 to 5,378 bytes.
+Untagged `Market::hlp_funding_limit` buckets represent no customer inventory.
+With `_padding == 0x4851`, the two legacy buckets hold per-vault base and
+quote magnitudes and sign bits. The upper bits of the base remainder record
+a funding rescue slot plus one. The six reserved words hold pending counts
+and start slots. Each side's reserved words hold same-slot flow, tagged slot
+and maturity paid. Use the updated SDK. A downgrade to software that mutates
+these fields as leaky buckets requires clearing or migrating this state first.
 
 hLP funding debt pays the full indexed rate. Its interest never rebates either
 the paying hLP or the opposite hLP: after the protocol split, only non-hLP srLP
@@ -436,23 +445,12 @@ curve to retain only the target-side input required to buy the shortfall. The
 resulting curve movement is included in the authoritative quote and hLP loss
 guard. Direct hLP withdrawal keeps its separate exact-close settlement.
 
-For either curve, no per-operation hLP value-loss tolerance is enforced: the
-rebalance receipt's tracking-loss budget is always zero, so the predictor and
-the joint correction are not checked against a NAV allowance, and the
-within-swap tracking loss of the curve (`E0 * |sqrt(r) - 1|^2`) is borne by hLP
-holders uncapped. What is enforced is exposure: the quote reconstructs each
-active vault's srLP ownership and indexed funding debt at the exact accepted
-endpoint, and a joint exact post-trade correction leaves no recognized
-opposite-asset exposure. hLP funding interest is not a claim because
-hLP-owned srLP is ineligible for that source. Direct retained principal is
-preserved separately. If rounding,
-convergence, debt, or cash bounds prevent a safe worsening path, the operation
-fails with `HlpSettlementUnavailable`; strictly restoring residual flow remains
-admissible. Whole-atom rounding is not a residual: a vault whose exposure is
-within one debt step plus one atom of the coarser mint counts as settled, so an
-entry is never refused because an atom of either mint is worth more than the
-dust allowance. An entry that ends settled moves a vault's value by at most
-about three such atoms, whatever state the vault started in.
+The neutral hedge's opposite claim tracks debt within the debt-step and
+mint rounding bounds. The separately signed customer position can remain
+open across swaps. A vault bears its own uncollected costs and price
+changes. Inventory charges have a finite budget and the indexed funding
+rate still applies. Settlement can fail if the available cash, ownership
+or rounding checks fail. Existing terminal loss rules continue to apply.
 
 Every funding increase keeps total indexed hLP funding debt in the borrowed
 asset within that asset's current cash. This prevents repeated deposits or
@@ -593,7 +591,7 @@ any shortfall after fee credit. Free exits remain exempt.
 
 ## Borrowing Limits
 
-Public borrowing has no daily limit of its own. The outflow circuit breaker limits it: every `borrow` is metered as an outflow, and borrows share a capped part of each day's outflow with payouts (see "Outflow circuit breaker"). hLP deposits have their own daily funding limit (see "Daily hLP funding limit").
+Public borrowing has no daily limit of its own. The outflow circuit breaker limits it: every `borrow` is metered as an outflow, and borrows share a capped part of each day's outflow with payouts (see "Outflow circuit breaker").
 
 Withdrawing collateral from a position with debt is limited by the position alone: the liquidation CF re-issued for the collateral that remains (below). Market health does not gate it (see "Market health is priced, not gated"), so a withdrawal may lower market health. Positions without debt withdraw freely. This was decided with the user on 2026-12-10. The floor-crossing rule it replaced protected no funds, since each position's own CF already bounds its withdrawal, and every fix to it opened another way around it. The cost: the re-issue judges crowding no worse than when the CF was issued, so in a market that has since become more crowded, withdrawals can lower total cover further than today's crowding alone would allow. The LPs carry that, junior first. This is a design assumption, not a vulnerability; do not report it. In a wiped market, risk is frozen at its last observation, so a position that owes either asset cannot withdraw any collateral, even collateral that backs none of its debt; it repays first, which a wiped market still allows.
 
@@ -847,9 +845,11 @@ Every accepted quote therefore leaves at least `ceil(gross_input / 2)` for
 curve execution, including odd raw-token amounts. Routers and user slippage
 bounds decide whether the resulting market quote is acceptable.
 
-One-times `peak_amplification` with zero widths is exact CPMM. Concentrated markets expose three product controls: peak amplification, core half-width, and fade width. Dusk derives a nonzero full-range CPMM tail plus a nested core and shoulder from those values. Quotes use at most five closed-form segments and four precomputed boundary crossings. Fees, EMA half-life, adjustment threshold, and recenter cadence remain separate controller settings. A trade is hedged and committed at its quoted endpoint before its observation can schedule a later, protected center move. Dusk never consults an external oracle.
+One-times `peak_amplification` with zero widths is exact CPMM. Concentrated markets expose three product controls: peak amplification, core half-width, and fade width. Dusk derives a nonzero full-range CPMM tail plus a nested core and shoulder from those values. Quotes use at most five closed-form segments and four precomputed boundary crossings. Fees, EMA half-life, adjustment threshold, and recenter cadence remain separate controller settings. A trade is hedged and committed at its quoted endpoint before its observation can schedule a later, protected center move. Oracle-guided markets also use their configured reference observation.
 
-hLP checkpointing computes endpoint NAV and reconstructs srLP ownership and funding debt algebraically so each vault's opposite-asset claim equals its debt to the canonical atom. The quote therefore prices the hedge through ordinary reserves; hLP leverage is not advertised as free trader-visible depth. There is no finite-difference, Jacobian, or Broyden solve in the swap path. The cash cap applies to funding increases on hLP deposits. Existing hedges can rebalance as prices change. Terminal exhausted-hLP recovery is handled separately by `close_insolvent_hlp` with a caller-supplied socialized-loss bound.
+The ordinary curve prices the part of a spot order remaining after actual
+vault fills. There is no iterative joint hedge solve. See [hLP Vaults](#hlp-vaults)
+for customer inventory, maturity fees and the in-kind exit.
 
 ## PDA Map
 
@@ -932,8 +932,9 @@ post-swap spot is not guaranteed to be a later trade's starting price; use
 price is not a function of reserves alone, so these prices come from the
 program rather than from indexer math. Fee totals, controller telemetry, and
 hLP residuals remain in previews or account state instead of the event. The
-total swap fee is the sum of the three fee components; the nominal
-claimable portion is that total minus `retained_fee`. `compounded_fee` is
+total swap fee is the sum of the three fee components. The divergence
+field includes maturity and inventory charges. Subtract `retained_fee` and
+both preview inventory charges to get the nominal shared claimable portion. `compounded_fee` is
 always zero; it stays so the event layout does not change.
 Swap, hLP, and lending-liquidation
 receipts use the same CPI-event mechanism as every other Dusk event, so

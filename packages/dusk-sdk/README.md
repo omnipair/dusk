@@ -1290,6 +1290,27 @@ See [the fee policy and keeper rollout dependency](../../docs/mutable-transfer-f
 remains an operational assumption. Fee-authority revocation is not a missing
 agreed fix.
 
+### Spot inventory and two-token hLP exits
+
+`previewSwap` includes `maturityFeeDebit` and `inventoryFeeDebit` (base
+and quote vault order). The divergence field already includes both.
+The inventory amounts accrue directly to the exposed vaults. Use
+`hlpSpotPosition(market.hlpFundingLimit, "base")` or its quote equivalent
+to read signed base and quote atoms. The old daily usage fields now store
+versioned inventory and must be read through this decoder.
+
+1. Call `DuskHlpLiquidations.previewExit({market, targetAsset, hlpAmount})`.
+   Read `targetNet` and signed `oppositeNet` in their own mint atoms.
+2. Call `DuskWrite.withdrawSingleSidedInKind` with the normal withdrawal
+   options. Include `ownerOppositeAccount`, `minTargetAmountOut` and
+   `minOppositeNet` in the amount parameters. Positive means tokens
+   received. A minimum of -100 allows at most 100 atoms to be debited.
+   The owner must have that token if a payment is required. Both bounds
+   apply after transfer fees.
+3. The legacy one-token exit requires zero opposite settlement. A paid
+   paired purchase via `buildFlash` can clear both vaults before a legacy
+   exit. Always preview the resulting exit again if the state changes.
+
 ### hLP funding capacity
 
 Use `dusk.get.previewHlpDepositCapacity({ market, baseMint, quoteMint, targetHlpMint })`
@@ -1306,11 +1327,10 @@ NAV carries no unpaid coupon.
 canonical backing-vault settlement prefix, a deposit including on its first
 deposit. An exit with it settles the funding the vaults owe before it pays out, as
 a swap does, so it never sells on the curve for that funding. An hLP order's
-trigger preview given the same prefix prices that same settled exit. Deposits
-count the funding they carry at the symmetric EMA price against the market's
-daily hLP funding limit and fail with `HlpDailyLimitExceeded` past it; exits
-free the same measure of what they take out. `previewHlpDepositCapacity` caps its
-ceiling at what the day has left and reports `dailyLimitUsed` when none is. Pass
+trigger preview marks the signed position. The hLP daily admission quota
+is retired on this branch. The legacy funding-limit update still decodes,
+but its percentage no longer gates deposits. The preview follows the
+indexed debt cash ceiling and entry conditions. Pass
 `marketSnapshot` with the same coherent market snapshot used for the other
 accounts to avoid another market read. Its returned transaction includes a
 256 KiB heap and a 1.4M compute-unit limit for settlement. When composing a

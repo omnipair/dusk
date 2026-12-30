@@ -6,6 +6,9 @@ macro_rules! observe_loss {
 }
 
 mod liquidation;
+mod maturity;
+mod spot_inventory;
+pub(crate) use spot_inventory::SpotFills;
 #[cfg(test)]
 #[macro_use]
 pub(crate) mod loss_inputs {
@@ -2276,7 +2279,6 @@ impl Market {
         };
         let input_decimals = self.side(asset_in).asset_decimals;
         let curve_input_raw = preliminary.amount_in_for_quote;
-        let gross_curve_input_nad = self.normalize_amount(curve_input_raw as u128, input_decimals)?;
         let center = match book_center {
             _ if self.oracle.policy.lambda_bps > 0 && !needs_native_center => ConcentratedCurvePoint {
                 base_reserve: state.ordinary_base,
@@ -2317,7 +2319,71 @@ impl Market {
                 .min(component_budget)
                 .min(remaining_total_budget)
         };
-        require!(divergence_surcharge < curve_input_raw, ErrorCode::InvalidSwapFeeBps);
+        // Sub-atom legs cannot provide meaningful depth. Keep dust on
+        // one book so the output is only rounded once.
+        let route_spot = preliminary
+            .spot_slot
+            .is_some_and(|slot| !self.hlp_funding_limit.resumed_this_slot(slot))
+            // The ordinary leg can be as small as 1/16. Keep at least
+            // sixteen input atoms on it even when matching counterflow.
+            && curve_input_raw - divergence_surcharge >= 16 * 16
+            && !self.hlp_flash_open()
+            && state.frozen_hlp_mask == 0
+            && (self.base_hlp_vault.srlp_shares > 0 || self.quote_hlp_vault.srlp_shares > 0)
+            // With only the permanently locked dust left, a partial leg
+            // can round one ordinary coordinate to zero on reconstruction.
+            // The full sale can still settle on the existing curve.
+            && self.ordinary_spot_shares() > crate::constants::MIN_LIQUIDITY;
+        let mut start_price = start_mark.map(|(_, price)| price);
+        let mut route = if route_spot {
+            let price = match start_price {
+                Some(price) => price,
+                None => self.execution_spot_at(
+                    &geometry,
+                    ConcentratedCurvePoint {
+                        base_reserve: state.ordinary_base,
+                        quote_reserve: state.ordinary_quote,
+                    },
+                )?,
+            };
+            start_price = Some(price);
+            self.spot_route(asset_in, price, state)?
+        } else {
+            Default::default()
+        };
+        let maturity = match preliminary.spot_slot {
+            Some(slot) => self.maturity_charge(
+                asset_in,
+                slot,
+                curve_input_raw
+                    .checked_sub(divergence_surcharge)
+                    .ok_or(ErrorCode::InvalidSwapFeeBps)?,
+                remaining_total_budget - divergence_surcharge,
+                route.shares,
+                state,
+                &geometry,
+            )?,
+            None => 0,
+        };
+        // The wire format reports both path-dependent charges in the
+        // divergence field. Only the ordinary component uses its profile cap.
+        let divergence_surcharge = divergence_surcharge + maturity;
+        require!(
+            divergence_surcharge < preliminary.amount_in_for_quote,
+            ErrorCode::InvalidSwapFeeBps
+        );
+        let net = curve_input_raw - divergence_surcharge;
+        let ordinary_input = if route_spot && !route.resume_next_slot {
+            route.partition(
+                net,
+                self.ordinary_spot_shares(),
+                remaining_total_budget - divergence_surcharge,
+            )?
+        } else {
+            net
+        };
+        let gross_curve_input_nad =
+            self.normalize_amount((ordinary_input + divergence_surcharge).into(), input_decimals)?;
         let divergence_nad = self.normalize_amount(divergence_surcharge as u128, input_decimals)?;
         let direction = match asset_in {
             MarketAsset::Base => IntegratedSwapDirection::BaseToQuote,
@@ -2379,7 +2445,7 @@ impl Market {
         let Some(integrated) = integrated else {
             return Ok((amount_out, None));
         };
-        self.finish_concentrated_swap(
+        let mut quote = self.finish_concentrated_swap(
             state,
             &geometry,
             integrated,
@@ -2387,13 +2453,19 @@ impl Market {
             reserve_credit,
             preliminary,
             protocol_fee_bps,
-            start_mark.map(|(_, price)| price),
+            start_price,
             divergence_surcharge,
+            maturity,
             dynamic,
             materialize_transition,
             &mut solver,
-        )
-        .map(|quote| (amount_out, materialize_transition.then_some(quote)))
+        )?;
+        if route.resume_next_slot {
+            quote.fee.resume_next_slot = true;
+        } else if route_spot && (ordinary_input != net || self.hlp_funding_limit.has_spot_ledger()) {
+            route.price(self, asset_in, ordinary_input, &mut quote)?;
+        }
+        Ok((amount_out, materialize_transition.then_some(quote)))
     }
 
     #[inline(never)]
@@ -2408,6 +2480,7 @@ impl Market {
         protocol_fee_bps: u16,
         start_mark: Option<u128>,
         divergence_surcharge: u64,
+        maturity: u64,
         dynamic: DynamicFeeQuote,
         materialize_transition: bool,
         solver: &mut Option<ConcentratedCurveSolver>,
@@ -2437,8 +2510,14 @@ impl Market {
             .amount_in_for_quote
             .checked_sub(divergence_surcharge)
             .ok_or(ErrorCode::FeeMathOverflow)?;
-        let (retained_surcharge, distributed_surcharge_debit) =
-            self.split_dynamic_surcharge(asset_in, dynamic.dynamic_surcharge_amount, amount_in_for_quote)?;
+        let (retained_surcharge, distributed_surcharge_debit) = self.split_dynamic_surcharge(
+            asset_in,
+            dynamic.dynamic_surcharge_amount - maturity,
+            amount_in_for_quote,
+        )?;
+        let distributed_surcharge_debit = distributed_surcharge_debit
+            .checked_add(maturity)
+            .ok_or(ErrorCode::FeeMathOverflow)?;
         // The whole base fee and distributed surcharge are claimable fees:
         // the protocol's share and the LPs'. None becomes reserve principal.
         let claimable_fee_debit = dynamic
@@ -2479,6 +2558,9 @@ impl Market {
             decayed_volatility_nad: dynamic.decayed_volatility_nad,
             post_success_volatility_nad,
             fee: SwapFeeBreakdown {
+                maturity_debit: maturity,
+                spot_fills: SpotFills::default(),
+                resume_next_slot: false,
                 fee_asset: asset_in.code(),
                 reserve_credit,
                 gross_amount_out,
@@ -2669,6 +2751,9 @@ fn native_valuation_amount_out_nad(
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SwapFeeBreakdown {
+    pub(crate) maturity_debit: u64,
+    pub(crate) spot_fills: SpotFills,
+    pub(crate) resume_next_slot: bool,
     pub fee_asset: u8,
     pub reserve_credit: u64,
     pub gross_amount_out: u64,
@@ -2784,6 +2869,7 @@ pub(crate) struct PreliminarySwapInputs {
     pub reserve_input_credit: u64,
     base_fee_bps: u16,
     fee: DynamicFeeQuote,
+    spot_slot: Option<u64>,
 }
 
 impl Market {
@@ -2939,6 +3025,7 @@ impl Market {
             reserve_input_credit,
             base_fee_bps: config.base_fee_bps,
             fee: preliminary,
+            spot_slot: None,
         })
     }
 

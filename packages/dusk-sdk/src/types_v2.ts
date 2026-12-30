@@ -7504,6 +7504,51 @@ export type Dusk = {
       }
     },
     {
+      "name": "previewHlpExit",
+      "discriminator": [
+        49,
+        160,
+        73,
+        210,
+        87,
+        223,
+        245,
+        124
+      ],
+      "accounts": [
+        {
+          "name": "market"
+        },
+        {
+          "name": "futarchyAuthority"
+        },
+        {
+          "name": "targetHlpMint"
+        },
+        {
+          "name": "targetMint"
+        },
+        {
+          "name": "borrowedMint"
+        }
+      ],
+      "args": [
+        {
+          "name": "targetAsset",
+          "type": "u8"
+        },
+        {
+          "name": "hlpAmount",
+          "type": "u64"
+        }
+      ],
+      "returns": {
+        "defined": {
+          "name": "hlpExitPreview"
+        }
+      }
+    },
+    {
       "name": "previewHlpFlash",
       "docs": [
         "Quote the fixed net payment for vault-wide atomic external hLP recovery."
@@ -11878,6 +11923,167 @@ export type Dusk = {
               "name": "withdrawSingleSidedArgs"
             }
           }
+        }
+      ]
+    },
+    {
+      "name": "withdrawSingleSidedInKind",
+      "docs": [
+        "Redeem both assets, with a signed lower bound on the owner's net",
+        "opposite-token change. A negative bound caps the authorized payment."
+      ],
+      "discriminator": [
+        102,
+        185,
+        222,
+        128,
+        246,
+        152,
+        249,
+        7
+      ],
+      "accounts": [
+        {
+          "name": "market",
+          "writable": true
+        },
+        {
+          "name": "futarchyAuthority"
+        },
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "baseMint"
+        },
+        {
+          "name": "quoteMint"
+        },
+        {
+          "name": "srlpMint",
+          "writable": true
+        },
+        {
+          "name": "targetHlpMint",
+          "writable": true
+        },
+        {
+          "name": "baseReserveVault",
+          "writable": true
+        },
+        {
+          "name": "quoteReserveVault",
+          "writable": true
+        },
+        {
+          "name": "ownerTargetAccount",
+          "writable": true
+        },
+        {
+          "name": "ownerHlpAccount",
+          "writable": true
+        },
+        {
+          "name": "hlpSrlpAccount",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  108,
+                  112,
+                  95,
+                  121,
+                  108,
+                  112,
+                  95,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              },
+              {
+                "kind": "account",
+                "path": "targetHlpMint"
+              },
+              {
+                "kind": "account",
+                "path": "srlpMint"
+              }
+            ]
+          }
+        },
+        {
+          "name": "baseYieldAccount",
+          "writable": true
+        },
+        {
+          "name": "quoteYieldAccount",
+          "writable": true
+        },
+        {
+          "name": "tokenProgram",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "token2022Program",
+          "address": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        },
+        {
+          "name": "eventAuthority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  95,
+                  95,
+                  101,
+                  118,
+                  101,
+                  110,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "withdrawSingleSidedArgs"
+            }
+          }
+        },
+        {
+          "name": "minOppositeNet",
+          "type": "i128"
         }
       ]
     }
@@ -16919,6 +17125,34 @@ export type Dusk = {
       }
     },
     {
+      "name": "hlpExitPreview",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "targetNet",
+            "type": "u64"
+          },
+          {
+            "name": "oppositeNet",
+            "type": "i128"
+          },
+          {
+            "name": "targetDebit",
+            "type": "u64"
+          },
+          {
+            "name": "oppositeDebit",
+            "type": "i128"
+          },
+          {
+            "name": "debtRepaid",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
       "name": "hlpFlashQuote",
       "type": {
         "kind": "struct",
@@ -16938,7 +17172,8 @@ export type Dusk = {
           {
             "name": "borrowedClaim",
             "docs": [
-              "Borrowed-token srLP claim frozen when the quote is created. A full",
+              "In an inventory purchase, payment assigned to the target vault.",
+              "Otherwise the borrowed-token srLP claim frozen at begin. A full",
               "terminal session uses this value even if an interleaved Dusk swap moves",
               "the live pro-rata srLP reserve ratio before settlement."
             ],
@@ -16972,7 +17207,8 @@ export type Dusk = {
               "EMA. Settle resumes the vault with it, less the released collateral and",
               "plus the repayment (`HlpFlashSession`), so nothing that runs between",
               "begin and settle changes what the vault keeps.",
-              "Zero for a full terminal session."
+              "Zero for a full terminal session. For an inventory purchase this",
+              "field records how much collateral the peer vault releases."
             ],
             "type": "u64"
           }
@@ -17132,7 +17368,10 @@ export type Dusk = {
     {
       "name": "hlpFundingLimit",
       "docs": [
-        "Funding that deposits add, with a separate bucket per borrowed asset."
+        "Fixed-layout hLP configuration. The old daily allowance is retired.",
+        "Tag 0x4851 in _padding identifies the two signed customer positions.",
+        "Each bucket then stores absolute base and quote atoms and sign bits",
+        "(1 = negative base, 2 = negative quote), indexed by vault target."
       ],
       "type": {
         "kind": "struct",
@@ -17140,15 +17379,14 @@ export type Dusk = {
           {
             "name": "maxDailyBps",
             "docs": [
-              "Share of the borrowed asset's borrow depth that hLP deposits may add as",
-              "funding per refill period. Zero is an explicit zero allowance."
+              "Legacy configuration for wire compatibility. No admission effect."
             ],
             "type": "u16"
           },
           {
             "name": "base",
             "docs": [
-              "Base funding added by the quote vault's deposits."
+              "Base hLP position when tagged, otherwise an unused legacy bucket."
             ],
             "type": {
               "defined": {
@@ -17159,7 +17397,7 @@ export type Dusk = {
           {
             "name": "quote",
             "docs": [
-              "Quote funding added by the base vault's deposits."
+              "Quote hLP position when tagged, otherwise an unused legacy bucket."
             ],
             "type": {
               "defined": {
@@ -17184,6 +17422,9 @@ export type Dusk = {
           },
           {
             "name": "reserved",
+            "docs": [
+              "Pending shares and start slots, each ordered srLP, base hLP, quote hLP."
+            ],
             "type": {
               "array": [
                 "u64",
@@ -20523,10 +20764,6 @@ export type Dusk = {
           },
           {
             "name": "reserved",
-            "docs": [
-              "Where the daily borrow bucket was. Nothing reads it; new markets store",
-              "zeros. The outflow breaker limits borrows."
-            ],
             "type": {
               "array": [
                 "u64",
@@ -23991,6 +24228,53 @@ export type Dusk = {
               "Spendable output credited to the recipient; the value checked by `min_asset_out`."
             ],
             "type": "u64"
+          },
+          {
+            "name": "maturityFeeDebit",
+            "docs": [
+              "Included in the divergence and total input debits. Paid to LPs."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "inventoryFeeDebit",
+            "docs": [
+              "Base and quote vault input charged for new risk. Included in the",
+              "divergence and total input debits, credited only to the owning vault."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          },
+          {
+            "name": "hlpInput",
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          },
+          {
+            "name": "hlpOutput",
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          },
+          {
+            "name": "hlpCarryOutput",
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
           }
         ]
       }

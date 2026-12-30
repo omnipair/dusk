@@ -8,7 +8,8 @@ pub struct HlpFlashQuote {
     pub target_asset: u8,
     pub collateral_debit: u64,
     pub collateral_credit: u64,
-    /// Borrowed-token srLP claim frozen when the quote is created. A full
+    /// In an inventory purchase, payment assigned to the target vault.
+    /// Otherwise the borrowed-token srLP claim frozen at begin. A full
     /// terminal session uses this value even if an interleaved Dusk swap moves
     /// the live pro-rata srLP reserve ratio before settlement.
     pub borrowed_claim: u64,
@@ -23,7 +24,8 @@ pub struct HlpFlashQuote {
     /// EMA. Settle resumes the vault with it, less the released collateral and
     /// plus the repayment (`HlpFlashSession`), so nothing that runs between
     /// begin and settle changes what the vault keeps.
-    /// Zero for a full terminal session.
+    /// Zero for a full terminal session. For an inventory purchase this
+    /// field records how much collateral the peer vault releases.
     pub reference_equity: u64,
 }
 
@@ -66,6 +68,17 @@ impl Market {
         payment_fee: LeverageCollateralFee,
     ) -> Result<(HlpFlashQuote, u128)> {
         self.require_hlp_flash_idle(target)?;
+        let other = target.opposite();
+        if self.hlp_funding_limit.has_spot_ledger() {
+            self.require_hlp_flash_idle(other)?;
+            if !self.curve_wiped()
+                && self.amm.frozen_hlp_mask == 0
+                && (self.hlp_funding_limit.spot_position(target).amount(other) < 0
+                    || self.hlp_funding_limit.spot_position(other).amount(target) > 0)
+            {
+                return self.price_spot_flash(target, collateral_fee, payment_fee);
+            }
+        }
         let vault = match target {
             MarketAsset::Base => self.base_hlp_vault,
             MarketAsset::Quote => self.quote_hlp_vault,
@@ -103,13 +116,18 @@ impl Market {
         // A solvent vault need not wait for the native recovery swap's
         // critical-stress boundary. The fixed payment repairs the funding gap
         // while the affordable-discount check below preserves positive NAV.
+        let combined_target = self.spot_claim(target, target, target_claim)?;
+        let combined_other = self.spot_claim(target, borrowed, opposite)?;
+        let ema_collateral =
+            self.hlp_ema_collateral_value_in_borrowed(target, combined_target, combined_other, Some(current_slot))?;
+        let full = wind_down || ema_collateral <= debt;
         require!(
-            wind_down || self.hlp_frozen(target) || gap > rounding_gap,
+            wind_down
+                || self.hlp_frozen(target)
+                || gap > rounding_gap
+                || (full && self.hlp_funding_limit.spot_position(target) != Default::default()),
             ErrorCode::HlpNotLiquidatable
         );
-        let ema_collateral =
-            self.hlp_ema_collateral_value_in_borrowed(target, target_claim, opposite, Some(current_slot))?;
-        let full = wind_down || ema_collateral <= debt;
         // Reuse the native recovery incentive's health bands. Payment is frozen
         // against the symmetric EMA, independently of the route's execution.
         // A gap an external write-off or rounding opened earns no discount, as it
@@ -126,6 +144,9 @@ impl Market {
             }
         };
         if full {
+            // A terminal close consumes the entire position, including fills.
+            let target_claim = combined_target;
+            let opposite = combined_other;
             require_gte!(
                 self.side(target).reserves.cash_reserve,
                 target_claim,
@@ -300,6 +321,7 @@ impl Market {
             collateral_debit,
         )?)
         .map_err(|_| ErrorCode::Undercollateralized)?;
+        require!(equity_nad > 0, ErrorCode::Undercollateralized);
         let quote = HlpFlashQuote {
             target_asset: target.code(),
             collateral_debit,
@@ -496,6 +518,11 @@ impl Market {
         );
         self.checkpoint_hlp_yield_from_srlp(MarketAsset::Base)?;
         self.checkpoint_hlp_yield_from_srlp(MarketAsset::Quote)?;
+        // Zero resumed equity marks an inventory purchase. Funding rescues
+        // always resume with strictly positive equity.
+        if resumed_equity_nad == 0 {
+            return self.settle_spot_flash(target, quote);
+        }
         // Keep the priced point the unfreeze would move.
         let pre = self.ordinary_curve_point_nad()?;
         // A frozen vault may have recovered positive full value while its
@@ -561,6 +588,7 @@ impl Market {
         // The rescue moves no executable price. The finalize below still
         // refreshes the cache and observes risk.
         self.preserve_hlp_pricing_point(pre)?;
+        self.hlp_funding_limit.record_funding_rescue(slot)?;
         self.finalize_amm_transition_and_observe_risk(slot)?;
         self.assert_market_invariants()?;
         Ok(receipts)

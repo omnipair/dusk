@@ -1,6 +1,7 @@
 mod engine;
 mod flash;
 mod flash_terminal;
+mod spot_flash;
 pub use flash::HlpFlashQuote;
 pub(crate) use flash_terminal::HlpFlashTerminalSettlement;
 mod harvest;

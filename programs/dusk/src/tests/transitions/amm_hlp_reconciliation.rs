@@ -54,7 +54,7 @@ fn native_hlp_operations_past_a_full_bucket_keep_the_price() {
     // bucket cannot fund that move, so the next slot defers it and retains
     // dynamic surcharge.
     let center = market.amm.center_price_e18;
-    market = sale(&market, MarketAsset::Base, 1_000 * CALIBRATION_UNIT, 2).unwrap().0;
+    market = sale(&market, MarketAsset::Base, 1_500 * CALIBRATION_UNIT, 2).unwrap().0;
     let spot = market.current_concentrated_spot_price_e18().unwrap().unwrap();
     assert!(spot < center - center / 100, "spot={spot} center={center}");
     market.amm.price_ema_e18 = spot;
@@ -226,7 +226,7 @@ fn native_hlp_start_and_settlement_conserve_recorded_debt_and_funding() {
                     };
                     let expected = before.side(side).reserves.cash_reserve as i128
                         + if side == asset {
-                            quote.fee.amount_in_for_quote as i128
+                            i128::from(quote.fee.reserve_input_credit - quote.fee.retained_surcharge)
                         } else {
                             -(quote.gross_amount_out as i128)
                         }

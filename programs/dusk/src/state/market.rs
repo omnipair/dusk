@@ -717,19 +717,22 @@ pub struct HlpVault {
     pub fee_slot_supply: u64,
 }
 
-/// Funding that deposits add, with a separate bucket per borrowed asset.
+/// Fixed-layout hLP configuration. The old daily allowance is retired.
+/// Tag 0x4851 in _padding identifies the two signed customer positions.
+/// Each bucket then stores absolute base and quote atoms and sign bits
+/// (1 = negative base, 2 = negative quote), indexed by vault target.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]
 pub struct HlpFundingLimit {
-    /// Share of the borrowed asset's borrow depth that hLP deposits may add as
-    /// funding per refill period. Zero is an explicit zero allowance.
+    /// Legacy configuration for wire compatibility. No admission effect.
     pub max_daily_bps: u16,
-    /// Base funding added by the quote vault's deposits.
+    /// Base hLP position when tagged, otherwise an unused legacy bucket.
     pub base: DailyBorrowBucket,
-    /// Quote funding added by the base vault's deposits.
+    /// Quote hLP position when tagged, otherwise an unused legacy bucket.
     pub quote: DailyBorrowBucket,
     /// Market overrides occupy 14 previously reserved bytes. All zeroes inherit defaults.
     pub risk: crate::state::OperatorRiskOverrides,
     pub _padding: u16,
+    /// Pending shares and start slots, each ordered srLP, base hLP, quote hLP.
     pub _reserved: [u64; 6],
 }
 
@@ -1101,8 +1104,8 @@ pub struct MarketSide {
     pub reserves: Reserves,
     pub shares: ReserveShares,
     pub fees: Fees,
-    /// Where the daily borrow bucket was. Nothing reads it; new markets store
-    /// zeros. The outflow breaker limits borrows.
+    // Former daily borrow bucket. Tagged spot flow and deferred surcharge
+    // since the maturity change. Legacy, untagged words are ignored.
     pub reserved: [u64; 3],
 }
 

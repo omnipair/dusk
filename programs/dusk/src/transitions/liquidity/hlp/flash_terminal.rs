@@ -78,6 +78,7 @@ impl Market {
         require_gte!(cash, loss.surplus, ErrorCode::InsufficientLiquidity);
         self.checkpoint_hlp_yield_from_srlp(MarketAsset::Base)?;
         self.checkpoint_hlp_yield_from_srlp(MarketAsset::Quote)?;
+        self.retire_spot_position(target)?;
         let initial_supply = self.base_side.shares.srlp_supply;
         self.side_mut(target).reserves.flash_receivable = self
             .side(target)

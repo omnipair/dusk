@@ -207,6 +207,13 @@ export interface WithdrawSingleSidedParams {
   minTargetAmountOut: RawAmount;
 }
 
+/** A negative minimum authorizes at most its magnitude as a gross debit.
+ * Zero rejects any shortfall. A positive minimum is net of transfer fees. */
+export interface InKindExitParams extends WithdrawSingleSidedParams {
+  minOppositeNet: RawAmount;
+  ownerOppositeAccount: AddressLike;
+}
+
 export type HlpLiquidityParams<N extends HlpLiquidityName = HlpLiquidityName> = N extends "depositSingleSided"
   ? DepositSingleSidedParams
   : WithdrawSingleSidedParams;
@@ -1105,6 +1112,15 @@ export class DuskWrite {
     params: HlpLiquidityParams<N>,
     options: HlpLiquidityBuildOptions<N>
   ): Promise<HlpLiquidityBuild> {
+    return this.buildHlpAction(name, params, options);
+  }
+
+  private async buildHlpAction<N extends HlpLiquidityName>(
+    name: N,
+    params: HlpLiquidityParams<N>,
+    options: HlpLiquidityBuildOptions<N>,
+    inKind?: InKindExitParams,
+  ): Promise<HlpLiquidityBuild> {
     const payer = address(options.payer);
     const owner = address(options.owner);
     const market = address(options.market);
@@ -1168,7 +1184,7 @@ export class DuskWrite {
     const opposite = name === "depositSingleSided"
       ? { oppositeHlpMint: oppositeHlpMint(state, lpMint) }
       : {};
-    const actionInstruction = await this.instruction<HlpLiquidityName>(name, { ...args }, {
+    const actionOptions = {
       accounts: {
         ...accounts,
         market,
@@ -1184,10 +1200,16 @@ export class DuskWrite {
       // them settles the funding the vaults owe instead of selling for it.
       remainingAccounts: mergeAccountMetas(
         await this.hlpRemainingAccounts(market, state, true),
+        inKind ? [{pubkey: address(inKind.ownerOppositeAccount), isSigner: false, isWritable: true}] : [],
         options.remainingAccounts ?? [],
       ),
       oraclePolicy: options.oraclePolicy,
-    });
+    };
+    const actionInstruction = inKind
+      ? await this.instruction("withdrawSingleSidedInKind",
+          [{hlpAmount: inKind.hlpAmount, minTargetAmountOut: inKind.minTargetAmountOut}, inKind.minOppositeNet],
+          {...actionOptions, accounts: actionOptions.accounts as DuskInstructionAccounts<"withdrawSingleSidedInKind">})
+      : await this.instruction<HlpLiquidityName>(name, { ...args }, actionOptions);
     return {
       baseYieldAccount,
       quoteYieldAccount,
@@ -1206,6 +1228,13 @@ export class DuskWrite {
     options: HlpLiquidityBuildOptions<"depositSingleSided">
   ): Promise<HlpLiquidityBuild> {
     return this.hlpLiquidityAction("depositSingleSided", params, options);
+  }
+
+  withdrawSingleSidedInKind(
+    params: InKindExitParams,
+    options: HlpLiquidityBuildOptions<"withdrawSingleSided">,
+  ): Promise<HlpLiquidityBuild> {
+    return this.buildHlpAction("withdrawSingleSided", params, options, params);
   }
 
   withdrawSingleSided(
@@ -2538,6 +2567,7 @@ const ORACLE_READ_INSTRUCTIONS = new Set<string>([
   "harvest",
   "swap",
   "previewHlpFlash",
+  "previewHlpExit",
   "beginHlpFlash",
   "settleHlpFlash",
   "closeInsolventHlp",
@@ -2570,5 +2600,6 @@ const ORACLE_READ_INSTRUCTIONS = new Set<string>([
   "previewBorrowPosition",
   "depositSingleSided",
   "withdrawSingleSided",
+  "withdrawSingleSidedInKind",
   "executeOperatorChange",
 ]);

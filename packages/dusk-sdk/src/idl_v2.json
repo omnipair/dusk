@@ -7498,6 +7498,51 @@
       }
     },
     {
+      "name": "preview_hlp_exit",
+      "discriminator": [
+        49,
+        160,
+        73,
+        210,
+        87,
+        223,
+        245,
+        124
+      ],
+      "accounts": [
+        {
+          "name": "market"
+        },
+        {
+          "name": "futarchy_authority"
+        },
+        {
+          "name": "target_hlp_mint"
+        },
+        {
+          "name": "target_mint"
+        },
+        {
+          "name": "borrowed_mint"
+        }
+      ],
+      "args": [
+        {
+          "name": "target_asset",
+          "type": "u8"
+        },
+        {
+          "name": "hlp_amount",
+          "type": "u64"
+        }
+      ],
+      "returns": {
+        "defined": {
+          "name": "HlpExitPreview"
+        }
+      }
+    },
+    {
       "name": "preview_hlp_flash",
       "docs": [
         "Quote the fixed net payment for vault-wide atomic external hLP recovery."
@@ -11872,6 +11917,167 @@
               "name": "WithdrawSingleSidedArgs"
             }
           }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_single_sided_in_kind",
+      "docs": [
+        "Redeem both assets, with a signed lower bound on the owner's net",
+        "opposite-token change. A negative bound caps the authorized payment."
+      ],
+      "discriminator": [
+        102,
+        185,
+        222,
+        128,
+        246,
+        152,
+        249,
+        7
+      ],
+      "accounts": [
+        {
+          "name": "market",
+          "writable": true
+        },
+        {
+          "name": "futarchy_authority"
+        },
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "base_mint"
+        },
+        {
+          "name": "quote_mint"
+        },
+        {
+          "name": "srlp_mint",
+          "writable": true
+        },
+        {
+          "name": "target_hlp_mint",
+          "writable": true
+        },
+        {
+          "name": "base_reserve_vault",
+          "writable": true
+        },
+        {
+          "name": "quote_reserve_vault",
+          "writable": true
+        },
+        {
+          "name": "owner_target_account",
+          "writable": true
+        },
+        {
+          "name": "owner_hlp_account",
+          "writable": true
+        },
+        {
+          "name": "hlp_srlp_account",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  108,
+                  112,
+                  95,
+                  121,
+                  108,
+                  112,
+                  95,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              },
+              {
+                "kind": "account",
+                "path": "target_hlp_mint"
+              },
+              {
+                "kind": "account",
+                "path": "srlp_mint"
+              }
+            ]
+          }
+        },
+        {
+          "name": "base_yield_account",
+          "writable": true
+        },
+        {
+          "name": "quote_yield_account",
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "token_2022_program",
+          "address": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        },
+        {
+          "name": "event_authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  95,
+                  95,
+                  101,
+                  118,
+                  101,
+                  110,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "WithdrawSingleSidedArgs"
+            }
+          }
+        },
+        {
+          "name": "min_opposite_net",
+          "type": "i128"
         }
       ]
     }
@@ -16913,6 +17119,34 @@
       }
     },
     {
+      "name": "HlpExitPreview",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "target_net",
+            "type": "u64"
+          },
+          {
+            "name": "opposite_net",
+            "type": "i128"
+          },
+          {
+            "name": "target_debit",
+            "type": "u64"
+          },
+          {
+            "name": "opposite_debit",
+            "type": "i128"
+          },
+          {
+            "name": "debt_repaid",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
       "name": "HlpFlashQuote",
       "type": {
         "kind": "struct",
@@ -16932,7 +17166,8 @@
           {
             "name": "borrowed_claim",
             "docs": [
-              "Borrowed-token srLP claim frozen when the quote is created. A full",
+              "In an inventory purchase, payment assigned to the target vault.",
+              "Otherwise the borrowed-token srLP claim frozen at begin. A full",
               "terminal session uses this value even if an interleaved Dusk swap moves",
               "the live pro-rata srLP reserve ratio before settlement."
             ],
@@ -16966,7 +17201,8 @@
               "EMA. Settle resumes the vault with it, less the released collateral and",
               "plus the repayment (`HlpFlashSession`), so nothing that runs between",
               "begin and settle changes what the vault keeps.",
-              "Zero for a full terminal session."
+              "Zero for a full terminal session. For an inventory purchase this",
+              "field records how much collateral the peer vault releases."
             ],
             "type": "u64"
           }
@@ -17126,7 +17362,10 @@
     {
       "name": "HlpFundingLimit",
       "docs": [
-        "Funding that deposits add, with a separate bucket per borrowed asset."
+        "Fixed-layout hLP configuration. The old daily allowance is retired.",
+        "Tag 0x4851 in _padding identifies the two signed customer positions.",
+        "Each bucket then stores absolute base and quote atoms and sign bits",
+        "(1 = negative base, 2 = negative quote), indexed by vault target."
       ],
       "type": {
         "kind": "struct",
@@ -17134,15 +17373,14 @@
           {
             "name": "max_daily_bps",
             "docs": [
-              "Share of the borrowed asset's borrow depth that hLP deposits may add as",
-              "funding per refill period. Zero is an explicit zero allowance."
+              "Legacy configuration for wire compatibility. No admission effect."
             ],
             "type": "u16"
           },
           {
             "name": "base",
             "docs": [
-              "Base funding added by the quote vault's deposits."
+              "Base hLP position when tagged, otherwise an unused legacy bucket."
             ],
             "type": {
               "defined": {
@@ -17153,7 +17391,7 @@
           {
             "name": "quote",
             "docs": [
-              "Quote funding added by the base vault's deposits."
+              "Quote hLP position when tagged, otherwise an unused legacy bucket."
             ],
             "type": {
               "defined": {
@@ -17178,6 +17416,9 @@
           },
           {
             "name": "_reserved",
+            "docs": [
+              "Pending shares and start slots, each ordered srLP, base hLP, quote hLP."
+            ],
             "type": {
               "array": [
                 "u64",
@@ -20517,10 +20758,6 @@
           },
           {
             "name": "reserved",
-            "docs": [
-              "Where the daily borrow bucket was. Nothing reads it; new markets store",
-              "zeros. The outflow breaker limits borrows."
-            ],
             "type": {
               "array": [
                 "u64",
@@ -23985,6 +24222,53 @@
               "Spendable output credited to the recipient; the value checked by `min_asset_out`."
             ],
             "type": "u64"
+          },
+          {
+            "name": "maturity_fee_debit",
+            "docs": [
+              "Included in the divergence and total input debits. Paid to LPs."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "inventory_fee_debit",
+            "docs": [
+              "Base and quote vault input charged for new risk. Included in the",
+              "divergence and total input debits, credited only to the owning vault."
+            ],
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          },
+          {
+            "name": "hlp_input",
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          },
+          {
+            "name": "hlp_output",
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
+          },
+          {
+            "name": "hlp_carry_output",
+            "type": {
+              "array": [
+                "u64",
+                2
+              ]
+            }
           }
         ]
       }

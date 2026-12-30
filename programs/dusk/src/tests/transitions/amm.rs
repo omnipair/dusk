@@ -5,6 +5,14 @@ use crate::{
     transitions::amm::ConcentratedCurveParameters,
 };
 
+mod spot_maturity {
+    include!("spot_maturity.rs");
+}
+
+mod spot_depth {
+    include!("hlp_spot_depth.rs");
+}
+
 fn concentrated_config() -> AmmConfig {
     AmmConfig {
         peak_amplification_nad: 4 * NAD,
@@ -1685,15 +1693,19 @@ fn an_unplaceable_recenter_bucket_never_freezes_the_market() {
         market.advance_one_amm_controller_target(slot)?;
         market.update_at_slot(slot)
     }
-    fn swap(market: &mut Market, asset_in: MarketAsset, reserve_credit: u64, slot: u64) -> Result<u64> {
-        let mut prepared = crate::transitions::amm::SwapRequest {
+    fn swap(market: &mut Market, asset_in: MarketAsset, reserve_credit: u64, slot: u64, historical: bool) -> Result<u64> {
+        let request = crate::transitions::amm::SwapRequest {
             current_slot: slot,
             current_unix_timestamp: 0,
             asset_in,
             reserve_credit,
             protocol_fee_bps: 0,
-        }
-        .prepare(market)?;
+        };
+        let mut prepared = if historical {
+            request.prepare_ordinary_reference(market)?
+        } else {
+            request.prepare(market)?
+        };
         let out = prepared.quote.amount_out;
         prepared.finalize_state(market, slot, 0, ProtocolAuctionSplit::default())?;
         Ok(out)
@@ -1729,16 +1741,19 @@ fn an_unplaceable_recenter_bucket_never_freezes_the_market() {
 
     let mut config = controller_config(NAD / 100);
     config.divergence_fee_coefficient_nad = NAD;
-    // A fast center EMA lets thirty swaps fill the recenter bucket.
+    // A fast center EMA lets the swaps fill the recenter bucket.
     config.center_ema_half_life_ms = MIN_HALF_LIFE_MS;
     let mut market = market_with_liquidity(config);
     market.config.swap_fee_bps = 30;
     market.ensure_amm_initialized(10).unwrap();
     let hlp = hlp_deposit(&mut market, MarketAsset::Base, 400_000 * NAD, 10).unwrap();
     let mut slot = 10;
+    // Reconstruct the original pre-upgrade cash, bucket and funding.
+    // On the live route the changed price and debt can legitimately
+    // exhaust cash headroom before this historical fixture is reached.
     for _ in 0..30 {
         slot += 150;
-        swap(&mut market, MarketAsset::Quote, 15_000 * NAD, slot).unwrap();
+        swap(&mut market, MarketAsset::Quote, 15_000 * NAD, slot, true).unwrap();
     }
     assert!(market.quote_side.reserves.protected_recenter_reserve > 4_000 * NAD);
     let ordinary = market.base_side.shares.srlp_supply
@@ -1756,8 +1771,8 @@ fn an_unplaceable_recenter_bucket_never_freezes_the_market() {
     for later in [1_u64, 1_000, 100_000, 1_000_000] {
         let s = slot + later;
         assert!(!market.clone().advance_one_amm_controller_target(s).unwrap());
-        swap(&mut market.clone(), MarketAsset::Base, NAD, s).unwrap();
-        swap(&mut market.clone(), MarketAsset::Quote, NAD, s).unwrap();
+        swap(&mut market.clone(), MarketAsset::Base, NAD, s,false).unwrap();
+        swap(&mut market.clone(), MarketAsset::Quote, NAD, s,false).unwrap();
         hlp_withdraw(&mut market.clone(), MarketAsset::Base, hlp / 10, s).unwrap();
         remove(&mut market.clone(), keep / 2, s).unwrap();
         add(&mut market.clone(), 100_000 * NAD, s).unwrap();

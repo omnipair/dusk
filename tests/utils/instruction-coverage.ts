@@ -241,6 +241,7 @@ const DUSK_INSTRUCTIONS = [
   "removeLiquidity",
   "setYieldRecipient",
   "setHarvestAuthority",
+  "previewHlpExit",
   "previewHlpFlash",
   "beginHlpFlash",
   "settleHlpFlash",
@@ -283,6 +284,7 @@ const DUSK_INSTRUCTIONS = [
   "previewBorrowPositionCapacity",
   "depositSingleSided",
   "withdrawSingleSided",
+  "withdrawSingleSidedInKind",
 ];
 
 const ALL_INSTRUCTIONS = DUSK_INSTRUCTIONS;

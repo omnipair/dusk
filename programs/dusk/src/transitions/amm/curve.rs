@@ -1892,7 +1892,7 @@ impl ConcentratedCurveGeometry {
         }
     }
 
-    fn branch_for_direction(
+    pub(super) fn branch_for_direction(
         self,
         point: ConcentratedCurvePoint,
         direction: ConcentratedCurveDirection,
@@ -1942,7 +1942,7 @@ impl ConcentratedCurveGeometry {
         }
     }
 
-    fn effective_reserves(
+    pub(super) fn effective_reserves(
         self,
         point: ConcentratedCurvePoint,
         branch: ConcentratedCurveBranch,
@@ -1983,7 +1983,7 @@ impl ConcentratedCurveGeometry {
         Ok(pair)
     }
 
-    fn next_boundary(
+    pub(super) fn next_boundary(
         self,
         point: ConcentratedCurvePoint,
         branch: ConcentratedCurveBranch,

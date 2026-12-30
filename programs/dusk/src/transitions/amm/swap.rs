@@ -238,14 +238,40 @@ impl PreparedSwap {
         // Every fee is paid in the input asset.
         let fee_asset = quote.asset_in;
         let lifecycle = if cash_policy == SwapCashPolicy::Spot || lending.is_some() {
+            let fills = quote.fee.spot_fills;
+            if quote.fee.resume_next_slot {
+                market.hlp_funding_limit.record_funding_rescue(current_slot)?;
+            }
             let (side_in, side_out) = market.swap_sides_mut(quote.asset_in);
             require_gte!(
                 side_out.reserves.cash_reserve,
                 quote.gross_amount_out,
                 ErrorCode::InsufficientLiquidity
             );
-            side_in.credit_reserve(quote.fee.amount_in_for_quote, true)?;
-            side_out.debit_reserve(quote.gross_amount_out, true)?;
+            if fills.total_input() == 0 && fills.carry() == 0 {
+                side_in.credit_reserve(quote.fee.amount_in_for_quote, true)?;
+                side_out.debit_reserve(quote.gross_amount_out, true)?;
+            } else {
+                require!(cash_policy == SwapCashPolicy::Spot, ErrorCode::BrokenInvariant);
+                let ordinary_in = quote
+                    .fee
+                    .reserve_input_credit
+                    .checked_sub(quote.fee.retained_surcharge)
+                    .and_then(|v| v.checked_sub(fills.total_input()))
+                    .ok_or(ErrorCode::BrokenInvariant)?;
+                let ordinary_out = quote
+                    .gross_amount_out
+                    .checked_sub(fills.total_output()?)
+                    .and_then(|v| v.checked_add(fills.carry()))
+                    .ok_or(ErrorCode::BrokenInvariant)?;
+                side_in.credit_reserve(ordinary_in, true)?;
+                side_out.debit_reserve(ordinary_out, false)?;
+                // Only the composite output leaves custody. A carry award
+                // never needs temporary cash to transfer out and back.
+                side_out.reserves.cash_reserve -= quote.gross_amount_out;
+                market.record_spot_fills(quote.asset_in, fills)?;
+                market.apply_spot_cash(quote.asset_in, fills.total_input().into())?;
+            }
             LeverageLifecycleTransition::default()
         } else {
             market.apply_leverage_lifecycle_transition(
@@ -257,6 +283,9 @@ impl PreparedSwap {
             )?
         };
         // Ownership is frozen before the hLP share/debt reconstruction.
+        if cash_policy == SwapCashPolicy::Spot {
+            market.commit_spot_flow(fee_asset, current_slot, &quote.fee)?;
+        }
         let mut fees = market.side_mut(fee_asset).record_swap_fee_allocation(
             quote.fee.base_fee_debit,
             quote.fee.distributed_surcharge_debit,
@@ -513,6 +542,15 @@ impl SwapRequest {
         market: &mut Market,
         cash_policy: SwapCashPolicy,
     ) -> Result<Box<PreparedSwap>> {
+        self.prepare_book(market, cash_policy, cash_policy == SwapCashPolicy::Spot)
+    }
+
+    fn prepare_book(
+        self,
+        market: &mut Market,
+        cash_policy: SwapCashPolicy,
+        include_spot_depth: bool,
+    ) -> Result<Box<PreparedSwap>> {
         market.accrue_interest_to_slot(self.current_slot)?;
         require_eq!(
             market.base_side.shares.srlp_supply,
@@ -570,7 +608,7 @@ impl SwapRequest {
             ErrorCode::InsufficientOutputAmount
         );
         let reserve_credit = self.reserve_credit - rounding_paid;
-        let preliminary = market.preliminary_swap_inputs_at_reference_price(
+        let mut preliminary = market.preliminary_swap_inputs_at_reference_price(
             self.asset_in,
             reserve_credit,
             self.current_slot,
@@ -578,6 +616,9 @@ impl SwapRequest {
             pre_state,
             start_price_e18,
         )?;
+        if include_spot_depth {
+            preliminary.spot_slot = Some(self.current_slot);
+        }
         let frozen_before = market.amm.frozen_hlp_mask;
         let (integrated_start, mut concentrated) = market.prepare_current_hlp_quote_with_distress_freeze(
             self.asset_in,
@@ -609,6 +650,7 @@ impl SwapRequest {
             )?;
         }
         let transition = prepare_concentrated_hlp_transition(market, &integrated_start, &concentrated, self.asset_in)?;
+        concentrated.include_spot_fills()?;
         let cash_available = match cash_policy {
             SwapCashPolicy::LiquidationQuote => true,
             // The vaults settle their funding in every swap. Only the
@@ -808,3 +850,6 @@ pub(crate) fn split_claimable_fee_credit(fee: &SwapFeeBreakdown, total_credit: u
 mod kani_proofs {
     include!("../../tests/kani/swap.rs");
 }
+
+#[cfg(test)]
+include!("../../tests/support/ordinary_execution.rs");

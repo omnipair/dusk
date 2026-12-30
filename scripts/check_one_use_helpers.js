@@ -736,9 +736,26 @@ for (const [file, names] of [
   // one for a quote's priced point beside the state it anchors.
   ["programs/dusk/src/transitions/amm/mod.rs", ["scale_frozen_hlp_carve_out"]],
   ["programs/dusk/src/transitions/liquidity/hlp/integrated.rs", ["anchor_pricing_point"]],
-  // Steps the hLP deposit and exit instructions run, tested on their own: the
-  // daily hLP funding limit.
-  ["programs/dusk/src/transitions/liquidity/hlp/engine.rs", ["record_hlp_deposit_funding", "release_hlp_exit_funding"]],
+  // Keep the exit's owner-authorized second transfer in its own CPI
+  // frame. The signed balance and reserve deltas are checked together.
+  ["programs/dusk/src/instructions/liquidity/hlp/withdraw_single_sided.rs", ["settle_opposite"]],
+  // The historical comparator and live quote share the same ordinary
+  // planner. Only the spot policy opts into customer inventory.
+  ["programs/dusk/src/transitions/amm/swap.rs", ["prepare_book"]],
+  // Read the pending shares, invert the curve and checkpoint fee custody
+  // separately. The inversion crosses bands in its own SBF frame.
+  ["programs/dusk/src/transitions/amm/maturity.rs",
+    ["maturity_charge", "maturity_fee", "commit_spot_flow", "deferred_spot_fees"]],
+  // The route freezes participation before the solve. Price and carry use
+  // its endpoint, and only the completed transition exposes the composite
+  // fill. Exits retire an independently rounded signed position.
+  ["programs/dusk/src/transitions/amm/spot_inventory.rs",
+    ["resumed_this_slot", "spot_route", "partition", "price", "price_carry", "include_spot_fills", "take_spot_position"]],
+  // Authenticated begin and settlement have different custody obligations.
+  ["programs/dusk/src/transitions/liquidity/hlp/spot_flash.rs", ["price_spot_flash", "settle_spot_flash"]],
+  // Historical untagged governance updates still checkpoint the outgoing
+  // schedule. Deposits and withdrawals no longer meter it.
+  ["programs/dusk/src/transitions/lending/mod.rs", ["daily_limit_for_side"]],
   // Junior's ledger stays private to the module that owns its growth indexes.
   ["programs/dusk/src/transitions/tranches/tranche_income.rs", ["sure_senior_swap_fee"]],
 ]) {

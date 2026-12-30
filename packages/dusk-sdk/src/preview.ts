@@ -21,6 +21,7 @@ type DuskPreviewIdl = {
     PreviewTypeNamed<"borrowPositionCapacityPreview">,
     PreviewTypeNamed<"borrowPositionPreview">,
     PreviewTypeNamed<"hlpDepositCapacityPreview">,
+    PreviewTypeNamed<"hlpExitPreview">,
     PreviewTypeNamed<"hlpDepositStatus">,
     PreviewTypeNamed<"hlpOrderTriggerPreview">,
     PreviewTypeNamed<"marketAsset">,
@@ -37,6 +38,7 @@ type DuskPreviewIdl = {
 };
 type DuskPreviewTypes = IdlTypes<DuskPreviewIdl>;
 
+export type HlpExitPreview = DuskPreviewTypes["hlpExitPreview"];
 export type HlpDepositCapacityPreview = DuskPreviewTypes["hlpDepositCapacityPreview"];
 export type MarketPreview = DuskPreviewTypes["marketPreview"];
 export type AddLiquidityPreview = DuskPreviewTypes["addLiquidityPreview"];
@@ -49,6 +51,7 @@ export type OutflowPreview = DuskPreviewTypes["previewOutflow"];
 
 export const PREVIEW_RETURN_TYPES = {
   previewHlpDepositCapacity: "HlpDepositCapacityPreview",
+  previewHlpExit: "HlpExitPreview",
   previewMarket: "MarketPreview",
   previewAddLiquidity: "AddLiquidityPreview",
   previewSwap: "SwapPreview",
@@ -64,6 +67,7 @@ export type PreviewReturnTypeName = (typeof PREVIEW_RETURN_TYPES)[PreviewInstruc
 
 type PreviewReturnByIdlType = {
   HlpDepositCapacityPreview: HlpDepositCapacityPreview;
+  HlpExitPreview: HlpExitPreview;
   MarketPreview: MarketPreview;
   AddLiquidityPreview: AddLiquidityPreview;
   SwapPreview: SwapPreview;
@@ -203,6 +207,10 @@ function camelizeKey(key: string): string {
 
 export function decodePreviewBorrowPositionCapacityReturnData(returnData: PreviewReturnData): BorrowPositionCapacityPreview {
   return decodePreviewReturnData("BorrowPositionCapacityPreview", returnData);
+}
+
+export function decodePreviewHlpExitReturnData(returnData: PreviewReturnData): HlpExitPreview {
+  return decodePreviewReturnData("HlpExitPreview", returnData);
 }
 
 export function decodePreviewHlpDepositCapacityReturnData(

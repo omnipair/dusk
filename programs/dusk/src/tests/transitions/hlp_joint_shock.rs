@@ -86,7 +86,7 @@ fn settle_and_check(market: &mut Market, asset: MarketAsset, slot: u64) {
         let interest = owed - vault.debt_principal;
         assert_eq!(receipt.interest_paid, interest);
         let trader_flow = if side == asset {
-            quote.fee.amount_in_for_quote as i128
+            i128::from(quote.fee.reserve_input_credit - quote.fee.retained_surcharge)
         } else {
             -(quote.gross_amount_out as i128)
         };

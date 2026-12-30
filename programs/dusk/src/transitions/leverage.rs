@@ -1108,9 +1108,13 @@ impl Market {
             fee.total_fee_debit,
             ErrorCode::BrokenInvariant
         );
+        let premium = fee.spot_fills.premium[0]
+            .checked_add(fee.spot_fills.premium[1])
+            .ok_or(ErrorCode::FeeMathOverflow)?;
         require_eq!(
             fee.retained_surcharge
                 .checked_add(fee.distributed_surcharge_debit)
+                .and_then(|v| v.checked_add(premium))
                 .ok_or(ErrorCode::FeeMathOverflow)?,
             fee.dynamic_surcharge_debit,
             ErrorCode::BrokenInvariant
@@ -1119,9 +1123,24 @@ impl Market {
             MarketAsset::try_from_code(fee.fee_asset)? == asset_in,
             ErrorCode::BrokenInvariant
         );
+        let ordinary_dynamic = fee
+            .dynamic_surcharge_debit
+            .checked_sub(premium)
+            .and_then(|v| v.checked_sub(fee.maturity_debit))
+            .ok_or(ErrorCode::FeeMathOverflow)?;
+        let distributed = fee
+            .distributed_surcharge_debit
+            .checked_sub(fee.maturity_debit)
+            .ok_or(ErrorCode::FeeMathOverflow)?;
         require!(
-            (fee.retained_surcharge, fee.distributed_surcharge_debit)
-                == self.split_dynamic_surcharge(asset_in, fee.dynamic_surcharge_debit, fee.amount_in_for_quote)?,
+            (fee.retained_surcharge, distributed)
+                == self.split_dynamic_surcharge(
+                    asset_in,
+                    ordinary_dynamic,
+                    fee.amount_in_for_quote
+                        .checked_add(premium)
+                        .ok_or(ErrorCode::FeeMathOverflow)?
+                )?,
             ErrorCode::BrokenInvariant
         );
         require_eq!(quote.amount_out, quote.gross_amount_out, ErrorCode::BrokenInvariant);
