@@ -213,7 +213,20 @@ core. The tail limit is the lesser of four bp and the market's base fee
 rate. The shoulder limit is halfway between the two, rounded down.
 The smaller limit at the start and projected end of the full order applies.
 Extra room above the tail limit falls linearly to zero at 1% of the
-starting input reserve. Oracle and CPMM markets keep the tail limit.
+starting input reserve. Native CPMM markets keep the tail limit.
+
+On fee-paying OP-GAMM markets, the opening budget reaches 150 bp of each
+vault's equity when oracle weight is between 25% and 75% inclusive. Multiply
+150 bp by the smaller of the oracle and native weights divided by 25%,
+capped at one. Round down to whole basis points and keep at least the
+native tail limit. The program checks the 200 bp calibration ceiling at
+compile time. Changing the setting requires a new build.
+
+The budget limits new exposure at the opening mark. Repricing, repeated
+trades and funding can leave an hLP vault further behind holding its asset.
+The vault bears that risk. Different order flow also changes ordinary LP
+returns. See the [guided inventory replay](../../analysis/hlp-spot-depth/guided-inventory.md).
+
 A fee-free pool can clear positions but cannot open new ones.
 Each order can use half the remaining room, rounded up. Participation
 tapers with exposure and loss. See the [calibration and stress tests](../../analysis/hlp-spot-depth/concentration.md).

@@ -447,6 +447,49 @@ fn trading_replay() {
 }
 
 #[test]
+fn guided_inventory_tapers_with_the_smaller_pricing_weight() {
+    for (lambda, bps) in [(1, 4), (1_250, 75), (2_500, 150), (5_000, 150), (7_500, 150), (8_750, 75)] {
+        let mut m = ready(AmmConfig::default(), 250_000 * UNIT, 0);
+        bind_test_oracle(&mut m, lambda, PRICE_SCALE);
+        let q = fill(&mut m, Quote, 25_000 * UNIT);
+        let expected = 250_000 * UNIT * bps / 20_000;
+        assert!(q.fee.spot_fills.input[0].abs_diff(expected) <= 1, "lambda={lambda}");
+        assert_eq!(q.fee.spot_fills.input[1], 0);
+    }
+}
+
+#[test]
+fn guided_openings_use_vault_equity_and_retain_the_ordinary_quote() {
+    for config in [AmmConfig::default(), concentrated_config()] {
+        for input in [Base, Quote] {
+            let mut m = ready(config, 250_000 * UNIT, 125_000 * UNIT);
+            bind_test_oracle(&mut m, 2_500, PRICE_SCALE);
+            m.config.swap_fee_bps = 1;
+            let size = 25_000 * UNIT;
+            let ordinary = request(input, size).prepare_ordinary_reference(&mut m.clone()).unwrap();
+            let first = fill(&mut m, input, size);
+            assert!(first.amount_out >= ordinary.quote.amount_out);
+            assert_eq!(first.fee.claimable_fee_debit, ordinary.quote.fee.claimable_fee_debit);
+            // At parity each vault can use half of its own 150 bp budget.
+            for (i, equity) in [250_000 * UNIT, 125_000 * UNIT].into_iter().enumerate() {
+                let expected = equity * 150 / 20_000;
+                assert!(first.fee.spot_fills.input[i].abs_diff(expected) <= 1);
+            }
+            let next = fill(&mut m, input, size);
+            for i in 0..2 {
+                assert!(next.fee.spot_fills.input[i] < first.fee.spot_fills.input[i]);
+            }
+            m.config.swap_fee_bps = 0;
+            assert_eq!(fill(&mut m, input, size).fee.spot_fills.total_input(), 0);
+            assert!(fill(&mut m, input.opposite(), size).fee.spot_fills.total_input() > 0);
+            for target in [Base, Quote] {
+                assert_eq!(m.hlp_funding_limit.spot_position(target).amount(target.opposite()), 0);
+            }
+        }
+    }
+}
+
+#[test]
 fn oracle_and_native_depth_preserve_the_ordinary_quote_in_both_directions() {
     for config in [AmmConfig::default(), concentrated_config()] {
         for lambda in [0, 2_500, 9_999] {

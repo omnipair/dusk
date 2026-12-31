@@ -9,6 +9,12 @@ const MIN_OPEN_ATOMS: u64 = 256;
 // Limits are fractions of each vault's own equity, independent of LP fees.
 const CORE_LIMIT_BPS: u64 = 12;
 const TAIL_LIMIT_BPS: u64 = 4;
+// Per-vault opening budget at the starting mark. Repricing can move existing
+// inventory past this budget. It must still be possible to match it away.
+const GUIDED_LIMIT_BPS: u64 = 150;
+const MAX_GUIDED_LIMIT_BPS: u64 = 200;
+const _: () = assert!(GUIDED_LIMIT_BPS <= MAX_GUIDED_LIMIT_BPS);
+const FULL_WEIGHT_BPS: u64 = 2_500;
 const INVENTORY_V1: u16 = 0x4851;
 const VAULTS: [MarketAsset; 2] = [Base, Quote];
 
@@ -185,13 +191,21 @@ impl Market {
                 return Ok(route);
             }
         }
-        // The input reserve alone selects the branch. Project the whole order
-        // before splitting and before maturity so crossing a boundary cannot
-        // unlock the more generous side of it. Reuse the quote's fitted point.
         let rate = u64::from(self.config.swap_fee_bps);
         let floor = rate.min(TAIL_LIMIT_BPS);
         let mut exposure_nad = floor * (NAD / 10_000);
-        if rate > 0 && self.oracle.policy.lambda_bps == 0 && !geometry.is_cpmm() {
+        let oracle_weight = u64::from(self.oracle.policy.lambda_bps);
+        if rate > 0 && oracle_weight > 0 {
+            // Scale in up to the replayed 25% guidance. Near pure oracle
+            // pricing the native leg has too little impact to fund a large
+            // split. Scale back out with its weight, retaining the old floor.
+            let native_weight = 10_000_u64.saturating_sub(oracle_weight);
+            let weight = oracle_weight.min(native_weight).min(FULL_WEIGHT_BPS);
+            let guided = GUIDED_LIMIT_BPS * weight / FULL_WEIGHT_BPS;
+            exposure_nad = guided.max(floor) * (NAD / 10_000);
+        } else if rate > 0 && !geometry.is_cpmm() {
+            // On native curves project the whole order before splitting and
+            // before maturity so it cannot unlock a more generous band.
             let mut end = start;
             let amount = self.normalize_amount(amount_in.into(), self.side(input).asset_decimals)?;
             let direction = match input {

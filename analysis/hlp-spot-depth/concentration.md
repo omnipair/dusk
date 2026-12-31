@@ -1,5 +1,7 @@
 # Concentration, execution and hLP inventory
 
+The [guided inventory proposal](guided-inventory.md) updates the OP-GAMM limit below. The native calibration is unchanged.
+
 ## Decision for review
 
 Keep the market creator's choice of band widths. The program now varies how much **new** exposure each vault may take on native concentrated spot swaps. The narrower setting delivered the better incremental fill at the same fees. The wider setting reduced total movement more on the fixed order set. No existing market is reconfigured.
