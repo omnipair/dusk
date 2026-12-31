@@ -2505,7 +2505,7 @@ impl Market {
                 divergence_surcharge,
                 maturity,
                 dynamic,
-                materialize_transition,
+                materialize_transition && oracle_reference.is_none(),
                 &mut solver,
             )?;
             if route.resume_next_slot {
@@ -2519,9 +2519,25 @@ impl Market {
                 } else {
                     self.ordinary_spot_output(state, &geometry, asset_in, net)?
                 };
+                // OP prices depend on the settled point, independently of the
+                // native fit. Price the split at that exact point, including any
+                // funding translation, before fitting a cache we might discard.
+                let deferred = if materialize_transition && oracle_reference.is_some() {
+                    let certified = quote.integrated.executable.pricing_end;
+                    let (point, translated) = self.settlement_book_point(state, &quote, asset_in, Some(certified))?;
+                    if point != certified {
+                        quote.reserve_end_price_e18 = self.execution_spot_at(&geometry, point)?;
+                    }
+                    Some((point, translated))
+                } else {
+                    None
+                };
                 if !route.price(self, asset_in, ordinary_input, &mut quote, reference)? {
                     ordinary_input = net;
                     continue;
+                }
+                if let Some((point, translated)) = deferred {
+                    self.cache_book_endpoint(&mut quote, point, translated, &mut solver)?;
                 }
             }
             return Ok((amount_out, materialize_transition.then_some(quote)));
@@ -2742,41 +2758,65 @@ impl Market {
             return Ok(());
         }
         if state.uses_book_hedge() || self.oracle.policy.lambda_bps > 0 {
-            // The oracle solver certifies the spot-preserving endpoint. When a
-            // funding translation is present, consume may scale that point into
-            // inventory, so the cache is built at the plan's persisted point.
-            let translated = state.base_pricing_offset_nad != 0
-                || state.quote_pricing_offset_nad != 0
-                || self.amm.hlp_funding_base_pricing_offset_nad != 0
-                || self.amm.hlp_funding_quote_pricing_offset_nad != 0
-                || self.hlp_funding_accrued()?;
-            let point = match certified_point {
-                Some(point) if !translated => point,
-                _ => super::liquidity::prepare_concentrated_hlp_transition(self, &state, quote, asset_in)?
-                    .final_ordinary_point_nad(self)?,
-            };
-            let (cache, geometry) = self.fit_curve_with(solver, point, self.current_curve_center_price_e18()?)?;
-            let reserve_end_prices = self.execution_spot_prices_at(&geometry, point)?;
-            quote.reserve_end_price_e18 = reserve_end_prices.base_e18;
-            quote.reserve_end_quote_price_e18 = reserve_end_prices.quote_e18;
-            // A remainder, or funding this trade pays, can fund a depth
-            // refill step, which refits the curve at this center and policy.
-            // Swapped in place: this frame never holds a second solver, and
-            // the caller no longer reads its slot.
-            if translated && solver.is_some() {
-                if let Some(mut kept) = self.oracle.runtime.solver_slot(true) {
-                    std::mem::swap(&mut *kept, solver);
-                }
-            }
-            quote.post_fee_curve_cache = Some(cache);
-            quote.post_success_volatility_nad = volatility_after_success_nad(
-                quote.decayed_volatility_nad,
-                quote.start_price_e18,
-                quote.reserve_end_price_e18,
-                self.config.amm.volatility_shock_cap_nad,
-                self.config.amm.volatility_cap_nad,
-            )?;
+            let (point, translated) = self.settlement_book_point(&state, quote, asset_in, certified_point)?;
+            self.cache_book_endpoint(quote, point, translated, solver)?;
         }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn settlement_book_point(
+        &self,
+        state: &IntegratedCurveState,
+        quote: &ConcentratedIntegratedAmmQuote,
+        asset_in: MarketAsset,
+        certified_point: Option<ConcentratedCurvePoint>,
+    ) -> Result<(ConcentratedCurvePoint, bool)> {
+        // The oracle solver certifies the spot-preserving endpoint. When a
+        // funding translation is present, consume may scale that point into
+        // inventory, so the cache is built at the plan's persisted point.
+        let translated = state.base_pricing_offset_nad != 0
+            || state.quote_pricing_offset_nad != 0
+            || self.amm.hlp_funding_base_pricing_offset_nad != 0
+            || self.amm.hlp_funding_quote_pricing_offset_nad != 0
+            || self.hlp_funding_accrued()?;
+        let point = match certified_point {
+            Some(point) if !translated => point,
+            _ => super::liquidity::prepare_concentrated_hlp_transition(self, state, quote, asset_in)?
+                .final_ordinary_point_nad(self)?,
+        };
+        Ok((point, translated))
+    }
+
+    #[inline(never)]
+    fn cache_book_endpoint(
+        &self,
+        quote: &mut ConcentratedIntegratedAmmQuote,
+        point: ConcentratedCurvePoint,
+        translated: bool,
+        solver: &mut Option<ConcentratedCurveSolver>,
+    ) -> Result<()> {
+        let (cache, geometry) = self.fit_curve_with(solver, point, self.current_curve_center_price_e18()?)?;
+        let reserve_end_prices = self.execution_spot_prices_at(&geometry, point)?;
+        quote.reserve_end_price_e18 = reserve_end_prices.base_e18;
+        quote.reserve_end_quote_price_e18 = reserve_end_prices.quote_e18;
+        // A remainder, or funding this trade pays, can fund a depth
+        // refill step, which refits the curve at this center and policy.
+        // Swapped in place: this frame never holds a second solver, and
+        // the caller no longer reads its slot.
+        if translated && solver.is_some() {
+            if let Some(mut kept) = self.oracle.runtime.solver_slot(true) {
+                std::mem::swap(&mut *kept, solver);
+            }
+        }
+        quote.post_fee_curve_cache = Some(cache);
+        quote.post_success_volatility_nad = volatility_after_success_nad(
+            quote.decayed_volatility_nad,
+            quote.start_price_e18,
+            quote.reserve_end_price_e18,
+            self.config.amm.volatility_shock_cap_nad,
+            self.config.amm.volatility_cap_nad,
+        )?;
         Ok(())
     }
 

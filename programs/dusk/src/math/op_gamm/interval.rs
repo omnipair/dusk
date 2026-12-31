@@ -182,6 +182,33 @@ impl Interval {
                 hi: ((hi >> 56) + u128::from(hi & (ONE as u128 - 1) != 0)) as i128,
             });
         }
+        // The Taylor coefficients and the band offsets are often negative.
+        // Two signed 64-bit factors fit exactly in i128. Arithmetic right
+        // shift rounds toward minus infinity even for negative products.
+        if self.lo >= i64::MIN as i128
+            && self.hi <= i64::MAX as i128
+            && other.lo >= i64::MIN as i128
+            && other.hi <= i64::MAX as i128
+        {
+            let product = |a: i128, b: i128| a.wrapping_mul(b);
+            let (lo, hi) = if self.hi <= 0 && other.hi <= 0 {
+                (product(self.hi, other.hi), product(self.lo, other.lo))
+            } else if self.hi <= 0 && other.lo >= 0 {
+                (product(self.lo, other.hi), product(self.hi, other.lo))
+            } else if self.lo >= 0 && other.hi <= 0 {
+                (product(self.hi, other.lo), product(self.lo, other.hi))
+            } else {
+                let a = product(self.lo, other.lo);
+                let b = product(self.hi, other.hi);
+                let c = product(self.lo, other.hi);
+                let d = product(self.hi, other.lo);
+                (a.min(b).min(c).min(d), a.max(b).max(c).max(d))
+            };
+            return Ok(Self {
+                lo: lo >> 56,
+                hi: (hi + (ONE - 1)) >> 56,
+            });
+        }
         if self.lo >= 0 && other.lo >= 0 {
             return Ok(Self {
                 lo: rounded_ratio(self.lo, other.lo, ONE, false)?,
@@ -245,6 +272,12 @@ impl Interval {
         require!(n > 0, ErrorCode::DenominatorOverflow);
         if self.lo >= i64::MIN as i128 && self.hi <= i64::MAX as i128 && n <= i64::MAX as i128 {
             let n = n as u64;
+            if n == 2 {
+                return Ok(Self {
+                    lo: self.lo >> 1,
+                    hi: (self.hi + 1) >> 1,
+                });
+            }
             return Ok(Self {
                 lo: div_floor_ceil_i64(self.lo as i64, n).0,
                 hi: div_floor_ceil_i64(self.hi as i64, n).1,
@@ -271,7 +304,7 @@ impl Interval {
         if self.lo == self.hi {
             return Ok(lower);
         }
-        let growth = Self::point(self.hi - self.lo).div(Self::point(self.lo))?.hi;
+        let growth = Self::ratio((self.hi - self.lo) as u128, self.lo as u128)?.hi;
         let upper = lower.hi.checked_add(growth).ok_or(ErrorCode::MarketMathOverflow)?;
         Ok(Self {
             lo: lower.lo,
@@ -316,7 +349,7 @@ impl Interval {
         // endpoint uncertainty this avoids a duplicate transcendental call.
         let width = self.hi - self.lo;
         let upper = if width < ONE / 1000 {
-            Self::point(lower.hi).div(Self::point(ONE - width))?.hi
+            Self::ratio(lower.hi as u128, (ONE - width) as u128)?.hi
         } else {
             exp_point(self.hi)?.hi
         };
@@ -343,23 +376,26 @@ fn ln_point(value: i128) -> Result<Interval> {
     if normalized == Interval::UNIT {
         return Ok(scale);
     }
-    let z = normalized.sub(Interval::UNIT)?.div(normalized.add(Interval::UNIT)?)?;
+    let z = if normalized.lo == normalized.hi {
+        Interval::ratio((normalized.lo - ONE) as u128, (normalized.lo + ONE) as u128)?
+    } else {
+        normalized.sub(Interval::UNIT)?.div(normalized.add(Interval::UNIT)?)?
+    };
     require!(z.lo >= 0 && z.hi < ONE / 2, ErrorCode::MarketMathOverflow);
     // The ordered interval and range check give 0 <= z.lo < ONE / 2.
     // Both factors stay in u64 as each floor-rounded term decreases.
     let mut term = z.lo as u64;
     let square = (widening_mul_u64(term, term) >> 56) as u64;
-    let mut sum = 0_u128;
+    // At most 24 terms smaller than 2^55, even before dividing by 2k+1.
+    let mut sum = 0_u64;
     for k in 0..24 {
         if term == 0 {
             break;
         }
-        sum = sum
-            .checked_add(u128::from(term / (2 * k + 1) as u64))
-            .ok_or(ErrorCode::MarketMathOverflow)?;
+        sum += term / (2 * k + 1) as u64;
         term = (widening_mul_u64(term, square) >> 56) as u64;
     }
-    let lower = narrow(sum.checked_mul(2).ok_or(ErrorCode::MarketMathOverflow)?, false)?;
+    let lower = i128::from(sum) * 2;
     // Here z<=1/3 plus a Q56 rounding unit. Floor-series error is
     // <64 units; the omitted tail is <1. The 192-unit allowance also
     // covers all term divisions. d[2 atanh(z)]/dz <3 covers z's width.
@@ -377,7 +413,7 @@ fn exp_point(value: i128) -> Result<Interval> {
     if value < 0 {
         return Interval::UNIT.div(exp_point(value.checked_neg().ok_or(ErrorCode::MarketMathOverflow)?)?);
     }
-    let power = value / (LN2_LO + 1);
+    let power = if value < LN2_LO + 1 { 0 } else { value / (LN2_LO + 1) };
     require!(power <= 60, ErrorCode::MarketMathOverflow);
     let reduced = Interval::point(value).sub(
         Interval {
@@ -394,15 +430,16 @@ fn exp_point(value: i128) -> Result<Interval> {
     // Floor rounding and division by k keep every term in 0..=ONE.
     let reduced_lo = reduced.lo as u64;
     let mut term = ONE as u64;
-    let mut sum = u128::from(term);
+    // Including the initial term, at most 25 terms of at most 2^56.
+    let mut sum = term;
     for k in 1..=24 {
         if term == 0 {
             break;
         }
         term = ((widening_mul_u64(term, reduced_lo) >> 56) as u64) / k as u64;
-        sum = sum.checked_add(u128::from(term)).ok_or(ErrorCode::MarketMathOverflow)?;
+        sum += term;
     }
-    let lower = narrow(sum, false)?;
+    let lower = i128::from(sum);
     // In [0,.7], each term's accumulated floor error is <2 Q56
     // units and the omitted tail is <1. exp'(r)<3 bounds range error.
     let upper = lower
