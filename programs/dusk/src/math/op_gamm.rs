@@ -945,6 +945,18 @@ impl BoundedOracleCurve {
                     .div_ceil(output_quantum),
             );
             let middle = excess.lo + (excess.hi - excess.lo) / 2;
+            // An accepted endpoint needs no further correction when even
+            // the linear step fits the refinement radius. The curvature is
+            // positive, so the adjusted step for nonnegative excess cannot
+            // be larger. The invariant and rounding checks above are unchanged.
+            if excess.lo >= 0
+                && (high - candidate <= refinement_radius
+                    || (middle as u128).checked_mul(opposite_scale).is_some_and(|linear| {
+                        linear.div_ceil(ONE as u128).div_ceil(output_quantum) <= refinement_radius
+                    }))
+            {
+                return Ok((output, end, excess.lo));
+            }
             let remaining = if base_to_quote {
                 end.quote_reserve
             } else {

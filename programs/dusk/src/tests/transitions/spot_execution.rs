@@ -493,8 +493,11 @@ fn ordinary_holders_keep_the_exact_same_inventory_after_an_equivalent_funded_leg
     // Force actual interest, retain the usual settlement rounding, and
     // give the control identical hLPs. Only customer fills are different.
     for (b, q) in [(250_000, 250_000), (499_500, 500), (500, 499_500)] {
-        for input in [Base, Quote] {
+        for (input, lambda) in [(Base, 0), (Quote, 0), (Base, 2_500), (Quote, 2_500)] {
             let mut m = ready(concentrated_config(), b * UNIT, q * UNIT);
+            if lambda != 0 {
+                bind_test_oracle(&mut m, lambda, PRICE_SCALE);
+            }
             for step in 1..=4 {
                 let mut control = m.clone();
                 let mut order = request(input, 25_000 * UNIT);

@@ -46,6 +46,17 @@ impl Market {
         asset_in: MarketAsset,
         mark: u128,
     ) -> Result<(IntegratedCurveState, ConcentratedCurvePoint)> {
+        let cash = Self::oracle_cash_endpoint(state, input, output, asset_in)?;
+        self.reprice_oracle_endpoint(cash, mark)
+    }
+
+    #[inline(always)]
+    fn oracle_cash_endpoint(
+        state: IntegratedCurveState,
+        input: u128,
+        output: u128,
+        asset_in: MarketAsset,
+    ) -> Result<IntegratedCurveState> {
         let mut cash = state;
         match asset_in {
             MarketAsset::Base => {
@@ -69,7 +80,7 @@ impl Market {
                     .ok_or(ErrorCode::InsufficientLiquidity)?;
             }
         }
-        self.reprice_oracle_endpoint(cash, mark)
+        Ok(cash)
     }
 
     #[inline(never)]
@@ -167,6 +178,11 @@ impl Market {
         quantum: u128,
         limit: u128,
     ) -> Result<IntegratedFrozenFeeQuote> {
+        // A nonzero pricing offset forces with_pricing_point on every
+        // successful plan. Its trade point is the reconstructed point before
+        // scaling into inventory. Use it only for trial outputs. The accepted
+        // output must still pass full ownership and debt settlement below.
+        let translated = state.base_pricing_offset_nad != 0 || state.quote_pricing_offset_nad != 0;
         let mut last_endpoint = None;
         let (output, pricing_end, oracle_slack_q56) = curve.solve_output(
             start,
@@ -176,6 +192,12 @@ impl Market {
             limit,
             required,
             |output| {
+                if translated {
+                    let cash = Self::oracle_cash_endpoint(state, input, output, asset_in)?;
+                    return cash
+                        .reconstructed_curve_point()?
+                        .ok_or_else(|| ErrorCode::InsufficientLiquidity.into());
+                }
                 let endpoint = self.oracle_ownership_endpoint(state, input, output, asset_in, mark)?;
                 last_endpoint = Some((output, endpoint));
                 Ok(endpoint.1)

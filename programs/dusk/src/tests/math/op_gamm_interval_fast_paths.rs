@@ -273,3 +273,67 @@ fn ratio_of_products_is_the_exact_quotient_within_a_unit() {
         }
     }
 }
+
+#[test]
+fn signed_products_and_halves_keep_outward_rounding() {
+    let check = |a: Interval, b: Interval| {
+        let mut expected = Interval {
+            lo: i128::MAX,
+            hi: i128::MIN,
+        };
+        for x in [a.lo, a.hi] {
+            for y in [b.lo, b.hi] {
+                expected.lo = expected.lo.min(rounded_ratio(x, y, ONE, false).unwrap());
+                expected.hi = expected.hi.max(rounded_ratio(x, y, ONE, true).unwrap());
+            }
+        }
+        assert_eq!(a.mul(b).unwrap(), expected, "a={a:?} b={b:?}");
+        assert_eq!(
+            a.divide_integer(2).unwrap(),
+            Interval {
+                lo: a.lo.div_euclid(2),
+                hi: -(-a.hi).div_euclid(2),
+            }
+        );
+    };
+    let min = i128::from(i64::MIN);
+    let max = i128::from(i64::MAX);
+    let edges = [
+        min - 1,
+        min,
+        -ONE - 1,
+        -ONE,
+        -1,
+        0,
+        1,
+        ONE,
+        ONE + 1,
+        max,
+        max + 1,
+    ];
+    let mut intervals = vec![Interval { lo: min, hi: max }];
+    for &lo in &edges {
+        for &hi in &edges {
+            if lo <= hi {
+                intervals.push(Interval { lo, hi });
+            }
+        }
+    }
+    for &a in &intervals {
+        for &b in &intervals {
+            check(a, b);
+        }
+    }
+    let mut bits = Bits(0x675f_70ef_b584_8afd);
+    for _ in 0..10_000 {
+        let mut sample = || {
+            let x = i128::from(bits.next() as i64);
+            let y = i128::from(bits.next() as i64);
+            Interval {
+                lo: x.min(y),
+                hi: x.max(y),
+            }
+        };
+        check(sample(), sample());
+    }
+}
