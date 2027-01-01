@@ -181,7 +181,7 @@ fn rescue(market: &Market, target: MarketAsset, times: u64) -> Option<(Market, [
         // from the keeper cash used by this *rounding* comparison.
         let mut incentive = 0;
         if resumed == 0 {
-            assert!(quote.discount_bps <= 5);
+            assert!(quote.discount_bps <= 50);
             let fair = next.spot_convert(target.opposite(), quote.payment,
                 next.current_concentrated_spot_price_e18().unwrap().unwrap(), Rounding::Up).unwrap();
             incentive = quote.collateral_credit.saturating_sub(fair);

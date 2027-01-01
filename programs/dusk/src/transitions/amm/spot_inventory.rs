@@ -162,6 +162,24 @@ impl Market {
         }
     }
 
+    // Share the opening ceiling with inventory purchases. The reference
+    // limit itself is independent of order size and curve branch.
+    pub(crate) fn spot_opening_bounds(&self, cpmm: bool) -> (u64, u64) {
+        let rate = u64::from(self.config.swap_fee_bps);
+        let floor = rate.min(TAIL_LIMIT_BPS);
+        let oracle = u64::from(self.oracle.policy.lambda_bps);
+        if rate > 0 && oracle > 0 {
+            // Scale back toward the floor as either pricing weight vanishes.
+            let weight = oracle.min(10_000_u64.saturating_sub(oracle)).min(FULL_WEIGHT_BPS);
+            let limit = (GUIDED_LIMIT_BPS * weight / FULL_WEIGHT_BPS).max(floor);
+            (limit, limit)
+        } else if rate > 0 && !cpmm {
+            (floor, CORE_LIMIT_BPS)
+        } else {
+            (floor, floor)
+        }
+    }
+
     #[inline(never)]
     pub(super) fn spot_route(
         &self,
@@ -191,19 +209,9 @@ impl Market {
                 return Ok(route);
             }
         }
-        let rate = u64::from(self.config.swap_fee_bps);
-        let floor = rate.min(TAIL_LIMIT_BPS);
+        let (floor, peak) = self.spot_opening_bounds(geometry.is_cpmm());
         let mut exposure_nad = floor * (NAD / 10_000);
-        let oracle_weight = u64::from(self.oracle.policy.lambda_bps);
-        if rate > 0 && oracle_weight > 0 {
-            // Scale in up to the replayed 25% guidance. Near pure oracle
-            // pricing the native leg has too little impact to fund a large
-            // split. Scale back out with its weight, retaining the old floor.
-            let native_weight = 10_000_u64.saturating_sub(oracle_weight);
-            let weight = oracle_weight.min(native_weight).min(FULL_WEIGHT_BPS);
-            let guided = GUIDED_LIMIT_BPS * weight / FULL_WEIGHT_BPS;
-            exposure_nad = guided.max(floor) * (NAD / 10_000);
-        } else if rate > 0 && !geometry.is_cpmm() {
+        if peak > floor {
             // On native curves project the whole order before splitting and
             // before maturity so it cannot unlock a more generous band.
             let mut end = start;
@@ -221,7 +229,6 @@ impl Market {
                     ConcentratedCurveDirection::QuoteToBase
                 }
             };
-            let peak = CORE_LIMIT_BPS;
             let limit = |point| match geometry.branch_for_direction(point, direction) {
                 ConcentratedCurveBranch::Inner => peak,
                 ConcentratedCurveBranch::LowerShoulder | ConcentratedCurveBranch::UpperShoulder => {

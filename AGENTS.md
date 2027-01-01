@@ -57,6 +57,8 @@ These are product decisions, not oversights. Read them before reporting a findin
 - Issuer controls and Pyth verification (owner, 2026-12-29). Keep every currently supported mint authority and extension eligible. Disclose issuer powers on both assets, including permanent delegates with custody powers. Keep Pyth creation open. Verified listings must match the ordered mints and every configured feed ID against an independently maintained catalog. See `programs/dusk/README.md`, "Asset and feed verification".
 - Junior fees and interest losses (owner, 2026-12-29). Charge the full rounded-up 50 bps on each new junior exit request. Reject a request that would leave no convertible receipt. Floor the protocol share of partial interest write-offs, raising it only enough to keep unpaid protocol interest within outstanding interest. Drain the protocol balance exactly at final settlement. See `programs/dusk/README.md`, "Junior exits and interest write-offs".
 
+- Active paired inventory rescue. Scale the discount with the combined exposure of participating hLP vaults. The local proposal caps it at 50 bp per purchase, paid by those vaults. Keep the protective spot and EMA comparison. Frozen funding rescues and terminal closes have separate pricing. See `programs/dusk/README.md`, "hLP Vaults".
+
 # Required Pre-Commit Workflow
 
 - Before the first Anchor command in a clean checkout, run `node scripts/prepare_build.js`. Anchor 0.31.1 otherwise rewrites devnet program IDs when `target/deploy` is missing. The package build commands include this setup.

@@ -164,7 +164,8 @@ fn paired_purchase_retires_both_positions_without_trading_ordinary_reserves() {
                 .price_hlp_flash_recovery(asset, Default::default(), Default::default())
                 .unwrap();
             assert!(!quote.full && resumed == 0);
-            assert!(quote.payment > 0 && quote.collateral_credit > 0 && quote.discount_bps <= 5);
+            assert!(quote.payment > 0 && quote.collateral_credit > 0 && (1..=50).contains(&quote.discount_bps));
+            let pre = m.clone();
             m.begin_hlp_flash_recovery(quote).unwrap();
             assert!(m
                 .price_hlp_flash_recovery(asset, Default::default(), Default::default())
@@ -178,8 +179,177 @@ fn paired_purchase_retires_both_positions_without_trading_ordinary_reserves() {
             for t in [Base, Quote] {
                 let p = m.hlp_funding_limit.spot_position(t);
                 assert_eq!(p.amount(t.opposite()), 0);
-                assert!(p.amount(t) >= -8, "{t:?} {p:?}");
+                let prior = pre.hlp_funding_limit.spot_position(t);
+                let other = prior.amount(t.opposite()).unsigned_abs();
+                let fair = pre.spot_convert(t.opposite(), other as u64, mark,
+                    if t == asset { Rounding::Down } else { Rounding::Up }).unwrap();
+                // Charge only this vault's own share of the reward. Removing
+                // it recovers the previous no-loss check at the trade mark.
+                let factor = u128::from(10_000 - quote.discount_bps);
+                let (delta, cost) = if t == asset {
+                    let debit = u128::from(fair) * 10_000 / factor;
+                    (-(debit as i128), debit - u128::from(fair))
+                } else {
+                    let credit = (u128::from(fair) * factor).div_ceil(10_000);
+                    (credit as i128, u128::from(fair) - credit)
+                };
+                assert_eq!(p.amount(t), prior.amount(t) + delta);
+                assert!(p.amount(t) + cost as i128 >= -8, "{t:?} {p:?}");
             }
+        }
+    }
+}
+
+#[test]
+fn active_rescue_discount_is_linear_and_capped() {
+    // At parity this single vault owns 250k. Seed only the signed customer
+    // leg to hold both the price and the allowance constant.
+    for (lambda, limit) in [(0, 12_u128), (2_500, 150_u128)] {
+        let mut market = ready(concentrated_config(), 250_000 * UNIT, 0);
+        if lambda > 0 {
+            bind_test_oracle(&mut market, lambda, PRICE_SCALE);
+        }
+        let risk = market.current_risk_at_slot(market.amm.last_observation_slot).unwrap();
+        let price = spot(&market).min(risk.base_price_ema_e18);
+        let owned = share(market.curve_reserve(Base).unwrap(), market.base_hlp_vault.srlp_shares,
+            market.base_side.shares.srlp_supply);
+        let capital = market.spot_convert(Base, owned, price, Rounding::Up).unwrap();
+        for (percent, expected) in [(1, 0), (50, 25), (80, 40), (100, 50), (150, 50)] {
+            let mut m = market.clone();
+            // First whole atom at or above the requested utilization.
+            let size = (u128::from(capital) * limit * percent).div_ceil(1_000_000) as u64;
+            let mut fills = crate::transitions::amm::SpotFills::default();
+            fills.input[0] = size;
+            fills.output[0] = size;
+            m.record_spot_fills(Quote, fills).unwrap();
+            m.apply_spot_cash(Quote, i128::from(size)).unwrap();
+            m.apply_spot_cash(Base, -i128::from(size)).unwrap();
+            m.assert_market_invariants().unwrap();
+            let (quote, resumed) = m.price_hlp_flash_recovery(Quote, Default::default(), Default::default()).unwrap();
+            assert_eq!(resumed, 0);
+            assert_eq!(quote.discount_bps, expected, "weight {lambda}, used {percent}%");
+            assert_eq!(quote.collateral_debit, size);
+            let payment = m.spot_convert(Quote, size, price, Rounding::Up).unwrap();
+            assert_eq!(quote.reserve_credit, payment - payment * u64::from(expected) / 10_000);
+        }
+    }
+}
+
+#[test]
+fn paired_discount_tracks_used_room_and_reverse_swaps_reopen_it() {
+    for asset in [Base, Quote] {
+        for lambda in [0, 2_500] {
+            let mut m = ready(concentrated_config(), 250_000 * UNIT, 250_000 * UNIT);
+            if lambda > 0 {
+                bind_test_oracle(&mut m, lambda, PRICE_SCALE);
+            }
+            let quote = |market: &Market| {
+                let (q, resume) = market
+                    .price_hlp_flash_recovery(asset, Default::default(), Default::default())
+                    .unwrap();
+                assert!(!q.full && resume == 0);
+                q
+            };
+            let next = |market: &Market| {
+                fill(&mut market.clone(), asset, 2_000 * UNIT).fee.spot_fills.total_input()
+            };
+            let mut last = 0;
+            let mut previous = u64::MAX;
+            for _ in 0..8 {
+                let trade = fill(&mut m, asset, 2_000 * UNIT);
+                let opened = trade.fee.spot_fills.total_input();
+                assert!(opened > 0 && opened < previous);
+                previous = opened;
+                let q = quote(&m);
+                assert!((last..=50).contains(&q.discount_bps));
+                last = q.discount_bps;
+                // The reward is bounded at both marks, including atom rounding.
+                for price in [spot(&m), m.risk.base_price_ema_e18] {
+                    let fair = m.spot_convert(asset.opposite(), q.reserve_credit, price, Rounding::Up).unwrap();
+                    assert!(u128::from(fair) * 10_000 >= u128::from(q.collateral_debit) * u128::from(10_000 - q.discount_bps));
+                }
+            }
+            assert!(last >= 25);
+            let scarce = next(&m);
+            let mut no_fee = m.clone();
+            no_fee.config.swap_fee_bps = 0;
+            assert_eq!(quote(&no_fee).discount_bps, 0);
+
+            // Only reverse flow has arrived so far. A keeper later pays for the rest.
+            let reverse = quote(&m).payment / 2;
+            fill(&mut m, asset.opposite(), reverse);
+            let partially_restored = next(&m);
+            let q = quote(&m);
+            assert!(q.discount_bps > 0 && q.discount_bps < last);
+            assert!(partially_restored > scarce);
+            let mark = spot(&m);
+            let before = m.ordinary_inventory_point_nad().unwrap();
+            m.begin_hlp_flash_recovery(q).unwrap();
+            m.settle_hlp_flash_recovery(q, 0, SLOT).unwrap();
+            assert_eq!(spot(&m), mark);
+            assert_eq!(m.ordinary_inventory_point_nad().unwrap(), before);
+            assert!(next(&m) > partially_restored);
+            for t in [Base, Quote] {
+                assert_eq!(m.hlp_funding_limit.spot_position(t).amount(t.opposite()), 0);
+            }
+        }
+    }
+}
+
+
+#[test]
+fn a_same_market_rescue_needs_real_payment_and_exits_can_precede_it() {
+    let mut start = ready(concentrated_config(), 250_000 * UNIT, 250_000 * UNIT);
+    for _ in 0..8 {
+        fill(&mut start, Quote, 2_000 * UNIT);
+    }
+
+    // Without a keeper the two owners can exit in either order. Each takes
+    // its own signed leg. Quote hLP must supply the base it owes.
+    for first in [Base, Quote] {
+        let mut m = start.clone();
+        m.settle_hlp_funding().unwrap();
+        for owner in [first, first.opposite()] {
+            let due = m.hlp_funding_limit.spot_position(owner).amount(owner.opposite());
+            let supply = m.funding_vault(owner.opposite()).hlp_supply;
+            let exit = m.withdraw_single_sided(owner, supply).unwrap();
+            assert!(exit.target_amount_out > 0);
+            assert_eq!(exit.opposite_amount_out, due);
+            assert_eq!(due > 0, owner == Base);
+            m.finalize_amm_transition_and_observe_risk(SLOT).unwrap();
+            m.assert_market_invariants().unwrap();
+        }
+    }
+
+    // Isolate EMA lag with the same book and order sizes. The session
+    // payment is fixed at begin. Swapping its collateral does move spot.
+    for aligned in [false, true] {
+        let mut m = start.clone();
+        let before = spot(&m);
+        if aligned {
+            m.risk.base_price_ema_e18 = before;
+            m.risk.quote_price_ema_e18 = PRICE_SCALE * PRICE_SCALE / before;
+        }
+        let (q, resume) = m.price_hlp_flash_recovery(Quote, Default::default(), Default::default()).unwrap();
+        assert!(!q.full && resume == 0);
+        m.begin_hlp_flash_recovery(q).unwrap();
+        let swap = fill(&mut m, Quote, q.collateral_credit);
+        assert_eq!(swap.fee.spot_fills.total_input(), 0);
+        let after_swap = spot(&m);
+        assert!(after_swap > before);
+        if !aligned {
+            // A keeper with only the proceeds cannot fund this transaction.
+            // Discard this clone without crediting a payment.
+            assert!(swap.amount_out < q.payment);
+            continue;
+        }
+        assert!(swap.amount_out >= q.payment);
+        let book = m.ordinary_inventory_point_nad().unwrap();
+        m.settle_hlp_flash_recovery(q, resume, SLOT).unwrap();
+        assert_eq!(spot(&m), after_swap);
+        assert_eq!(m.ordinary_inventory_point_nad().unwrap(), book);
+        for owner in [Base, Quote] {
+            assert_eq!(m.hlp_funding_limit.spot_position(owner).amount(owner.opposite()), 0);
         }
     }
 }

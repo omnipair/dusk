@@ -239,10 +239,31 @@ the pending count pro rata. A bounded curve calculation prices the extra
 impact as an input fee, accumulating same-direction flow in a slot. Aging
 alone cannot change reserves or the mark.
 
-A paid flash purchase can clear both vaults' outstanding positions, using
-the more protective of the live and EMA marks for the token sold. It leaves
-the ordinary curve untouched. This is separate from funding recovery and
-insolvent close. A holder can instead use `preview_hlp_exit` and
+A paid flash purchase clears all eligible inventory in one direction across
+both active vaults. It uses the more protective of live spot and the symmetric
+EMA for the token released. The keeper must return the quoted payment within
+the transaction. Settlement leaves ordinary reserves, LP ownership and spot
+unchanged. Clearing the imbalance restores room for subsequent trades.
+
+The active inventory discount rises linearly from zero to 50 bp as the
+participating vaults use their combined opening allowance. Value the outstanding
+short and surplus in the released token at the protected price, and divide by
+the participating vaults' combined underlying claims in that token times the
+opening ceiling. Multiply this fraction by 50, round down to whole bp and
+cap at 50. For example, 50% utilization pays 25 bp and 80% pays 40 bp.
+The ceiling is 12 bp on native concentrated markets, the tail limit on native
+CPMM and the oracle-weight limit on OP-GAMM. A fee-free pool pays zero.
+An order can face a tighter band or size limit. Running out of room for that
+order alone does not entitle a keeper to the maximum discount.
+
+Each vault pays the discount on its own leg through additional collateral
+released or less payment received. This can consume principal if inventory
+earnings fall short. The cap applies per purchase, so repeated rescues can
+cost more over time. Opposing swaps pay no keeper reward. An outside buyer
+still needs a profitable route after fees, price differences and price impact.
+Frozen funding recovery and terminal close retain their separate rules.
+
+A holder can instead use `preview_hlp_exit` and
 `withdraw_single_sided_in_kind`. A positive opposite amount pays that
 token to the holder. A negative amount requires their payment in the same
 transaction. The two token bounds apply after transfer fees. Legacy
