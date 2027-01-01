@@ -3,10 +3,15 @@
 use super::*;
 use crate::transitions::{amm::SpotFills, LeverageCollateralFee};
 
+// Applies only to active inventory. Frozen funding rescues and terminal
+// settlements keep their own terms. Use the high end of the opening range
+// as the scale, independent of the keeper's order size and curve branch.
+const MAX_PURCHASE_DISCOUNT_BPS: u16 = 50;
+
 impl Market {
     /// Quote the remaining inventory against the more protective of the
-    /// executable and symmetric EMA prices. The discount is the average of
-    /// a linear marginal schedule descending to zero as the position clears.
+    /// executable and symmetric EMA prices. Only the exposed owners pay
+    /// for this purchase. It never changes the ordinary curve.
     #[inline(never)]
     pub(super) fn price_spot_flash(
         &self,
@@ -44,10 +49,15 @@ impl Market {
             capital += u128::from(value);
         }
         require!(capital > 0 && size > 0, ErrorCode::HlpNotLiquidatable);
-        // 0..5 bp average at 0..1/8 of capital. Opening flow funds up
-        // to 5 bp of keeper cost independently in each owner's inventory.
-        let discount = (u128::from(size) * 40 / capital).min(5) as u16;
+        let (_, limit) = self.spot_opening_bounds(self.config.amm.is_cpmm());
         let denominator = u128::from(BPS_DENOMINATOR);
+        // Floor once, after normalizing by the participating vaults' joint
+        // allowance. Size fits u64, capital is at most two u64 claims.
+        let scaled = u128::from(size) * denominator * u128::from(MAX_PURCHASE_DISCOUNT_BPS);
+        let discount = scaled
+            .checked_div(capital * u128::from(limit))
+            .unwrap_or(0) // A fee-free market can clear old inventory at par.
+            .min(u128::from(MAX_PURCHASE_DISCOUNT_BPS)) as u16;
         let factor = denominator - u128::from(discount);
         let released = u64::try_from(mul_div_u128(equivalent.into(), denominator, factor)?)
             .map_err(|_| ErrorCode::ReserveOverflow)?;
